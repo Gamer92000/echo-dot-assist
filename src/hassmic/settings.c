@@ -29,6 +29,7 @@
 #include "radio.h"
 #include "ring.h"
 #include "alarms.h"
+#include "speech.h"
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -122,7 +123,7 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, VOICE, OWN_VOICE, ERR_SPEECH, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -170,6 +171,12 @@ static const struct setting table[NSET] = {
      * this Echo's own wake word began.  No entity in Home Assistant (the page, an import, a preset set it): Home
      * Assistant may not grant itself what it lets it do (SECURITY.md) */
     [ANSWER_VOICE] = { "answer_by_voice", "Answer calls by voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* speech_ivona.c: which of the installed voices the Echo speaks with; not exported (what is installed is this Echo's) */
+    [VOICE]       = { "voice", "The Echo's voice", "Voice", NULL, S_CHOICE, 0, 0, 0, 0 },
+    /* main.c core_reply_local: Home Assistant's replies in the Echo's own voice (speech.h), where one is installed */
+    [OWN_VOICE]   = { "own_voice_replies", "Replies in the Echo's own voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c core_error_say: what went wrong, said (errsay.h) */
+    [ERR_SPEECH]  = { "error_speech", "Say what went wrong", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* main.c: the request's audio from the wake word on (replay_whole); not with Home Assistant's wake word */
     [WAKE_IN_REQ] = { "wake_word_in_request", "Wake word in the request", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* micend.c, issue #66: ESPHome only (Wyoming has no end of audio here) */
@@ -340,6 +347,7 @@ static int present(enum id i)
     switch (i) {
     case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
     case WHISPER: return core_whisper_model();
+    case OWN_VOICE: case ERR_SPEECH: case VOICE: return core_own_voice_present();
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
     case LED_AUTO: return core_led_has_auto();
@@ -422,6 +430,7 @@ int settings_choices(const struct setting *s, const char *const **names)
     case ALARM_SOUND: *names = timer_sounds; return 4;
     case ALARM_KEYS: *names = alarm_keys; return 2;
     case CLOCK_FMT: *names = clock_formats; return 3;
+    case VOICE: return speech_voices(names);
     default: *names = NULL; return 0;
     }
 }
@@ -459,6 +468,9 @@ int settings_get(const struct setting *s)
     case STOP_ENDS: return core_stop_ends_listening(-1);
     case ANSWER_VOICE: return core_answer_by_voice(-1);
     case MULTI_PRESS: return buttons_multi_press(-1);
+    case VOICE: return speech_voice_index();
+    case OWN_VOICE: return core_own_voice(-1);
+    case ERR_SPEECH: return core_error_speech(-1);
     case WAKE_IN_REQ: return core_wake_in_request(-1);
     case END_REQ: return core_end_of_request(-1);
     case BT_ANNOUNCE: return core_bt_announce(-1);
@@ -563,6 +575,9 @@ static void put(enum id i, int v)
     case STOP_ENDS: core_stop_ends_listening(v); break;
     case ANSWER_VOICE: core_answer_by_voice(v); break;
     case MULTI_PRESS: buttons_multi_press(v); break;
+    case VOICE: speech_voice_select(v); break;
+    case OWN_VOICE: core_own_voice(v); break;
+    case ERR_SPEECH: core_error_speech(v); break;
     case WAKE_IN_REQ: core_wake_in_request(v); break;
     case END_REQ: core_end_of_request(v); break;
     case BT_ANNOUNCE: core_bt_announce(v); break;

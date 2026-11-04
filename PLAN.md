@@ -2982,6 +2982,40 @@ Run in this order. Each step says what it proves.
       Spoken media requests ("pause", "next" for what this Echo plays) left out: STT ambiguity on bare words; only as
       a PR of their own, behind a setting, off, multilingual.
       Open: reminders; alarm sentences in other languages.
+- [x] The home app contract, the drawer's app switcher and the touch gate (2026-11-03).  `kiosk.c`: the home app
+      (screen.c's choice) gets /kiosk/config (HA address, a token Echo Local made, its pages, its settings) and
+      /kiosk/state (words, ring, next alarm; long poll), /kiosk/ring/snooze|stop, only from 127.0.0.1 and its uid
+      (/proc/net/tcp6); what it draws itself ("claim" lines) and its pages' names ("screens") go to the UI.  Launched
+      by the SCREEN intent (android.c `launch_contract`: home:, screen:<name>, contract:).  A ring over an app that does
+      not claim it brings the face (scene.c `ring_over_app`), the app back after.  The touch gate (`touchgate.c`, a
+      thread of touch.c): the panel grabbed (EVIOCGRAB), every event written on to a uinput copy with the panel's name
+      and ids (its /dev/input node checked before the grab, so Android is never left without a touch screen); a touch
+      that starts within 10 % of the top edge in its middle 80 % held until it is a pull (5 % inward, more than twice
+      its sideways movement: the drawer's alone, told to the scene from y -1) or not (lift, 3 % sideways, a second
+      finger, 300 ms at rest, 600 ms at most: the app's from its start); the grip's 16 rows only without uinput
+      (HMUI_TOUCHGATE=0).  The drawer's row: the home app's pages, then the owner's apps.  Echo Local's Screen tab
+      and options flow (kiosk.py: a user and a long-lived token per Echo, sealed for it), tests/ha_real_kiosk.py,
+      tests/ha_real_panel.py (headless Chrome, laptop and phone widths).  Tried on an Echo Show 5: the drawer over an
+      app from the top's middle with no event reaching Android; taps there reach the app.
+- [x] The owner's apps on an Echo Show (2026-11-03; issue #109).  `apps.c`: the installed ones from packages.xml
+      (an app in /data/app, no shared uid, no update of a system app), `state/apps` lines "net <package>" (may reach the
+      internet) and "lan <package>" (may be reached from the home network); an APK sent in pieces (`/api/apps/apk/<off>`,
+      262144 bytes each) into state/apps-staged.apk, checked whole (size, BLAKE2b) and handed to root
+      (`state/apps-request`), whose `scripts/device/apps.sh` installs it with pm as the daemon's user reads it (runas),
+      or removes an app; never the home app (state/screen_home) nor one of Amazon's.  `lockdown.sh`: `app_uids` (each
+      package checked again against PackageManager's record) let out by uid in `hassmic_out`; `hassmic_in`, the
+      app's listening TCP and bound UDP sockets from /proc/net (followed when they move), from private and link-local
+      sources only, never below 1024.  The settings page's Screen page: the Apps card; Echo
+      Local: apps.py, the panel's Apps tab, the action install_apk.  tests/fake_web_apps.py, tests/unit/apps_test.c,
+      tests/unit/lockdown_test.py (the rules as they would load, against stand-in tables).
+- [x] The Echo's own voice (2026-11-02, checkers): Fire OS's Ivona engine driven through its app's JNI glue
+      (`libttsivona.so`) with a JNIEnv of our own (`speech_ivona.c`, dlopen'd; device.mk SPEECH, else speech_none.c),
+      voices from `/data/securedStorageLocation/com.amazon.providers.contentsupport/tts/ivona/` (docs/re-ivona.md:
+      DAVS refuses the Show 5's device type, the image's contentsupport.json names public S3 packs;
+      tools/davs-fetch.py tts).  Sentences go through the playback queue as replies do (Q_SPEECH, Q_REPLY: barge-in and
+      "stop" cut them).  `errsay.c`: Home Assistant's pipeline error codes and messages as sentences (setting
+      error_speech; tests/unit/errsay_test.c).  own_voice_replies: the reply's text at EV_TTS_START, Home Assistant's
+      audio not fetched.  `wyoming_tts.c`: a Wyoming TTS server on 16710 (mDNS-announced) for Home Assistant.
       Not worth mapping: Matter (`ace_chip_service`), Sidewalk/BLE mesh, calling outside the house (`commsd`), stereo pairs.
 - [~] Calls with Amazon's call microphone (2026-11-13, Echo Dot 3): a user's calls from a Dot 3 sounded dull and full of
       the room next to a phone's, and worse than stock's Drop In had. micAsr is the ASR path (no NR, no AGC) under our
