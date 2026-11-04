@@ -498,7 +498,7 @@ UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
-	errsay alarms screen ui touch touchgate apps procnet lockdown json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
+	errsay wytts alarms screen ui touch touchgate apps procnet lockdown json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage
 unit: $(addprefix unit-,$(UNIT_TESTS))
 # zigbeed's cryptography (src/zigbee/crypto.c) against Python's AES-CCM and an MMO hash of its own, and the install
@@ -597,6 +597,10 @@ unit-plugmsg:
 	python3 tools/mkplugmsg.py --def tests/unit/plugmsg_scopes/demo.def --c build/plugmsg_demo/vectors.c
 	cc -O0 -g -Wall -Wextra -Ibuild/plugmsg_demo build/plugmsg_demo/vectors.c -o build/plugmsg_demo/vectors_test && build/plugmsg_demo/vectors_test build/plugmsg_demo/vectors
 # errsay.c: Home Assistant's pipeline errors as the sentences the Echo says
+# wyoming_tts.c: a streamed reply's text cut into sentences as it comes
+unit-wytts:
+	@mkdir -p build
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include -DVERSION='"test"' tests/unit/wytts_test.c src/hassmic/wyoming_tts.c src/hassmic/wyoming.c src/hassmic/speech_none.c -lpthread -lm -o build/wytts_test && build/wytts_test
 unit-errsay:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/errsay_test.c src/hassmic/errsay.c -o build/errsay_test && build/errsay_test
