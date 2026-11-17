@@ -203,8 +203,24 @@ Run in this order. Each step says what it proves.
       Such a run has no WAKE_WORD_END, so "Last heard"/"Last reply" clear at its RUN_START (`stt_run` in proto_esphome.c). The
       30 s pipeline timeout now covers remote runs too (one waiting for the wake word stays IDLE, so it is never timed out).
       Verified by the author on a Dot 2; `tests/fake_ha_remote_followup.py` (fails on the old core: flags [3, 3, 3]).
-      Seen meanwhile, not fixed: with `-w remote` an ERROR outside a reply (e.g. nothing said) ends the run and asks for the
-      next, then its RUN_END finds that new run and asks again: two starts, HA cancels the first
+      Seen meanwhile, fixed with PR #195 (2026-11-29): with `-w remote` an ERROR outside a reply (e.g. nothing said) ended the
+      run and asked for the next, then its RUN_END found that new run and asked again: two starts, HA cancelled the first.
+      proto_esphome.c `error_ended` now drops the one RUN_END after such an ERROR (until the next RUN_START), only where
+      the core ended the run (`core_error`/`core_no_speech` return 1; not a complaint taken for a cancelled run's: set
+      for those too, the review found an Echo left with its stream open and no run after the button cancelled a request)
+- [x] A wait after a failed run with the wake word at Home Assistant (`-w remote`, PR #195 by tkone88, reworked in review,
+      2026-11-29): an Echo Dot 2 asked for 5289 runs in 170 s (up to 510 a second, each with the error ring) while the
+      openWakeWord app restarted and every run ended at once with `no_wake_word`, until HA's supervisor restarted its core;
+      on the PC's build with a stand-in HA, 131229 runs in 7.6 s.  `core_error` (outside a reply), for -w remote's own
+      stream (IDLE, `run_source` 0: no wake word, button or follow-up; `core_pipeline_finish` now passes 0 for that
+      restart, it said FOLLOW_UP), sets `retry_at`: 1 s doubling to 30 s, 1 s again after a run longer than 30 s, the
+      error ring once a series, none in do not disturb.  A request's failure: the ring as always, the next at once (each
+      needs a person).  `core_pipeline_finish` starts nothing while `retry_at` waits, `pipeline_start` clears it (a run
+      asked for meanwhile: the button, unmute, the link; the review found the Echo deaf for the rest of the wait after
+      such a run ended), `volume_led_thread` (200 ms ticks) starts the run when due, unless muted, unlinked or one
+      streams.  Muted: main's `mics_off`/`mics_on` (b294fa0's review), which the PR had in its own form.  Runs beside a
+      reply keep their bound (3 failures a reply, PR #134).  `tests/fake_ha_remote_retry.py` (the wait at 1 s to 4 s,
+      `HASSMIC_REMOTE_RETRY`); not tried on an Echo with a wake word engine taken away
 - [~] Bluetooth proxy latency (issue #167, 2026-11-12/13): the Idasen desk stutters through a Dot 2, not through an ESP32
       proxy (the report). HA's `idasen_desk` (idasen-ha 3.0, idasen 0.14) moves by a loop: write the target with response
       (bleak 3 picks with-response when the characteristic has it), sleep 100 ms, GATT read of height and speed; the desk

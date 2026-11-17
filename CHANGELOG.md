@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Home Assistant's wake word: a wait after a failed run
+
+- **With Home Assistant's wake word, an Echo no longer floods Home Assistant when its wake word engine is down**
+  (PR #195, by tkone88). The Echo keeps a run open in Home Assistant that waits for the wake word; when Home Assistant
+  ended that run with an error at once (the openWakeWord app restarting, Home Assistant starting), the Echo asked for
+  the next at once: an Echo Dot 2 asked 5289 times in 170 s, up to 510 a second, each with the error ring, until Home
+  Assistant's supervisor restarted its core. Now it waits 1 s, then 2, 4, … up to 30 s, and asks at once again after
+  a run that went well. The error ring shows once for failures in a row, and not with do not disturb on. A request
+  you made that fails still shows the error ring as before. The Echo's own wake word engines are unchanged.
+
 ## 2026-11-29 — Bluetooth: the chime without the voice
 
 - **Keep the chime when a phone connects, drop the spoken words.** "Bluetooth announcements" used to switch off the
