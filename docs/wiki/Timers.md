@@ -12,6 +12,7 @@ finished timer rings, how to stop it, which sound it plays, and how to see runni
 - [How a timer rings](#how-a-timer-rings)
 - [Stopping a ringing timer](#stopping-a-ringing-timer)
 - [The timer sound](#the-timer-sound)
+- [Timer progress on the light ring](#timer-progress-on-the-light-ring)
 - [Timers in Home Assistant](#timers-in-home-assistant)
 - [When something goes wrong](#when-something-goes-wrong)
 
@@ -97,6 +98,17 @@ Whichever sound plays, a stop cuts it off at once, and it pauses while you talk.
 
 Each Echo keeps its own sound. A settings export says which choice is set, but your own sound file stays on the Echo
 it was uploaded to: upload it on each Echo.
+
+## Timer progress on the light ring
+
+**Lights › Timer ring progress** (off by default) fills the ring when an Assist timer starts, then turns LEDs off
+in order as time runs down. The active timer ending first wins. When all timers are paused, the one with the least
+time remaining pulses slowly with its progress frozen. Adding or removing time recalculates the fraction.
+
+Choose a colour and a brightness percentage of the ring's normal level, including automatic dimming. Voice,
+volume, mute and alerts take priority. This requires ESPHome timer events and hardware that supports
+[Light ring live](Light-ring.md), but **Light ring live** itself can stay off. The settings persist; Home Assistant
+still manages the timers.
 
 ## Timers in Home Assistant
 
