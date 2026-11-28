@@ -2,6 +2,23 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-28 — A smoother light band on the Echo Shows
+
+- **The light band along the bottom of the Echo Show's screen no longer steps.** It was the Dots' ring laid out in a
+  line, twelve lights blended across the width, with a hard edge between them, and every animation moved in whole
+  steps. The patterns that are not one colour everywhere (listening, thinking, the end of listening, timers, setup and
+  pairing, calls, the volume bar, identify, a plugin's install waiting for the button) are now drawn for the band
+  itself, pixel by pixel, with the same timings and colours (listening's blue a little dimmer until you speak).
+  Listening fills in from both ends and keeps a cyan core in the middle that swells and shrinks with how loud you
+  speak. Thinking is two wide soft glows drifting across the band at different speeds, in place of twelve lights
+  taking turns. The volume bar ends softly. Your own designs and Home Assistant's light keep the twelve-light layout,
+  blended smoothly across the whole gap between neighbours. The settings page still shows Amazon's patterns as twelve
+  lights, as a design starts from them.
+- **Changes fade quickly (within a quarter of a second), and the band runs at 60 frames a second** on an even beat (30
+  before, and each frame waited a fixed 33 ms after the last was drawn, so any late frame slowed all that followed). A
+  pattern ending, a blink or the next frame of a design is a quick fade, not a snap; your designs' steps soften the
+  same way on the band (not on a Dot's ring).
+
 ## 2026-11-28 — Updates reach an Echo that had a test build left on it
 
 - **An Echo that kept running an old hassmic after updates now runs the update** (issue #251). The guided setup and
@@ -1286,19 +1303,6 @@ Found by a review of the plugin code; nothing of it was known to have been used.
   whose message it was handling. After three such crashes in a day only the wake word engine's plugin starts, and
   the Plugins page says so and offers "Switch plugins on again". Restarts, updates and power cuts are not counted.
 
-## 2026-11-18 — A smoother light band on the Echo Shows
-
-- **The light band along the bottom of the Echo Show's screen no longer steps.** It was the Dots' ring laid out in a
-  line, twelve lights blended across the width, with a hard edge between them, and every animation moved in whole
-  steps. The patterns that are not one colour everywhere (listening, thinking, the end of listening, timers, setup
-  and pairing, calls, the volume bar, identify) are now drawn for the band itself, pixel by pixel, with the same
-  timings and colours. Listening fills in from both ends and keeps a cyan core in the middle that swells and shrinks
-  with how loud you speak. Thinking is two wide soft glows drifting across the band at different speeds, in place of
-  twelve lights taking turns. The volume bar ends softly. Your own designs and Home Assistant's light keep the
-  twelve-light layout, blended smoothly across the whole gap between neighbours.
-- **Changes fade in about 40 ms, and the band runs at 60 frames a second** on an even beat (30 before, and each frame
-  waited a fixed 33 ms after the last was drawn, so any late frame slowed all that followed). A pattern ending, a blink
-  or the next frame of a design is a quick fade, not a snap.
 ## 2026-11-18 — Plugins, a first step (experimental)
 
 - **Programs by others can run beside hassmic, each in a sandbox.** A plugin is a feature that its author keeps

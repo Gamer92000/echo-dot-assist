@@ -197,6 +197,10 @@ int main(int argc, char **argv)
     ring_unset("active-start"); ring_set("active-thinking"); ms(300);
     c = px_at(480);
     check(b_(c) > 100 && r_(c) < 160, "thinking: blue");
+    ms(6000);                                       /* past 5.95 s every pixel's distance to the bright glow had come
+                                                       out wrong (fmodf of a negative) and the glow was gone */
+    { int top = 0; for (int x = 2; x < W; x += 4) { int g = g_(px_at(x)); if (g > top) top = g; }
+      check(top > 230, "thinking for 6 s: the bright glow still on the band"); }
     ring_set("volume_step-40"); ms(450);      /* the LEDs ease (SMOOTH_MS): settled after ~250 ms */
     check(px_at(100) == 0xffffff && px_at(250) == 0xffffff && px_at(600) == 0,
           "volume over thinking: 40 % of the LEDs white from the left, the rest dark");
@@ -260,8 +264,10 @@ int main(int argc, char **argv)
     check(px_at(440) == 0xff0000 && px_at(360) == 0 && px_at(520) == 0, "volume: the fill in the design's first frame's colours");
     ring_unset("volume_step-50"); ring_unset("active-thinking");
     ring_set("active-end");
-    WAIT(px_at(40) == 0xffffff);
-    check(px_at(40) == 0xffffff, "a design played once: shows");
+    /* white within 0xf0: its 300 ms leave the fade (SMOOTH_MS) ~110 ms to get there, exact white ~250 ms */
+#define WHITEISH(v) ((v) >= 0 && r_(v) >= 0xf0 && g_(v) >= 0xf0 && b_(v) >= 0xf0)
+    WAIT(WHITEISH(px_at(40)));
+    check(WHITEISH(px_at(40)), "a design played once: shows");
     WAIT(px_at(40) == 0);
     check(px_at(40) == 0, "... and is gone after its 300 ms");
     const char *held = "name Held\nleds 12\nloop 0\n200:00FF00,00FF00,00FF00,00FF00,00FF00,00FF00,00FF00,00FF00,00FF00,00FF00,00FF00,00FF00\n";
@@ -333,6 +339,11 @@ int main(int argc, char **argv)
     WAIT(px_at(40) == 0x00ffff && px_at(600) == 0);
     check(px_at(40) == 0x00ffff && px_at(600) == 0, "the replies' own volume: cyan");
     ring_unset("hassmic_assist_50"); ms(500);
+
+    ring_set("wait"); ms(400);                      /* a plugin's install waiting for the button */
+    { int lit = 0; for (int x = 2; x < W; x += 4) { long v = px_at(x); lit += g_(v) > 128 && b_(v) > 128 && r_(v) < 60; }
+      check(lit >= 50 && lit <= 70, "a plugin's install waiting: a cyan run three twelfths of the band wide"); }
+    ring_unset("wait"); ms(500);
 
     long n = nframes(); ms(500);
     check(nframes() == n, "nothing moving: no frames sent");
