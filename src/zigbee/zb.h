@@ -85,6 +85,8 @@ struct zb {
     uint32_t nwk_fc, nwk_fc_saved;      /* our NWK frame counter, and what the state file says it may reach */
     uint32_t aps_fc;
     uint8_t nwk_seq, mac_seq, aps_seq, zdo_seq, zcl_seq, rreq_id;
+    int stopping;                       /* the last save of a clean stop: it keeps the sequence numbers (store.c) */
+    int seqs_taken;                     /* store_load took them: zigbeed saves at once, so a crash does not take them twice */
     uint8_t update_id;
     uint32_t channel_mask;              /* deCONZ's; formation picks from it */
     int predefined_pan;

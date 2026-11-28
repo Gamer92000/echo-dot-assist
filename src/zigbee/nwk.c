@@ -31,9 +31,10 @@
 #define MTO_MS 60000
 #define JOINER_MS 60000                 /* a joiner that has not proven the network key by then is forgotten */
 #define ROUTE_MS 300000                 /* a route not used for 5 min is gone */
+#define PEND_MS 4000                    /* a frame without a route waits this long for a route discovery's answer */
 
 static struct bt { uint16_t src; uint8_t seq; int64_t until; } btt[ZB_BCAST_SLOTS];
-static struct disc { uint16_t orig, dst; uint8_t id; uint16_t back; uint8_t cost; int64_t until; int ours; } disc[ZB_DISC_SLOTS];
+static struct disc { uint16_t orig, dst; uint8_t id; uint16_t back; uint8_t cost; int64_t until; int ours; int64_t at; } disc[ZB_DISC_SLOTS];
 static struct pend {
     uint8_t used; uint16_t dst; uint64_t dst_ieee; uint8_t a[110]; uint8_t n; int secure; uint8_t radius;
     void (*done)(int, void *); void *arg; int64_t until;
@@ -55,6 +56,14 @@ struct node *node_by_ieee(uint64_t ieee)
     return NULL;
 }
 
+/* a fresh entry: no route (next_hop 0xFFFF; a 0 left by memset was a route through 0x0000, ourselves for the
+ * coordinator, and taken as fresh while the clock since boot was under ROUTE_MS), no parent, no address yet */
+static void node_init(struct node *n, uint64_t ieee)
+{
+    memset(n, 0, sizeof *n);
+    n->used = 1; n->ieee = ieee; n->nwk = 0xFFFE; n->next_hop = 0xFFFF; n->parent = 0xFFFF;
+}
+
 struct node *node_add(uint64_t ieee, uint16_t nwk)
 {
     struct node *n = node_by_ieee(ieee);
@@ -68,8 +77,7 @@ struct node *node_add(uint64_t ieee, uint16_t nwk)
         for (i = 0; i < zb.nnodes && zb.nodes[i].used; i++) ;
         if (i == zb.nnodes) { if (zb.nnodes == ZB_MAX_NODES) return NULL; zb.nnodes++; }
         n = &zb.nodes[i];
-        memset(n, 0, sizeof *n);
-        n->used = 1; n->ieee = ieee; n->nwk = 0xFFFE; n->next_hop = 0xFFFF; n->parent = 0xFFFF;
+        node_init(n, ieee);
     }
     if (nwk < 0xFFF8 && n->nwk != nwk) {
         struct node *o = node_by_nwk(nwk);
@@ -345,7 +353,7 @@ static uint16_t next_hop(uint16_t dst, struct node **dn)
     if (d && d->child) return dst;
     if (d && link_up(d)) return dst;
     if (dst == 0x0000 && zb.mto_next != 0xFFFF) return zb.mto_next;
-    if (d && d->next_hop != 0xFFFF && now_ms() - d->route_at < ROUTE_MS) return d->next_hop;
+    if (d && d->next_hop != 0xFFFF && d->next_hop != zb.nwk && now_ms() - d->route_at < ROUTE_MS) return d->next_hop;
     if (zb.role == R_ROUTER && dst == zb.parent && zb.parent != 0xFFFF) return zb.parent;   /* until links are known */
     return 0xFFFF;
 }
@@ -384,11 +392,11 @@ int nwk_send(uint16_t dst, uint64_t dst_ieee, const uint8_t *a, size_t n, int se
         }
     }
     if (next == 0xFFFF) {
-        /* no route: kept until a route discovery finds one, 4 s at most */
+        /* no route: kept until a route discovery finds one, PEND_MS at most */
         int i;
         for (i = 0; i < ZB_PENDING_MAX && pend[i].used; i++) ;
         if (i == ZB_PENDING_MAX || n > sizeof pend[i].a) { if (done) done(APS_ST_NO_ROUTE, arg); return -1; }
-        pend[i] = (struct pend){ 1, dst, dst_ieee, { 0 }, (uint8_t)n, secure, h.radius, done, arg, now_ms() + 4000 };
+        pend[i] = (struct pend){ 1, dst, dst_ieee, { 0 }, (uint8_t)n, secure, h.radius, done, arg, now_ms() + PEND_MS };
         memcpy(pend[i].a, a, n);
         route_discovery(dst, dst_ieee);
         return 0;
@@ -475,8 +483,11 @@ static struct disc *disc_new(void)
 static void route_discovery(uint16_t dst, uint64_t dst_ieee)
 {
     int64_t now = now_ms();
+    /* one discovery for every frame that waits on it: a new one only once ours for dst was answered (its entry closed
+     * by the reply) or is as old as a waiting frame's time; after that its 10 s entry only drops late copies, and a
+     * request that was lost (a neighbour that took it for one it had seen) no longer failed every retry for 10 s */
     for (int i = 0; i < ZB_DISC_SLOTS; i++)
-        if (disc[i].ours && disc[i].until > now && disc[i].dst == dst) { pending_soon(now + 4000); return; }
+        if (disc[i].ours && disc[i].until > now && disc[i].dst == dst && now - disc[i].at < PEND_MS) { pending_soon(now + PEND_MS); return; }
     uint8_t c[16], *p = c;
     *p++ = NC_RREQ;
     *p++ = dst_ieee ? 1 << 5 : 0;
@@ -484,9 +495,9 @@ static void route_discovery(uint16_t dst, uint64_t dst_ieee)
     p = wr16(p, dst); *p++ = 0;
     if (dst_ieee) p = wr64(p, dst_ieee);
     struct disc *d = disc_new();
-    *d = (struct disc){ zb.nwk, dst, zb.rreq_id, 0xFFFF, 0, now + 10000, 1 };
+    *d = (struct disc){ zb.nwk, dst, zb.rreq_id, 0xFFFF, 0, now + 10000, 1, now };
     nwk_send_cmd(NWK_BCAST_ROUTERS, c, (size_t)(p - c), 1, MAX_RADIUS, 0, 0);
-    pending_soon(now + 4000);
+    pending_soon(now + PEND_MS);
 }
 
 static void mto_send(void *unused)
@@ -765,7 +776,7 @@ static void child_new_address(struct node *c)
 
 static void conflict_report(uint16_t addr)
 {
-    static int64_t last; static uint16_t last_addr;
+    static int64_t last; static uint16_t last_addr = 0xFFFF;   /* (none yet: 0 held back a report about 0x0000) */
     int64_t now = now_ms();
     if (addr == last_addr && now - last < 30000) return;     /* once per address and half minute */
     last = now; last_addr = addr;
@@ -787,7 +798,7 @@ void nwk_address_seen(uint16_t nwk, uint64_t ieee)
     }
     struct node *o = node_by_nwk(nwk);
     int64_t now = now_ms();
-    if (o && o->ieee && o->ieee != ieee && o->used && (now - o->seen < 120000 || now - o->heard < 120000) && zb.role != R_ENDDEV) {
+    if (o && o->ieee && o->ieee != ieee && o->used && (now - o->seen < 120000 || (o->heard && now - o->heard < 120000)) && zb.role != R_ENDDEV) {
         /* both heard lately: not a move but a conflict.  A sleepy child of ours: we give it a new address; else
          * everybody is told and each holder that is not the coordinator moves */
         if (o->child && !(o->cap & 0x08)) { child_new_address(o); node_add(ieee, nwk); return; }
@@ -1080,7 +1091,11 @@ void nwk_rx(const uint8_t *in, size_t n, uint16_t mac_src, uint64_t mac_ext, int
     int mine = h.dst == zb.nwk || (bc && (h.dst == NWK_BCAST_ALL || h.dst == NWK_BCAST_RXON || (h.dst == NWK_BCAST_ROUTERS && zb.role != R_ENDDEV)))
              || (zb.state == NS_JOINING && h.dst_ieee == zb.ieee);
     if (h.fcf & 1 << 10 && !bc && h.dst != zb.nwk) mine = 0;
-    if (bc && zb.role != R_ENDDEV && h.radius > 1 && zb.state == NS_CONNECTED) {
+    /* a route request is relayed by command() alone, with its path cost added: relayed here as well, as it came, its
+     * copy went out first and every router after the first hop dropped the one with the cost as seen, so a path's
+     * cost never counted past one hop (two copies of every request in each capture) */
+    int rreq = type == NF_CMD && pn && f[po] == NC_RREQ;
+    if (bc && !rreq && zb.role != R_ENDDEV && h.radius > 1 && zb.state == NS_CONNECTED) {
         /* relayed once, as it came, secured anew */
         h.radius--;
         uint8_t g[ZB_MAX_FRAME];
@@ -1154,7 +1169,7 @@ static void command(uint8_t *f, size_t fl, struct nhdr *h, const uint8_t *c, siz
             struct disc *d = disc_find(h->src, id);
             if (d && d->cost <= cost) return;
             if (!d) d = disc_new();
-            *d = (struct disc){ h->src, dst, id, mac_src, cost, now + 10000, 0 };
+            *d = (struct disc){ h->src, dst, id, mac_src, cost, now + 10000, 0, now };
             if (dst == 0x0000) { zb.mto_next = mac_src; zb.mto_cost = cost; zb.rr_needed = (opt & 0x18) == 0x08; }
             struct node *cn = node_by_nwk(dst);
             if (cn) { cn->next_hop = mac_src; cn->route_cost = cost; cn->route_at = now; }
@@ -1162,7 +1177,7 @@ static void command(uint8_t *f, size_t fl, struct nhdr *h, const uint8_t *c, siz
                 uint8_t r[16]; memcpy(r, c, n < 16 ? n : 16); r[5] = cost;
                 struct nhdr hh = *h; hh.radius--;
                 uint8_t g[ZB_MAX_FRAME]; size_t m = frame(g, &hh, r, n < 16 ? n : 16, 1);
-                if (m) bcast(g, m, 0);
+                if (m) bcast(g, m, 1);
             }
             return;
         }
@@ -1171,7 +1186,7 @@ static void command(uint8_t *f, size_t fl, struct nhdr *h, const uint8_t *c, siz
         struct disc *d = disc_find(h->src, id);
         if (d && d->cost <= cost) return;
         if (!d) d = disc_new();
-        *d = (struct disc){ h->src, dst, id, mac_src, cost, now + 10000, 0 };
+        *d = (struct disc){ h->src, dst, id, mac_src, cost, now + 10000, 0, now };
         struct node *on = node_by_nwk(h->src);
         if (!on && h->src_ieee) on = node_add(h->src_ieee, h->src);
         if (on) { on->next_hop = mac_src; on->route_cost = cost; on->route_at = now; }
@@ -1188,7 +1203,7 @@ static void command(uint8_t *f, size_t fl, struct nhdr *h, const uint8_t *c, siz
             uint8_t r[16]; memcpy(r, c, n < 16 ? n : 16); r[5] = cost;
             struct nhdr hh = *h; hh.radius--;
             uint8_t g[ZB_MAX_FRAME]; size_t m = frame(g, &hh, r, n < 16 ? n : 16, 1);
-            if (m) bcast(g, m, 0);
+            if (m) bcast(g, m, 1);
         }
         return;
     }
@@ -1202,12 +1217,16 @@ static void command(uint8_t *f, size_t fl, struct nhdr *h, const uint8_t *c, siz
             /* a node we do not know by EUI-64: an entry by address alone, for its route */
             int i; for (i = 0; i < zb.nnodes && zb.nodes[i].used; i++) ;
             if (i == zb.nnodes && zb.nnodes < ZB_MAX_NODES) zb.nnodes++;
-            if (i < zb.nnodes) { rn = &zb.nodes[i]; memset(rn, 0, sizeof *rn); rn->used = 1; rn->nwk = resp; rn->parent = 0xFFFF; }
+            if (i < zb.nnodes) { rn = &zb.nodes[i]; node_init(rn, 0); rn->nwk = resp; }
         }
         if (rn && (rn->next_hop == 0xFFFF || cost <= rn->route_cost || now - rn->route_at > ROUTE_MS)) {
             rn->next_hop = mac_src; rn->route_cost = cost; rn->route_at = now;
         }
-        if (orig == zb.nwk) { flush_pending(resp); return; }
+        if (orig == zb.nwk) {
+            struct disc *ours = disc_find(zb.nwk, id);
+            if (ours) ours->ours = 0;                /* answered: the next frame without a route asks anew */
+            flush_pending(resp); return;
+        }
         struct disc *d = disc_find(orig, id);
         if (!d || d->back == 0xFFFF) return;
         uint8_t r[24]; size_t rl = n < 24 ? n : 24; memcpy(r, c, rl); r[7] = cost;

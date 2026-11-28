@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Echo 4: Zigbee devices reachable right after a start
+
+- **In the first five minutes after the Echo 4 started, the Zigbee coordinator could lose its way to a device** it
+  had to look up anew (a device behind a router, after ZHA's backup was restored onto it): it sent to itself
+  instead, and Home Assistant's command failed. Fixed.
+- **Right after the Zigbee stack restarted, its first requests could go unanswered**: it could start its numbering
+  where it had just been, and the routers took the new requests for ones they had already seen. It now carries
+  on from where it stopped. A request that got lost no longer makes every retry in the next 10 seconds fail too.
+
 ## 2026-11-28 — A smoother light band on the Echo Shows
 
 - **The light band along the bottom of the Echo Show's screen no longer steps.** It was the Dots' ring laid out in a

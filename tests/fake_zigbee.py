@@ -49,6 +49,12 @@ def interviewed(d):
     return d.status == zigpy.device.Status.ENDPOINTS_INIT
 
 
+# zigbeed's clock as just after boot (its CLOCK_MONOTONIC from 30 s at every start): CI's machines are minutes old, a
+# PC hours, and a time that starts at 0 for "never" passes on the one and not the other (CI, 2026-11-28: the route to
+# the end device after ZHA's backup pointed at the coordinator itself)
+CLOCK_MS = "30000"
+
+
 class Zigbeed:
     def __init__(self, tmp, name, role, extra=()):
         self.dir = os.path.join(tmp, name); os.makedirs(self.dir, exist_ok=True)
@@ -59,7 +65,7 @@ class Zigbeed:
     def start(self):
         self.ctl = os.path.join(os.path.dirname(self.dir), f"{self.name}.ctl")
         args = [BIN, "-r", self.role, "-R", self.sock, "-d", self.dir, "-C", self.ctl] + (["-H", self.host] if self.role == "coordinator" else []) + self.extra
-        self.p = subprocess.Popen(args, stderr=self.log, stdout=self.log, env=dict(os.environ, ZIGBEED_ROTATE_MS="4000"))
+        self.p = subprocess.Popen(args, stderr=self.log, stdout=self.log, env=dict(os.environ, ZIGBEED_ROTATE_MS="4000", ZIGBEED_CLOCK_MS=CLOCK_MS))
 
     def ctl_cmd(self, line):
         c = socket.socket(socket.AF_UNIX); c.settimeout(3); c.connect(self.ctl); c.sendall(line.encode() + b"\n")
@@ -301,6 +307,8 @@ async def main():
         await asyncio.sleep(1)
         app = await asyncio.wait_for(zigpy_app(tmp, TCP), 60)
         check(app.state.network_info.pan_id == ni.pan_id and app.state.network_info.channel == 15, "after the coordinator's restart: the same network")
+        check("sequence numbers carried on from a clean stop" in C.text(), "and its sequence numbers carried on (a neighbour drops a "
+              "broadcast whose number it took in the last 9 s)")
         r2 = app.get_device(ieee=r.ieee) if r else None
         if r2:
             res = await asyncio.wait_for(r2.endpoints[1].basic.read_attributes(["manufacturer"], allow_cache=False), 20)

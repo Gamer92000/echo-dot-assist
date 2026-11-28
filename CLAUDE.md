@@ -66,7 +66,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # APS fragments both ways, a Green Power switch through R's proxy (zigpy's
                                              # sink; frames injected: zbair Air.inject), an address conflict, a key
                                              # rotation (ZIGBEED_ROTATE_MS), ZHA's backup restored on a wiped C, the
-                                             # deCONZ watchdog, a PAN ID conflict
+                                             # deCONZ watchdog, a PAN ID conflict; zigbeed's clock as just after boot
+                                             # (ZIGBEED_CLOCK_MS 30 s, both Zigbee tests: CI's machines are minutes old)
 .venv/bin/python tests/fake_zigbee_z2m.py     # zigbeed against Zigbee2MQTT's library (tests/zigbee-js, npm ci): its deconz
                                              # adapter on our coordinator; zigbee-on-host as the trust center our router
                                              # joins, an end device joining through our router

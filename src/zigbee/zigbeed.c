@@ -23,7 +23,19 @@ void nwk_resume_enddev(void);
 static volatile sig_atomic_t stop;
 static void on_term(int s) { (void)s; stop = 1; }
 
-int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+/* CLOCK_MONOTONIC: the time since boot.  ZIGBEED_CLOCK_MS (tests) makes it read that many ms at its first reading
+ * (early in main()):
+ * an Echo just booted, or a fresh CI machine, where a 0 that stands for "never" is not yet minutes in the past (a route
+ * reply's entry kept a next hop of 0x0000 for the first 5 min after boot: tests/fake_zigbee.py passed on a PC up for
+ * hours and failed on CI) */
+int64_t now_ms(void)
+{
+    static int64_t shift; static int known;
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    int64_t ms = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+    if (!known) { const char *e = getenv("ZIGBEED_CLOCK_MS"); shift = e && atoll(e) > 0 ? ms - atoll(e) : 0; known = 1; }
+    return ms - shift;
+}
 
 void logf_(const char *fmt, ...)
 {
@@ -294,6 +306,7 @@ int main(int argc, char **argv)
      * a restart counting from 1 again went unanswered (tests/fake_zigbee.py, "the router still answers", under load) */
     zb.rreq_id = (uint8_t)zb_random();
     int was = store_load();
+    if (zb.seqs_taken) zb_save();      /* the clean stop's numbers used up: a crash in the next seconds starts random */
     if (zb.role != R_COORD && epan) zb.epan = epan;
 
     for (int tries = 0; rcp_open(rcp); tries++) {
@@ -337,6 +350,7 @@ int main(int argc, char **argv)
         if (dz_client >= 0 && p[2].revents) dz_input(dz_client);
         if (cs >= 0 && p[3].revents) ctl_serve(cs);
     }
+    zb.stopping = 1;                    /* (store.c: the sequence numbers go into this save only) */
     zb_save();
     LOG("stopped");
     return 0;

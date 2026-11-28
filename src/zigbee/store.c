@@ -45,6 +45,13 @@ void store_save(void)
         fprintf(f, " %u %04x %u %u\n", n->timeout_s, n->parent, n->nwk_fc, n->fc_known);
     }
     gp_save(f);
+    /* the sequence numbers, on a clean stop only: a neighbour drops a broadcast whose (source, number) it took in the
+     * last 9 s, an APS frame whose counter in the last 12 s, a route request whose id in the last 10 s, so a start
+     * within that time from fresh random numbers lost what fell among the last ones (CI 2026-11-28: the route request
+     * after a restart went unanswered).  Continued after a clean stop; after a crash or a power cut the file is an
+     * earlier save's, its numbers maybe the very ones just sent: random then, as before.  Taken once: zigbeed saves
+     * again as soon as it loaded them (without the line), a router with no other save for 10 min included */
+    if (zb.stopping) fprintf(f, "seqs %u %u %u %u %u %u\n", zb.nwk_seq, zb.mac_seq, zb.aps_seq, zb.zdo_seq, zb.zcl_seq, zb.rreq_id);
     if (zb.have_prev_key && zb.prev_key_until > now_ms()) {
         fprintf(f, "prevkey "); hexout(f, zb.prev_key, 16); fprintf(f, " %u %lld\n", zb.prev_key_seq, (long long)(zb.prev_key_until - now_ms()));
     }
@@ -86,6 +93,15 @@ int store_load(void)
         else if (!strcmp(k, "depth")) zb.depth = (uint8_t)atoi(v);
         else if (!strcmp(k, "joined")) zb.joined = atoi(v);
         else if (!strcmp(k, "prefer") && sscanf(v, "%llx", &x) == 1) zb.prefer_epan = x;
+        else if (!strcmp(k, "seqs")) {
+            unsigned s[6];
+            if (sscanf(line, "seqs %u %u %u %u %u %u", &s[0], &s[1], &s[2], &s[3], &s[4], &s[5]) == 6) {
+                zb.nwk_seq = (uint8_t)s[0]; zb.mac_seq = (uint8_t)s[1]; zb.aps_seq = (uint8_t)s[2];
+                zb.zdo_seq = (uint8_t)s[3]; zb.zcl_seq = (uint8_t)s[4]; zb.rreq_id = (uint8_t)s[5];
+                zb.seqs_taken = 1;
+                LOG("store: sequence numbers carried on from a clean stop");
+            }
+        }
         else if (!strcmp(k, "ep")) {
             int i; char hx[200];
             if (sscanf(line, "ep %d %199s", &i, hx) == 2 && i >= 0 && i < ZB_EP_SLOTS) {

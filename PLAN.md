@@ -6525,6 +6525,29 @@ as border router/coordinator and as a plain router extending a network.
       overflows (source-routed frames, route record relays, a long ZCL read answer), route replies not hop by hop,
       link status of 27+ entries never sent, multicast's control byte dropped when relayed, a radio source-match
       entry left behind, a hop table reused while in flight, a late transmit confirm shifting every callback.
+      CI (2026-11-28): tests/fake_zigbee.py failed with the whole suite in 4 of 5 runs and once alone too; CI's
+      test-logs artifact (zigbee-failed.pcap, zigpy's log) showed three bugs, none of them the test's.  A route
+      reply for a node known by address alone made its entry by memset: next hop 0x0000, the coordinator itself, and
+      `route_at` 0 taken as fresh while the clock since boot was under ROUTE_MS (5 min): a fresh CI machine, or an
+      Echo just booted, sent ZHA's leave to the end device after a backup restore to its own address (MAC no ack),
+      a PC up for hours never did (`node_init`; `next_hop` never ours).  A restart within 9-12 s from fresh random
+      sequence numbers could repeat the last ones sent, which neighbours still held: the router dropped the route
+      request as seen (now carried over a clean stop, `seqs` in zb.state; random after a crash as before).  And a
+      route discovery held back every new one for its destination for 10 s, answered or not: a lost request failed
+      every retry (now only while it waits, PEND_MS, and unanswered).  Reproduced on the PC without load by
+      ZIGBEED_CLOCK_MS (zigbeed's clock from 30 s at each start), which both Zigbee tests now set.  A start with no
+      state (a wipe, ZHA's backup restored) still begins at random numbers and can lose its first request to a
+      neighbour's tables (46187355278's leave: R took the request id for one it held and never answered); the retry
+      asks anew now.  The review also found: route requests relayed twice by every router (the plain broadcast
+      relay's copy, cost unchanged, went first, and the next routers dropped command()'s with the cost: the cost
+      a request carried never counted past one hop; now command() alone, repeated as broadcasts are), a `heard` of 0 taken as
+      heard in the last 2 min (address conflicts), the conflict report's 0 for "none yet", and the clean stop's
+      numbers taken twice if zigbeed fell within seconds of a clean start (used up by a save at once).
+- [ ] **Zigbee: routes by cost.**  A route request now carries its path's cost, but every later copy of it is
+      dropped by the broadcast table (`btt_seen` in `nwk_rx`) before command()'s discovery table could compare
+      costs, so the first copy to arrive wins, not the cheapest.  Let route requests past the broadcast table to the
+      discovery table's own duplicate and cost check (the destination answers a cheaper one again); needs a test
+      with two paths of different cost (zbair links with different LQI).  Nothing depends on it in a two-hop network.
 - [ ] **Home Assistant's OTBR add-on with the Echo as its remote radio.**  It refuses Amazon's RCP and takes no skip
       parameter: with our own radio program, which has both in software ("Thread 1.4" below, Phase 1).  Not on the
       owner's Home Assistant (Docker, no add-ons): someone else's, or OTBR's own Docker image against port 28934.

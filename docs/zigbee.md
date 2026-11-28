@@ -32,7 +32,7 @@ as a client of the RCP like our Thread border router.
 | ZDO (`zdo.c`) | NWK/IEEE address (ours and our sleeping children's), node, power, simple descriptors, active endpoints (a router's 1 and 242), match descriptor (router), device announce, system server discovery, Mgmt_Lqi, Mgmt_Rtg, Mgmt_Leave, Mgmt_Permit_Joining (0xFF taken as 254 s, R21), Mgmt_NWK_Update (energy scan from timers, unicast only, the network's once per 10 s; channel change) |
 | ZCL (`zdo.c`) | a router's Basic cluster (read, discover attributes) and Identify, default responses |
 | Host (`deconz.c`) | parameters, network state, APS data request/confirm/indication queues (indications up to 1024 bytes), endpoint slots (four), permit joining, install-code keys (link key parameter), neighbor restore, Green Power frames passed on, MAC poll indications (a child's poll, once a minute each), the watchdog (run out: the host's connection ends) |
-| State (`store.c`) | `zb.state` in the role's folder: the network, keys, every node (its key, the frame counter last heard), the NWK frame counter saved 4096 ahead, the router's choice of network and proxy table; a joiner that never proved the network key is not kept, and forgotten after 60 s |
+| State (`store.c`) | `zb.state` in the role's folder: the network, keys, every node (its key, the frame counter last heard), the NWK frame counter saved 4096 ahead, the sequence numbers after a clean stop (a neighbour drops a broadcast, APS frame or route request whose number it saw in the last 9 to 12 s: a quick restart from random ones could repeat the last), the router's choice of network and proxy table; a joiner that never proved the network key is not kept, and forgotten after 60 s |
 
 ## Security
 

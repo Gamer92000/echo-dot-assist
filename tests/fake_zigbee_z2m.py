@@ -14,6 +14,8 @@ from zbair import Air
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JS = os.path.join(ROOT, "tests", "zigbee-js")
 BIN = os.path.join(ROOT, "build", "zigbeed-host")
+# zigbeed's clock as just after boot, as tests/fake_zigbee.py: a "never" kept as 0 is not yet minutes old there
+ZB_ENV = dict(os.environ, ZIGBEED_CLOCK_MS="30000")
 fails = 0
 
 
@@ -60,13 +62,13 @@ async def deconz(tmp, logs):
     air.link("C", "R", 230)
     await air.start()
     cl = open(os.path.join(logs, "zigbee-z2m-C.log"), "w"); rl = open(os.path.join(logs, "zigbee-z2m-R.log"), "w")
-    c = subprocess.Popen([BIN, "-r", "coordinator", "-R", os.path.join(tmp, "C.rcp"), "-d", os.path.join(tmp, "Cd"), "-H", os.path.join(tmp, "C.host")], stderr=cl)
+    c = subprocess.Popen([BIN, "-r", "coordinator", "-R", os.path.join(tmp, "C.rcp"), "-d", os.path.join(tmp, "Cd"), "-H", os.path.join(tmp, "C.host")], stderr=cl, env=ZB_ENV)
     os.makedirs(os.path.join(tmp, "Cd"), exist_ok=True); os.makedirs(os.path.join(tmp, "Rd"), exist_ok=True)
     await asyncio.sleep(1)
     srv = await forward(os.path.join(tmp, "C.host"), 17371)
     p = await herdsman("deconz", 17371, os.path.join(tmp, "z2m1"), 30, open(os.path.join(logs, "zigbee-z2m-deconz.log"), "w"))
     await asyncio.sleep(8)
-    r = subprocess.Popen([BIN, "-r", "router", "-R", os.path.join(tmp, "R.rcp"), "-d", os.path.join(tmp, "Rd")], stderr=rl)
+    r = subprocess.Popen([BIN, "-r", "router", "-R", os.path.join(tmp, "R.rcp"), "-d", os.path.join(tmp, "Rd")], stderr=rl, env=ZB_ENV)
     ev = await events(p)
     for x in (r, c): x.terminate(); x.wait(5)
     srv.close(); await air.stop()
@@ -91,11 +93,11 @@ async def zoh(tmp, logs):
     p = await herdsman("zoh", 17372, os.path.join(tmp, "z2m2"), 50, open(os.path.join(logs, "zigbee-z2m-zoh.log"), "w"))
     await asyncio.sleep(6)
     rl = open(os.path.join(logs, "zigbee-z2m-zoh-R.log"), "w")
-    r = subprocess.Popen([BIN, "-r", "router", "-R", os.path.join(tmp, "R2.rcp"), "-d", os.path.join(tmp, "R2d")], stderr=rl)
+    r = subprocess.Popen([BIN, "-r", "router", "-R", os.path.join(tmp, "R2.rcp"), "-d", os.path.join(tmp, "R2d")], stderr=rl, env=ZB_ENV)
     await asyncio.sleep(14)
     os.makedirs(os.path.join(tmp, "E2d"), exist_ok=True)
     el = open(os.path.join(logs, "zigbee-z2m-zoh-E.log"), "w")
-    e = subprocess.Popen([BIN, "-r", "enddevice", "-R", os.path.join(tmp, "E2.rcp"), "-d", os.path.join(tmp, "E2d")], stderr=el)
+    e = subprocess.Popen([BIN, "-r", "enddevice", "-R", os.path.join(tmp, "E2.rcp"), "-d", os.path.join(tmp, "E2d")], stderr=el, env=ZB_ENV)
     ev = await events(p)
     for x in (e, r): x.terminate(); x.wait(5)
     await air.stop()
