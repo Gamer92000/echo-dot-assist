@@ -1,6 +1,7 @@
 #include "settings.h"
 #include "board.h"
 #include "core.h"
+#include "plugin.h"
 #include "a2dp.h"
 #include "arb.h"
 #include "dropin.h"
@@ -24,6 +25,8 @@
 #include "wifimotion.h"
 #include "statefile.h"
 #include "buttons.h"
+#include "hfp.h"
+#include "radio.h"
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -34,9 +37,7 @@
 const char *const denoise_names[4] = { "Off", "Low", "Medium", "High" };
 static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
 static const char *const arb_modes[2] = { "hassmic", "kiosk" };            /* ARB_HASSMIC, ARB_KIOSK */
-static const char *const wake_engines[3] = { "amazon", "microwakeword", "homeassistant" };  /* WAKE_AMAZON, WAKE_MWW, WAKE_HA */
 static const char *const dropin_answers[2] = { "auto", "ask" };          /* dropin_ask() 0, 1 */
-static const char *const call_mics[2] = { "call", "assistant" };         /* call_mic_source() 1, 0 */
 static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" };    /* TIMER_SOUND_* */
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
@@ -70,11 +71,21 @@ static _Atomic int duck_db = 16;                        /* music_duck: what the 
 static int bt_audio = 1, bt_speaker, whisper = 1;      /* features kept here; bt_speaker's default: settings_load */
 static int bt_proxy = 1;                                /* on: what every Echo did before the switch came (issue #152) */
 static int light_sensor;                                /* off: auto brightness moved the level in HA's history all day (forum, 2026-10-15) */
+#ifndef WIFI_ROAMING
+#define WIFI_ROAMING 0                  /* the Makefile's: 1 where device.conf has WIFI_SERVICE (root stops wifisvc, roam.sh roams) */
+#endif
 static int kiosk_net = 1;                                 /* lockdown.sh reads it from state/config */
+static int wifi_roam = 1;                                 /* root's roam.sh reads it from state/config */
 static int kiosk_mic;                                     /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
 static int kiosk_cam;                                     /* off: and CAMERA */
 static int kiosk_dlna;                                    /* off: lockdown.sh admits the app's DLNA renderer only on "=on" */
+static int thread_nat64, thread_pd, thread_csl;            /* off: root's main.sh reads them (radio_watch) */
+static int radio_program;                                  /* 0 ours (gprcp), 1 Amazon's ot-rcp: main.sh radio_watch */
+static const char *const radio_programs[] = { "ours", "amazon" };
 static int bt_stay;                                     /* a2dp.c gets it only while the feature is on: off drops the link */
+static int plugins;                                     /* off: no plugin runs (plugin.h, docs/plugins.md) */
+static int community;                                   /* off: only official plugins are installed and run (plugin_community) */
+static int loading;                                     /* settings_load reads state/config (put) */
 static int wake_events;                                 /* off: an event per near miss is HA history most homes never read */
 static int request_text;                                /* off: what people say kept in HA's history is theirs to choose */
 static int ring_live;                                   /* off: thirteen more entities only for those who want them */
@@ -106,8 +117,8 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
-          WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, CALL_MIC, UPDATES, HTTPS_VERIFY, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+          WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
           VOL_EVEN, NSET };
@@ -149,6 +160,10 @@ static const struct setting table[NSET] = {
     /* buttons.c keeps it: double press of the action button = next, triple = previous; a single press waits 450 ms */
     [MULTI_PRESS] = { "multi_press", "Double and triple press of the action button", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     [STOP_ENDS]   = { "stop_ends_listening", "Stop after the wake word ends listening", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c core_transcript (issue #240): "<wake word>, answer" answers a ringing Drop In or plugin's call too, in a run
+     * this Echo's own wake word began.  No entity in Home Assistant (the page, an import, a preset set it): Home
+     * Assistant may not grant itself what it lets it do (SECURITY.md) */
+    [ANSWER_VOICE] = { "answer_by_voice", "Answer calls by voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* main.c: the request's audio from the wake word on (replay_whole); not with Home Assistant's wake word */
     [WAKE_IN_REQ] = { "wake_word_in_request", "Wake word in the request", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* micend.c, issue #66: ESPHome only (Wyoming has no end of audio here) */
@@ -182,6 +197,10 @@ static const struct setting table[NSET] = {
     /* the screen's timeout in place of stock's 5 min (mic off and Do not disturb: 1 min at most); 0 never: ring_band.c
      * sets it, or with the clock on over our own screen, the UI counts it */
     [SCR_SLEEP]   = { "screen_sleep_minutes", "Screen sleeps after", "Lights", "min", S_INT, 0, 120, 1, 0 },
+    /* screen.c, ring_band.c, the UI's face.c: Wi-Fi motion (wifimotion.c) as activity for that timeout, and a dark
+     * screen woken by motion; listed where the Echo has both, the page shows them while Wi-Fi motion is on */
+    [SCR_MOTION_KEEP] = { "screen_motion_keep", "Motion keeps the screen on", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [SCR_MOTION_WAKE] = { "screen_motion_wake", "Motion wakes the screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [ARB]         = { "arbitration", "Wake word arbitration with other Echos", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* arb.c keeps them in memory, state/config on disk: lockdown.sh admits Kiosk Satellite's port by it */
     [ARB_MODE]    = { "arbitration_mode", "Arbitration mode", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
@@ -192,6 +211,17 @@ static const struct setting table[NSET] = {
     [WHISPER]     = { "whisper_detection", "Whisper detection", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* proto_esphome.c's "Wake word" event entity (core_wake_events, issue #48) */
     [WAKE_EVENTS] = { "wake_events", "Wake word events", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    /* plugin.c: programs beside hassmic, in a sandbox.  Exported, copied by Compare & copy and taken from an import
+     * and a preset (the owner's decision, 2026-11-24): switched on, it runs what this Echo has installed, which its
+     * owner accepted there with its action button, and installs nothing by itself: every install still takes that
+     * Echo's button.  A feature: proto_esphome.c's "Plugin" event entity is listed while it is on (docs/plugins.md 5.4) */
+    [PLUGINS]     = { "plugins", "Plugins", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    /* plugin.c, plugin_store.c: plugins the plugin index does not list as official (its community listings, files)
+     * installed and run at all (docs/plugins.md 2.7, 3.3).  Off by default; a setting of the page's as any other, on
+     * and off from an approved browser (no press: every such plugin is installed with the action button all the
+     * same, W_PLUGIN), so exported, copied by Compare & copy and taken from a preset: what it lets in on another Echo
+     * still takes that Echo's button at each install.  No entity: Home Assistant does not say what this Echo runs */
+    [COMMUNITY]   = { "plugins_community", "Community plugins", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
     /* proto_esphome.c's "Last heard" and "Last reply" text sensors (issue #53) */
     [REQUEST_TEXT] = { "request_text", "Request and reply text", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* ringlive.c: the ring's LEDs from Home Assistant, written by hassmic itself (12 lights, frames, animations, designs) */
@@ -215,12 +245,16 @@ static const struct setting table[NSET] = {
     /* dropin.c keeps them in memory, state/config on disk */
     [DROPIN]      = { "drop_in", "Drop In", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [DROPIN_ANSWER] = { "drop_in_answer", "Drop In answers", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
-    /* call.c keeps it: a call's microphone from Amazon's call pipeline (micHfp) or the assistant's (micAsr); only where
-     * the backend has the first (the Dots' mixer) */
-    [CALL_MIC]    = { "call_mic", "Call microphone", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
+    /* hfp.c keeps it: the Echo as a phone's hands-free unit (issue #233).  A feature: Home Assistant's "Phone call"
+     * entities; off by default, as the hands-free record makes every phone paired after it send its calls here */
+    [BT_CALLS]    = { "bluetooth_calls", "Phone calls over Bluetooth", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [UPDATES]     = { "online_updates", "Online updates", "System", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* https.c keeps it: media from a Home Assistant that serves HTTPS itself (issue #30) */
     [HTTPS_VERIFY] = { "https_verify", "Check HTTPS certificates", "System", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* stored on/off: root's scripts/device/roam.sh moves the Echo to a stronger access point of its network unless
+     * state/config says off (issue #234; where wifisvc is stopped, device.conf WIFI_SERVICE: Android's framework roams
+     * on the others).  Exported: a choice about the network, which the Echos share */
+    [WIFI_ROAM]   = { "wifi_roaming", "Move to a stronger access point", "System", NULL, S_BOOL, 0, 1, 1, 0 },
     /* stored on/off; root's lockdown.sh lets Kiosk Satellite's uid out unless state/config says off (screen models) */
     [KIOSK_NET]   = { "kiosk_internet", "Kiosk Satellite internet access", "System", NULL, S_BOOL, 0, 1, 0, 0 },
     /* stored on/off: root's main.sh grants or revokes the app's RECORD_AUDIO (screen models; not exported:
@@ -230,6 +264,24 @@ static const struct setting table[NSET] = {
     /* stored on/off: root's lockdown.sh admits the app's DLNA renderer (its TCP port, SSDP) from the LAN (issue #109;
      * not exported: it opens ports, so each Echo's owner switches it there) */
     [KIOSK_DLNA]  = { "kiosk_dlna", "Kiosk Satellite DLNA renderer", "System", NULL, S_BOOL, 0, 1, 0, 0 },
+    /* radio.c, root's main.sh radio_watch from state/config: Thread or Zigbee on the Echo's 802.15.4 radio, and in
+     * which role.  Not exported: a network has one coordinator, and its border routers and routers are placed one by
+     * one, so one Echo's role is never another's.  No entity: Home Assistant does not move its own network's radio */
+    [RADIO]       = { "radio", "Thread and Zigbee radio", "Radio", NULL, S_CHOICE, 0, 0, 0, 0 },
+    [THREAD_ROLE] = { "thread_role", "Thread role", "Radio", NULL, S_CHOICE, 0, 0, 0, 0 },
+    [ZIGBEE_ROLE] = { "zigbee_role", "Zigbee role", "Radio", NULL, S_CHOICE, 0, 0, 0, 0 },
+    /* the border router's (main.sh radio_watch: ot-ctl, and for NAT64 the Echo's MASQUERADE and IPv4 forwarding).
+     * Off by default: NAT64 lets Thread devices reach the internet through the Echo; prefix delegation gives the
+     * Thread network a prefix of the home router's, routable from wherever that router routes.  Not exported */
+    [THREAD_NAT64] = { "thread_nat64", "Thread devices reach IPv4 (NAT64)", "Radio", NULL, S_BOOL, 0, 1, 0, 0 },
+    [THREAD_PD]   = { "thread_pd", "Thread network's prefix from your router", "Radio", NULL, S_BOOL, 0, 1, 0, 0 },
+    /* CSL, sleepy devices on a schedule of their own (PLAN.md "Thread 1.4" 2.1, 2b.3; experimental, off): root loads
+     * hassmic_gptime (the chip's clock for timed transmit, and its filter patched for 2015 frames and Enh-Acks) and
+     * runs the border router built with the CSL transmitter, where the module took both (main.sh radio_csl) */
+    [THREAD_CSL]  = { "thread_csl", "Sleepy devices on a schedule (CSL)", "Radio", NULL, S_BOOL, 0, 1, 0, 0 },
+    /* the radio program under all of it (main.sh radio_watch): ours (gprcp: OpenThread's RCP on Qorvo's library,
+     * PLAN.md "Thread 1.4") or Amazon's ot-rcp; root falls back to Amazon's for the boot where ours keeps failing */
+    [RADIO_PROGRAM] = { "radio_program", "Radio program", "Radio", NULL, S_CHOICE, 0, 0, 0, 0 },
     [SS_UNPAIRED] = { "sendspin_unpaired", "Music Assistant without pairing", "Music", NULL, S_BOOL, 0, 1, 1, 0 },
     [EQ_BASS]     = { "equalizer_bass", "Equalizer bass", "Sound", "dB", S_INT, -6, 6, 1, 0 },
     [EQ_MID]      = { "equalizer_mid", "Equalizer mid", "Sound", "dB", S_INT, -6, 6, 1, 0 },
@@ -277,13 +329,15 @@ static int present(enum id i)
     case RING_LIVE: return ringlive_available();
     case ARB: case ARB_MODE: case ARB_AUTO: case ARB_WINDOW: case ARB_OFFSET: case DUCK_OTHERS: case TIMER_STOP_OTHERS: return arb_running();
     case DROPIN: case DROPIN_ANSWER: return dropin_running();
-    case CALL_MIC: return callmic_present() && dropin_running();
+    case BT_CALLS: return ble_present() && hfp_present();
     case SS_UNPAIRED: return core_sendspin_port != 0;
     case SPK_GAIN: return spkgain_present();
     case MULTI_PRESS: return !board.action_combo;               /* the Shows: no action key, the volume pair stands in */
     case BAND: return ring_band_rows(-1) >= 0;
     case MUSIC_PAGE: return screen_ui();
     case KIOSK_NET: case KIOSK_MIC: case KIOSK_CAM: case KIOSK_DLNA: return board.kiosk;
+    case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
+    case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
     case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
@@ -291,6 +345,8 @@ static int present(enum id i)
     case SCREEN_TIMERS: return screen_timers_on(-1) >= 0;
     case SCR_CLOCK: return screen_clock(-1) >= 0;
     case SCR_SLEEP: return screen_sleep_min(-1) >= 0;
+    case SCR_MOTION_KEEP: return screen_motion_keep(-1) >= 0 && wifimotion_present();
+    case SCR_MOTION_WAKE: return screen_motion_wake(-1) >= 0 && wifimotion_present();
     case RING_ROT: return ring_band_rows(-1) < 0;                 /* LEDs to turn: the Dots' ring, not the band */
     default: return 1;
     }
@@ -335,10 +391,13 @@ int settings_choices(const struct setting *s, const char *const **names)
         *names = bt_lang_codes; return bt_lang_count;
     case UPDATES: *names = update_channels; return 3;
     case ARB_MODE: *names = arb_modes; return 2;
-    case WAKE_ENGINE: *names = wake_engines; return 3;
+    case RADIO: *names = radio_modes; return RADIO_MODES;
+    case THREAD_ROLE: *names = radio_thread_roles; return THREAD_ROLES;
+    case ZIGBEE_ROLE: *names = radio_zigbee_roles; return ZIGBEE_ROLES;
+    case RADIO_PROGRAM: *names = radio_programs; return 2;
+    case WAKE_ENGINE: return core_wake_engines(names);        /* the fixed three and the wake plugins (main.c) */
     case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
     case DROPIN_ANSWER: *names = dropin_answers; return 2;
-    case CALL_MIC: *names = call_mics; return 2;
     case MUSIC_PAGE: *names = music_pages; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
     case END_REQ: *names = micend_names; return MICEND_MODES;
@@ -377,6 +436,7 @@ int settings_get(const struct setting *s)
     case TIMER_STOP_ANY: return core_timer_stop_any(-1);
     case TIMER_STOP_OTHERS: return ringstop_from_others(-1);
     case STOP_ENDS: return core_stop_ends_listening(-1);
+    case ANSWER_VOICE: return core_answer_by_voice(-1);
     case MULTI_PRESS: return buttons_multi_press(-1);
     case WAKE_IN_REQ: return core_wake_in_request(-1);
     case END_REQ: return core_end_of_request(-1);
@@ -395,10 +455,18 @@ int settings_get(const struct setting *s)
     case ARB_AUTO: return arb_window_auto(-1);
     case ARB_WINDOW: return arb_window(-1);
     case ARB_OFFSET: return arb_offset(INT_MIN);
+    case WIFI_ROAM: return wifi_roam;
     case KIOSK_NET: return kiosk_net;
     case KIOSK_MIC: return kiosk_mic;
     case KIOSK_CAM: return kiosk_cam;
     case KIOSK_DLNA: return kiosk_dlna;
+    case RADIO: return radio_mode(-1);
+    case THREAD_ROLE: return radio_thread_role(-1);
+    case ZIGBEE_ROLE: return radio_zigbee_role(-1);
+    case THREAD_NAT64: return thread_nat64;
+    case THREAD_PD: return thread_pd;
+    case THREAD_CSL: return thread_csl;
+    case RADIO_PROGRAM: return radio_program;
     case SS_UNPAIRED: return sendspin_unpaired(-1);
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: return core_eq((int)(s - table) - EQ_BASS);
     case BT_PROXY: return bt_proxy;
@@ -410,11 +478,13 @@ int settings_get(const struct setting *s)
     case WHISPER: return whisper;
     case LIGHT_SENSOR: return light_sensor;
     case WAKE_EVENTS: return wake_events;
+    case PLUGINS: return plugins;
+    case COMMUNITY: return community;
     case REQUEST_TEXT: return request_text;
     case RING_LIVE: return ring_live;
     case DROPIN: return dropin_enable(-1);
     case DROPIN_ANSWER: return dropin_ask(-1);
-    case CALL_MIC: return call_mic_source(-1) ? 0 : 1;
+    case BT_CALLS: return hfp_enable(-1);
     case SPK_GAIN: return spkgain_get();
     case DUCK: return duck_db;
     case DUCK_OTHERS: return duck_for_others(-1);
@@ -435,6 +505,8 @@ int settings_get(const struct setting *s)
     case SCREEN_TIMERS: return screen_timers_on(-1);
     case SCR_CLOCK: return screen_clock(-1);
     case SCR_SLEEP: return screen_sleep_min(-1);
+    case SCR_MOTION_KEEP: return screen_motion_keep(-1);
+    case SCR_MOTION_WAKE: return screen_motion_wake(-1);
     default: return 0;
     }
 }
@@ -459,6 +531,7 @@ static void put(enum id i, int v)
     case TIMER_STOP_ANY: core_timer_stop_any(v); break;
     case TIMER_STOP_OTHERS: ringstop_from_others(v); break;
     case STOP_ENDS: core_stop_ends_listening(v); break;
+    case ANSWER_VOICE: core_answer_by_voice(v); break;
     case MULTI_PRESS: buttons_multi_press(v); break;
     case WAKE_IN_REQ: core_wake_in_request(v); break;
     case END_REQ: core_end_of_request(v); break;
@@ -468,7 +541,7 @@ static void put(enum id i, int v)
     case LED_LEVEL: core_led_brightness(v); break;              /* a level of its own: auto off, or it moves */
     case RING_ROT: ring_rotation(v); break;
     case SOUND: core_sound(v); break;
-    case WIFI_MOTION: wifimotion_enable(v); break;
+    case WIFI_MOTION: if (!loading && v && !wifimotion_enable(-1)) { wifimotion_enable(v); wifimotion_switched_on(); } else wifimotion_enable(v); break;
     case WIFI_SENS: wifimotion_sensitivity(v); break;
     case UPDATES: update_channel(v); break;
     case HTTPS_VERIFY: https_verify(v); break;
@@ -477,10 +550,18 @@ static void put(enum id i, int v)
     case ARB_AUTO: arb_window_auto(v); break;
     case ARB_WINDOW: arb_window(v); break;
     case ARB_OFFSET: arb_offset(v); break;
+    case WIFI_ROAM: wifi_roam = v; break;
     case KIOSK_NET: kiosk_net = v; break;
     case KIOSK_MIC: kiosk_mic = v; break;
     case KIOSK_CAM: kiosk_cam = v; break;
     case KIOSK_DLNA: kiosk_dlna = v; break;
+    case RADIO: radio_mode(v); break;
+    case THREAD_ROLE: radio_thread_role(v); break;
+    case ZIGBEE_ROLE: radio_zigbee_role(v); break;
+    case THREAD_NAT64: thread_nat64 = v; break;
+    case THREAD_PD: thread_pd = v; break;
+    case THREAD_CSL: thread_csl = v; break;
+    case RADIO_PROGRAM: radio_program = v; break;
     case SS_UNPAIRED: sendspin_unpaired(v); break;              /* sendspin.c keeps it */
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: core_set_eq(i - EQ_BASS, v); break;     /* the mixer keeps it */
     case BT_PROXY: bt_proxy = v; break;                    /* the links close (feature): proto_esphome.c ends scan and links */
@@ -490,6 +571,12 @@ static void put(enum id i, int v)
     case WHISPER: whisper = v; core_whisper_enable(v); break;
     case LIGHT_SENSOR: light_sensor = v; break;
     case WAKE_EVENTS: wake_events = v; break;
+    /* (settings_load only notes these two: main.c told plugin.c and the store already, as this start ends up with
+     * them, a preset's included, and settings_preset tells them once more at its end.  Told here, state/config's
+     * value went to them in between where a preset says otherwise, and the broker could start or stop what the
+     * preset keeps off; a review of 00d492a, 4) */
+    case PLUGINS: if (plugins != v) { plugins = v; if (!loading) plugin_feature(v); } break;
+    case COMMUNITY: community = v; if (!loading) plugin_community(v); break;
     case REQUEST_TEXT: request_text = v; break;
     case RING_LIVE: ring_live = v; ringlive_enable(v); break;    /* off: the ring back to ledcontroller, the palette's light */
     case BT_OUT_DELAY: a2dp_out_delay(v); break;                    /* a2dp.c saves it */
@@ -497,7 +584,7 @@ static void put(enum id i, int v)
     case BT_OUT_STAY: bt_stay = v; a2dp_out_stay(v && bt_speaker); break;
     case DROPIN: dropin_enable(v); break;
     case DROPIN_ANSWER: dropin_ask(v); break;
-    case CALL_MIC: call_mic_source(v == 0); break;
+    case BT_CALLS: hfp_enable(v); break;
     case SPK_GAIN: spkgain_set(v); break;
     case DUCK: duck_db = v; break;
     case DUCK_OTHERS: duck_for_others(v); break;
@@ -518,6 +605,8 @@ static void put(enum id i, int v)
     case SCREEN_TIMERS: screen_timers_on(v); break;
     case SCR_CLOCK: screen_clock(v); break;
     case SCR_SLEEP: screen_sleep_min(v); break;
+    case SCR_MOTION_KEEP: screen_motion_keep(v); break;
+    case SCR_MOTION_WAKE: screen_motion_wake(v); break;
     default: break;
     }
 }
@@ -555,12 +644,22 @@ static size_t format(const struct setting *s, char *out, size_t cap)
 /* ---------------------------------------------------------------- file */
 
 /* Applied before the rest, whatever order a file has them in (state/config by hand, an import): switching seeds what
- * comes after it (separate volumes the levels, following the music the offset), and the saved values must then win */
-static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK; }
+ * comes after it (separate volumes the levels, following the music the offset), and the saved values must then win.
+ * Community plugins too: the wake word engine is judged by that switch (plugin_store.c ps_engine_refused), and the
+ * table lists the engine first, so an import, "make like this Echo" or a preset that switches them on and chooses a
+ * community plugin as the engine had the engine refused (a review of 00d492a, 1); first, one request ends the same
+ * whatever order its lines come in.  And plugins themselves before all of them (rank 0): the community switch and the
+ * engine are about plugins, and an Echo with plugins off that takes plugins=on, plugins_community=on and
+ * wake_engine=plugin:<id> in one request ends as one that took them one by one in that order.  An export lists the two
+ * plugin switches first as well (settings_text), so the file reads in the order it is applied */
+static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK || i == COMMUNITY; }
+#define RANKS 3
+static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
 
 /* What state/config holds: the settings no other module keeps */
 static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
 
+static int peek_in(const char *rel, const char *name, const struct setting *s, char *out, size_t cap);
 void settings_save(void)
 {
     char p[300], v[48]; struct statefile s;
@@ -572,6 +671,13 @@ void settings_save(void)
         if (i == SCR_COLOUR) {
             if (!colour_supported()) continue;
             snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
+        } else if (i == WAKE_ENGINE && core_wake_engine_forced()) {
+            /* -w remote in hassmic.conf's ARGS: the engine reads "homeassistant" while it is there, and written so, the
+             * owner's own choice was gone once ARGS lost it (any setting saved meanwhile wrote it: the mute switch,
+             * the volume).  What the file says stays, or nothing (found by a review of b294fa0's tests) */
+            char own[64];
+            if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
+            continue;
         } else { if (!present(i)) continue; format(&table[i], v, sizeof v); }
         fprintf(s.f, "%s=%s\n", table[i].name, v);
     }
@@ -640,16 +746,19 @@ void settings_load(void)
     if (!(f = fopen(p, "r"))) {
         /* an Echo from before features: what it showed in Home Assistant stays (the speaker if one played) */
         bt_speaker = ble_present() && a2dp_out_enabled();
+        loading = 1;
         if (load_old()) { wake_sound_was_all(); settings_save(); fprintf(stderr, "settings: moved to %s\n", p); }
+        loading = 0;
         core_mic_level(mic_level);
         return;
     }
-    for (int pass = 0; pass < 2; pass++, rewind(f)) while (line_of(line, sizeof line, f)) {
+    loading = 1;
+    for (int pass = 0; pass < RANKS; pass++, rewind(f)) while (line_of(line, sizeof line, f)) {
         char *eq = strchr(line, '='), *v; int x;
         if (line[0] == '#' || !eq) continue;
         *eq = 0; v = eq + 1; v[strcspn(v, "\r\n")] = 0;
         for (int i = 0; i < NSET; i++) {
-            if (strcmp(table[i].name, line) || !ours(i) || switches(i) != !pass || parse(&table[i], v, &x)) continue;
+            if (strcmp(table[i].name, line) || !ours(i) || rank(i) != pass || parse(&table[i], v, &x)) continue;
             /* the ring's level only counts with auto off: ledcontroller started its own auto at boot.  The band's
              * height main.c set before the band started (settings_peek: a preset not applied yet included); the
              * config's here would flip it to that and back to the preset's */
@@ -657,6 +766,7 @@ void settings_load(void)
         }
     }
     fclose(f);
+    loading = 0;
     if (!led_auto) { if (led_level >= 0) core_led_brightness(led_level); else core_led_auto(0); }
     core_mic_level(mic_level);
     char own[8];
@@ -665,7 +775,21 @@ void settings_load(void)
 
 /* A preset (an export from another Echo's settings page) that scripts/setup.sh left in state/preset: applied once, at
  * start, as an import would be, then kept as state/preset.applied */
+static void preset_apply(void);
 void settings_preset(void)
+{
+    preset_apply();
+    /* plugins and community plugins as this start ends up with them, told once: settings_load only noted state/config's
+     * (put), and the preset's went through settings_set to plugin.c and the store, which had it already from main.c
+     * (settings_peek: config, then the preset).  Nothing changes here then, but where the preset could not be applied
+     * after all (unreadable), state/config's value is the one that stands, and they follow it now, once.  The store's
+     * community switch before plugin.c's own: plugin_feature starts what may run (start_all), and the store has the
+     * switch it judges that by.  The order an import applies them in (rank: plugins, then community) is the engine's
+     * concern (settings_set's wake_engine, judged by the switch as it is then), and the engine is chosen by now */
+    plugin_community(community);
+    plugin_feature(plugins);
+}
+static void preset_apply(void)
 {
     char p[300], done[310], err[2048]; FILE *f; long n; char *t;
     path(p, sizeof p, "preset"); snprintf(done, sizeof done, "%s.applied", p);
@@ -712,6 +836,16 @@ int settings_peek(const char *name, char *out, size_t cap)
     return !peek_in("preset", name, s, out, cap) ? 0 : r;
 }
 
+/* The same without asking whether the value is one the setting takes now.  The wake word engine's "plugin:<id>" is
+ * one only while that plugin is installed or already known as the chosen one (main.c wake_engines_scan): at start
+ * neither holds for a plugin whose package is gone or is for a newer hassmic (a fall back), and the owner's choice
+ * read as no value */
+int settings_peek_raw(const char *name, char *out, size_t cap)
+{
+    int r = peek_in("config", name, NULL, out, cap);
+    return !peek_in("preset", name, NULL, out, cap) ? 0 : r;
+}
+
 int settings_mic_level(void) { return mic_level; }
 const char *settings_speech_language(void) { int l = speech_lang; return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }
 int settings_bt_proxy(void) { return bt_proxy; }
@@ -726,7 +860,9 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     const struct setting *s = settings_find(name); int v;
     if (!s && loading_preset && colour_supported() && !strcmp(name, table[SCR_COLOUR].name)) s = &table[SCR_COLOUR];
     if (!s) { snprintf(err, errsz, "%s: no such setting on this Echo", name); return -1; }
-    if (parse(s, value, &v)) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
+    /* (a wake word engine not among the choices may be a plugin installed a moment ago: the list read anew, the store's
+     * folder first, before it is refused; P4 of a review of 7be9343) */
+    if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
     int was = settings_get(s);
     put((enum id)(s - table), v);
     if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
@@ -749,8 +885,11 @@ size_t settings_text(char *out, size_t cap, int export_only)
 {
     size_t n = 0; char v[48];
     index_table();
-    for (int i = 0; i < nids && n < cap; i++) {
+    /* an export: the two plugin switches first, in the order settings_apply_text applies them (rank), then the table's
+     * (the wake word engine its first row) */
+    for (int pass = 0; pass < (export_only ? 2 : 1); pass++) for (int i = 0; i < nids && n < cap; i++) {
         const struct setting *s = &table[ids[i]];
+        if (export_only && (ids[i] == PLUGINS || ids[i] == COMMUNITY) != !pass) continue;
         if (export_only && !s->export_) continue;
         /* a level fixes it (auto off): with auto on, the level is only what the room made it */
         if (export_only && ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
@@ -791,11 +930,22 @@ static int export_from_before_switches(const char *text)
     return 1;
 }
 
+/* Settings that are gone: an export or a config of an older build may still have them.  Passed over without a word
+ * (a model that lacks a setting says "no such setting on this Echo"; these no Echo has) */
+static const char *const retired[] = {
+    "call_mic",                 /* 2026-11-26: Amazon's call processing wherever a model has it, no choice (issue #233) */
+};
+static int retired_name(const char *k)
+{
+    for (size_t i = 0; i < sizeof retired / sizeof *retired; i++) if (!strcmp(k, retired[i])) return 1;
+    return 0;
+}
+
 int settings_apply_text(const char *text, char *err, size_t errsz)
 {
     int applied = 0; size_t en = 0;
     if (errsz) err[0] = 0;
-    for (int pass = 0; pass < 2; pass++) for (const char *p = text; *p; ) {
+    for (int pass = 0; pass < RANKS; pass++) for (const char *p = text; *p; ) {
         char line[SETTINGS_LINE_MAX], *eq, *v; size_t l = strcspn(p, "\n");
         snprintf(line, sizeof line, "%.*s", (int)(l < sizeof line - 1 ? l : sizeof line - 1), p);
         p += l + (p[l] == '\n');
@@ -804,7 +954,8 @@ int settings_apply_text(const char *text, char *err, size_t errsz)
         if (!*k || *k == '#' || !(eq = strchr(k, '='))) continue;
         *eq = 0; v = eq + 1;
         const struct setting *s = settings_find(k);
-        if ((s && switches((int)(s - table))) != !pass) continue;      /* switches first */
+        if (!s && retired_name(k)) continue;
+        if ((s ? rank((int)(s - table)) : RANKS - 1) != pass) continue;   /* plugins, the switches, then the rest */
         char e[160];
         if (!settings_set(k, v, e, sizeof e)) applied++;
         else if (en < errsz) en += (size_t)snprintf(err + en, errsz - en, "%s\n", e);

@@ -143,7 +143,7 @@ static atomic_int level_db = -1000;      /* the talker, dBFS x 10, from the pipe
 static float loud;                       /* smoothed 0..1; the band thread's */
 
 enum pid { P_RESET, P_VOLUME, P_ASSIST, P_LISTEN, P_THINK, P_TALK, P_END, P_CALL_OUT, P_CALL_IN, P_CALL, P_CALL_END, P_ERROR,
-           P_MUTE, P_UNMUTE, P_DND, P_IDENTIFY, P_LOGIN, P_PAIRING, P_TIMER, P_TIMER_SHORT, P_SETUP, P_COUNT };
+           P_MUTE, P_UNMUTE, P_DND, P_IDENTIFY, P_LOGIN, P_PLUGIN, P_PAIRING, P_TIMER, P_TIMER_SHORT, P_SETUP, P_COUNT };
 /* priority order (first wins: the volume over a reply, as the ring shows it) and how long each shows: -1 until unset */
 static const struct { const char *name; int ms; } pats[P_COUNT] = {
     [P_RESET] = { "factory-reset", -1 },
@@ -158,6 +158,7 @@ static const struct { const char *name; int ms; } pats[P_COUNT] = {
     [P_DND] = { "do_not_disturb", 1760 },
     [P_IDENTIFY] = { "zzz_rainbow", -1 },
     [P_LOGIN] = { "authenticated_setup_mode", -1 },
+    [P_PLUGIN] = { "wait", -1 },                     /* a plugin's install waits for the action button */
     [P_PAIRING] = { "scone-setup", -1 },
     [P_TIMER] = { "ready-timer", -1 }, [P_TIMER_SHORT] = { "ready-timer-short", 2233 },
     [P_SETUP] = { "setup-mode", -1 },
@@ -192,6 +193,9 @@ static void draw(int p, struct rgb *led, long long t, int arg, float loudness)
     case P_DND: all(led, scale(hex(VIOLET), sinf((float)M_PI * clamp01(t / 1760.f)))); break;
     case P_ERROR: all(led, scale(hex(RED), 0.9f * wave(t, 1100))); break;            /* three red pulses */
     case P_LOGIN: all(led, scale(hex(BLUE), wave(t, 1800))); break;                   /* blue breathing */
+    case P_PLUGIN:                       /* three cyan LEDs round the ring, a step every 88 ms (donut's "wait") */
+        for (int k = 0, h = (int)(t / 88 % LEDS); k < 3; k++) led[(h + k) % LEDS] = hex(CYAN);
+        break;
     case P_PAIRING: runner(led, t, 1060, hex(BLUE), 0); break;                         /* one blue LED round the ring */
     case P_SETUP: runner(led, t, 1380, hex(ORANGE), 0); break;                         /* one orange LED round the ring */
     case P_RESET: all(led, scale(hex(ORANGE), 0.1f + 0.9f * wave(t, 830))); break;
@@ -354,6 +358,8 @@ const struct ring_slot ring_slots[] = {
     { "call_live", "call_connected", RING_PLAIN }, { "call_end", "call_connected_end", RING_PLAIN },
     { "setup", "setup-mode", RING_PLAIN }, { "reset", "factory-reset", RING_PLAIN },
     { "login", "authenticated_setup_mode", RING_PLAIN },
+    /* (ring.c says why "wait") */
+    { "plugin", "wait", RING_PLAIN },
 };
 const int ring_nslots = (int)(sizeof ring_slots / sizeof ring_slots[0]);
 #define SHIFT 5                          /* 10.5 - 5.5: the talker's pair to the middle of the band */
@@ -426,7 +432,7 @@ static void design_draw(int s, int p, struct rgb *led, long long t, int arg)
 static const struct { int intro, loop; } runs[P_COUNT] = {
     [P_LISTEN] = { 500, STOCK_MS }, [P_THINK] = { 0, 200 }, [P_TALK] = { 0, 1690 }, [P_END] = { 600, 0 },
     [P_MUTE] = { 700, STOCK_MS }, [P_UNMUTE] = { 1100, 0 }, [P_DND] = { 1760, 0 }, [P_ERROR] = { 3300, 0 },
-    [P_LOGIN] = { 0, 1800 }, [P_PAIRING] = { 0, 1060 }, [P_SETUP] = { 0, 1380 }, [P_RESET] = { 0, 830 },
+    [P_LOGIN] = { 0, 1800 }, [P_PLUGIN] = { 0, 88 * LEDS }, [P_PAIRING] = { 0, 1060 }, [P_SETUP] = { 0, 1380 }, [P_RESET] = { 0, 830 },
     [P_TIMER] = { 0, 750 }, [P_TIMER_SHORT] = { 2233, 0 }, [P_CALL_OUT] = { 0, 900 }, [P_CALL_IN] = { 0, 5200 },
     [P_CALL] = { 0, 2400 }, [P_CALL_END] = { 1480, 0 }, [P_IDENTIFY] = { 0, 2000 },
 };
@@ -674,8 +680,10 @@ static void *band_thread(void *arg)
     static struct rgb row[MAX_W], last[MAX_W];
     int fd = -1, w = 0, have_rows = -1, sent = 0, timeout = 0, fails = 0, waited = 0, off_ui = 0;
     float last_k = -1;                              /* the brightness of the frame sent last */
-    long long last_wake = 0, next_check = 0, eased_ns = 0, frame_at = 0;
+    long long last_wake = 0, next_check = 0, motion_act = 0, retry_at = 0, eased_ns = 0, frame_at = 0;
     static struct rgb eased[MAX_W];                 /* the band as shown: row[] eased towards the pattern's */
+    int moved = 0, motion_held = 0;                 /* Wi-Fi motion (screen_motion): as last read, holding the screen on */
+    int failed = -1;                                /* the rows no renderer came up for (fails), tried again at retry_at */
     for (;;) {
         pthread_mutex_lock(&lock);
         int want = rows, wake = wake_req; wake_req = 0;
@@ -694,12 +702,41 @@ static void *band_thread(void *arg)
                (asked first): a screen put out from the drawer stays out, whatever userActivity does to a dark one */
             if (t != timeout && timeout == NEVER_MS && screen_interactive() == 1) screen_activity();
             if (t != timeout) { timeout = t; screen_timeout(t); }
+            /* Wi-Fi motion (screen.h): a dark screen woken as it starts, and while it lasts activity every 10 s, so the
+               timeout counts from its end (the sensor's own 30 s after the last movement); never in Do not disturb.
+               Not while the timeout is the UI's (the clock: NEVER here), which hears it as "mo" itself */
+            int mv = screen_motion(), dnd = core_dnd(-1) > 0;
+            if (mv && !moved && !dnd && screen_motion_wake(-1) > 0) {
+                if (screen_slept()) fprintf(stderr, "band: motion, the screen left dark (put out from the drawer)\n");
+                else if (screen_interactive() != 1) {
+                    fprintf(stderr, "band: motion wakes the screen\n");
+                    last_wake = now; screen_wake(); /* (WAKE_EVERY: a pattern's wake right after waits) */
+                }
+            }
+            int hold = mv && !dnd && screen_motion_keep(-1) > 0 && t != NEVER_MS;
+            if (hold != motion_held)
+                fprintf(stderr, "band: motion %s\n", hold ? "keeps the screen on" : !mv ? "no more: the timeout from now"
+                        : "holds the screen no more (the clock's turn, Do not disturb or switched off): the timeout from now");
+            if ((hold && now >= motion_act) || (motion_held && !hold)) {
+                screen_activity();                  /* (a dark screen stays asleep under it: checkers, 2026-11-12) */
+                motion_act = now + 10000;
+            }
+            moved = mv; motion_held = hold;
             next_check = now + 1000;
         }
         if (wake && now - last_wake >= WAKE_EVERY) { last_wake = now; screen_wake(); }
+        if (want != have_rows && fails && want == failed && now < retry_at) {
+            /* no renderer for these rows: again at retry_at, meanwhile a second at a time for the checks above (Wi-Fi
+               motion's wake would be up to 30 s late); a new height ("Light band") tries again at once */
+            pthread_mutex_lock(&lock);
+            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+            if (rows == want && !wake_req) pthread_cond_timedwait(&cv, &lock, &ts);
+            pthread_mutex_unlock(&lock);
+            continue;
+        }
         if (want != have_rows) {                    /* (re)start the renderer for the rows set */
             if (fd >= 0) close(fd);                 /* it ends at the end of its input; the layer goes with it */
-            fd = -1; w = 0; sent = 0;
+            fd = -1; w = 0; sent = 0; have_rows = -1;   /* (closed: the old height back after a failed one starts it anew) */
             int rc = ringbar(want, &fd, &w);
             if (rc == -2) {                         /* the screen UI on its way (screen.c gives it 30 s): soon again */
                 if (!waited++) fprintf(stderr, "band: waiting for the screen UI\n");
@@ -710,12 +747,9 @@ static void *band_thread(void *arg)
                 continue;
             }
             waited = 0; off_ui = rc == 1;
-            if (rc < 0) {
+            if (rc < 0) {                           /* (the wait above, until retry_at) */
                 if (!fails++) fprintf(stderr, "band: no renderer, trying again every 30 s\n");
-                pthread_mutex_lock(&lock);          /* a new height ("Light band") tries again at once */
-                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 30;
-                if (rows == want) pthread_cond_timedwait(&cv, &lock, &ts);
-                pthread_mutex_unlock(&lock);
+                failed = want; retry_at = now_ms() + 30000;
                 continue;
             }
             fails = 0; have_rows = want;
