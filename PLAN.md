@@ -4060,8 +4060,12 @@ Run in this order. Each step says what it proves.
       Spanish (seseo; the aligner has only es-MX and es-ES).  Over every zone of tzdata 35 change, all of these (13
       Argentina's); Spanish picked on the page there takes es-MX too (the zone's variety).  `fake_ha_wakealign.py`
       (Buenos Aires on Automatic, Madrid and Bogota with es picked) and `fake_screen_words.py` (Buenos Aires: lg es)
-      fail on the code before.  Left: Mexico's zones the table never named (Mazatlan, Hermosillo, Bahia_Banderas,
-      Matamoros, Ojinaga, Ciudad_Juarez: "America/"'s en-US; Bahia_Banderas is the test's English case), Puerto Rico.
+      fail on the code before.  The review (2026-11-29) added what still fell into "America/" or nowhere: every
+      other zone.tab line of those countries and Mexico (Mazatlan, Hermosillo, Bahia_Banderas, Matamoros, Ojinaga,
+      Ciudad_Juarez; Chile's Coyhaique, tzdata 2025b), Puerto Rico (Spanish at home for most), the old names linked to
+      them (America/Buenos_Aires, Cordoba, ..., Ensenada, Santa_Isabel, Mexico/: a zone set on the Echo is kept by
+      its name), and Spain's Africa/Ceuta (es-ES, missing since the table began).  `fake_screen_words.py`:
+      Bahia_Banderas is now Mexico's es (still never Brazil's pt by prefix), America/Chicago the "America/" case.
 - [~] Echo Show 5 2nd gen (`cronos`, 2026-10-26; `docs/re-cronos.md`).  checkers' platform and its pinned build: Fire OS
       6574.1 NS65741/8149 (same `ro.build.version.incremental`, cronos' own image), kernel 4.9.77 (20 config lines from
       checkers', 74 from crown's), `libpryon.so` byte-identical to checkers', stubs identical in symbols and order,
