@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Echo Shows: Android light/dark theme
+
+- **Android theme on Echo Shows.** The settings page's **Screen** page and Home Assistant now offer an **Android
+  theme** select (**Auto**, **Light**, **Dark**) for all Echo Shows. It switches Android's system night mode for
+  Android apps, WebView and dashboards such as Kiosk Satellite (using `cmd uimode night` live on Android 9 and
+  falling back to `settings put secure ui_night_mode` on Android 7). Stock's original value is saved for
+  `alexa-on.sh`.
+
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
 - **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured

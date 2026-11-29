@@ -5,7 +5,7 @@ refusals, clearing), the Sendspin pairing token over the keyed link only, the ti
 Echo Show's screen brightness (HASSMIC_FAKE_BACKLIGHT: a model with one)."""
 import asyncio, base64, os, re, signal, subprocess, tempfile, time
 from datetime import datetime
-from aioesphomeapi import NumberInfo, NumberState, SwitchInfo, SwitchState, TextSensorInfo, TextSensorState, BinarySensorInfo, BinarySensorState, SensorInfo, SensorState
+from aioesphomeapi import NumberInfo, NumberState, SelectInfo, SelectState, SwitchInfo, SwitchState, TextSensorInfo, TextSensorState, BinarySensorInfo, BinarySensorState, SensorInfo, SensorState
 from aioesphomeapi import APIClient, MediaPlayerCommand, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm, ZERO_NOISE_PSK
 from aioesphomeapi.core import InvalidEncryptionKeyAPIError, RequiresEncryptionAPIError
 from aioesphomeapi.model import SendspinPairingTokenStatus
@@ -404,7 +404,27 @@ async def main(e):
     await until(lambda: last3(sa.key, SwitchState) is False)
     check(last3(sa.key, SwitchState) is False and conf().get("screen_brightness_auto") == "off", "switched off on the page: Home Assistant follows")
     ps = {x["name"]: x for x in page.state()["settings"]}
-    check(all(k in ps for k in ("screen_brightness_auto", "screen_brightness", "screen_brightness_adjust")), "on the settings page")
+    check(all(k in ps for k in ("screen_brightness_auto", "screen_brightness", "screen_brightness_adjust", "android_theme")), "on the settings page")
+
+    # Android dark/light theme on Echo Shows: select entity in HA + choice on the settings page -> state/config + request file
+    at = cby.get("android_theme")
+    check(isinstance(at, SelectInfo) and list(at.options) == ["Auto", "Light", "Dark"]
+          and int(at.entity_category) == 1 and at.icon == "mdi:theme-light-dark",
+          f"android_theme select entity listed: {at}")
+    await until(lambda: last3(at.key, SelectState) is not None)
+    check(last3(at.key, SelectState) == "Auto", f"android theme defaults to Auto: {last3(at.key, SelectState)}")
+    req_file = os.path.join(state, "android-theme-request")
+    if os.path.exists(req_file): os.remove(req_file)
+    c.select_command(at.key, "Dark")
+    await until(lambda: conf().get("android_theme") == "dark" and last3(at.key, SelectState) == "Dark")
+    check(conf().get("android_theme") == "dark" and last3(at.key, SelectState) == "Dark" and os.path.exists(req_file),
+          f"HA select_command writes config, creates request file and reflects state: {conf().get('android_theme')}")
+    os.remove(req_file)
+    page.set(android_theme="light")
+    await until(lambda: last3(at.key, SelectState) == "Light")
+    check(last3(at.key, SelectState) == "Light" and conf().get("android_theme") == "light" and os.path.exists(req_file),
+          "android_theme changed on settings page: Home Assistant follows and request file created")
+    check(ps["android_theme"]["choices"] == ["auto", "light", "dark"], f"choices on settings page: {ps['android_theme']}")
 
 TZDATA = tempfile.mktemp(suffix=".tzdata"); build_tzdata(TZDATA)          # bionic's, from Python's tzdata
 try: run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_BACKLIGHT": "1", "HASSMIC_TZDATA": TZDATA, "HASSMIC_FAKE_DENOISE_US": "1800"}, log=True)
