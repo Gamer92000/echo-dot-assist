@@ -232,7 +232,7 @@ const char *home_app(const struct scene *s);                   /* the app the Ec
 int  home_music(const struct scene *s);                        /* our own screen's rest is the music page (home "@music") */
 int  home_view(const struct scene *s);                         /* what our own screen rests on: V_MUSIC there, else V_FACE */
 void music_rest(struct scene *s);                              /* the music page as home's rest: shown, where it was */
-int  music_resting(const struct scene *s);                     /* resting on it as home, waiting as the face would */
+int  music_resting(struct scene *s);                           /* resting on it as home, waiting as the face would */
 void hit(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_drag(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_key(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg, unsigned key);   /* a row: arg its place, key its item */

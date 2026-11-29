@@ -395,7 +395,7 @@ static int home_chosen, home_known, home_new;     /* home_new: the page picked a
  * face, or the music page: "@music", which is no package) */
 int home_music(const struct scene *s) { return home_chosen && eq(s->home, HOME_MUSIC); }
 const char *home_app(const struct scene *s) { return !home_chosen ? kiosk : home_music(s) ? "" : s->home; }
-int home_view(const struct scene *s) { return home_music(s) ? V_MUSIC : V_FACE; }
+int home_view(const struct scene *s) { return home_music(s) && !s->oobe ? V_MUSIC : V_FACE; }   /* (setup: the face's) */
 
 
 int scene_drawer(const struct scene *s) { return drawer_open(s); }
@@ -767,9 +767,9 @@ void music_rest(struct scene *s) { if (!s->oobe) { s->view = V_MUSIC; s->hm_calm
 
 /* the music page as home, waiting as the face would: its timeout the UI's (front_tell), the clock after it.  Not the
  * Party tab (its QR code is for the room: "keep") */
-int music_resting(const struct scene *s)
+int music_resting(struct scene *s)
 {
-    return home_music(s) && s->view == V_MUSIC && is_home(s->top) && !music_party_shown(s);
+    return home_music(s) && s->view == V_MUSIC && is_home(s->top) && !music_party_shown(s) && face_calm(s);
 }
 
 static long long home_music_tick(struct scene *s, long long now)
@@ -963,8 +963,9 @@ static void home_apply(struct scene *s)
     s->mp_app[0] = 0;                                           /* (the music page over the old one: no giving that back) */
     if (h[0] && !eq(s->top, h)) launch(s, h, NULL);
     else if (!h[0] && !is_home(s->top)) go_home(s, home_view(s));
-    else if (!h[0] && face_calm(s)) { if (home_music(s)) music_rest(s); else s->view = V_FACE; }   /* (our own in front: its
-                                                                   rest now, as chosen) */
+    else if (!h[0] && face_calm(s)) { if (home_music(s)) music_rest(s); else if (s->view != V_FACE) { s->view = V_FACE; s->active_at = s->now; } }
+                                                                /* (our own in front: its rest now, as chosen; the face's
+                                                                   wait for the clock from now, not the page's) */
 }
 
 static void start_home(struct scene *s)
@@ -1066,6 +1067,8 @@ void scene_msg(struct scene *s, const char *line, long long now)
         snprintf(s->home, sizeof s->home, "%s", home_chosen ? a : "");
         const char *h = home_app(s);
         if (!eq(was, h)) { s->home_broken = 0; s->home_retry_at = 0; s->home_retry_ms = 0; }
+        if (was_music && !home_music(s) && s->view == V_MUSIC) { s->view = V_FACE; s->active_at = s->now; }   /* (the page
+                                                                   rested as home: not under the app, nor after it) */
         if (!home_known) { home_known = 1; start_home(s); }
         else if (!eq(was, h) || was_music != home_music(s)) { home_new = 1; home_apply(s); }   /* picked on the page: it
                                                                    applies now (the face and the music page: both "") */

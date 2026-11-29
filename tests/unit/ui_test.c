@@ -1116,6 +1116,20 @@ int main(int argc, char **argv)
     tap(W / 2, H / 2); run(300); assert(!S->saver_on && S->view == V_FACE); run(16000); assert(S->view == V_MUSIC);
     msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0"); run(100); tap(46, tab6_y(5)); run(300);
     assert(music_party_shown(S) && S->front_sent == 0 && sent_has("keep 1")); run(120000); assert(S->view == V_MUSIC && !S->saver_on);
+    /* away from the music page as home: to an app, the face under it and after it; to the face, its own wait for the
+     * clock from then (not the clock at once after a page resting long) */
+    FRESH(); msg("home @music"); run(300); assert(S->view == V_MUSIC);
+    msg("home org.example.app"); run(100); assert(S->view == V_FACE); scene_top(S, "org.example.app", now); run(500);
+    scene_top(S, UI_HOME_PKG, now); run(300); assert(S->view == V_FACE);
+    FRESH(); msg("home @music"); msg("ck 1 1"); run(50000); msg("home "); run(300); assert(S->view == V_FACE && !S->saver_on);
+    run(30000); assert(!S->saver_on); run(35000); assert(S->saver_on);
+    /* the resting page waits only while the face would: a pattern that asks for attention (a call going out) holds it */
+    FRESH(); msg("home @music"); msg("ck 1 1"); run(300); msg("p+ call_outbound_ringing"); run(300);
+    assert(S->front_sent == 0 || S->view == V_FACE);
+    msg("p- call_outbound_ringing"); run(300);
+    /* picked while an app is in front of an Echo not set up: the face, never the page */
+    FRESH(); msg("oobe 1"); scene_top(S, "org.example.app", now); run(300); msg("home @music"); run(300);
+    scene_top(S, UI_HOME_PKG, now); run(300); assert(S->view == V_FACE);
     /* the setup screen (an Echo not set up, told after the choice): the face's, the page never over it */
     FRESH(); msg("home @music"); msg("oobe 1"); run(300); assert(S->view == V_FACE && face_setup(S));
     run(30000); assert(S->view == V_FACE); msg("oobe 0"); run(16000); assert(S->view == V_MUSIC);
