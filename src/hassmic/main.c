@@ -2200,8 +2200,24 @@ static void speech_locale(const struct core_wake_word *w, int aligner, char *out
     static const char *const zones[][2] = {
         { "Europe/Berlin", "de-DE" }, { "Europe/Vienna", "de-DE" }, { "Europe/Zurich", "de-DE" }, { "Europe/Busingen", "de-DE" },
         { "Europe/Vaduz", "de-DE" }, { "Europe/Paris", "fr-FR" }, { "Europe/Monaco", "fr-FR" }, { "Europe/Madrid", "es-ES" },
-        { "Atlantic/Canary", "es-ES" }, { "America/Mexico_City", "es-MX" }, { "America/Monterrey", "es-MX" }, { "America/Tijuana", "es-MX" },
-        { "America/Cancun", "es-MX" }, { "America/Merida", "es-MX" }, { "America/Chihuahua", "es-MX" }, { "Asia/Tokyo", "ja-JP" },
+        { "Atlantic/Canary", "es-ES" }, { "Africa/Ceuta", "es-ES" }, { "America/Mexico_City", "es-MX" }, { "America/Monterrey", "es-MX" },
+        { "America/Tijuana", "es-MX" }, { "America/Cancun", "es-MX" }, { "America/Merida", "es-MX" }, { "America/Chihuahua", "es-MX" },
+        { "America/Mazatlan", "es-MX" }, { "America/Hermosillo", "es-MX" }, { "America/Bahia_Banderas", "es-MX" },
+        { "America/Matamoros", "es-MX" }, { "America/Ojinaga", "es-MX" }, { "America/Ciudad_Juarez", "es-MX" },
+        { "America/Ensenada", "es-MX" }, { "America/Santa_Isabel", "es-MX" }, { "Mexico/", "es-MX" },
+        /* the rest of Spanish-speaking America: Latin American Spanish, Mexico's (es-MX: seseo, as there; the aligner
+         * has no other), not "America/"'s English, which a Spanish "Alexa" in Buenos Aires was aligned with.  Every
+         * zone.tab line of those countries (Chile's Coyhaique from tzdata 2025b) and the old names linked to them
+         * (America/Buenos_Aires...: a zone set on the Echo before is kept by its name) */
+        { "America/Argentina/", "es-MX" }, { "America/Buenos_Aires", "es-MX" }, { "America/Catamarca", "es-MX" },
+        { "America/Cordoba", "es-MX" }, { "America/Jujuy", "es-MX" }, { "America/Mendoza", "es-MX" }, { "America/Rosario", "es-MX" },
+        { "America/La_Paz", "es-MX" }, { "America/Santiago", "es-MX" }, { "America/Punta_Arenas", "es-MX" },
+        { "America/Coyhaique", "es-MX" }, { "Pacific/Easter", "es-MX" }, { "Chile/", "es-MX" }, { "America/Bogota", "es-MX" },
+        { "America/Costa_Rica", "es-MX" }, { "America/Havana", "es-MX" }, { "Cuba", "es-MX" }, { "America/Santo_Domingo", "es-MX" },
+        { "America/Guayaquil", "es-MX" }, { "Pacific/Galapagos", "es-MX" }, { "America/El_Salvador", "es-MX" },
+        { "America/Guatemala", "es-MX" }, { "America/Tegucigalpa", "es-MX" }, { "America/Managua", "es-MX" },
+        { "America/Panama", "es-MX" }, { "America/Asuncion", "es-MX" }, { "America/Lima", "es-MX" },
+        { "America/Montevideo", "es-MX" }, { "America/Caracas", "es-MX" }, { "America/Puerto_Rico", "es-MX" }, { "Asia/Tokyo", "ja-JP" },
         /* languages the aligner has no model for (it skips them: align_lang), for the screen's date
          * (core_speech_language); Brazil's zones before "America/" */
         { "Europe/Rome", "it-IT" }, { "Europe/San_Marino", "it-IT" }, { "Europe/Vatican", "it-IT" }, { "Europe/Lisbon", "pt-PT" },
