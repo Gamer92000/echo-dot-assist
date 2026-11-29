@@ -2,7 +2,7 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-11-29 — Music Assistant's party code on the Echo Show
+## 2026-11-29 — Music Assistant's party code and the music page as home on the Echo Show
 
 - **The Echo Show can show Music Assistant's party QR code.** With Music Assistant's Party plugin letting guests in,
   the music page gets a sixth tab, Party: the plugin's QR code, big, with the party's name and the address under it.
@@ -11,6 +11,9 @@ What changed for people using the Echo, newest first. Details and measurements a
   its own dashboard, and the tab goes away again once guest access is switched off. It needs the Music Assistant
   token on the settings page, as the library does. Tested on the PC; not yet on an Echo Show with a real Music
   Assistant.
+- **The music page as the Echo Show's home**: the settings page's Screen page offers "The music page" beside the face
+  and the apps. The face still comes for requests, timers and calls, and the page comes back on the tab it was on 15 s
+  after the face is idle again.
 - **Fewer speakers on an Echo Show**: the guide now says how. Give the Echo a Music Assistant user of its own, limited
   to the speakers it should list, and make its token as that user.
 

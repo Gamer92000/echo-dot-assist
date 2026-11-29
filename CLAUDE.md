@@ -1771,7 +1771,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   plugin lets guests in: its join address as a QR code (Nayuki's `src/third_party/qrcodegen/`, MIT, NOTICE's part for
   the Shows; whole pixels a module), "keep 1" holds the screen on (`screen_keep_on`); lists by "ml" requests, pages of 60).  The
   home app: the page's Screen page (`POST /api/screen`, `state/screen_home`; the apps the UI listed at start, "app"
-  lines), else Kiosk Satellite where installed ("kiosk", root's `kiosk-app` mark), else the face; a new choice applies
+  lines; `@music` the music page, `home_music`: the face for patterns and by hand, the page back 15 s after the face
+  is calm, `home_music_tick`), else Kiosk Satellite where installed ("kiosk", root's `kiosk-app` mark), else the face; a new choice applies
   at once; relaunched 3x a minute at most, not while our own screen was asked for.  One app_process: `scripts/device/screen.dex`
   (`tools/mkscreen.py`; `ui_start` puts the library's folder on `LD_LIBRARY_PATH`, else the class loader namespace
   refuses `/system/hassmic`, and sets the real group to the effective one, else AT_SECURE drops it, issue #122) loads `libhmui.so` (`android.c`: JNI table C/J/F, JV/CV for some SDKs only (Android 9:

@@ -95,6 +95,7 @@
 #include "gfx.h"
 
 #define UI_HOME_PKG "org.hassmic.home"
+#define HOME_MUSIC  "@music"                  /* the page's home choice "the music page": no package has an @ */
 
 struct ui_text { uint8_t *m; int w, h, stride; };               /* a coverage mask, malloc'd */
 struct ui_image { uint32_t *px; int w, h; unsigned ver; };      /* opaque, the buffer's byte order, malloc'd */

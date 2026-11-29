@@ -3322,7 +3322,7 @@ function homeRow() {
     const ksLabel = sc.kiosk ? ((sc.apps.find((a) => a.pkg === sc.kiosk) || {}).label || 'Kiosk Satellite') : '';
     const mine = sc.apps.filter((a) => !a.system && a.pkg !== sc.kiosk);
     const v = sc.home === null ? '-' : sc.home;
-    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'],
+    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'], ['@music', 'The music page'],
       ...(ksLabel ? [[sc.kiosk, ksLabel]] : []), ...mine.map((a) => [a.pkg, a.label])];
     if (v && v !== '-' && !opts.some(([p]) => p === v)) opts.push([v, `${v} (not installed)`]);
     const sig = JSON.stringify(opts);
@@ -3334,7 +3334,7 @@ function homeRow() {
   homeCtl.paint();
   return h('div', { class: 'row val' },
     h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('label', { for: 'home-sel' }, 'Home app')),
-      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face is hassmic\'s own.')),
+      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face and the music page are hassmic\'s own: on the music page the face still comes for requests, timers and calls, and gives way to the page again 15 s after.')),
     h('div', { class: 'ctl' }, sel));
 }
 

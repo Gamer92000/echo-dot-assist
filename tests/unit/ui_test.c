@@ -1085,6 +1085,24 @@ int main(int argc, char **argv)
       nsent = 0; msg("ma connecting"); run(300); assert(S->m.tab == 0 && sent_has("keep 0") && !S->m.party);
       nsent = 0; run(120000); assert(!count_sent("mparty")); }   /* (not up: not asked) */
 
+    /* the music page as home ("home @music", the Screen page): our screen rests on it; a request brings the face and the
+     * page comes back where it was 15 s after the face is calm; the face's button the same, counted from the last touch;
+     * back from an app: at once; the face chosen again: the face, now */
+    FRESH(); msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0");
+    msg("home @music"); run(300); assert(S->view == V_MUSIC && home_music(S) && !home_app(S)[0]);
+    tap(46, tab6_y(5)); run(300); assert(music_party_shown(S));
+    msg("p+ active-start"); run(300); assert(S->view == V_FACE);
+    msg("p- active-start"); msg("p+ active-end"); run(1000); msg("p- active-end");
+    run(12500); assert(S->view == V_FACE); run(2000); assert(S->view == V_MUSIC && music_party_shown(S) && sent_has("keep 1"));
+    { int x, y; hit_mid(A_M_HOME, -1, &x, &y); tap(x, y); } run(300); assert(S->view == V_FACE);
+    run(10000); tap(W / 2, H / 2); run(10000); assert(S->view == V_FACE); run(6000); assert(S->view == V_MUSIC);
+    scene_top(S, "org.example.app", now); run(500); scene_top(S, UI_HOME_PKG, now); run(100); assert(S->view == V_MUSIC);
+    pull_drawer(); { int x, y; hit_mid(A_DR_FACE, -1, &x, &y); tap(x, y); } run(600); assert(S->view == V_FACE);   /* (the drawer's Face too) */
+    run(16000); assert(S->view == V_MUSIC);
+    msg("home "); run(300); assert(S->view == V_FACE && !home_music(S)); run(20000); assert(S->view == V_FACE);
+    msg("home @music"); run(300); assert(S->view == V_MUSIC);   /* (from the face: no package changed, applied all the same) */
+    FRESH(); msg("home @music"); assert(S->view == V_MUSIC);   /* (at a UI's start: no face first) */
+
     /* the words and timers (words.c): a layer of their own, drawn on a change, faded by its alpha */
     {
         static uint32_t wb[W * H];

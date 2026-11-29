@@ -2184,7 +2184,8 @@ static int seal2(const uint8_t pub[32], const char *ctr, const uint8_t *nonce, c
     return 0;
 }
 
-/* /api/screen  POST "home <package>" | "home" (the face) | "home -" (none chosen: Kiosk Satellite where installed).  Signed */
+/* /api/screen  POST "home <package>" | "home" (the face) | "home @music" (the music page) | "home -" (none chosen: Kiosk
+ * Satellite where installed).  Signed */
 static void screen_api(int fd, struct req *r)
 {
     if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }

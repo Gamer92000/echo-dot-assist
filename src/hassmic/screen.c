@@ -359,17 +359,17 @@ static int pkg_ok(const char *pkg)
     return strlen(pkg) < sizeof home;
 }
 
-/* the home app from the page: a package, "" the face, NULL none chosen (Kiosk Satellite where installed); the UI
- * applies it at once */
+/* the home app from the page: a package, "" the face, "@music" the music page (no package has an @), NULL none chosen
+ * (Kiosk Satellite where installed); the UI applies it at once */
 int screen_set_home(const char *pkg)
 {
-    if (pkg && !pkg_ok(pkg)) return -1;
+    if (pkg && !pkg_ok(pkg) && strcmp(pkg, "@music")) return -1;
     pthread_mutex_lock(&lock);
     home_set = pkg != NULL; snprintf(home, sizeof home, "%s", pkg ? pkg : ""); home_gen++; kick();
     pthread_mutex_unlock(&lock);
     if (pkg) save("screen_home", pkg);
     else { char p[300]; state_path(p, sizeof p, "screen_home"); unlink(p); }
-    fprintf(stderr, "screen: home is %s (the settings page)\n", !pkg ? "not chosen" : pkg[0] ? pkg : "the face");
+    fprintf(stderr, "screen: home is %s (the settings page)\n", !pkg ? "not chosen" : !strcmp(pkg, "@music") ? "the music page" : pkg[0] ? pkg : "the face");
     return 0;
 }
 

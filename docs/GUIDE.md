@@ -698,13 +698,16 @@ satellite of its own has to run without its microphone (as a display) while hass
   Wi-Fi motion sees movement between the Echo and the router, also in the next room, so expect the screen to come on
   for someone passing there now and then.
 - **The drawer**: pull down from the top edge of the screen, whatever shows, as on Amazon's own Echo Show. In it:
-  **Home** (the home app), **Face** (where the home app is another), **Music**, **Do not disturb**, **Screen off** (a
+  **Home** (the home app), **Face** (where the home app is another, or the music page), **Music**, **Do not disturb**, **Screen off** (a
   touch wakes it), what plays (tap it for the music) and the Echo's volume. Over an app, start the pull on the thin
   black strip along the top of the screen: the app never gets that touch, so it does not scroll or refresh. Pulled over
   an app, the drawer shows on a picture of it; close it (tap below it, or push it up) and the app is back as it was.
 - **The home app**: the settings page's **Screen** page picks what the Echo shows at start and brings back when it
   ends or crashes (three times a minute at most), but not while you have the face or the music open: Kiosk Satellite
-  until you pick another (if it is installed), the face, or any app you installed. A new choice applies at once.
+  until you pick another (if it is installed), the face, **the music page**, or any app you installed. A new choice
+  applies at once. With the music page as home the face still comes for a request, a timer or a call (and its own
+  button on the page, or the drawer's **Face**), and the page comes back, on the tab it was on, once the face has been
+  idle and untouched for 15 s: the Party tab's QR code stays up through a party.
 - **Back**: over an app, swipe along the bottom edge (the light band), left or right.
 - **Brightness**: the settings page's **Screen** page and Home Assistant set it as a stock Echo Show's Display
   settings do. **Screen brightness** holds one level, 47 % by default (what the Echo ran at before). **Adaptive

@@ -204,6 +204,7 @@ struct scene {
     struct music m;
     struct words wd;
     /* touch */
+    long long hm_calm;                         /* home_music: since when the face is calm (back to the music page after it) */
     int down, x0, y0, x, y, edge, fired, longd, dragging, slide, wtap; long long t0; struct scroller *sc; int sc_drag, sc_axis;   /* slide: on a slider, not decided yet; longd: 2 held long, 1 and taken (or let go of: no tap) */
     unsigned rnd;
 };
@@ -226,7 +227,10 @@ int  text_measure(struct scene *s, const char *str, float px, int bold);   /* it
 int  image(struct scene *s, int id, const struct ui_image *im, float x, float y, float w, float h, float rad);
 const struct ui_image *img_get(struct scene *s, const char *key, int px);
 void app_icon(struct scene *s, int id, const struct ui_icon *ic, float x, float y, float w, float h);   /* premultiplied */
-const char *home_app(const struct scene *s);                   /* the app the Echo comes back to; "" the face */
+const char *home_app(const struct scene *s);                   /* the app the Echo comes back to; "" our own screen */
+int  home_music(const struct scene *s);                        /* our own screen's rest is the music page (home "@music") */
+int  home_view(const struct scene *s);                         /* what our own screen rests on: V_MUSIC there, else V_FACE */
+void music_rest(struct scene *s);                              /* the music page as home's rest: shown, where it was */
 void hit(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_drag(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_key(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg, unsigned key);   /* a row: arg its place, key its item */
