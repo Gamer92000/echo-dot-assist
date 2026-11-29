@@ -56,6 +56,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
+.venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
 .venv/bin/python tests/fake_radio.py          # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge
                                              # (build/rcpbridge-host) before a stand-in RCP (tests/fake_rcp.py), a
                                              # stand-in of otbr-agent's REST on its unix socket: Home Assistant's

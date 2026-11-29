@@ -36,6 +36,7 @@ TESTS = [
     ("arb-ringstop", [PY, "tests/fake_ha_arbitration_ringstop.py"]),
     ("stop-word", [PY, "tests/fake_ha_stop_word.py"]),
     ("esphome-features", [PY, "tests/fake_ha_esphome_features.py"]),
+    ("bt-chime", [PY, "tests/fake_ha_bt_chime.py"]),
     ("esphome-address", [PY, "tests/fake_ha_esphome_address.py"]),
     ("radio", [PY, "tests/fake_radio.py"]),
     ("zigbee", [PY, "tests/fake_zigbee.py"]),

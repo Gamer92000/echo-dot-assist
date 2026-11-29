@@ -133,7 +133,7 @@ int  core_end_of_request(int set);               /* the end of a request heard o
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
 int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
                                                     core_transcript; a phone's always), -1 reads */
-int  core_bt_announce(int set);                  /* same: chime and "Connected to <name>" when a phone connects */
+int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */
 int  core_bluetooth(int set);                   /* same; -B on the command line: leave the radio to the stock stack */
 int  core_dnd(int set);                          /* same: do not disturb, announcements are dropped (the protocol checks) */
 int  core_volume(void);
