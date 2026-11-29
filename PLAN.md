@@ -498,7 +498,9 @@ Run in this order. Each step says what it proves.
       that fails is tried once a second, nothing pushed meanwhile. Measured: the guard at 13:52:30.773, "wake: the
       engine ended its decoder, started again" at .857, the next wake word heard at 13:52:34.5, none refused after.
       Under qemu with donut's libpryon (an "Alexa" every 2.6 s, 110 s): accepts and near misses count alike, the guard
-      at 8 + 4 ("Accept count: 8, NearMiss count: 4"), every ~32 s; four restarts, accepts after each, no refused push.
+      at 8 + 4 ("Accept count: 8, NearMiss count: 4"), every ~32 s; five restarts, each on the one push the guard
+      refused (no "Decoder thread ... has terminated" line), accepts after each. Not seen: a new decoder that fails
+      (then tried once a second, said once; whether a failed one keeps its name taken is not known).
       The guard's text is in every model's libpryon. The sound detection's decoder (sound_pryon.c, a spotter decoder
       too) is started again the same way; never seen to end there.
 - [~] A wake word begun while a reply ends was lost (issue #218, 2026-11-23). `core_pipeline_finish()` resets the
