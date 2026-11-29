@@ -101,7 +101,7 @@ static void *route_thread(void *arg)
         pthread_mutex_lock(&m);
         for (;;) {
             int off = routed_now && (!want_route || want_addr != routed_addr), on = !routed_now && want_route;
-            int mode = routed_now && !off ? (want_abs ? SPEAKER_ABSOLUTE : SPEAKER_MIXER) : SPEAKER_NONE;
+            int mode = routed_now && !off ? (want_abs ? SPEAKER_ABSOLUTE : a2dp_out_software_volume(-1) ? SPEAKER_SOFTWARE : SPEAKER_MIXER) : SPEAKER_NONE;
             if (off || (on && !failed) || (routed_now && !off && mode != mode_now) || (routed_now && recheck)) break;
             struct timespec ts; deadline_s(&ts, failed ? RETRY_S : CHECK_S);
             if (pthread_cond_timedwait(&cv, &m, &ts) == ETIMEDOUT) { if (failed) failed = 0; else if (routed_now) recheck = 1; }
@@ -122,7 +122,7 @@ static void *route_thread(void *arg)
             continue;
         }
         if (routed_now) {                               /* volume first: down to the Echo's own before leaving */
-            int mode = off ? SPEAKER_NONE : want_abs ? SPEAKER_ABSOLUTE : SPEAKER_MIXER, pct = abs_pct;
+            int mode = off ? SPEAKER_NONE : want_abs ? SPEAKER_ABSOLUTE : a2dp_out_software_volume(-1) ? SPEAKER_SOFTWARE : SPEAKER_MIXER, pct = abs_pct;
             if (mode != mode_now) {
                 pthread_mutex_unlock(&m);
                 atomic_store(&abs_live, 0); core_speaker(mode, pct); atomic_store(&abs_live, mode == SPEAKER_ABSOLUTE);

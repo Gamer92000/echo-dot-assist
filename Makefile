@@ -493,7 +493,7 @@ host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs a2dp_volume btout_volume cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice
@@ -504,6 +504,16 @@ unit-zb_crypto: build/zb_crypto_test
 	.venv/bin/python tests/unit/zb_crypto_ref.py | build/zb_crypto_test ref
 build/zb_crypto_test: tests/unit/zb_crypto_test.c src/zigbee/crypto.c src/zigbee/zb.h build/libmbedtls-host.a
 	cc -O2 -Wall -Wextra $(MBEDTLS_INC) tests/unit/zb_crypto_test.c src/zigbee/crypto.c build/libmbedtls-host.a -o $@
+# Real asynchronous route publication into core_speaker, with no radio or audio hardware.
+unit-btout_volume:
+	@mkdir -p build
+	cc -O1 -g -Wall -Wextra -ffunction-sections -fdata-sections -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include -Isdk tests/unit/btout_volume_test.c -Wl,--gc-sections -lpthread -lm -o build/btout_volume_test
+	build/btout_volume_test
+# The real AVRCP state machine with only the radio and mixer replaced, including late replies and reconnects.
+unit-a2dp_volume:
+	@mkdir -p build
+	cc -O1 -g -Wall -Wextra -ffunction-sections -fdata-sections -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include -Isdk tests/unit/a2dp_volume_test.c -Wl,--gc-sections -lpthread -lm -o build/a2dp_volume_test
+	build/a2dp_volume_test
 # the plugins' launcher on the PC: the protocol, the sandbox as far as x86_64 shows it (a static test program)
 # and both seccomp programs, ARM's too, run in an interpreter against the table they were made from
 # A musl program beside the glibc one: plugins are musl (5.8), whose raise(), abort() and pthread_kill() send with
