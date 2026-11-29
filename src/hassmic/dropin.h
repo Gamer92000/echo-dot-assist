@@ -3,8 +3,10 @@
 #define DROPIN_H
 #include <stddef.h>
 #include <stdint.h>
+#include "call.h"
 
-enum { DROPIN_IDLE, DROPIN_CALLING, DROPIN_RINGING, DROPIN_LIVE };
+/* a call's states (call.h), which Home Assistant's "Drop In" sensor says */
+enum { DROPIN_IDLE = CALL_IDLE, DROPIN_CALLING = CALL_CALLING, DROPIN_RINGING = CALL_RINGING, DROPIN_LIVE = CALL_LIVE };
 extern const char *const dropin_states[4];      /* "idle", "calling", "ringing", "connected": Home Assistant's text */
 /* What came of a call this Echo made (Home Assistant's event entity "Drop In result", its event types): the other Echo
  * took it, rings (not the end: one of the others follows), refused it (busy, do not disturb, its microphones off, Drop In
@@ -28,11 +30,6 @@ int  dropin_button(void);                       /* the action button: answers a 
 int  dropin_answer(void);                       /* the screen's Answer: a ringing call only (one answered meanwhile stays) */
 int  dropin_status(char *peer, size_t cap);     /* DROPIN_*; peer: the other Echo's node ("" when idle) */
 int  dropin_last(unsigned *attempt);            /* the last call's DROPIN_R_* (-1: none yet); attempt counts calls made */
-/* The capture thread: 16 kHz mono micAsr as it comes, while a call runs (muted: zeros).  own: the Echo plays a sound or
- * a reply of its own: ducked like the far end's voice */
-void dropin_mic(const int16_t *pcm, size_t n, int own);
-float dropin_far_level(void);                   /* the loudest of the far end that can be in the mic now, dBFS (-100: none) */
-int  dropin_far_talking(void);                  /* the other side's voice plays here now (or did, ECHO_MS ago) */
 /* arb's hook: a member's message (arb.h) */
 void dropin_message(const unsigned char from[8], const char *node, unsigned ip, const unsigned char *p, size_t n);
 #endif

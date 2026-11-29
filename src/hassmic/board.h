@@ -59,6 +59,12 @@ struct board {
      * gives the daemon that one file, device.conf LED_FRAME).  Only on models measured (scripts/led-probe.sh): its text
      * 12 x RRGGBB, ledcontroller writing it only on a change.  NULL: no live ring */
     const char *ring_frame;
+    /* Where the driver has no frame file but a file per LED (the Echo 4's LP5036, LED class devices): ring_led_color is
+     * each LED's "R G B" file as a pattern with %d (LED 0 first, the animations' order), ring_led_power the files that
+     * switch the chips' supply, "1" while any LED is lit and "0" at dark (ledhven), as the HAL writes them.  Root gives
+     * hassmic those files (device.conf LED_FRAME lists them).  NULL: none */
+    const char *ring_led_color;
+    const char *const *ring_led_power;
     /* The speaker's volume curve: dB under volume 100 at volumes 0..100, each `at` above the last (tests/unit/volcurve_test.c
      * checks it: the same one twice divides by 0), {-1} after the last (volcurve.c: separate volumes turn each kind down
      * by it, even volume steps put the mixer on its points).  Required, never NULL: every model has its own, measured on
@@ -70,6 +76,37 @@ struct board {
      * yet, 350 ms, what the Echo Show 8 needed for its 120 ms wake blip (2026-10-14); -1: measured, nothing lost, and
      * the HAL's cold open short enough for earsup.c without it (open + 85 ms under D_MAX, 400 ms; logcat) */
     int cold_lead_ms;
+    /* audio_mixer.c: the mixer's micHfp carries the front end's call path ("Voice" in AFE.cfg: echo canceller, residual
+     * echo suppressor, noise reduction, AGC) while a Voip stream is open, measured on this model; a call then sends it
+     * (call.c), always: no setting (2026-11-26, the maintainer: no reason ever to send the assistant's instead).
+     * 0: none, the assistant's micAsr.  Measured: donut (a talker, 2026-11-13), biscuit (a talker and the echo,
+     * 2026-11-17), cannoli (a user's phone calls, 2026-11-26); PLAN.md "Calls with Amazon's call microphone"; the
+     * Android models' as stock's (audio_android.c), radar's and laser's from the firmware */
+    int call_mic;
+    /* call.c's echo estimate on that path held this many dB under what plays (after a call's first 2 s): micHfp's AGC
+     * puts speech at the playback's level, and an uncapped estimate ducked every quick reply.  Measured: the echo left
+     * well under it (donut, biscuit: PLAN.md "Calls with Amazon's call microphone"; cannoli, a user's traces,
+     * 2026-11-26).  0 (unmeasured): uncapped, as on micAsr: a quick reply's start ducked, never an echo let through */
+    float call_echo_cap_db;
+
+    /* Phone calls over Bluetooth (hfp.c, scoaudio.c; docs/re-hfp.md): where a call's audio goes once the phone opened its
+     * synchronous link.  No chip here moves it over HCI: each puts it where the model's stock HAL takes it, measured per
+     * model (scoprobe/ebcprobe, 2026-11-25) or read from its firmware.  SCO_NONE: no calls on this model.  SCO_PCM: the
+     * chip's PCM pins on the SoC, the PCM devices of card 0 named sco_play / sco_cap in /proc/asound/pcm (as stock's
+     * MediaTek HAL finds them, AudioALSADeviceParser) at 8 kHz (CVSD coded by the chip), opened with
+     * sco_play_ch / sco_cap_ch channels (the first carries the call), the controls of sco_route set to 1 while it runs
+     * and to 0 after.  SCO_EBC: an integrated Bluetooth core's BTCVSD (/dev/ebc): the air's bitstream, coded here
+     * (cvsd.c).  bt_sco_cmd: a vendor command sent after every HCI reset, where the chip's driver does not configure its
+     * PCM side itself: opcode (little endian), length, parameters; NULL: none */
+    int sco;
+    const char *sco_play, *sco_cap;
+    int sco_play_ch, sco_cap_ch;
+    const char *const *sco_route;
+    const unsigned char *bt_sco_cmd;
+    /* SCO_PCM: the chip codes mSBC (wideband) itself from 16 kHz linear audio on its PCM pins, the link accepted with
+     * Enhanced Accept Synchronous Connection (data path 1, transport unit 16, T2's parameters); measured Echo to Echo
+     * with a tone above 4 kHz both ways (scoprobe msbc -U 16, docs/re-hfp.md).  0: not measured, CVSD only */
+    int sco_msbc_chip;
 
     /* speaker gain (spkgain.c): an ALSA control of card 0 that sets the speaker amplifier's analog gain, which the
      * settings page may raise; NULL: none.  stock: what the speaker plays at on a stock Echo (what the audio HAL's
@@ -85,11 +122,19 @@ struct board {
     /* other amplifiers the same model is built with (the Echo Show 5 2nd gen: three, by board revision), each with its
      * own control: tried in order where speaker_gain is not on the card.  Fields as above; {NULL}-terminated, or NULL */
     const struct board_gain { const char *name; int stock, steps, db, min_db, limit; } *speaker_gain_alt;
+
+    /* the 802.15.4 radio (radio.c, docs/re-thread.md): the firmware's RCP program, OpenThread's RCP speaking Spinel in
+     * HDLC-lite on its standard input and output (the Echo 4: /system/bin/ot-rcp on Qorvo's GP712), which root runs for
+     * our border router or a remote host (main.sh radio_watch, device.conf RADIO_RCP: the same path).  NULL: none */
+    const char *radio_rcp;
 };
+
+enum { SCO_NONE, SCO_PCM, SCO_EBC, SCO_HCI };     /* board.sco; SCO_HCI: over HCI as the standard has it (the PC's tests) */
 
 extern const struct board board;
 /* volcurve.c: the Echo Dot 2's curve, measured there; the stand-in for a model whose own is not measured yet */
 extern const struct board_vol board_vol_dot2[];
+extern const struct board_vol board_vol_laser[];
 /* volcurve.c: board.volume_curve at volume v (clamped to 0..100): dB under volume 100 */
 float board_vol_db(int v);
 int   board_vol_at(float db);           /* the lowest of the curve's points at least that loud (volcurve.c) */

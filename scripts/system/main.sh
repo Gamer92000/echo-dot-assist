@@ -10,6 +10,8 @@
 #   ARGS=""                     optional extra hassmic arguments
 #   MODE=stock-online           optional: stock Alexa with internet, e.g. to let it fetch a wake-word model.  hassmic stays
 #                               off, nothing is stopped or blocked except firmware updates (lockdown.sh ota-only)
+#   PLUGINS=0                   optional: no plugins at all (docs/plugins.md): hassmic starts without their launcher.
+#                               An Echo whose wake word engine is a plugin then listens for Amazon's wake word
 #   ADB_WIFI=1                  optional: leave adb over Wi-Fi open (root shell for the whole network, no password; read
 #                               by lockdown.sh).  Without it: closed, opened for 30 min from the settings page (action button)
 umask 022                                   # init gives us 077; what we create must be readable by the daemon's user
@@ -33,6 +35,21 @@ stamped() { while IFS= read -r l; do echo "$(stamp) $l"; done; }
 # anything else happens (the factory reset empties its state, the firewall rules are loaded from here), svc_stop waits
 # until init says so ("stopping" until it reaped it), 20 s at most; false if it is still there then.
 svc_restart() { setprop ctl.restart $1; }
+# init's stop and restart kill the service's process group with SIGKILL (Android 7.1 and 9: the Dot 3's light ring
+# stayed lit, src/hassmic/ringlive.c): hassmic never sees it, and the plugins' launcher (a session of its own) kills every
+# plugin as hassmic's socket closes.  So before a restart of ours hassmic is asked to end (SIGTERM: it tells its plugins
+# STOP and waits up to 2 s for them to keep what they keep, main.c on_term), and waited for, 3 s at most.  pidof lists
+# its log reader too, which ignores the signal and ends with it
+hm_term() {
+    ps=$(pidof hassmic) i=0
+    [ -n "$ps" ] || return 0
+    kill -TERM $ps 2>/dev/null
+    while [ $i -lt 6 ]; do
+        alive=; for p in $ps; do kill -0 $p 2>/dev/null && alive=1; done
+        [ -n "$alive" ] || return 0
+        sleep 0.5; i=$((i + 1))
+    done
+}
 svc_stop() {
     stop $1
     i=0
@@ -153,18 +170,33 @@ reach_check() {
 # state/config, the daemon's settings, read in place: only on/off and whole numbers come of it.  Never through a link,
 # nor from anything but a plain file (a FIFO would hold the loop reading it): /dev/null then
 cfg() { local c=/data/local/hassmic/state/config; if [ -f $c ] && [ ! -L $c ]; then echo $c; else echo /dev/null; fi; }
+# A load that never came back (the kernel fell in it: an oops, a panic and the reboot) is not tried at every boot after
+# it, which on an Echo without a USB connector (laser) would be a boot loop: KMOD_TRY is written to the flash before
+# insmod and removed once insmod returned, whatever it said.  Found at a look: the last try fell; not tried again
+# until Wi-Fi motion is switched off (the mark goes) and on again.  Off and on within a second falls between two looks
+# (the Echo 4, 2026-11-27): hassmic writes state/wifi-motion-on when a person switches it on (never at its start), and
+# a note newer than the mark is that word too.
+KMOD_TRY=/data/local/hassmic/kmod-try; KMOD_ON=/data/local/hassmic/state/wifi-motion-on; KMOD_SAID=
 kmod() {
     [ -n "$KMOD" ] && [ -f $D/$KMOD ] || return 0
     grep -q "^${KMOD%.ko} " /proc/modules && return 0
     if [ -f /data/local/hassmic/state/config ]; then
-        grep -qx 'wifi_motion=on' $(cfg) || return 0
+        grep -qx 'wifi_motion=on' $(cfg) || { rm -f $KMOD_TRY; KMOD_SAID=; return 0; }
     else
         local o=/data/local/hassmic/state/settings
         [ -f $o ] && [ ! -L $o ] && set -- $(cat $o 2>/dev/null)
-        [ "${13}" = 1 ] || return 0
+        [ "${13}" = 1 ] || { rm -f $KMOD_TRY; KMOD_SAID=; return 0; }
     fi
+    [ -e $KMOD_TRY ] && [ -f $KMOD_ON ] && [ ! -L $KMOD_ON ] && [ $KMOD_ON -nt $KMOD_TRY ] && { rm -f $KMOD_TRY; KMOD_SAID=; echo "kmod: Wi-Fi motion switched on again: $KMOD tried once more"; }
+    if [ -e $KMOD_TRY ]; then
+        [ -n "$KMOD_SAID" ] || echo "kmod: the last load of $KMOD never came back (the kernel fell in it?): not tried again until Wi-Fi motion is switched off and on"
+        KMOD_SAID=1; return 0
+    fi
+    # no mark, no load: without it a load the kernel fell in would be tried at every boot
+    { echo "$KMOD" > $KMOD_TRY && sync; } || { echo "kmod: $KMOD not loaded, its mark ($KMOD_TRY) could not be written"; KMOD=; return 0; }
     if out=$(insmod $D/$KMOD $KMOD_ARGS 2>&1); then echo "kmod: $KMOD loaded (Wi-Fi motion switched on)"
     else echo "kmod: $KMOD not loaded, not tried again until reboot: $out"; KMOD=; fi
+    rm -f $KMOD_TRY
 }
 
 # The time from Home Assistant (src/hassmic/clock.c): hassmic, which may not set the clock, leaves "<epoch> <its
@@ -624,6 +656,11 @@ psk_only() {
     echo "netwatch: network$fixed cut back to WPA-PSK, associating again"
 }
 
+# Roaming between the access points of one network (issue #234): scripts/device/roam.sh, roam_look below.  A copy
+# without it (an update brought main.sh alone, never so far) does without
+roam_look() { :; }
+[ -f $D/roam.sh ] && . $D/roam.sh
+
 # Android's framework, told things by broadcast (device.conf ANDROID_BROADCASTS, "action/extra=true|false" each, sent as
 # booleans): what they set lives in system_server's memory only, so they go again whenever it is a new one (its pid,
 # once boot completed).  Checkers: Amazon's WifiDiagsUtil (fosservices) tests the link against Amazon's captive portal
@@ -694,7 +731,8 @@ wifi_awake() {
     awake_said=$r
 }
 
-# While the settings page switches networks (wifi.sh holds its lock), the link is that script's business: no wifisvc.
+# While the settings page switches networks or sets the address (wifi.sh holds its lock), the link is that script's
+# business: no wifisvc.
 # Whenever the address changes, wifi.sh writes down which network the Echo is on, for the page: wpa_supplicant can also
 # move to another saved network by itself when the one it is on goes away.
 netwatch() {
@@ -725,6 +763,13 @@ netwatch() {
                 { start $WIFI_SERVICE; echo "netwatch: no address for 60 s, $WIFI_SERVICE started"; miss=0; }
         fi
         psk_only
+        roam_look
+        # a fixed address (issue #191, wifi.sh keep): wifisvc's dhcpcd-wlan0 (a boot, a lost network) gives way to it;
+        # the Dots only (Android's framework keeps it with the network), and only where one is set or still runs.  Not
+        # while wifisvc runs: it starts its dhcpcd again (Dot 2, 2026-11-24: set at boot+34 s, DHCP again, set once
+        # more at boot+50 s once the look above had stopped wifisvc)
+        [ -z "$ANDROID" ] && [ -f $D/wifi.sh ] && { [ -f $WIFI/address ] || [ "$(getprop init.svc.dhcpcd-static)" = running ]; } &&
+            { [ -z "$WIFI_SERVICE" ] || [ "$(getprop init.svc.$WIFI_SERVICE)" != running ]; } && sh $D/wifi.sh keep
         android_tell
         ledc_watch
         alexa_back
@@ -742,6 +787,29 @@ netwatch() {
 # Assistant, update.c).  The release key of the copy that runs wins over the factory copy's: both are root's, written
 # from bundles that verified, and so a new release key can come with an update signed by the old one.
 release_pub() { for k in $D/release.pub $SYS/release.pub; do [ -s $k ] && { echo $k; return; }; done; }
+# A third key (issue #175): the one the settings page's "Sources" named for updates from a server of the owner's, or
+# hassmic's own where the owner chose no signature check there (src/hassmic/sources.c).  hassmic asks for it in
+# state/update-key (its 32 bytes, or an empty file to take it away), only once an approved browser asked for it and
+# the action button was pressed for that very choice (web.c W_SOURCE); root keeps it in a file of its own, read by
+# hassmic to show whether root holds it.  This is the one place where root trusts something hassmic says about what
+# root installs: code that took hassmic over could name its own key here (docs/SECURITY.md "Updates" says so).
+PAGE_PUB=/data/local/hassmic/page-update.pub
+page_pub() {
+    local f n
+    f=$(take update-key) || return 0
+    n=$(wc -c < $f 2>/dev/null | tr -cd 0-9)
+    if [ "$n" = 32 ]; then
+        if cmp -s $f $PAGE_PUB; then :
+        elif cp $f $PAGE_PUB.new && chmod 644 $PAGE_PUB.new && mv -f $PAGE_PUB.new $PAGE_PUB; then
+            say "== update key of the settings page (Sources) trusted beside the release key: $(od -An -tx1 -v $PAGE_PUB | tr -d ' \n' | cut -c1-16)..."
+        else rm -f $PAGE_PUB.new; say "== update key of the settings page: cannot be kept"
+        fi
+    elif [ "$n" = 0 ]; then
+        [ -e $PAGE_PUB ] && { rm -f $PAGE_PUB; say "== update key of the settings page (Sources) no longer trusted"; }
+    else say "== update key of the settings page: not 32 bytes ($n), ignored"
+    fi
+    rm -f $f
+}
 rejected() { say "== update rejected: $1"; rm -rf $new; echo "FAILED $1" > $RES; }
 # The installed update passed its self test (hassmic left state/ota/healthy: started, wake word engine loaded, a second
 # of microphone audio; main.c): it becomes the factory copy on the system partition, bootstrap included, so the Echo
@@ -753,11 +821,59 @@ factory() {
     running=
     for p in $(pidof hassmic); do [ "$(readlink /proc/$p/exe)" = "$cur/hassmic" ] && running=1; done
     if [ -z "$cur" ] || [ "$have" != "$want" ]; then echo "FAILED $want is not the installed update (that is ${have:-none}); nothing written"
-    elif [ -z "$running" ]; then echo "FAILED $want is installed but not what runs now (fell back to the factory copy?); nothing written"
+    elif [ -z "$running" ]; then echo "FAILED $want is installed but not what runs now ($([ -x $TRIAL ] && echo "the test binary $TRIAL runs" || echo "fell back to the factory copy?")); nothing written"
     elif cmp -s $cur/VERSION $SYS/VERSION; then echo "OK $want is the factory copy already"
     elif out=$(sh $cur/sysinstall.sh factory $cur 2>&1); then echo "$out" | stamped >&2; echo "OK $want is now the factory copy"
     else echo "$out" | stamped >&2; echo "FAILED $(echo "$out" | tail -1)"
     fi
+}
+# hassmic's word that its self test passed, taken: `healthy` names the build that passed (ota.c ota_healthy, its
+# VERSION as the bundle's), and only the update installed now is promoted.  It said "1", and the update installed in
+# the seconds between a late pass of the build before (main.c selftest_thread asks every 10 s while the wake word
+# plugin holds it) and that build's end was promoted untested at the next look: factory() saw it installed and
+# running (a review of 1d704e9, U1).  A "1" left by a build before this rule names no build and goes.  Taken into
+# root's own folder first and read only as a plain file with one name (take() says why), at most 128 bytes, never
+# said: a file of root's linked there is only compared.  Called at the top of every look, and by the install before
+# it installs: one that came with the request is the build that runs now, the update installed until then
+healthy() {
+    local t=$TAKEN.healthy hv= cv cur
+    [ -e $IN/healthy ] || [ -L $IN/healthy ] || return 0
+    rm -rf $t; mv -f $IN/healthy $t 2>/dev/null || return 0
+    if [ -f $t ] && [ ! -L $t ] && set -- $(ls -ld $t 2>/dev/null) && [ "$2" = 1 ]; then
+        hv=$(dd if=$t bs=128 count=1 2>/dev/null | tr -cd 'a-zA-Z0-9.+-')
+    fi
+    rm -rf $t
+    cur=$(readlink $OTA/current)
+    # every start says so; only an update that is not the factory copy yet has anything to do
+    [ -n "$cur" ] && [ -f $cur/VERSION ] && ! cmp -s $cur/VERSION $SYS/VERSION || return 0
+    cv=$(dd if=$cur/VERSION bs=128 count=1 2>/dev/null | tr -cd 'a-zA-Z0-9.+-')
+    if [ -n "$hv" ] && [ "$hv" = "$cv" ]; then say "== factory copy: $(factory "$(cat $cur/VERSION)")"       # its stderr: the log
+    else say "== factory copy: the self test that passed was another build's than the installed update ${cv:-?}; nothing written$([ -x $TRIAL ] && echo " (the test binary $TRIAL runs in its place)")"
+    fi
+}
+# The request's nonce (ota.c stage: "1 <32 hex digits>"), printed for the answer's second line, "nonce <hex>":
+# hassmic takes an answer only with its own request's nonce.  Without it, an answer root wrote to a request it took
+# after hassmic had stopped waiting for it (a minute) was read by the handoff that came next as its own: the pusher was
+# told the other's words, the wake word plugin's mark kept for a bundle root then installed (a review of 9bbfd66, W3).
+# Called in hassmic's folder (ota_watch's cd -P), which may hold anything by that name: taken into root's own folder
+# and read only as a plain file with one name (take() says why), 80 bytes, hex digits and spaces kept, never said;
+# printed only as 32 hex digits, else "-" (a request of a hassmic before the nonce: it reads the first line only).
+# The request goes here and nowhere else: ota_watch deleted it again after this, and a request hassmic wrote in between
+# (the next handoff, once it stopped waiting for this one) went with it, its bundle answered under this one's nonce and
+# its own answer never written (a review of 06683b6, X2); only one that cannot be taken is deleted where it is
+ota_nonce() {
+    local t=$TAKEN.request n=
+    rm -rf $t
+    if mv -f request $t 2>/dev/null; then
+        if [ -f $t ] && [ ! -L $t ] && set -- $(ls -ld $t 2>/dev/null) && [ "$2" = 1 ]; then
+            set -- $(dd if=$t bs=80 count=1 2>/dev/null | tr -cd '0-9a-f '); n=$2
+        fi
+    else rm -rf request                                 # (rm never follows a link)
+    fi
+    rm -rf $t
+    case "$n" in *[!0-9a-f]*) n=;; esac
+    [ ${#n} = 32 ] || n=-
+    echo $n
 }
 ota_watch() {
     IN=/data/local/hassmic/state/ota
@@ -771,20 +887,13 @@ ota_watch() {
     # before they are read (no FIFO that holds this loop, nothing swapped between the check and the install).
     RES=$OTA/result.tmp INB=$OTA/in INREAL=$(cd -P /data/local/hassmic/state && pwd -P)/ota inbad=
     while sleep 2; do
-        if [ -f $IN/healthy ]; then
-            rm -f $IN/healthy
-            cur=$(readlink $OTA/current)
-            # every start says so; only an update that is not the factory copy yet has anything to do
-            if [ -n "$cur" ] && [ -f $cur/VERSION ] && ! cmp -s $cur/VERSION $SYS/VERSION; then
-                say "== factory copy: $(factory "$(cat $cur/VERSION)")"       # its stderr: the log
-            fi
-        fi
+        healthy
         # artifacts another Echo's page copied here (src/hassmic/artifacts.c): into the models folders, which are root's
         if [ -f /data/local/hassmic/state/artifacts/request ]; then
             if out=$(DAEMON_USER=$DAEMON_USER READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" \
                      sh $D/artifact-install.sh /data/local/hassmic/state /data/local/hassmic 2>&1); then
                 say "== artifacts installed, restarting hassmic: $(echo $out)"
-                svc_restart hassmic
+                hm_term; svc_restart hassmic
             else say "== artifacts not installed: $(echo $out)"
             fi
         fi
@@ -824,8 +933,16 @@ ota_watch() {
                 while [ -d $WIFI/lock ] && [ -n "$(cat $WIFI/lock/pid 2>/dev/null)" ] && kill -0 "$(cat $WIFI/lock/pid)" 2>/dev/null; do sleep 1; done   # a switch running ends first
                 [ -f $D/wifi.sh ] && sh $D/wifi.sh forget 2>&1 | stamped
                 st=/data/local/hassmic/state
+                # a call the stopped hassmic left in Android's call mode (audio_android.c's state/call-mode): back to
+                # MODE_NORMAL before its mark goes with state/ (media.audio_policy setPhoneState: 3 on Android 7, 4 on 9)
+                if [ -n "$ANDROID" ] && [ -f $st/call-mode ]; then
+                    [ "$(getprop ro.build.version.sdk)" -ge 28 ] 2>/dev/null && tx=4 || tx=3
+                    service call media.audio_policy $tx i32 0 > /dev/null 2>&1 && say "factory reset: Android's call mode left by a call set back"
+                fi
                 for f in $st/* $st/.[!.]*; do [ -e "$f" ] || [ -L "$f" ] && rm -rf "$f"; done
+                rm -f $PAGE_PUB                     # (the settings page's Sources: gone with state/sources)
                 rm -f /data/misc/avahi/services/hassmic.service
+                [ -z "$RADIO_RCP" ] || : > $RADIO_FORGET          # radio_watch stops the radio and forgets its network
                 start hassmic
                 say "== factory reset done, the satellite starts again"
                 continue
@@ -838,15 +955,16 @@ ota_watch() {
         # before it, too).
         if f=$(take reboot); then
             why=$(dd if=$f bs=40 count=1 2>/dev/null | tr -cd 'a-zA-Z0-9 '); rm -f $f
-            say "== reboot (${why:-asked for})"; sync; setprop sys.powerctl reboot; sleep 30
+            say "== reboot (${why:-asked for})"; hm_term; sync; setprop sys.powerctl reboot; sleep 30
         fi
         # asked for on the settings page: a rename (main.c core_rename; the name is in what the satellite builds at start,
         # mDNS and avahi's host name included) or the wake word moving to or from Home Assistant (core_wake_engine)
         if f=$(take restart); then
             why=$(dd if=$f bs=40 count=1 2>/dev/null | tr -cd 'a-z '); rm -f $f
             say "== ${why:-restart} asked for on the settings page, restarting hassmic"
-            svc_restart hassmic
+            hm_term; svc_restart hassmic
         fi
+        page_pub                                    # (before an update the same look may install)
         [ -f $IN/request ] || continue
         if ! cd -P $IN 2>/dev/null || [ "$(pwd -P)" != "$INREAL" ]; then
             cd /; rm -f $IN 2>/dev/null                 # a link goes (rm without -r never follows one); a folder stays
@@ -854,18 +972,22 @@ ota_watch() {
             inbad=1; continue
         fi
         inbad=
-        rm -rf request result                           # a folder by either name too (rm never follows a link)
+        # the build that runs, before the next is installed (above).  From / in a subshell, as at the top of the look:
+        # factory() runs sysinstall.sh as root, and here the folder it ran in was the daemon's own (a review of 0119caf)
+        (cd /; healthy)
+        nonce=$(ota_nonce)                              # (takes the request; a newer one is the next look's)
+        rm -rf result                                   # a folder by that name too (rm never follows a link)
         rm -rf $INB; mkdir $INB; mv -f bundle bundle.sig $INB/ 2>/dev/null
         odd=; for f in $INB/bundle $INB/bundle.sig; do [ -f $f ] && [ ! -L $f ] || odd=1; done
         new=$OTA/v$(cut -d. -f1 /proc/uptime)-$$
         key=
-        [ -z "$odd" ] && for k in $SYS/update.pub $(release_pub); do
+        [ -z "$odd" ] && for k in $SYS/update.pub $(release_pub) $PAGE_PUB; do
             [ -s $k ] && $SYS/otatool verify $k $INB/bundle $INB/bundle.sig > /dev/null 2>&1 && { key=$k; break; }
         done
         rm -f $RES
         if [ ! -f $SYS/update.pub ]; then echo "FAILED no update key on this device (install-system.sh puts it there)" > $RES
         elif [ -n "$odd" ]; then rejected "the bundle or its signature is missing or not a plain file"
-        elif [ -z "$key" ]; then rejected "the signature verifies against neither the update key nor the release key"
+        elif [ -z "$key" ]; then rejected "the signature verifies against neither the update key, the release key nor the key of the settings page's Sources"
         elif ! ver=$($SYS/otatool install $key $INB/bundle $INB/bundle.sig $new 2>&1); then
             rejected "$(echo "$ver" | tail -1)"
         elif prod=$(. $new/device.conf 2>/dev/null && echo "$PRODUCT"); [ "$prod" != "$(getprop ro.product.device)" ]; then
@@ -886,15 +1008,17 @@ ota_watch() {
             echo 0 > $OTA/tries
             for d in $OTA/v*; do [ "$d" = "$new" ] || [ "$d" = "$old" ] || rm -rf "$d"; done        # keep the previous one
             say "== update $ver installed (signed with ${key##*/}), restarting"
+            trial_drop "the update $ver installed after it runs in its place"        # else it would (issue #251)
             echo "OK $ver" > $RES
         fi
         rm -rf $INB
         okv=; grep -q "^OK" $RES && okv=1                # read here, not back from the daemon's folder
+        echo "nonce $nonce" >> $RES                     # (ota_nonce)
         chown $DAEMON_USER $RES; chmod 644 $RES; mv -f $RES result
         cd /
         if [ -n "$okv" ]; then
             sleep 2                                     # let hassmic relay the result to the pusher
-            svc_restart hassmic
+            hm_term; svc_restart hassmic
             exec sh $SYS/boot.sh firewall               # and run the new firewall script as well
         fi
     done
@@ -909,8 +1033,49 @@ ota_watch() {
 # what came of it: ok (installed, ledcontroller restarted), same (nothing to do) or failed (LEDWHY: why).
 # Each LED's own layer (the fill, issue #57) takes 9.7 MB of the partition: without room for it, the set without them
 # (HASSMIC_RING_LEDS=0), which counts as installed from then on; Home Assistant then has the light but no fill.
-# A binary in /data wins over the installed one: lets a new build be tried without a trip through TWRP.
-BIN=$D/hassmic; [ -x /data/local/hassmic/hassmic ] && BIN=/data/local/hassmic/hassmic
+# >>> trial
+# A binary in /data wins over the installed one: lets a new build be tried without a trip through TWRP
+# (scripts/deploy.sh; the guided setup's network step too, whose install step removes it again).  Only until something
+# newer is installed: one left behind ran on for good (issue #251, an Echo Dot 2: hassmic of 2026-11-18 under the
+# update of 2026-11-26, every later update installed and never run, its self test "another build's", never promoted).
+# So an update's install removes it (ota_watch), and every start of either service removes it once the installed
+# update is no longer the one it was pushed over: deploy.sh writes that one's VERSION (or "-", none) into $TRIAL.over
+# beside it.  No clock in that: a Dot has no battery for its clock, which is the PC's or a default until Home Assistant
+# sets it.  Without the mark (deploy.sh before it: the Echos left so), the binary's change time (adb push sets the
+# PC's modification time, never this one) against the VERSION of the copy that would run, written as that copy was:
+# older, removed; no stat or no time: kept, as before (a clock wrong at either write can mistake it once).  32-bit
+# mksh: those times fit until 2038.  Both services get here at a start: the mv lets one of them say so.
+# A test binary that keeps exiting is moved aside too (the satellite's loop: hassmic.failed), else the factory copy
+# ran it as well.
+TRIAL=/data/local/hassmic/hassmic
+# The binary first, its mark after: the other service's look in between must not find the binary without its mark
+# (it would go by the clock).  $2: where it is kept instead of removed (the loop's, for its developer to look at)
+trial_drop() {
+    if [ -e $TRIAL ] || [ -L $TRIAL ]; then
+        mv -f $TRIAL ${2:-$TRIAL.stale} 2>/dev/null || return 0
+        [ -n "$2" ] || rm -rf $TRIAL.stale
+        rm -f $TRIAL.over
+        if [ -n "$2" ]; then say "== test binary $TRIAL moved to $2: $1"; else say "== test binary $TRIAL removed: $1"; fi
+    else rm -f $TRIAL.over
+    fi
+}
+vers() { dd if=$1 bs=64 count=1 2>/dev/null | tr -cd 'a-zA-Z0-9.+-'; }      # a VERSION as one word, or nothing
+trial_check() {
+    local t v over cur
+    [ -e $TRIAL ] || return 0
+    if [ -f $TRIAL.over ]; then
+        over=$(vers $TRIAL.over) cur=$(vers $OTA/current/VERSION)
+        [ "$over" = "${cur:--}" ] || trial_drop "it was pushed over ${over:-?}, and ${cur:-no update} is installed since"
+        return 0
+    fi
+    t=$(stat -c %Z $TRIAL 2>/dev/null) v=$(stat -c %Z $D/VERSION 2>/dev/null)
+    case "$t" in ''|*[!0-9]*) return 0;; esac
+    case "$v" in ''|*[!0-9]*) return 0;; esac
+    [ "$t" -lt "$v" ] && trial_drop "older than the copy installed after it, $(vers $D/VERSION), which runs now"
+}
+trial_check >> $LOG 2>&1
+BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
+# <<< trial
 # ledcontroller with libhmled.so (the Echo Dot 5, where the build brings it: src/ledshim/ledshim.c says why): root runs
 # ledcontroller itself in place of init's service, with the shim preloaded.  Its binary carries a file capability
 # (CAP_WAKE_ALARM), and exec of such a file marks the process secure: the linker then ignores LD_PRELOAD.  So a copy
@@ -996,28 +1161,309 @@ leds() {
     rm -rf $LEDNEW $LEDLOCK
 }
 
-# The light ring live (ringlive.c): hassmic writes the ring's frame itself.  That one file and nothing else of the LED
+# The light ring live (ringlive.c): hassmic writes the ring's frame itself.  That file and nothing else of the LED
 # driver's: led_current (the chip's current), the calibration, the boot animation and the mute button's PWM stay
 # ledcontroller's and root's.  init chowns it to ledcontroller at every boot (/init.ledcontroller.rc, 0644); its group
 # becomes LED_GID, which no stock process has and hassmic gets beside its others (runas below), and that group may write.
 # ledcontroller still owns it and keeps writing through the descriptor it holds.  sysfs: the next boot has init's again.
-# Only where device.conf names it (a model measured with scripts/led-probe.sh), and only a file in sysfs.  By otatool:
-# toybox's chgrp takes names only, and no stock group is this one (the Dot 3: "chgrp: group '3991': No such file").
+# Only where device.conf names it (a model measured with scripts/led-probe.sh, or read out of its HAL), and only files in
+# sysfs.  LED_FRAME is a list, globs allowed: the Echo 4 has a colour file per LED and the chips' supply switches
+# (board.c ring_led_color, ring_led_power), the Dots one frame file.  By otatool: toybox's chgrp takes names only, and
+# no stock group is this one (the Dot 3: "chgrp: group '3991': No such file").
 LED_GID=3991
 LED_TABLE=/system/etc/led_mute_ring_config.json; LED_TABLE_COPY=/data/local/hassmic/led-table.json
 led_frame() {
-    [ -n "$LED_FRAME" ] && [ -f "$LED_FRAME" ] || return 0
-    case $(readlink -f "$LED_FRAME") in /sys/*) ;; *) echo "light ring live: $LED_FRAME is not in sysfs, left alone"; return 0;; esac
-    # The brightness table hassmic caps its colours by: ledcontroller's 0760 on the Dot 2 (0644 on the Dot 3), so a
-    # copy, 0644, in root's own folder (hassmic may not write there: no link of its can point this elsewhere)
+    [ -n "$LED_FRAME" ] || return 0
+    local f n=0 bad=0
+    for f in $LED_FRAME; do
+        [ -f "$f" ] || { echo "light ring live: $f is not there, left alone"; bad=$((bad + 1)); continue; }
+        case $(readlink -f "$f") in /sys/*) ;; *) echo "light ring live: $f is not in sysfs, left alone"; bad=$((bad + 1)); continue;; esac
+        if $D/otatool chgrp $LED_GID "$f" && chmod 0664 "$f"; then n=$((n + 1))
+        else echo "light ring live: $f could not be given to hassmic"; bad=$((bad + 1)); fi
+    done
+    [ $n -gt 0 ] || return 0
+    # The brightness table hassmic caps its colours by: ledcontroller's 0760 on the Dot 2 (0644 on the Dot 3; on the
+    # Echo 4 a link into ledcontroller's /data/ledcontroller), so a copy, 0644, in root's own folder (hassmic may not
+    # write there: no link of its can point this elsewhere)
     if [ -f $LED_TABLE ] && ! cmp -s $LED_TABLE $LED_TABLE_COPY 2>/dev/null; then
         rm -f $LED_TABLE_COPY.new
         if cp $LED_TABLE $LED_TABLE_COPY.new && chmod 0644 $LED_TABLE_COPY.new && mv -f $LED_TABLE_COPY.new $LED_TABLE_COPY
         then echo "light ring live: the brightness table copied for hassmic"
         else rm -f $LED_TABLE_COPY.new; echo "light ring live: the brightness table could not be copied"; fi
     fi
-    if $D/otatool chgrp $LED_GID "$LED_FRAME" && chmod 0664 "$LED_FRAME"; then echo "light ring live: hassmic may write $LED_FRAME"
-    else echo "light ring live: $LED_FRAME could not be given to hassmic"; fi
+    if [ $bad = 0 ]; then echo "light ring live: hassmic may write $([ $n = 1 ] && echo "$LED_FRAME" || echo "the ring's $n files")"
+    else echo "light ring live: hassmic may write $n of the ring's files, $bad not"; fi
+}
+
+# The 802.15.4 radio (device.conf RADIO_RCP: the Echo 4's GP712 behind Amazon's ot-rcp; hassmic's radio.c,
+# docs/re-thread.md).  Stock's Thread border router (otservice), its Thread service (connthreadsvc) and its Zigbee hub
+# (zigbeeservice) are Amazon's: init starts them again at every wlan.driver.status=ok, so they are stopped again at
+# every look (RADIO_SERVICES).  In their place, as state/config says (hassmic's settings radio, thread_role,
+# zigbee_role):
+#   off                     nothing holds the radio
+#   rcpbridge               always while the radio is on: Amazon's RCP for one client at a time on $RADIO_DIR/rcp.sock
+#                           (src/tools/rcpbridge.c), a fresh one for each, ended with it.  The one holder of the radio:
+#                           whatever else uses it connects there, one after the other (a mode switch waits for the
+#                           last host to leave), and the RCP dies with rcpbridge whatever kills it
+#   zigbeed                 Zigbee as the coordinator or a router: our own stack (src/zigbee/, docs/zigbee.md), a
+#                           client of rcp.sock as otbr-agent is; the coordinator serves the deCONZ protocol on
+#                           $RADIO_DIR/zb.sock for hassmic to forward to Home Assistant (ZHA, Zigbee2MQTT), both answer
+#                           the page on zb.ctl.  Each role keeps its network in a folder of its own (zigbee-<role>):
+#                           a switch to the router and back finds the coordinator's network as it was
+#   otbr-agent              Thread as a border router or a router: our own (scripts/otbr-build.sh), a client of
+#                           rcp.sock, its REST API on $RADIO_DIR/rest.sock for hassmic, which forwards it to Home
+#                           Assistant (radio.c).  As the radio's user with NET_ADMIN and NET_RAW and nothing else of
+#                           root's (stock's otservice: user openthread, those two capabilities), its socket and
+#                           settings in $RADIO_DIR.  A router has no backbone interface: no border routing, no SRP
+#                           server, no border agent
+# The remote roles: rcpbridge alone; hassmic forwards a TCP port to rcp.sock for the host it lets in.
+# $RADIO_DIR is the radio's user's, mode 0750, its group hassmic's too (DAEMON_GROUPS): hassmic reaches the two sockets
+# (0770 by the umask) and nothing else in there.  A process that keeps exiting is started again at most every 10 s.
+RADIO_DIR=/data/local/hassmic/thread
+RADIO_FORGET=/data/local/hassmic/thread-forget     # factory reset: the Thread network goes with state/
+radio_want() {      # off | rcp | br | router | zbc | zbr: what state/config asks for
+    local l m=off t=border_router z=coordinator
+    while IFS= read -r l || [ -n "$l" ]; do
+        case $l in radio=*) m=${l#radio=};; thread_role=*) t=${l#thread_role=};; zigbee_role=*) z=${l#zigbee_role=};; esac
+    done 2>/dev/null < $(cfg)
+    case $m:$t:$z in
+    thread:border_router:*) echo br;;
+    thread:router:*) echo router;;
+    thread:*) echo rcp;;
+    zigbee:*:coordinator) echo zbc;;
+    zigbee:*:router) echo zbr;;
+    zigbee:*) echo rcp;;
+    *) echo off;;
+    esac
+}
+# $1 = name for the log's lines ("" where the program names itself), $2 = pid file, then the command: started in the
+# background through sh, which writes its own pid and execs it (the pid is the program's; $!, the pipe's last part's)
+radio_spawn() {
+    local n=${1:+$1: } pf=$2; shift 2
+    rm -f $pf
+    sh -c 'umask 007; echo $$ > "$0"; exec "$@"' $pf "$@" 2>&1 | while IFS= read -r l; do echo "$(stamp) $n$l"; done >> $LOG &
+    local i=0; while [ ! -s $pf ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+}
+# A pid file's process, if it still is the program named (its pid may be anyone's by now): the pid, else nothing.
+# One dd read of cmdline, as the firewall's watcher reads them (a /proc read loop on a process that ends spins)
+radio_pid() {
+    local p c
+    [ -f $1 ] && read -r p < $1 && [ -n "$p" ] && kill -0 $p 2>/dev/null || return 0
+    c=$(dd if=/proc/$p/cmdline bs=4096 count=1 2>/dev/null | tr '\0' ' ')
+    case "$c" in *"$2"*) echo $p;; esac
+}
+radio_alive() { [ -n "$(radio_pid $1 $2)" ]; }
+radio_end() {       # pid file, program: TERM, then KILL after 5 s, only while it is still that program
+    local p i=0
+    p=$(radio_pid $1 $2)
+    if [ -n "$p" ]; then
+        kill $p 2>/dev/null
+        while [ -n "$(radio_pid $1 $2)" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        [ -z "$(radio_pid $1 $2)" ] || kill -9 $p 2>/dev/null
+    fi
+    rm -f $1
+}
+# The radio program (setting radio_program): ours, gprcp (OpenThread's RCP on Qorvo's library: transmit security and
+# timing in software, scripts/gprcp-build.sh), or Amazon's ot-rcp ($RADIO_RCP).  Ours where it is there and asked for,
+# unless it failed this boot: three starts of zigbeed or otbr-agent on it that did not live 30 s, and Amazon's runs
+# until the next boot (radio_fb), said in RADIO_PROGRAM_FILE (root's folder; hassmic shows it)
+RADIO_PROGRAM_FILE=/data/local/hassmic/radio-program
+radio_program() {
+    local l v=ours
+    while IFS= read -r l || [ -n "$l" ]; do case $l in radio_program=amazon) v=amazon;; radio_program=*) v=ours;; esac; done 2>/dev/null < $(cfg)
+    [ $v = ours ] && [ -x $D/gprcp ] && [ -z "$radio_fb" ] && { echo gprcp; return; }
+    [ $v = ours ] && [ -n "$radio_fb" ] && { echo fallback; return; }
+    echo amazon
+}
+radio_fb=
+# CSL (setting thread_csl, experimental; PLAN.md "Thread 1.4" 2.1): devices that sleep on a schedule of their own need
+# their parent to send at their moments (timed transmit on the chip's clock) and to answer their 802.15.4-2015 frames
+# with Enh-Acks; the GP712 does both only with our module (hassmic_gptime: the clock to gprcp, the filter program
+# patched at every start of the driver), so the border router built with the CSL transmitter (otbr-agent-csl) runs only
+# where the module hooked all of it.  A load is marked on the flash first (RADIO_KMOD_TRY, as kmod() does): one the
+# kernel fell in is not tried again until the setting is switched off and on.  The module cannot be unloaded: with
+# CSL off (or Zigbee) its filter patch is switched off for the next start of the driver (its parameter enhack).
+# RADIO_CSL_FILE: "on" or "unavailable <why>" for hassmic (radio.c csl_now), written when it changes
+# csl_said starts as no state's word: the first look writes or removes the file (one a satellite before left)
+RADIO_CSL_FILE=/data/local/hassmic/radio-csl; RADIO_KMOD_TRY=/data/local/hassmic/radio-kmod-try; csl_said=-; csl_nomod=
+radio_csl() {       # $1 = the role (br, router, ...), $2 = the program; csl=csl where it runs with CSL (no subshell:
+                    # csl_said must outlive the call)
+    local m=$D/hassmic_gptime.ko p=/sys/module/hassmic_gptime/parameters/enhack why= st= out
+    case $1 in
+        br|router) if [ "$(radio_opt thread_csl)" != on ]; then rm -f $RADIO_KMOD_TRY; csl_nomod=; why=-; fi;;
+        *) why=-;;
+    esac
+    if [ "$why" = - ]; then
+        if [ -w $p ]; then echo 0 > $p; fi              # a module from before: no patch at the driver's next start
+    else
+        if [ "$2" != gprcp ]; then why="needs our radio program"
+        elif [ ! -x $D/otbr-agent-csl ] || [ ! -f $m ]; then why="not in this build"
+        elif [ -n "$csl_nomod" ]; then why=$csl_nomod       # a load that failed: not again until switched off and on
+        elif ! grep -q '^hassmic_gptime ' /proc/modules; then
+            if [ -e $RADIO_KMOD_TRY ]; then why="the module's last load never came back (switch it off and on to try again)"
+            elif { echo hassmic_gptime > $RADIO_KMOD_TRY && sync; }; then
+                out=$(insmod $m 2>&1) || { why="the module did not load: $out"; csl_nomod=$why; }
+                rm -f $RADIO_KMOD_TRY
+            else why="the module's mark could not be written"; fi
+        fi
+        if [ -z "$why" ]; then
+            if [ -w $p ]; then echo 1 > $p; fi
+            grep -q '^FILTER_HOOKED = 1' /proc/hassmic_gptime 2>/dev/null && grep -q '^HOOKED = 3' /proc/hassmic_gptime ||
+                why="the module could not hook the radio driver"
+            # a driver start whose filter program was not the one analysed (or a hook's place): left unpatched there
+            [ -n "$why" ] || grep -q '^FILTER_REFUSED = 0 ' /proc/hassmic_gptime ||
+                why="the radio chip's filter program is not the one this build knows"
+        fi
+        st=on; [ -z "$why" ] || st="unavailable $why"
+    fi
+    if [ "$st" != "$csl_said" ]; then
+        csl_said=$st
+        if [ -n "$st" ]; then
+            echo "$st" > $RADIO_CSL_FILE.new && mv -f $RADIO_CSL_FILE.new $RADIO_CSL_FILE
+            echo "radio: CSL $st" >&2
+        else rm -f $RADIO_CSL_FILE; fi
+    fi
+    csl=; [ "$st" != on ] || csl=csl
+}
+radio_opt() {       # $1 = a setting of state/config: on or off (unset: off)
+    local l v=off
+    while IFS= read -r l || [ -n "$l" ]; do case $l in "$1=on") v=on;; "$1="*) v=off;; esac; done 2>/dev/null < $(cfg)
+    echo $v
+}
+# The upstream DNS servers for the Thread devices' names (otbr-agent's resolver, otbr-build.sh): the Wi-Fi's, those on
+# the home network only (otbr-agent runs as the radio's user, whom the egress lock lets reach local addresses alone).
+# In root's own folder (a file in the radio user's, root writing it, could be a link to anywhere); written only when it
+# changes (flash); otbr-agent reads it again within minutes
+RADIO_RESOLV=/data/local/hassmic/thread-resolv.conf
+radio_dns() {
+    local p v out= cur
+    for p in net.dns1 net.dns2 dhcp.$WLAN.dns1 dhcp.$WLAN.dns2 dhcp.$WLAN.dns3 dhcp.$WLAN.dns4; do
+        v=$(getprop $p)
+        case $v in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|169.254.*|fd*|FD*|fe80:*|FE80:*) ;; *) continue;; esac
+        case " $out " in *" $v "*) continue;; esac
+        out="$out $v"
+    done
+    cur=$(while read -r l; do echo -n " ${l#nameserver }"; done 2>/dev/null < $RADIO_RESOLV)
+    [ "$cur" = "$out" ] && return 0
+    { for v in $out; do echo "nameserver $v"; done; } > $RADIO_RESOLV.new && chmod 0644 $RADIO_RESOLV.new && mv -f $RADIO_RESOLV.new $RADIO_RESOLV
+    echo "radio: DNS for Thread devices:${out:- none on the home network}"
+}
+# NAT64 (thread_nat64): IPv4 from OpenThread's translator (out of ot0, from OPENTHREAD_POSIX_CONFIG_NAT64_CIDR) goes
+# out as the Echo's own: IPv4 forwarding (FORWARD drops all but ot0's: stock's rules, lockdown.sh's keep) and one
+# MASQUERADE for that range on the Wi-Fi.  $1 = on | off
+RADIO_NAT64_CIDR=192.168.255.0/24
+radio_nat64() {
+    local r="-s $RADIO_NAT64_CIDR -o $WLAN -j MASQUERADE"
+    if [ "$1" = on ]; then
+        iptables -w -t nat -C POSTROUTING $r 2>/dev/null || iptables -w -t nat -A POSTROUTING $r
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+    else
+        while iptables -w -t nat -C POSTROUTING $r 2>/dev/null; do iptables -w -t nat -D POSTROUTING $r; done
+        echo 0 > /proc/sys/net/ipv4/ip_forward
+    fi
+}
+# a border router's switches (ot-ctl to the daemon's socket, as root): $1 = command words, $2 = enable | disable
+radio_ctl() { $D/ot-ctl -I ot0 $1 $2 2>/dev/null | grep -q '^Done' ; }
+radio_sysctl() {    # $1 = 1 while a border router runs: forwarding and router advertisements as stock's rc set them
+    local v=/proc/sys/net/ipv6/conf
+    echo $1 > $v/all/forwarding; echo $1 > $v/$WLAN/forwarding
+    [ $1 = 1 ] || return 0
+    echo 2 > $v/$WLAN/accept_ra; echo 64 > $v/$WLAN/accept_ra_rt_info_max_plen 2>/dev/null
+}
+radio_watch() {
+    # pid files on tmpfs (/dev): a reboot takes them with the processes, so no pid of a boot before is ever killed
+    local want have=off run=/dev/hassmic-radio pb po pz tb=0 to=0 tz=0 now s zr nat=off a64= apd= w prog rcp fails=0
+    [ -n "$RADIO_RCP" ] || return 0
+    pb=$run/bridge.pid; po=$run/otbr.pid; pz=$run/zigbee.pid
+    mkdir -p $run; chmod 0700 $run
+    radio_end $pb rcpbridge; radio_end $po otbr-agent; radio_end $pz zigbeed  # left by a satellite before this one (killed with it, normally)
+    radio_nat64 off                                 # and its NAT64 (rule and IPv4 forwarding): told again where wanted
+    while :; do
+        for s in $RADIO_SERVICES; do [ "$(getprop init.svc.$s)" = running ] && { stop $s; echo "radio: stock's $s stopped"; }; done
+        # factory reset (ota_watch): whatever runs stops and the Thread network is forgotten, whatever was running
+        if [ -f $RADIO_FORGET ]; then
+            radio_end $po otbr-agent; radio_end $pz zigbeed; radio_end $pb rcpbridge; radio_sysctl 0
+            [ "$nat" = on ] && radio_nat64 off; nat=off; a64=; apd=
+            rm -rf $RADIO_DIR; rm -f $RADIO_FORGET $RADIO_RESOLV
+            [ "$have" = off ] || echo "radio: $have ends"
+            echo "radio: the Thread network forgotten (factory reset)"
+            have=off
+        fi
+        want=$(radio_want)
+        now=$(cut -d. -f1 /proc/uptime)
+        prog=$(radio_program); rcp=$RADIO_RCP; [ $prog = gprcp ] && rcp=$D/gprcp
+        radio_csl ${want%%:*} $prog                     # before the radio starts: the driver's start is patched
+        [ "$want" = off ] || want=$want:$prog         # another program: everything on the radio starts anew
+        [ -z "$csl" ] || want=$want:csl                 # CSL on or off: the same
+        if [ "$want" != "$have" ]; then
+            [ "$have" = off ] || echo "radio: $have ends"
+            radio_end $po otbr-agent; radio_end $pz zigbeed; radio_sysctl 0
+            [ "$nat" = on ] && radio_nat64 off; nat=off; a64=; apd=
+            radio_end $pb rcpbridge                         # a fresh radio for the next role (its RCP reset with it)
+            [ "$want" = off ] || echo "radio: $want starts"
+            have=$want; tb=0; to=0; tz=0; fails=0
+            [ "$want" = off ] || { echo "$prog" > $RADIO_PROGRAM_FILE.new && mv -f $RADIO_PROGRAM_FILE.new $RADIO_PROGRAM_FILE; }
+        fi
+        # ours failing: a client of the radio (zigbeed, otbr-agent) that ended within 30 s of its start, three times
+        if [ $prog = gprcp ] && [ "$have" != off ]; then
+            for s in "$pz:zigbeed:$tz" "$po:otbr-agent:$to"; do
+                w=${s##*:}; s=${s%:*}
+                [ "$w" -gt 0 ] && [ $((now - w)) -lt 30 ] && [ -f ${s%%:*} ] && ! radio_alive ${s%%:*} ${s#*:} && {
+                    fails=$((fails + 1)); rm -f ${s%%:*}; echo "radio: ${s#*:} ended on our radio program ($fails)"; }
+            done
+            if [ $fails -ge 3 ]; then
+                radio_fb=1; echo "radio: our radio program keeps failing: Amazon's ot-rcp until the next boot"
+                continue
+            fi
+        fi
+        if [ "$have" != off ]; then
+            if [ ! -d $RADIO_DIR ] || [ -L $RADIO_DIR ]; then rm -rf $RADIO_DIR; mkdir $RADIO_DIR; fi
+            chown $RADIO_USER:$RADIO_USER $RADIO_DIR; chmod 0750 $RADIO_DIR
+            if ! radio_alive $pb rcpbridge && [ $((now - tb)) -ge 10 ]; then
+                tb=$now
+                radio_spawn "" $pb $D/runas $RADIO_USER $RADIO_GROUPS $D/rcpbridge $RADIO_DIR/rcp.sock $rcp
+            fi
+        fi
+        case ${have%%:*} in zbc|zbr)
+            if ! radio_alive $pz zigbeed && [ $((now - tz)) -ge 10 ] && [ -S $RADIO_DIR/rcp.sock ]; then
+                tz=$now
+                zr=coordinator; [ ${have%%:*} = zbr ] && zr=router
+                [ -d $RADIO_DIR/zigbee-$zr ] && [ ! -L $RADIO_DIR/zigbee-$zr ] || { rm -rf $RADIO_DIR/zigbee-$zr; mkdir $RADIO_DIR/zigbee-$zr; }
+                chown $RADIO_USER:$RADIO_USER $RADIO_DIR/zigbee-$zr; chmod 0750 $RADIO_DIR/zigbee-$zr
+                radio_spawn "" $pz $D/runas $RADIO_USER $RADIO_GROUPS $D/zigbeed -r $zr -R $RADIO_DIR/rcp.sock \
+                    -d $RADIO_DIR/zigbee-$zr -C $RADIO_DIR/zb.ctl $([ $zr = coordinator ] && echo "-H $RADIO_DIR/zb.sock")
+            fi;;
+        esac
+        [ ${have%%:*} = br ] && radio_dns               # before otbr-agent's start: its resolver reads it then
+        case ${have%%:*} in br|router)
+            if ! radio_alive $po otbr-agent && [ $((now - to)) -ge 10 ] && [ -S $RADIO_DIR/rcp.sock ]; then
+                to=$now
+                [ ${have%%:*} = br ] && radio_sysctl 1
+                # skip-rcp-compatibility-check on Amazon's RCP only: it has no transmit security or timing, which a
+                # Thread 1.2+ host asks of every RCP (the host does the security itself and has CSL transmit off,
+                # otbr-build.sh); ours has both.  A border router: TREL (Thread over the Wi-Fi to other border
+                # routers) as a second radio link
+                ob=$D/otbr-agent; case $have in *:csl) ob=$D/otbr-agent-csl;; esac
+                radio_spawn otbr $po $D/runas -c NET_ADMIN,NET_RAW $RADIO_USER $RADIO_GROUPS $ob -I ot0 \
+                    $([ ${have%%:*} = br ] && echo "-B $WLAN") -s -d 5 --rest-listen-address $RADIO_DIR/rest.sock \
+                    "spinel+hdlc+unix://$RADIO_DIR/rcp.sock$([ $prog = gprcp ] || echo '?skip-rcp-compatibility-check')" \
+                    $([ ${have%%:*} = br ] && echo "trel://$WLAN")
+                a64=; apd=                                  # a new otbr-agent starts with its defaults: told again
+            fi;;
+        esac
+        # the border router's owner switches, told to each otbr-agent once it answers (it starts with NAT64 and
+        # prefix delegation on: until it is told, nothing of NAT64 leaves, the MASQUERADE and forwarding are ours)
+        if [ ${have%%:*} = br ]; then
+            w=$(radio_opt thread_nat64)
+            [ "$w" = "$nat" ] || { radio_nat64 $w; nat=$w; echo "radio: NAT64 $w"; }
+            if radio_alive $po otbr-agent; then
+                [ "$a64" = "$w" ] || { radio_ctl nat64 $([ $w = on ] && echo enable || echo disable) && a64=$w; }
+                w=$(radio_opt thread_pd)
+                [ "$apd" = "$w" ] || { radio_ctl "br pd" $([ $w = on ] && echo enable || echo disable) && { apd=$w; echo "radio: prefix delegation $w"; }; }
+            fi
+        fi
+        sleep 2
+    done
 }
 
 # A push update runs "firewall" again (exec, same PID) while the previous firewall watcher is still looping: stop it first,
@@ -1077,6 +1523,7 @@ satellite)
     export HASSMIC_RELEASE_PUB=$(release_pub)
     netwatch 2>&1 | stamped >> $LOG &
     kiosk_helper 2>&1 | stamped >> $LOG &
+    radio_watch 2>&1 | stamped >> $LOG &
     kiosk_perm_sync 2>&1 | stamped >> $LOG &
     rm -f /data/local/hassmic/adaptive-colour       # readback from a previous boot is no proof the service is up now
     backlight 2>&1 | stamped >> $LOG &
@@ -1107,13 +1554,22 @@ satellite)
         # in its own SELinux domain (scripts/system/sepolicy-hassmic.rules: su, which the unlock makes permissive, lets
         # any process set any property, adb's port and ctl.start included); runas says when the policy has none yet
         # LED_GID: the ring's frame (led_frame above), only where there is one
-        $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID} \
+        # The plugins' launcher in front (plugrun, docs/plugins.md 2.1): it makes a socketpair, leaves a root process
+        # behind that starts plugins in their sandbox, and becomes runas: hassmic's pid and exit code stay what they
+        # are.  Root opens no file of hassmic's for it: programs and sockets arrive as descriptors.  Without it (a
+        # bundle from before plugins, PLUGINS=0) the line as it always was, and hassmic has no plugins
+        [ "$BIN" = $TRIAL ] && [ ! -x $TRIAL ] && BIN=$D/hassmic      # an update's install took it away (ota_watch)
+        PLUG=; [ "${PLUGINS:-1}" = 0 ] || [ ! -x $D/plugrun ] || PLUG="$D/plugrun -L --"
+        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID} \
             $BIN -P ${PROTO:-esphome} $ARGS >> $LOG 2>&1
         say "hassmic exited rc=$?, restart in 3 s" >> $LOG
         # An update whose daemon does not stay up is worse than no update: with hassmic down there is no push port either.
         # Five exits within 20 s each -> back to the factory copy right now, without waiting for three reboots.
         if [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -lt 20 ]; then fast=$((fast + 1)); else fast=0; fi
-        if [ $fast -ge 5 ] && [ "$D" != "$SYS" ]; then
+        if [ $fast -ge 5 ] && [ "$BIN" = $TRIAL ]; then
+            v=$(vers $D/VERSION); trial_drop "it exited 5 times within 20 s each; ${v:-the factory copy} runs" $TRIAL.failed >> $LOG
+            BIN=$D/hassmic fast=0
+        elif [ $fast -ge 5 ] && [ "$D" != "$SYS" ]; then
             say "== update $(cat $D/VERSION 2>/dev/null) keeps exiting: running the factory copy" >> $LOG
             echo 3 > $OTA/tries
             exec sh $SYS/boot.sh satellite

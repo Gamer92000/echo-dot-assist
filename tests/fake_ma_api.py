@@ -3,8 +3,8 @@
 with a stand-in UI (HASSMIC_SCREEN, as in tests/fake_screen.py) and a stand-in Music Assistant server (aiohttp: the
 websocket API at /ws, its imageproxy) that answers as Music Assistant 2.10 does (models from music-assistant-models):
   - the settings page (web.c /api/mass): address and token from a logged-in browser, the token sealed, never in
-    /api/state, kept in state/mass 0600; unsigned or unsealed: refused; the token kept for another address, https:
-    refused
+    /api/state, kept in state/mass 0600; unsigned or unsealed: refused; the token kept for another address (https://
+    of the same host is another) refused
   - the Screen page (/api/screen): the apps the UI listed, the home app picked there (state/screen_home) to the UI
   - a token refused (or a login answered false): "ma auth"; the right one: "ma up", the server's info first, "auth"
     before anything else; idle past the receive timeout on a server with no heartbeat: kept by the Echo's own pings
@@ -22,6 +22,8 @@ websocket API at /ws, its imageproxy) that answers as Music Assistant 2.10 does 
     set_members (add/remove, the older group/ungroup where set_members is unknown), ungroup, volume_set,
     group_volume, transfer
   - images: the key asked for at the UI's size comes from /imageproxy/<its proxy_id>?size=160&fmt=jpeg, with the token
+  - wss:// (issue #236): Music Assistant behind a proxy that offers TLS 1.3 alone, the session and its images over it,
+    the certificate checked (a self-signed one refused, said so), and back to plain ws://
   - a UI that hangs while the Echo is idle (nothing to write to it): its pings unanswered, it is started again
   - Sendspin's server suggests its address (the page's "found") once paired only, never unpaired (any host on the LAN,
     with unpaired access on); the page's address set, nothing at all goes to the suggested one, nor is the token logged
@@ -38,8 +40,12 @@ if len(sys.argv) > 1 and sys.argv[1] == "--ui":           # the stand-in UI, as 
             with out: sys.stdout.buffer.write(b); sys.stdout.buffer.flush()
         hung = threading.Event()
         def answer():                                    # bytes as they come (the test sends some that are no UTF-8)
-            while True:
-                with open(fifo, "rb") as q:
+            # (read and write: a writer is always there, so the reader never sees the end of a writer's lines and
+            # never reopens.  Reopened at each end, a line a writer put in between the end and the close was lost
+            # with the close: screen-9's "repeat and shuffle" under tests/run.py -j, repeat_all never sent, a flake a
+            # review of a30d6ed found)
+            with os.fdopen(os.open(fifo, os.O_RDWR), "rb") as q:
+                while True:
                     for line in q:
                         if line == b"#hang\n": hung.set(); continue   # (for the test: alive, reading nothing)
                         tell(line)
@@ -56,9 +62,10 @@ if len(sys.argv) > 1 and sys.argv[1] == "--ui":           # the stand-in UI, as 
             carry = buf[-24:]
     sys.exit(0)
 
-import io, stat
+import io, ssl, stat
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port, Browser, req
+from esphome_common import tls_files
 from aiohttp import web, WSMsgType
 from PIL import Image
 from aiosendspin import noise
@@ -69,6 +76,7 @@ from aiosendspin.server import SendspinServer, ClientAddedEvent
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MA_PORT, SS_PORT, WEB = 18095, 16978, 28941
+MA_TLS_PORT, MA_SELF_PORT = 18443, 18444                         # the same server behind a proxy that serves wss:// (issue #236)
 GOOD = "eyJhbGciOiJIUzI1NiJ9." + "x" * 300 + ".sig"              # long, as Music Assistant's JWTs are
 
 
@@ -120,8 +128,9 @@ def track(i, alb=None):
 
 class FakeMA:
     def __init__(self):
-        self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids = [], None, False, [], []
-        self.self_id, self.merged, self.stall, self.extra = None, False, False, 0
+        self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids, self.img_secure = [], None, False, [], [], []
+        self.self_id, self.merged, self.stall, self.extra, self.no_queue = None, False, False, 0, False
+        self.queue_delay, self.queue_stall = 0, False
         self.queue = {"queue_id": "", "active": True, "display_name": "Kitchen + 1", "available": True, "items": 12, "shuffle_enabled": False,
                       "repeat_mode": "off", "current_index": 3, "state": "playing", "elapsed_time": 42}
 
@@ -184,7 +193,9 @@ class FakeMA:
             if not authed:
                 await ws.send_str(json.dumps({"message_id": mid, "error_code": 20, "details": "Authentication required"})); continue
             if self.stall: continue                          # an answer that never comes
+            if cmd == "player_queues/get_active_queue" and self.queue_stall: continue
             r = await self.answer(cmd, a)
+            if cmd == "player_queues/get_active_queue" and self.queue_delay: await asyncio.sleep(self.queue_delay)   # (as it was asked)
             if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 999, "details": str(r)}))
             elif cmd == "music/podcasts/podcast_episodes":            # an async generator: 500 a message, "partial", then the rest
                 while len(r) > 500: await ws.send_str(json.dumps({"message_id": mid, "result": r[:500], "partial": True})); r = r[500:]
@@ -194,7 +205,9 @@ class FakeMA:
 
     async def answer(self, cmd, a):
         if cmd == "players/all": return self.players()
-        if cmd == "player_queues/get_active_queue": self.queue["queue_id"] = a["player_id"]; return self.queue
+        if cmd == "player_queues/get_active_queue":
+            if self.no_queue: return None                # (its leader plays from a source: AirPlay into a sync group)
+            self.queue["queue_id"] = a["player_id"]; return self.queue
         if cmd == "music/albums/library_items":
             n = 75; return [album(i) for i in range(a["offset"], min(n, a["offset"] + a["limit"]))]
         if cmd == "music/albums/album_tracks": return [track(i) for i in range(5)] if a["item_id"] == "3" and a["provider_instance_id_or_domain"] == "library" else Exception("no such album")
@@ -220,6 +233,7 @@ class FakeMA:
 
     async def image(self, request):
         self.img_auth.append(request.headers.get("Authorization", "")); self.img_ids.append(request.match_info["id"])
+        self.img_secure.append(request.secure)
         size = int(request.query.get("size", "0"))
         if size not in (0, 80, 160, 256, 512, 1024): return web.Response(status=400)
         b = io.BytesIO(); Image.new("RGB", (size or 300, size or 300), (200, 30, 90)).save(b, "JPEG")
@@ -233,14 +247,22 @@ async def main():
     # the stand-in UI's command line names this run's state: a pkill of it never hits another test's (tests/run.py -j)
     me_ui = f"{os.path.abspath(__file__)} --ui {state}"
     open(runner, "w").write(f"#!/bin/sh\nexec {sys.executable} {me_ui}\n"); os.chmod(runner, 0o755)
+    ca_pem, srv_pem, self_pem = tls_files(state)
     env = dict(os.environ, HASSMIC_STATE=state, HASSMIC_MUSIC=os.path.join(state, "music.raw"), HASSMIC_SETTINGS=os.path.join(state, "settings"),
+               HASSMIC_CA_FILE=ca_pem,
                HASSMIC_SCREEN=runner, FAKE_UI_LOG=log, FAKE_UI_FIFO=fifo, HASSMIC_MASS_QUIET_S="8",   # (no server heartbeat here)
-               HASSMIC_SCREEN_HUNG_MS="2000")
+               HASSMIC_SCREEN_HUNG_MS="2000", HASSMIC_MASS_QUEUE_MS="3000:5000")
     open(os.path.join(state, "adopted"), "w").close()       # set up: no setup spinner, the band dark (an idle Echo)
     open(os.path.join(state, "sendspin.unpaired"), "w").write("1")   # unpaired access on: a Sendspin server below
     ma = FakeMA()
     app = web.Application(); app.router.add_get("/ws", ma.handle); app.router.add_get(r"/imageproxy/{id}", ma.image)
     run = web.AppRunner(app); await run.setup(); site = web.TCPSite(run, "127.0.0.1", MA_PORT); await site.start()
+    def tls_ctx(pem, only13):
+        c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(pem)
+        if only13: c.minimum_version = ssl.TLSVersion.TLSv1_3
+        return c
+    await web.TCPSite(run, "127.0.0.1", MA_TLS_PORT, ssl_context=tls_ctx(srv_pem, True)).start()
+    await web.TCPSite(run, "127.0.0.1", MA_SELF_PORT, ssl_context=tls_ctx(self_pem, False)).start()
     errlog = []
 
     def start():
@@ -295,9 +317,9 @@ async def main():
         other = "http://127.0.0.2:8095".encode().hex()
         st, _, body = await asyncio.to_thread(b.call, "POST", "/api/mass", f"{other} =".encode())
         check(st == 409 and f"url=http://127.0.0.1:{MA_PORT}" in open(mf).read(), f"the token kept for another address: refused, nothing changed ({st})")
-        hu = "https://127.0.0.1:8095".encode().hex()
-        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/mass", lambda c: f"{hu} {b.seal(c, GOOD.encode() + bytes(64 - len(GOOD) % 64)).hex()}".encode())
-        check(st == 400, f"https: refused (the API is plain ws here) ({st})")
+        hu = f"https://127.0.0.1:{MA_PORT}".encode().hex()
+        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/mass", f"{hu} =".encode())
+        check(st == 409 and f"url=http://127.0.0.1:{MA_PORT}" in open(mf).read(), f"https:// of the same host is another address: the token not taken along ({st})")
 
         # the Screen page: the apps the UI listed, the home app picked there reaches the UI at once
         say("app me.jxl.kiosk_satellite\tKiosk Satellite\t0", "app com.android.music\tMusic\t1", "app org.fully.kiosk\tFully Kiosk\t0", "apps.")
@@ -347,6 +369,97 @@ async def main():
         await ma.send({"event": "queue_items_updated", "object_id": ma.self_id, "data": q})
         await until(lambda: "qc" in text(log), 5)
         check("pq playing\t1\tall\t4\t12\tKitchen + 1" in text(log) and "qc" in text(log), "the queue's shuffle, repeat and place; its items changed")
+
+        # issue #222: AirPlay into a sync group this Echo plays in.  While it plays Music Assistant has no queue for this
+        # Echo; as it ends it moves the players a few ms before it clears the source, so the answer to the move is
+        # still "none": the source's change asks again.  A tap on Play with no queue asks too and plays once there is one
+        open(log, "ab").write(b"#airplay\n"); ma.no_queue = True
+        nq = lambda: len(cmds("player_queues/get_active_queue"))
+        sg = {"player_id": "syncgroup_dn", "provider": "sync_group", "type": "group", "name": "Downstairs", "available": True, "enabled": True,
+              "hide_in_ui": False, "playback_state": "playing", "volume_level": 40, "group_members": [ma.self_id, "dot2"], "can_group_with": [],
+              "active_source": "airplay_receiver://audio_source/syncgroup_dn", "current_media": {"title": "From a phone"}}
+        await ma.send({"event": "player_added", "object_id": "syncgroup_dn", "data": sg})
+        q0 = nq(); p = dict(ma.players()[0], active_group="syncgroup_dn", active_source="syncgroup_dn")
+        await ma.send({"event": "player_updated", "object_id": ma.self_id, "data": p})
+        await until(lambda: "pq-" in text(log)[text(log).index("#airplay"):], 5)
+        check("pq-" in text(log)[text(log).index("#airplay"):] and nq() == q0 + 1, "AirPlay plays into its group: asked, no queue")
+        for k in range(3):                               # every second of it: not asked again
+            await ma.send({"event": "player_updated", "object_id": "syncgroup_dn", "data": dict(sg, elapsed_time=k)})
+            await ma.send({"event": "player_updated", "object_id": ma.self_id, "data": dict(p, elapsed_time=k)})
+        await asyncio.sleep(0.5)
+        check(nq() == q0 + 1, f"the seconds of AirPlay: no question each ({nq() - q0})")
+        say("mplay play library://album/3")
+        await until(lambda: "merr This Echo has no queue in Music Assistant yet" in text(log)[text(log).index("#airplay"):], 5)
+        check(nq() == q0 + 2 and not cmds("player_queues/play_media"), "Play without a queue: asked again, still none, said so")
+        # AirPlay stops: the group's source cleared after this Echo's own change was answered
+        ma.no_queue = False; open(log, "ab").write(b"#airplay-end\n")
+        await ma.send({"event": "player_updated", "object_id": "syncgroup_dn", "data": dict(sg, playback_state="idle", active_source=None)})
+        await until(lambda: any(l.startswith("pq ") for l in text(log)[text(log).index("#airplay-end"):]), 5)
+        check(any(l.startswith("pq ") for l in text(log)[text(log).index("#airplay-end"):]) and nq() == q0 + 3,
+              "the group's source gone: asked again, the queue there")
+        check(any("mass: this Echo's queue: none" in l for l in errlog) and any(f"mass: this Echo's queue: {ma.self_id}" in l for l in errlog),
+              "the queue's comings and goings logged")
+        # a tap while there is no queue but Music Assistant has one by now (the change that made it never came): played
+        def after(mark):                                 # the log from a mark's last place on
+            t = text(log); return t[len(t) - 1 - t[::-1].index(mark):]
+        async def no_queue_now(ag):                      # this Echo moved while Music Assistant has no queue for it
+            ma.no_queue = True; n = nq(); open(log, "ab").write(b"#noq\n")
+            await ma.send({"event": "player_updated", "object_id": ma.self_id, "data": dict(p, active_group=ag)})
+            await until(lambda: nq() == n + 1 and "pq-" in after("#noq"), 5)
+            check(nq() == n + 1 and "pq-" in after("#noq"), f"moved ({ag}): asked, no queue")
+        await no_queue_now(None)
+        ma.no_queue = False; open(log, "ab").write(b"#tap\n"); n = nq()
+        say("mplay play library://album/3")
+        await until(lambda: cmds("player_queues/play_media"), 5)
+        check(cmds("player_queues/play_media") == [{"queue_id": ma.self_id, "media": "library://album/3", "option": "play", "radio_mode": False}]
+              and nq() == n + 1 and not any(l.startswith("merr") for l in after("#tap")),
+              "Play with no queue known: asked, then played there")
+        await no_queue_now("syncgroup_dn")               # "play here" alike
+        ma.no_queue = False; open(log, "ab").write(b"#here\n")
+        say("mhere sonos-1")
+        await until(lambda: cmds("player_queues/transfer"), 5)
+        check(cmds("player_queues/transfer") == [{"source_queue_id": "sonos-1", "target_queue_id": ma.self_id, "auto_play": True}],
+              "Play here with no queue known: asked, then moved here")
+        # changes while the question is out: one more question after its answer, not one each; the held tap waits for it
+        await no_queue_now(None); await no_queue_now("syncgroup_dn")
+        ma.queue_delay = 2.0; n = nq(); open(log, "ab").write(b"#burst\n")
+        for k in range(3):
+            await ma.send({"event": "player_updated", "object_id": "syncgroup_dn", "data": dict(sg, active_source=f"src{k}")})
+        await until(lambda: nq() == n + 1, 5)
+        ma.no_queue = False                              # (the first answer says none: decided as it was asked)
+        say("mplay add library://track/102", "mplay add library://track/103")
+        await until(lambda: nq() >= n + 2 and len(cmds("player_queues/play_media")) == 3, 8)
+        await asyncio.sleep(1.5)
+        check(nq() == n + 2, f"three changes and two taps while it was out: two questions ({nq() - n})")
+        order = [c for c, a in ma.cmds if c in ("player_queues/get_active_queue", "player_queues/play_media")]
+        check([a["media"] for a in cmds("player_queues/play_media")[1:]] == ["library://track/102", "library://track/103"]
+              and order[-3:] == ["player_queues/get_active_queue", "player_queues/play_media", "player_queues/play_media"]
+              and not any(l.startswith("merr") for l in after("#burst")),
+              f"both taps held past the first answer's none, played in order by the second, never told there was none: {order[-4:]}")
+        ma.queue_delay = 0
+        # a question never answered: given up after its time, the held tap told, the next change asks anew
+        await no_queue_now(None)
+        ma.queue_stall = True; n = nq(); open(log, "ab").write(b"#lost\n")
+        say("mplay play library://album/3")
+        await until(lambda: "merr This Echo has no queue in Music Assistant yet" in after("#lost"), 8)
+        check("merr This Echo has no queue in Music Assistant yet" in after("#lost") and nq() == n + 1
+              and len(cmds("player_queues/play_media")) == 3, "a tap whose question was never answered: told after its time, nothing played")
+        ma.queue_stall = ma.no_queue = False
+        await ma.send({"event": "player_updated", "object_id": ma.self_id, "data": dict(p, active_group="syncgroup_dn")})
+        await until(lambda: nq() == n + 2 and any(l.startswith("pq ") for l in after("#lost")), 5)
+        check(nq() == n + 2 and any(l.startswith("pq ") for l in after("#lost")), "the lost question no longer holds the next back")
+        n = nq(); open(log, "ab").write(b"#out\n")
+        await ma.send({"event": "player_removed", "object_id": "syncgroup_dn", "data": None})
+        await ma.send({"event": "player_updated", "object_id": ma.self_id, "data": ma.players()[0]})
+        await until(lambda: "pl- syncgroup_dn" in after("#out") and nq() == n + 1, 5)
+        await asyncio.sleep(0.3)                         # (its answer: the queue it had, so no new "pq" line)
+        check(nq() == n + 1 and "pq-" not in after("#out"), "out of the group: asked, its own queue")
+        ma.cmds = [c for c in ma.cmds if c[0] not in ("player_queues/play_media", "player_queues/transfer")]
+        open(log, "ab").write(b"#q-back\n")              # (the queue as the events above left it)
+        await ma.send({"event": "queue_updated", "object_id": ma.self_id, "data": q})
+        await until(lambda: "pq playing\t1\tall\t4\t12\tKitchen + 1" in text(log)[text(log).index("#q-back"):], 5)
+        check("pq playing\t1\tall\t4\t12\tKitchen + 1" in text(log)[text(log).index("#q-back"):], "the queue back as it was")
+
         await ma.send({"event": "player_removed", "object_id": "sonos-1", "data": None})
         await until(lambda: "pl- sonos-1" in text(log), 5)
         check("pl- sonos-1" in text(log), "a player removed")
@@ -482,6 +595,32 @@ async def main():
         say("img 0123456789 80")
         await until(lambda: "img 0123456789 0 80" in text(log), 5)
         check("img 0123456789 0 80" in text(log), "an unknown key: none (at the size asked)")
+
+        # behind a proxy that serves wss:// with TLS 1.3 alone (issue #236): the session and the images over TLS
+        def set_url(u, tok):
+            h = u.encode().hex()
+            return b.call("POST", "/api/mass", lambda c: f"{h} {b.seal(c, tok.encode() + bytes(64 - len(tok) % 64)).hex()}".encode())
+        open(log, "ab").write(b"#wss\n"); ma.cmds.clear()
+        st, _, body = await asyncio.to_thread(set_url, f"wss://127.0.0.1:{MA_TLS_PORT}", GOOD)
+        await until(lambda: "pl." in text(log)[text(log).index("#wss"):] and getattr(ma, "req", None) is not None and ma.req.secure, 15)
+        ms = (await asyncio.to_thread(b.state))["mass"]
+        check(st == 200 and ms["state"] == "up" and ma.req.secure and cmds("auth") == [{"token": GOOD}],
+              f"wss:// over TLS 1.3 alone: up, logged in over TLS ({ms})")
+        n_img = len(ma.img_ids); say(f"img {key} 256")
+        await until(lambda: len(ma.img_ids) > n_img and any(l.startswith(f"img {key} ") and l.endswith(" 256") for l in text(log)[text(log).index("#wss"):]), 10)
+        got = lines(log); k = max((i for i, l in enumerate(got) if isinstance(l, str) and l.startswith(f"img {key} ") and l.endswith(" 256")), default=None)
+        jpg = got[k + 1][1] if k is not None and k + 1 < len(got) and isinstance(got[k + 1], tuple) else b""
+        check(ma.img_secure[-1] is True and ma.img_auth[-1] == f"Bearer {GOOD}" and jpg[:2] == b"\xff\xd8",
+              f"its images over https://, the token along: {ma.img_secure[-1:]} {len(jpg)} bytes")
+        open(log, "ab").write(b"#self\n")
+        st, _, body = await asyncio.to_thread(set_url, f"wss://127.0.0.1:{MA_SELF_PORT}", GOOD)
+        await until(lambda: (b.state() or {}).get("mass", {}).get("state") == "error", 15)
+        ms = (await asyncio.to_thread(b.state))["mass"]
+        check(ms["state"] == "error" and "certificate" in ms["text"], f"a self-signed certificate: refused, said so ({ms})")
+        open(log, "ab").write(b"#plain\n")
+        st, _, body = await asyncio.to_thread(set_url, f"http://127.0.0.1:{MA_PORT}", GOOD)
+        await until(lambda: "pl." in text(log)[text(log).index("#plain"):], 15)
+        check((await asyncio.to_thread(b.state))["mass"]["state"] == "up" and not ma.req.secure, "back on plain ws://")
 
         # idle longer than the receive timeout (8 s here, 90 s on the Echo), on a server that sends no pings: ours keep it
         open(log, "ab").write(b"#idle\n"); await asyncio.sleep(20)

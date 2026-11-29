@@ -118,7 +118,7 @@ void play_earcon_while(const short *pcm, size_t samples, unsigned rate, int (*go
  * Echo Show 5's (~350 ppm), for Sendspin's sync; HASSMIC_FAKE_MUSIC_BURST_MS of it vanish from the queue at once as it
  * starts and stay hidden: AudioTrack's buffer behind audio_android.c's slots (the Show 5's: ~137 ms). */
 struct stream { FILE *f; unsigned bps; long long t0, written; double speed; long long burst_us; float g; };   /* g: the gain now (gliding) */
-static struct stream music, bt, voip;
+static struct stream music, bt, voip, plug;
 static long long raw_us(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC_RAW, &ts); return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000; }
 
 static int s_open(struct stream *s, const char *env, const char *def, unsigned rate, unsigned channels)
@@ -188,17 +188,49 @@ int       music_open(unsigned rate, unsigned channels)
     return r;
 }
 long long music_prime_us(void) { return music.burst_us ? 150000 : 0; }   /* as audio_android.c's, where there is a burst */
+long long music_steered_us(void) { return MUSIC_UNSTEERED; }   /* no mixer to ask */
 long long music_queued_us(void) { return s_queued_us(&music); }
 int       music_write(const void *data, size_t len) { return s_write(&music, data, len); }
 void      music_close(void) { s_close(&music); }
 int       bt_open(unsigned rate, unsigned channels) { return s_open(&bt, "HASSMIC_BT", "/tmp/hassmic_bt.raw", rate, channels); }
+/* a music plugin's: what it plays into $HASSMIC_PLUG_MUSIC, as the music's (tests/fake_plugins_music.py reads it) */
+int       plug_open(unsigned rate, unsigned channels) { fprintf(stderr, "audio: plugin stream %u Hz, %u ch\n", rate, channels); return s_open(&plug, "HASSMIC_PLUG_MUSIC", "/tmp/hassmic_plug.raw", rate, channels); }
+long long plug_queued_us(void) { return s_queued_us(&plug); }
+int       plug_write(const void *data, size_t len) { return s_write(&plug, data, len); }
+void      plug_close(void) { s_close(&plug); fprintf(stderr, "audio: plugin stream closed\n"); }   /* (the tests see a stream's end) */
 long long bt_queued_us(void) { return s_queued_us(&bt); }
 int       bt_write(const void *data, size_t len) { return s_write(&bt, data, len); }
 void      bt_close(void) { s_close(&bt); }
 int       voip_open(unsigned rate, unsigned channels) { return s_open(&voip, "HASSMIC_VOIP", "/tmp/hassmic_voip.raw", rate, channels); }
 long long voip_queued_us(void) { return s_queued_us(&voip); }
-int       voip_write(const void *data, size_t len) { return s_write(&voip, data, len); }
+/* $HASSMIC_VOIP_FAIL: while that file exists the Voip stream fails, as a mixer stream can (call.c drops micHfp then) */
+int       voip_write(const void *data, size_t len)
+{
+    const char *fail = getenv("HASSMIC_VOIP_FAIL");
+    if (fail && access(fail, F_OK) == 0) return -1;
+    return s_write(&voip, data, len);
+}
 void      voip_close(void) { s_close(&voip); }
+
+/* A call's microphone: $HASSMIC_CALL_CAP looped at real-time speed, as the capture (none without it, as on Android).
+ * While the file $HASSMIC_CALL_CAP_STALL exists, each read waits 1.5 s and brings nothing, as the mixer's does when the
+ * stream stalls (audio_mixer.c) */
+static FILE *callcap; static short callblock[800];
+int  callmic_present(void) { return getenv("HASSMIC_CALL_CAP") != NULL; }
+float callmic_echo_cap(void) { return -30; }             /* (the Dots' measured cap: the tests' micHfp is theirs) */
+int  callmic_open(void) { const char *p = getenv("HASSMIC_CALL_CAP"); if (!callcap && p) callcap = fopen(p, "rb"); return callcap ? 0 : -1; }
+int  callmic_read(const void **data)
+{
+    if (!callcap) return -1;
+    const char *stall = getenv("HASSMIC_CALL_CAP_STALL");
+    if (stall && access(stall, F_OK) == 0) { usleep(1500000); return 0; }
+    size_t n = fread(callblock, 2, 800, callcap);
+    if (n < 800) { memset(callblock + n, 0, (800 - n) * 2); rewind(callcap); }
+    usleep(50000);
+    *data = callblock;
+    return sizeof callblock;
+}
+void callmic_close(void) { if (callcap) fclose(callcap); callcap = NULL; }
 
 /* The Bluetooth speaker's route: nothing to move on the PC; btout.c's sockets and encoder run as on the device */
 int  audio_a2dp_route(int on, uint64_t addr, const char *name) { (void)addr; (void)name; fprintf(stderr, "btout: output %s\n", on ? "to the speaker" : "to the Echo"); return 0; }
@@ -239,7 +271,7 @@ void vol_write(enum vol which, int v)
 
 /* No front end on the PC.  HASSMIC_FAKE_AFE=<ms>:<voice>:<ambient> plays one that answers the wake word's energies
  * after <ms> (an Echo Show 5's took 240 and 380 ms, issue #77), for SIGUSR1's wake word too (wake_none.c) */
-void afe_listening(int on) { (void)on; }
+void afe_listening(int on) { if (getenv("HASSMIC_FAKE_LISTEN")) fprintf(stderr, "front end: listening %d\n", on); }
 void afe_stream_stopped(void) { if (getenv("HASSMIC_FAKE_AFE")) fprintf(stderr, "front end: stream stopped\n"); }
 int  afe_arbitration(long ts, long te, char *json, size_t n)
 {
@@ -253,3 +285,5 @@ int  afe_arbitration(long ts, long te, char *json, size_t n)
 }
 int  afe_eq_get(char *json, size_t n) { if (n) json[0] = 0; return 0; }
 void afe_eq_set(const char *json) { (void)json; }
+
+int audio_sco_native(void) { return 0; }

@@ -3,6 +3,7 @@
 #define AUDIO_H
 #include <stddef.h>
 #include <stdint.h>
+#include <limits.h>
 
 #define CAP_RATE 16000
 
@@ -26,12 +27,26 @@ void      music_close(void);
 /* Silence a freshly opened music output wants before music_queued_us says what is in front of the speaker: 0 where
  * the queue drains as it plays (the Dots' mixer); audio_android.c's player takes AudioTrack's buffer's worth at once */
 long long music_prime_us(void);
+/* How far the music queue's model was moved since its reference (audio_mixer.c, mixsteer.h: the mixer's own count
+ * against the model), for the log; MUSIC_UNSTEERED where nothing steers it (other backends, before the reference) */
+#define MUSIC_UNSTEERED LLONG_MIN
+long long music_steered_us(void);
 
 /* What the music and Bluetooth streams' PCM is multiplied by before the mixer gets it: 1, or less while the volumes
  * are separate and MainVolume is louder than the music's (main.c); audio_call_gain the same for the Voip stream (Drop
  * In's far end).  Any thread */
 void      audio_music_gain(float gain);
 void      audio_call_gain(float gain);
+
+/* A music plugin's stream (plugin.c, docs/plugins.md 3.5): like the music stream, beside it.  Not Sendspin's own:
+ * its player thread writes the music stream without a lock and blocks in the write at playback speed, so a second
+ * writer would need a hand-over inside sendspin.c; a stream of its own needs none, and "the newest source wins" is
+ * kept by pausing the others (main.c core_music), as for a phone's Bluetooth stream beside Sendspin.  One at a time:
+ * plugin.c gives it to the newest plugin that opens one */
+int       plug_open(unsigned rate, unsigned channels);
+int       plug_write(const void *data, size_t len);
+long long plug_queued_us(void);
+void      plug_close(void);
 
 /* Bluetooth speaker stream: like the music stream, beside it */
 int       bt_open(unsigned rate, unsigned channels);
@@ -56,9 +71,26 @@ int  audio_a2dp_aipc(void);
  * than the TTS stream gets (2026-10-08, biscuit: the same speech at -48 dBFS in micRaw left -60..-66 dBFS in micAsr on
  * Voip, -45..-58 on TTS, over a -72 floor).  Like the music stream otherwise; voip_queued_us is what has not played. */
 int       voip_open(unsigned rate, unsigned channels);
+/* A call's own microphone (call.c): on the Dots the mixer's micHfp, which carries Amazon's "Voice" pipeline while the
+ * front end is in call mode (a Voip stream open; AFE.cfg: VoIP echo canceller, residual echo suppressor, noise
+ * reduction, comfort noise, AGC to -22 dBFS, a presence EQ, a limiter; no beamformer) and the bare mic otherwise
+ * (2026-11-13, donut: speech -20 dBFS against -43 in its pauses, where micAsr had -48 and -65; little left over 4 kHz).
+ * 16 kHz mono s16 in 50 ms blocks.  callmic_present: the backend has one (board.call_mic; Android's: its HAL's call
+ * pipeline as stock's calls record it).  callmic_read: bytes, 0 nothing yet, -1 the stream is gone */
+int       callmic_present(void);
+/* the echo estimate's cap on that path (call.c), dB under what plays (board.call_echo_cap_db: measured, -30 on the
+ * Dots); 0: none, the estimate learns up to 0 dB as on micAsr */
+float     callmic_echo_cap(void);
+int       callmic_open(void);
+int       callmic_read(const void **data);
+void      callmic_close(void);
 int       voip_write(const void *data, size_t len);
 long long voip_queued_us(void);
 void      voip_close(void);
+
+/* Phone calls over Bluetooth (scoaudio.c): 1 where the model's own audio devices are this backend's (the Echo: its
+ * board.sco path), 0 on the PC (audio_file.c: only SCO over HCI, which the tests ask for) */
+int  audio_sco_native(void);
 
 /* Volume, 0..100.  VOL_MAIN: music, sounds and calls (what the keys move); VOL_TTS: the assistant's replies; VOL_MUTE:
  * a global mute the backend keeps (1 = set; nothing of ours sets it, main.c clears it).  vol_read gives fallback when
