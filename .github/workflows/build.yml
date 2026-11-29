@@ -344,6 +344,8 @@ jobs:
     environment: release                # the signing key; the environment admits main and release only
     permissions:
       contents: write
+    outputs:
+      published: ${{ steps.new.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -456,3 +458,27 @@ jobs:
         run: |
           if [ "$NEW" = true ]; then echo "would create release $TAG (prerelease=$PRERELEASE) at $GITHUB_SHA with $(ls dist | tr '\n' ' ')"
           else echo "would publish nothing: same content as the newest release"; fi
+
+  # The issues a beta's commits name (#N, or the issues a pull request named there closes) are told it is out, and
+  # become the reporter's turn to test (.github/triage.py beta; DEVELOPMENT.md "Issues and pull requests").  A job of
+  # its own: the one with the signing key gets no right to write issues, and a failure here fails no build.
+  tell:
+    needs: [version, release]
+    if: needs.version.outputs.prerelease == 'true' && needs.release.outputs.published == 'true' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tell the issues
+        if: ${{ !env.ACT }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: python3 .github/triage.py beta "$TAG"

@@ -445,3 +445,38 @@ expires within minutes. Found by preloading `src/tools/curlspy.c` into the stock
   kamakiri, amonet's fastbrick and saiyaku, firebreak on Windows, installing boot-root, pinning the threads' zips,
   taking tools out of them, copies of their steps) was removed on 2026-11-09 for this reason. Do not add any of it
   back; a new model's unlock gets a link to its thread, not steps.
+
+## Issues and pull requests
+
+Issues open through forms (`.github/ISSUE_TEMPLATE/`: bug, install or setup problem, an Echo not supported yet,
+feature request; questions go to Discussions, security problems to a private report). The bug form asks for the
+hassmic version, model, how many Echos, protocol and Home Assistant's version; the code of conduct is
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Pull requests get `.github/pull_request_template.md`.
+
+Labels (the table in `.github/triage.py`, created or updated by `GH_TOKEN=$(gh auth token) python3 .github/triage.py
+labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`), areas (`area: …`), models
+(`model: <codename>`), and whose turn it is, kept by `.github/workflows/triage.yml`:
+
+- `waiting: maintainer` / `waiting: reporter` on issues, `waiting: review` / `waiting: author` on pull requests.
+  A new issue or pull request is the maintainer's; a comment by a maintainer (owner, member, collaborator) hands it
+  to the reporter or author, a comment by the reporter or author hands it back; anyone else's comment moves nothing.
+  A push to a pull request waiting for its author is back in review; a maintainer's review is the author's turn (the
+  sweep, every three hours: a review of a fork's pull request gets a read-only token). Drafts and the maintainer's own
+  pull requests have no status. A closed item has none either, but the reporter's reply on it makes it the
+  maintainer's again, so the queue `label:"waiting: maintainer"` (without `is:open`) shows those replies too.
+- The maintainer's commands, a line of their own in a comment (not in a quote or a code block): `/mine` (keep it),
+  `/reporter` or `/author` (hand it over), `/tracking`, `/untracking`, `/model <codename>...`, `/area <area>,...`. A
+  comment of commands only hands nothing over by itself.
+- `needs: version`: the bug form came without a version (or not one like `2026.11.25.231912`); asked for, the
+  reporter's turn until it is edited in or named in a reply. A version older than the newest release is told so once.
+- Reminders: 14 days on the reporter's or author's turn, one reminder; an issue 30 days on it (a reminder sent) is
+  closed as not planned with `stale`, and the reporter's reply opens it again. Pull requests are only reminded.
+- `in beta`: after a beta is published, `build.yml`'s job `tell` comments on every issue its commits name (`#N`, and
+  the issues a pull request named there closes), once per beta, and makes it the reporter's turn to test; not on
+  tracking issues or the maintainer's own.
+- `tracking`: a long thread (a port's research, many people) gets none of the above: no status, turns, version
+  check, reminders, closing or beta notes.
+
+Views: `label:"waiting: maintainer" sort:updated-asc` (the queue, oldest first), `is:open label:"waiting: reporter"`,
+`is:pr is:open label:"waiting: review"`. `python3 .github/triage.py migrate [--apply]` sets the status on open items
+without one, from who spoke last. `make unit-triage` runs the logic against a stand-in GitHub.

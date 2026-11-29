@@ -1870,6 +1870,10 @@ output, a PC microphone beside it, for `board.cold_lead_ms`).
   `docs/GUIDE.md` when behaviour visible to users changes. Keep the README short: a row in its table or a figure, the
   detail in the guide.
 - Code comments explain *why* with device facts and measurements; match that style and density.
+- Issues and pull requests: forms in `.github/ISSUE_TEMPLATE/`, labels and whose turn it is by `.github/triage.py`
+  (`.github/workflows/triage.yml`; DEVELOPMENT.md "Issues and pull requests"). A maintainer's comment hands an issue to
+  its reporter: one that only says it is being looked at ends with a line `/mine`. `tracking` threads have no automation.
+  Change the forms' model or area lists together with `MODELS`/`AREAS` there (`make unit-triage` holds them together).
 - Proprietary/derived/secret material is git-ignored and must stay out of git: `firmware/` (per model:
   stock image, unpacked rootfs, unlock zips, `re/` disassembly), `toolchain/`, `build/`, `device-logs/`, `secrets/`, `*.bin`, `*.zip`.
 - Third-party code in `src/third_party/` keeps its own licence (freeaptx is LGPL, statically linked).  `NOTICE` is the

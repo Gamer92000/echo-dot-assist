@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question
+    url: https://github.com/Gamer92000/echo-dot-assist/discussions/categories/q-a
+    about: How to do something, whether something is possible, what a setting does.
+  - name: The guide
+    url: https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/GUIDE.md
+    about: Every feature, what it does and how to set it up.
+  - name: Security problem
+    url: https://github.com/Gamer92000/echo-dot-assist/security/advisories/new
+    about: Report it privately, not in a public issue (docs/SECURITY.md has the security model).

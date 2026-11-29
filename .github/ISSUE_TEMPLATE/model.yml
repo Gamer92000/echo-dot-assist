@@ -1,0 +1,46 @@
+name: An Echo not supported yet
+description: Findings about a model hassmic does not run on yet, or a port you are working on.
+labels: [model support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First look at [devices/MODELS.md](https://github.com/Gamer92000/echo-dot-assist/blob/main/devices/MODELS.md): every Echo and where it stands. A model marked ❌ has no known way in yet, so "please support X" alone changes nothing; what helps is something new (a way in, a dump of the firmware's facts, measurements, a working step). Please keep to the [code of conduct](https://github.com/Gamer92000/echo-dot-assist/blob/main/CODE_OF_CONDUCT.md), and post no firmware images or keys.
+  - type: input
+    id: name
+    attributes:
+      label: Echo
+      placeholder: Echo Dot 3rd gen refresh
+    validations:
+      required: true
+  - type: input
+    id: number
+    attributes:
+      label: Model number
+      description: On the sticker underneath, beside "FCC ID" or "Model".
+      placeholder: C78MP8
+    validations:
+      required: true
+  - type: input
+    id: codename
+    attributes:
+      label: Codename and Fire OS build
+      description: "`ro.product.device` and `ro.build.display.id`, if you can read them."
+  - type: textarea
+    id: found
+    attributes:
+      label: What you found or tried
+      description: The new part, with how you got there, so someone else can repeat it.
+    validations:
+      required: true
+  - type: textarea
+    id: works
+    attributes:
+      label: What works so far
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I read devices/MODELS.md and looked for an existing issue about this model.
+          required: true

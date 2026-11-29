@@ -1,0 +1,69 @@
+name: Feature request
+description: Something hassmic should do that it does not.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An idea still taking shape is welcome in [Discussions › Ideas](https://github.com/Gamer92000/echo-dot-assist/discussions/categories/ideas) first. Please keep to the [code of conduct](https://github.com/Gamer92000/echo-dot-assist/blob/main/CODE_OF_CONDUCT.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The situation in your home, not the solution yet. "When I … I want …"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+    validations:
+      required: true
+  - type: dropdown
+    id: models
+    attributes:
+      label: Models
+      description: The ones it concerns, if not all.
+      multiple: true
+      options:
+        - Echo Dot 2 (biscuit)
+        - Echo 2 (radar)
+        - Echo Dot 3 (donut)
+        - Echo Input (cupcake)
+        - Echo Show 5 (checkers)
+        - Echo Show 8 (crown)
+        - Echo Show 5 2nd gen (cronos)
+        - Echo Show 8 2nd gen (athena)
+        - Echo 4 (laser)
+        - Echo Dot 5 (cannoli)
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - voice
+        - wake word
+        - arbitration
+        - calls
+        - bluetooth
+        - music
+        - screen
+        - ring
+        - plugins
+        - radio
+        - network
+        - settings page
+        - updates
+  - type: textarea
+    id: else
+    attributes:
+      label: What you do now instead
+      description: A workaround, another product that does it, why that is not enough.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for an existing issue or discussion about this.
+          required: true
