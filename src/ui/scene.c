@@ -457,7 +457,7 @@ int scene_visible(const struct scene *s)
  * counted it (scene_prepare), and it closing by itself is no reason for the clock at once */
 static void front_tell(struct scene *s)
 {
-    int f = is_home(s->top) && s->view == V_FACE && !drawer_open(s) && !face_setup(s);
+    int f = is_home(s->top) && (s->view == V_FACE || music_resting(s)) && !drawer_open(s) && !face_setup(s);
     if (f == s->front_sent) return;
     if (f) s->active_at = s->now;
     s->front_sent = f; send(s, "front %d", f);
@@ -762,10 +762,27 @@ static int mp_leave(struct scene *s)
  * HOME_MUSIC_BACK_MS, the page comes back where it was (the tab it was on: Party's QR code again after a request).
  * Not under the drawer, the setup screen, or an app in front.  The next time to look, 0 none */
 #define HOME_MUSIC_BACK_MS 15000
-void music_rest(struct scene *s) { s->view = V_MUSIC; s->hm_calm = 0; }
+void music_rest(struct scene *s) { if (!s->oobe) { s->view = V_MUSIC; s->hm_calm = 0; s->hm_clock = 0; } }   /* (never over
+                                                                   the setup screen) */
+
+/* the music page as home, waiting as the face would: its timeout the UI's (front_tell), the clock after it.  Not the
+ * Party tab (its QR code is for the room: "keep") */
+int music_resting(const struct scene *s)
+{
+    return home_music(s) && s->view == V_MUSIC && is_home(s->top) && !music_party_shown(s);
+}
 
 static long long home_music_tick(struct scene *s, long long now)
 {
+    if (music_resting(s) && !drawer_open(s) && !s->down) {     /* the clock's turn: the face for it ("Clock when idle") */
+        long long t = face_saver_at(s);
+        if (!t) return 0;
+        if (now < t) return t;
+        s->view = V_FACE; s->hm_clock = 1; s->hm_calm = 0;
+        return 0;
+    }
+    if (s->hm_clock && s->view == V_FACE && face_saver(s)) return 0;   /* the clock stays until it is touched */
+    s->hm_clock = 0;
     if (!home_music(s) || s->view != V_FACE || !is_home(s->top) || drawer_open(s) || scene_waiting(s) || s->oobe || s->down
         || !face_calm(s)) { s->hm_calm = 0; return 0; }
     if (!s->hm_calm) s->hm_calm = now;
@@ -777,6 +794,8 @@ static long long home_music_tick(struct scene *s, long long now)
 
 static void music_page_tick(struct scene *s, long long now, long long *wake)
 {
+    if (home_music(s)) { s->mp_auto = 0; s->mp_app[0] = 0; s->mp_stop_at = 0; return; }   /* (the page is the home: it
+                                                                   comes back by home_music_tick, where it was) */
     if (s->mp_gave && !on_its_way(s) && is_home(s->top)) { s->mp_gave = 0; s->view = V_FACE; }   /* the app given back
                                                                    did not come (failed, 4 s): the face, not a stopped page */
     if (s->mp_auto && !scene_visible(s)) {                      /* an app took the screen (Home in the drawer, the app by */
@@ -877,7 +896,7 @@ struct rect scene_prepare(struct scene *s, long long now, int *next_ms)
     s->clip = (struct rect){ 0, 0, s->w, s->h };
     int drawer_only = s->backdrop.px && ((s->dr.from_app && drawer_open(s)) || s->leaving_until > now);
     if (drawer_only || drawer_open(s)) scene_active(s, "the drawer");
-    else if (s->view != V_FACE) scene_active(s, "the music");
+    else if (s->view != V_FACE && !music_resting(s)) scene_active(s, "the music");   /* (resting as home: as the face) */
     else if (!is_home(s->top)) scene_active(s, "%s in front", s->top);
     front_tell(s);                                              /* (a view, the drawer, the face's mode: frames follow) */
     s->saver_was = s->saver_on; s->saver_on = 0;                /* (face.c sets it while the clock shows) */
@@ -984,7 +1003,8 @@ void scene_msg(struct scene *s, const char *line, long long now)
     else if (eq(cmd, "lv")) s->level = atoi(a) < 0 ? 0 : atoi(a) > 100 ? 100 : atoi(a);
     else if (eq(cmd, "mute")) { if (atoi(a) != s->mute) scene_active(s, "mic %s", atoi(a) ? "off" : "on"); s->mute = atoi(a); }
     else if (eq(cmd, "dnd")) { if (atoi(a) != s->dnd) scene_active(s, "Do not disturb %s", atoi(a) ? "on" : "off"); s->dnd = atoi(a); }
-    else if (eq(cmd, "oobe")) s->oobe = atoi(a);
+    else if (eq(cmd, "oobe")) { s->oobe = atoi(a); if (s->oobe && home_music(s) && s->view == V_MUSIC) s->view = V_FACE; }   /* (the
+                                                                   setup screen is the face's) */
     else if (eq(cmd, "mpage")) { int v = atoi(a); s->mpage = v == MP_FACE || v == MP_HOME ? v : MP_OFF; }
     else if (eq(cmd, "h12")) s->h12 = atoi(a);
     else if (eq(cmd, "ck")) {                                   /* the screen saver: on, the timeout (min, 0 never) */

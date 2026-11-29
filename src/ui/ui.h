@@ -205,6 +205,7 @@ struct scene {
     struct words wd;
     /* touch */
     long long hm_calm;                         /* home_music: since when the face is calm (back to the music page after it) */
+    int hm_clock;                              /* home_music: the face came for the clock (it stays until a touch) */
     int down, x0, y0, x, y, edge, fired, longd, dragging, slide, wtap; long long t0; struct scroller *sc; int sc_drag, sc_axis;   /* slide: on a slider, not decided yet; longd: 2 held long, 1 and taken (or let go of: no tap) */
     unsigned rnd;
 };
@@ -231,6 +232,7 @@ const char *home_app(const struct scene *s);                   /* the app the Ec
 int  home_music(const struct scene *s);                        /* our own screen's rest is the music page (home "@music") */
 int  home_view(const struct scene *s);                         /* what our own screen rests on: V_MUSIC there, else V_FACE */
 void music_rest(struct scene *s);                              /* the music page as home's rest: shown, where it was */
+int  music_resting(const struct scene *s);                     /* resting on it as home, waiting as the face would */
 void hit(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_drag(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_key(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg, unsigned key);   /* a row: arg its place, key its item */
@@ -288,6 +290,7 @@ void ui_date(char *out, size_t cap, const struct tm *tm, const char *lang);    /
 /* something happened: the screen saver's timeout from now; what it was goes to hassmic's log when it ends the clock */
 void scene_active(struct scene *s, const char *why, ...) __attribute__((format(printf, 2, 3)));
 int  face_saver(struct scene *s);      /* the clock shows (the screen saver), over the face */
+long long face_saver_at(struct scene *s);   /* when it would, nothing happening; 0 never */
 void face_init(struct scene *s, long long now);
 void face_pattern(struct scene *s, int p, int on, long long ago);
 int  pat_find(const char *name);

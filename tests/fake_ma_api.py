@@ -197,7 +197,7 @@ class FakeMA:
             if cmd == "player_queues/get_active_queue" and self.queue_stall: continue
             r = await self.answer(cmd, a)
             if cmd == "player_queues/get_active_queue" and self.queue_delay: await asyncio.sleep(self.queue_delay)   # (as it was asked)
-            if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 999, "details": str(r)}))
+            if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 12 if str(r).startswith("Invalid command") else 999, "details": str(r)}))
             elif cmd == "music/podcasts/podcast_episodes":            # an async generator: 500 a message, "partial", then the rest
                 while len(r) > 500: await ws.send_str(json.dumps({"message_id": mid, "result": r[:500], "partial": True})); r = r[500:]
                 await ws.send_str(json.dumps({"message_id": mid, "result": r}))

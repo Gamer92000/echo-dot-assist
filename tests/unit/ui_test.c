@@ -1102,6 +1102,23 @@ int main(int argc, char **argv)
     msg("home "); run(300); assert(S->view == V_FACE && !home_music(S)); run(20000); assert(S->view == V_FACE);
     msg("home @music"); run(300); assert(S->view == V_MUSIC);   /* (from the face: no package changed, applied all the same) */
     FRESH(); msg("home @music"); assert(S->view == V_MUSIC);   /* (at a UI's start: no face first) */
+    /* with "Music on screen" too: the page as home decides, its tab kept (not the auto page's Playing at once) */
+    FRESH(); msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0"); msg("mpage 1");
+    msg("mt Song\tArtist\tAlbum"); msg("mp 1 0 200000 1000"); msg("home @music"); run(300);
+    tap(46, tab6_y(5)); run(300); assert(music_party_shown(S));
+    msg("p+ active-start"); run(300); msg("p- active-start"); run(2000); assert(S->view == V_FACE);
+    run(14000); assert(S->view == V_MUSIC && music_party_shown(S));
+    /* "Clock when idle": the resting page waits as the face does ("front 1"), the clock after its timeout, held until a
+     * touch; the Party tab keeps the screen on instead ("front 0", "keep 1") */
+    FRESH(); msg("home @music"); msg("ck 1 1"); nsent = 0; run(300); assert(S->view == V_MUSIC && S->front_sent == 1);
+    run(59000); assert(S->view == V_MUSIC); run(2000); assert(S->view == V_FACE && S->saver_on);
+    run(120000); assert(S->view == V_FACE && S->saver_on);
+    tap(W / 2, H / 2); run(300); assert(!S->saver_on && S->view == V_FACE); run(16000); assert(S->view == V_MUSIC);
+    msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0"); run(100); tap(46, tab6_y(5)); run(300);
+    assert(music_party_shown(S) && S->front_sent == 0 && sent_has("keep 1")); run(120000); assert(S->view == V_MUSIC && !S->saver_on);
+    /* the setup screen (an Echo not set up, told after the choice): the face's, the page never over it */
+    FRESH(); msg("home @music"); msg("oobe 1"); run(300); assert(S->view == V_FACE && face_setup(S));
+    run(30000); assert(S->view == V_FACE); msg("oobe 0"); run(16000); assert(S->view == V_MUSIC);
 
     /* the words and timers (words.c): a layer of their own, drawn on a change, faded by its alpha */
     {

@@ -507,12 +507,14 @@ static void no_queue_said(void) { ui("merr This Echo has no queue in Music Assis
 /* Music Assistant's Party plugin: guests scan a QR code and add songs to the queue, no account.  "party/url" (scope
  * providers read, which every user has) is the join address, the guests' code in it (8 h by default, a new one once it
  * ran out: the address changes then), or null while guest access is off; "party/config" the words for beside it.
- * "Invalid command" is a server without the plugin (or older than it); any other error leaves what shows as it was.  The UI asks again ("mparty") as it shows the music pages,
+ * Error 12 (InvalidCommand: "Invalid command: party/url", a warning in the server's log; the words may come translated)
+ * is a server without the plugin (or older than it); any other error leaves what shows as it was.  The UI asks again ("mparty") as it shows the music pages,
  * so a code that ran out or guest access switched off shows within a minute; a server without the plugin is asked at
  * most every 10 min (it logs every unknown command), at once when its providers change.  The address is the guests'
  * key to the queue: never logged.  One question at a time (a lost one is given up after 10 s) */
 #define PARTY_URL_MAX 512               /* the UI's line, and a QR code the screen still shows big enough to scan */
 #define PARTY_NONE_MS 600000
+#define MA_INVALID_COMMAND 12            /* music_assistant_models.errors.InvalidCommand */
 static char party_url[PARTY_URL_MAX + 1], last_party[PARTY_URL_MAX + 400];
 static int party_asking; static long long party_at, party_next;   /* (lk) when asked; not before (no plugin) */
 
@@ -632,7 +634,7 @@ static void on_partial(int id, struct json *j, int r)
     on_list(&p, j, r, 0);
 }
 
-static void on_result(int id, struct json *j, int r, const char *err)
+static void on_result(int id, struct json *j, int r, const char *err, int code)   /* code: Music Assistant's error_code */
 {
     pthread_mutex_lock(&lk);
     struct pend *pp = pend_of(id), p;
@@ -658,7 +660,7 @@ static void on_result(int id, struct json *j, int r, const char *err)
         size_t ul = strlen(u);
         if (ul > PARTY_URL_MAX) fprintf(stderr, "mass: the party's join address is longer than the screen takes, not shown\n");
         pthread_mutex_lock(&lk);
-        if (err && !strstr(err, "nvalid command")) { party_asking = 0; pthread_mutex_unlock(&lk); break; }   /* (asked again
+        if (err && code != MA_INVALID_COMMAND) { party_asking = 0; pthread_mutex_unlock(&lk); break; }   /* (asked again
                                                                    as the UI asks: a moment's error, not "no party") */
         if (err) party_next = mono_ms() + PARTY_NONE_MS;
         if (!ul || ul > PARTY_URL_MAX) { party_asking = 0; party_url[0] = 0; party_tell("party-"); pthread_mutex_unlock(&lk); break; }
@@ -880,14 +882,14 @@ static void session(unsigned seen)
             const char *mi = strstr((char *)d, "\"message_id\"");
             int id = mi ? atoi(mi + 12 + strspn(mi + 12, " :\"")) : 0;
             fprintf(stderr, "mass: an answer too big for this Echo (message %d), left out\n", id);
-            if (id) on_result(id, &j, -1, "too long for this Echo");
+            if (id) on_result(id, &j, -1, "too long for this Echo", 0);
             continue;
         }
         json_free(&j);
         if (json_parse(&j, (char *)d, n)) {                     /* not JSON, or too much of it: that answer an error */
             const char *mi = strstr((char *)d, "\"message_id\""); int id = mi ? atoi(mi + 12 + strspn(mi + 12, " :\"")) : 0;
             fprintf(stderr, "mass: %zu bytes that are not JSON (or too many values) for message %d\n", n, id);
-            if (id) on_result(id, &j, -1, "too long for this Echo");
+            if (id) on_result(id, &j, -1, "too long for this Echo", 0);
             continue;
         }
         if (json_get(&j, 0, "event") >= 0) { on_event(&j, 0); continue; }
@@ -895,9 +897,9 @@ static void session(unsigned seen)
         if (!mid[0]) continue;
         if (json_get(&j, 0, "error_code") >= 0) {
             char e[200] = ""; json_str(&j, json_get(&j, 0, "details"), e, sizeof e);
-            on_result(atoi(mid), &j, -1, e[0] ? e : "error");
+            on_result(atoi(mid), &j, -1, e[0] ? e : "error", (int)json_int(&j, json_get(&j, 0, "error_code"), 0));
         } else if (json_bool(&j, json_get(&j, 0, "partial"), 0)) on_partial(atoi(mid), &j, json_get(&j, 0, "result"));
-        else on_result(atoi(mid), &j, json_get(&j, 0, "result"), NULL);
+        else on_result(atoi(mid), &j, json_get(&j, 0, "result"), NULL, 0);
     }
     json_free(&j);
     ws_shut();                                                  /* first: a request after this fails (send_how), none waits for ever */

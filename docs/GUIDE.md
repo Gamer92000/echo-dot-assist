@@ -707,7 +707,9 @@ satellite of its own has to run without its microphone (as a display) while hass
   until you pick another (if it is installed), the face, **the music page**, or any app you installed. A new choice
   applies at once. With the music page as home the face still comes for a request, a timer or a call (and its own
   button on the page, or the drawer's **Face**), and the page comes back, on the tab it was on, once the face has been
-  idle and untouched for 15 s: the Party tab's QR code stays up through a party.
+  idle and untouched for 15 s: the Party tab's QR code stays up through a party. With **Clock when idle** on, the page
+  waits as the face does and the clock takes over after the same time, until a touch; not on the Party tab, which keeps
+  the screen on.
 - **Back**: over an app, swipe along the bottom edge (the light band), left or right.
 - **Brightness**: the settings page's **Screen** page and Home Assistant set it as a stock Echo Show's Display
   settings do. **Screen brightness** holds one level, 47 % by default (what the Echo ran at before). **Adaptive
