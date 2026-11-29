@@ -4546,6 +4546,24 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+- [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
+      arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
+      it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at
+      once on CI's four cores, `unit`'s compiles among them (228 s of the run's 278).  Now `unit` has a runner of its
+      own (the `test` job's matrix `part: [tests, unit]`, `tests/run.py --skip unit`).  Each failure's cause:
+      `fake_web_wifi.py` polled root's switch 200 times (~10 s; root's stand-ins are programs of their own, still
+      "applying" there in all three CI failures) and root then looked for the connection 8 times while the test saw
+      "waiting" only through the page (by the clock now, 120 s, and `WIFI_REACH_SECS` 600 where it is meant to
+      connect); `fake_radio.py` blocked its own event loop with the page's calls while zbair, zigbeed's RCP, runs on
+      it: zigbeed waited for spinel answers, radio.c's 3 s on its control socket said `up: false` (the calls in
+      threads now; reproduced with zbair slowed 0.15 s a read); `fake_ha_arbitration_duck.py` counted playback over a
+      fixed 4 s from the command while the media began 1.06 s late (waits for 3 s played now); `fake_improv.py` read
+      the log before clock.c's reader had written the line (waits 3 s for it), and its controller's one queue of
+      replies for every link let a leftover pass as a new phone's answer (a handle per link, replies matched by
+      opcode); screen-9 was hassmic's own: a "ready" read while the writer waited on a full pipe (the setup band fills
+      64 kB in ~0.3 s) left `ready_at` 0, so its hang counted as a start that failed: given up after 8, not 3
+      (screen.c takes it after the write; `fake_screen.py`'s hung UI says "ready" a second late at its second start,
+      8 hung on the old code).  Locally: the seven touched tests, `tests/run.py --skip unit` 68 of 68, `make unit`.
 
 ## Cannoli local port — 2026-11-13
 

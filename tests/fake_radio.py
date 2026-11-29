@@ -259,6 +259,19 @@ async def main(e):
         srv.shutdown()
 
     # ---- the Zigbee coordinator: our own stack (a real zigbeed on tests/zbair.py's air), ZHA's library through hassmic
+    # zbair's air (zigbeed's RCP) runs on this event loop: a page call made on it blocks the loop, and with it every
+    # spinel answer zigbeed waits for; hassmic's radio.c then waits on zigbeed's control socket for its 3 s and says
+    # {"up": false} (CI, under load: zigbeed still in radio_apply after zb.ctl appeared).  So here each page call runs
+    # in a thread of its own while the loop goes on
+    async def zsetting(**kw): await asyncio.to_thread(setting, **kw)
+    async def zstatus(): return await asyncio.to_thread(status)
+    async def zaction(body): return await asyncio.to_thread(action, body)
+    async def zuntil(cond, timeout):
+        end = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < end:
+            if await cond(): return True
+            await asyncio.sleep(0.05)
+        return await cond()
     from zbair import Air
     air = Air(); zsock = os.path.join(RDIR, "air.sock")
     air.node("C", 0x00155F0000000001, sock=zsock)
@@ -270,14 +283,18 @@ async def main(e):
     app = None
     try:
         await until(lambda: os.path.exists(os.path.join(RDIR, "zb.ctl")), 5)
-        setting(radio="zigbee", zigbee_role="coordinator")
+        await zsetting(radio="zigbee", zigbee_role="coordinator")
         check(e.conf().get("zigbee_role") == "coordinator", "state/config: zigbee_role=coordinator for root's main.sh")
         await until(lambda: "_zigbee-coordinator._tcp" in open(e.mdns).read(), 3)
         svc = open(e.mdns).read()
         check("_zigbee-coordinator._tcp" in svc and f"<port>{ZBP}</port>" in svc and "radio_type=deconz" in svc,
               "mDNS: the coordinator announced as _zigbee-coordinator._tcp, radio_type=deconz (ZHA discovers it)")
         check("_esphomelib._tcp" in svc, "beside ESPHome's own service")
-        st = status()
+        async def zup(): return (await zstatus())["zigbee"].get("up")
+        # zigbeed answers its control socket once it is through its start (radio_apply after zb.ctl appeared): till
+        # then the page says it is starting ({"up": false})
+        await zuntil(zup, 15)
+        st = await zstatus()
         check(st["zb"] and st["zigbee"]["up"] and st["zigbee"]["role"] == "coordinator" and st["zigbee"]["state"] == "offline",
               f"the page: the coordinator up, waiting for its host ({st['zigbee']})")
         s_ = connect(ZBP, "127.0.0.7")
@@ -290,25 +307,27 @@ async def main(e):
             zc.CONF_DATABASE: os.path.join(RDIR, "zigbee.db"), zc.CONF_NWK_BACKUP_ENABLED: False, zc.CONF_TOPO_SCAN_ENABLED: False,
             zc.CONF_NWK: {zc.CONF_NWK_CHANNEL: 20, zc.CONF_NWK_CHANNELS: [20]}}, auto_form=True, start_radio=True), 60)
         check(app.state.network_info.channel == 20, f"ZHA's library formed the network through hassmic's port (channel {app.state.network_info.channel})")
-        st = status()
+        st = await zstatus()
         check(st["zigbee"]["state"] == "connected" and st["zigbee"]["host"] and st["zb_holder"] == "127.0.0.1" and st["zigbee"]["channel"] == 20,
               f"the page: on its network, the host connected ({st['zigbee']})")
-        check(action("permit 60")[0] == 200 and status()["zigbee"]["permit"] > 50, "the page opens joining")
-        check(action("permit 0")[0] == 200 and status()["zigbee"]["permit"] == 0, "and closes it")
-        check(action("zb_leave")[0] == 400, "a coordinator does not leave")
-        check(action("zb_prefer any")[0] == 400, "nor chooses a network")
-        check(action("zb_rotate")[0] == 200 and status()["zigbee"]["rotating"], "the page gives the network a new key: on its way")
-        await until(lambda: status()["zigbee"].get("key_seq") == 1 and not status()["zigbee"].get("rotating"), 30)
-        check(status()["zigbee"].get("key_seq") == 1, "and the coordinator switched to it")
+        check((await zaction("permit 60"))[0] == 200 and (await zstatus())["zigbee"]["permit"] > 50, "the page opens joining")
+        check((await zaction("permit 0"))[0] == 200 and (await zstatus())["zigbee"]["permit"] == 0, "and closes it")
+        check((await zaction("zb_leave"))[0] == 400, "a coordinator does not leave")
+        check((await zaction("zb_prefer any"))[0] == 400, "nor chooses a network")
+        check((await zaction("zb_rotate"))[0] == 200 and (await zstatus())["zigbee"]["rotating"], "the page gives the network a new key: on its way")
+        async def switched():
+            z = (await zstatus())["zigbee"]; return z.get("key_seq") == 1 and not z.get("rotating")
+        await zuntil(switched, 30)
+        check((await zstatus())["zigbee"].get("key_seq") == 1, "and the coordinator switched to it")
         await app.shutdown(); app = None
-        setting(zigbee_role="router")
+        await zsetting(zigbee_role="router")
         await asyncio.sleep(0.5)
-        check(not status()["zb"] and "_zigbee-coordinator._tcp" not in open(e.mdns).read(), "a router: the coordinator's port closed and no longer announced")
+        check(not (await zstatus())["zb"] and "_zigbee-coordinator._tcp" not in open(e.mdns).read(), "a router: the coordinator's port closed and no longer announced")
     finally:
         if app: await app.shutdown()
         zp.terminate(); zp.wait(5)
         await air.stop()
-        setting(radio="off")
+        await zsetting(radio="off")
     await ha.cli.disconnect()
 
 

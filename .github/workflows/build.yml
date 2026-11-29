@@ -232,9 +232,16 @@ jobs:
             build/${{ matrix.device }}/gprcp
           if-no-files-found: error
 
+  # Two runners: the PC tests (tests/run.py, all at once) and the unit tests (make unit).  Together, unit's compiles kept
+  # the four cores busy for most of the run, and the tests that wait on audio at real time and on hassmic's timers ran
+  # late on it (2026-11-28: five failed at once, more than run.py runs again)
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30                 # apt has hung for over 20 minutes: fail instead of waiting out the 6 h default
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, unit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -259,6 +266,7 @@ jobs:
       # Zigbee2MQTT's library for tests/fake_zigbee_z2m.py, as package-lock.json pins it (no install scripts: its
       # serial port binding is not needed for tcp://)
       - name: Node packages
+        if: matrix.part == 'tests'
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix tests/zigbee-js
       # sdk/scopes.lock and messages.def keep every scope version any release carried (every tag v*: main's betas
       # and release's releases, which each lack what the other has) exactly as it carried it, nothing taken out or
@@ -268,6 +276,7 @@ jobs:
       # tag.  make unit-plugmsg on a PC says it skipped (a shallow clone: skipped as a whole) or names the tag.
       # The release job asks again right before it publishes (main and release run at once)
       - name: Plugin protocol against every release
+        if: matrix.part == 'tests'
         run: python3 tools/mkplugmsg.py --released && python3 tools/mkplugmsg.py --check
       - name: Build
         run: make -j"$(nproc)" host-tests     # make host without the ARM build for qemu (no NDK, no firmware here)
@@ -279,12 +288,12 @@ jobs:
       - name: User namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Tests
-        run: .venv/bin/python tests/run.py
+        run: .venv/bin/python tests/run.py ${{ matrix.part == 'unit' && 'unit' || '--skip unit' }}
       - name: Test logs
         if: failure() || hashFiles('build/test-logs/*.first.log') != ''      # failed, or flaky (tests/run.py)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: test-logs
+          name: ${{ matrix.part == 'unit' && 'unit-logs' || 'test-logs' }}
           path: build/test-logs/
 
   # The Drop In voice blueprint in a real Home Assistant (tests/ha_real_dropin.py, which pins its version) against PC

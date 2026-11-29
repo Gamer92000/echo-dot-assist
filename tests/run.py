@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the PC tests at once, each in a network namespace of its own, and prints the log of each one that fails.
 
-    tests/run.py [-j N] [-t secs] [--strict] [name ...]      names: see TESTS (default all); -l lists them
+    tests/run.py [-j N] [-t secs] [--strict] [--skip name]... [name ...]      names: see TESTS (default all); -l lists them
 
 The tests mostly wait (audio at real time, timers of hassmic's), so they overlap well beyond the CPUs.  Each one gets a
 loopback of its own (unshare -rn, then a user namespace again with the caller's uid, so files and permissions look as
@@ -15,7 +15,9 @@ on CI's four cores, audio at real time and hassmic's timers run late, and each r
 (2026-10-18..29: arb-join, volumes, ring-designs twice; sendspin, sendspin-9 on a resync of a late player,
 timer-sound, esphome-address, web, davs).  Passing alone, it counts as flaky: a warning with its first log
 (<name>.first.log), not a failure.  Failing again, it fails.  A race of hassmic's own shows the same way, so a flaky
-test is worth a look (arb-join's was one: arb.c ha_since); --strict counts the first run only."""
+test is worth a look (arb-join's was one: arb.c ha_since); --strict counts the first run only.  CI runs `unit` in a
+job of its own (--skip unit): its compiles kept the four cores busy for most of the run (228 s of 278 on 2026-11-28,
+when five tests failed at once under it and none ran again)."""
 import argparse, os, shlex, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -155,13 +157,14 @@ def main():
     ap.add_argument("-t", type=int, default=300, help="seconds before a test is killed")
     ap.add_argument("-l", action="store_true", help="list the tests")
     ap.add_argument("--strict", action="store_true", help="no reruns: a test that fails with the others fails")
+    ap.add_argument("--skip", action="append", default=[], metavar="NAME", help="leave this test out (again for more)")
     ap.add_argument("names", nargs="*")
     a = ap.parse_args()
     if a.l:
         for n, argv in TESTS: print(f"{n:16} {shlex.join(argv)}")
         return
-    tests = [t for t in TESTS if not a.names or t[0] in a.names]
-    unknown = set(a.names) - {n for n, _ in TESTS}
+    tests = [t for t in TESTS if (not a.names or t[0] in a.names) and t[0] not in a.skip]
+    unknown = (set(a.names) | set(a.skip)) - {n for n, _ in TESTS}
     if unknown: sys.exit(f"no such test: {' '.join(sorted(unknown))} (-l lists them)")
     if subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode:
         sys.exit("unshare -rn is not allowed here (user namespaces; Ubuntu: sysctl kernel.apparmor_restrict_unprivileged_userns=0)")

@@ -72,7 +72,8 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/run.py [-j N] [name ...]  # every PC test below at once (CI), each in a network namespace of its own
                                                  # (unshare -rn); logs of those that fail, all in build/test-logs/;
                                                  # one that failed with the others runs again alone: passing then, it is
-                                                 # flaky (a warning, <name>.first.log), not a failure; --strict: no reruns
+                                                 # flaky (a warning, <name>.first.log), not a failure; --strict: no reruns;
+                                                 # --skip <name> leaves one out (CI: unit, on a runner of its own)
 .venv/bin/python tests/blueprint_dropin.py        # the Drop In blueprint against stand-ins of Home Assistant's registries,
                                                  # states, actions and template engine (also in make unit)
 .venv/bin/python tests/fake_ha_esphome.py         # ESPHome native API, as Home Assistant (aioesphomeapi): entities,
