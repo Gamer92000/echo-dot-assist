@@ -488,6 +488,21 @@ Run in this order. Each step says what it proves.
       2026-09-22 (`PryonDecoder_PushClientEvents`, reversed in `docs/re-pryon.md`; verified under qemu: ECHO threshold 0.751 → 0.452
       with `AlarmState`; `pryon_test -p name=value`). hassmic: alarm ringing, Sendspin stream, reply playing. Pushed 2026-09-22, user: works nicely
       The `pryon WARN ... Invalid bitmask frame indices` line in `boot.log` is one per wake word in every version since 0.0.2: harmless
+- [x] The decoder started again when the engine ends it (PR #243, 2026-11-26, Dot 3). After twelve detection events in
+      about a minute libpryon logs "Defensively restarting Pryon decoder due to too many detection events in a short
+      period of time. Accept count: 12" and ends the decoder; every push after fails ("Decoder thread hassmic-dec has
+      terminated in PryonDecoder_PushAudioEventSamples", 2729 of them in 1.5 minutes). The restart is the client's:
+      stock's libWakeWordManager.so "Restarting ape due to engine failure". hassmic ignored the push's status and stayed
+      deaf to its wake word until it was restarted, connected to Home Assistant all the while. Now `restart_decoder`
+      (wake_pryon.c): the decoder made again on the loaded model set, its client properties pushed again; a new one
+      that fails is tried once a second, nothing pushed meanwhile. Measured: the guard at 13:52:30.773, "wake: the
+      engine ended its decoder, started again" at .857, the next wake word heard at 13:52:34.5, none refused after.
+      Under qemu with donut's libpryon (an "Alexa" every 2.6 s, 110 s): accepts and near misses count alike, the guard
+      at 8 + 4 ("Accept count: 8, NearMiss count: 4"), every ~32 s; five restarts, each on the one push the guard
+      refused (no "Decoder thread ... has terminated" line), accepts after each. Not seen: a new decoder that fails
+      (then tried once a second, said once; whether a failed one keeps its name taken is not known).
+      The guard's text is in every model's libpryon. The sound detection's decoder (sound_pryon.c, a spotter decoder
+      too) is started again the same way; never seen to end there.
 - [~] A wake word begun while a reply ends was lost (issue #218, 2026-11-23). `core_pipeline_finish()` resets the
       engines (`wake_reset()`) unless the wake word came in the last 3 s; on Pryon that was `PryonDecoder_SessionEnd`,
       which drops the audio heard so far, while the capture thread feeds the engine through the reply. Echo Dot 2, log
