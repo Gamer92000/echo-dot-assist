@@ -1,0 +1,90 @@
+name: Install or setup problem
+description: Unlocking, rooting, scripts/setup.sh or the first start of hassmic does not work.
+labels: [install]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The unlock and root tools are R0rt1z2's, run by hand as his XDA thread says (your model's page links it): problems inside those tools themselves belong in that thread. Here: this project's steps, the guided setup (`scripts/setup.sh`) and what comes after. Please keep to the [code of conduct](https://github.com/Gamer92000/echo-dot-assist/blob/main/CODE_OF_CONDUCT.md).
+  - type: dropdown
+    id: model
+    attributes:
+      label: Model
+      options:
+        - Echo Dot 2 (biscuit)
+        - Echo 2 (radar)
+        - Echo Dot 3 (donut)
+        - Echo Input (cupcake)
+        - Echo Show 5 (checkers)
+        - Echo Show 8 (crown)
+        - Echo Show 5 2nd gen (cronos)
+        - Echo Show 8 2nd gen (athena)
+        - Echo 4 (laser)
+        - Echo Dot 5 (cannoli)
+        - Another one (say which below)
+    validations:
+      required: true
+  - type: input
+    id: number
+    attributes:
+      label: Model number
+      description: On the sticker underneath, beside "FCC ID" or "Model".
+      placeholder: RS03QR
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Fire OS build
+      description: What `scripts/setup.sh` printed, or `adb shell getprop ro.build.display.id`. Leave it empty if you cannot get it.
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where it stops
+      options:
+        - The unlock (my model's thread)
+        - Root adb / boot-root (my model's thread)
+        - scripts/setup.sh (say which step below)
+        - Installing by hand, as the model's README says
+        - After the install, hassmic does not start or Home Assistant does not find it
+        - Somewhere else
+    validations:
+      required: true
+  - type: dropdown
+    id: pc
+    attributes:
+      label: Your PC
+      options:
+        - Linux
+        - macOS
+        - Windows (Git Bash)
+        - Windows (WSL)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: hassmic version
+      description: 'If it got as far as installing: the settings page''s "Firmware" tile, or the release `scripts/setup.sh` named.'
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, step by step, and where it went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The output
+      description: 'All of the terminal''s output from the start of the step, not a screenshot of the last line. It may hold your Wi-Fi''s name and your Echo''s serial number: look it over before you paste it.'
+      render: shell
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I followed my model's README (devices/<codename>/README.md) and looked for an existing issue.
+          required: true

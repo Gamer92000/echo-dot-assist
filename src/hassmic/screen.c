@@ -884,6 +884,10 @@ static void *writer(void *arg)
         int bad = o.n ? write_all(in, o.b, o.n, give) : 0;
         free(img); o.n = 0;
         if (o.cap > (1u << 20)) { free(o.b); o.b = NULL; o.cap = 0; }   /* a burst's (a cover, a long list): not kept */
+        /* its "ready" may have come while that write waited (the setup spinner's band fills the pipe within ~0.3 s of a
+         * start, a "ready" later than that is read only by its reader): a UI that came up and then took nothing is a
+         * hang, never a start that failed (counted in fails, 8 of them before giving up, not 3; CI's load, 2026-11-29) */
+        if (!ready_at && atomic_load(&ui_width)) ready_at = mono_ms();
         if (!bad && ready_at && atomic_load(&pong_n) != ping_n && now - ping_at > hung_ms) bad = -2;   /* no answer: hung all the same */
         if (bad == -2 && pid > 0) {
             fprintf(stderr, "screen: the UI takes nothing (hung): stopped\n"); kill(pid, SIGKILL);

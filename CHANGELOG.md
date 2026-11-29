@@ -2,12 +2,184 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-11-26 — The wake word keeps working after many in a row
+## 2026-11-29 — The wake word keeps working after many in a row
 
-- **The Echo no longer stops hearing its wake word after a burst of them.** Amazon's wake word engine restarts
-  itself after about a dozen wake words in a short time, as a guard against running away. hassmic did not start it
-  again, so the Echo stayed deaf to the wake word, while still connected, until it was restarted. Now it starts
-  again at once, as on a stock Echo, and the log says so.
+- **The Echo no longer stops hearing its wake word after a burst of them** (PR #243, by heyuhang0). Amazon's wake
+  word engine ends itself after about a dozen wake words in a short time, as a guard against running away, and
+  leaves starting it again to the program around it. hassmic did not, so the Echo stayed deaf to the wake word, while
+  still connected, until it was restarted. Now it starts again at once, as on a stock Echo, and the log says so. The
+  sound detection's decoder, which is the same kind, is started again the same way.
+
+## 2026-11-29 — Home Assistant's wake word: a wait after a failed run
+
+- **With Home Assistant's wake word, an Echo no longer floods Home Assistant when its wake word engine is down**
+  (PR #195, by tkone88). The Echo keeps a run open in Home Assistant that waits for the wake word; when Home Assistant
+  ended that run with an error at once (the openWakeWord app restarting, Home Assistant starting), the Echo asked for
+  the next at once: an Echo Dot 2 asked 5289 times in 170 s, up to 510 a second, each with the error ring, until Home
+  Assistant's supervisor restarted its core. Now it waits 1 s, then 2, 4, … up to 30 s, and asks at once again after
+  a run that went well. The error ring shows once for failures in a row, and not with do not disturb on. A request
+  you made that fails still shows the error ring as before. The Echo's own wake word engines are unchanged.
+
+## 2026-11-29 — Bluetooth: the chime without the voice
+
+- **Keep the chime when a phone connects, drop the spoken words.** "Bluetooth announcements" used to switch off the
+  chime as well as "Connected to …". Now it is only the words; the chimes are the sounds "Bluetooth connected" and
+  "Bluetooth disconnected" (settings page, Sounds), each with a switch of its own, so any combination works. If you had
+  the announcements off to have silence, the chimes now play: switch those two sounds off to keep it as quiet as
+  before.
+
+## 2026-11-29 — Echo Show: a hung screen given up sooner
+
+- **An Echo Show whose screen app came up and then hung gave up on it only after eight restarts**, not three as
+  meant, when the app took longer than a moment to start (as on a busy Echo). It now counts as a hang however late
+  it came up.
+
+## 2026-11-29 — Latin American Spanish across Spanish-speaking America
+
+- **An Echo in Argentina, Chile, Colombia, Peru and the rest of Spanish-speaking America finds where the wake word
+  ends with Spanish sounds.** Since the Echo takes its country from Home Assistant's home location (2026-11-18), it
+  knows its real time zone there, and "Language you speak" on Automatic took English for every one of them: only
+  Spain's and some of Mexico's zones were listed. Their zones now give Latin American Spanish (Mexico's sounds, the
+  closest the Echo has), as does picking Spanish on the page there: Argentina, Bolivia, Chile, Colombia, Costa Rica,
+  Cuba, the Dominican Republic, Ecuador, El Salvador, Guatemala, Honduras, Nicaragua, Panama, Paraguay, Peru, Puerto
+  Rico, Uruguay and Venezuela, and all of Mexico (Sinaloa, Sonora, Nayarit, Tamaulipas, Chihuahua's border took
+  English before). Ceuta goes with the rest of Spain. The Echo Show's date is in Spanish there too.
+
+## 2026-11-29 — Echo 4: Zigbee devices reachable right after a start
+
+- **In the first five minutes after the Echo 4 started, the Zigbee coordinator could lose its way to a device** it
+  had to look up anew (a device behind a router, after ZHA's backup was restored onto it): it sent to itself
+  instead, and Home Assistant's command failed. Fixed.
+- **Right after the Zigbee stack restarted, its first requests could go unanswered**: it could start its numbering
+  where it had just been, and the routers took the new requests for ones they had already seen. It now carries
+  on from where it stopped. A request that got lost no longer makes every retry in the next 10 seconds fail too.
+
+## 2026-11-28 — A smoother light band on the Echo Shows
+
+- **The light band along the bottom of the Echo Show's screen no longer steps.** It was the Dots' ring laid out in a
+  line, twelve lights blended across the width, with a hard edge between them, and every animation moved in whole
+  steps. The patterns that are not one colour everywhere (listening, thinking, the end of listening, timers, setup and
+  pairing, calls, the volume bar, identify, a plugin's install waiting for the button) are now drawn for the band
+  itself, pixel by pixel, with the same timings and colours (listening's blue a little dimmer until you speak).
+  Listening fills in from both ends and keeps a cyan core in the middle that swells and shrinks with how loud you
+  speak. Thinking is two wide soft glows drifting across the band at different speeds, in place of twelve lights
+  taking turns. The volume bar ends softly. Your own designs and Home Assistant's light keep the twelve-light layout,
+  blended smoothly across the whole gap between neighbours. The settings page still shows Amazon's patterns as twelve
+  lights, as a design starts from them.
+- **Changes fade quickly (within a quarter of a second), and the band runs at 60 frames a second** on an even beat (30
+  before, and each frame waited a fixed 33 ms after the last was drawn, so any late frame slowed all that followed). A
+  pattern ending, a blink or the next frame of a design is a quick fade, not a snap; your designs' steps soften the
+  same way on the band (not on a Dot's ring).
+
+## 2026-11-28 — Updates reach an Echo that had a test build left on it
+
+- **An Echo that kept running an old hassmic after updates now runs the update** (issue #251). The guided setup and
+  `scripts/deploy.sh` copy a test build to `/data/local/hassmic/hassmic`, which runs in place of the installed one.
+  Where it was left behind, every later update installed but never ran (the log said "the self test that passed was
+  another build's"). Now an update's install removes it, and so does a start that finds an update installed after
+  it, or a test build that keeps crashing. An Echo in that state heals itself with the first update that brings
+  this.
+
+## 2026-11-27 — Echo 4: Thread and Zigbee for Home Assistant
+
+- **The Echo 4 (4th gen, 2020) as a voice satellite, installed by hand** (like the Echo Dot 5, it works by hand;
+  phone calls and the rollback are not done yet). [Its page](devices/laser/README.md) has the steps,
+  with a diagram of the three test pads the USB wires go on, and `scripts/port-bundle.sh` builds and signs the bundle
+  the OS builder bakes in (taking GitHub's build where there is no Android NDK, and making the update key when there
+  is none).
+- **The Echo 4's Thread and Zigbee radio is Home Assistant's now.** Amazon's Thread border router, its Thread service
+  and its Zigbee hub are stopped. The settings page's new **Thread & Zigbee** page picks what the radio is for:
+  - **Thread, border router**: a Thread border router of its own on the Echo (OpenThread's). Add it in Home
+    Assistant as an **OpenThread Border Router** with the address the page shows; Matter devices on Thread then
+    commission through it. The page can start a new Thread network, join one (paste its dataset from Home
+    Assistant's Thread settings) or leave it.
+  - **Thread, router**: one more router for a Thread network another border router runs.
+  - **Zigbee, coordinator**: a Zigbee network of the Echo's own, for **ZHA** (which finds it by itself) or
+    **Zigbee2MQTT**: a Zigbee stack written for the Echo, which they use as they use a ConBee.
+  - **Zigbee, router**: the Echo joins your existing Zigbee network (one you pick from those it heard, or the first
+    that lets it) and extends it, also for battery-less **Green Power** switches (Friends of Hue, Hue Tap) in its
+    range.
+  - **Zigbee, remote radio**: the radio for Zigbee2MQTT's experimental zoh adapter: `tcp://<echo>:28934`.
+  - **Thread, remote radio**: the radio for a border router of your own elsewhere.
+- Only Home Assistant's own address (and one more you name on the page) may connect to the border router's API and
+  the radio.
+- The coordinator's page can give the Zigbee network a new key; ZHA's backup restores onto the Echo.
+- Thread's border router now has Thread 1.4's features: Thread over Wi-Fi to other border routers (TREL), multicast
+  across your network for Matter groups, **Share the network…** (a code for a phone's Thread app, 2 minutes), and,
+  off until you switch them on, IPv4 for Thread devices (NAT64) and your router's IPv6 prefix for the network.
+  Phone apps can now reach the Echo's border agent at all (its port was one the Echo's firewall drops).
+- The Echo 4's radio now runs a radio program of our own (OpenThread's, on Qorvo's library for the chip) instead of
+  Amazon's: it has the transmit security and timing newer Thread asks of a radio, so our border router no longer
+  works around their absence. **Radio program** on the Thread & Zigbee page switches back to Amazon's; the Echo does
+  that by itself, until the next restart, where ours keeps failing.  Its energy scan, which picks the quietest
+  channel for a new network, now reports the levels the chip measured; Amazon's program reports nonsense there.
+- **Sleepy devices on a schedule (CSL)** (experimental, off): Thread devices that sleep and wake at moments of their own
+  can use the Echo 4 as their parent. The radio chip cannot do it as Amazon set it up; with the switch on the Echo
+  loads a kernel module of its own that gives the chip the timing and the acknowledgements those devices need
+  (measured against a second radio), and its border router sends at their moments. Tried with a real sleepy device (a
+  Seeed XIAO nRF52840 on Nordic's OpenThread, a 500 ms schedule): it stays in step with the Echo and every message to it
+  arrives. The chip also lets the device's acknowledgements, which are longer than the ones it was built for, arrive
+  in time now.
+- The Zigbee stack is new and has not yet had other manufacturers' devices join it. Home Assistant's OpenThread Border
+  Router add-on refuses the radio with Amazon's program; with ours it has not been tried yet. Details in the
+  [guide](docs/GUIDE.md#thread-and-zigbee-echo-4).
+- **Every update and install now brings a `NOTICE` file** beside hassmic, on every model: the code of others in the
+  Echo's programs (and on the Echo 4 in its radio programs) with the notices and licences that have to go with it.
+
+## 2026-11-27 — Wi-Fi motion: no boot loop from its module
+
+- **Should loading Wi-Fi motion's kernel module ever bring an Echo down, it is not loaded again at every start
+  after.** The Echo writes down that it is loading the module and crosses it out once the load came back; a start that
+  finds it not crossed out leaves the module out, says so in the log, and tries again only once you switch Wi-Fi
+  motion off and on. Nothing changes where the module loads as it always did.
+
+## 2026-11-26 — Calls: Amazon's call processing on every Echo, quick replies, the phone before a TV box
+
+- **A phone gets the calls when a TV box connected first** (issue #233). An Android TV box paired for music also
+  connects for calls, at once and with no setting to stop it, and the phone that connected after it got music only.
+  Now a phone takes the place from a device that is not a phone and has no call.
+- **Calls from an Echo Dot 5 are clear from across the room** (issue #233). It now sends Amazon's call processing
+  (noise reduction, an even level, the echo canceller for calls), as the Dot 2 and Dot 3 do, in place of the
+  assistant's microphone, which came out quiet and full of the room. Measured by a user with a phone: the same level
+  at 30 cm, 1.5 m and 3 m, and on WhatsApp "a huge difference".
+- **The first words of a quick reply are no longer quiet** in a Drop In or phone call.
+  The Echo's own echo check, on top of Amazon's echo canceller, took a reply right after the
+  other side spoke for its echo and turned it down for up to 2.5 s.
+- **Every Echo sends Amazon's call processing in calls, the Echo Shows and the Echo Input too**, done as their own
+  calls did it: on the Shows and the Input Android's call mode and the call's own recording beside the wake word's. The setting "Call microphone" is gone: there was no reason to send the assistant's
+  stream instead. Run on an Echo Show 5; on the Echo 2, Echo Show 5 2nd gen, Echo Show 8 and Echo Input taken from
+  their firmware and not tried yet: if a call from one of them sounds wrong, please say so.
+- **The log says what a call sent**: at the end of every call a `call: sent ...` line names the microphone, how much
+  of the call this side talked, at what level in and out, the gain, and how much went out without being turned down.
+
+## 2026-11-26 — HTTPS with TLS 1.3
+
+- **Replies play from a Home Assistant on the "Modern" SSL profile** (issue #236). That profile allows TLS 1.3 only,
+  and the TLS the Echo's firmware has is from 2016 and stops at TLS 1.2: every spoken reply stayed silent with "SSL
+  connect error". hassmic now has a TLS client of its own (mbedTLS, TLS 1.2 and 1.3) for everything it fetches over
+  HTTPS: replies and media, online updates, the plugin index and Amazon's model downloads, so an update server or
+  plugin site of your own may be TLS 1.3 only too. Certificates are checked as before. A failed check now says "the
+  certificate of ... does not check out" in the log.
+- **Music Assistant behind an HTTPS proxy** for the Echo Show's music pages: give its address as `https://...`. The
+  token then goes over TLS, its certificate checked as for Home Assistant's media.
+
+## 2026-11-26 — The Echo keeps listening after a network error
+
+- **A network error no longer stops the Echo from taking connections** (issue #241, likely its cause). When a
+  connection failed just as it arrived, the Echo stopped listening on that port: for Home Assistant's port it then
+  shut its satellite down, and on one Echo Dot 2 Home Assistant could not reach it for hours. Now the Echo notes the
+  error and goes on listening. The settings page, Music Assistant's player and the update port had the same fault;
+  they also try again now when their port is taken at start.
+
+## 2026-11-26 — Answering a call by voice
+
+- **"<wake word>, answer" picks up a call that rings** (issue #240), as "hang up" ends one: also "pick up", "accept",
+  and in German, French, Spanish, Italian, Dutch and Romanian ("abnehmen", "décroche", "contesta", "rispondi",
+  "opnemen", "răspunde"). A phone's call over Bluetooth answers this way at once. A Drop In ("Drop In answers: after
+  the action button") and a plugin's call promise that only someone at the Echo connects them, so for those turn on
+  **Answer calls by voice** (Voice page, off by default): it counts only in a request the Echo's own wake word began,
+  never in one Home Assistant opened. Home Assistant still turns your words into text, so with it on Home Assistant
+  could answer such a call; the guide says what that means.
 
 ## 2026-11-26 — Wi-Fi: moving to a stronger access point
 
@@ -19,6 +191,9 @@ What changed for people using the Echo, newest first. Details and measurements a
   it off.
 - **The Wi-Fi row (System) shows the access point** the Echo is on, its band and signal, and the last move between
   access points. Every move is in the log too.
+- **Phone calls and plugins' calls have sound without Drop In** (issue #239). Where Drop In did not run (Wyoming, Home
+  Assistant's wake word, wake word arbitration off), a phone call over Bluetooth or a plugin's call connected but was
+  silent both ways.
 
 ## 2026-11-25 — Phone calls over Bluetooth
 

@@ -520,6 +520,7 @@ The last paragraph is worded per model, from `device.conf`'s `INSTALL` (*checked
 | `running` | athena | the same script; the policy is `/vendor/etc/selinux/precompiled_sepolicy` (`SEPOLICY_FILE`) | the same |
 | `boot` | checkers, cronos, crown | `scripts/install-system.sh` hands over to `scripts/install-boot.sh`: the policy is inside `boot.img`, rebuilt by `scripts/mkbootroot.py` and flashed in amonet's fastboot | "run `scripts/install-system.sh`; it flashes the boot image again, which needs the Echo in fastboot as at the first install (`devices/<model>/README.md`)" |
 | `cannoli-ubi` | cannoli | not this script (it refuses): the firmware ZIP's offline builder patches the policy | "build and flash the firmware ZIP again (`devices/cannoli/README.md`)" |
+| `laser-emmc` | laser | not this script (it refuses): laser-os-builder `--port` patches the policy in the ext4 image it builds | "build the firmware bundle again with laser-os-builder (`--port`) and flash it with `firebreak unlock --device laser` (`devices/laser/README.md`)" |
 
 That `install-system.sh` run again leaves an installed Echo's settings alone is its documented use ("again if ...
 the SELinux policy has to change"); that it does so with plugins installed is to be tried. Official plugins show
@@ -591,7 +592,7 @@ every plugin that is not official (`web/plugins.js` `hmwall.of`, from the instal
 `sandbox`, `install_method`), have the warning above in full where the sandbox is "hassmic" or "su", worded by
 `install_method` (the Makefile's `INSTALL_METHOD`, device.conf `INSTALL`): `twrp-ab` and `running` "run the system install again: `scripts/install-system.sh` (or `scripts/setup.sh
 <model> --from install`)", `boot` the boot image flashed again from fastboot, `cannoli-ubi` the firmware ZIP built and
-flashed again. Off: `ps_stage_check` refuses whatever is not official (a file, the index's community listing; a
+flashed again, `laser-emmc` the firmware bundle built with laser-os-builder again and flashed by Firebreak. Off: `ps_stage_check` refuses whatever is not official (a file, the index's community listing; a
 listing under the build's least counts as a file's), at the check and again as the package is written; `ps_scan`
 marks such a plugin installed `community_off` (refused with the switch's words: stopped, kept, its card says why, its
 entities leave Home Assistant, the update's self test does not wait for it); a community wake word engine is down with words naming the switch and is not chosen while it is off
@@ -1215,7 +1216,12 @@ capability of its own that the owner accepted in its own words: all the time, to
 - A call's audio goes to a `call` plugin only while the call is live. An incoming call is live only after a person
   answered it **at the Echo**: the action button, the Show's screen. Nothing else answers one: not Home Assistant,
   not the settings page, no token, and there is no automatic answer for plugins (Drop In's `drop_in_answer` does not
-  apply).
+  apply).  The owner can add "<wake word>, answer" (setting `answer_by_voice`, page only, off; issue #240): main.c
+  `core_transcript` takes it only while the call rings and only in a run this Echo's own engine began, from idle
+  or cutting a reply (`run_source` `PLUGIN_REQ_WAKE_WORD` with `core_local_wake`: no follow-up, `start_conversation`
+  or `-w remote` wake word, which Home Assistant opens itself); the words are still Home Assistant's transcript, and
+  the engine hears sound Home Assistant plays too, which docs/SECURITY.md says.  The
+  plugin hears `CALL_ANSWER` as from the button.
   *As built:* the button and the screen send `CALL_ANSWER`; the core is told the call was answered
   (`CALL_ANSWERING`: the ringtone stops at the press, the light and the screen show it connected while the far side
   comes in), and the plugin says `CALL_LIVE` once it has the far side.  `CALL_LIVE` for a call that still rings is
@@ -3179,7 +3185,8 @@ sensor is about the engine, not about plugins at large).
 
 It reaches an Echo three ways, none of which needs the settings page open:
 
-- **hassmic fetches it**, as `update.c` fetches releases: the firmware's libcurl (dlopen), sockets from
+- **hassmic fetches it**, as `update.c` fetches releases: hassmic's own HTTPS client (`http.c` on `tls.c`; the
+  firmware's libcurl until issue #236), sockets from
   `net_socket` so the egress lock lets them out, the address pinned in `keys/plugins.conf`. Five minutes after
   start and then once a day at a random minute, **while any plugin installed from the index exists**, and whatever
   "Online updates" is set to: that setting is about hassmic's own releases, and an owner who installed a plugin

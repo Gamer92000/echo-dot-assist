@@ -13,7 +13,7 @@ through the reverse-engineered C API of `libmixerAPI.so` and speaks the ESPHome 
 Docs: `README.md` (short user-facing overview with figures; every feature in detail in `docs/GUIDE.md`, security model in
 `docs/SECURITY.md`; `docs/WINDOWS.md` the Echo Dot 2 from Windows for beginners; figures are CeTZ sources in `docs/img/src/`, rendered light+dark by `tools/figures.sh`; install instructions per model in `devices/<codename>/README.md`, guided by
 `scripts/setup.sh`; every Echo on Fire OS or Vega OS and its status in `devices/MODELS.md`), `DEVELOPMENT.md` (architecture, layout, tests, contributing), `PLAN.md` (phases, open issues, every measurement), `CHANGELOG.md`
-(user-visible changes by date), `docs/` (reverse-engineering findings: `FINDINGS.md`, `re-platform.md`, `re-pryon.md`, `re-aed.md`, `re-whisper.md`, `re-vad.md`, `re-a2dp-source.md`, `re-hfp.md` (phone calls over Bluetooth: where each chip puts a call's audio), `re-davs-login.md`, `wake-word-end.md` (where the request starts after the wake word: measurements on the speech
+(user-visible changes by date), `docs/` (reverse-engineering findings: `FINDINGS.md`, `re-platform.md`, `re-pryon.md`, `re-aed.md`, `re-whisper.md`, `re-vad.md`, `re-a2dp-source.md`, `re-hfp.md` (phone calls over Bluetooth: where each chip puts a call's audio), `re-davs-login.md`, `re-thread.md` (the Echo 4's Thread and Zigbee radio), `zigbee.md` (zigbeed, our Zigbee stack), `wake-word-end.md` (where the request starts after the wake word: measurements on the speech
 corpus, tables generated into `wake-word-end/`), `re-checkers.md`, `re-athena.md`,
 `sendspin-digest.md`, `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows).
 
@@ -33,7 +33,7 @@ make host                # build/hassmic-host (PC: file audio + no wake word, SI
                          # otatool for the PC, as tests' stand-in for the device side), build/hassmic-host-screen (the same
                          # with screen.c and the band, for tests/fake_screen.py, fake_ma_api.py). Needs libopus
 make build/uishot        # the Echo Show's screen UI as PNG pictures, every view (FreeType; build/uishot <dir>)
-make unit                # C unit tests; ws/noise are checked against Python reference impls in .venv; the Drop In
+make unit                # C unit tests (zigbeed's crypto too; make unit-zb_fuzz fuzzes its parsers, clang); ws/noise are checked against Python reference impls in .venv; the Drop In
                          # blueprint (tests/blueprint_dropin.py); one target each (unit-<name>): make -j unit runs them at once
 make build/plugrun-host build/testwake   # the plugins' launcher and the tests' stand-in plugin for the PC (in make host)
 make build/hassmic-host  # single target
@@ -56,6 +56,22 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
+.venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
+.venv/bin/python tests/fake_radio.py          # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge
+                                             # (build/rcpbridge-host) before a stand-in RCP (tests/fake_rcp.py), a
+                                             # stand-in of otbr-agent's REST on its unix socket: Home Assistant's
+                                             # address only, one host at a time, a fresh RCP each, the page's actions
+.venv/bin/python tests/fake_zigbee.py         # zigbeed (src/zigbee/) on simulated RCPs (tests/zbair.py): zigpy-deconz, ZHA's
+                                             # library, forms the network, a router and a sleepy end device two hops
+                                             # away join (key tunnelled) and are interviewed, energy scan, restart, leave;
+                                             # APS fragments both ways, a Green Power switch through R's proxy (zigpy's
+                                             # sink; frames injected: zbair Air.inject), an address conflict, a key
+                                             # rotation (ZIGBEED_ROTATE_MS), ZHA's backup restored on a wiped C, the
+                                             # deCONZ watchdog, a PAN ID conflict; zigbeed's clock as just after boot
+                                             # (ZIGBEED_CLOCK_MS 30 s, both Zigbee tests: CI's machines are minutes old)
+.venv/bin/python tests/fake_zigbee_z2m.py     # zigbeed against Zigbee2MQTT's library (tests/zigbee-js, npm ci): its deconz
+                                             # adapter on our coordinator; zigbee-on-host as the trust center our router
+                                             # joins, an end device joining through our router
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud
                                              # (no speech in the front end's records written into the capture), quieter
                                              # voices on another pitch; end of audio, not an abort; the gain left alone;
@@ -91,6 +107,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # 500 ppm slow (HASSMIC_FAKE_MUSIC_PPM) and AudioTrack's burst at the
                                              # start (HASSMIC_FAKE_MUSIC_BURST_MS), followed without a phase step
 .venv/bin/python tests/fake_ha_stop_word.py   # "<wake word>, stop" between two Echos: the drop cancelled, stop_ends_listening
+.venv/bin/python tests/fake_ha_remote_retry.py  # -w remote: a run HA fails is asked for again after a wait, 1 s doubling to 30 s
+                                             # (HASSMIC_REMOTE_RETRY: 1 to 4 s), the error ring once, none in DND, muted none
 .venv/bin/python tests/fake_ha_remote_bargein.py  # -w remote: a wake word run beside each reply, its wake word cuts the reply and
                                              # goes on as the request, "stop" after it, failed runs asked for again (3 at most)
 .venv/bin/python tests/fake_screen.py [--legacy]  # the Echo Show's screen UI as hassmic feeds it (stand-in UI): Sendspin
@@ -264,7 +282,7 @@ tests/otatool_test.sh                         # scripts/otatool.py against the C
 ```
 
 `.venv` from `uv sync` (`pyproject.toml` + `uv.lock`; change a version, then `uv lock`). CI (`.github/workflows/build.yml`, DEVELOPMENT.md "CI and releases"): every model with
-`STUBS=1`, PC tests (`tests/run.py`; `ha_real_dropin.py` in a job of its own), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
+`STUBS=1`, PC tests (`tests/run.py --skip unit`; `unit` and `ha_real_dropin.py` each in a job of its own), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
 `v<version>` (a beta only when some model's `scripts/content-id.sh` differs from the newest release's: no betas for CI or doc
 changes); version = commit time in UTC, `2026.10.02.091530` (`make version`; local builds add `+<commit id>`, CI
 passes `RELEASE=1` for the bare one), bundles `hassmic-<codename>.bundle(.sig)`
@@ -294,6 +312,11 @@ stops and names the sysctl, which the setup's `qemu_arm` asks to set).
   on the push port with `secrets/update.key`; no HA needed), or kept open by `ADB_WIFI=1` in `hassmic.conf`. Then
   `adb connect <echo-ip>:5555`. USB always works.
 - `scripts/deploy.sh`: build + push to `/data/local/hassmic` for trial runs (`adb shell sh /data/local/hassmic/run.sh`).
+  Its `hassmic` there runs in place of the installed copy (main.sh "trial") until an update's install removes it, a
+  start finds another update installed than the one in `hassmic.over` (deploy.sh's mark), or without that mark its
+  change time older than the VERSION of the copy that would run; or it exits 5 times fast (issue #251).
+- `DEVICE=laser scripts/port-bundle.sh`: the signed `build/<codename>/hassmic.bundle` an OS builder's `--port` bakes in
+  (laser-os-builder), binaries as `ota-push.sh` takes them (`build_binaries`), the update key pair made when missing.
 - `scripts/ota-push.sh [--plugin <file.hmp>]... [host]`: build, sign with `secrets/update.key`, push bundle to TCP 28929 on an installed Echo
   (`--plugin`: an official plugin's package after it, `otatool.py plugin`, ota.c `HMOTA-PLUG1`; "Plugins" below).
   The Echo verifies against the public key on its system partition and falls back if the new build does not stay up.
@@ -574,7 +597,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   estimate peak-held against the far end's level held after it stops), listening mode only while this side talks
   (`core_call_listen`); the far end talks when it plays over -55 dBFS and 25 dB over its own floor (`far_voice`). Core side in `main.c` (`core_call`, Drop In one of its
   callers: call LED animations, comms sounds, ringtones via
-  `play_earcon_while`; action button answers/ends, "stop"/"hang up"/"auflegen" end; wake word ignored while the far end
+  `play_earcon_while`; action button answers/ends, "stop"/"hang up"/"auflegen" end; "<wake word>, answer" answers (`core_transcript`
+  `answers[]`: a phone's always, a Drop In's or a plugin's only with `answer_by_voice` and in a run this Echo's own
+  wake word began, `run_source`; issue #240); wake word ignored while the far end
   talks; `proto->dropin_changed` for Drop In's calls only).  One call on the Echo at a time: call.c's claim
   (`call_claim`/`call_release`/`call_claimed`, an atomic, taken from calling or ringing on, let go by whoever tells
   the core only after its "idle" went through `core_call`, which shows only the claim's `who`); Drop In refuses "busy"
@@ -598,18 +623,18 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `CALL_CODEC_PCM` (a plugin's: the gated, gain-corrected frame as s16le, in by number, a missing one the last
   faded by `PCM_FADE` a frame; `make unit-call`). Lock order: call.c's `tx_mu` (one sender at a time; `send` and `core_call_listen` run under it) before
   `core_lock`, `dl` and plugin.c's `cml`, `dl` and plugin.c's `bl` before call.c's `ml`; nobody calls `call_mic` holding `core_lock`, `dl` or `bl`.
-  Call microphone (setting `call_mic`, call/assistant; present where `callmic_present()`: the mixer's where
-  `board.call_mic`, measured: donut, biscuit; radar and cannoli have the path in AFE.cfg, unmeasured): `micHfp` is
+  Call microphone (always where `callmic_present()`, no setting since 2026-11-26: `call_mic` is in settings.c's `retired`, an old line read without a word; `board.call_mic`: donut, biscuit, cannoli measured, radar from its firmware (stock's pjmedia records micHfp), the Android five as stock's calls (audio_android.c: for a call the assistant's on HOTWORD (`hot_for_call`, VOICE_RECOGNITION outside calls), libmedia's AudioRecord by dlsym on SDK 25 (a read that does not wait answers WOULD_BLOCK), OpenSL preset 6 on athena; in a call MODE_IN_COMMUNICATION by media.audio_policy setPhoneState 3/4, the music stream (the voice stream's curve differs), a VOICE_COMMUNICATION recorder beside it; `board.call_echo_cap_db` -30 on the Dots, call.c's cap only where measured; HOTWORD failing: VOICE_RECOGNITION and the one recorder switched and tee'd; docs/re-checkers.md "Calls")): `micHfp` is
   Amazon's "Voice" pipeline (AFE.cfg: (V)AEC, RES, NR, CNG, AGC -22/-23 dBFS, Tx EQ, limiter; no beamformer) once the
   front end is in call mode (a Voip stream open; on biscuit opening micHfp alone starts it). `callmic_thread` opens it
-  after the playout has the Voip stream (`voip_gen`), sends it without micgain and with the gate's duck at -12 dB
+  after the playout has the Voip stream (`voip_gen`), sends it without micgain, the gate's duck at -12 dB; where `board.call_echo_cap_db` (measured: -30 on the Dots; `callmic_echo_cap()`) the echo estimate held that far under what plays after `HFP_WARMUP_MS`, the hold falling `FAR_FALL_HFP` and double talk after `DOUBLE_TALK_N_HFP` (its AGC puts speech at the playback's level: uncapped every quick reply was ducked; `make unit-call` H1/H2); unmeasured models keep micAsr's tuning
   (`SUPPRESS_HFP_DB`, `NEAR_MIN_HFP_DB`), `call_mic` (micAsr) stands aside (`src_hfp`) while micHfp came within
   `HFP_STALE_MS` (`hfp_at`; the mixer's read waits 1.5 s for a block that does not come, the far end gives up after
   5 s); no stream, 3 empty reads or the Voip stream failed (`voip_gen` -1): micAsr for the rest of the call. Record
   streams' format getters answer -1 (mixcap.c): never refuse on that. `audio_file.c`: `HASSMIC_CALL_CAP` (tests: the
   hall's 700 Hz tone in `fake_ha_dropin.py`), `HASSMIC_CALL_CAP_STALL` (a file: while it exists reads stall, 7c),
   `HASSMIC_VOIP_FAIL` (a file: the Voip stream fails, 7d), `HASSMIC_FAKE_LISTEN` (the front end's listening mode
-  logged); Android: none.  A swap of sources restarts encoder, gain and gate but keeps listening mode's state
+  logged); Android: none.  `call_end` logs `call: sent ...` (the sender's counts, `tx` under `sl`, a leaf lock:
+  call_end runs under dl, never take `tx_mu` there).  A swap of sources restarts encoder, gain and gate but keeps listening mode's state
   (`listen_on`, `near_until`): reset, the core never heard "off" and kept the front end listening for the call.
 - **Phone calls over Bluetooth** (`hfp.c`, `scoaudio.c`, `cvsd.c`, `msbc.c`; docs/re-hfp.md; issue #233): the Echo as a
   phone's hands-free unit (HFP 1.7 HF), setting `bluetooth_calls` (Features, off).  CVSD everywhere; mSBC (wideband)
@@ -629,7 +654,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   waiting" (`hfp_second`).  On a2dp.c's links (hooks in
   `hci.h`): a Hands-Free SDP record (RFCOMM channel `HFP_CHANNEL`), PSM 3, the class of device's telephony bit and the
   EIR's UUID, all only while it is on; RFCOMM as responder (the phone opens it), credit flow, the AT exchange of the
-  service level connection, calls from the phone's indicators.  call.c's claim `CALL_HFP`: ringing (not with do not
+  service level connection, calls from the phone's indicators.  One gateway at a time: a phone (class of device major 0x02, a2dp.c `cod` from the Connection Request)
+  takes the place from one that is no phone and has no call (`hfp_rfcomm_up`: the old DLC and mux sent DISC; a TV box, issue
+  #233); a refused phone or unknown class waits (`waitq`, its DLCI 0 SABM kept within `SABM_T1_MS` and answered UA when it gets the place: `hfp_rfcomm_down`, `wait_retake` from upkeep once a non-phone holder is idle), one that is no phone is answered DM.  call.c's claim `CALL_HFP`: ringing (not with do not
   disturb or the mics off: `core_call_refusal`), answered here (`ANSWER_MS` for the audio link), connected (the
   synchronous link up: call.c's media in `CALL_CODEC_PCM`), on the phone (nothing shown).  `core_call_button` /
   `_answer` / `_hangup` reach `hfp_*`; Home Assistant's "Phone call", "Phone caller", "Phone", answer / end / take-here
@@ -1180,8 +1207,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   which also measures a look's peak at the bounds).  `plugin_fetch.c`: `pf_look` GETs `revoked.json`, `.sig` (taken
   first, whatever becomes of the index; not taken: the look fails; older than kept: kept, the look goes on),
   `index.json`, `.sig` through `update_fetch`
-  (update.c's one GET: libcurl, `net_socket`, all its time as `secs`; `stop` ends it from the progress, data and
-  socket callbacks; `User-Agent: hassmic` and nothing more; redirects to HTTPS only, as every fetch of update.c's),
+  (update.c's one GET: http.c, `net_socket`, all its time as `secs`; `stop` ends it within 250 ms (not a name
+  lookup); `User-Agent: hassmic` and nothing more; redirects to HTTPS only, as every fetch of update.c's),
   the signature first, a serial under the build's least, from the future or under `state/plugins/.serial`'s floor
   refused, and an index only beside a revocation list at least its `revoked_serial` (a newer list:
   `plugin_withdrawn_changed`, which stops what it names and starts what it no longer names, and the members told);
@@ -1252,7 +1279,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   a newer hassmic.  `HASSMIC_PLUGIN_FRESH`, `HASSMIC_PLUGIN_LEAST`, `HASSMIC_PLUGIN_SLOT=<checked ms>:<upload
   ms>:<fetch ms>` (the table's times), `HASSMIC_PLUGIN_ASK_DELAY=<ms>[:<file>]` (slept between `/install`'s check and its
   ask), `HASSMIC_PLUGIN_OWN_DELAY=<ms>` (between a push's check and its install) for tests.
-  The push port and libcurl's loader: "Push updates", "Online updates".  Crash marks of the second kind (`core <id>`,
+  The push port and the HTTPS client: "Push updates", "HTTPS".  Crash marks of the second kind (`core <id>`,
   `state/plugins/.cores`, `core_note`, `HASSMIC_PLUGIN_CORE=<count>:<ms>`): hassmic fell in the core's code on a
   plugin's report; the broker's thread by `core_begin`, any other by `plugin_core_enter`/`_leave`, which bracket
   only what is the plugin's own data (main.c `plugin_words_scan`; at start its word opened and its answer waited
@@ -1471,6 +1498,76 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   from `tools/kcrc.py` (boot.img's `__kcrctab`, checked against stock modules).  Cannoli (Android's common kernel 5.4):
   `HM_DRIVER_SYMS` (no `kallsyms_lookup_name` export: the driver's own symtab via `find_module`; the `bl` written
   through a `vmap` alias), `KMOD_INIT` 0xfc (`tools/kmod-init.py`: its `struct module` has `init` 36 bytes on).
+  Laser (4.9.77+, MODVERSIONS, no readable kernel image): checkers' config with MODVERSIONS and LOCALVERSION "+";
+  kernel.org's genksyms gets every CRC that reaches task_struct wrong (Amazon's structs), so `HM_KALLSYMS` imports only
+  what stock modules import (`devices/laser/Module.symvers` by `tools/kcrc.py --modules`) and finds the rest by
+  `kallsyms_lookup_name`.  main.sh `kmod()` marks the flash around insmod (`KMOD_TRY`): a load the kernel fell in is not
+  tried at the next boots until Wi-Fi motion is switched off and on.
+- **Thread and Zigbee** (`radio.c`, `radio.h`, `src/tools/rcpbridge.c`, `scripts/otbr-build.sh`, main.sh
+  `radio_watch`; docs/re-thread.md; the Echo 4 only: `board.radio_rcp`, device.conf `RADIO_RCP`, `RADIO_SERVICES`,
+  `RADIO_USER`/`RADIO_GROUPS`, device.mk `THREAD := 1`): a Qorvo GP712 behind Amazon's `/system/bin/ot-rcp`
+  (OpenThread's RCP, Spinel 4.3, RCP API 11, no transmit security or timing).  Stock's otservice, connthreadsvc,
+  zigbeeservice stopped at every look (init restarts them at every wlan.driver.status=ok).  Settings `radio`
+  (off/thread/zigbee), `thread_role` (border_router/router/remote), `zigbee_role` (remote), group "Radio", page
+  `#/radio` (`web/radio.js`), not exported.  Root runs every holder of the radio (hassmic never forks one: DHA waits
+  for its children): rcpbridge (as `openthread`, a fresh RCP per client on `$RADIO_DIR/rcp.sock`, PDEATHSIG) whenever
+  the radio is on, and for Thread's border router or router our otbr-agent (upstream ot-br-posix, pinned archives,
+  `skip-rcp-compatibility-check`, CSL transmitter and link metrics subject off, OpenThread's own mDNS, REST on
+  `$RADIO_DIR/rest.sock`; `runas -c NET_ADMIN,NET_RAW`: ambient capabilities) as rcpbridge's client; a router has no
+  `-B`.  hassmic forwards TCP `RADIO_REST_PORT` 28933 (border router only) and `RADIO_RCP_PORT` 28934 (remote roles,
+  one host at a time) to those sockets for `proto->peers` (Home Assistant's keyed links) and state/radio's one
+  `allow` address; `/api/radio` (status without the key; "form", "join" sealed TLVs, "leave", "allow", "share" /
+  "unshare": the ephemeral key, `radio_share`, its code sealed to the browser by web.c, `share_left` in the status).
+  Thread 1.4's border router features (otbr-build.sh): NAT64 (`thread_nat64`, off: root's `radio_nat64`), upstream DNS
+  (`radio_dns`: the Wi-Fi's local servers into /data/local/hassmic/thread-resolv.conf, the resolver patched to read
+  it), TREL (`trel://$WLAN`, UDP 28936), the backbone router, DHCPv6 PD (`thread_pd`, off), the border agent on 28937
+  and its ephemeral key on 28938; the switches told by ot-ctl to each otbr-agent (`radio_ctl`).  lockdown.sh: ot0's
+  rules (IPv4 FORWARD too, for NAT64), `-d ff03::/16 -o ot0` in hassmic_out, IPv6 mDNS and 28936-28938 while
+  `radio=thread`.  A factory reset forgets the network (`thread-forget`).  `HASSMIC_RADIO_DIR`,
+  `HASSMIC_RADIO_PORTS=<rest>:<rcp>:<zb>` for tests.  The RCP itself: ours by default, `gprcp`
+  (scripts/gprcp-build.sh: OpenThread's RCP on src/gprcp/, our copy of ot-qorvo's GP712 platform, and Qorvo's public
+  library patched to the driver's API 2.7, docs/re-gp712.md; zig, static musl hard float; software TX security and
+  timing, so otbr-agent runs without `skip-rcp-compatibility-check`), or Amazon's ot-rcp (setting `radio_program`;
+  main.sh `radio_program`, the fallback for the boot after three short-lived clients, `/data/local/hassmic/radio-program`
+  -> radio.c `program`, `HASSMIC_RADIO_PROGRAM` for tests).  `src/kmod/hassmic_gptime.c` (device.mk `KMOD_RADIO`;
+  the Makefile's `KMODS`): the chip clock beside the host's, caught at the GP712 driver's own gpHal_GetTime calls,
+  /proc/hassmic_gptime; where it is loaded gprcp reports TRANSMIT_TIMING and times frames on the chip's clock
+  (`src/gprcp/timed.c`: Qorvo's DataRequest wrapped at link time, the frame staged, ScheduleTimedTx 0x8E; only pairs
+  counted after gprcp's start, the chip's clock begins again then); it also extends the chip's MAC filter program
+  after every gpHal_Init (hook on gpBaseComps_StackInit) for 802.15.4-2015 frames and Enh-Acks
+  (`src/kmod/hassmic_gpfilter.h`, made by `tools/gp712/mkseq.py`; docs/re-gp712.md "The MAC filter program");
+  loaded by main.sh `radio_csl` where the setting `thread_csl` (experimental, off) is on with our radio program and a
+  Thread role of its own (mark `radio-kmod-try` against a load the kernel fell in, as kmod(); `/proc` FILTER_HOOKED and
+  HOOKED = 3 required, a FILTER_REFUSED falls back; parameter `enhack` written 0 elsewhere: the module stays loaded),
+  which then runs `otbr-agent-csl` (otbr-build.sh `OTBR_CSL=1`: the CSL transmitter; with the patch the module sets the
+  chip's ack wait, register 0x408, to 63 x 32 us: gpHal_Init's 32 took no ack over ~20 bytes, a CSL child's secured
+  Enh-Acks are 23 and 31; docs/re-gp712.md "The ack wait"; tried with a XIAO nRF52840 on NCS's OpenThread, tools/gp712) and says so in
+  `/data/local/hassmic/radio-csl` (radio.c `csl_now`, `HASSMIC_RADIO_CSL`; the page's "Sleepy devices (CSL)").  `src/kmod/hassmic_gp8051.c`: the chip RAM experiments' module (not
+  built by default: `KMOD_RADIO="hassmic_gptime hassmic_gp8051"`), `tools/gp712/enhack.py` the Enh-Ack test.  `tools/gp712/timedtx.py`: timed frames through gprcp over Spinel, against the module's TX.
+- **Zigbee** (`src/zigbee/`: zigbeed; docs/zigbee.md): a Zigbee PRO stack of our own on the same RCP, run by root's
+  `radio_watch` (zigbee_role coordinator, the default, or router; `zigbee-<role>` folders: each role's network kept)
+  as rcpbridge's client.  `spinel.c` (one transmission at a time; what the RCP says unasked queued and acted on in
+  `rcp_dispatch` from the main loop only: acting on it may ask the RCP, which reads; energy scan one channel a
+  request; a running network's scan from timers, `rcp_energy_scan_async`: a blocking wait there hung the daemon),
+  `mac.c`, `nwk.c` (security re-applied at every hop, a counter per sender always, routing (route replies hop by
+  hop), broadcasts (held for sleepy children), link status, children, rejoin, joining, address and PAN ID
+  conflicts, the key switch: `nwk_switch_key`, the old key 30 min with counters of its own, a frame under the
+  pending key switches, a frame that holds under ours with another number teaches it: deCONZ has no key number),
+  `aps.c` (acks, fragmentation, link-key security, the trust center: transport key straight or tunnelled, update
+  device (APS-secured from its router, or while joining is open), request/verify/confirm key (a device asks for
+  itself only; the global key never for a peer whose own is proven), `aps_rotate_key`), `gp.c` (the router's Green
+  Power basic proxy, zigpy's sink the reference), `zdo.c` (ZDO server, a router's ZCL Basic), `deconz.c` (the host:
+  deCONZ serial protocol as zigpy-deconz's COMMAND_SCHEMAS; a ConBee II 0x26780700, protocol 0x010C; indication and
+  confirm queues, MAC poll, the watchdog), `store.c` (`zb.state`; the NWK frame counter saved 4096 ahead; joiners
+  that never proved the network key not saved), `zigbeed.c` (poll loop, timers, formation, the control socket
+  `zb.ctl`: status, leave, permit, rotate, prefer).  docs/zigbee.md "Security" is what each party can do: keep it
+  true.  hassmic forwards TCP `RADIO_ZB_PORT` 28935 to
+  `zb.sock` (coordinator) and adds `_zigbee-coordinator._tcp` (radio_type=deconz) to its avahi file
+  (`radio_mdns_service`, `core_mdns_refresh`), so ZHA discovers it.  Tests: `tests/zbair.py` (simulated RCPs on one
+  medium, pcap), `tests/fake_zigbee.py` (zigpy-deconz), `tests/fake_zigbee_z2m.py` (zigbee-herdsman: deconz adapter
+  and zigbee-on-host as trust center; `tests/zigbee-js`, npm ci), `make unit-zb_crypto`, `make unit-zb_fuzz` (not in
+  `make unit`; `-DZB_FUZZ` passes the MIC check).  Not yet: other manufacturers' devices, bidirectional Green Power
+  (PLAN.md, docs/zigbee.md).
 - **Speaker gain** (`spkgain.c`, setting `speaker_gain`, page only, not exported): +0..+12 dB on the ALSA control
   `board.speaker_gain` (Dot 2 / Echo 2: the codec's `HP Driver Gain Volume`, stock 6; Dot 3: the TAS2770 amplifier's
   `DAC Playback Volume` = AMP_LEVEL, stock 16 of 0..20 in 0.5 dB steps (`speaker_gain_steps` 2), so +2 dB at most:
@@ -1514,12 +1611,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   or with `PREBUILT=1`;
   `PREBUILT=0` always builds. `scripts/probe.sh` compares with `devices/<codename>/probe.md5`, not the unpacked firmware.
 - **Online updates** (`update.c`): "Online updates" on the settings page (off default / beta / release, `state/config`) and an
-  ESPHome update entity; checks GitHub's releases API, downloads `hassmic-<board.codename>.bundle` through the firmware's
-  libcurl (`fwcurl.c` `fwcurl()`: the one loader for update.c, https.c and davs.c, dlopen and the library's first init
-  under its lock; a load that failed is tried again 60 s later at the earliest, one that lacks a function never;
-  a new user calls it, never dlopen; sockets via `net_socket` so the egress lock lets them out; `update_fetch` is
-  update.c's one GET, also plugin_fetch.c's; every fetch follows redirects to HTTPS only, the API's and the
-  bundles' say `hassmic/<version>`, update_fetch's only `hassmic`), hands it to root through `ota_handoff`.
+  ESPHome update entity; checks GitHub's releases API, downloads `hassmic-<board.codename>.bundle` through http.c
+  ("HTTPS" below; sockets via `net_socket` so the egress lock lets them out; `update_fetch` is update.c's one GET,
+  also plugin_fetch.c's; every fetch follows redirects to HTTPS only, the API's and the bundles' say
+  `hassmic/<version>`, update_fetch's only `hassmic`; 4xx/5xx fail, "HTTP <code> from <url>"), hands it to root
+  through `ota_handoff`.
   Root (`main.sh` ota_watch) accepts the owner's `update.pub` or the release key (`release.pub` of the running copy, else
   the system partition). Channel only from an approved browser on the page (no HA entity for it), install only over the keyed connection.  The page switches a channel on
   only once `update_probe` reached GitHub (web.c `updates_gate`, before `core_lock`; else `github_unreachable` in the
@@ -1541,9 +1637,27 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   listing never relisted to the owner's); any change restarts hassmic, one of what is trusted also forgets `.serial`,
   `.revoked`, `.revoked-at`, `.listed` at the next start (mark `state/sources-forget`, `sources_load`).  `sources_apply(expect, to)`: only over what the caller judged against.  `/api/state` `sources` (level 0/1/2), `POST /api/sources`; app.js
   `sourcesCallout` on every page (yellow a server, red a key or no check), `sourceDialog`.
+- **HTTPS** (`tls.c`, `http.c`, issue #236): hassmic's own TLS client, never the firmware's libcurl (its BoringSSL,
+  Android 7's, or athena's Android 9 drafts, has no TLS 1.3: a Home Assistant on the "Modern" SSL profile refused every
+  reply).  mbedTLS 3.6 LTS in `src/third_party/mbedtls/`: only what `hassmic_config.h` builds (a TLS 1.2/1.3 client;
+  RSA-PSS on: without it no `rsa_pss_rsae_*` is offered and TLS 1.3 servers with RSA certificates fail), copied from
+  the release tarball unchanged by `tools/mbedtls-vendor.sh <tar> <sha256>` (again after a config change that turns
+  on more; never edit those files), built as a library per target (`$(OUT)/libmbedtls.a`, `build/libmbedtls-host.a`;
+  `MBEDTLS_INC` on every compile that includes tls.h's users).  Randomness: /dev/urandom for TLS and PSA
+  (`MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG`, `mbedtls_psa_external_get_random` in tls.c).  CAs: `/system/etc/security/cacerts`
+  (else the PC's bundle; `HASSMIC_CA_FILE` alone, a file or folder, for tests), parsed once at the first check and
+  kept (~420 kB), read-only after.  A connection: non-blocking socket, every mbedTLS call under its lock and returning
+  at once, the waits poll()s without it (one reader and any writers: ws.c); an address's certificate is checked
+  against its IP entries after the handshake (no SNI for an address).  `http.c` `http_run` (struct http): GET/POST,
+  the caller's headers (none to another origin after a redirect), redirects (`redirect_https`), Content-Length,
+  chunks or the end, `connect_s`/`total_s`/`low_s`+`low_bytes` (a moving window, as libcurl's low speed limit), `stop`
+  within 250 ms (not getaddrinfo), `.local` by `mdns_resolve4`, `net_socket` or with `lan` a plain socket, `plain`
+  http:// only; head/data callbacks; HTTP_OK whatever the status (callers fail 4xx themselves).  Users: https.c,
+  update.c (and plugin_fetch.c through it), davs.c, mass.c's images; ws.c `ws_connect_tls`.  `make unit-http`
+  (tests/unit/http_test.py: Python's servers, TLS 1.3 and 1.2 alone, certificates, bodies, redirects, times).
 - **Media over HTTPS** (`https.c`, issue #30): `proto_esphome.c` `http_get` hands `https://` to `https_open`, which
-  runs the firmware's libcurl (`fwcurl()`, as update.c; BoringSSL, system CAs) in a thread writing the body into a socketpair: the
-  decoders and the cancel's `shutdown()` work as on a plain fetch.  Setting `https_verify` (default on; off takes any
+  runs http.c in a thread writing the body into a socketpair: the decoders and the cancel's `shutdown()` work as on a
+  plain fetch.  Setting `https_verify` (default on; off takes any
   certificate).  HA with `ssl_certificate` hands out its external URL only (`get_url`: prefer external, no IP), so
   that name must resolve and be reachable from the LAN.  `HASSMIC_CA_FILE` for tests.
 - **Light ring** (`ring.c`, `ring.h`, issue #26): HA's light "Light ring" and the listening ring turned towards the
@@ -1586,8 +1700,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (`main.sh` `ledc_start`/`ledc_watch`): a copy without its file capability, else the linker ignores LD_PRELOAD.  The
   beam: `com.amazon.ledd BeamDirection` via liblipc (dlopen), polled while listening (`hassmic_hold_N` when it moves).  PC: `HASSMIC_LED_ROOT` (for /system/etc), `HASSMIC_FAKE_LED` (ledctrl calls into a file),
   `HASSMIC_FAKE_BEAM`.
-- **Light ring live** (`ringlive.c`, `ringlive.h`, feature `ring_live`, off): hassmic writes the LED driver's frame (the Dot 5: below)
-  itself (`board.ring_frame`, donut's, biscuit's and radar's IS31FL3236 `0-003f/frame`: 12 x `RRGGBB` text, LED 0
+- **Light ring live** (`ringlive.c`, `ringlive.h`, feature `ring_live`, off): hassmic writes the LED driver's frame (the Dot 5
+  and the Echo 4: below) itself (`board.ring_frame`, donut's, biscuit's and radar's IS31FL3236 `0-003f/frame`: 12 x `RRGGBB` text, LED 0
   first, on donut scaled by the unit's calibration in the driver; ledcontroller writes it only when its picture
   changes; radar matched to biscuit by firmware, not probed; PLAN.md "Light ring live",
   `scripts/led-probe.sh`).  Root's `main.sh` `led_frame` gives that one file to group `LED_GID` 3991 (device.conf
@@ -1628,6 +1742,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   gaps).  Full duty: ledcontroller gives the LED manager its brightness tables (`prepare_brightness_tables_for_acs`).
   No read back, marker or SIGTERM frame: `ring_start` unsets the slot.  `shim_check` (ring_tick, `ring_live_on`): the
   connection hung up = ledcontroller ended, the light and the live frame drawn again into the next one.
+  The Echo 4 (laser: two LP5036, no frame file; `board.ring_led_color` a `%d` pattern of each LED's `color` file,
+  `ring_led_power` the chips' `ledhven`): the frame LED by LED as libacehal_led.so writes it ("%d %d %d", only the
+  LEDs that changed, all again after the Echo's own pattern or a fight, `leds_forget`; the supply "1"/"0" as the ring
+  goes lit or dark), the level the HAL's `global_current`; `LED_FRAME` a list with globs (main.sh `led_frame`);
+  `HASSMIC_FAKE_RING_LEDS`, `tests/unit/ringlive_leds_test.c`.  From the firmware, not run yet.
   An update stops the animation it replaces (measured), so libhmled.so wraps ledcontroller's
   `aceLedMgr_startAnimationWithConfig`/`stopAnimation`/`stopAllAnimations` (preloaded: its HAL's PLT calls land there)
   and keeps `hassmic_live` as a pair with `hassmic_live_b`: a frame into the one not showing, started with
@@ -1683,7 +1802,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   back with no finger down; the kernel lets go when the UI dies), else (no grab: `wd.grab` -1) a ring there brings our
   screen up (`ring_from`, `own_asked` kept and given back after, asked again every 10 s) and the app back after.  Tests: `ui_test.c`, `tests/fake_screen_words.py`, `build/uishot` (words*, timer*).
 - **Music Assistant's API** (`mass.c`, `mass.h`, `json.c`): the screen's library, search, queue and speakers over
-  MA's own websocket (`/ws`, port 8095; the page's URL, or with none given the Sendspin server's address pinned when the
+  MA's own websocket (`/ws`, port 8095; `wss://`/`https://` through a proxy, port 443 unless named, ws.c
+  `ws_connect_tls`, the certificate as `https_verify`, its images over https too; the page's URL, or with none given the Sendspin server's address pinned when the
   token is saved: a token only ever goes to that address, `mass_peer` merely suggests one, from sessions whose player
   role is active; without a token mass.c may look at the suggested one to say what it is); the first
   message is the server's info, from schema 28 `auth` with a long-lived token (page: `POST /api/mass`, sealed as the
@@ -1694,8 +1814,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   along).  `json.c` is a token reader (no DOM copies, depth 64; `tests/unit/json_test.c` fuzzes it).
   `tests/fake_ma_api.py`: a stand-in MA server.
 - **Light band** (`ring_band.c`, the Echo Show's `RING` in device.mk instead of `ring.c`): the same `ring.h` drawn as a
-  band along the bottom of the screen, every pattern as the Dots' ring unrolled (12 virtual LEDs blended across the
-  width, the talker's side in the middle; never turned: the Show's beam says too little, docs/re-checkers.md) plus
+  band along the bottom of the screen, every pattern as the Dots' ring unrolled (12 virtual LEDs blended on a
+  smoothstep across the width, the talker's side in the middle; the patterns that are not one colour everywhere are
+  drawn per pixel by `render_px` instead, as functions of position and time, no slots: a new such pattern gets its
+  case there too; `ring_stock` (the page's files) stays `draw()`'s twelve slots; every pixel, designs' too, eased over
+  `SMOOTH_MS`, frames on a 60 Hz grid (`FRAME_NS`); never turned: the Show's beam says too little, docs/re-checkers.md) plus
   HA's light, one at a time by priority.  `scripts/device/ringbar.dex` (`tools/mkringbar.py` on `tools/dexasm.py`,
   next to the binary, `HASSMIC_RINGBAR`) runs as app_process: overscan for the band, a SurfaceFlinger layer over it,
   "ready <w> <rows>" on stdout, then frames (w x rows ARGB) on stdin.  Setting `light_band` (rows, 0 off).  Screen
@@ -1704,7 +1827,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   on the same state included); `tests/unit/band_map_test.py` holds web/ring.js's band drawing to ring_band.c's, pixel
   for pixel (node).  The band's height comes from `state/config` before `ring_start` (`settings_peek`).
 - `src/include/`: headers for the reversed Amazon libraries (`mixer_api.h`, `pryon_api.h`, `aipc_api.h`) and `netio.h`.
-- `src/tools/`: standalone device tools (`mixcap`, `mixplay`, `slplay` (the Android models' mixplay: OpenSL ES on the music stream), `pryon_test`, `aed_test`, `latency`, `runas` — AIPC refuses uid 0 and
+- `src/tools/`: standalone device tools (`rcpbridge`: the radio for one client, root's; `mixcap`, `mixplay`, `slplay` (the Android models' mixplay: OpenSL ES on the music stream), `pryon_test`, `aed_test`, `latency`, `runas` — AIPC refuses uid 0 and
   the image has no `su`; `curlspy`, `hciscan`, `a2dpprobe`, `scoprobe`, `ebcprobe`, `dha_test` not in `all`).
 
 Boot integration (`scripts/system/`, rc in `devices/<codename>/`): `hassmic.rc` (init) starts `boot.sh` (fixed, on /system), which picks the factory
@@ -1719,7 +1842,7 @@ stock behaviour. `scripts/device/` holds on-device helpers (`lockdown.sh` firewa
 Firewall invariant: Amazon's daemons may only reach local addresses; hassmic itself may reach any address (it fetches
 TTS/media URLs from HA/MA). `otad`/`ace_otad` (firmware updates) must never get out. Inbound TCP and UDP are only admitted on
 16384–32767, so every listening port (26053 ESPHome, 16700 Wyoming, 28928 Sendspin, 28929 OTA, 28931 settings page, UDP 28930 arbitration)
-must stay in that range (UDP 28932 Drop In too). Exceptions: UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
+must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
 `state/config` says `arbitration_mode=kiosk` (`kiosk_state`), and, where device.conf has `KIOSK_PACKAGE` (and the board `kiosk`, for the settings), the app's own TCP 2324 and 6053 from private addresses while it is installed, and with `kiosk_dlna` on its DLNA renderer (`kiosk_dlna` in `lockdown.sh`: the TCP port of the app's own setting `flutter.ks.dlna.port`, read through `runas` as its user, while its uid listens there per `/proc/net/tcp*`; UDP 1900 to 239.255.255.250 only while its uid alone holds 1900; issue #109); its uid may also reach the internet unless `kiosk_internet` is off (`KSUID`). Ping (ICMP echo request) is admitted from the private
 and link-local ranges of `LOCAL4` only. A stock rule hassmic comes to depend on (INPUT or OUTPUT) goes into `keep`, worded as `iptables -S`
 prints it. Plugins' users (6900–6907, `PLUGIN_UID`/`PLUGIN_SLOTS`) get nothing out at all: one DROP rule a user, first in `hassmic_out`
@@ -1749,6 +1872,15 @@ output, a PC microphone beside it, for `board.cold_lead_ms`).
   `docs/GUIDE.md` when behaviour visible to users changes. Keep the README short: a row in its table or a figure, the
   detail in the guide.
 - Code comments explain *why* with device facts and measurements; match that style and density.
+- Issues and pull requests: forms in `.github/ISSUE_TEMPLATE/`, labels and whose turn it is by `.github/triage.py`
+  (`.github/workflows/triage.yml`; DEVELOPMENT.md "Issues and pull requests"). A maintainer's comment hands an issue to
+  its reporter: one that only says it is being looked at ends with a line `/mine`. `tracking` threads have no automation.
+  Change the forms' model or area lists together with `MODELS`/`AREAS` there (`make unit-triage` holds them together).
 - Proprietary/derived/secret material is git-ignored and must stay out of git: `firmware/` (per model:
   stock image, unpacked rootfs, unlock zips, `re/` disassembly), `toolchain/`, `build/`, `device-logs/`, `secrets/`, `*.bin`, `*.zip`.
-- Third-party code in `src/third_party/` keeps its own licence (freeaptx is LGPL, statically linked).
+- Third-party code in `src/third_party/` keeps its own licence (freeaptx is LGPL, statically linked).  `NOTICE` is the
+  one source of the notices that go with the binaries: parts "Every model" and one per model by codename ("The Echo 4
+  (laser)"), `Full text: <path>` lines for licence files taken whole; `scripts/notice.py <codename>` cuts it to a
+  model (`device.sh` `notice_make`: bundle.sh, deploy.sh, install-system.sh, install-boot.sh; CI's artifact; `make
+  unit-notice`).  New code of others in a shipped binary (a library, a static runtime) gets its notice there.
+  `gprcp` carries Qorvo's line in itself (`src/gprcp/system.c`, `gprcp --notice` on stderr).

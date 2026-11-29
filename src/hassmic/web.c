@@ -83,6 +83,7 @@
 #include "update.h"
 #include "sources.h"
 #include "wifi.h"
+#include "radio.h"
 #include "ws.h"
 #include "statefile.h"
 #include "../third_party/monocypher.h"
@@ -2220,7 +2221,6 @@ static void mass_api(int fd, struct req *r)
     int rc = mass_set(url, !strcmp(th, "-") ? "-" : !strcmp(th, "=") ? "" : (const char *)tok);
     crypto_wipe(tok, sizeof tok); crypto_wipe(sealed, sizeof sealed);
     if (rc == -2) { respond_sjson(fd, r, 409, "{\"error\":\"Give Music Assistant's address\"}"); return; }
-    if (rc == -4) { respond_sjson(fd, r, 400, "{\"error\":\"The Echo talks to Music Assistant's API without TLS: give its http address (port 8095)\"}"); return; }
     if (rc == -3) { respond_sjson(fd, r, 409, "{\"error\":\"A new address takes the token again: it only ever goes where it was given\"}"); return; }
     char o[4096]; size_t n = mass_status_json(o, sizeof o);
     respond_s(fd, r, rc ? 500 : 200, "application/json", NULL, o, n);
@@ -2267,6 +2267,60 @@ static void wifi_api(int fd, struct req *r)
     if (!rc) { snprintf(o, sizeof o, "{\"id\":%u}", id); respond_sjson(fd, r, 200, o); return; }
     jesc(ej, sizeof ej, err); snprintf(o, sizeof o, "{\"error\":\"%s\"}", ej);
     respond_sjson(fd, r, busy ? 409 : 400, o);
+}
+
+/* /api/radio   GET   the Thread and Zigbee radio (radio.c): what runs, the network it is on (never its key)
+ *              POST  "form <name hex>": a new Thread network on the border router; "join <dataset sealed, hex>": the
+ *                    network of a Thread dataset (its TLVs, as Home Assistant's Thread settings show them; sealed as a
+ *                    Wi-Fi password: they hold the network key); "leave": the network forgotten; "allow <IPv4>|-": the
+ *                    one address besides Home Assistant's that may connect to the radio's ports
+ * Signed; a POST answers what GET does, or 400 with why, 409 while the border router is not up. */
+static void radio_api(int fd, struct req *r)
+{
+    char err[200], ej[260], *o; int write = !strcmp(r->method, "POST"), rc = 0;
+    if (!signed_ok(r, write)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    if (!radio_present()) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    err[0] = 0;
+    if (write) {
+        char what[12] = "", arg[600] = ""; int k = sscanf(r->body ? r->body : "", "%11s %599s", what, arg);
+        if (k >= 1 && !strcmp(what, "join")) {
+            uint8_t sealed[256], tlv[256]; int n;
+            if (k < 2 || (n = unhex_any(sealed, sizeof sealed, arg)) < 0 || unseal(r, sealed, (size_t)n, tlv)) { rc = -1; snprintf(err, sizeof err, "bad request"); }
+            else rc = radio_action("join", "", tlv, (size_t)n, err, sizeof err);
+            crypto_wipe(tlv, sizeof tlv); crypto_wipe(sealed, sizeof sealed);
+        } else if (k >= 1 && !strcmp(what, "form")) {
+            char name[20]; int n = k < 2 ? 0 : unhex_any((uint8_t *)name, sizeof name - 1, arg);
+            if (n < 0) { rc = -1; snprintf(err, sizeof err, "bad request"); }
+            else { name[n] = 0; rc = radio_action("form", name, NULL, 0, err, sizeof err); }
+        } else if (k >= 1 && (!strcmp(what, "share") || !strcmp(what, "unshare"))) {
+            /* the ephemeral key: its code to this browser alone, sealed (seal2 under a nonce of this answer's own, as
+             * the plugin storage's: plain HTTP carries the answer), never in the status */
+            char code[16] = ""; uint8_t pub[32], nonce[16], sb[16]; char nh[33], sh[33], o2[200];
+            rc = radio_share(!strcmp(what, "share"), code, err, sizeof err);
+            if (!rc && code[0]) {
+                size_t cl = strlen(code);
+                ws_random(nonce, sizeof nonce); memcpy(sb, code, cl);
+                if (unhex(pub, r->pub, 32) || seal2(pub, r->ctr, nonce, "hassmic seal back 3", sb, cl)) {
+                    crypto_wipe(code, sizeof code); crypto_wipe(sb, sizeof sb); respond_sjson(fd, r, 401, "{\"error\":\"not logged in\"}"); return;
+                }
+                hex(nh, nonce, 16); hex(sh, sb, cl);
+                snprintf(o2, sizeof o2, "{\"share\":{\"nonce\":\"%s\",\"sealed\":\"%s\",\"seconds\":120}}", nh, sh);
+                crypto_wipe(code, sizeof code); crypto_wipe(sb, sizeof sb);
+                respond_sjson(fd, r, 200, o2); return;
+            }
+        } else if (k >= 1 && (!strcmp(what, "leave") || !strcmp(what, "allow") || !strcmp(what, "permit") || !strcmp(what, "zb_leave") ||
+                            !strcmp(what, "zb_rotate") || !strcmp(what, "zb_prefer")))
+            rc = radio_action(what, k < 2 ? (strcmp(what, "permit") ? "-" : "0") : arg, NULL, 0, err, sizeof err);
+        else { rc = -1; snprintf(err, sizeof err, "bad request"); }
+    }
+    if (rc) {
+        char e[300]; jesc(ej, sizeof ej, err); snprintf(e, sizeof e, "{\"error\":\"%s\"}", ej);
+        respond_sjson(fd, r, rc == -2 ? 409 : 400, e); return;
+    }
+    size_t cap = 4096; o = malloc(cap);
+    if (!o) { respond_sjson(fd, r, 503, "{\"error\":\"no memory\"}"); return; }
+    size_t n = radio_status_json(o, cap);
+    respond_s(fd, r, 200, "application/json", NULL, o, n); free(o);
 }
 
 /* ---------------------------------------------------------------- plugins (plugin.h, plugin_store.h; docs/plugins.md 4.3, 5.4)
@@ -2414,12 +2468,12 @@ static char pl_check[PS_CHECK_JSON]; static size_t pl_check_n;      /* lk: what 
  *   CHECKED_MS  two minutes: a dialog read.  Until then the package the owner is reading about is the one the
  *               slot holds, and no other browser's, nor a push, takes its place;
  *   STUCK_MS    a fetch caps itself at FETCH_MS (bring_thread); half a minute past that its thread sits in what
- *               nothing interrupts (this libcurl's name lookup), and the slot is not held for it;
+ *               nothing interrupts (the name lookup, getaddrinfo), and the slot is not held for it;
  *   WAITS ends with the wait for the button, LOGIN_MS.
  * FETCH_MS, five minutes for one fetch as a whole, the look and every candidate: a package is 4 MB at most, which
  * a link down to 256 kbit/s (32 kB/s: an Echo at the edge of its Wi-Fi) brings in 2 min 8 s, and a look is three
  * requests of 15 s at most; five minutes are that with room, and on a usual link all four candidates.  Before, a
- * server that kept each transfer above libcurl's 512 B/s floor held the slot for an hour (four times 900 s).
+ * server that kept each transfer above the fetch's 512 B/s floor held the slot for an hour (four times 900 s).
  * (hassmic's own claim, a push, holds CHECKING and INSTALLING only: within its call, which nobody takes.  Its column
  * "a browser or a push" is what a claim of hassmic's own gives way to; the Echo fetches nothing by itself.)
  * HASSMIC_PLUGIN_SLOT=<checked ms>:<upload ms>:<fetch ms> for the tests. */
@@ -3207,8 +3261,8 @@ static int bring_ok(const struct ps_manifest *m, int tier, const char *what, cha
 }
 
 /* One fetch, for the claim b->gen: a browser's.  While it looks and downloads the slot is FETCHING and nothing of
- * the staging file is touched: a cancel lets go of the slot at once and this thread finds out when libcurl next
- * asks (b->stop).  For the staging file it moves the slot to CHECKING, which nobody takes.  The version is the
+ * the staging file is touched: a cancel lets go of the slot at once and this thread finds out within 250 ms
+ * (b->stop, http.c).  For the staging file it moves the slot to CHECKING, which nobody takes.  The version is the
  * index's choice for this build (pf_best: what it requires, not withdrawn), so one download */
 static void *bring_thread(void *arg)
 {
@@ -4098,6 +4152,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/plugins", 12)) plugins_api(fd, &r);
     else if (!strncmp(r.path, "/api/ring", 9)) ring_api(fd, &r);
     else if (!strncmp(r.path, "/api/wifi", 9)) wifi_api(fd, &r);
+    else if (!strcmp(r.path, "/api/radio")) radio_api(fd, &r);
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
@@ -4121,11 +4176,11 @@ static void *listener(void *arg)
 {
     int ls = net_listen(port);
     (void)arg;
-    if (ls < 0) { perror("web: listen"); return NULL; }
-    fprintf(stderr, "web: settings page on port %d\n", port);
+    if (ls < 0) perror("web: listen");                          /* (net_accept_kept tries again every second) */
+    else fprintf(stderr, "web: settings page on port %d\n", port);
     for (;;) {
-        int c = net_accept(ls); pthread_t t;
-        if (c < 0) { if (errno == EINTR) continue; break; }
+        int c = net_accept_kept(&ls, port, "web"); pthread_t t;
+        if (c < 0) continue;
         if (atomic_fetch_add(&nconn, 1) >= MAX_CONN) { atomic_fetch_sub(&nconn, 1); close(c); continue; }   /* a browser opens few */
         if (pthread_create(&t, NULL, conn_thread, (void *)(long)c)) { atomic_fetch_sub(&nconn, 1); close(c); }
         else pthread_detach(t);

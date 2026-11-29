@@ -16,6 +16,7 @@ and refuse a mismatch. Every Echo on Fire OS or Vega OS, with or without a direc
 | Echo Show 8 1st gen (2019), C7H6N3 | [`crown`](crown/README.md) | `crown` | builds; the same platform as checkers (MT8163, Fire OS 6.5.7.0 NS6570); unlock public (amonet-crown); installed (`INSTALL=boot`) and running on one Echo Show 8: voice, buttons, mute latch, the band, Bluetooth, Wi-Fi motion; Amazon downloads work (DHA version 2); guided setup tried on one Echo Show 8 |
 | Echo Show 5 2nd gen (2021), C76N8S | [`cronos`](cronos/README.md) | `cronos` | builds; checkers' platform and Fire OS build (6574.1, NS65741/8149), with athena's mute button driver (gpio-privacy) and one of three speaker amplifiers by board revision (`speaker_gain_alt`); unlock public (amonet-cronos); install as checkers (`INSTALL=boot`) and the guided setup run on one Echo: voice, buttons, mute latch, the band, light sensor; the first has a MAX98396 |
 | Echo Show 8 2nd gen (2021), A8H3N2 | [`athena`](athena/README.md) | `athena` | builds; Android 9, MT8183, kernel 4.4.146, Treble; unlock public (saiyaku-athena, serial); root as that zip leaves it (system and vendor patched in place), installed from the running OS (`INSTALL=running`, policy in `/vendor`) and running on one Echo Show 8 2nd gen: voice, buttons, mute latch, the band, Bluetooth, Wi-Fi switch, light sensor, speaker gain, Wi-Fi motion; Amazon downloads work (DHA version 2 through `fireosdhaservice`) |
+| Echo 4th gen (2020), L4S3RE | [`laser`](laser/README.md) | `laser` | works, installed by hand: builds (firmware and stub builds byte-identical); installed on one unit by Firebreak's route from the baked image, and running (mixer + Pryon, microphones, speaker, Bluetooth; its first boot takes 4.5 minutes while the ring's set installs through the overlay); set up from a phone (Improv), adopted by Home Assistant, the voice pipeline, every button, Amazon downloads (login and every model), push updates, the light ring live, the volume curve measured (`board_vol_laser`); Wi-Fi motion; Thread border router and Zigbee on its radio ([docs/re-thread.md](../docs/re-thread.md)); built from the firmware, not tried: phone calls; not done: the rollback; no guided setup |
 | Echo Input (2018), C1125P | [`cupcake`](cupcake/README.md) | `cupcake` | builds; worked out from the firmware (NS6575/8338), installed and running on one Echo Input: donut's platform (MT8516, A/B, kamakiri and TWRP, `INSTALL=twrp-ab`, donut's boot-root) with the Shows' software (`ANDROID=1`: OpenSL ES, WifiService, apps off the partition); one LED (`board.c` `ring_leds`), no speaker; guided setup marked untested |
 
 ## What a model directory holds
@@ -83,8 +84,12 @@ Rough order. Each step is safe to stop at.
      `volume_curve`: see [Volume curve](#volume-curve); until it is measured, `board_vol_dot2` with the comment the
      other models have.  `cold_lead_ms` (Android models): `tools/cold-lead.py` with a microphone on the PC beside the
      Echo measures what a sound loses when the output was closed; -1 where nothing, unset (350 ms) until measured.
-     `call_mic` (mixer models): 1 once micHfp, read beside micRaw while speech plays on a Voip stream, has the echo well
-     under micRaw's (the call path; PLAN.md "Calls with Amazon's call microphone" has the take); unset, calls send micAsr.
+     `call_mic`: 1 where the model has Amazon's call path, which every call then sends (no setting).  Mixer models:
+     micHfp, measured as PLAN.md "Calls with Amazon's call microphone" has it (read beside micRaw while speech plays on a
+     Voip stream, the echo well under micRaw's), or from the firmware where stock's own calls record it (radar);
+     Android models: the HAL's "Voice" pipeline as stock's calls reach it (audio_android.c, docs/re-checkers.md
+     "Calls": the assistant's on HOTWORD, a VOICE_COMMUNICATION recorder beside it) where getAspPipelineType maps 7 to
+     it.  Unset, calls send micAsr.
    - `device.mk`: API level from `ro.build.version.sdk`. If the model has Amazon's `mixer` (`libmixerAPI.so`) and
      `libpryon.so`, the existing backends should work once `probe.sh`, `mixcap` and `pryon_test` agree. If not, write a
      new `audio_*.c` or `wake_*.c` behind `audio.h` / `wake.h` and name it here.

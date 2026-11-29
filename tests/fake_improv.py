@@ -52,6 +52,10 @@ class Controller:
         self.adv = {"on": 0, "data": b"", "rsp": b""}
         self.att = queue.Queue(); self.lock = threading.Lock(); self.buf = b""; self.rx = b""; self.dropped = 0
         self.up = False                  # a phone's link is up
+        self.conn = CONN                 # its handle: a new one each link (connect), so what comes late for an old link
+        self.links = 0                   # is dropped (under CI's load hassmic still answered a link the test had ended,
+                                         # and those answers passed for the next phone's: a write "refused" before
+                                         # hassmic had read it, which the press after it then authorized)
         self.pending = False             # a phone's LE Create Connection is pending: it connects on the first advertising event
         self.reconnects = 0
         threading.Thread(target=self.reader, daemon=True).start()
@@ -79,6 +83,7 @@ class Controller:
                     h, pb, data = (self.buf[1] | self.buf[2] << 8) & 0xfff, self.buf[2] >> 4 & 3, self.buf[5:5 + n]
                     self.buf = self.buf[5 + n:]
                     self.event(0x13, struct.pack("<BHH", 1, h, 1))         # Number Of Completed Packets: the credit back
+                    if h != self.conn: continue                             # an ended link's: no phone reads it
                     self.rx = data if pb != 1 else self.rx + data
                     if len(self.rx) >= 4 and len(self.rx) >= 4 + (self.rx[0] | self.rx[1] << 8):
                         l, cid = struct.unpack("<HH", self.rx[:4])
@@ -99,10 +104,14 @@ class Controller:
             self.reconnects += 1; self.connect()
 
     def connect(self, addr=bytes.fromhex("665544332211")):                  # (the central's address: whatever it says)
+        self.links += 1; self.conn = CONN + self.links % 16; self.rx = b""
+        while True:                                                         # what the last link left unread is not this one's
+            try: self.att.get_nowait()
+            except queue.Empty: break
         self.adv["on"] = 0; self.up = True                                  # the controller stops advertising
-        self.event(0x3e, bytes([1, 0]) + struct.pack("<HBB", CONN, 1, 0) + addr + struct.pack("<HHHB", 24, 0, 400, 0))
+        self.event(0x3e, bytes([1, 0]) + struct.pack("<HBB", self.conn, 1, 0) + addr + struct.pack("<HHHB", 24, 0, 400, 0))
 
-    def disconnect(self): self.up = False; self.event(0x05, struct.pack("<BHB", 0, CONN, 0x13))
+    def disconnect(self): self.up = False; self.event(0x05, struct.pack("<BHB", 0, self.conn, 0x13))
 
     def adv_fields(self):
         out, d = {}, self.adv["data"]
@@ -118,7 +127,7 @@ class Phone:
 
     def acl(self, pdu):
         l2 = struct.pack("<HH", len(pdu), 4) + pdu
-        self.c.send(bytes([2]) + struct.pack("<HH", CONN | 0x2000, len(l2)) + l2)
+        self.c.send(bytes([2]) + struct.pack("<HH", self.c.conn | 0x2000, len(l2)) + l2)
 
     def pump(self, timeout):
         try: p = self.c.att.get(timeout=timeout)
@@ -127,11 +136,13 @@ class Phone:
         return p
 
     def req(self, pdu, timeout=3):
+        """the answer to pdu: its response (request + 1) or an Error Response naming it; any other is an earlier
+        request's, left over from a wait that ended first"""
         self.acl(pdu); end = time.time() + timeout
         while time.time() < end:
             p = self.pump(end - time.time())
             if p is None: break
-            if p != "note": return p
+            if p != "note" and (p[0] == pdu[0] + 1 or (p[0] == 0x01 and len(p) > 1 and p[1] == pdu[0])): return p
         return None
 
     def note(self, handle, timeout=5):
@@ -190,6 +201,14 @@ def wait(cond, secs, step=0.05):
         if cond(): return True
         time.sleep(step)
     return cond()
+
+
+def logged(log, what, secs=3):
+    """what in hassmic's log, waited for: a line reaches the file through clock.c's reader, a process of its own, so
+    it can come after what the test saw happen (CI, 69 tests at once: the drop on the controller and its line in the
+    same millisecond, the file read before the reader wrote it).  Only for lines that must be there: a line that must
+    not be is looked for as it is"""
+    return wait(lambda: what in open(log, errors="replace").read(), secs)
 
 
 async def ha(fn):
@@ -268,6 +287,7 @@ class Echo:
         for v in (1, 0): os.write(self.kfd, struct.pack("<qqHHi", 0, 0, 1, 138, v))
     def logtext(self): return open(self.log, errors="replace").read()
     def count(self, what): return self.logtext().count(what)
+    def logged(self, what, secs=3): return wait(lambda: what in self.logtext(), secs)     # (as logged() above)
     def adv_state(self):
         try: return prot.ImprovServiceData.from_bytes(self.ctl.adv_fields()[0x16][2:]).state if self.ctl.adv["on"] else None
         except Exception: return None
@@ -323,7 +343,7 @@ def more():
         br = Browser(WEB); a0 = br.ask()
         e.phone(A); time.sleep(1.0); ctl.disconnect(); time.sleep(0.4)
         a1 = br.ask(); ba = e.count("button: action"); e.press()
-        check(a0["login"] == "waiting" and a1["login"] == "refused" and a1.get("why") == "busy" and "that wait is over: the login is ended" in e.logtext(),
+        check(a0["login"] == "waiting" and a1["login"] == "refused" and a1.get("why") == "busy" and e.logged("that wait is over: the login is ended"),
               f"a login armed, a phone's wait beside it come and gone: the login is ended, its browser told busy ({a0} -> {a1})")
         check(wait(lambda: e.count("button: action") > ba, 3) and "login approved (test browser)" not in e.logtext().split("adb over Wi-Fi approved")[1]
               and br.call("GET", "/api/state")[0] == 401, "...and the press after it is the assistant's: that browser is not let in")
@@ -352,7 +372,7 @@ def more():
         time.sleep(3.6)
         check(st == bytes([0x0b, prot.State.AUTHORIZATION_REQUIRED]) and ctl.up and ctl.dropped == n0,
               f"a phone 6.6 s connected that read the state at 3 s (nothing from it for 5 s: let go): still connected")
-        check(wait(lambda: ctl.dropped > n0, 4) and 4.5 <= time.monotonic() - t1 <= 6.6 and "nothing from the phone for 5 s" in e.logtext(),
+        check(wait(lambda: ctl.dropped > n0, 4) and 4.5 <= time.monotonic() - t1 <= 6.6 and e.logged("nothing from the phone for 5 s"),
               f"...let go once nothing has come from it for that long ({time.monotonic() - t1:.1f} s after its read)")
         wait(lambda: ctl.adv["on"], 3); n0 = ctl.dropped
         p = e.phone(A); time.sleep(1.2)
@@ -383,7 +403,7 @@ def more():
         n0, gone, t0 = ctl.dropped, e.count("with nothing to do"), time.monotonic()
         while ctl.dropped == n0 and time.monotonic() - t0 < 24:
             p.read(e.hd["state"]); open(e.online, "w").close(); time.sleep(0.8); os.unlink(e.online); time.sleep(1.15)
-        check(ctl.dropped > n0 and e.count("with nothing to do") == gone + 1,
+        check(ctl.dropped > n0 and wait(lambda: e.count("with nothing to do") == gone + 1, 3),
               f"the network back 0.8 s at a time: the phone is let go once the looks that found it make the time for that ({time.monotonic() - t0:.1f} s)")
         if os.path.exists(e.online): os.unlink(e.online)
 
@@ -398,7 +418,7 @@ def more():
         left = e.held_ms()
         check(ctl.up and left is not None and 0 < left <= 6000, f"...and still as the wait goes on, written again once per quiet time ({left and round(left / 1000, 1)} s from now)")
         up = e.restart(); a = Browser(WEB).ask() if up else None
-        check(up and a["login"] == "refused" and a.get("why") == "busy" and "something waited for the action button when hassmic last ended" in e.logtext(),
+        check(up and a["login"] == "refused" and a.get("why") == "busy" and e.logged("something waited for the action button when hassmic last ended"),
               f"hassmic killed and started again: a stranger's first ask is not armed ({a})")
     finally:
         e.end()
@@ -419,7 +439,7 @@ def taken():
             if time.monotonic() - last >= 1:                                # (a write command: no answer waited for, the link may be gone)
                 last = time.monotonic(); p.acl(bytes([0x52]) + struct.pack("<H", e.hd["rpc"]) + prot.ScanWifiCmd().as_bytes())
             got += p.note(e.hd["result"], 0.05) is not None
-        check(ctl.dropped > n0 and time.monotonic() - t0 <= 9 and got >= 3 and "the phone is still connected with nothing to do" in e.logtext(),
+        check(ctl.dropped > n0 and time.monotonic() - t0 <= 9 and got >= 3 and e.logged("the phone is still connected with nothing to do"),
               f"not set up, the network there by other means, a phone asking for a scan every second ({got} answered): let go after the time on a network all the same ({time.monotonic() - t0:.1f} s; 6 s here)")
         if ctl.up: ctl.disconnect()
         os.unlink(e.online)
@@ -428,7 +448,7 @@ def taken():
         # on an Echo that is online: the ring showed it, the owner's press for his own login went to the central
         p = e.phone(A); n0 = ctl.dropped; open(e.online, "w").close()
         owner = Browser(WEB); a0 = owner.ask(); adopt_now()
-        check(a0["login"] == "waiting" and wait(lambda: ctl.dropped > n0, 3) and "Home Assistant took the Echo on with a phone still connected" in e.logtext(),
+        check(a0["login"] == "waiting" and wait(lambda: ctl.dropped > n0, 3) and e.logged("Home Assistant took the Echo on with a phone still connected"),
               "Home Assistant takes the Echo on with a phone still connected (the owner's login armed before): the phone's connection is ended")
         time.sleep(1.2); a1 = owner.ask()
         check(not ctl.adv["on"] and "a phone needs the action button" not in e.logtext() and "that wait is over" not in e.logtext() and a1["login"] == "waiting",
@@ -531,7 +551,7 @@ def taken():
         while ctl.dropped == n0 and time.monotonic() - t0 < 22:
             got = got or p.note(e.hd["result"], 0.2)
         dt = time.monotonic() - t0
-        check(ctl.dropped > n0 and dt <= 10.5 and "on the network for 4 s and the phone is still connected" in e.logtext(),
+        check(ctl.dropped > n0 and dt <= 10.5 and e.logged("on the network for 4 s and the phone is still connected"),
               f"Home Assistant takes the Echo on with that scan out: \"provisioned\" has its 4 s and no more, the phone's connection is ended ({dt:.1f} s after it; root's answer comes at 14 s or later)")
         check(wait(lambda: not ctl.adv["on"], 3) and "a phone needs the action button" not in e.logtext(), "...nothing advertised after it: the scan holds no mode either")
         check(got is None, f"...and the list of networks was not sent to it while it was connected ({got})")
@@ -586,6 +606,7 @@ def main():
     logtext = lambda: open(log, errors="replace").read()
     phone = Phone(ctl)
     count = lambda what: logtext().count(what)
+    said = lambda what, secs=3: logged(log, what, secs)
     adv_state = lambda: prot.ImprovServiceData.from_bytes(ctl.adv_fields()[0x16][2:]).state if ctl.adv["on"] else None
     try:
         # ---- a new Echo with no network: it advertises, authorized
@@ -598,7 +619,7 @@ def main():
               "service data 4677: authorized; identify, device info, scan (no host name: the Echo names itself)")
         rsp = ctl.adv["rsp"]
         check(rsp[1] == 0x09 and rsp[2:2 + rsp[0] - 1] == b"Echo Improv", "scan response: the name")
-        check("setup: not set up yet" in logtext(), "the log says the setup waits (the setup spinner on the Echo)")
+        check(said("setup: not set up yet"), "the log says the setup waits (the setup spinner on the Echo)")
 
         # ---- the phone connects and finds its way around
         ctl.connect()
@@ -618,7 +639,7 @@ def main():
         # ---- not set up, and the Echo gets onto a network by other means while the phone stays connected: it is let
         # go after the time for that, as on an Echo that is set up (it was served for as long as it stayed)
         n0 = ctl.dropped; open(online, "w").close(); t0 = time.monotonic()
-        check(wait(lambda: ctl.dropped > n0, 8) and "the phone is still connected with nothing to do" in logtext() and wait(lambda: not ctl.adv["on"], 3),
+        check(wait(lambda: ctl.dropped > n0, 8) and said("the phone is still connected with nothing to do") and wait(lambda: not ctl.adv["on"], 3),
               f"not set up, on a network, the phone still connected: its connection is ended, advertising stopped ({time.monotonic() - t0:.1f} s)")
         if ctl.up: ctl.disconnect()                                         # (a failure: the checks below go on from where they expect to be)
         os.unlink(online)
@@ -676,7 +697,7 @@ def main():
         sv = W()["saved"]
         check(len(sv) == 1 and sv[0]["ssid"] == H("HomeNet") and sv[0]["psk"] == PSK("right password", "HomeNet"), "saved: HomeNet with the PSK")
         check("right password" not in open(world).read() and "right password" not in logtext(), "the password itself is nowhere")
-        check("taken without" in logtext(), "the name's trailing space dropped (no network of that name in the scan)")
+        check(said("taken without"), "the name's trailing space dropped (no network of that name in the scan)")
 
         # ---- the phone leaves: advertising "provisioned" a while, then not; no restart, no name anywhere
         ctl.disconnect()
@@ -691,7 +712,7 @@ def main():
             cli.subscribe_voice_assistant(handle_start=lambda *a: None, handle_stop=lambda *a: None)
             await asyncio.sleep(0.5)
         asyncio.run(ha(adopt))
-        check(wait(lambda: os.path.exists(os.path.join(state, "adopted")), 3) and "setup done" in logtext(), "voice assistant subscribed: adopted")
+        check(wait(lambda: os.path.exists(os.path.join(state, "adopted")), 3) and said("setup done"), "voice assistant subscribed: adopted")
 
         # ---- set up, network gone: advertising wants the button.  Rebooted meanwhile: init's dhcpcd (-K) started with no
         # carrier, which "dhcpcd -n" would wait for for good (cannoli, 2026-11-15)
@@ -703,7 +724,7 @@ def main():
         # then the phone's wait begins: both show the same ring, and the press is the phone's, never that browser's
         # (web.c web_approve)
         early = Browser(WEB)
-        check(early.login() == "waiting" and logtext().count("login waits") == 1, "a login asked for before the phone connects: armed")
+        check(early.login() == "waiting" and wait(lambda: logtext().count("login waits") >= 1, 3) and logtext().count("login waits") == 1, "a login asked for before the phone connects: armed")
         ctl.connect(); phone = Phone(ctl); phone.discover()
         for n in cccd: phone.write(cccd[n], b"\x01\x00")
         phone.write(hd["rpc"], prot.WiFiSettingsCmd(b"Cafe", b"").as_bytes())
@@ -712,7 +733,7 @@ def main():
         check(phone.until(hd["state"], bytes([prot.State.AUTHORIZED])), "action button, with that login armed and the phone waiting: the phone is authorized")
         a = early.ask()
         check("login approved" not in logtext() and early.call("GET", "/api/state")[0] == 401 and a["login"] == "refused" and a.get("why") == "busy"
-              and "the login (test browser) is not approved by it" in logtext(), f"...and the press let no browser in: that login ended, its browser is told ({a})")
+              and said("the login (test browser) is not approved by it"), f"...and the press let no browser in: that login ended, its browser is told ({a})")
         # the phone's time runs out unused (4 s here): it wants the button again
         check(phone.until(hd["state"], bytes([prot.State.AUTHORIZATION_REQUIRED]), 8), "the authorization runs out: the phone waits for the button again")
         # the button is the phone's now: a browser nobody approved is not armed beside it, so the press cannot let it
@@ -749,7 +770,7 @@ def main():
         # "provisioned" has its time whoever is connected.  The new network goes away again and the phone stays: it
         # was "provisioned" for good then, no press taken (nothing waited), every switch refused
         n0 = ctl.dropped; os.unlink(online)
-        check(wait(lambda: ctl.dropped > n0, 8) and "on the network for 3 s and the phone is still connected" in logtext(),
+        check(wait(lambda: ctl.dropped > n0, 8) and said("on the network for 3 s and the phone is still connected"),
               "the network gone again and the phone still connected: \"provisioned\" ends after its time, the phone's connection with it")
         if ctl.up: ctl.disconnect()
         check(wait(lambda: adv_state() == prot.State.AUTHORIZATION_REQUIRED, 6), "...advertising: authorization required")
@@ -784,7 +805,7 @@ def main():
             if time.monotonic() - last >= 1:
                 last = time.monotonic(); phone.acl(bytes([0x52]) + struct.pack("<H", hd["rpc"]) + prot.ScanWifiCmd().as_bytes())     # (a write command: no answer waited for)
             time.sleep(0.05)
-        check(ctl.dropped > n0 and 2 <= time.monotonic() - t0 <= 7 and "the phone is still connected with nothing to do" in logtext(),
+        check(ctl.dropped > n0 and 2 <= time.monotonic() - t0 <= 7 and said("the phone is still connected with nothing to do"),
               f"the network back and the phone still connected, asking for scans: its connection is ended after the time for that ({time.monotonic() - t0:.1f} s)")
         check(len(rootlog) == scans and not os.path.exists(os.path.join(state, "wifi-request")), "...and none of those scans was asked of root")
         check(wait(lambda: lingerer.ask()["login"] == "waiting", 4), "...and the browser's login is taken again")
@@ -799,7 +820,7 @@ def main():
             ph.acl(bytes([0x52]) + struct.pack("<H", hd["rpc"]) + prot.WiFiSettingsCmd(b"HomeNet", b"right password").as_bytes()); time.sleep(0.15)
             ph.acl(bytes([0x52]) + struct.pack("<H", hd["rpc"]) + prot.ScanWifiCmd().as_bytes()); time.sleep(0.15)
         ctl.connect(); phone = Phone(ctl); ask_all(phone)
-        check(wait(lambda: ctl.dropped > n0, 3) and "while nothing is advertised: its connection is ended" in logtext(), "a phone connects while nothing is advertised: its connection is ended")
+        check(wait(lambda: ctl.dropped > n0, 3) and said("while nothing is advertised: its connection is ended"), "a phone connects while nothing is advertised: its connection is ended")
         time.sleep(1.5)
         off("...and its switch and its scan were not taken: nothing asked of root, still only Cafe")
         check(not ctl.adv["on"] and not ctl.up, "...and that link's end switched no advertising on")
@@ -862,13 +883,12 @@ def main():
         k0 = count("identify: rainbow")
         for i in range(4): phone.write(hd["rpc"], prot.IdentifyCmd().as_bytes()); time.sleep(0.2)
         time.sleep(0.5)
-        check(count("identify: rainbow") - k0 == 1, f"identify from a phone that is not authorized, 4 asked within a second: one sound and rainbow ({count('identify: rainbow') - k0})")
-        # (the line reaches the log's file through hassmic's log reader, a process of its own: under load after the
-        # controller saw the link end.  Read at once, it was not there yet, and the run failed at 18.6 s: a flake that a
-        # review of a30d6ed found under tests/run.py -j)
+        check(wait(lambda: count("identify: rainbow") > k0, 3) and count("identify: rainbow") - k0 == 1, f"identify from a phone that is not authorized, 4 asked within a second: one sound and rainbow ({count('identify: rainbow') - k0})")
+        # (the line reaches the log's file after the controller saw the link end: logged(); a review of a30d6ed found
+        # it here under tests/run.py -j, CI's runs 46074665728 and 46203898067 at the third Echo's let go)
         dropped = wait(lambda: ctl.dropped > n0, 24); dt = time.monotonic() - t0
-        said = wait(lambda: "nothing from the phone for 18 s" in logtext(), 5)
-        check(dropped and 16.5 <= dt <= 23 and said, f"no network, a phone that is not authorized and silent: its connection is ended after the time for that ({dt:.1f} s)")
+        heard = said("nothing from the phone for 18 s", 5)
+        check(dropped and 16.5 <= dt <= 23 and heard, f"no network, a phone that is not authorized and silent: its connection is ended after the time for that ({dt:.1f} s)")
         if ctl.up: ctl.disconnect()
         check(wait(lambda: adv_state() == prot.State.AUTHORIZATION_REQUIRED, 3), "...and the advertising goes on: another phone finds the Echo")
         # the same address again at once: served.  It was turned away for a minute, and Home Assistant's adapter or

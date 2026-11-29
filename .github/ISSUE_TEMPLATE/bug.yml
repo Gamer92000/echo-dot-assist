@@ -1,0 +1,129 @@
+name: Bug
+description: Something on an Echo running hassmic does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One problem per report, please. Questions ("how do I…", "is it possible…") go to [Discussions › Q&A](https://github.com/Gamer92000/echo-dot-assist/discussions/categories/q-a); trouble unlocking or installing has [a form of its own](https://github.com/Gamer92000/echo-dot-assist/issues/new?template=install.yml). Please keep to the [code of conduct](https://github.com/Gamer92000/echo-dot-assist/blob/main/CODE_OF_CONDUCT.md).
+  - type: input
+    id: version
+    attributes:
+      label: hassmic version
+      description: On the Echo's settings page, the "Firmware" tile on the first page; or in Home Assistant, Settings › Devices & services › the Echo's device › "Firmware". The exact text, please, not "latest".
+      placeholder: 2026.11.25.231912
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Model
+      options:
+        - Echo Dot 2 (biscuit)
+        - Echo 2 (radar)
+        - Echo Dot 3 (donut)
+        - Echo Input (cupcake)
+        - Echo Show 5 (checkers)
+        - Echo Show 8 (crown)
+        - Echo Show 5 2nd gen (cronos)
+        - Echo Show 8 2nd gen (athena)
+        - Echo 4 (laser)
+        - Echo Dot 5 (cannoli)
+        - Another one (say which below)
+    validations:
+      required: true
+  - type: dropdown
+    id: echos
+    attributes:
+      label: Echos running hassmic in your home
+      description: With two or more they decide among themselves which one answers (arbitration), which changes a lot.
+      options: ['1', '2', '3 or more']
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Connected to Home Assistant by
+      options:
+        - ESPHome (the default)
+        - Wyoming
+        - Not connected
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Home Assistant version
+      description: Settings › About.
+      placeholder: 2026.11.3
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: What it is about, if you know. More than one is fine.
+      multiple: true
+      options:
+        - voice
+        - wake word
+        - arbitration
+        - calls
+        - bluetooth
+        - music
+        - screen
+        - ring
+        - plugins
+        - radio
+        - network
+        - settings page
+        - updates
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: 'What you did, what the Echo did. Times help: they find the place in the log.'
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The steps, as exactly as you can. "I can't" is an answer too.
+      placeholder: |
+        1. Say "Alexa, …"
+        2. …
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The settings page's System page › Log (or `adb shell cat /data/local/hassmic/boot.log`), around the time it happened. It names your Echos, addresses and when the Echo was spoken to: look it over before you paste it.
+      render: shell
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: What changed lately (an update, Home Assistant, the network), settings you changed from their defaults, screenshots.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for an existing issue about this.
+          required: true
+        - label: It still happens on the newest release or beta.

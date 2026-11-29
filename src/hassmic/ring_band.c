@@ -57,7 +57,12 @@ const char *const ring_effects[] = { "None", "Pulse", "Spin", "Blink", "Rainbow"
 const int ring_neffects = 5;
 enum { E_NONE, E_PULSE, E_SPIN, E_BLINK, E_RAINBOW };
 
-#define FRAME_MS     33                 /* 30 frames a second while something moves */
+/* ~60 frames a second while something moves (the panel's rate), on a grid of their own so that a late frame does not
+ * push the next ones back */
+#define FRAME_NS     16666667LL
+#define SMOOTH_MS    40                 /* each pixel eases to what the pattern wants over about this long (a time constant):
+                                           frames and steps (a blink, a frame of a design, a pattern ending) fade instead of
+                                           snapping */
 #define MAX_W        2048
 #define MAX_ROWS     40
 #define TIMEOUT_MS   300000             /* stock's screen_off_timeout_standard (Arcus default): without a screen UI */
@@ -70,6 +75,7 @@ enum { E_NONE, E_PULSE, E_SPIN, E_BLINK, E_RAINBOW };
 
 struct rgb { float r, g, b; };
 
+static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 static long long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static struct rgb hex(unsigned v) { return (struct rgb){ (v >> 16 & 255) / 255.f, (v >> 8 & 255) / 255.f, (v & 255) / 255.f }; }
 static struct rgb mix(struct rgb a, struct rgb b, float k) { return (struct rgb){ a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k }; }
@@ -94,7 +100,8 @@ static struct rgb hue(float h)                   /* h in turns: full colour */
 /* ---------------------------------------------------------------- drawing: the ring, unrolled */
 
 /* The Dots' ring has 12 LEDs; laid out along the band, each takes a twelfth of the width and blends into its neighbours
- * over the middle 40 % between them: the ring's steps stay visible, without hard edges.  Unrolled with the talker at the
+ * along the whole span between their centres, on a smoothstep: no hard edges and no flat blocks, each LED still the
+ * peak at its own centre (the 40 % blend this replaced showed the twelve as blocks on a wide screen).  Unrolled with the talker at the
  * centre: what stock's ring turns towards the talker (the cyan of the listening ring) is in the middle, the side away
  * from it at both ends. */
 #define LEDS 12
@@ -103,7 +110,7 @@ static void unroll(const struct rgb led[LEDS], struct rgb *px, int w)
     for (int x = 0; x < w; x++) {
         float f = (x + 0.5f) * LEDS / w - 0.5f; int i = (int)floorf(f); float u = f - i;
         int a = i < 0 ? 0 : i, b = i + 1 > LEDS - 1 ? LEDS - 1 : i + 1;
-        px[x] = mix(led[a], led[b], clamp01((u - 0.5f) * 2.5f + 0.5f));
+        px[x] = mix(led[a], led[b], u * u * (3 - 2 * u));
     }
 }
 
@@ -218,6 +225,115 @@ static void draw(int p, struct rgb *led, long long t, int arg, float loudness)
     }
 }
 
+/* ---------------------------------------------------------------- the patterns drawn for the band itself
+ *
+ * The band has no LEDs.  The patterns above are the Dots' ring's, twelve slots blended; those that are not one colour
+ * everywhere (a fill, a front, a runner, a blink in groups) are drawn here instead, per pixel, as functions of the
+ * position u (0 left .. 1 right, the talker at 0.5) and the time: the same timings and colours (listening's blue
+ * dimmer while nobody speaks, ours), but no steps.  Stock
+ * draws only listening, thinking, mic off and calls on the Show's band, as Lottie compositions (not read here: the
+ * shapes are best guesses); the rest has no stock band at all.  Positions are also given in "slots" (twelfths of the
+ * width), to keep the timings and sizes of the Dots' files. */
+static float smooth01(float v) { v = clamp01(v); return v * v * (3 - 2 * v); }
+/* a soft bump of width sigma (turns of the width) centred at c (turns, any value: c grows with the time), wrapping at
+ * the ends.  floorf, not fmodf: fmodf keeps the sign, and once c passed u + 2.5 (thinking for 4 to 6 s) every distance
+ * came out 0.5 to 1.5 and the bright glow was gone */
+static float glow(float u, float c, float sigma)
+{
+    float d = u - c; d -= floorf(d + 0.5f);     /* -0.5 .. 0.5 */
+    return expf(-d * d / (2 * sigma * sigma));
+}
+
+/* a glow running round (wrapping at the ends) at a fractional position, as runner(): s a slot position */
+static float run_px(float s, long long t, int lap, float tail)
+{
+    float d = fmodf((float)(t % lap) / lap * LEDS - s + LEDS + LEDS / 2.0f, LEDS) - LEDS / 2.0f;      /* > 0: behind the head */
+    return smooth01(d < 0 ? 1 + d : 1 - d / (tail + 1));
+}
+
+/* three slots lit side by side running round, as draw()'s P_PLUGIN, a slot every `step` ms: here gliding, the run's
+ * centre at a fractional slot (the three LEDs unrolled: full between the outer two centres, nothing a slot further) */
+static float seg_px(float s, long long t, int step)
+{
+    float c = (float)(t % (step * LEDS)) / step + 1;                    /* the middle one of the three */
+    float d = fmodf(s - c + LEDS + LEDS / 2.0f, LEDS) - LEDS / 2.0f;
+    return smooth01(2 - fabsf(d));
+}
+
+/* 1 if p is drawn here (row[w] filled), else 0: the slots' draw() does it */
+static int render_px(int p, struct rgb *row, int w, long long t, int arg, float loudness)
+{
+    switch (p) {
+    case P_LISTEN: case P_THINK: case P_END: case P_TIMER: case P_TIMER_SHORT: case P_PAIRING: case P_SETUP:
+    case P_CALL_OUT: case P_CALL_IN: case P_CALL: case P_CALL_END: case P_VOLUME: case P_ASSIST: case P_IDENTIFY:
+    case P_PLUGIN: break;
+    default: return 0;
+    }
+    for (int x = 0; x < w; x++) {
+        float u = (x + 0.5f) / w, s = u * LEDS - 0.5f;                  /* s: slot coordinates, slot i centred at i */
+        float fc = fabsf(u - 0.5f) * LEDS - 0.5f;                        /* from the talker: 0 at the middle slots, 5 at the ends */
+        struct rgb c = { 0, 0, 0 };
+        switch (p) {
+        case P_LISTEN: {                                                 /* blue, a cyan core that swells with the voice */
+            float core = smooth01(1 - (fc - 2.5f * loudness) / 1.3f);
+            c = mix(scale(hex(BLUE), 0.55f + 0.45f * loudness), mix(hex(CYAN), hex(WHITE), 0.08f * loudness * loudness), core);
+            if (t < 500) {                                               /* that picture comes in from both ends, cyan at the
+                                                                            front; the front runs a slot past the middle, so at
+                                                                            500 ms it is all there and the loop goes on without
+                                                                            a step */
+                float front = clamp01(t / 500.f) * (LEDS / 2 + 1), d = front - (LEDS / 2 - fc - 0.5f);
+                c = scale(mix(hex(CYAN), c, smooth01((d - 0.3f) / 1.2f)), smooth01(d / 0.9f));
+            }
+            break; }
+        case P_THINK: {                                                  /* two wide cyan glows drifting over the blue, at
+                                                                            speeds that do not match: it never repeats the
+                                                                            same way twice, and nothing blinks */
+            float g = glow(u, t / 1700.f, 0.13f) + 0.7f * glow(u, 0.4f - t / 2300.f, 0.10f);
+            c = mix(scale(hex(BLUE), 0.6f), hex(CYAN), clamp01(g));
+            break; }
+        case P_END: {                                                    /* dark from the talker outwards, the last cyan */
+            float gone = clamp01(t / 600.f) * (LEDS / 2 + 1.7f);           /* (+ 1.7: the ends dark at 600 ms, as the Dots') */
+            c = scale(mix(hex(CYAN), hex(BLUE), smooth01(fc - gone + 1.0f)), smooth01(fc - gone + 1.7f));
+            break; }
+        case P_TIMER: case P_TIMER_SHORT: {                              /* groups of three blinking against the others, as
+                                                                            draw()'s: a standing wave, the groups round slots 4
+                                                                            and 10 lit for the first 375 ms, those round 1 and 7
+                                                                            the next, flat at the top and bottom of each swing;
+                                                                            a group that is off dim cyan at its middle, blue at
+                                                                            its edges */
+            float b = fmaxf(-1, fminf(1, -2 * sinf((float)M_PI * (float)(t % 750) / 375)));
+            /* +-1 flat over each group, the change between groups half a slot each side of their border (2.5, 5.5, ..) */
+            float g = fmaxf(-1, fminf(1, 2 * cosf((float)M_PI * (s - 1) / 3)));
+            float m = 0.5f + 0.5f * b * g;
+            float mid = clamp01(2 * cosf(2 * (float)M_PI * (s - 1) / 3) - 0.5f);   /* 1 at a group's middle slot, 0 at
+                                                                                         its edges, half way between */
+            c = mix(mix(scale(hex(BLUE), 0.6f), scale(hex(CYAN), 0.35f), mid), hex(CYAN), m);
+            break; }
+        case P_PAIRING: c = scale(hex(BLUE), run_px(s, t, 1060, 0)); break;
+        case P_SETUP: c = scale(hex(ORANGE), run_px(s, t, 1380, 0)); break;
+        case P_PLUGIN: c = scale(hex(CYAN), seg_px(s, t, 88)); break;
+        case P_CALL_OUT: c = scale(hex(GREEN), run_px(s, t, 900, 5)); break;
+        case P_CALL: c = scale(hex(GREEN), 0.85f * run_px(s, t, 2400, 7)); break;
+        case P_CALL_IN: {                                                /* green swells passing along, all pulsing */
+            float m = 0.5f + 0.5f * cosf(2 * (float)M_PI * (s + (float)(t % 5200) / 1300 - 0.5f) / 4);   /* draw()'s pairs:
+                                                                            (i + t / 1300) % 4 < 2, gliding */
+            c = scale(hex(GREEN), (0.25f + 0.75f * wave(t, 1300)) * m);
+            break; }
+        case P_CALL_END: {                                               /* green running from the middle to both ends */
+            float d = clamp01(t / 1480.f) * (LEDS / 2 + 2) - fc;
+            c = scale(hex(GREEN), d > 0 && d < 2 ? smooth01(1 - fabsf(d - 1)) : 0);
+            break; }
+        case P_VOLUME: case P_ASSIST: {                                  /* filled from the left to the level, a soft end */
+            float v = arg >= 100 ? 1 : arg <= 0 ? 0 : smooth01((arg / 100.f - u) * LEDS + 0.5f);
+            c = scale(hex(p == P_ASSIST ? CYAN : WHITE), v);
+            break; }
+        case P_IDENTIFY: c = hue(u - (float)(t % 2000) / 2000); break;
+        }
+        row[x] = c;
+    }
+    return 1;
+}
+
 /* ---------------------------------------------------------------- state */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -226,6 +342,8 @@ static struct { long long at; int arg, on, ms; } act[P_COUNT];     /* ms: how lo
 static struct ring_light light = { .on = 0, .brightness = 1, .color_brightness = 1, .r = 1, .g = 1, .b = 1, .effect = E_NONE, .fill = 100 }, flash;
 static long long flash_until;
 static int rows = 10, wake_req, started;
+static unsigned changes;                 /* bumped by every change of what shows (under lock): a still band's wait is
+                                            skipped when one came while it drew, whose signal found nobody waiting */
 
 static int find(const char *pattern, int *arg)
 {
@@ -591,7 +709,10 @@ static void *band_thread(void *arg)
     static struct rgb row[MAX_W], last[MAX_W];
     int fd = -1, w = 0, have_rows = -1, sent = 0, timeout = 0, fails = 0, waited = 0, off_ui = 0;
     float last_k = -1;                              /* the brightness of the frame sent last */
-    long long last_wake = 0, next_check = 0, motion_act = 0, retry_at = 0;
+    long long last_wake = 0, next_check = 0, motion_act = 0, retry_at = 0, eased_ns = 0, frame_at = 0;
+    static struct rgb eased[MAX_W];                 /* the band as shown: row[] eased towards the pattern's */
+    int eased_live = 0;                             /* the last frame was drawn on the grid (moving): dt is real */
+    long long listen_at = -1;                       /* the listening pattern loud was last reset for */
     int moved = 0, motion_held = 0;                 /* Wi-Fi motion (screen_motion): as last read, holding the screen on */
     int failed = -1;                                /* the rows no renderer came up for (fails), tried again at retry_at */
     for (;;) {
@@ -670,9 +791,12 @@ static void *band_thread(void *arg)
         now = now_ms();                             /* under the lock: a ring_set just before would be in its future */
         int p = top(now), arg_ = p < P_COUNT ? act[p].arg : 0, blink = flash_until && now < flash_until, moving = 1;
         long long at = p < P_COUNT ? act[p].at : 0;
+        if (p == P_LISTEN && at != listen_at) { listen_at = at; loud = 0; }  /* a new request: its core from quiet, not
+                                                       from the last one's level, which loud kept since (its intro shows it) */
         struct ring_light l = blink ? flash : light;
         if (!blink) flash_until = 0;
         wake = wake_req; wake_req = 0;
+        unsigned seen_changes = changes;              /* what this frame shows */
         int s = p < P_COUNT ? slot_of(p) : -1, designed = s >= 0 && des[s].nframes;
         if (designed) design_draw(s, p, led, now - at, arg_);      /* here: ring_reload frees the designs it replaces */
         pthread_mutex_unlock(&lock);
@@ -691,16 +815,41 @@ static void *band_thread(void *arg)
             pthread_mutex_unlock(&lock);
             continue;
         }
+        /* the time this frame stands for: a band that was still (or a first frame) counts one frame, not the time it
+           stood; one that kept moving the time it really took, up to 100 ms, so a device that cannot keep 60 frames a
+           second fades as fast in seconds as one that can */
+        long long ns = mono_ns(), dt = ns - eased_ns; eased_ns = ns;
+        float dms = eased_live && dt >= 0 ? fminf(dt / 1e6f, 100) : FRAME_NS / 1e6f;
         int lv = atomic_load(&level_db);            /* the talker: -50 dBFS nothing, -20 the widest */
         float target = clamp01((lv / 10.f + 50) / 30);
-        loud += (target - loud) * (target > loud ? 0.35f : 0.08f);
+        /* 0.35 a frame rising, 0.08 falling at 30 frames a second (as tuned), in time whatever the frame rate */
+        loud += (target - loud) * (1 - powf(target > loud ? 1 - 0.35f : 1 - 0.08f, dms / 33.3f));
+        int native = 0;
         if (!designed) {
-            if (p < P_COUNT) draw(p, led, now - at, arg_, loud);
+            if (p < P_COUNT) { native = w <= MAX_W && render_px(p, row, w, now - at, arg_, loud); if (!native) draw(p, led, now - at, arg_, loud); }
             else if (l.on || blink) { light_draw(&l, blink, led, now); moving = blink || l.effect != E_NONE; }  /* a still
-                                                     * light: no frames 30 times a second, the 1 s wait below takes a new level */
+                                                     * light: no frames 60 times a second, the 1 s wait below takes a new level */
             else { all(led, hex(0)); moving = 0; }
         }
-        unroll(led, row, w);
+        /* a pattern whose picture no longer changes (mute after its 700 ms, the volume bar): no frames 60 times a
+           second for it (the easing below asks for them while it lands); the wait below is 1 s or the next ring_set.
+           Never one that ends by its own time (pats[].ms): it would stay up to that second late; nor listening, which
+           follows the talker */
+        if (!designed && p < P_COUNT && p != P_LISTEN && pats[p].ms < 0 && now - at >= runs[p].intro
+            && (runs[p].loop == 0 || runs[p].loop == STOCK_MS)) moving = 0;
+        if (!native) unroll(led, row, w);
+        if (!sent) memcpy(eased, row, sizeof row[0] * w);  /* a renderer just started: from what is wanted now, not
+                                                       from what the band showed before it was off */
+        {                                           /* ease, by dms (above) */
+            float a = 1 - expf(-dms / SMOOTH_MS), off = 0;
+            for (int x = 0; x < w; x++) {
+                float m = fmaxf(fabsf(row[x].r - eased[x].r), fmaxf(fabsf(row[x].g - eased[x].g), fabsf(row[x].b - eased[x].b)));
+                if (m < 1 / 512.f) eased[x] = row[x];          /* close enough: land, so a still band stops sending */
+                else { eased[x] = mix(eased[x], row[x], a); off = fmaxf(off, m); }
+            }
+            if (off) moving = 1;                    /* still on its way: the next frame is due even if the pattern is still */
+            memcpy(row, eased, sizeof row[0] * w);
+        }
         float k = core_led_brightness(-1) / 100.f;
         if (!sent || k != last_k || memcmp(row, last, sizeof row[0] * w)) {    /* the level too: a still light dims */
             if (send_frame(fd, row, w, have_rows, k) < 0) {
@@ -710,14 +859,19 @@ static void *band_thread(void *arg)
             }
             memcpy(last, row, sizeof row[0] * w); last_k = k; sent = 1;
         }
+        eased_live = moving;
         pthread_mutex_lock(&lock);
-        if (moving) {
+        if (moving) {                               /* the next frame on the grid, not a frame's length after this one */
+            long long nw = mono_ns();
+            frame_at += FRAME_NS;
+            if (frame_at < nw || frame_at > nw + 2 * FRAME_NS) frame_at = nw + FRAME_NS;      /* late, or the band was still */
             struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += FRAME_MS * 1000000L; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            long long ns = ts.tv_nsec + (frame_at - nw);
+            ts.tv_sec += ns / 1000000000LL; ts.tv_nsec = ns % 1000000000LL;
             pthread_cond_timedwait(&cv, &lock, &ts);
         } else {                                    /* dark: until something changes, or the timeout check is due */
             struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
-            if (!wake_req) pthread_cond_timedwait(&cv, &lock, &ts);
+            if (!wake_req && changes == seen_changes && rows == have_rows) pthread_cond_timedwait(&cv, &lock, &ts);
         }
         pthread_mutex_unlock(&lock);
     }
@@ -801,6 +955,7 @@ void ring_reload(void)
         if (!act[i].on || (act[i].ms >= 0 && now >= act[i].at + act[i].ms) || s < 0 || !changed[s]) continue;
         act[i].at = now; act[i].ms = shows_ms(i);
     }
+    changes++;
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&lock);
     fprintf(stderr, "band: designs in %d place%s\n", nd, nd == 1 ? "" : "s");
@@ -814,6 +969,7 @@ void ring_set(const char *pattern)
     if (!(act[i].on && stepped(i))) act[i].at = now_ms();        /* a volume step moves the fill, not a new start */
     act[i].on = 1; act[i].arg = arg; act[i].ms = shows_ms(i); wake_req = 1;
     if (i == P_LISTEN) atomic_store(&level_db, -1000);              /* the last command's loudness is not this one's */
+    changes++;
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&lock);
 }
@@ -823,7 +979,7 @@ void ring_unset(const char *pattern)
     int i = find(pattern, NULL);
     if (i < 0) return;
     pthread_mutex_lock(&lock);
-    act[i].on = 0;
+    act[i].on = 0; changes++;
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&lock);
 }
@@ -855,6 +1011,7 @@ void ring_light_set(const struct ring_light *l, unsigned flash_ms)
     else light = *l;
     if (light.effect < 0 || light.effect >= ring_neffects) light.effect = E_NONE;
     if (light.on || flash_ms) wake_req = 1;
+    changes++;
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&lock);
 }
@@ -864,7 +1021,7 @@ void ring_level(int dbfs10) { atomic_store(&level_db, dbfs10); }
 int ring_band_rows(int set)
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) { rows = set > MAX_ROWS ? MAX_ROWS : set; pthread_cond_signal(&cv); }
+    if (set >= 0) { rows = set > MAX_ROWS ? MAX_ROWS : set; changes++; pthread_cond_signal(&cv); }
     int r = rows;
     pthread_mutex_unlock(&lock);
     return r;

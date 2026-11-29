@@ -4,7 +4,7 @@ Each feature and setting in detail, and what it costs. Installing, updating, tro
 the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
-- [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy)
+- [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
 - [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
@@ -16,9 +16,11 @@ Replies start while text to speech is still being generated.
 Replies, announcements and media come from the addresses Home Assistant gives out, `http://` or `https://`. A Home
 Assistant that serves HTTPS itself (`ssl_certificate` under `http:`) gives out its external URL (not the internal one:
 its rule, for every device), so the Echo must reach that name from inside your network: through your router
-(NAT loopback) or a local DNS entry for it. The certificate is checked: a self-signed one, or one that does not name
-that address, is refused ("SSL peer certificate ... was not OK" in the log). "Check HTTPS certificates" (settings page,
-System) off takes any certificate, but then anyone on your network could slip the Echo audio of their own.
+(NAT loopback) or a local DNS entry for it. Any of Home Assistant's SSL profiles works, "Modern" (TLS 1.3 only)
+included: the Echo speaks TLS 1.2 and 1.3 itself. The certificate is checked against the certificate authorities
+the Echo's firmware came with: a self-signed one, or one that does not name that address, is refused ("the
+certificate of ... does not check out" in the log). "Check HTTPS certificates" (settings page, System) off takes any
+certificate, but then anyone on your network could slip the Echo audio of their own.
 
 - **Speak straight on** after the wake word: Home Assistant gets everything from the end of the word, so "Alexa turn on
   the light" in one breath works, and you need not wait for the tone. The tone itself is partly still in what Home
@@ -40,8 +42,9 @@ System) off takes any certificate, but then anyone on your network could slip th
   Hindi (no usable models for them). It hears the word best in the language you *speak*,
   which need not be the wake word's: German voices saying the English "Alexa" were found in 48 of 75 tests with
   German sounds, in 23 with English ones. So "Language you speak" (settings page, Wake word) picks it; automatic goes
-  by your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Spain, Mexico: Spanish;
-  Japan; the UK, Ireland, the US, Canada, Australia, India: English), then by the wake word's own language. Home
+  by your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Spain: Spanish; Mexico,
+  Central and South America's Spanish-speaking countries, Cuba, the Dominican Republic, Puerto Rico: Latin American Spanish; Japan;
+  the UK, Ireland, the US, Canada, Australia, India: English), then by the wake word's own language. Home
   Assistant tells the Echo only the zone's offset and summer time, which Germany shares with France, the Netherlands
   and others, so the country comes from Home Assistant's home location, near a border from your Wi-Fi router (see
   "Time and time zone" below); the settings page shows under the setting what Automatic found and from what. The list also has Italian, Portuguese, Dutch, Swedish,
@@ -263,7 +266,9 @@ wake word again while the reply plays, so saying it cuts the reply and what foll
 with Wyoming the button cuts a reply). That relies on the Echo's echo canceller keeping its own voice out of the
 microphone, so over a loud reply the wake word may be missed. "<wake word>, stop" right then ends the reply and nothing
 goes to the assistant. It costs arbitration between Echos, the "stop" keyword (a bare "stop" in the transcript stands
-in, a moment later), the extra sensitivity while playing, everything while Home Assistant is down, and likely some reliability. Switching to or from it restarts the
+in, a moment later), the extra sensitivity while playing, everything while Home Assistant is down, and likely some reliability.
+When Home Assistant fails the run that waits for the wake word (its wake word engine restarting), the Echo asks again
+after 1 s, then 2, 4, … up to 30 s, with the error ring once and none in do not disturb. Switching to or from it restarts the
 satellite for a few seconds. `-w remote` in [`ARGS`](#hassmicconf) does the same, and then the page cannot change it.
 
 ## Several Echos
@@ -377,23 +382,39 @@ pages list them under Echos) and have "Drop In" on (Features, on by default).
 - **From the settings page**: the Drop In button on another Echo's card under Echos.
 
 The Echo called plays Alexa's Drop In chime and connects at once. With "Drop In answers: after the action button" it
-rings for 30 s instead and only its action button connects. The ring shows Alexa's call animations meanwhile. To end a
+rings for 30 s instead and only its action button connects (on a Show also its screen; with "Answer calls by voice"
+on, below, also "<wake word>, answer"). The ring shows Alexa's call animations meanwhile. To end a
 call: the action button, "<wake word>, stop", "<wake word>, hang up" (or "auflegen", "raccroche", "cuelga",
 "riattacca", "ophangen", "închide") on either Echo, or "End Drop In".
 Music on the Echo pauses when a call connects (it does not resume by itself). The volume buttons work during a call; the wake word too, but not while the other side talks (its "Alexa" for its own
 Echo would wake this one).
 
+**Answering by voice.** "Answer calls by voice" (Voice page, Calls; off by default) lets "<wake word>, answer" pick
+up a call that rings on this Echo: a Drop In and a plugin's call (a phone's call over Bluetooth answers by voice
+anyway). The words, each alone after the wake word: "answer", "answer the call", "pick up", "accept"; "abnehmen",
+"annehmen", "rangehen"; "décroche", "réponds"; "contesta", "responde", "atiende"; "rispondi"; "opnemen", "neem op";
+"răspunde". Only a request this Echo's own wake word began counts (also one where it cut a reply), not a question
+Home Assistant asks back, an announcement that listens or Home Assistant's own wake word: those Home Assistant opens
+itself, and a call that only a person at the Echo may answer must not be answered by Home Assistant. Home Assistant
+still turns your words into text, so with the setting on it could answer such a call by putting "answer" into one of
+your requests, and so could a TV (or a sound Home Assistant plays on the Echo) that says the wake word and "answer"
+while it rings ([SECURITY.md](SECURITY.md#drop-in)). Say it to the Echo that
+rings: when another Echo answers the wake word, nothing is answered. Off, "answer" goes to Home Assistant as any
+request does, and the log says why the call was not answered.
+
 Calls are refused with do not disturb on, with the microphones off, or with another call running; the caller's log and
 Home Assistant say why. The sound goes straight between the two Echos (UDP 28932, Opus, encrypted): no cloud, no Home
 Assistant in between.
 
-**Your side's sound.** On the Echo Dot 3 and Echo Dot 2 a call sends what Amazon's own calls sent: the front end's
-call processing, with noise reduction, an even level and an echo canceller made for calls. It sounds natural and
-steady, a little duller than the assistant's stream (little over 4 kHz). "Call microphone" (Features, under Drop In)
-switches back to the assistant's stream, brighter and with more of the room. Should the call microphone stop during a
-call, the assistant's takes over at once. The Echo 2 and the Echo Dot 5 send the assistant's stream for now (they have
-the call processing too, but it has not been tried on them yet); the Echo Shows and the Echo Input have only the
-assistant's.
+**Your side's sound.** Every Echo sends what Amazon's own calls sent: the front end's call processing, with noise
+reduction, an even level and an echo canceller made for calls. It sounds natural and steady, a little duller than the
+assistant's stream (little over 4 kHz), and it carries across a room; there is no setting for it. The Echo Shows and
+the Echo Input do it as their own calls did (Android's call mode, the call path of Amazon's front end inside the audio
+system, the wake word recorded beside it for the call). Should the call processing stop during a call, the assistant's stream
+takes over at once. Measured on the Echo Dot 2, 3 and 5; run on the Echo Show 5; on the Echo 2, Echo Show 5 2nd gen,
+Echo Show 8 and Echo Input from their firmware, not tried yet. At the end of every call the log says what went to the
+other side (`call: sent ...`: which microphone, how much of the call this side talked, at what level in and out, the
+gain, and how much went out without being turned down).
 
 **Echo.** The Echo puts Amazon's audio front end into its call mode, whose echo canceller works on the other side's
 voice. What it leaves would still come back to the other Echo, so an Echo sends its room only while someone there
@@ -411,9 +432,10 @@ Bluetooth speaker) as read from their firmware, not tried on them yet ([docs/re-
   Assistant's "Bluetooth pairing" switch, as for music. A phone paired before the switch was on must be paired again:
   a phone looks at what the Echo offers only when it pairs. While it is on, every phone paired with the Echo sends its
   calls here whenever it is connected.
-- **A call comes in**: the Echo rings with its call animation (the phone rings too). The action button answers, and
-  the call talks through the Echo's speaker and its call microphone, with Amazon's echo cancelling for calls ("Call
-  microphone" under Drop In). The action button, "<wake word>, stop" or "hang up" end it.
+- **A call comes in**: the Echo rings with its call animation (the phone rings too). The action button or
+  "<wake word>, answer" (Drop In's words, "Answering by voice"; no setting needed here) answers, and
+  the call talks through the Echo's speaker and Amazon's call processing (above). Those words answer in any request while it rings, a question Home Assistant asks back
+  too: an "accept" meant for it answers the phone instead. The action button, "<wake word>, stop" or "hang up" end it.
 - **Where a call talks is the phone's choice**, as with a car kit: a call answered on the phone talks on the Echo when
   the phone sends its audio over Bluetooth (most do for a connected hands-free device), and the phone's audio picker
   moves it back to the handset. A paired phone can so turn on the Echo's microphone for its call ([SECURITY.md](SECURITY.md#bluetooth)).
@@ -431,6 +453,10 @@ Bluetooth speaker) as read from their firmware, not tried on them yet ([docs/re-
   waiting call you do not answer stops when the caller gives up (or answer or reject it on the phone).
 - **Only for calls**: the Echo's microphone goes to the phone only while the phone has a call (or one dialled or
   answered here); an audio link the phone opens without one (its voice assistant, an app's) is refused.
+- **One phone at a time**: the first device that connects for calls has the Echo's calls. A phone takes that place
+  from a device that is no phone and has no call (an Android TV box paired for music connects for calls too, and
+  most have no setting against it). Another phone waits and gets the place when the first disconnects; a device
+  that is no phone is turned away until it connects again.
 - **Do not disturb** and the microphones off: the Echo does not ring, the phone does; "Phone call" still says
   `ringing`. One call at a time on the Echo: during a Drop In a phone's call stays on the phone.
 - **Volume**: the Echo plays a call at its call volume: the volume, or "Call volume" (Sound) with separate volumes.
@@ -529,7 +555,7 @@ Beyond the README's two figures:
   name, author and a line about it. **Use** sets its animations, only those or all of them (the rest back to
   Amazon's), and applies. A pack travels with its designs: as a `.ringpack` file (Export, Import) or with "Copy
   models". Up to 50 packs; their designs count towards the 100.
-- **Light ring live** (Echo Dot 3, Echo Dot 2, Echo 2 and Echo Dot 5; settings page, Lights, "Live from Home Assistant", off by default): the
+- **Light ring live** (Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5 and Echo 4; settings page, Lights, "Live from Home Assistant", off by default): the
   Echo draws its ring itself, from Home Assistant, in any colour on any LED, up to 30 pictures a second, and plays your
   designs at once, without Apply. In layers, the lowest first:
   - "Light ring" (the light above) in its exact colour instead of the nearest of the set, fading when it changes
@@ -588,11 +614,15 @@ Beyond the README's two figures:
 - **Echo Show 5 (both generations) and Echo Show 8**: no ring; its lights run along the bottom edge of the screen as the ring laid out in a line (the
   talker's side always in the middle: two microphones tell directions apart too poorly to turn it). The band keeps
   that strip of the screen for itself, 10 pixels by default ("Light band" on the settings page; 0 gives the whole
-  screen to the apps and shows no band), so an app shown on the screen is never covered. The light "Light ring" works
+  screen to the apps and shows no band), so an app shown on the screen is never covered. Its patterns are drawn for
+  the band, smoothly (listening swells with how loud you speak); the settings page shows Amazon's patterns as the
+  ring's twelve LEDs all the same, since that is what a design of your own starts from. The light "Light ring" works
   there too, in any colour, and so do your own designs: each shows on the band as the ring's twelve LEDs in a row,
-  the side that faces the talker in the middle, never turned (the settings page draws and edits them that way on
-  these models, and Apply shows them at once). A design made on a Dot works on the band and the other way round;
-  the designer's Ring / Band switch shows a design either way on any Echo.
+  blended smoothly into each other, the side that faces the talker in the middle, never turned (the settings page
+  draws and edits them that way on these models, and Apply shows them at once). Every change on the band fades over
+  a fraction of a second, a design's steps too, so a design that blinks hard on a Dot blinks a little softer here. A
+  design made on a Dot works on the band and the other way round; the designer's Ring / Band switch shows a design
+  either way on any Echo.
   Your words, the reply and timers can show on the screen too: [The screen](#the-screen-echo-show), "Words and timers".
   The volume of voice replies shows in cyan, as on the Dots. The screen wakes for the band and sleeps 5 minutes after the last light (1 minute with
   the microphones off or in Do not disturb); the Screen page's **Screen sleeps after** changes the 5 minutes (0 keeps
@@ -732,7 +762,10 @@ profile (the person icon), **Long-lived tokens**, **Create**, and on the Echo's 
 **Connect…** and paste it. The page sends it sealed for that Echo, which keeps it and never shows it again. The
 address, left empty, is taken from the Music Assistant that plays on the Echo when you save (port 8095) and kept:
 the token only ever goes there, so a Music Assistant that moves needs **Connect…** again (or its address given).
-Until then those tabs say how to connect.
+Until then those tabs say how to connect. A Music Assistant behind a proxy that serves HTTPS is given as
+`https://<name>` (or `wss://`, port 443 unless you name one): the Echo then talks to it over TLS, its certificate
+checked as for Home Assistant's media ("Check HTTPS certificates"). `http://` and `https://` of one host are two
+addresses: switching between them takes the token again.
 
 ## Music
 
@@ -766,7 +799,9 @@ one Echo. The log says
   Connecting and disconnecting play a chime and, like stock Alexa, "Connected to <phone>" / "Disconnected from
   <phone>": Home Assistant speaks those words, and only once "Allow the device to perform Home Assistant actions" is
   ticked in the Echo's ESPHome options (Settings → Devices & services → ESPHome → the Echo → Configure). Without it
-  you hear the chime only. "Bluetooth announcements" on the settings page turns both off and picks their language.
+  you hear the chime only. The two are settings of their own: "Bluetooth announcements" on the settings page turns the
+  words off (and picks their language), the sounds "Bluetooth connected" and "Bluetooth disconnected" (Sounds) turn
+  the chimes off; any one can be off with the others on.
 
 ### Even volume steps
 
@@ -860,6 +895,88 @@ On by default. "Bluetooth proxy" (settings page, Features) switches it off: the 
 proxy, so Home Assistant sets up no scanner for it, and the Echo stops scanning and refuses connections. Disabling the
 Echo's Bluetooth entries in Home Assistant is not enough: the proxy is no entity, and advertisements keep coming.
 Bluetooth audio from phones, the Bluetooth speaker and the setup from a phone (Improv) keep working with it off.
+
+## Thread and Zigbee (Echo 4)
+
+The Echo 4 has a Thread and Zigbee radio (a Qorvo GP712). Amazon's own Thread border router, its Thread service and
+its Zigbee hub are stopped on every Echo 4 with hassmic, whatever you choose here. The settings page's **Thread &
+Zigbee** page picks what the radio is for, one at a time (the radio has one channel):
+
+| Setting | What runs on the Echo | What you set up in Home Assistant |
+|---|---|---|
+| Off (default) | nothing | nothing |
+| Thread, **border router** | a Thread border router of its own (OpenThread's, built for the Echo): it runs a Thread network, or joins yours, and routes it onto your Wi-Fi | Settings → Devices & services → Add integration → **OpenThread Border Router**, with the URL the page shows (`http://<echo>:28933`). It then appears in the Thread integration, and Matter devices on Thread commission through it |
+| Thread, **router** | one more router of a Thread network another border router runs: it extends that network's reach near the Echo | nothing: give the Echo that network's dataset on the page (Join a network) |
+| Thread, **remote radio** | only the radio, for a border router of your own on another machine | not Home Assistant's add-on, see below |
+| Zigbee, **coordinator** (default) | a Zigbee network of its own, run by a Zigbee stack written for the Echo ([docs/zigbee.md](zigbee.md)), which answers as a ConBee II does | **ZHA** finds it by itself (Settings → Devices & services shows it as discovered); by hand: ZHA, "Enter manually", radio type deCONZ, serial port `socket://<echo>:28935`. Or **Zigbee2MQTT**: `serial: port: tcp://<echo>:28935`, `adapter: deconz` |
+| Zigbee, **router** | one more router for a Zigbee network another coordinator runs (ZHA's, Zigbee2MQTT's, a Hue bridge's): it joins the network you pick on the page from those it heard, or the first that lets it, and relays for the devices near it; battery-less Green Power switches (Friends of Hue, Hue Tap) in its range reach ZHA through it | open joining on that network ("Add device" in ZHA) within a minute of choosing Router; it shows up as "hassmic Echo 4 Zigbee router". A Green Power switch: "Add device" in ZHA, then press the switch near the Echo |
+| Zigbee, **remote radio** | only the radio, for Zigbee2MQTT's experimental zoh adapter | Zigbee2MQTT 2.1.3 or later: `serial: port: tcp://<echo>:28934`, `adapter: zoh` |
+
+With Thread the page shows the network the Echo is on (its name, channel, how many routers) and three buttons: **New
+network** (one of its own, with a random key), **Join a network** (paste a network's dataset: in Home Assistant,
+Settings → Devices & services → Thread → Configure, the network's ⋮; it goes to the Echo sealed, as a Wi-Fi password
+does, and the Echo never shows it again) and **Leave**. **Share the network…** shows a 9-digit code for 2 minutes
+that a phone's Thread app (Google Home, Apple Home) can use to take the network, so devices it adds join it; the
+network's key itself stays on the Echo.
+
+The border router has the features of Thread 1.4: it routes between Thread and your home network, registers the
+devices' services for Home Assistant, carries Thread over the Wi-Fi to other border routers (TREL) and Thread's
+multicast across your network (Matter groups). Two are off until you switch them on:
+
+- **Thread devices reach IPv4 (NAT64):** Thread devices can reach IPv4 addresses, the internet included, through the
+  Echo. Matter devices need none of it to work with Home Assistant.
+- **Your router's IPv6 prefix for the Thread network:** where your router delegates IPv6 prefixes, the Thread network
+  gets one of them instead of a private one, so its devices are addressed like the rest of your home.
+- **Sleepy devices on a schedule (CSL)** (experimental; border router or router, our radio program): devices that
+  sleep and wake at moments of their own (CSL, some Thread 1.2+ sensors) can use the Echo as their parent. The
+  Echo's radio chip cannot do it as Amazon set it up; the Echo then loads a kernel module of its own that gives the
+  radio program the chip's own clock and makes the chip answer those devices with the acknowledgements they expect,
+  and its border router sends at their moments. The radio page's **Sleepy devices (CSL)** says whether it is on or
+  why not (the module could not hook the radio driver, a firmware this build does not know). Tried with one sleepy
+  device (an nRF52840 board on Nordic's OpenThread, waking every 500 ms): every message reached it, about a quarter
+  of a second each on average (it hears only at its moments). Off: those devices pick another parent, as before.
+
+Under Thread and Zigbee runs the **radio program**: ours by default (OpenThread's, on Qorvo's own library for the
+chip), which has the transmit security and timing Thread 1.2 and later ask of a radio; or Amazon's, from the Echo's
+firmware, which lacks them. Where ours keeps failing, the Echo switches to Amazon's by itself until it restarts, and
+the page says so. With ours, Home Assistant's OpenThread Border Router add-on should take the Echo as its remote
+radio (not tried yet). A border router added to Home Assistant with no network yet
+gets Home Assistant's preferred one, or makes a new one, from the integration itself.
+
+With Zigbee the page shows the network (channel, PAN ID, how many devices and children), whether a host is
+connected (coordinator) or whether the trust center gave the Echo a key of its own (router), and buttons to open
+joining for 3 minutes and, for a router, to leave its network and look for another. A router lists the networks it
+heard, and **Join this one** keeps it to that network (it leaves another it is on). The coordinator's **New network
+key…** gives the network a new key: every device gets it, and the network switches 20 s later. Make a new backup in
+ZHA afterwards (Settings → Devices & services → Zigbee → Configure → Create backup); until then a restart of Home
+Assistant reports changed radio settings: keep the radio's, never restore the older backup.
+
+Who may connect: the border router's API (28933), the radio (28934) and the Zigbee coordinator (28935) let in only the
+address Home Assistant's ESPHome connection to this Echo comes from, and one more address you can name on the page
+("Also let in": Zigbee2MQTT or a border router on another machine). Whoever reaches the border router's API can read
+the network's key; whoever reaches the coordinator runs the Zigbee network.
+
+What it costs, and what it cannot do yet:
+
+- As Amazon set it up, the Echo 4's radio chip cannot answer Thread 1.2's newer frames with the acknowledgements
+  they need (enhanced acks), so a device that sleeps on a schedule of its own (CSL, a few Thread 1.2+ sensors) picks
+  another parent, unless **Sleepy devices on a schedule (CSL)** (above, experimental) is on. Routers and ordinary
+  sleepy devices are not affected. Our own radio program has the transmit security and timing
+  Thread 1.2 asks of a radio; Amazon's (**Radio program**: Amazon's) lacks both, and Home Assistant's OpenThread
+  Border Router add-on refuses a radio without them. Whether the add-on takes the Echo's radio with our program has
+  not been tried yet. A border router here on the Echo is the better way anyway: the radio's timing stays on the
+  Echo, where Wi-Fi's delays do not reach it. For otbr-agent of your own:
+  `socat pty,link=/dev/ttyEcho,raw tcp:<echo>:28934` and the radio URL `spinel+hdlc+uart:///dev/ttyEcho` (add
+  `?skip-rcp-compatibility-check` with Amazon's program).
+- **The Zigbee stack is new.** It has been tested with Home Assistant's own ZHA libraries and Zigbee2MQTT's, against
+  Zigbee2MQTT's own Zigbee stack, and on the Echo's radio, but not yet with Zigbee devices of other manufacturers
+  joining it: try it with a device or two before you move a whole network. What it leaves out (Green Power switches
+  that need an answer from the proxy, among a few others) is in [docs/zigbee.md](zigbee.md).
+- ZHA's backup restores onto the Echo's coordinator (tried with the Echo's own backup); a backup of another
+  coordinator (a ConBee, a SkyConnect) has not been tried yet.
+- The radio over the network is timing-sensitive: a remote radio on a Wi-Fi with long delays loses frames, and a host
+  that loses its connection sends nothing until it reconnects.
+- A factory reset forgets the Thread network along with everything else.
 
 ## In Home Assistant
 
@@ -1040,7 +1157,9 @@ change counts. Tried in one flat for a few minutes and one night, where it mostl
   relying on it. On the Echo Dot 2 and Echo 2 also when the router changes speed (the Echo Dot 3, Echo Dot 5 and Echo Show 5
   allow for that).
 - **Through a kernel module of ours**: the Wi-Fi drivers do not report what this needs. Loaded only once you switch it
-  on (within 10 s), then until the Echo restarts. Where Wi-Fi going off and on reloads the driver (seen on the Echo
+  on (within 10 s), then until the Echo restarts.
+  Should loading it ever bring the Echo down, it is not loaded again after that restart until you switch Wi-Fi motion
+  off and on (from the version of 2026-11-27 on). Where Wi-Fi going off and on reloads the driver (seen on the Echo
   Show 5), the module hooks the new one by itself (from the version of 2026-11-17 on, once the Echo restarted; not yet
   seen on an Echo); should no frame reach it for a minute, the sensor shows unknown and the log says why.
 - ESPHome only. It does not use the microphones; muting does not stop it.
@@ -1308,7 +1427,8 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
   setting without that question. It says which of the three levels this Echo has (complete, without its
   SELinux wall, without SELinux at all), what stays in place, and how to close the gap on your model (run
   `scripts/install-system.sh` again; on the Echo Shows that flashes the boot image again, from fastboot as at the first
-  install; the Echo Dot 5 is built and flashed again from its firmware ZIP). A community wake word engine stops with
+  install; the Echo Dot 5 is built and flashed again from its firmware ZIP; the Echo 4 from its firmware bundle, by
+  Firebreak). A community wake word engine stops with
   the switch (no wake word, the page says why and what to do) and cannot be chosen while it is off.
 - **The sandbox's state line** at the top of the Plugins page: "Sandbox: complete" (each plugin in the plugins' own
   SELinux domain, which a system install from 2026-11-22 on has), "without its SELinux wall" (in hassmic's domain: a

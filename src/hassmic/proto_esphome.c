@@ -97,6 +97,7 @@
 #include "noise.h"
 #include "pb.h"
 #include "sendspin.h"
+#include "radio.h"
 #include "clock.h"
 #include "update.h"
 #include "wifimotion.h"
@@ -192,6 +193,9 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
+                                         * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
+                                         * PR #195 it was: the new run was stopped and asked for again, two starts each time */
 static int stt_run;                     /* lock held: the run asked for starts at STT (local wake word, a follow-up): the
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[1024];              /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
@@ -311,13 +315,17 @@ static void print_mdns_to(FILE *f)
             "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=2025.5.0</txt-record>\n"
             "    <txt-record>platform=hassmic</txt-record><txt-record>network=wifi</txt-record>\n"
             /* with a key Home Assistant asks for it when the device is added; without, it adds the device and sets one */
-            "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s</service-group>\n",
-            node_name(), core_port, mac_plain(), core_name, have_key ? "api_encryption" : "api_encryption_supported", ss);
+            "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s%s</service-group>\n",
+            node_name(), core_port, mac_plain(), core_name, have_key ? "api_encryption" : "api_encryption_supported", ss,
+            radio_mdns_service());     /* the Zigbee coordinator, where it runs: ZHA discovers it (radio.c) */
 }
 
 static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
-/* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes (avahi notices). */
+/* The service file main.sh wrote at boot names the encryption state and the Zigbee coordinator: rewrite it when either
+ * changes (avahi notices). */
+static void mdns_refresh(void);
+void esphome_mdns_refresh(void) { mdns_refresh(); }
 static void mdns_refresh(void)
 {
     const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
@@ -1036,7 +1044,9 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == SWITCH_COMMAND && key == KEY_SOUND_DETECTION) { core_sound(on); settings_save(); send_setting(key); return; }
     else if (type == SWITCH_COMMAND && key == KEY_WIFI_MOTION_ON && wifimotion_present()) {
-        wifimotion_enable(on); settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
+        int was = wifimotion_enable(-1);
+        wifimotion_enable(on); if (on && !was) wifimotion_switched_on();
+        settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
     }
     else if (type == NUMBER_COMMAND && key == KEY_WIFI_MOTION_SENS && wifimotion_present()) {
         wifimotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
@@ -1676,6 +1686,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START) error_ended = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -1703,6 +1714,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0); }
         break;
     case EV_RUN_END:
+        if (error_ended) { error_ended = 0; break; }
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
         break;
@@ -1716,14 +1728,17 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             cancelled = 1; core_run_over(); break;
         }
         tts_expected = 0;
+        /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
+         * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
+         * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
         /* Another satellite reported the same wake word first (Home Assistant takes the first per phrase in 2 s): not
          * this Echo's turn, and nothing went wrong, so no error ring */
         if (!strcmp(code, "duplicate_wake_up_detected")) {
-            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); break;
+            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
         }
         /* nothing said: no failure to show (core_no_speech) */
-        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); core_no_speech(); break; }
-        log_private("pipeline error: %s", text); core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
+        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); error_ended = core_no_speech(); break; }
+        log_private("pipeline error: %s", text); error_ended = core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
     }
 }
 
@@ -1938,7 +1953,7 @@ static void entities_changed(void)
 
 /* lock held.  The time, from Home Assistant (clock.c): asked on each link with the device key once it subscribes, and
  * again on its pings every 6 h (it pings every 20 s or so).  Only that link: the clock decides which certificates
- * curl takes, so nobody else on the network may move it */
+ * tls.c takes, so nobody else on the network may move it */
 #define TIME_ASK_MS (6LL * 3600 * 1000)
 static long long time_asked;
 static void ask_time(int c, int force)
@@ -2381,7 +2396,25 @@ static void dropin_result(const char *result)   /* lock held */
 static void phone_changed(void) { send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING); }
 
 static int keyed(void) { return have_key; }            /* lock held */
+
+/* lock held: Home Assistant's own addresses, for the radio's ports (radio.c).  With a device key set only the links
+ * that hold it (a stranger on the LAN may connect to the API port, but not with the key); before that every link that
+ * subscribed to states, which is what Home Assistant's integration does first */
+static int peers(uint32_t *addr, int max)
+{
+    int n = 0;
+    for (int c = 0; c < MAX_CLIENTS && n < max; c++) {
+        struct sockaddr_in a; socklen_t l = sizeof a;
+        if (clients[c].fd < 0 || (have_key ? !clients[c].keyed : !clients[c].states)) continue;
+        if (getpeername(clients[c].fd, (struct sockaddr *)&a, &l) || a.sin_family != AF_INET) continue;
+        int dup = 0;
+        for (int i = 0; i < n; i++) dup |= addr[i] == a.sin_addr.s_addr;
+        if (!dup) addr[n++] = a.sin_addr.s_addr;
+    }
+    return n;
+}
+
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers };
