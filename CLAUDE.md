@@ -1767,7 +1767,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   core's patterns, mouth on the reply's level, clock with HA's tz, bottom line), `drawer.c` (pulled from the top over
   anything: over an app a SurfaceControl.screenshot under it and hassmic's home activity brought up, closed with
   nothing chosen it relaunches that app; Home, Face, Music, DND, Screen off, what plays, volume; no apps), `music.c` (rail: Playing from Sendspin's metadata/artwork/controller, Queue, Library with
-  drill-down, Search with the keyboard, Speakers with groups and volumes; lists by "ml" requests, pages of 60).  The
+  drill-down, Search with the keyboard, Speakers with groups and volumes, Party only while Music Assistant's Party
+  plugin lets guests in: its join address as a QR code (Nayuki's `src/third_party/qrcodegen/`, MIT, NOTICE's part for
+  the Shows; whole pixels a module), "keep 1" holds the screen on (`screen_keep_on`); lists by "ml" requests, pages of 60).  The
   home app: the page's Screen page (`POST /api/screen`, `state/screen_home`; the apps the UI listed at start, "app"
   lines), else Kiosk Satellite where installed ("kiosk", root's `kiosk-app` mark), else the face; a new choice applies
   at once; relaunched 3x a minute at most, not while our own screen was asked for.  One app_process: `scripts/device/screen.dex`
@@ -1811,7 +1813,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   client id (`sendspin_client_id`) or has it as an output protocol; its queue by `get_active_queue`.  Digested into the
   UI's lines (scene.h: ma, pl, pq, qc, L/I/E, img, merr), `pl` written only when it changes; group with set_members
   (group/ungroup where unknown), images from `/imageproxy/<proxy_id>?size=` (80/160/256/512, `fmt=jpeg`, the token
-  along).  `json.c` is a token reader (no DOM copies, depth 64; `tests/unit/json_test.c` fuzzes it).
+  along); `party/url` + `party/config` (the Party plugin; asked at login, on `providers_updated`, and as the UI says
+  "mparty": once a minute on the music pages, every 10 s on Party; an unknown command: every 10 min) into "party" /
+  "party-", the join code never logged.  `json.c` is a token reader (no DOM copies, depth 64; `tests/unit/json_test.c` fuzzes it).
   `tests/fake_ma_api.py`: a stand-in MA server.
 - **Light band** (`ring_band.c`, the Echo Show's `RING` in device.mk instead of `ring.c`): the same `ring.h` drawn as a
   band along the bottom of the screen, every pattern as the Dots' ring unrolled (12 virtual LEDs blended on a

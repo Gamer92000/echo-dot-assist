@@ -3984,6 +3984,17 @@ Run in this order. Each step says what it proves.
       only at the next getTasks poll), so the last frame now stays until the app is in front.  Not yet on the device:
       the rest of this round (the drawer over an app, the screenshot's orientation, a fling with a real finger, image decoding
       off the UI thread, goToSleep/wakeUp, a real MA token).
+      Party tab (2026-11-29, PC only): Music Assistant's Party plugin (stable's `providers/party`, read: `party/url`
+      registered with scope providers read, null while guest access is off; `party/config` its party_name, qr_text,
+      anti_burn_in; the join URL `<external url|base url>/?join=<code>`, or app.music-assistant.io's with remote access;
+      no event for either, so asked: at login, as the music pages open and once a minute there, every 10 s on the tab,
+      at once on `providers_updated`, at most every 10 min where the command is unknown).  A sixth rail tab only while
+      there is an address; the code by Nayuki's qrcodegen 1.8.0 (MIT, vendored unchanged; NOTICE's part for the Shows),
+      low error correction boosted, whole pixels a module (the Show 5, 470 rows: 11 px, version 3 for a 40-byte address); "keep 1"
+      holds the screen on as timers do (ring_band.c's HOLD_MS).  ui_test.c: the image module for module against
+      qrcodegen and in the frame; fake_ma_api.py: the lines, nothing logged of the code, no plugin, too long;
+      uishot's music_party decoded by zxing-cpp.  Not yet: a real Music Assistant with the plugin, a phone scanning
+      the Show's screen.
       Open items, one list: docs/re-checkers.md "What a port needs".
 - [~] Echo Show 8 1st gen (`crown`, 2026-10-13; `docs/re-crown.md`). Same platform as checkers: MT8163, Android 7.1.2,
       kernel 4.9.77, RT5616, gating latch, MT7668; Fire OS 6.5.7.0 NS6570 (6074). `libpryon.so` 2.41 (newer than the

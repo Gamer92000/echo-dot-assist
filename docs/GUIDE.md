@@ -737,7 +737,7 @@ satellite of its own has to run without its microphone (as a display) while hass
 
 ### Music Assistant on the screen
 
-The music page has five tabs down its left side, and the face's button above them goes back to the face.
+The music page has five tabs down its left side (six during a party), and the face's button above them goes back to the face.
 
 - **Playing**: the cover, title, artist and album; where the track is (drag the bar to move in it); shuffle,
   previous, play/pause, next, repeat (tap again: one track, then off); the group's volume. "Playing on" at the top
@@ -753,6 +753,11 @@ The music page has five tabs down its left side, and the face's button above the
   add it or take it out (a speaker without a circle cannot play together with this Echo, as Music Assistant says).
   Each one's volume beside it, the whole group's on top. Long press a speaker: play what it plays here instead.
   Joined to another speaker's group, the page says so, with **Leave**.
+- **Party**: only while Music Assistant's Party plugin lets guests in (its **Guest access** on): the plugin's QR code,
+  big, with the party's name and words and the address beneath it. Guests scan it with a phone's camera and add songs
+  to the queue, no app or account. The screen stays on while this tab is in front; with the plugin's anti burn-in on,
+  code and words change sides every 10 minutes, as on its own dashboard. Guest access switched off, the tab goes
+  within 10 seconds; a new code (the plugin makes one when the last ran out, 8 hours by default) shows within a minute.
 - A long press on anything in the library or the results: **Play now**, **Play next**, **Add to queue**, **Start
   radio**. Tapping a song plays it at once.
 
@@ -766,6 +771,11 @@ Until then those tabs say how to connect. A Music Assistant behind a proxy that 
 `https://<name>` (or `wss://`, port 443 unless you name one): the Echo then talks to it over TLS, its certificate
 checked as for Home Assistant's media ("Check HTTPS certificates"). `http://` and `https://` of one host are two
 addresses: switching between them takes the token again.
+
+The Echo sees what the token's user sees. To show only some speakers on an Echo Show, make a user of its own in Music
+Assistant (Settings, user management) with the role "user" (an admin sees every speaker whatever its filter), allow it
+those speakers and the Echo itself, log in as that user and make the long-lived token there. Music Assistant leaves the
+other speakers out of what that user is told: it hides them from the Echo, it is no lock on them.
 
 ## Music
 

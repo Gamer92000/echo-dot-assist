@@ -460,6 +460,15 @@ static void front_tell(struct scene *s)
     s->front_sent = f; send(s, "front %d", f);
 }
 
+/* "keep" to hassmic: the Party tab's QR code in front (music.c), for guests across the room: the screen stays on
+ * (ring_band.c's timeout, as for timers) until it is not */
+static void keep_tell(struct scene *s)
+{
+    int k = is_home(s->top) && s->view == V_MUSIC && !drawer_open(s) && music_party_shown(s);
+    if (k == s->keep_sent) return;
+    s->keep_sent = k; send(s, "keep %d", k);
+}
+
 /* The activity in front.  An app gone while one is the home app (it ended, crashed, or Back left it): it comes back,
  * three times a minute at most, unless our own screen was asked for. */
 void scene_top(struct scene *s, const char *pkg, long long now)
@@ -470,7 +479,7 @@ void scene_top(struct scene *s, const char *pkg, long long now)
     snprintf(s->top, sizeof s->top, "%s", pkg);
     if (!is_home(pkg)) scene_active(s, "%s in front", pkg);     /* (here: scene_prepare draws nothing behind an app, and
                                                                    the log would not say what ended the clock) */
-    front_tell(s);
+    front_tell(s); keep_tell(s);
     if (!is_home(pkg)) {                                        /* the app is in front: what held its place goes */
         s->leaving_until = 0;
         if (s->mp_gave) { s->mp_gave = 0; s->view = V_FACE; }   /* (the music page given back: the face under the app) */
@@ -820,6 +829,7 @@ struct rect scene_prepare(struct scene *s, long long now, int *next_ms)
     }
     if (home_new) home_apply(s);
     music_page_tick(s, now, &wake);
+    keep_tell(s);                                               /* (before any frame that is not drawn: an app over it) */
     /* the app's picture: while the drawer is out over it, and while the app launched from it is on its way; never
      * again under a later one */
     if (s->backdrop.px && !(s->dr.from_app && drawer_open(s)) && s->leaving_until <= now) scene_backdrop(s, NULL, 0, 0);

@@ -41,8 +41,8 @@ int  screen_band(const void *argb, int w);
  * screen_words_on, _hold, screen_timers_on: the settings "Speech on screen", "Speech stays for" (s, 0 until the next
  * request), "Timers on screen"; -1 where there is no screen; set < 0 reads.
  * screen_timers_changed (lock held): the core's running or ringing timers changed (core_timers_running); told now, not
- * at the next once-a-second look.  screen_keep_on: a timer runs (not paused) or rings and timers show: the screen
- * stays on (ring_band.c's timeout) */
+ * at the next once-a-second look.  screen_keep_on: a timer runs (not paused) or rings and timers show, or the UI
+ * shows Music Assistant's party QR code (its "keep 1"): the screen stays on (ring_band.c's timeout) */
 enum { SCREEN_WORDS_RUN, SCREEN_WORDS_HEARD, SCREEN_WORDS_REPLY, SCREEN_WORDS_IDLE };
 void screen_words(int what, const char *text);
 int  screen_words_on(int set);

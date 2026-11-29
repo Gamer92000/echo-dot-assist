@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Music Assistant's party code on the Echo Show
+
+- **The Echo Show can show Music Assistant's party QR code.** With Music Assistant's Party plugin letting guests in,
+  the music page gets a sixth tab, Party: the plugin's QR code, big, with the party's name and the address under it.
+  Guests scan it with their phone's camera and add songs to the queue, no app or account needed. The screen stays on
+  while the tab is in front, the plugin's anti burn-in moves code and words from side to side every 10 minutes as on
+  its own dashboard, and the tab goes away again once guest access is switched off. It needs the Music Assistant
+  token on the settings page, as the library does. Tested on the PC; not yet on an Echo Show with a real Music
+  Assistant.
+- **Fewer speakers on an Echo Show**: the guide now says how. Give the Echo a Music Assistant user of its own, limited
+  to the speakers it should list, and make its token as that user.
+
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
 - **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured
