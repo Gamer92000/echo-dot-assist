@@ -3699,6 +3699,25 @@ Run in this order. Each step says what it proves.
       (no "capture held up" line, the front end's ms); which model the reporter has (the code path cited is the
       Shows'); the Dots' mixer queue depth behind `MixerGetBufRec` is unknown, their 150 ms read may have lost audio
       too.
+- [~] Noise reduction lost audio after the wake word (2026-11-29, GitHub issue #261; Echo Dot 2 on a build of
+      2026.11.24 with a recorder of micRaw beside micAsr, microWakeWord, "Wake word in the request" on).  micRaw minus
+      micAsr over one request: 0, -256, 0 samples with noise reduction off, 2048, 3072, 1792 (128, 192, 112 ms) with
+      High; the envelopes line up until ~0.4 s after the word's end, then micAsr jumps ahead by 100-140 ms; follow-ups
+      (no replay) lost nothing.  The capture thread did RNNoise's warm-up (1 s of the ring) and the replay (from 100 ms
+      ahead of the word: mww's begin = end - 1 s, plus the tail) in one block: ~2.1-2.6 s of audio at 1.8 ms a 10 ms
+      frame (the Dot's 2755 ms for 15.1 s) = ~0.4 s, past what the mixer queues behind `MixerGetBufRec` (unknown, issue
+      #77 said so: by this ~0.25-0.3 s), which drops the rest.  Now (`tx_pump`): with a local wake word every sample
+      for the pipeline goes from the ring through one cursor (`tx_pos`; the warm-up `warm_pos`/`warm_end` first,
+      `mic_begin` sets it), as far as a token bucket of the capture thread's time allows (half of each block's time,
+      `TX_BURST_NS` 50 ms banked, measured by the monotonic clock: the mixer drains by it); the rest in the next blocks,
+      the live stream behind it in the ring (4 s).  On the Dot 2 that is 2.75 times real time, ~1.5 s to catch up
+      ("mic: the ring's audio caught up with the live stream after N ms"); pieces of 1024 from the stream's start as
+      before (the share stops between pieces only), so a PC sends what it did.  -w remote (no ring) as before.  Any
+      block the capture thread took 100 ms or more for is said (`CAP_HELD_MS`, a line a second: "capture: a block took
+      N ms to handle"); the mixer says nothing when it drops.  Test: fake_ha_esphome_timers.py with
+      `HASSMIC_FAKE_DENOISE_US=1800` (the Dot 2's cost slept per frame) and the wake word in the request: 326 ms in
+      one block before, under 150 after.  Open (device): the line on the reporter's Dot 2 and micRaw - micAsr again;
+      how long the catch-up takes there; the mixer's queue depth.
 - [x] Wake word turns that hear nothing (2026-10-19, GitHub issue #48; two Dot 2 on 2026.10.17.151309: 4
       `stt-no-text-recognized` in 5 days, each with `anim_start_error_short`).  That code (HA's STT returned no text)
       now goes to `core_no_speech`: the run ends as after RUN_END, no error ring, whoever started it (wake word,

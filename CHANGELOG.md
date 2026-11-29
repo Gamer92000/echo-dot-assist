@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Noise reduction no longer loses the start of the command
+
+- **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured
+  by PatrickGlet on an Echo Dot 2). Noise reduction first listens to the second before the request, and the Echo then
+  sends what was said since the wake word; on a Dot 2 that took about 0.4 s of the part of hassmic that reads the
+  microphone, longer than Amazon's audio service keeps the microphone's audio waiting, so 80 to 190 ms right after the
+  wake word were lost: with "Wake word in the request" on, the first sounds of the command ("wie spät" heard as "wie
+  wählst"). Now that work is spread over the next moments, half of the time at most, and catches up within a second or
+  two (tested on the PC at a Dot 2's cost; not yet on a Dot 2 itself). The log says when a block of the microphone's audio took long enough that some may have been
+  lost.
+
 ## 2026-11-29 — The wake word keeps working after many in a row
 
 - **The Echo no longer stops hearing its wake word after a burst of them** (PR #243, by heyuhang0). Amazon's wake

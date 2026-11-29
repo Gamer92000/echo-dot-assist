@@ -283,7 +283,12 @@ static uint64_t barge_from;                         /* under lock: where that wa
 static uint64_t replay_from;                        /* under lock: the pipeline just started from a wake word that ended
                                                       * here; the capture thread sends the ring from the end of the word's
                                                       * tail (word_tail_end) ahead of the live stream, which waits until
-                                                      * that is known (stream_ring).  0: nothing to send */
+                                                      * that is known (tx_pump).  0: nothing to send */
+static int tx_on;                                   /* under lock, local wake word: the pipeline's audio goes from the
+                                                      * ring (tx_pump), tx_pos the next sample it gets */
+static uint64_t tx_pos;
+static uint64_t warm_pos, warm_end;                 /* under lock: what of the ring RNNoise has yet to hear first */
+static long long tx_behind_ms;                      /* under lock: since when the stream is behind the ring, 0 not */
 static struct micgain mic_gain;                     /* under lock: gain of what the pipeline hears (micgain.h) */
 static int mic_fresh;                               /* under lock: a pipeline started, the gain has not seen it yet */
 static float keyword_db = 1;                        /* under lock: rms of the last wake word, dBFS */
@@ -300,6 +305,18 @@ static int end_mode;                                /* under lock: setting end_o
 static int mic_denoise;                             /* under lock: noise reduction ahead of the gain (micdenoise.h):
                                                       * 0 off, 1 low, 2 medium, 3 high */
 static long long denoise_ns; static unsigned denoise_frames;   /* under lock: its cost in the running pipeline */
+/* HASSMIC_FAKE_DENOISE_US: microseconds every 10 ms frame of RNNoise takes on top, for tests: a Dot 2's ~1.8 ms
+ * (2755 ms of CPU for 15.1 s of audio, PLAN.md "Noise reduction") on a PC that takes 0.1 */
+static int fake_denoise_us = -1;
+static size_t denoise_run(const int16_t *in, size_t n, int16_t *out)
+{
+    if (fake_denoise_us < 0) { const char *e = getenv("HASSMIC_FAKE_DENOISE_US"); fake_denoise_us = e ? atoi(e) : 0; }
+    static size_t part;                             /* samples towards the next whole frame */
+    part += n;
+    if (fake_denoise_us > 0 && part >= MICDENOISE_FRAME) usleep((useconds_t)(fake_denoise_us * (part / MICDENOISE_FRAME)));
+    part %= MICDENOISE_FRAME;
+    return micdenoise_run(in, n, out);
+}
 static atomic_int earcon_sounding;                  /* one of our sounds plays ... */
 static atomic_llong earcon_heard_until;             /* ... and is still in the mic stream until then (mono_ms) */
 /* the last ones as spans of the capture clock in the mic stream (to: LLONG_MAX while it plays), one sound starting
@@ -1069,6 +1086,7 @@ static void pipeline_start(uint64_t from, int source)
     quiet_abort = 0;
     mic_fresh = 1;
     replay_from = from;
+    tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0;
     replay_whole = wake_in_request && from && from == kw_end && kw_begin < kw_end;
     talker_from = 0;
     /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
@@ -2127,7 +2145,7 @@ static void send_out(const int16_t *pcm, size_t n, int sound)
         if (mic_denoise) {
             struct timespec t0, t1;
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
-            m = micdenoise_run(pcm, k, out); src = out;
+            m = denoise_run(pcm, k, out); src = out;
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t1);
             denoise_ns += (t1.tv_sec - t0.tv_sec) * 1000000000LL + t1.tv_nsec - t0.tv_nsec; denoise_frames += m / MICDENOISE_FRAME;
         }
@@ -2152,30 +2170,31 @@ static int sound_in(uint64_t at, size_t n)
     return 0;
 }
 
+/* lock held: a pipeline's (or a changed setting's) first audio is at: the gain, the end and noise reduction start
+ * there.  RNNoise first hears the ring's second before it (warm_pos, warm_end: tx_pump), local wake word only */
+static void mic_begin(uint64_t at)
+{
+    micgain_start(&mic_gain, mono_ms() - last_wake_ms < 3000 ? keyword_db : 1); mic_fresh = 0;
+    mic_gain.limit_stays = 1;                       /* people speak on over the wake sound */
+    static const int denoise_db[] = { 0, 6, 9, 12 };
+    fprintf(stderr, "mic gain: talker %.1f dBFS, gain %+.1f dB", micgain_talker_db(&mic_gain), mic_gain.gain_db);
+    if (mic_denoise) fprintf(stderr, ", noise reduction %d dB", denoise_db[mic_denoise]);
+    micend_start(&mic_end, proto->end ? end_mode : MICEND_OFF, micgain_talker_db(&mic_gain), at, ring_speech);
+    if (talker_from > at) mic_end.from = talker_from;   /* the wake word sent too: not the request's speech yet */
+    mic_gain.talker_min_db = mic_end.mode ? mic_end.talker_db - micend_margin(mic_end.mode) : -1000;   /* nor the gain's */
+    if (mic_end.mode) fprintf(stderr, ", end heard here: %s", micend_names[mic_end.mode]);
+    fprintf(stderr, "\n");
+    warm_pos = warm_end = 0;
+    if (mic_denoise) {
+        micdenoise_reset(denoise_db[mic_denoise]);
+        if (core_local_wake) { warm_pos = at > CAP_RATE ? at - CAP_RATE : 0; warm_end = at; }
+    }
+    earsup_reset();
+}
+
 static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
 {
-    if (mic_fresh) {
-        micgain_start(&mic_gain, mono_ms() - last_wake_ms < 3000 ? keyword_db : 1); mic_fresh = 0;
-        mic_gain.limit_stays = 1;                       /* people speak on over the wake sound */
-        static const int denoise_db[] = { 0, 6, 9, 12 };
-        fprintf(stderr, "mic gain: talker %.1f dBFS, gain %+.1f dB", micgain_talker_db(&mic_gain), mic_gain.gain_db);
-        if (mic_denoise) fprintf(stderr, ", noise reduction %d dB", denoise_db[mic_denoise]);
-        micend_start(&mic_end, proto->end ? end_mode : MICEND_OFF, micgain_talker_db(&mic_gain), at, ring_speech);
-        if (talker_from > at) mic_end.from = talker_from;   /* the wake word sent too: not the request's speech yet */
-        mic_gain.talker_min_db = mic_end.mode ? mic_end.talker_db - micend_margin(mic_end.mode) : -1000;   /* nor the gain's */
-        if (mic_end.mode) fprintf(stderr, ", end heard here: %s", micend_names[mic_end.mode]);
-        fprintf(stderr, "\n");
-        if (mic_denoise) {
-            micdenoise_reset(denoise_db[mic_denoise]);
-            for (uint64_t i = at > CAP_RATE ? at - CAP_RATE : 0; core_local_wake && i < at; ) {   /* the ring: local wake word only */
-                size_t o = i % RING_SAMPLES, k = at - i;
-                if (k > RING_SAMPLES - o) k = RING_SAMPLES - o;
-                micdenoise_run(ring + o, k, NULL);
-                i += k;
-            }
-        }
-        earsup_reset();
-    }
+    if (mic_fresh) mic_begin(at);
     while (n) {
         size_t k = n < 1024 ? n : 1024, m;
         const int16_t *p; int held_sound;
@@ -2185,21 +2204,50 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
     }
 }
 
-/* capture thread, lock held: samples [from, to) as far as the ring has them, in send_mic's pieces of 1024 counted from
- * `from`, the ring's wrap copied over: the blocks Home Assistant gets are the same wherever the ring wraps.  Cut at the
+/* capture thread, lock held: the pipeline's audio from the ring, [tx_pos, ring_n), noise reduction's warm-up first, as
+ * far as this thread's share allows (tx_credit_ns: half of each block's time, TX_BURST_NS banked at most).  It went in
+ * one block: with RNNoise on a Dot 2 (1.8 ms a 10 ms frame) its warm-up of 1 s and a wake word in the request (1.1 s of
+ * replay and the tail) held the capture ~0.4 s, and the mixer dropped 80-192 ms of micAsr right after the word (issue
+ * #261).  Behind, it goes on in the next blocks faster than real time (that Dot 2: 2.75 times at half the thread) and
+ * catches up within a second or two; the ring holds 4 s.  On a PC all of it still goes in the first block.
+ * In send_mic's pieces of 1024 counted from where the stream starts, the ring's wrap copied over: the blocks Home
+ * Assistant gets are the same wherever the ring wraps and wherever the share stops (only between pieces).  Cut at the
  * wrap they were not (2048 + 448 + 2048 + 1152 bytes in place of 2048 + 2048 + 1600 for one replay): a wake word 4 s
  * after the start, on a CI runner slower to start than a PC, put the wrap into the replay, and fake_ha_esphome.py, which
  * finds the replay's end by the block sizes, failed there only */
-static void stream_ring(uint64_t from, uint64_t to)
+#define TX_BURST_NS 50000000LL
+static long long tx_credit_ns = TX_BURST_NS;        /* capture thread */
+static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+static void tx_pump(void)
 {
     static int16_t piece[1024];
-    if (ring_n > RING_SAMPLES && from < ring_n - RING_SAMPLES) from = ring_n - RING_SAMPLES;
-    if (to > ring_n) to = ring_n;
-    while (from < to) {
-        size_t n = to - from < 1024 ? (size_t)(to - from) : 1024;
-        for (size_t i = 0; i < n; i++) piece[i] = ring[(from + i) % RING_SAMPLES];
-        send_mic(piece, n, from);
-        from += n;
+    uint64_t oldest = ring_n > RING_SAMPLES ? ring_n - RING_SAMPLES : 0;
+    if (tx_pos < oldest) {                          /* never on a model it was measured on: 4 s behind */
+        fprintf(stderr, "mic: %llu ms the ring no longer holds left out\n", (unsigned long long)((oldest - tx_pos) * 1000 / CAP_RATE));
+        tx_pos = oldest;
+    }
+    if (mic_fresh) mic_begin(tx_pos);
+    if (warm_pos < oldest) warm_pos = oldest;
+    long long t0 = mono_ns();
+    while (tx_credit_ns > 0 && (warm_pos < warm_end || tx_pos < ring_n)) {
+        if (warm_pos < warm_end) {
+            size_t o = warm_pos % RING_SAMPLES, k = warm_end - warm_pos < 1024 ? (size_t)(warm_end - warm_pos) : 1024;
+            if (k > RING_SAMPLES - o) k = RING_SAMPLES - o;
+            denoise_run(ring + o, k, NULL);
+            warm_pos += k;
+        } else {
+            size_t n = ring_n - tx_pos < 1024 ? (size_t)(ring_n - tx_pos) : 1024;
+            for (size_t i = 0; i < n; i++) piece[i] = ring[(tx_pos + i) % RING_SAMPLES];
+            send_mic(piece, n, tx_pos);
+            tx_pos += n;
+        }
+        long long t1 = mono_ns(); tx_credit_ns -= t1 - t0; t0 = t1;
+    }
+    long long now = mono_ms();
+    if (warm_pos < warm_end || tx_pos < ring_n) { if (!tx_behind_ms) tx_behind_ms = now; }
+    else if (tx_behind_ms) {
+        fprintf(stderr, "mic: the ring's audio caught up with the live stream after %lld ms\n", now - tx_behind_ms);
+        tx_behind_ms = 0;
     }
 }
 
@@ -4357,6 +4405,7 @@ int core_own_sound(void)
            || atomic_load(&tts_on);
 }
 
+#define CAP_HELD_MS 100
 static void *capture_thread(void *arg)
 {
     FILE *dump = NULL;
@@ -4366,8 +4415,20 @@ static void *capture_thread(void *arg)
     uint64_t whisper_at = 0, whisper_kw = 0;    /* whisper_from and the wake word's end, read with the lock below */
     unsigned whisper_at_gen = 0;                /* the run they belong to (whisper_gen then) */
     (void)arg;
+    long long got_ms = 0, held_said = 0;    /* when the last block came; when a hold was last said */
     while (!atomic_load(&quit)) {
+        /* The mixer drops what its queue for micAsr cannot hold and says nothing (issue #261: 80-192 ms after a wake
+         * word on a Dot 2, the thread held ~0.4 s); a block that took this thread long is said, a line a second */
+        if (got_ms) {
+            long long now = mono_ms(), took = now - got_ms;
+            if (took >= CAP_HELD_MS && now - held_said >= 1000) {
+                fprintf(stderr, "capture: a block took %lld ms to handle, the microphone's audio may have been lost\n", took);
+                held_said = now;
+            }
+            got_ms = 0;
+        }
         const void *pcm; int n = cap_read(&pcm);
+        if (n > 0) got_ms = mono_ms();
         if (n < 0) { fprintf(stderr, "capture: fatal\n"); atomic_store(&quit, 1); break; }
         if (atomic_exchange(&button_pending, 0)) on_action();      /* SIGUSR2: action button, for tests on the PC */
         if (atomic_exchange(&pair_pending, 0)) on_pair();          /* SIGWINCH: both volume keys held, for tests on the PC */
@@ -4387,6 +4448,8 @@ static void *capture_thread(void *arg)
         if (atomic_exchange(&stop_pending, 0)) stop_word();        /* SIGHUP: the "stop" keyword, for tests on the PC */
         if (n == 0) continue;
         atomic_fetch_add(&cap_bytes, n);
+        tx_credit_ns += (long long)(n / 2) * 1000000000LL / CAP_RATE / 2;     /* tx_pump's share: half of this block */
+        if (tx_credit_ns > TX_BURST_NS) tx_credit_ns = TX_BURST_NS;
 
         /* What the wake word hears (post-AEC micAsr), for listening on the PC.  The mixer feeds the mic only to its one
          * micAsr client, so this is the only way to record it while hassmic runs: kill -TTIN <pid> starts, again stops. */
@@ -4432,8 +4495,10 @@ static void *capture_thread(void *arg)
             pthread_mutex_lock(&core_lock);
             uint64_t at = cap_clock() - n / 2;
             if (atomic_load(&streaming) && connected) {
-                if (!replay_from) send_mic(pcm, n / 2, at);
-                else {                                      /* after the wake word: from its tail's end, this block included */
+                if (!replay_from) {
+                    if (!core_local_wake) send_mic(pcm, n / 2, at);     /* -w remote: no ring */
+                    else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(); }
+                } else {                                      /* after the wake word: from its tail's end, this block included */
                     int64_t from = word_tail_end(replay_from, at + n / 2);
                     if (from >= 0) {
                         talker_from = (uint64_t)from;
@@ -4446,13 +4511,13 @@ static void *capture_thread(void *arg)
                                     (unsigned long long)((replay_from - (uint64_t)from) * 1000 / CAP_RATE),
                                     ((long long)talker_from - (long long)replay_from) * 1000 / CAP_RATE);
                         }
-                        stream_ring((uint64_t)from, at + n / 2); replay_from = 0;
+                        tx_on = 1; tx_pos = (uint64_t)from; replay_from = 0; tx_pump();
                     }
                 }
                 if (!replay_from && !whisper_from) whisper_from = talker_from ? talker_from : at;   /* the word's end, or the first block */
                 whisper_at = whisper_from; whisper_kw = run_wake ? kw_end : 0; whisper_at_gen = atomic_load(&whisper_gen);
                 if (mic_end.ended && atomic_load(&streaming)) heard_end();
-            } else replay_from = 0;
+            } else { replay_from = 0; tx_on = 0; }
             pthread_mutex_unlock(&core_lock);
         }
         if (atomic_load(&whisper_last) != -2) {     /* a model: what streams to the pipeline is one request */
