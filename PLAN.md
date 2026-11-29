@@ -3712,7 +3712,10 @@ Run in this order. Each step says what it proves.
       `TX_BURST_NS` 50 ms banked, measured by the monotonic clock: the mixer drains by it); the rest in the next blocks,
       the live stream behind it in the ring (4 s).  On the Dot 2 that is 2.75 times real time, ~1.5 s to catch up
       ("mic: the ring's audio caught up with the live stream after N ms"); pieces of 1024 from the stream's start as
-      before (the share stops between pieces only), so a PC sends what it did.  -w remote (no ring) as before.  Any
+      before (the share stops between pieces only), so a PC sends what it did; without noise reduction no share (cheap,
+      all at once as before: a held-up CI runner split no replay); the debt no deeper than a burst (a blocking TCP
+      write is no work to pay back); past `TX_FAR` 3 s behind (a request starts up to ~2.6 s behind) the whole
+      block's time, said once a run; the pump stops at micend's end.  -w remote (no ring) as before.  Any
       block the capture thread took 100 ms or more for is said (`CAP_HELD_MS`, a line a second: "capture: a block took
       N ms to handle"); the mixer says nothing when it drops.  Test: fake_ha_esphome_timers.py with
       `HASSMIC_FAKE_DENOISE_US=1800` (the Dot 2's cost slept per frame) and the wake word in the request: 326 ms in

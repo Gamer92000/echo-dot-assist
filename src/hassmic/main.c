@@ -289,6 +289,7 @@ static int tx_on;                                   /* under lock, local wake wo
 static uint64_t tx_pos;
 static uint64_t warm_pos, warm_end;                 /* under lock: what of the ring RNNoise has yet to hear first */
 static long long tx_behind_ms;                      /* under lock: since when the stream is behind the ring, 0 not */
+static int tx_far_said;                             /* under lock: this run said it fell TX_FAR behind */
 static struct micgain mic_gain;                     /* under lock: gain of what the pipeline hears (micgain.h) */
 static int mic_fresh;                               /* under lock: a pipeline started, the gain has not seen it yet */
 static float keyword_db = 1;                        /* under lock: rms of the last wake word, dBFS */
@@ -1086,7 +1087,7 @@ static void pipeline_start(uint64_t from, int source)
     quiet_abort = 0;
     mic_fresh = 1;
     replay_from = from;
-    tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0;
+    tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0; tx_far_said = 0;
     replay_whole = wake_in_request && from && from == kw_end && kw_begin < kw_end;
     talker_from = 0;
     /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
@@ -2218,7 +2219,10 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
 #define TX_BURST_NS 50000000LL
 static long long tx_credit_ns = TX_BURST_NS;        /* capture thread */
 static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
-static void tx_pump(void)
+/* behind by more: the whole of each block's time.  A request starts up to ~2.6 s behind (1 s of warm-up, the wake
+ * word's 1.1 s in the request, 0.5 s of its tail looked for), and the ring holds 4 */
+#define TX_FAR (CAP_RATE * 3)
+static void tx_pump(size_t block)
 {
     static int16_t piece[1024];
     uint64_t oldest = ring_n > RING_SAMPLES ? ring_n - RING_SAMPLES : 0;
@@ -2227,9 +2231,19 @@ static void tx_pump(void)
         tx_pos = oldest;
     }
     if (mic_fresh) mic_begin(tx_pos);
-    if (warm_pos < oldest) warm_pos = oldest;
+    if (warm_pos < warm_end && warm_pos < oldest) warm_pos = oldest < warm_end ? oldest : warm_end;
+    /* where half of the thread is not enough (a slower CPU, RNNoise and more beside it), the live stream would never
+     * catch up and the ring's end drop it every 4 s: past TX_FAR the share is the block's time, as before #261 */
+    uint64_t behind = (warm_pos < warm_end ? warm_end - warm_pos : 0) + (ring_n - tx_pos);    /* warm_end 0 or long past: none */
+    if (behind > TX_FAR) {
+        tx_credit_ns += (long long)block * 1000000000LL / CAP_RATE / 2;
+        if (tx_credit_ns > TX_BURST_NS) tx_credit_ns = TX_BURST_NS;
+        if (!tx_far_said) { fprintf(stderr, "mic: %llu ms behind the live stream, too slow for noise reduction here\n", (unsigned long long)(behind * 1000 / CAP_RATE)); tx_far_said = 1; }
+    }
     long long t0 = mono_ns();
-    while (tx_credit_ns > 0 && (warm_pos < warm_end || tx_pos < ring_n)) {
+    /* without noise reduction it is cheap (copies, the gain): all of it at once, as before, so that a thread held up
+     * between two pieces (a loaded CI runner) never splits a replay whose end tests find by the block sizes */
+    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < ring_n)) {
         if (warm_pos < warm_end) {
             size_t o = warm_pos % RING_SAMPLES, k = warm_end - warm_pos < 1024 ? (size_t)(warm_end - warm_pos) : 1024;
             if (k > RING_SAMPLES - o) k = RING_SAMPLES - o;
@@ -2243,6 +2257,9 @@ static void tx_pump(void)
         }
         long long t1 = mono_ns(); tx_credit_ns -= t1 - t0; t0 = t1;
     }
+    /* a debt no deeper than a burst: a send that blocked (TCP) is no work of ours to pay back, and paid back it
+     * starved the stream for twice its time, past the ring's 4 s after a stall of 1.3 s */
+    if (tx_credit_ns < -TX_BURST_NS) tx_credit_ns = -TX_BURST_NS;
     long long now = mono_ms();
     if (warm_pos < warm_end || tx_pos < ring_n) { if (!tx_behind_ms) tx_behind_ms = now; }
     else if (tx_behind_ms) {
@@ -4497,7 +4514,7 @@ static void *capture_thread(void *arg)
             if (atomic_load(&streaming) && connected) {
                 if (!replay_from) {
                     if (!core_local_wake) send_mic(pcm, n / 2, at);     /* -w remote: no ring */
-                    else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(); }
+                    else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(n / 2); }
                 } else {                                      /* after the wake word: from its tail's end, this block included */
                     int64_t from = word_tail_end(replay_from, at + n / 2);
                     if (from >= 0) {
@@ -4511,7 +4528,7 @@ static void *capture_thread(void *arg)
                                     (unsigned long long)((replay_from - (uint64_t)from) * 1000 / CAP_RATE),
                                     ((long long)talker_from - (long long)replay_from) * 1000 / CAP_RATE);
                         }
-                        tx_on = 1; tx_pos = (uint64_t)from; replay_from = 0; tx_pump();
+                        tx_on = 1; tx_pos = (uint64_t)from; replay_from = 0; tx_pump(n / 2);
                     }
                 }
                 if (!replay_from && !whisper_from) whisper_from = talker_from ? talker_from : at;   /* the word's end, or the first block */
