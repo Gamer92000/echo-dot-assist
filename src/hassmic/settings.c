@@ -99,6 +99,11 @@ static int backlight_auto, backlight_level = 47, backlight_adjust;
  * Off by default: dashboard colours stay constant.  The requested value is saved separately from root's readback,
  * so a failed Binder call cannot look successful or change the preference when another setting is saved */
 static int adaptive_colour, loading_preset;
+/* Android's system dark/light mode (UiModeManager: ui_night_mode 0 auto, 1 light, 2 dark) on the Echo Shows.  Kept
+ * here in state/config, applied by root's main.sh backlight (`cmd uimode night`, falling back to `settings put secure
+ * ui_night_mode`).  Default auto (0), Android's twilight schedule; drives WebView, Kiosk Satellite and Android apps. */
+static int android_theme;
+static const char *const android_themes[] = { "auto", "light", "dark" };
 
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 static void path(char *out, size_t cap, const char *file) { snprintf(out, cap, "%s/%s", state_dir(), file); }
@@ -117,7 +122,7 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, ANDROID_THEME, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -185,6 +190,7 @@ static const struct setting table[NSET] = {
     [SCR_LEVEL]   = { "screen_brightness", "Screen brightness", "Lights", "%", S_INT, 1, 100, 1, 0 },
     [SCR_ADJUST]  = { "screen_brightness_adjust", "Adaptive brightness adjustment", "Lights", NULL, S_INT, -100, 100, 1, 0 },
     [SCR_COLOUR]  = { "screen_adaptive_colour", "Adaptive colour", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },     /* adaptive_colour above */
+    [ANDROID_THEME] = { "android_theme", "Android theme", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },            /* android_theme above */
     /* screen.c, the UI's words.c: what was said and the reply over the screen.  Off: words people say are shown only
      * where someone wants them shown */
     [SCREEN_TEXT] = { "screen_text", "Speech on screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
@@ -338,7 +344,7 @@ static int present(enum id i)
     case KIOSK_NET: case KIOSK_MIC: case KIOSK_CAM: case KIOSK_DLNA: return board.kiosk;
     case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
     case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
-    case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
+    case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: case ANDROID_THEME: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
@@ -399,6 +405,7 @@ int settings_choices(const struct setting *s, const char *const **names)
     case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
     case DROPIN_ANSWER: *names = dropin_answers; return 2;
     case MUSIC_PAGE: *names = music_pages; return 3;
+    case ANDROID_THEME: *names = android_themes; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
     case END_REQ: *names = micend_names; return MICEND_MODES;
     default: *names = NULL; return 0;
@@ -500,6 +507,7 @@ int settings_get(const struct setting *s)
     case SCR_LEVEL: return backlight_level;
     case SCR_ADJUST: return backlight_adjust;
     case SCR_COLOUR: { int v = colour_actual(); return v >= 0 ? v : adaptive_colour; }
+    case ANDROID_THEME: return android_theme;
     case SCREEN_TEXT: return screen_words_on(-1);
     case SCREEN_HOLD: return screen_words_hold(-1);
     case SCREEN_TIMERS: return screen_timers_on(-1);
@@ -600,6 +608,7 @@ static void put(enum id i, int v)
     case SCR_LEVEL: backlight_level = v; break;
     case SCR_ADJUST: backlight_adjust = v; break;
     case SCR_COLOUR: adaptive_colour = v; break;                /* main.sh as well */
+    case ANDROID_THEME: android_theme = v; break;               /* main.sh backlight applies it from state/config */
     case SCREEN_TEXT: screen_words_on(v); break;
     case SCREEN_HOLD: screen_words_hold(v); break;
     case SCREEN_TIMERS: screen_timers_on(v); break;
@@ -874,6 +883,10 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     if (ours((enum id)(s - table))) settings_save();
     if (s - table == SCR_COLOUR) {
         char p[300]; path(p, sizeof p, "adaptive-colour-request");
+        if (statefile_write(p, 0666, "", 0)) { snprintf(err, errsz, "%s: could not ask root to apply the setting", name); return -1; }
+    }
+    if (s - table == ANDROID_THEME) {
+        char p[300]; path(p, sizeof p, "android-theme-request");
         if (statefile_write(p, 0666, "", 0)) { snprintf(err, errsz, "%s: could not ask root to apply the setting", name); return -1; }
     }
     core_settings_changed();

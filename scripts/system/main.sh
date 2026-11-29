@@ -599,6 +599,58 @@ colour_tick() {     # a round of the backlight loop: 5 tries for a value, then l
     ac_left=$((ac_left - 1))
     [ $ac_left = 0 ] && echo "adaptive colour: could not be switched $w (service ambientdisplayinfo), left until the setting changes"
 }
+# Android's dark/light theme (UiModeManager: ui_night_mode 0 auto, 1 light, 2 dark) on the Echo Shows.  Applies to
+# Android apps, WebView and dashboards such as Kiosk Satellite.  Left alone until state/config names android_theme;
+# when it does, Android 9's `cmd uimode night` switches live (native binder call) and updates SettingsProvider,
+# falling back to `settings put secure ui_night_mode` where `cmd uimode` has no `night` subcommand (Android 7).
+# Stock's value goes into alexa-settings ("secure ui_night_mode <v>"), for alexa-on.sh.  Up to 5 tries on a change
+# or an explicit request from the page / Home Assistant (state/android-theme-request), then left until it changes.
+theme_want() {
+    case "$(grep '^android_theme=' $(cfg) 2>/dev/null | tail -n 1)" in
+    *=auto) echo auto;; *=light) echo light;; *=dark) echo dark;;
+    esac
+}
+theme_ok() {
+    grep -qF "name=\"ui_night_mode\" value=\"$1\"" /data/system/users/0/settings_secure.xml 2>/dev/null
+}
+theme_apply() {     # <auto|no|yes> <0|1|2>
+    if command -v cmd > /dev/null; then
+        case "$(cmd uimode night "$1" 2>/dev/null | tr -d '\r')" in "Night mode: $1") return 0;; esac
+    fi
+    settings put secure ui_night_mode "$2" > /dev/null 2>&1
+}
+theme_seen= theme_left=0 theme_force=0
+theme_tick() {
+    local want num arg was
+    want=$(theme_want)
+    if [ -f /data/local/hassmic/state/android-theme-request ]; then
+        rm -f /data/local/hassmic/state/android-theme-request
+        theme_seen=$want theme_left=5 theme_force=1
+    elif [ "$want" != "$theme_seen" ]; then
+        theme_seen=$want theme_left=5 theme_force=0
+    fi
+    [ -n "$want" ] || { theme_seen= theme_left=0 theme_force=0; return 0; }
+    [ $theme_left -gt 0 ] || return 0
+    case "$want" in auto) num=0 arg=auto;; light) num=1 arg=no;; dark) num=2 arg=yes;; esac
+    if [ $theme_force = 0 ] && theme_ok "$num"; then theme_left=0; return 0; fi
+    if ! grep -q '^secure ui_night_mode ' /data/local/hassmic/alexa-settings 2>/dev/null; then
+        was=$(settings get secure ui_night_mode 2>/dev/null | tr -d '\r')
+        if [ -z "$was" ]; then
+            theme_left=$((theme_left - 1))
+            [ $theme_left = 0 ] && { theme_force=0; echo "android theme: could not read stock value, left until the setting changes"; }
+            return 0
+        fi
+        if [ $theme_force = 0 ] && [ "$was" = "$num" ]; then theme_left=0; return 0; fi
+        echo "secure ui_night_mode $was" >> /data/local/hassmic/alexa-settings
+    fi
+    if theme_apply "$arg" "$num"; then
+        theme_left=0 theme_force=0
+        echo "android theme: $want"
+    else
+        theme_left=$((theme_left - 1))
+        [ $theme_left = 0 ] && { theme_force=0; echo "android theme: could not be set to $want, left until the setting changes"; }
+    fi
+}
 backlight() {
     [ -n "$BACKLIGHT" ] && command -v settings > /dev/null || return 0
     until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
@@ -621,6 +673,7 @@ backlight() {
             fi
         fi
         [ -n "$ADAPTIVE_COLOUR" ] && colour_tick
+        theme_tick
         if [ $fails -ge 10 ]; then sleep 30; else sleep 2; fi
     done
 }

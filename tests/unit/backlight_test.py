@@ -17,8 +17,8 @@ def check(what, ok, extra=""):
 
 
 SETTINGS = r'''#!/bin/sh
-# settings get|put system <key> [value]: one file per key, every call logged; $T/fail-<get|put> makes that call fail
-# (a Java call under load), its count in it going down
+# settings get|put|delete <system|secure> <key> [value]: one file per key, every call logged; $T/fail-<get|put> makes
+# that call fail (a Java call under load), its count in it going down
 echo "$*" >> "$T/calls"
 f="$T/store/$2_$3"
 if [ -s "$T/fail-$1" ]; then
@@ -27,8 +27,27 @@ fi
 case "$1" in
 get) if [ -f "$f" ]; then cat "$f"; else echo null; fi;;
 put) printf '%s\n' "$4" > "$f"                     # and SettingsProvider's file, as Android writes it within 200 ms
-     x="$T/system/users/0/settings_system.xml"; { grep -v "name=\"$3\"" "$x"; echo "  <setting id=\"1\" name=\"$3\" value=\"$4\" package=\"root\" />"; } > "$x.new"; mv "$x.new" "$x";;
+     x="$T/system/users/0/settings_$2.xml"; { grep -v "name=\"$3\"" "$x" 2>/dev/null; echo "  <setting id=\"1\" name=\"$3\" value=\"$4\" package=\"root\" />"; } > "$x.new"; mv "$x.new" "$x";;
+delete) rm -f "$f"
+     x="$T/system/users/0/settings_$2.xml"; { grep -v "name=\"$3\"" "$x" 2>/dev/null || true; } > "$x.new"; mv "$x.new" "$x";;
 esac
+'''
+
+# cmd uimode night [auto|no|yes] (Android 9); $T/cmd-unsupported mimics Android 7 (no night subcommand); $T/cmd-fail mimics a failed call
+CMD = r'''#!/bin/sh
+echo "$*" >> "$T/cmd-calls"
+[ "$1 $2" = "uimode night" ] || exit 1
+[ -f "$T/cmd-unsupported" ] && { echo "Unknown command: night"; exit 1; }
+[ -f "$T/cmd-fail" ] && exit 1
+case "$3" in
+auto) n=0;; no) n=1;; yes) n=2;;
+*) exit 1;;
+esac
+printf '%s\n' "$n" > "$T/store/secure_ui_night_mode"
+x="$T/system/users/0/settings_secure.xml"
+{ grep -v 'name="ui_night_mode"' "$x" 2>/dev/null; echo "  <setting id=\"1\" name=\"ui_night_mode\" value=\"$n\" package=\"android\" />"; } > "$x.new"
+mv "$x.new" "$x"
+echo "Night mode: $3"
 '''
 
 # service call ambientdisplayinfo 2 (get) | 1 i32 <0|1> (set), printed as Android 9's service does; the state in
@@ -49,7 +68,8 @@ block = text[text.index("# >>> backlight"):text.index("# <<< backlight")]
 block = next(l for l in text.splitlines() if l.startswith("cfg() {")) + "\n" + block      # state/config's reader
 
 
-def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=False):
+def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=False,
+        secure_stock=None, secure_xml="", cmd_unsupported=False, cmd_fail=False):
     """the block sourced, then `call`; returns (store, calls, alexa-settings, output).  fail: {"get"|"put": n} calls fail;
     ambient: the adaptive colour service's state at the start (svc() reads it and its calls afterwards), missing: none"""
     for d in ("bin", "store", "hassmic/state", "system/users/0", "app"):
@@ -57,17 +77,23 @@ def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=F
     for k, n in (fail or {}).items():
         with open(f"{tmp}/fail-{k}", "w") as f: f.write(f"{n}\n")
     for f in ("calls", "hassmic/alexa-settings", "hassmic/adaptive-colour", "hassmic/state/adaptive-colour-request",
-              "fail-get", "fail-put", "svc-calls", "svc-missing", "svc-refuse"):
+              "hassmic/state/android-theme-request", "fail-get", "fail-put", "svc-calls", "svc-missing", "svc-refuse",
+              "cmd-calls", "cmd-unsupported", "cmd-fail"):
         if f.startswith("fail") and f[5:] in (fail or {}): continue
         if os.path.exists(os.path.join(tmp, f)): os.remove(os.path.join(tmp, f))
     for f in os.listdir(tmp + "/store"): os.remove(os.path.join(tmp, "store", f))
     for k, v in (stock or {}).items():
         with open(f"{tmp}/store/system_{k}", "w") as f: f.write(v + "\n")
+    for k, v in (secure_stock or {}).items():
+        with open(f"{tmp}/store/secure_{k}", "w") as f: f.write(v + "\n")
     with open(tmp + "/hassmic/state/config", "w") as f: f.write(config)
     with open(tmp + "/system/users/0/settings_system.xml", "w") as f: f.write(xml)
+    with open(tmp + "/system/users/0/settings_secure.xml", "w") as f: f.write(secure_xml)
     with open(tmp + "/ambient", "w") as f: f.write(ambient + "\n")
     if missing: open(tmp + "/svc-missing", "w").close()
-    for name, body in (("settings", SETTINGS), ("service", SERVICE)):
+    if cmd_unsupported: open(tmp + "/cmd-unsupported", "w").close()
+    if cmd_fail: open(tmp + "/cmd-fail", "w").close()
+    for name, body in (("settings", SETTINGS), ("service", SERVICE), ("cmd", CMD)):
         p = f"{tmp}/bin/{name}"
         with open(p, "w") as f: f.write(body)
         os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
@@ -81,6 +107,10 @@ def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=F
     calls = open(tmp + "/calls").read().splitlines() if os.path.exists(tmp + "/calls") else []
     saved = open(tmp + "/hassmic/alexa-settings").read() if os.path.exists(tmp + "/hassmic/alexa-settings") else ""
     return store, calls, saved, o.stdout
+
+
+def cmd_calls(tmp):
+    return open(tmp + "/cmd-calls").read().splitlines() if os.path.exists(tmp + "/cmd-calls") else []
 
 
 def svc(tmp):
@@ -228,6 +258,78 @@ with tempfile.TemporaryDirectory() as tmp:
     check("service disappears: stale readback removed", not os.path.exists(tmp + "/hassmic/adaptive-colour"))
     run(tmp, "screen_adaptive_colour=off\n", "getprop() { echo 1; }; n=0; sleep() { n=$((n + 1)); [ $n -lt 4 ] || exit 0; }\nBACKLIGHT=1; backlight", STOCK)
     check("no ADAPTIVE_COLOUR (every other Show): never asked", not os.path.exists(tmp + "/svc-calls"), svc(tmp))
+
+    # Android dark/light theme (android_theme): cmd uimode night (Android 9), falling back to settings put secure ui_night_mode (Android 7)
+    TLOOP = ("getprop() { echo 1; }; n=0; sleep() { n=$((n + 1)); [ $n = 2 ] && { $1; }; [ $n -lt 6 ] || exit 0; }\n"
+             "BACKLIGHT=1; backlight")
+    st, calls, saved, out = run(tmp, "", TLOOP.replace("$1", ":"), STOCK)
+    check("android theme unset: Android left alone", "ui_night_mode" not in st and cmd_calls(tmp) == []
+          and not any("ui_night_mode" in c for c in calls) and "secure ui_night_mode" not in saved, (st, calls, cmd_calls(tmp)))
+    for val, arg, num in (("auto", "auto", "0"), ("light", "no", "1"), ("dark", "yes", "2")):
+        st, calls, saved, out = run(tmp, f"android_theme={val}\n", TLOOP.replace("$1", ":"), STOCK)
+        check(f"android theme {val}: applied via cmd uimode night {arg}",
+              st.get("ui_night_mode") == num and cmd_calls(tmp) == [f"uimode night {arg}"]
+              and "secure ui_night_mode null\n" in saved and f"android theme: {val}" in out
+              and not any(c.startswith("put secure") for c in calls), (st, cmd_calls(tmp), calls, saved, out))
+    st, _, saved, out = run(tmp, "android_theme=light\nandroid_theme=dark\n", TLOOP.replace("$1", ":"), STOCK,
+                            secure_stock={"ui_night_mode": "1"})
+    check("android theme last line wins and stock value saved",
+          st.get("ui_night_mode") == "2" and "secure ui_night_mode 1\n" in saved and out.count("android theme: dark") == 1,
+          (st, saved, out))
+    restored = subprocess.run(["sh", tmp + "/restore.sh"], env=dict(os.environ, T=tmp, PATH=tmp + "/bin:" + os.environ["PATH"]), capture_output=True)
+    check("alexa-on.sh restores stock ui_night_mode",
+          restored.returncode == 0 and open(tmp + "/store/secure_ui_night_mode").read().strip() == "1", restored.stderr)
+    st, _, saved, _ = run(tmp, "android_theme=dark\n", TLOOP.replace("$1", ":"), STOCK)
+    restored = subprocess.run(["sh", tmp + "/restore.sh"], env=dict(os.environ, T=tmp, PATH=tmp + "/bin:" + os.environ["PATH"]), capture_output=True)
+    check("alexa-on.sh deletes ui_night_mode when stock was unset (null)",
+          restored.returncode == 0 and not os.path.exists(tmp + "/store/secure_ui_night_mode"), restored.stderr)
+    st, calls, saved, out = run(tmp, "android_theme=dark\n", TLOOP.replace("$1", ":"), STOCK,
+                                secure_stock={"ui_night_mode": "2"},
+                                secure_xml='  <setting id="1" name="ui_night_mode" value="2" package="android" />\n')
+    check("android theme already matching in settings_secure.xml: no cmd or Java call",
+          cmd_calls(tmp) == [] and not any("ui_night_mode" in c for c in calls) and "android theme:" not in out,
+          (cmd_calls(tmp), calls, out))
+    st, calls, saved, out = run(tmp, "android_theme=dark\n", TLOOP.replace("$1", ":"), STOCK,
+                                secure_stock={"ui_night_mode": "2"})
+    check("android theme already matching stock without XML: no write and nothing noted",
+          cmd_calls(tmp) == [] and not any(c.startswith("put secure") for c in calls) and "secure ui_night_mode" not in saved,
+          (cmd_calls(tmp), calls, saved))
+    st, calls, saved, out = run(tmp, "android_theme=dark\n", TLOOP.replace("$1", ":"), STOCK,
+                                secure_stock={"ui_night_mode": "1"}, cmd_unsupported=True)
+    check("Android 7 fallback (cmd uimode night unsupported): falls back to settings put secure ui_night_mode",
+          st.get("ui_night_mode") == "2" and "put secure ui_night_mode 2" in calls
+          and "secure ui_night_mode 1\n" in saved and "android theme: dark" in out, (st, calls, saved, out))
+    st, calls, saved, out = run(tmp, "android_theme=light\n",
+                                TLOOP.replace("$1", "echo android_theme=dark >> $T/hassmic/state/config"), STOCK)
+    check("android theme changed in the loop: applied and stock saved once",
+          st.get("ui_night_mode") == "2" and cmd_calls(tmp) == ["uimode night no", "uimode night yes"]
+          and saved.count("secure ui_night_mode") == 1 and "android theme: light" in out and "android theme: dark" in out,
+          (st, cmd_calls(tmp), saved, out))
+    st, _, _, out = run(tmp, "android_theme=dark\n",
+                        TLOOP.replace("$1", "touch $T/hassmic/state/android-theme-request"), STOCK,
+                        secure_stock={"ui_night_mode": "2"},
+                        secure_xml='  <setting id="1" name="ui_night_mode" value="2" package="android" />\n')
+    check("explicit android-theme-request reapplies even when XML already matches",
+          cmd_calls(tmp) == ["uimode night yes"] and not os.path.exists(tmp + "/hassmic/state/android-theme-request")
+          and "android theme: dark" in out, (cmd_calls(tmp), out))
+    st, calls, saved, out = run(tmp, "android_theme=dark\n", TLOOP.replace("$1", ":"), STOCK,
+                                xml='<setting id="1" name="screen_brightness_mode" value="0" />\n'
+                                    '<setting id="2" name="screen_brightness" value="120" />\n',
+                                fail={"get": 100})
+    check("android theme stock read failing: nothing noted as null, five tries, logged once",
+          "secure ui_night_mode" not in saved and calls.count("get secure ui_night_mode") == 5
+          and out.count("could not read stock value") == 1, (saved, calls, out))
+    st, calls, saved, out = run(tmp, "android_theme=dark\n", TLOOP.replace("$1", ":"), STOCK,
+                                xml='<setting id="1" name="screen_brightness_mode" value="0" />\n'
+                                    '<setting id="2" name="screen_brightness" value="120" />\n',
+                                cmd_fail=True, fail={"put": 100})
+    check("android theme both cmd and settings put failing: five tries, logged once",
+          len(cmd_calls(tmp)) == 5 and calls.count("put secure ui_night_mode 2") == 5
+          and out.count("could not be set to dark") == 1, (cmd_calls(tmp), calls, out))
+    st, calls, _, out = run(tmp, "android_theme=purple\n", TLOOP.replace("$1", ":"), STOCK)
+    check("invalid android_theme value ignored",
+          "ui_night_mode" not in st and cmd_calls(tmp) == [] and not any("ui_night_mode" in c for c in calls),
+          (st, cmd_calls(tmp), calls))
 
 # board.backlight (the settings) and device.conf's BACKLIGHT (root applying them) say the same; neither without a screen
 for m in sorted(os.listdir(ROOT + "/devices")):

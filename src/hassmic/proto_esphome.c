@@ -171,7 +171,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PLUGIN = KEY_LIVE_LED + RING_LEDS_MAX, KEY_MWW_DEPRECATED,
        /* a phone's calls over Bluetooth (hfp.h) */
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
-       KEY_PHONE_WAITING, KEY_PHONE_SWITCH };
+       KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
+       /* the Echo Show's Android dark/light mode (settings.c android_theme) */
+       KEY_ANDROID_THEME };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -418,6 +420,9 @@ static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock 
     strftime(out, cap, "%Y-%m-%dT%H:%M:%S+00:00", &tm);
 }
 
+static const char *const android_theme_names[] = { "Auto", "Light", "Dark" };
+static const char *const android_theme_vals[] = { "auto", "light", "dark" };
+
 static int listed(int key);
 static void send_setting(int key)       /* lock held */
 {
@@ -498,6 +503,11 @@ static void send_setting(int key)       /* lock held */
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
         send_state(NUMBER_STATE, &b); break;
+    case KEY_ANDROID_THEME: {
+        int v = settings_get(settings_find("android_theme"));
+        pb_str(&b, 2, android_theme_names[v >= 0 && v < 3 ? v : 0]);
+        send_state(SELECT_STATE, &b);
+    } break;
     case KEY_BT_OUT_SEARCH: if (ble_present()) { pb_uint(&b, 2, a2dp_out_searching()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT: if (ble_present()) { pb_uint(&b, 2, a2dp_out_enabled()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT_DELAY: if (ble_present()) { pb_float(&b, 2, a2dp_out_delay(-1)); send_state(NUMBER_STATE, &b); } break;
@@ -596,7 +606,7 @@ static void send_light_states(void)     /* lock held */
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
-    send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
+    send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST); send_setting(KEY_ANDROID_THEME);
 }
 
 static void send_light_entities(void)
@@ -675,6 +685,12 @@ static void send_light_entities(void)
           pb_str(&b, 3, "Adaptive brightness adjustment"); pb_str(&b, 5, "mdi:brightness-percent"); pb_float(&b, 6, -100);
           pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     }
+    if (listed(KEY_ANDROID_THEME)) {
+        PB(b, 160); pb_str(&b, 1, "android_theme"); pb_fixed32(&b, 2, KEY_ANDROID_THEME); pb_str(&b, 3, "Android theme");
+        pb_str(&b, 5, "mdi:theme-light-dark");
+        for (int i = 0; i < 3; i++) pb_str(&b, 6, android_theme_names[i]);
+        pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b);
+    }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
     static const char *const vol_ids[VOL_KINDS] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };
@@ -711,6 +727,7 @@ static int listed(int key)
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
+    case KEY_ANDROID_THEME: return settings_find("android_theme") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
     case KEY_RING_FILL: case KEY_RING_ROTATION: case KEY_RING_LEDS: return ring_per_led() || ringlive_enabled();
@@ -1064,6 +1081,11 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         int lo = key == KEY_SCR_LEVEL ? 1 : -100, n = (int)lroundf(num); char v[8], e[80];
         snprintf(v, sizeof v, "%d", n < lo ? lo : n > 100 ? 100 : n);
         settings_set(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust", v, e, sizeof e); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ANDROID_THEME && listed(key)) {
+        char e[80];
+        for (int i = 0; i < 3; i++) if (!strcmp(opt, android_theme_names[i])) { settings_set("android_theme", android_theme_vals[i], e, sizeof e); return; }
+        send_setting(key); return;
     }
     else if (type == NUMBER_COMMAND && key >= KEY_ASSIST_VOLUME && key <= KEY_CALL_VOLUME && listed(key)) {   /* saved, shown: settings.c */
         static const char *const names[] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };

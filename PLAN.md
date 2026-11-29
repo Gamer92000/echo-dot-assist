@@ -4581,6 +4581,18 @@ Run in this order. Each step says what it proves.
       existing off, on/off, failed writes, late/lost service, readback, restore, and the signed settings API's visibility,
       persistence across restart, and exports. Presets accept the preference before root publishes readback, without
       exposing an unavailable switch on the page. Physical-device validation of this implementation remains open.
+- [x] Echo Shows Android light/dark theme (2026-11-29): `android_theme` choice (`auto`, `light`, `dark`, default `auto`)
+      on all Echo Shows (`board.backlight` / `BACKLIGHT=1`: athena, checkers, cronos, crown), exposed on the settings
+      page's Screen page and as a Home Assistant `select` entity (`android_theme`, options `Auto` / `Light` / `Dark`,
+      config category, `mdi:theme-light-dark`, `KEY_ANDROID_THEME`). Root's `main.sh backlight` (`theme_tick`) leaves
+      Android untouched until `state/config` names `android_theme`, checks `settings_secure.xml` first to avoid Java
+      calls when unchanged, saves the original `secure ui_night_mode` once to `alexa-settings` (restored or deleted by
+      `alexa-on.sh`), and applies live via `cmd uimode night <auto|no|yes>` on Android 9 (verified on athena: returns
+      `Night mode: <arg>` and updates `settings_secure.xml`), falling back to `settings put secure ui_night_mode <0|1|2>`
+      where `cmd uimode` lacks `night` (Android 7: crown/checkers/cronos). Explicit writes create
+      `state/android-theme-request` to force re-application even when XML already matches; up to 5 retries on failure.
+      PC regression coverage in `tests/unit/backlight_test.py` and `tests/fake_ha_esphome_timers.py`; end-to-end
+      `light`/`dark`/`auto` switching via web UI, Home Assistant and `theme_tick` verified live on athena.
 - [~] Music page in place of the face, or of the home app, while a track plays (2026-11-10, PR #163, asked by a cronos
       owner: "a big cover as default"; reworked in review 2026-11-11).  Setting `music_on_screen` off / face / home
       (Screen page, off by default; `settings.c` -> `screen_music_page` -> `mpage 0|1|2` to the UI, `MP_*` in `ui.h`).

@@ -719,6 +719,10 @@ satellite of its own has to run without its microphone (as a display) while hass
   The switch shows the device's confirmed state, so a change can take a few seconds to appear. It is hidden while
   the display service is unavailable. Amazon can temporarily switch it off during video playback. Returning to
   stock Alexa restores the original setting.
+- **Android theme**: under **Screen** and as the **Android theme** select entity in Home Assistant (**Auto**,
+  **Light**, **Dark**). Sets Android's dark/light mode (`ui_night_mode`) for Android apps, WebView and dashboards
+  such as Kiosk Satellite. **Auto** (default) follows Android's schedule (dark at night, light by day); **Light** or
+  **Dark** pins it. Changes take effect within seconds; returning to stock Alexa restores the original setting.
 - **Words and timers** (the settings page's Screen page, both off by default), over whatever the screen shows: the
   face, the music or an app (Kiosk Satellite too); not over the menu pulled down from the top, which hides them while
   it is out.
@@ -988,6 +992,7 @@ What it costs, and what it cannot do yet:
 | Equalizer | bass, mid, treble, −6 to +6 dB, Amazon's own, on everything the Echo plays |
 | LED auto brightness, LED brightness | a level holds the ring there and switches the automatic off (Echo Show 5: the band's brightness, no automatic) |
 | Adaptive brightness, Screen brightness, Adaptive brightness adjustment | Echo Show: the screen's backlight, see [The screen](#the-screen-echo-show) |
+| Android theme | Echo Show: Android's light, dark or automatic theme (`Auto`, `Light`, `Dark`) for Android apps, WebView and dashboards, see [The screen](#the-screen-echo-show) |
 | Timer ringing, Ringing timers | on while a finished timer rings; their names (diagnostic), see [Voice](#voice) |
 | Stop ringing | button: ends a ringing timer and nothing else |
 | Next timer, Next timer name, Next timer length | the running timer that ends first: when (timestamp), its name, the length it was set for (s); unknown while none runs, see [Voice](#voice) |
