@@ -132,9 +132,13 @@ async def main():
     gproc = subprocess.Popen([f"{ROOT}/build/hassmic-host-screen", "-p", "16973", "-z", "16974", "-L", "-W", "0", "-o", "0", "-a", "0", "-i", "0"],
                              env=dict(env, HASSMIC_STATE=gstate, HASSMIC_MUSIC=os.path.join(gstate, "music.raw"), HASSMIC_SETTINGS=os.path.join(gstate, "settings"),
                                       HASSMIC_SCREEN=gui, HASSMIC_SCREEN_WAIT_MS="20"), stderr=subprocess.PIPE, text=True, errors="replace")
-    # and one whose UI comes up and then takes nothing (hung, three times): given up as well
-    hstate = tempfile.mkdtemp(); hui = os.path.join(hstate, "ui.sh")
-    open(hui, "w").write("#!/bin/sh\necho 'ready 960 470'\nexec sleep 1000\n"); os.chmod(hui, 0o755)
+    # and one whose UI comes up and then takes nothing (hung, three times): given up as well.  Its second says "ready" a
+    # second late, after the setup spinner's band filled the pipe (~0.3 s from a start once the band draws; the first
+    # start's is not drawn yet): a "ready" that came while hassmic's write waited is a UI up all the same, its hang one
+    # of the three (CI's load made one that late, 2026-11-29: 4 hung)
+    hstate = tempfile.mkdtemp(); hui = os.path.join(hstate, "ui.sh"); hn = os.path.join(hstate, "starts")
+    open(hui, "w").write(f"#!/bin/sh\necho x >> {hn}\n[ $(wc -l < {hn}) -eq 2 ] && sleep 1\necho 'ready 960 470'\nexec sleep 1000\n")
+    os.chmod(hui, 0o755)
     hproc = subprocess.Popen([f"{ROOT}/build/hassmic-host-screen", "-p", "16975", "-z", "16976", "-L", "-W", "0", "-o", "0", "-a", "0", "-i", "0"],
                              env=dict(env, HASSMIC_STATE=hstate, HASSMIC_MUSIC=os.path.join(hstate, "music.raw"), HASSMIC_SETTINGS=os.path.join(hstate, "settings"),
                                       HASSMIC_SCREEN=hui, HASSMIC_SCREEN_WAIT_MS="20"), stderr=subprocess.PIPE, text=True, errors="replace")

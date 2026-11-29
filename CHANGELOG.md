@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Echo Show: a hung screen given up sooner
+
+- **An Echo Show whose screen app came up and then hung gave up on it only after eight restarts**, not three as
+  meant, when the app took longer than a moment to start (as on a busy Echo). It now counts as a hang however late
+  it came up.
+
 ## 2026-11-29 — Latin American Spanish across Spanish-speaking America
 
 - **An Echo in Argentina, Chile, Colombia, Peru and the rest of Spanish-speaking America finds where the wake word
