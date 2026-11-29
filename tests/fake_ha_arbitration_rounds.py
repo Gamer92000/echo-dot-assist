@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Wake word arbitration (tests/arbecho.py), two Echos in one network: a browser let in through it, who answers when
 both hear it (the claims on the wire, the decision, the audio from the wake word on), Home Assistant's own duplicate
-check, the Echo in a conversation, different wake words, arbitration switched off and on."""
+check, the Echo in a conversation, different wake words, arbitration switched off and on, the gate (wake_min_snr)."""
 import asyncio, json, os, re, socket, time
 from aioesphomeapi import VoiceAssistantEventType as Ev
 from arbecho import ARB, LEAD_IN, Echo, HA, Browser, check, until, start, run
@@ -114,5 +114,21 @@ async def main():
     await a.arbitrate(True)
     ok = await until(lambda: b.st("arbitration_peers") == 1, 5)
     check(ok and "takes part in rounds again" in a.text(), "arbitration on again: counted at once")
+
+    # the gate (setting wake_min_snr) on the living room Echo, over its 9 dB: dropped where it was heard, so the round
+    # never sees its claim, and the kitchen Echo answers; at 9 dB, all it heard, it claims and answers as before
+    claims = lambda: len(re.findall(r"[0-9a-f]{8} heard it, score 900", a.text()))
+    b.page.set(wake_min_snr=10)
+    na, nb, seen = len(a.starts), len(b.starts), claims()
+    a.wake(); b.wake(); await asyncio.sleep(1.5)
+    check(len(a.starts) == na + 1 and len(b.starts) == nb and "wake: ignored, 9.0 dB over noise < gate 10 dB" in b.text()
+          and claims() == seen, f"gate 10 dB on the 9 dB Echo: no claim from it, the other answers: {len(a.starts) - na} / {len(b.starts) - nb}")
+    a.end_pipeline(); await asyncio.sleep(0.5)
+    b.page.set(wake_min_snr=9)
+    na, nb = len(a.starts), len(b.starts)
+    a.wake(); b.wake(); await asyncio.sleep(1.5)
+    check(len(b.starts) == nb + 1 and len(a.starts) == na and claims() == seen + 1, "gate 9 dB, as much as it heard: it claims and answers")
+    b.end_pipeline(); await asyncio.sleep(0.5)
+    b.page.set(wake_min_snr=0)
 
 run(main, (a, b))

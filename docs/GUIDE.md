@@ -310,6 +310,15 @@ names the Echos that never came close, and the log notes per wake word how many 
 came after 177 ms on average instead of 368, two Echos started in 0.1 % of wake words, and the best Echo was not the
 one answering in 0.02 %.
 
+**Wake words from another room.** A TV or radio next door can wake an Echo through the wall. Such a wake word stands
+out only a few dB from what the Echo heard just before it, where one said in the room mostly stands out by far more.
+"Least a wake word stands out of the room" (Wake word page, off by default) drops a wake word that stands out by less,
+where it is heard: no sound, no ring, no request, and the other Echos never hear of it, so one that heard you better
+still answers. It is the measure the Echos settle who answers by, the wake word against the half second before it, so
+a TV already playing counts as the room. The log shows it for each wake word (`wake: level -60.0 dBFS over noise -72.0
+dBFS`) and says `wake: ignored, 2.1 dB over noise < gate 5 dB` for a dropped one. 5 dB is a good start on the Echo
+that wakes on sound from elsewhere; too high, and a quiet or distant wake word is lost too, a whisper first.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/arbitration-window-dark.svg">
   <img alt="Timelines of one wake word round. Top: the other Echos' claims came between 0 and 372 ms late; 95 % within 356 ms, plus 50 ms gives a window of 406 ms. Every Echo heard you: the living room's claim at 30 ms and the hall's at 95 ms are in, so the Echo decides at 95 ms and skips the rest of the window. One Echo did not: the hall Echo missed it, so the Echo waits the whole 406 ms, then decides. A claim later than the window, at 440 ms: the Echo decided without it, but it is still measured, so the window learns from it." src="img/arbitration-window-light.svg">

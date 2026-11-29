@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-04 — Wake words from another room can be ignored
+
+- **A gate for wake words that barely stand out of the room** (setting "Least a wake word stands out of the room" on
+  the Wake word page, off by default). A TV or radio in the next room can wake an Echo through the wall: such a wake
+  word comes only a few dB over what the Echo heard just before it, where one said in the room stands out far more.
+  Set to a few dB (5 is a good start), such a wake word is dropped where it is heard: no sound, no ring, no request,
+  and the other Echos never hear of it. The log says `wake: ignored, 2.1 dB over noise < gate 5 dB`.
+
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 
 - **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music

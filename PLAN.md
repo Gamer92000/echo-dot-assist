@@ -1430,6 +1430,16 @@ Run in this order. Each step says what it proves.
       (`{"voiceEnergy":10690,"ambientEnergy":66408,..}`, 150 ms); fake_ha_arbitration passes (its scores are given).
       Not done: a spoken wake word on the Echo (the log then shows both scores), two Echos, biscuit and radar (their
       libasp unread: the fallback applies if the property is missing)
+- [~] A gate on the mic stream's score (2026-11-29, setting `wake_min_snr`, dB, 0 = off): `main.c` `wake_gated`
+      drops a wake word whose `wake_score` (keyword against the 0.5 s ending 0.1 s before it: the level right before
+      the word, no long-term floor) is under the gate, in `on_wake` before the event, the sound and the claim, and
+      SIGUSR1's the same (`HASSMIC_TEST_SCORE`).  For an Echo that wakes on a TV or radio in the next room: such wake
+      words come within a few dB of the room, under and over it, where one said in the room mostly stands out by far
+      more on the nearest Echo (a whisper least); 5 dB as a start.  Host test: `fake_ha_arbitration_rounds.py` (a
+      gate over the Echo's score: no claim, the other Echo answers; at its score: it claims and answers).  Not done:
+      on a device; a TV quieter in the half second before the word than during it still scores high (a wider noise
+      window, the loudest 0.5 s of the 2 s before, say, tried on capture dumps first); the gate while the Echo itself
+      plays or rings (what the echo canceller leaves of it is in the noise window)
 - [~] Arbitration with Kiosk Satellite (asked 2026-10-05; analysis in `docs/kiosk-arbitration.md`): theirs is UDP
       broadcast on 2330, plain JSON claims (phrase, dB over the noise floor), ±400 ms window, no authentication, no
       priority, no "answers" message. Done 2026-10-06 as a second mode rather than a bridge: setting

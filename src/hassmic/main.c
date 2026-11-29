@@ -2031,15 +2031,30 @@ static int afe_score(long ts, long te, int *score)  /* afe_thread */
     return 1;
 }
 
-static int wake_score(uint64_t begin, uint64_t end, int simulated)
+static int wake_score(uint64_t begin, uint64_t end, int simulated, int say)
 {
     const char *t = getenv("HASSMIC_TEST_SCORE");
     if (simulated && t) return atoi(t);
     uint64_t gap = CAP_RATE / 10, len = CAP_RATE / 2;
     uint64_t ne = begin > gap ? begin - gap : 0, nb = ne > len ? ne - len : 0;
     double w = ring_power(begin, end), n = ring_power(nb, ne), fs = 32768.0 * 32768.0;
-    fprintf(stderr, "wake: level %.1f dBFS over noise %.1f dBFS\n", 10 * log10((w + 1) / fs), 10 * log10((n + 1) / fs));
+    if (say) fprintf(stderr, "wake: level %.1f dBFS over noise %.1f dBFS\n", 10 * log10((w + 1) / fs), 10 * log10((n + 1) / fs));
     return (int)lround(1000 * log10((w + 1) / (n + 1)));
+}
+
+/* The gate (setting wake_min_snr, dB; 0: off): a wake word that stands out of the room by less than that is dropped
+ * where it is heard, before anything shows or goes out: no event, no sound, no ring, no claim (the other Echos never
+ * learn of it), no pipeline.  By wake_score, against the half second before the word, so a TV that was as loud before
+ * it counts as the room.  A TV or radio heard through a wall wakes an Echo within a few dB of the room, under it or
+ * over it; a wake word said in the room mostly stands out by far more on the Echo nearest to it, a whisper least: 5 dB
+ * is a start.  Any thread that hears a wake word (on_wake: Pryon's detector, a plugin's, the capture thread) */
+static int wake_gated(uint64_t begin, uint64_t end, int simulated)
+{
+    int gate = settings_wake_min_snr(), score;
+    if (!gate || (score = wake_score(begin, end, simulated, 0)) >= gate * 100) return 0;
+    wake_score(begin, end, simulated, 1);           /* its levels, as a wake word that goes on has them in the log */
+    fprintf(stderr, "wake: ignored, %.1f dB over noise < gate %d dB\n", score / 100.0, gate);
+    return 1;
 }
 
 /* The front end's reading, off the capture thread (issue #77).  On it, the capture stood still for as long as the
@@ -2588,7 +2603,7 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
         claim(kw, score, prio, end);
         return;
     }
-    int own = wake_score(begin, end, simulated);
+    int own = wake_score(begin, end, simulated, 1);
     /* the front end's score only for a round: arbitration off, or nobody to ask, and the claim is only a log line */
     if (!arb_rounds() || !afe_start(simulated)) { claim(kw, own, prio, end); return; }
     pend.end = end; pend.own = own; pend.prio = prio; snprintf(pend.kw, sizeof pend.kw, "%s", kw);
@@ -2675,6 +2690,7 @@ static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
     /* "stop" comes from the decoder that heard its wake word just before; another one on the same model set (one
      * multi-keyword en-US set in both slots) is awake too, and its "stop" would stop twice */
     if (!strcasecmp(keyword, "STOP")) { if (slot == atomic_load(&wake_slot_heard)) stop_word(); return; }
+    if (wake_gated(begin, end, 0)) return;          /* too faint over the room (setting wake_min_snr): as if not heard */
     wake_tell("detected");
     last_wake_ms = mono_ms();
     atomic_store(&wake_slot_heard, slot);
@@ -4456,11 +4472,12 @@ static void *capture_thread(void *arg)
         if (atomic_exchange(&held_pending, 0) && !on_held(mono_ms() - 1000)) button_event(BUTTON_ACTION, 1);    /* SIGURG: the action button held 1 s, as buttons.c tells it: down a second ago */
         { int t = atomic_exchange(&trigger_pending, 0);               /* 1: SIGUSR1 plays a wake word of the last 0.6 s that */
           uint64_t lag = CAP_RATE * 128 / 1000;                       /* ended 128 ms ago, as late as Pryon accepts one */
+          uint64_t b = ring_n > CAP_RATE ? ring_n - CAP_RATE * 6 / 10 : 0, e = ring_n > CAP_RATE ? ring_n - lag : ring_n;
+          if (t == 1 && wake_gated(b, e, 1)) t = 0;                   /* the gate as on_wake has it (HASSMIC_TEST_SCORE) */
           if (t == 1) { pthread_mutex_lock(&core_lock); wake_phrase[0] = 0; heard_ms = mono_ms(); wake_told("detected"); pthread_mutex_unlock(&core_lock); }   /* the first one's */
           if (t == 3) wake_tell("near_miss");                         /* SIGTTOU: Pryon's near miss */
           if (t == 2) trigger(1, 0);
           else if (t == 1) {
-              uint64_t b = ring_n > CAP_RATE ? ring_n - CAP_RATE * 6 / 10 : 0, e = ring_n > CAP_RATE ? ring_n - lag : ring_n;
               pthread_mutex_lock(&core_lock); kw_begin = b; kw_end = e; kw_slot = 0;
               if (getenv("HASSMIC_FAKE_KEYWORD")) keyword_db = 10 * log10f((ring_power(b, e) + 1) / (32768.0f * 32768.0f));   /* as on_wake: the tail is looked for */
               pthread_mutex_unlock(&core_lock);
