@@ -1045,6 +1045,15 @@ static int wake_cut;
 static int wake_fails;                              /* lock held: wake word runs Home Assistant failed during this reply */
 static int follow_up;                               /* lock held: the pipeline now starting is a follow-up to a question */
 static void whisper_run(void);
+/* -w remote: a run Home Assistant ends with an error before any wake word was heard (its wake word engine gone, the
+ * pipeline refused) is asked for again after a wait, 1 s doubling to 30 s, back to none once a run ends otherwise, back
+ * to 1 s once one fails after running half a minute (core_error).  Without it every such run ended at once and the Echo
+ * asked again at once: an Echo Dot 2 asked 5289 times in 170 s, up to 510 a second, each with the error ring, while
+ * the openWakeWord app restarted, until Home Assistant's supervisor restarted its core (2026-11-16, PR #195) */
+static int retry_first = 1000, retry_max = 30000;   /* HASSMIC_REMOTE_RETRY=<first ms>:<max ms> for tests */
+static int retry_ms;                                /* lock held: the last wait after such a failure, 0: none */
+static long long run_began;                         /* lock held: mono_ms of the last pipeline_start */
+static atomic_llong retry_at;                       /* mono_ms the next run is due, 0: none waits (volume_led_thread) */
 /* from: where the wake word that starts it ended, 0: not a wake word.  source: what starts it (PLUGIN_REQ_*), for a
  * plugin's copy; 0: the stream of -w remote, which no wake word has made a request yet */
 static void pipeline_start(uint64_t from, int source)
@@ -1055,7 +1064,8 @@ static void pipeline_start(uint64_t from, int source)
      * of b294fa0 (C1, C2) a follow-up Home Assistant asked for before a mute (continue_conversation, start_conversation
      * after an announcement) opened the microphone on a muted Echo, and -w remote streamed through the mute */
     if (core_muted()) { fprintf(stderr, "muted: no run starts\n"); return; }
-    run_over = 0; wake_wait = 0;
+    run_over = 0; wake_wait = 0; run_began = mono_ms();
+    atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
     quiet_abort = 0;
     mic_fresh = 1;
     replay_from = from;
@@ -1637,11 +1647,17 @@ void core_pipeline_finish(void)
     if (!connected) barge_in = 0;
     /* (muted: -w remote's stream too waits for the microphones, mute_update's mics_on) */
     if ((barge_in || !core_local_wake) && satellite_running && connected && !core_muted()) {
+        /* a failed run's wait (core_error): no run now, volume_led_thread starts it when due.  What else ends during
+         * the wait (an announcement's reply) leaves it to that too; a run asked for meanwhile ended it (pipeline_start) */
+        if (!barge_in && atomic_load(&retry_at)) return;
+        retry_ms = 0;
         if (barge_in) sound_request(SND_WAKE);
         uint64_t from = barge_in ? barge_from : 0;      /* what was said after the wake word while the reply was cut */
+        /* no barge-in: -w remote's stream for the wake word, no request yet (core_error tells the two apart by it) */
+        int source = !barge_in ? 0 : barge_src ? barge_src : PLUGIN_REQ_FOLLOW_UP;
         follow_up = barge_in && !core_local_wake;
         barge_in = 0; barge_from = 0;
-        pipeline_start(from, barge_src ? barge_src : PLUGIN_REQ_FOLLOW_UP);
+        pipeline_start(from, source);
         follow_up = 0; barge_src = 0;
     }
 }
@@ -1663,20 +1679,38 @@ void core_link_pause(void)
     link_paused = 1;
 }
 
-void core_error(void)
+int core_error(void)
 {
-    if (quiet_abort) { quiet_abort = 0; return; }      /* Home Assistant's complaint about a pipeline "stop" ended: not news */
-    if (state != SPEAKING) { led("-s", "anim_start_error_short"); req_ending(PLUGIN_REQEND_ERROR); core_pipeline_finish(); }
+    if (quiet_abort) { quiet_abort = 0; return 0; }    /* Home Assistant's complaint about a pipeline "stop" ended: not news */
+    if (state == SPEAKING) return 0;
+    /* -w remote: a run that failed before anyone asked for anything (its stream for the wake word: IDLE, no source) is
+     * Home Assistant's own failure (its engine, its pipeline): the next after a wait (above pipeline_start), the error
+     * ring once for failures in a row, none in do not disturb.  A request that failed (a wake word heard, the button, a
+     * follow-up) shows it as always, and the next run starts at once, a new count: each needs a person, no loop */
+    if (!core_local_wake && state == IDLE && !run_source) {
+        static int init;
+        if (!init) { init = 1; const char *e = getenv("HASSMIC_REMOTE_RETRY"); if (e) sscanf(e, "%d:%d", &retry_first, &retry_max); }
+        long long now = mono_ms();
+        int fresh = !retry_ms || now - run_began > retry_max;
+        retry_ms = fresh ? retry_first : retry_ms * 2 > retry_max ? retry_max : retry_ms * 2;
+        atomic_store(&retry_at, now + retry_ms);
+        fprintf(stderr, "pipeline: the run failed before any wake word, the next in %d ms\n", retry_ms);
+        if (fresh && !dnd) led("-s", "anim_start_error_short");
+    } else led("-s", "anim_start_error_short");
+    req_ending(PLUGIN_REQEND_ERROR); core_pipeline_finish();
+    return 1;
 }
 
 /* Nothing said after the wake word (or the button, or a follow-up question): the wake word was meant for another
  * device, or the Echo woke by mistake (issue #48: 4 in 5 days on two Dots, each with the error ring).  Nothing failed
  * that the ring could help with; a stock Echo ends such a turn quietly too */
-void core_no_speech(void)
+int core_no_speech(void)
 {
-    if (quiet_abort) { quiet_abort = 0; return; }
+    if (quiet_abort) { quiet_abort = 0; return 0; }
     if (run_wake) wake_told("no_speech");
-    if (state != SPEAKING) core_pipeline_finish();
+    if (state == SPEAKING) return 0;
+    core_pipeline_finish();
+    return 1;
 }
 
 /* Lock held.  Ends the run without anything of it carried out, as the action button does: Home Assistant aborts it
@@ -4155,6 +4189,12 @@ static void *volume_led_thread(void *arg)
         }
         at = atomic_load(&identify_until);
         if (at && mono_ms() >= at && atomic_compare_exchange_strong(&identify_until, &at, 0)) led("-u", "zzz_rainbow");
+        at = atomic_load(&retry_at);                    /* Home Assistant's wake word: the run after a failure is due */
+        if (at && mono_ms() >= at && atomic_compare_exchange_strong(&retry_at, &at, 0)) {
+            pthread_mutex_lock(&core_lock);
+            if (!core_local_wake && state == IDLE && satellite_running && connected && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
+            pthread_mutex_unlock(&core_lock);
+        }
         ring_tick();
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */

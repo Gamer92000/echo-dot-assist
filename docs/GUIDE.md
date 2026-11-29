@@ -266,7 +266,9 @@ wake word again while the reply plays, so saying it cuts the reply and what foll
 with Wyoming the button cuts a reply). That relies on the Echo's echo canceller keeping its own voice out of the
 microphone, so over a loud reply the wake word may be missed. "<wake word>, stop" right then ends the reply and nothing
 goes to the assistant. It costs arbitration between Echos, the "stop" keyword (a bare "stop" in the transcript stands
-in, a moment later), the extra sensitivity while playing, everything while Home Assistant is down, and likely some reliability. Switching to or from it restarts the
+in, a moment later), the extra sensitivity while playing, everything while Home Assistant is down, and likely some reliability.
+When Home Assistant fails the run that waits for the wake word (its wake word engine restarting), the Echo asks again
+after 1 s, then 2, 4, … up to 30 s, with the error ring once and none in do not disturb. Switching to or from it restarts the
 satellite for a few seconds. `-w remote` in [`ARGS`](#hassmicconf) does the same, and then the page cannot change it.
 
 ## Several Echos
