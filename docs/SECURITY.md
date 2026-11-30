@@ -985,6 +985,19 @@ each start: other programs on the Home Assistant machine that learn that URL (it
 can watch while it runs. Any approved browser of the settings page can switch the camera on as well: revoke the
 logins you no longer use (System page).
 
+Drop In from Home Assistant (Echo Show, Echo Local's call card): the call is a signed request of the Echo Local
+integration with a fresh counter, then sealed both ways with keys of that call and direction; the picture only with the
+camera setting on, under the red dot. In Home Assistant the card reaches the call only through a signed path, as a
+logged-in user who is not one of the Echos' kiosk users, and an administrator unless that Echo's Echo Local option
+"Anyone in Home Assistant may drop in on this Echo" is on (a call opens the room's microphone, and the camera where
+it is on). A call that rings (drop_in_answer) rings until the button, the card's end or 30 s.
+
+A call's picture the other way, onto an Echo Show's screen: from a browser only when its user presses the card's
+Camera button (off at the start of every call), sealed on the call's channel like its sound; between two Echo Shows
+only while the sending Show's camera setting is on and its lens open, under its red dot, encrypted with the call's own
+key on the call's UDP port (no new port), and only to an Echo that said it shows pictures. The receiving Echo shows it
+only during the call: every end of a call removes it, and the player hides it by itself 3 s after the last frame.
+
 ## Echo Local
 
 Echo Local is a client of the settings page, let in once with the action button. It pins the Echo's own key at that

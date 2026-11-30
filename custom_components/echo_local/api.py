@@ -23,9 +23,6 @@ DEFAULT_PORT = 28931
 # camera.h's record types
 CAM_CONFIG, CAM_KEY, CAM_FRAME = 1, 2, 3
 CAM_REC_MAX = 4 << 20
-# camera.h's record types
-CAM_CONFIG, CAM_KEY, CAM_FRAME = 1, 2, 3
-CAM_REC_MAX = 4 << 20
 
 
 class EchoError(Exception):
@@ -268,10 +265,9 @@ class Echo:
 
 
 class EchoCall:
-    """One call (web.c call_api): recv() the Echo's records, ('S', state) and ('A', 640 bytes of 16 kHz s16le), None at
-    the end; audio() a frame to play there (20 ms, sent all along: the call's keepalive); hangup()."""
+    """One call (web.c call_api): recv() the Echo's records, ('S', state), ('A', 640 bytes of 16 kHz s16le) and
+    ('V', (type, pts us, H.264)) while the camera is on, None at the end; audio() a frame to play there (20 ms, sent all along: the call's keepalive); video() this side's picture for its screen; hangup()."""
     FRAME = 640
-    REC_MAX = 1 + 1024 + 16                             # web.c CALL_REC_MAX
 
     def __init__(self, reader, writer, down: bytes, up: bytes):
         self.reader, self.writer = reader, writer
@@ -283,7 +279,7 @@ class EchoCall:
         try:
             head = await self.reader.readexactly(4)
             n = struct.unpack("<I", head)[0]
-            if n < 1 + 16 or n > self.REC_MAX:
+            if n < 1 + 16 or n > CAM_REC_MAX + 32:          # ('V': a key frame, tens of kB)
                 raise EchoError(f"a call record of {n} bytes")
             pt = self._down.decrypt(b"\0\0\0\0" + struct.pack("<Q", self._dseq), await self.reader.readexactly(n), head)
         except (asyncio.IncompleteReadError, ConnectionError):
@@ -295,6 +291,8 @@ class EchoCall:
         if t == "S":
             self.state = pt[1:].decode(errors="replace")
             return ("S", self.state)
+        if t == "V" and len(pt) >= 10:
+            return ("V", (pt[1], struct.unpack_from("<Q", pt, 2)[0], pt[10:]))
         return (t, pt[1:])
 
     def _send(self, t: bytes, p: bytes = b"") -> None:
@@ -308,6 +306,17 @@ class EchoCall:
             raise ValueError("a frame is 320 samples")
         self._send(b"A", pcm)
         await self.writer.drain()
+
+    VIDEO_MAX = 512 << 10                               # web.c CALL_UP_MAX: a record longer ends the call there
+
+    async def video(self, typ: int, pts_us: int, data: bytes) -> bool:
+        """a record of this side's picture (camera.h's types: 1 config, 2 key, 3 frame, H.264 Annex B) for the Echo's
+        screen; False when it is too long to go (a frame of a browser's camera that big is dropped, not the call)"""
+        if not 1 <= typ <= 3 or len(data) > self.VIDEO_MAX - 9:
+            return False
+        self._send(b"V", bytes([typ]) + struct.pack("<Q", pts_us & (2**64 - 1)) + data)
+        await self.writer.drain()
+        return True
 
     async def hangup(self) -> None:
         try:

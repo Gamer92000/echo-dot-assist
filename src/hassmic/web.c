@@ -58,6 +58,7 @@
 #include "adbwifi.h"
 #include "arb.h"
 #include "dropin.h"
+#include "video.h"
 #include "artifacts.h"
 #include "apps.h"
 #include "procnet.h"
@@ -4558,23 +4559,31 @@ static void apps_api(int fd, struct req *r)
     else respond_sjson(fd, r, 200, "{\"ok\":true}");
 }
 
-/* A Drop In from Home Assistant (dropin.h dropin_ha_*; Echo Local's call.py and its call card): a signed GET, then
- * this connection is the call, both ways: the head signed over the server's nonce (respond_s's MAC, the nonce as its
- * body), each record sealed with ChaCha20-Poly1305 (the record's number per direction as the nonce's last 8 bytes, its
- * 4-byte length as associated data) under a key of this call's and direction's,
+/* A Drop In from Home Assistant (dropin.h dropin_ha_*, docs/video-dropin.md): a signed GET from the Echo Local
+ * integration, then this connection is the call, both ways, as the camera stream's records: the head signed over the
+ * server's nonce, each record sealed with ChaCha20-Poly1305 (noise.c's nonce layout, the record's number per
+ * direction, its length as associated data) under a key of this call's and direction's,
  *     SK = BLAKE2b-256 keyed with K over "hassmic call 1 <down|up>\n" <counter> "\n" <nonce, 16 bytes>
- * down (Echo -> Home Assistant):  'S' <state: dropin_states[]>   on every change; "idle" last
- *                                  'A' <320 samples s16le, 16 kHz> this side's mic, through the call's gate and gain
- * up (Home Assistant -> Echo):    'A' <320 samples s16le>         to play; sent all along, silence too: the stream is
- *                                                                  the call's keepalive (dropin.c LOST_MS)
- *                                  'H'                             hung up
- * The connection's end hangs up as well.  No pictures (the camera is not on this build). */
-#define CALL_REC_MAX 1024
+ * down (Echo -> Home Assistant):  'S' <state: dropin_states[]>            on every change; "idle" last
+ *                                  'A' <320 samples s16le, 16 kHz>          this side's mic, through Drop In's gate and gain
+ *                                  'V' <type u8> <pts u64 LE, us> <H.264>   the camera (camera.h's records) while the call is
+ *                                                                           connected, the setting "camera" is on and the lens
+ *                                                                           open: one viewer, as a stream; the red dot shows
+ * up (Home Assistant -> Echo):    'A' <320 samples s16le>                  to play; sent all along, silence too: the
+ *                                                                           stream is the call's keepalive (LOST_MS)
+ *                                  'V' <type u8> <pts u64 LE, us> <H.264>   the browser's camera, for this screen (video.c;
+ *                                                                           ignored where there is no player); a record up
+ *                                                                           to CALL_UP_MAX
+ *                                  'H'                                      hung up
+ * The connection's end hangs up as well. */
+#define CALL_REC_MAX 4096
+#define CALL_UP_MAX  (512 << 10)        /* a browser's key frame: WebCodecs at 640x360 makes 20-40 kB; room for more */
 static int call_seal(int fd, const uint8_t sk[32], unsigned long long *seq, uint8_t type, const void *p, size_t n)
 {
-    uint8_t rec[4 + 1 + CALL_REC_MAX + 16], n12[12] = { 0 }; crypto_aead_ctx a;
+    uint8_t small[4 + 1 + CALL_REC_MAX + 16], n12[12] = { 0 }; crypto_aead_ctx a;
     size_t pl = 1 + n;
-    if (n > CALL_REC_MAX) return -1;
+    uint8_t *rec = 4 + pl + 16 <= sizeof small ? small : malloc(4 + pl + 16);      /* a key frame: tens of kB */
+    if (!rec) return -1;
     uint8_t *pt = rec + 4;                              /* sealed in place: crypto_aead_write takes the same buffer */
     pt[0] = type; if (n) memcpy(pt + 1, p, n);
     for (int i = 0; i < 4; i++) rec[i] = (uint8_t)((pl + 16) >> (8 * i));
@@ -4582,7 +4591,9 @@ static int call_seal(int fd, const uint8_t sk[32], unsigned long long *seq, uint
     crypto_aead_init_ietf(&a, sk, n12);
     crypto_aead_write(&a, rec + 4, rec + 4 + pl, rec, 4, pt, pl);
     crypto_wipe(&a, sizeof a); (*seq)++;
-    return send_all(fd, rec, 4 + pl + 16);
+    int r = send_all(fd, rec, 4 + pl + 16);
+    if (rec != small) free(rec);
+    return r;
 }
 
 static void call_key(uint8_t out[32], const uint8_t k[32], const char *dir, const char *ctr, const uint8_t nonce[16])
@@ -4616,15 +4627,40 @@ static void call_api(int fd, const struct req *r)
     int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/x-hassmic-call\r\nConnection: close\r\nCache-Control: no-store\r\n"
                       "X-HM-Nonce: %s\r\nX-HM-Mac: %s\r\n\r\n", nh, mh);
     const char *end = "Home Assistant went";
-    unsigned long long dseq = 0, useq = 0; int last = -1, frames_in = 0, frames_out = 0;
-    uint8_t in[4 * (4 + 1 + CALL_REC_MAX + 16)], pt[1 + CALL_REC_MAX]; size_t have = 0;
+    unsigned long long dseq = 0, useq = 0; int last = -1, frames_in = 0, frames_out = 0, cam = -1, pictures = 0; long long cam_try = 0;
+    static uint8_t in[4 + 1 + CALL_UP_MAX + 16 + 8192]; size_t have = 0;   /* (one call at a time: dropin_ha_begin) */
+    static uint8_t pt[1 + CALL_UP_MAX];
+    int videos_in = 0;
     if (send_all(fd, h, (size_t)hn)) goto done;
     for (;;) {
-        int st = dropin_ha_state(gen), fail = 0;
+        int st = dropin_ha_state(gen);
         if (st != last) { last = st; if (call_seal(fd, down, &dseq, 'S', dropin_states[st], strlen(dropin_states[st]))) break; }
         if (st == DROPIN_IDLE) { end = NULL; break; }             /* ended here: the Echo's button, "hang up", lost */
-        int16_t pcm[320];
+        int16_t pcm[320]; int fail = 0;
         while (dropin_ha_out(gen, pcm)) { if (call_seal(fd, down, &dseq, 'A', pcm, sizeof pcm)) { fail = 1; break; } frames_out++; }
+        if (fail) break;
+        /* the picture: while connected, tried again every 2 s (the setting switched on, the lens opened, a stream that
+         * had the camera over) */
+        if (st == DROPIN_LIVE && cam < 0 && now_ms() - cam_try > 2000) {
+            const char *cw = ""; cam_try = now_ms();
+            if (camera_present() && (cam = camera_begin(&cw)) < 0 && strcmp(cw, "off") && strcmp(cw, "covered")) fprintf(stderr, "web: no picture in the call: %s\n", cw);
+        }
+        while (cam > 0) {
+            int t; long long pts; uint8_t *d = NULL; size_t len;
+            int g = camera_next(cam, &t, &pts, &d, &len, 0);
+            if (g < 0) { camera_end(cam); cam = -1; cam_try = now_ms(); video_self_stop(gen); break; }
+            if (!g) break;
+            video_self(gen, t, pts, d, len);                       /* what leaves, in this screen's corner */
+            uint8_t *v = malloc(9 + len);
+            if (v) {
+                v[0] = (uint8_t)t; for (int i = 0; i < 8; i++) v[1 + i] = (uint8_t)((unsigned long long)pts >> (8 * i));
+                memcpy(v + 9, d, len);
+                if (call_seal(fd, down, &dseq, 'V', v, 9 + len)) fail = 1; else pictures++;
+                free(v);
+            }
+            free(d);
+            if (fail) break;
+        }
         if (fail) break;
         struct pollfd q = { fd, POLLIN, 0 };
         int k2 = poll(&q, 1, 10);
@@ -4637,7 +4673,7 @@ static void call_api(int fd, const struct req *r)
         size_t at = 0;
         while (have - at >= 4) {
             uint32_t n = (uint32_t)in[at] | (uint32_t)in[at + 1] << 8 | (uint32_t)in[at + 2] << 16 | (uint32_t)in[at + 3] << 24;
-            if (n < 1 + 16 || n > 1 + CALL_REC_MAX + 16) { fail = 1; break; }
+            if (n < 1 + 16 || n > 1 + CALL_UP_MAX + 16) { fail = 1; break; }
             if (have - at < 4 + n) break;
             uint8_t n12[12] = { 0 }; crypto_aead_ctx a;
             for (int i = 0; i < 8; i++) n12[4 + i] = (uint8_t)(useq >> (8 * i));
@@ -4648,6 +4684,10 @@ static void call_api(int fd, const struct req *r)
             useq++;
             size_t pl = n - 16;
             if (pt[0] == 'A' && pl == 1 + 640) { int16_t f[320]; memcpy(f, pt + 1, 640); dropin_ha_in(gen, f); frames_in++; }
+            else if (pt[0] == 'V' && pl > 1 + 9 && pt[1] >= 1 && pt[1] <= 3 && dropin_ha_state(gen) == DROPIN_LIVE) {
+                long long pts = 0; for (int i = 0; i < 8; i++) pts |= (long long)pt[2 + i] << (8 * i);
+                video_show(gen, pt[1], pts, pt + 10, pl - 10); videos_in++;
+            }
             else if (pt[0] == 'H') { end = "Home Assistant hung up"; fail = 1; break; }
             at += 4 + n;
         }
@@ -4655,11 +4695,14 @@ static void call_api(int fd, const struct req *r)
         memmove(in, in + at, have - at); have -= at;
     }
 done:
+    if (cam > 0) camera_end(cam);
     if (end) dropin_ha_end(gen, end);
     if (dropin_ha_state(gen) == DROPIN_IDLE && last != DROPIN_IDLE) call_seal(fd, down, &dseq, 'S', "idle", 4);   /* (it may hear it) */
     crypto_wipe(down, sizeof down); crypto_wipe(up, sizeof up);
-    fprintf(stderr, "web: call from Home Assistant closed: %d frames in, %d out\n", frames_in, frames_out);
+    video_stop(gen);
+    fprintf(stderr, "web: call from Home Assistant closed: %d frames in, %d out, %d pictures, %d of the browser's\n", frames_in, frames_out, pictures, videos_in);
 }
+
 
 /* Online updates come from GitHub: a line of BODY that switches them on (from off) counts only once this Echo reached
  * it (update_probe), else it is turned into a comment and WHY says what failed.  Imports go the same way.  Before

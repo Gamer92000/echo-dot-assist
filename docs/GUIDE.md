@@ -442,6 +442,17 @@ takes over at once. Measured on the Echo Dot 2, 3 and 5; run on the Echo Show 5;
 Echo Show 8 and Echo Input from their firmware, not tried yet. At the end of every call the log says what went to the
 other side (`call: sent ...`: which microphone, how much of the call this side talked, at what level in and out, the
 gain, and how much went out without being turned down).
+**Video between Echo Shows.** A call between two Echo Shows carries each one's camera to the other's screen, full
+screen, while that Show's **Camera: Home Assistant and video calls** setting is on and its lens open (its red dot
+shows while it sends). The camera serves one at a time: while a call has it, Home Assistant's live view of that Echo
+waits, and a call started while someone watches the live view gets its picture once they stop. An Echo without a screen is never sent a picture, and nothing changes for calls with a Dot. A lost bit of
+the picture on the way freezes it until the next whole picture comes (at most a second). The picture goes when the
+call ends, however it ends.
+- **Frosted at first**: the Show that drops in sees the other one's picture blurred for its first 3 seconds, clearing
+  over the next, unless that Show rang and someone answered it with its button. Whoever is dropped in on has a
+  moment before they are seen, as with Amazon's Drop In.
+- **Your own picture** is small in the bottom right corner while your Show sends its camera, mirrored as a mirror is:
+  it is what the other side gets.
 
 **Echo.** The Echo puts Amazon's audio front end into its call mode, whose echo canceller works on the other side's
 voice. What it leaves would still come back to the other Echo, so an Echo sends its room only while someone there
@@ -492,6 +503,37 @@ Bluetooth speaker) as read from their firmware, not tried on them yet ([docs/re-
 - **Sound**: wideband (HD voice, mSBC, 16 kHz) where the phone offers it, which most phones do; narrowband (CVSD,
   8 kHz) otherwise. Measured on the Echo Dot 2, Dot 3, Dot 5 and Echo Show 5; on the Echo 2nd gen, Echo Input, Echo
   Show 5 2nd gen and Echo Show 8 by the same chips, not tried there yet ([docs/re-hfp.md](re-hfp.md)).
+Whether someone here talks is decided by a speech detector (RNNoise), not by loudness: the Echo Show's microphone puts
+speech from across the room at its room's own noise level. **Quiet between words in calls** (settings page, under Drop
+In) sets how far the microphone goes down between them: Full (25 dB, the default), Light (10 dB: a little of the room's
+hiss in the pauses), or Off (the room all along, and the other side may hear itself faintly). It takes effect at once,
+in a running call too.
+
+### Drop In from Home Assistant (Echo Show)
+
+From a dashboard, with the Echo Local integration: the Echo Show's picture and sound in the browser, your
+microphone on the Echo. Add the card **Echo Drop In** (`type: custom:echo-local-call-card`, `entity:` the Echo's camera
+entity) and press **Drop In**.
+
+- **The Echo takes it like a Drop In from another Echo**: at once, or ringing until someone presses its button
+  ("Drop In answers"); Do not disturb, the microphone button and Drop In off refuse it. Its button, "stop" or "hang
+  up" ends it, as does **Hang up** in the card.
+- **The picture** comes while "Camera: Home Assistant and video calls" is on and the lens is open, with the red dot on the Echo's
+  screen; without it the call has sound only. A few hundred ms behind (the browser decodes the Echo's video itself),
+  where the camera entity's live view runs seconds behind. Frosted for its first 3 seconds unless the Echo rang and
+  was answered with its button, as between Shows; the Echo shows your picture as it comes (you called), and its own
+  small in its corner while it sends.
+- **Your microphone starts muted** in every call: the button over the picture (bottom left) turns it on and off, so
+  nothing of your room reaches the Echo until you press it.
+- **Your camera on the Echo's screen**: the **Camera** button beside it (Echo Shows that show a call's picture: the
+  Show 5 so far) sends this device's camera to the Echo, full screen there, your own picture small in the card's
+  corner. Off at the start of every call. Needs a browser that encodes H.264 with WebCodecs (Chrome, Edge, Safari,
+  the Companion app); the card says so where it cannot.
+- **Your microphone** needs Home Assistant opened over https (Nabu Casa, a proxy with a certificate) or in the
+  Companion app; otherwise the call is listen-only and the card says so. The picture needs a browser with WebCodecs
+  (Chrome, Edge, Safari 16.4 and later, the Companion app).
+- **Who may call**: anyone logged in to Home Assistant who sees the dashboard; not the Echos' own screens (the kiosk
+  users Echo Local makes). The call goes encrypted between Home Assistant and the Echo.
 
 ## Buttons and light ring
 
@@ -1248,7 +1290,7 @@ view comes as HLS from Home Assistant's own stream integration (tested); WebRTC 
 work the same way, but nobody has tried it yet. It comes through the **Echo Local** integration (the same that brings the
 alarms and the screen's setup), not the ESPHome one, and only to it.
 
-- **Switch it on** under **Features** on the settings page ("Camera in Home Assistant"), or with the camera entity's
+- **Switch it on** under **Features** on the settings page ("Camera: Home Assistant and video calls"), or with the camera entity's
   own on/off in Home Assistant. Echo Local adds the entity once its Echo has a camera; it is "idle" until someone looks.
 - **It runs only while someone looks**: a dashboard showing it live, a recording, a still. The Echo starts the camera
   for them (about 2 s to the first picture) and stops it 10 s after the last one went.

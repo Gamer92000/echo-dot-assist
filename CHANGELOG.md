@@ -1914,6 +1914,35 @@ Found by a review of the plugin code; nothing of it was known to have been used.
 
 ## 2026-11-04
 
+- **Drop In: you are heard at a normal voice from the first word** (Echo Show especially): a call started the Echo's
+  microphone gain from a Dot's level, 10 dB under what an Echo Show 5 needs, and it caught up only slowly. It now
+  starts from your last wake word's level. A low hum in the room (mains, a fridge: under 200 Hz) is taken out of the
+  call's sound first: on an Echo Show 5 it came out louder than the voice. **A phone's camera in the Drop In card** reached the Echo Show on its side;
+  it is upright now, and a phone held upright shows whole with bars beside it. **The settings page** was blank after
+  the last update (a typo in the camera's help text). Echo Local 2026.11.21.
+- **Drop In with video starts frosted, as Amazon's does** (Echo Show): when you drop in on an Echo Show that did not
+  ring, its picture is blurred for the first 3 seconds and clears over the next one, so whoever is there has a moment
+  before they are seen. On a Show and in the Drop In card alike; a call answered with the button is seen at once.
+  **Your own picture** is now small in the Show's bottom right corner (mirrored) while it sends its camera in a call.
+  Echo Local 2026.11.20.
+- **Video in Drop In** (Echo Show): a call between two Echo Shows shows each one's camera on the other's screen, while
+  its camera setting is on. From a dashboard, the Drop In card's new **Camera** button (off at the start of every
+  call) puts your camera on the Echo Show's screen. Echo Local 2026.11.20.
+- **Quiet between words in calls** (settings page, under Drop In): how far the Echo's microphone goes down in a call
+  while nobody near it talks. Full (as before), Light, or Off to hear the room all along.
+- **Drop In hears you from across the room on the Echo Show**: whether you are talking is now decided by a speech
+  detector (RNNoise) instead of by loudness. The Show's microphone puts speech at the level of its room's noise, so
+  only speech right into the Echo got through, in calls from Home Assistant and from other Echos alike. The noise of
+  the room is also taken down by up to 12 dB in calls.
+- **Drop In from Home Assistant sounds smoother**: the card buffers the Echo's sound briefly (60 ms) and fades over
+  gaps, where every late bit of audio was a pop. Your microphone starts **muted** in every call, with its button over
+  the picture. On the Echo, room noise no longer teaches the call's gain a "quiet talker", which lifted the next
+  sound in the room louder than speech. Echo Local 2026.11.19.
+- **Echo Local's cards in Firefox**: the alarm card and the Drop In card said "Configuration error" on every reload
+  of a dashboard in Firefox (the first load was fine; Chrome and the app were never affected). Echo Local 2026.11.18.
+- **Drop In on an Echo Show from a Home Assistant dashboard**: the card **Echo Drop In** (Echo Local) shows the Echo's
+  picture and plays its sound in the browser, and your microphone talks on the Echo, a few hundred ms behind. The
+  Echo answers it like a Drop In from another Echo. [The guide](docs/GUIDE.md#drop-in-from-home-assistant-echo-show).
 - **The Echo Show 5's camera in Home Assistant**, through the Echo Local integration: live on dashboards, recordings,
   stills. Off by default (Features on the settings page, or the camera's own switch in Home Assistant). It runs only
   while someone looks, a red dot in the screen's corner shows meanwhile, the lens cover stops it, and the video goes

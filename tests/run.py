@@ -63,6 +63,7 @@ TESTS = [
     ("bt-proxy", [PY, "tests/fake_ha_bt_proxy.py"]),
     ("dropin", [PY, "tests/fake_ha_dropin.py"]),
     ("hfp", [PY, "tests/fake_hfp.py"]),
+    ("dropin-video", [PY, "tests/fake_ha_dropin_video.py"]),
     ("unit", ["make", "-s", "-j4", "unit"]),
     ("mww", [PY, "tests/fake_web_mww.py"]),
     ("plugins", [PY, "tests/fake_plugins.py"]),

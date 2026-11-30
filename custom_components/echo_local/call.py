@@ -9,15 +9,19 @@
 
 To the card:   text {"state": "ringing" | "connected" | "idle"} and {"error": "<the Echo's refusal>"}
                binary b"A" + 640 bytes (20 ms of 16 kHz s16le: the Echo's microphone, through the call's gate and gain)
+               binary b"V" + type u8 + pts u64 LE (us) + H.264 Annex B (camera.h's records: 1 config, 2 key, 3 frame)
 From it:       binary b"A" + 640 bytes (its microphone, or silence: sent all along, the call's keepalive)
+               binary b"V" + type u8 + pts u64 LE (us) + H.264 Annex B (its camera, WebCodecs; key frames with SPS/PPS)
+                      for the Echo Show's screen (the camera entity's shows_video): passed on as it comes
                text {"hangup": true}
 
-Sound goes through as it was made, both ways; nothing is kept here."""
+Video and sound go through as they were made, both ways; nothing is kept here."""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import struct
 
 from aiohttp import WSMsgType, web
 
@@ -50,7 +54,7 @@ class CallView(HomeAssistantView):
             raise web.HTTPNotFound()
         if not user.is_admin and not entry.options.get(OPT_CALL_ANYONE):
             raise web.HTTPForbidden()
-        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 16)
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 20)
         await ws.prepare(request)
         try:
             call = await entry.runtime_data.echo.drop_in()
@@ -71,11 +75,16 @@ class CallView(HomeAssistantView):
                         return
                 elif r[0] == "A":
                     await ws.send_bytes(b"A" + r[1])
+                elif r[0] == "V":
+                    t, pts, data = r[1]
+                    await ws.send_bytes(b"V" + bytes([t]) + struct.pack("<Q", pts) + data)
 
         async def up() -> None:                     # the card -> the Echo
             async for m in ws:
                 if m.type == WSMsgType.BINARY and m.data[:1] == b"A" and len(m.data) == 1 + 640:
                     await call.audio(m.data[1:])
+                elif m.type == WSMsgType.BINARY and m.data[:1] == b"V" and len(m.data) > 10:
+                    await call.video(m.data[1], struct.unpack_from("<Q", m.data, 2)[0], m.data[10:])
                 elif m.type == WSMsgType.TEXT:
                     try:
                         if json.loads(m.data).get("hangup"):
