@@ -143,7 +143,7 @@ async function plgCommunity(on) {
     const engine = mine.find((p) => settingValue('wake_engine') === `plugin:${p.id}`);
     if (mine.length && !(await ask({ title: 'Switch community plugins off?', ok: 'Switch off', danger: !!engine,
       body: [h('p', {}, `${mine.map((p) => p.name).join(', ')} ${mine.length === 1 ? 'is' : 'are'} stopped and kept, with ${mine.length === 1 ? 'its' : 'their'} settings, until you switch community plugins on again.`),
-        engine ? callout('warn', h('p', {}, `${engine.name} is this Echo's wake word engine: while it is stopped the Echo hears no wake word. Choose another engine on the Wake word page first, or keep this on.`)) : null].filter(Boolean) }))) return;
+        engine ? callout('warn', h('p', {}, `${engine.name} is this Echo's wake word engine: while it is stopped the Echo hears no wake word. Choose another engine on the Listening & voice page first, or keep this on.`)) : null].filter(Boolean) }))) return;
     plgDo('Switching community plugins off…', () => plgCommunitySet('off'));
     return;
   }
@@ -297,7 +297,7 @@ async function plgAnyway(p) {
   if (!(await ask({ title: `Run ${p.name} anyway?`, ok: 'Ask the Echo for its button', danger: true,
     body: [h('p', {}, 'The plugin index withdrew this version: ', h('b', {}, p.withdrawn), '.'),
       h('p', {}, 'The index withdraws a plugin that does harm or has a flaw, by its own word. If you run it anyway, it runs with what you accepted for it, until the index publishes another list that names it again.'),
-      engine ? h('p', {}, 'It is this Echo\'s wake word engine: until it runs, or you choose another engine on the Wake word page, the Echo hears no wake word.') : null,
+      engine ? h('p', {}, 'It is this Echo\'s wake word engine: until it runs, or you choose another engine on the Listening & voice page, the Echo hears no wake word.') : null,
       h('p', {}, act('Then press the action button on the Echo.', echo.hello))].filter(Boolean) }))) return;
   plgDo('Waiting for the action button on the Echo…', async () => {
     let a = (await echo.call('POST', `/api/plugins/${p.id}/anyway`, 'run')).json();
@@ -575,7 +575,7 @@ function plgCard(p) {
     p.newer ? callout('info', h('p', {}, 'It needs a newer hassmic than this one: it was installed under a later version, and this Echo runs an older one now (an update that did not stay, or the factory copy). It is kept with its settings and files, and runs again once the Echo runs a hassmic that has what it needs.')) : null,
     // (p.wake also stands while a wipe of what it was given as one is due: the capability says what it is)
     p.caps.some((c) => c.cap === 'wake') ? infoRow(engine ? 'This Echo\'s wake word engine' : 'A wake word engine', engine ? (p.listening ? 'Listening for the wake word Home Assistant picked.' : 'Chosen as the engine, and not listening now.')
-      : 'Not in use. Choose it on the Wake word page to have it listen.', null, engine ? null : h('a', { class: 'small', href: '#/wake/wake_engine' }, 'Wake word page')) : null,
+      : 'Not in use. Choose it on the Listening & voice page to have it listen.', null, engine ? null : h('a', { class: 'small', href: '#/voice/wake_engine' }, 'Listening & voice page')) : null,
     h('div', { class: 'sub-head' }, 'What it may do'),
     plgCapList(p.caps, p.widens) || h('p', { class: 'help plg-help' }, 'Nothing beyond running and reading its own settings.'),
     plgUses(p),

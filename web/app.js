@@ -216,14 +216,13 @@ const errText = (e) => e.message === 'login' ? 'Not logged in any more: reload t
 // left, which marks the parent while it shows
 const PAGES = [
   { id: 'overview', title: 'Overview', icon: 'home', always: true, intro: 'How this Echo is doing, and what you reach for most.' },
-  { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
-  { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
-  { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
-  { id: 'clock', title: 'Clock & alarms', icon: 'alarm', nav: 'This Echo', groups: ['Alarms'], intro: 'Alarms that ring on this Echo by themselves, set here, by voice or from Home Assistant, and on an Echo with a screen what it shows: the clock, what you said and the answer.' },
+  { id: 'voice', title: 'Listening & voice', icon: 'mic', nav: 'This Echo', groups: ['Voice', 'Wake word'], intro: 'How the Echo hears you and answers: the wake word engine, the microphone, what a request takes in, and the Echo\'s own voice. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
+  { id: 'sound', title: 'Sound & music', icon: 'speaker', nav: 'This Echo', groups: ['Sound', 'Music', 'Bluetooth'], intro: 'The speaker, the Echo\'s sounds, and what plays on it: Music Assistant as a Sendspin player, phones over Bluetooth, and a Bluetooth speaker it can play on itself. The equalizer is Amazon\'s own, applied to everything the Echo plays.' },
+  { id: 'clock', title: 'Alarms & timers', icon: 'alarm', nav: 'This Echo', groups: ['Alarms'], intro: 'Timers and alarms that ring on this Echo by themselves, set here, by voice or from Home Assistant, and on an Echo with a screen what it shows: the clock, what you said and the answer.' },
+  { id: 'calls', title: 'Calls & Drop In', icon: 'phone', nav: 'This Echo', groups: ['Calls'], intro: 'Talking through the Echo: Drop In between your Echos, and your phone\'s calls over Bluetooth. Their entities are in Home Assistant while each is on.' },
   { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring. It shows listening, thinking, speaking, errors and mute whatever you set here.' },
-  { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
-  { id: 'kiosk', title: 'Kiosk Satellite', icon: 'screen', nav: 'This Echo', always: true, when: () => !!state.kiosk_app, intro: 'The Kiosk Satellite app on this Echo Show, with every setting it has: its own admin page, here and logged in.' },
-  { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
+  { id: 'screen', title: 'Screen & apps', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
+  { id: 'screen/kiosk', sub: 'screen', title: 'Kiosk Satellite', icon: 'screen', nav: 'This Echo', always: true, when: () => !!state.kiosk_app, intro: 'The Kiosk Satellite app on this Echo Show, with every setting it has: its own admin page, here and logged in.' },
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
   { id: 'radio', title: 'Thread & Zigbee', icon: 'net', nav: 'This Echo', groups: ['Radio'], intro: 'The Echo\'s Thread and Zigbee radio, for Home Assistant: a Thread border router or router of its own, or the radio itself for Zigbee2MQTT or a border router elsewhere. Amazon\'s own Thread border router and Zigbee hub are stopped.' },
   { id: 'plugins', title: 'Plugins', icon: 'box', nav: 'This Echo', always: true, intro: 'Programs by others that run beside hassmic on this Echo, each in a sandbox: another wake word engine, for instance. A plugin gets only what you accept when you install it, with the action button on the Echo.' },
@@ -231,23 +230,24 @@ const PAGES = [
   { id: 'echos', title: 'Echos', icon: 'net', nav: 'All your Echos', always: true, intro: 'Your Echos find each other on the local network and share a key, so nothing else on the network can join them or silence them. This runs with arbitration off too: it is also how this page finds your other Echos.' },
   { id: 'compare', title: 'Compare & copy', icon: 'table', nav: 'All your Echos', always: true, intro: 'Your Echos side by side. Click the value you want and it goes to the other Echos in that row, from whichever Echo has it; click another one to turn it around. Nothing changes until you press Apply.' },
   { id: 'models', title: 'Models', icon: 'box', nav: 'All your Echos', always: true, intro: 'Amazon\'s extra wake words and models, microWakeWord\'s models and your light ring designs: fetched, copied between Echos, kept on file.' },
-  { id: 'system', title: 'System', icon: 'sliders', nav: 'This Echo\'s system', groups: ['System'], always: true, intro: 'This Echo\'s name and network, updates, backups and troubleshooting.' },
+  { id: 'system', title: 'System & updates', icon: 'sliders', nav: 'This Echo\'s system', groups: ['System'], always: true, intro: 'This Echo\'s name and network, updates, backups and troubleshooting.' },
 ];
 const BRIGHTNESS = ['screen_brightness_auto', 'screen_brightness', 'screen_brightness_adjust', 'screen_adaptive_colour'];      // the Show's backlight, and its colour where Fire OS has that
 const WORDS = ['screen_text', 'screen_text_seconds', 'screen_timers'];            // the screen UI's words.c
 const IDLE = ['screen_sleep_minutes', 'screen_clock', 'screen_motion_keep', 'screen_motion_wake'];   // the screen's timeout, the clock in place of dark, Wi-Fi motion
 const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 'screen', music_on_screen: 'screen', screen_brightness_auto: 'screen', screen_brightness: 'screen', screen_brightness_adjust: 'screen', screen_adaptive_colour: 'screen',
   screen_text: 'screen', screen_text_seconds: 'screen', screen_timers: 'screen', screen_clock: 'screen', screen_sleep_minutes: 'screen', screen_motion_keep: 'screen', screen_motion_wake: 'screen',
-  arbitration: 'echos', bluetooth_audio: 'media', bluetooth_speaker: 'media', wake_sound_removal: 'voice',
+  arbitration: 'echos', bluetooth_audio: 'sound', bluetooth_speaker: 'sound', wake_sound_removal: 'voice',
+  timer_ring: 'clock', timer_sound: 'clock', timer_stop_any: 'clock', timer_stop_from_others: 'clock',
+  drop_in: 'calls', bluetooth_calls: 'calls', answer_by_voice: 'calls',
   ring_live: 'lights' };
 // The cards of a settings page: [title, settings...].  A setting not named here (a new one, or a model's own) comes
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
-  voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute and wake sound removal', 'mute', 'do_not_disturb', 'wake_sound_removal'],
-          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Own voice', 'voice', 'own_voice_replies', 'error_speech'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
-  wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
+  voice: [['Wake word', 'wake_engine', 'speech_language', 'wake_word_adaptation'], ['Microphone', 'mic_level', 'noise_reduction'], ['Mute and wake sound removal', 'mute', 'do_not_disturb', 'wake_sound_removal'],
+          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Own voice', 'voice', 'own_voice_replies', 'error_speech'], ['Action button', 'multi_press']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
-  clock: [['Ringing', 'alarm_sound', 'alarm_ring', 'alarm_snooze', 'alarm_ramp', 'alarm_louder', 'alarm_keys'], ['Asking for them', 'alarm_voice', 'clock_format', 'alarms']],
+  clock: [['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others'], ['Alarms ringing', 'alarm_sound', 'alarm_ring', 'alarm_snooze', 'alarm_ramp', 'alarm_louder', 'alarm_keys'], ['Asking for them', 'alarm_voice', 'clock_format', 'alarms']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
@@ -285,7 +285,7 @@ const HELP = {
   duck_for_others: { help: 'Turns this Echo\'s music down by its own "Music ducking" while another Echo answers a wake word this one heard too, and back up when that Echo is done. Echos that hear you are near you, so their music drowns out the reply and reaches the answering Echo\'s microphones; an Echo in another room never heard the wake word and plays on. The Echos tell each other over the arbitration network, without Home Assistant, so this needs arbitration on (Echos page), on both. Each Echo that heard the wake word also turns its music down from that moment, before they have agreed which one answers. Music Home Assistant plays on the answering Echo (a radio it was asked for) does not hold the others down. If the "done" goes missing, the music comes back after about 7 seconds. Off, the music here drops only once this Echo answers itself, as before. On by default.' },
   alarms: { ha: true, help: 'Lists the alarms in Home Assistant: "Next alarm" (a time: a dashboard counts down to it, an automation can turn the lights on 10 minutes before), "Alarms" (all of them), "Alarm ringing", the button "Snooze alarm", the event entity "Alarm" (ringing, snoozed, stopped, rang out, set, deleted), and the actions esphome.<node>_set_alarm and _delete_alarm for automations and AI agents. The alarms ring on the Echo either way, without Home Assistant. On by default.' },
   alarm_voice: { help: 'Requests about alarms are answered by the Echo itself: "<wake word>, set an alarm for 7 AM", "wake me up at 6:30 tomorrow", "set an alarm for 6:45 on weekdays", "wake me up in 20 minutes", "cancel my alarm", "cancel the 7 AM alarm", "cancel all alarms", "what alarms do I have". Home Assistant has no alarms, so without this its assistant would not understand them. The answer is spoken by Home Assistant (the device\'s "Allow the device to perform Home Assistant actions" must be ticked) and shows on the screen. Without that permission the run is cancelled and nothing is said. English sentences; "snooze" and "stop" work in any case. Off by default.' },
-  alarm_sound: { help: 'What an alarm plays. Alexa alarm (the default) and Alexa timer: Amazon\'s own tones from the Echo\'s firmware. Beep: a short triple beep. Your own: the sound uploaded for timers (Voice, Timers).',
+  alarm_sound: { help: 'What an alarm plays. Alexa alarm (the default) and Alexa timer: Amazon\'s own tones from the Echo\'s firmware. Beep: a short triple beep. Your own: the sound uploaded for timers (Alarms & timers, Timers).',
     unavailable: (c) => (c === 'custom' ? !((state.timer_sound || {}).custom_ms > 0) : c !== 'beep' && !((state.timer_sound || {}).present || []).includes(c)) },
   alarm_ring: { help: 'How long an alarm rings when nobody stops or snoozes it. All the way left: until someone does. A once alarm that rang out is switched off, as one stopped. Default 10 min.' },
   alarm_snooze: { help: 'How long a snooze lasts: "<wake word>, snooze", a volume key, a tap on the screen, or "Snooze alarm" in Home Assistant. Default 9 min, as on a stock Echo.' },
@@ -362,7 +362,7 @@ const HELP = {
     modes: {
       amazon: { title: 'Amazon\'s engine', tag: 'Default', sub: 'Pryon, with Amazon\'s models: what a stock Echo runs' },
       homeassistant: { title: 'Home Assistant', sub: 'The Echo streams its microphone, your Home Assistant listens (openWakeWord, for instance)' },
-      microwakeword: { title: 'microWakeWord, built in', tag: 'Deprecated', sub: 'The open engine of ESPHome\'s voice satellites, built into hassmic. The microWakeWord plugin replaces it: the Wake word page moves your models there' },
+      microwakeword: { title: 'microWakeWord, built in', tag: 'Deprecated', sub: 'The open engine of ESPHome\'s voice satellites, built into hassmic. The microWakeWord plugin replaces it: the Listening & voice page moves your models there' },
     },
     // one row per question, one cell per choice: '+' gives, '-' costs, '' neither
     compare: [
@@ -491,7 +491,7 @@ const HELP = {
   drop_in: { icon: 'talk', ha: ['Drop In', 'Drop In with', 'End Drop In', 'the action drop_in'], help: 'Talk between two of your Echos, as Alexa\'s Drop In. One Echo calls another (the ones on the Echos page), and both hear each other. Start it from Home Assistant (the action drop_in, or by voice with the "Drop In" blueprint: "drop in kitchen") or with the Drop In button of an Echo on the Echos page. End it with the action button, "<wake word>, stop" or "hang up", on either Echo. Off: this Echo neither calls nor can be called. Only your own Echos can call it (the Echo network\'s key), never with do not disturb on or the microphones off. The ring shows green while a call runs.',
     note: 'An Echo that is called opens its microphone at once, unless it is set to answer with the button below.' },
   bluetooth_calls: { icon: 'phone', ha: ['Phone call', 'Phone caller', 'Phone', 'Answer phone call', 'End phone call', 'Take the phone call here', 'the action phone_call'], help: 'The Echo as your phone\'s hands-free speakerphone over Bluetooth, as a car kit is. Turn this on, then pair the phone with the "Bluetooth pairing" switch in Home Assistant; a phone paired before it was on must be paired again, as a phone only looks at what the Echo offers when it pairs. Calls then ring on the Echo too (the phone rings as well): answer with the action button, end with it, "<wake word>, stop" or "hang up", or from Home Assistant ("Answer phone call", "End phone call"). Where a call talks is the phone\'s choice, as with a car kit: a call answered on the phone talks on the Echo when the phone sends its audio over Bluetooth, and its audio picker moves it back; "Take the phone call here" brings one that talks on the phone to the Echo. A paired phone can so turn on the Echo\'s microphone for a call: pair only your own. The action phone_call has the phone call a number, its audio on the Echo. The call uses the Echo\'s speaker and Amazon\'s call processing for its microphone (echo cancelling, noise reduction, an even level); wideband (HD voice) where the phone offers it, else narrowband. With do not disturb on or the microphones off the Echo does not ring; the phone does. One call at a time: during a Drop In a phone\'s call stays on the phone. Off by default: while it is on, every phone paired with the Echo sends its calls here whenever it is connected.' },
-  drop_in_answer: { parent: 'drop_in', help: 'At once: a call connects straight away, with a chime, as Alexa\'s Drop In does. After the action button: the Echo rings for 30 s, and only a press of its action button (or, on a Show, its screen) connects; nobody can listen into a room where nobody is. "<wake word>, answer" connects too where "Answer calls by voice" is on (Voice page).' },
+  drop_in_answer: { parent: 'drop_in', help: 'At once: a call connects straight away, with a chime, as Alexa\'s Drop In does. After the action button: the Echo rings for 30 s, and only a press of its action button (or, on a Show, its screen) connects; nobody can listen into a room where nobody is. "<wake word>, answer" connects too where "Answer calls by voice" is on (Calls & Drop In).' },
   bluetooth_speaker: { icon: 'box', ha: ['Bluetooth speaker search', 'Play on Bluetooth speaker', 'Bluetooth speaker', 'Bluetooth speaker delay'], help: 'Plays everything (replies, timers, music) on a Bluetooth speaker instead of the Echo\'s own. Put the speaker in pairing mode near the Echo and switch on "Bluetooth speaker search" in Home Assistant: the Echo pairs with the strongest one it hears.' },
   // volume, separate_volumes and the kinds' volumes, links and offsets: the Volume card has their words (buildVolumes)
   // not a setting: the System card's Restart button (main.c core_reboot)
@@ -1472,12 +1472,21 @@ function settingCards(list, id) {
   return cards;
 }
 
+// Music Assistant and Bluetooth: cards of the Sound & music page
+function mediaCards(list) {
+  const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
+  const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music');
+  const api = state.mass ? h('div', { id: 'mass' }, massRow()) : null;     // models with a screen: its music pages
+  return [music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
+    ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean);
+}
+
 // What only some pages have, beside their settings cards
 const PAGE_BUILD = {
   overview: (el) => buildOverview(el),
-  voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name)), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
-  wake: (el, list) => { el.append(flow(settingCards(list, 'wake'))); buildWake(el); },
-  sound: (el, list) => {
+  voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name)), 'voice'))); buildWake(el); },
+  sound: (el, all) => {
+    const media = all.filter((s) => s.group === 'Music' || s.group === 'Bluetooth'), list = all.filter((s) => !media.includes(s) && !soundSwitch(s.name));
     const vol = h('div', {}), cards = [];
     if (list.some((s) => s.name === 'separate_volumes')) { buildVolumes(vol); cards.push(vol.firstChild); }
     const eq = list.filter((s) => s.name.startsWith('equalizer_')), rest = list.filter((s) => !eq.includes(s) && !VOLUMES.includes(s.name));
@@ -1485,7 +1494,13 @@ const PAGE_BUILD = {
       h('div', { class: 'card-foot eq-foot' }, h('span', { class: 'help' }, haBadge(), ' also as number entities'),
         h('button', { class: 'small', onclick: async () => { for (const s of eq) await set(s.name, 0); } }, 'Flat'))));
     if (rest.length) cards.push(titled('Speaker', rest.map(settingRow)));
-    el.append(flow(cards));
+    el.append(flow([...cards, ...mediaCards(media)]));
+    el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard()));   // laid out as lights' ring designs
+  },
+  calls: (el, list) => {
+    const parent = (k) => (HELP[k.name] || {}).parent;
+    el.append(flow([...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name))),
+      list.some((x) => !x.feature && !parent(x)) ? titled('Answering', list.filter((x) => !x.feature && !parent(x)).map(settingRow)) : null].filter(Boolean), 360));
   },
   lights: (el, list) => { el.append(flow(settingCards(list, 'lights'))); buildRing(el); },
   screen: (el, list) => {      // ring.js: the designs and where they show
@@ -1496,13 +1511,6 @@ const PAGE_BUILD = {
       words.length ? titled('Words and timers', words.map(settingRow)) : null, appsCard()].filter(Boolean)));   // the owner's apps last
   },
   clock: (el, list) => { el.append(h('div', { class: 'alarms-wrap' }, alarmsCard())); el.append(flow(settingCards(list, 'clock'))); },
-  media: (el, list) => {
-    const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
-    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music');
-    const api = state.mass ? h('div', { id: 'mass' }, massRow()) : null;     // models with a screen: its music pages
-    el.append(flow([music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
-      ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean)));
-  },
   features: (el, list) => {
     const cards = list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => (HELP[k.name] || {}).parent === s.name)));
     const loose = list.filter((x) => !x.feature && !(HELP[x.name] || {}).parent);
@@ -1514,7 +1522,7 @@ const PAGE_BUILD = {
   models: (el) => buildModels(el),
   radio: (el, list) => buildRadio(el, list),              // radio.js
   plugins: (el, list) => buildPlugins(el, list),          // plugins.js
-  kiosk: (el) => buildKiosk(el),
+  'screen/kiosk': (el) => buildKiosk(el),
   'plugins/browse': (el) => buildBrowse(el),
   system: (el, list) => buildSystem(el, list),
 };
@@ -1553,7 +1561,11 @@ const pageBuilt = (id) => [...document.querySelectorAll('.page')].some((el) => e
 // #/voice opens a page, #/voice/mic_level a setting on it (or anything with that id): the browser's back button,
 // bookmarks and the search all work by address.  Pages stay built and hidden: what polls keeps them up to date, and a
 // page half way through a copy or a sign-in goes on behind another one
+// pages that moved (2026-11-30: by task): a bookmark, Echo Local's panel or an older Echo's link still lands
+const PAGE_WAS = { wake: 'voice', media: 'sound', kiosk: 'screen/kiosk' };
 function route() {
+  const was = /^#\/([^/]+)(\/.*)?$/.exec(location.hash);
+  if (was && PAGE_WAS[was[1]]) { history.replaceState(null, '', '#/' + PAGE_WAS[was[1]] + (was[2] || '')); }
   const m = /^#\/([^/]+)(?:\/(.+))?$/.exec(location.hash), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
   // #/plugins/browse is a page of its own (a sub page); #/voice/mic_level a setting on a page
   const sub = !!m && !!m[2] && pageBuilt(`${part(m[1])}/${part(m[2])}`) ? `${part(m[1])}/${part(m[2])}` : '';
@@ -1681,16 +1693,17 @@ const FINDABLE = [
   ['Your Echos', 'echos', '', 'network arbitration key pairing'],
   ['Download from Amazon', 'models', 'davs', 'wake words whisper sound detection model'],
   ['Copy models', 'models', 'model-copy', 'wake word design theme pack'],
-  ['Move to the microWakeWord plugin', 'wake', 'mww-move', 'microwakeword built in deprecated plugin migrate switch back',
+  ['Move to the microWakeWord plugin', 'voice', 'mww-move', 'microwakeword built in deprecated plugin migrate switch back',
     () => !!((mww || {}).models || []).length || settingValue('wake_engine') === 'microwakeword'],
   ['Models on file', 'models', 'model-file', 'backup tar save load'],
   ['Light ring animations', 'lights', 'ring-acts', 'designs led theme pack'],
-  ['Sounds', 'voice', 'sounds', 'wake sound chime earcon ringtone your own upload replace'],
-  ['Sound packs', 'voice', 'sound-packs', 'sets themes share file soundpack'],
+  ['Sounds', 'sound', 'sounds', 'wake sound chime earcon ringtone your own upload replace'],
+  ['Sound packs', 'sound', 'sound-packs', 'sets themes share file soundpack'],
   ['Wi-Fi', 'system', 'wifi', 'network switch password ssid'],
   ['Network address', 'system', 'address', 'static fixed ip address dhcp subnet mask gateway router dns'],
-  ['Music Assistant on the screen', 'media', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
+  ['Music Assistant on the screen', 'sound', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
   ['Home app', 'screen', 'home-app', 'kiosk satellite face launcher start screen'],
+  ['Kiosk Satellite', 'screen/kiosk', '', 'kiosk satellite admin dashboard screensaver', () => !!state.kiosk_app],
   ['Apps', 'screen', 'apps', 'apps apk install uninstall internet network open ports newpipe'],
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
@@ -1954,7 +1967,7 @@ function renderOverview() {
   const d = state.diag, w = state.wifi, engine = settingValue('wake_engine'), up = settingValue('online_updates');
   keepFocus(ovTiles, () => ovTiles.replaceChildren(...[
     tile('ha', 'Home Assistant', state.ha ? 'Connected' : 'Not connected', state.ha ? 'Requests go through' : 'The Echo cannot answer requests', null, state.ha ? 'ok' : 'bad'),
-    engine !== undefined ? tile('ear', 'Wake word engine', (CHOICE_NAMES.wake_engine || {})[engine] || engine, null, '#/wake') : null,
+    engine !== undefined ? tile('ear', 'Wake word engine', (CHOICE_NAMES.wake_engine || {})[engine] || engine, null, '#/voice') : null,
     tile('wifi', 'Wi-Fi', w && w.ssid ? w.ssid : 'Not known yet', (w && w.ip) || selfHost(), '#/system/wifi'),
     tile('sliders', 'Firmware', state.device.version, up !== undefined ? `Online updates: ${(CHOICE_NAMES.online_updates || {})[up] || up}` : null, '#/system/online_updates'),
     d.soc_temp !== null || d.cpu !== null ? tile('wave', d.soc_temp !== null ? 'Chip temperature' : 'CPU', d.soc_temp !== null ? `${Math.round(d.soc_temp)} °C` : `${d.cpu} %`,
@@ -2012,7 +2025,7 @@ let mwwMoveBox = null;
 const mwwMove = { busy: false, steps: [], offer: null };    // what the move did, step by step; the switch it offers
 const mwwDeprecated = () => callout('warn', h('p', {}, h('b', {}, 'The built-in microWakeWord is deprecated. '),
   'The microWakeWord plugin replaces it: the same engine, in a sandbox of its own. A later release takes the built-in one out; ',
-  h('a', { href: '#/wake/mww-move' }, 'Move to the plugin'), ' on the Wake word page copies your models there.'));
+  h('a', { href: '#/voice/mww-move' }, 'Move to the plugin'), ' on the Listening & voice page copies your models there.'));
 const mwwPlugs = async () => (((await echo.call('GET', '/api/plugins')).json().plugins) || []);
 const mwwPlug = async () => (await mwwPlugs()).find((p) => p.id === 'microwakeword');
 const mwwTier = (t) => (t === 'official' ? 'official' : t === 'community' ? 'community, not reviewed' : 'a file, not listed by the plugin index');

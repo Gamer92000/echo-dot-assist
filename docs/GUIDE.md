@@ -223,10 +223,10 @@ Amazon's English (US) "Computer", "Amazon" and "Ziggy" are one model that also k
 
 **The microWakeWord built into hassmic is deprecated.** The [microWakeWord plugin](#plugins) is the same engine in a
 sandbox of its own (a model file it reads can break the wake word and nothing else), and a later release takes the
-built-in one out. While the built-in engine listens, the Wake word page says so and Home Assistant's problem sensor
+built-in one out. While the built-in engine listens, the Listening & voice page says so and Home Assistant's problem sensor
 "Built-in microWakeWord is deprecated: move to its plugin" is on.
 
-**Move to the plugin** (the card on the Wake word page, wherever the built-in engine has models or listens): one
+**Move to the plugin** (the card on the Listening & voice page, wherever the built-in engine has models or listens): one
 button, and each step is shown as it is done. Plugins are switched on if they are off (the dialog says so first,
 and names the other plugins you have switched on, which start with them; Home Assistant reconnects once; if
 nothing gets installed, plugins are switched off again). The Echo fetches the **official** microWakeWord plugin
@@ -416,7 +416,7 @@ call: the action button, "<wake word>, stop", "<wake word>, hang up" (or "aufleg
 Music on the Echo pauses when a call connects (it does not resume by itself). The volume buttons work during a call; the wake word too, but not while the other side talks (its "Alexa" for its own
 Echo would wake this one).
 
-**Answering by voice.** "Answer calls by voice" (Voice page, Calls; off by default) lets "<wake word>, answer" pick
+**Answering by voice.** "Answer calls by voice" (Calls & Drop In page; off by default) lets "<wake word>, answer" pick
 up a call that rings on this Echo: a Drop In and a plugin's call (a phone's call over Bluetooth answers by voice
 anyway). The words, each alone after the wake word: "answer", "answer the call", "pick up", "accept"; "abnehmen",
 "annehmen", "rangehen"; "décroche", "réponds"; "contesta", "responde", "atiende"; "rispondi"; "opnemen", "neem op";
@@ -772,18 +772,18 @@ satellite of its own has to run without its microphone (as a display) while hass
   touch wakes it), what plays (tap it for the music) and the Echo's volume. Over an app, start the pull on the thin
   black strip along the top of the screen: the app never gets that touch, so it does not scroll or refresh. Pulled over
   an app, the drawer shows on a picture of it; close it (tap below it, or push it up) and the app is back as it was.
-- **The home app**: the settings page's **Screen** page picks what the Echo shows at start and brings back when it
+- **The home app**: the settings page's **Screen & apps** page picks what the Echo shows at start and brings back when it
   ends or crashes (three times a minute at most), but not while you have the face or the music open: Kiosk Satellite
   until you pick another (if it is installed), the face, or any app you installed. A new choice applies at once.
 - **Back**: over an app, swipe along the bottom edge (the light band), left or right.
-- **Brightness**: the settings page's **Screen** page and Home Assistant set it as a stock Echo Show's Display
+- **Brightness**: the settings page's **Screen & apps** page and Home Assistant set it as a stock Echo Show's Display
   settings do. **Screen brightness** holds one level, 47 % by default (what the Echo ran at before). **Adaptive
   brightness** follows the room's light on Amazon's own curve, which is dark: under about 5 lux the screen is barely lit,
   and it is near full brightness only from about 100 lux. **Adaptive brightness adjustment** moves that curve brighter (up
   to +100) or dimmer (down to −100), as the stock slider does with adaptive on. With Kiosk Satellite installed, the Echo
   switches off the app's own adaptive brightness (stopping the app for a moment), so these settings set the screen; switched
   on again in the app, it goes off again within seconds.
-- **Adaptive colour** (Echo Show 8 2nd gen): under **Screen**, **Brightness and colour** also has Amazon's
+- **Adaptive colour** (Echo Show 8 2nd gen): under **Screen & apps**, **Brightness and colour** also has Amazon's
   **Adaptive Color** setting. It warms the screen's white with the room's light, which can turn a dashboard yellow
   at night. It is **off by default**. Switch it on to follow the room's light again; your choice survives a restart.
   The switch shows the device's confirmed state, so a change can take a few seconds to appear. It is hidden while
@@ -853,7 +853,7 @@ without Home Assistant. Home Assistant has no alarms of its own.
   Show's screen. Without that permission the Echo would cancel the run and say nothing, which is why it is off by default.
   English sentences; "snooze" and "stop" in any case. Requests about an alarm system ("disarm the alarm", "arm the
   alarm system", "is the alarm on", "the smoke alarm") stay Home Assistant's.
-- **On the settings page** ("Clock & alarms"): the list, Add, Edit (time, the days it repeats on, a label), a switch to
+- **On the settings page** ("Alarms & timers"): the list, Add, Edit (time, the days it repeats on, a label), a switch to
   turn one off, Delete; Snooze and Stop while one rings.
 - **From Home Assistant** ("Alarms" in Features is on by default): `esphome.<node>_set_alarm` (time "07:30", "7:30
   pm" or "in 20 minutes"; days "weekdays", "weekends", "daily", "mon, fri" or empty for once; a label) and
@@ -889,7 +889,7 @@ While the Echo listens, its music is turned down to a sixth, gliding over 30 ms 
 
 One source at a time, the newest wins: a phone starting over Bluetooth pauses Music Assistant (the whole group), Music
 Assistant starting on the Echo pauses the phone. The voice assistant ducks both, from the wake word until the reply has
-ended, by 16 dB unless "Music ducking" (Sound page, 0 to 60 dB) says otherwise: raise it if commands over loud music or
+ended, by 16 dB unless "Music ducking" (Sound & music page, 0 to 60 dB) says otherwise: raise it if commands over loud music or
 an audiobook are not understood. "<wake word>, stop" pauses either, and the action button pauses and resumes.
 
 With several Echos (wake word arbitration on), every Echo that heard the wake word turns its music down too, by its
@@ -898,7 +898,7 @@ both go quiet for your command and the reply. An Echo that did not hear you, in 
 Echo tells the others over the Echos' own network that it is busy (every 2 s) and when it is done; without Home
 Assistant, without touching the volume. A follow-up question keeps the others down for your answer too; music Home
 Assistant then plays on the answering Echo (a radio you asked for) does not. If the "done" is lost, the music comes
-back about 7 seconds after the last "busy". "Duck for other Echos" (Sound page, on by default) switches it off for
+back about 7 seconds after the last "busy". "Duck for other Echos" (Sound & music page, on by default) switches it off for
 one Echo. The log says
 `duck: echo-living-room answers what we heard too, music down until it is done` and `duck: ... is done, music back`.
 
@@ -931,7 +931,7 @@ Dot 2 gains 1 dB from 60 to 70 and 10 from 90 to 100. The Echo sets its own volu
 measured curve, and turns the sound down the rest of the way itself; on these Echos, whose speakers play 16-bit
 audio, that loses nothing. Low volumes are louder than on a stock Echo (an Echo Show 5's 10 is 45.5 dB under full
 instead of 51) and middle ones somewhat quieter (50 is 25 dB under full instead of 20 to 22). "Even
-volume steps" (Sound page, Speaker card; exported) switched off brings the Echo's own steps back. A Bluetooth
+volume steps" (Sound & music page, Speaker card; exported) switched off brings the Echo's own steps back. A Bluetooth
 speaker that sets its own volume is set to the number as before. On by default.
 
 ### Separate volumes
@@ -1362,8 +1362,14 @@ still takes that Echo's own button.
 The page is a set of pages with a menu down the side (on a phone, behind the button at the top left), each with an
 address of its own, so the browser's back button and bookmarks work: `#/voice`, and `#/voice/mic_level` for one
 setting. **Search settings** (or the `/` key) finds any setting, and things that are none (Log, Wi-Fi, Factory reset),
-in any page and takes you there. Each setting shows its name, one line on what it is for, and its control; the ⓘ
-beside its name has the full explanation. Colours follow the system's, or Light or Dark at the foot of the menu.
+in any page and takes you there. Each setting shows its name and its control, nothing more; the ⓘ beside its name
+says what it is for and the rest of it (a card's and a page's words likewise, by their titles). Colours follow the
+system's, or Light or Dark at the foot of the menu.
+
+The pages go by what you came to do: **Listening & voice** (the wake word engine, the microphone, requests, the Echo's
+own voice), **Sound & music** (volume, equalizer, Music Assistant, Bluetooth, the Echo's sounds), **Alarms & timers**,
+**Calls & Drop In**, **Lights**, **Screen & apps** (on an Echo Show), **Features**, **Plugins**, then your Echos and
+**System & updates**.  The addresses of before (`#/wake`, `#/media`, `#/kiosk`) still lead to where those settings went.
 
 **Overview** says how the Echo is doing and what does not work and why (models missing, for instance; that Home
 Assistant is not connected shows on every page), with volume, mute, do not disturb and the wake sound at hand, your
@@ -1912,7 +1918,7 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
 - **Its settings and files** are on its card: rows as the page's own, but in a frame that says whose words they are.
   A wake word plugin's models are uploaded there ("Add files"), or fetched by your browser from the list the plugin
   names; the plugin looks at each upload and refuses what it cannot use, with its reason.
-- **As the wake word engine**: choose it on the Wake word page ("Plugin: …"). Home Assistant's "Wake word" selects
+- **As the wake word engine**: choose it on the Listening & voice page ("Plugin: …"). Home Assistant's "Wake word" selects
   then list its wake words. When it does not listen, every page says so and Home Assistant's problem sensor "Wake
   word engine" is on:
   - *the plugin is missing* (removed, plugins switched off): Amazon's wake word listens until it is back;
