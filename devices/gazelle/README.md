@@ -2,7 +2,7 @@
 
 Home Assistant Assist and Sendspin for an **already unlocked and rooted Fire TV Cube 3**. Built from [Echo Dot Assist](https://github.com/Gamer92000/echo-dot-assist), retaining its native ESPHome/Wyoming protocols, signed settings page, Sendspin implementation and arbitration.
 
-This installer does **not** unlock a Cube, flash firmware, modify boot/recovery/system partitions, or install TWRP. Unlocking/rooting must already be complete. This development build accepts `gazelle`, Android API 28, Fire OS `PS7717.5741N`, with working Magisk root. Other firmware needs validation before being enabled.
+This installer does **not** unlock a Cube, flash firmware, modify boot/recovery/system partitions, or install TWRP. Unlocking/rooting must already be complete. This development build accepts `gazelle`, Android API 28, Fire OS `PS7717.5741N` or tester-validated `PS7718.5826N`, with working Magisk root. Other firmware needs validation before being enabled.
 
 ## What it does
 
@@ -162,3 +162,37 @@ Echos** receiving control is not exposed here. Echo builds retain that feature.
 Live ring effects remain unavailable on Cube; its existing TV and physical bars
 are unchanged. The updated source requires a fresh hardware listening/routing
 check; the November 9 and 10 installation results above describe the earlier build.
+
+## Tester fixes: Ethernet, cold boot and active HDMI input
+
+The installer accepts PS7717.5741N and PS7718.5826N. The latter was reported
+working by a PR tester (Ethernet, stock components, buttons, wake word, ESPHome
+and Sendspin); it has not been independently tested on the maintainer's Cube.
+Other builds still fail preflight before installation.
+
+Cube identity prefers a valid wlan0 MAC and falls back to eth0 when unavailable.
+Naming and ESPHome use the same address for the process lifetime. Changing which
+interface is available between boots can change the advertised name/MAC; existing
+Wi-Fi identities are retained when wlan0 remains available. No pairing files are
+rewritten by this fix.
+
+The supervisor waits up to 120 seconds for Android boot completion and both
+settings/audio services. Stop and trial expiry cancel the wait. Audio-helper
+startup failures retry within the existing five-attempt limit, with cleanup.
+
+Builds accept `--ndk NDK_ROOT`; otherwise they select a usable SDK NDK and then
+try `toolchain/android-ndk-r21e`. SDK platforms/build-tools and a JDK are still
+required. An explicit invalid NDK path fails rather than silently selecting another.
+
+Auto routing additionally reads Fire OS's cached CEC active source through the
+HDMI binder. A valid source outside the Cube's physical-address branch selects
+its speaker and reports **TV on another input; using Cube**. The Cube's own path
+and descendant paths (HDMI-IN, including behind an AVR) keep TV routing. Forced
+modes are unchanged. Unknown, inactive, invalid or inaccessible active-source
+information leaves the existing power-based decision in charge. These reads do
+not request an input switch or add CEC bus queries. CEC source state is cached:
+TVs that do not report input changes may still need a forced output selection.
+
+The November 30 candidate needs Study hardware testing, especially cold boot,
+Ethernet with Wi-Fi disabled, and another HDMI input. Host tests simulate those
+conditions; they do not establish behavior on every TV or firmware.

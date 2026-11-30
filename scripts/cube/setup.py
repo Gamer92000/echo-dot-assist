@@ -10,7 +10,7 @@ HOOK='/data/adb/service.d/90-cube-assist.sh'
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 FILES={'hassmic','classes.dex','service.sh'}
-TESTED_BUILD='PS7717.5741N'
+TESTED_BUILDS=('PS7717.5741N','PS7718.5826N')
 
 def quoted(value):return shlex.quote(str(value))
 def endpoint(value):
@@ -58,7 +58,7 @@ def preflight(d,persistent=False):
     product=d.shell('getprop ro.product.device');sdk=d.shell('getprop ro.build.version.sdk')
     build=d.shell('getprop ro.build.display.id')
     if product!='gazelle' or sdk!='28':raise RuntimeError(f'Unsupported device: {product}, Android API {sdk}. Only Cube 3 gazelle/API28 is supported.')
-    if TESTED_BUILD not in build:raise RuntimeError(f'Firmware {build} has not been validated. Supported: {TESTED_BUILD}. No changes made.')
+    if not any(re.search(r'(?<![A-Za-z0-9])'+re.escape(v)+r'(?![A-Za-z0-9])',build) for v in TESTED_BUILDS):raise RuntimeError(f'Firmware {build} has not been validated. Supported: {", ".join(TESTED_BUILDS)}. No changes made.')
     for path in ['/system/lib/libpryon.so','/system/lib/libopus.so','/system/framework/aspclient.jar','/system/bin/ledctrl']:
         if not d.exists(path):raise RuntimeError('Missing required stock component: '+path)
     if persistent:

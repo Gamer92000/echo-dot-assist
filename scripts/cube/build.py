@@ -10,11 +10,21 @@ def git(*args):
     os.environ['TZ']='UTC0'
     return subprocess.check_output(["git", *args],cwd=ROOT,text=True).strip()
 
-def build(sdk,java,stock):
-    ndks=sorted((sdk/'ndk').iterdir(),key=lambda p:tuple(int(v) for v in p.name.split('.') if v.isdigit()))
-    if not ndks: raise SystemExit('Install an Android NDK in the Android SDK first.')
+def select_ndk(sdk,explicit=None):
     host='windows-x86_64' if os.name=='nt' else 'linux-x86_64'
-    clang=ndks[-1]/'toolchains/llvm/prebuilt'/host/'bin'/('armv7a-linux-androideabi28-clang.cmd' if os.name=='nt' else 'armv7a-linux-androideabi28-clang')
+    driver='armv7a-linux-androideabi28-clang'+('.cmd' if os.name=='nt' else '')
+    def compiler(ndk):return ndk/'toolchains/llvm/prebuilt'/host/'bin'/driver
+    if explicit is not None:
+        choices=[explicit]
+    else:
+        choices=sorted((sdk/'ndk').glob('*'),key=lambda p:tuple(int(v) for v in re.findall(r'\d+',p.name)),reverse=True)
+        choices.append(ROOT/'toolchain/android-ndk-r21e')
+    for ndk in choices:
+        if compiler(ndk).is_file():return compiler(ndk)
+    raise SystemExit('No usable Android NDK for '+host+'. Pass --ndk NDK_ROOT, install one under the SDK, or use toolchain/android-ndk-r21e.')
+
+def build(sdk,java,stock,ndk=None):
+    clang=select_ndk(sdk,ndk)
     platform=sorted((sdk/'platforms').glob('android-*'),key=lambda p:int(p.name.split('-')[1]))[-1]
     buildtools=sorted((sdk/'build-tools').iterdir(),key=lambda p:tuple(int(v) for v in re.findall(r'\d+',p.name)))[-1]
     out=ROOT/'build/gazelle';out.mkdir(parents=True,exist_ok=True)
@@ -62,5 +72,6 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--sdk',type=Path,default=Path(os.environ.get('ANDROID_HOME',str(Path.home()/'AppData/Local/Android/Sdk'))))
     p.add_argument('--java',type=Path,default=Path(os.environ['JAVA_HOME']) if os.environ.get('JAVA_HOME') else None,required=not bool(os.environ.get('JAVA_HOME')))
+    p.add_argument('--ndk',type=Path,help='NDK root; otherwise use an installed SDK NDK or toolchain/android-ndk-r21e')
     p.add_argument('--stock',type=Path,required=True,help='Private directory containing this Cube\'s libpryon.so and libopus.so')
-    a=p.parse_args();build(a.sdk.resolve(),a.java.resolve(),a.stock.resolve())
+    a=p.parse_args();build(a.sdk.resolve(),a.java.resolve(),a.stock.resolve(),a.ndk.resolve() if a.ndk else None)

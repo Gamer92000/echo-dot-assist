@@ -1,6 +1,7 @@
 #ifndef CUBE_H
 #define CUBE_H
 /* Root-only local IPC to the Android audio helper; never sent over the LAN. */
+const char *cube_mac(void); /* first valid Wi-Fi or Ethernet address this process sees */
 int cube_control(int command,int value);
 int cube_indicator(const char *op,const char *pattern);
 int cube_indicator_transition(const char *from,const char *to);

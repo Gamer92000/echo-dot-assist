@@ -149,14 +149,22 @@ static void name_make(void)
     static char name[64];
     char mac[24] = "";
     for (int i = 0; i < 120; i++) {
+#ifdef CUBE
+        snprintf(mac, sizeof mac, "%s", cube_mac());
+#else
         FILE *f = fopen("/sys/class/net/wlan0/address", "r");
         if (f) { if (fscanf(f, "%23s", mac) != 1) mac[0] = 0; fclose(f); }
+#endif
         if (strlen(mac) == 17 && strcmp(mac, "00:00:00:00:00:00")) break;
         mac[0] = 0;
 #ifndef __ANDROID__
         break;                                          /* the PC: no Echo's address to wait for */
 #endif
+#ifdef CUBE
+        if (!i) fprintf(stderr, "name: waiting for a Wi-Fi or Ethernet MAC address\n");
+#else
         if (!i) fprintf(stderr, "name: waiting for the Wi-Fi MAC address\n");
+#endif
         sleep(1);
     }
     if (mac[0]) snprintf(name, sizeof name, "%s %.2s%.2s%.2s", board.default_name, mac + 9, mac + 12, mac + 15);

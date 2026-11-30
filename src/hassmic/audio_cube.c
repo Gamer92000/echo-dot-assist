@@ -5,6 +5,7 @@
 #include "wake.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -15,6 +16,27 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <time.h>
+
+#ifndef CUBE_NET_ROOT
+#define CUBE_NET_ROOT "/sys/class/net"
+#endif
+const char *cube_mac(void) {
+    static char mac[24];
+    if(mac[0])return mac;
+    const char *paths[]={CUBE_NET_ROOT "/wlan0/address",CUBE_NET_ROOT "/eth0/address"};
+    for(unsigned i=0;i<sizeof paths/sizeof *paths;i++){
+        char value[24]="";FILE *f=fopen(paths[i],"r");
+        if(!f)continue;
+        int ok=fscanf(f,"%23s",value)==1;fclose(f);
+        if(!ok||strlen(value)!=17||!strcmp(value,"00:00:00:00:00:00"))continue;
+        for(int j=0;j<17;j++)if(j%3==2?value[j]!=':':!isxdigit((unsigned char)value[j]))ok=0;
+        if(!ok)continue;
+        unsigned first;sscanf(value,"%2x",&first);if(first&1)continue; /* multicast/broadcast */
+        for(int j=0;j<17;j++)mac[j]=tolower((unsigned char)value[j]);
+        return mac;
+    }
+    return ""; /* retry later; never cache the synthetic ESPHome fallback */
+}
 
 static int all(int fd,void *buf,size_t n,int writing) {
     char *p=buf;
@@ -162,12 +184,12 @@ void cube_route_text(int field,char *out,unsigned cap){
     int fresh=valid&&stamp>0&&now>=stamp&&now-stamp<=5000;
     const char *states[]={"Unknown","On","Off"};
     const char *actual[]={"Idle","Cube speaker","TV","Switching / unconfirmed","Mixed outputs"};
-    const char *reasons[]={"None","TV state unknown; using Cube","HDMI unavailable; using Cube","HDMI routing failed; using Cube","TV detection stale; Auto uses Cube"};
+    const char *reasons[]={"None","TV state unknown; using Cube","HDMI unavailable; using Cube","HDMI routing failed; using Cube","TV detection stale; Auto uses Cube","TV on another input; using Cube"};
     const char *sources[]={"No reliable evidence","Fresh CEC power report","Verified HDMI receiver sense","HDMI disconnected"};
     const char *value="Unknown";
     if(field==0)value=fresh&&state>=0&&state<3?states[state]:"Unknown";
     else if(field==1)value=fresh&&active>=0&&active<5?actual[active]:"Unconfirmed (status stale)";
-    else if(field==2)value=fresh&&reason>=0&&reason<5?reasons[reason]:reasons[4];
+    else if(field==2)value=fresh&&reason>=0&&reason<(int)(sizeof reasons/sizeof *reasons)?reasons[reason]:reasons[4];
     else if(field==3)value=fresh&&source>=0&&source<4?sources[source]:"Stale";
     else if(field==4)value=fresh?(selected==2?"TV":"Cube speaker"):"Unknown";
     snprintf(out,cap,"%s",value);

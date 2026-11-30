@@ -18,7 +18,7 @@ public final class CubeRouting {
     volatile int mode,cubeVolume=100,tvVolume=100,musicDuck=17;
     int cec=-1;long cecAt,queryAt,changedAt,failedUntil,sampledAt;
     volatile long freshAt;
-    String previous="";
+    String previous="",previousInput="";
     CubeRouting(AudioManager manager,Context context){this.manager=manager;this.context=context;tick();}
     static String read(String path){try{return new String(Files.readAllBytes(Paths.get(path)),"UTF-8").trim();}catch(Exception e){return "";}}
     static int integer(String path,int fallback){try{return Integer.parseInt(read(path));}catch(Exception e){return fallback;}}
@@ -38,6 +38,25 @@ public final class CubeRouting {
             playback.getClass().getMethod("queryDisplayStatus",cb).invoke(playback,listener);
         }catch(Exception e){synchronized(this){cec=-1;cecAt=0;}}
     }
+    boolean queryOtherInput(){
+        int own=-1,active=-1;boolean inactive=true;
+        try{
+            IBinder binder=(IBinder)Class.forName("android.os.ServiceManager").getMethod("getService",String.class).invoke(null,"hdmi_control");
+            Object service=Class.forName("android.hardware.hdmi.IHdmiControlService$Stub").getMethod("asInterface",IBinder.class).invoke(null,binder);
+            Class<?> api=Class.forName("android.hardware.hdmi.IHdmiControlService");
+            own=(Integer)api.getMethod("getPhysicalAddress").invoke(service);
+            Object info=api.getMethod("getActiveSource").invoke(service);
+            if(info!=null){
+                Class<?> type=Class.forName("android.hardware.hdmi.HdmiDeviceInfo");
+                inactive=(Boolean)type.getMethod("isInactivated").invoke(info);
+                active=(Integer)type.getMethod("getPhysicalAddress").invoke(info);
+            }
+        }catch(Exception e){own=-1;active=-1;inactive=true;}
+        boolean other=CubeRoutePolicy.otherInput(active,own,inactive);
+        String status=String.format(Locale.ROOT,"cec active_source=0x%04x own=0x%04x inactive=%s other_input=%s",active,own,inactive,other);
+        if(!status.equals(previousInput)){CubeAudio.log(status);previousInput=status;}
+        return other;
+    }
     synchronized void tick(){
         long now=SystemClock.elapsedRealtime();
         mode=config("audio_output",2,0);cubeVolume=config("cube_output_volume",100,100);tvVolume=config("tv_output_volume",100,100);musicDuck=config("music_duck_percent",100,17);
@@ -53,7 +72,7 @@ public final class CubeRouting {
         candidate=observed;
         source=hpd==0?3:(age>=0&&age<=30000&&(cec==0||cec==1)?1:(verified&&state!=0?2:0));
         sampledAt=now;freshAt=now;
-        int[] wanted=CubeRoutePolicy.select(mode,state,hdmi,true);
+        int[] wanted=CubeRoutePolicy.select(mode,state,hdmi,true,queryOtherInput());
         if(now<failedUntil){wanted[0]=CubeRoutePolicy.CUBE;wanted[1]=CubeRoutePolicy.ROUTE_FAILED;}
         if(selected!=wanted[0])changedAt=now;
         selected=wanted[0];reason=wanted[1];

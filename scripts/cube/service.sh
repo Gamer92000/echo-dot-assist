@@ -15,13 +15,32 @@ kill_owned() {
     case "$pid" in ''|*[!0-9]*) return ;; esac
     if [ -r "/proc/$pid/cmdline" ] && grep -aq "$expected" "/proc/$pid/cmdline"; then kill "$pid" 2>/dev/null; fi
 }
+android_ready() {
+    [ "$(getprop sys.boot_completed)" = 1 ] &&
+        service check settings 2>/dev/null | grep -q ': found' &&
+        service check audio 2>/dev/null | grep -q ': found'
+}
+wait_android() {
+    waited=0
+    while ! android_ready; do
+        [ ! -f "$ROOT/stop" ] || return 1
+        now=$(cut -d. -f1 /proc/uptime)
+        if [ "$lease" -gt 0 ] && [ "$((now-start))" -ge "$lease" ]; then echo 'Trial lease expired';return 1;fi
+        [ "$waited" -lt 120 ] || { echo 'Android settings/audio not ready after 120 seconds';return 1; }
+        [ "$waited" -ne 0 ] || echo 'Waiting for Android boot, settings and audio'
+        sleep 1
+        waited=$((waited+1))
+    done
+    [ ! -f "$ROOT/stop" ]
+}
 cleanup() {
     kill_owned native.pid "$ROOT/current/hassmic"
     kill_owned audio.pid CubeAudio
     sleep 1
-    timeout 12 app_process / CubeAudio reset >> "$ROOT/guard.log" 2>&1
+    if android_ready; then timeout 12 app_process / CubeAudio reset >> "$ROOT/guard.log" 2>&1; fi
     # Settings restoration remains independent of the Java runtime.
     original=$(cat "$ROOT/original-wake-setting" 2>/dev/null)
+    service check settings 2>/dev/null | grep -q ": found" || return 0
     case "$original" in 0|1) settings put secure alexa_wake_word_disabled "$original" ;; null) settings delete secure alexa_wake_word_disabled ;; esac
 }
 case "${1:-status}" in
@@ -45,6 +64,7 @@ supervise)
     trap 'touch "$ROOT/stop"; exit 0' TERM INT
     tries=0
     while [ ! -f "$ROOT/stop" ]; do
+        wait_android || exit 1
         cleanup
         rm -f "$ROOT/state/restart" "$ROOT/state/reboot"
         if [ -f "$ROOT/state/reset" ]; then
@@ -65,7 +85,13 @@ supervise)
             kill -0 "$audio_pid" 2>/dev/null || break
             sleep 1
         done
-        [ "$ready" = 1 ] || { echo 'Audio helper failed';exit 1; }
+        if [ "$ready" != 1 ]; then
+            tries=$((tries+1))
+            echo "Audio helper failed (attempt $tries/5)"
+            [ "$tries" -lt 5 ] || exit 1
+            sleep 2
+            continue
+        fi
         [ ! -f "$ROOT/boot.log" ] || mv "$ROOT/boot.log" "$ROOT/boot.previous.log"
         "$ROOT/current/hassmic" -P "$protocol" -p "$port" -z 28928 -a 28930 -i 28932 -W 28931 -o 0 -L -B -V > "$ROOT/boot.log" 2>&1 &
         native_pid=$!;echo "$native_pid" > "$ROOT/native.pid"

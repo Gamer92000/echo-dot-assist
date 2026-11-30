@@ -16,11 +16,14 @@ jobs:
           node --check web/ring.js
           node tests/cube_web.js
       - name: Cube installer validation and rollback
-        run: python3 -m unittest discover -s tests -p test_cube_installer.py
+        run: |
+          python3 -m unittest discover -s tests -p test_cube_installer.py
+          python3 -m unittest discover -s tests -p test_cube_tooling.py
+          python3 -m unittest discover -s tests -p test_cube_supervisor.py
       - name: Supervisor shell syntax
         run: sh -n scripts/cube/service.sh
       - name: Cube audio interface with a local fake helper
-        run: make unit-cube_audio unit-cube_routing
+        run: make unit-cube_audio unit-cube_routing unit-cube_identity
       - name: Cube routing policy
         run: |
           mkdir -p build/cube-policy

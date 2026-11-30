@@ -255,8 +255,13 @@ static const char *node_name(void) { return core_node_name(); }     /* ESPHome d
 static const char *mac(void)
 {
     static char m[24] = "02:00:00:00:00:01";
+#ifdef CUBE
+    const char *address = cube_mac();
+    if (*address) { snprintf(m, sizeof m, "%s", address); for (char *c = m; *c; c++) *c = toupper((unsigned char)*c); }
+#else
     FILE *f = fopen("/sys/class/net/wlan0/address", "r");
     if (f) { if (fscanf(f, "%17s", m) == 1) for (char *c = m; *c; c++) *c = toupper((unsigned char)*c); fclose(f); }
+#endif
     return m;
 }
 

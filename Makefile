@@ -279,7 +279,7 @@ UNIT := src/hassmic/hash.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe firmware kiosk backlight alexaoff \
-	screen ui touch json pb uninstall_boot sysinstall_aligners resample fork_release cube_audio cube_routing
+	screen ui touch json pb uninstall_boot sysinstall_aligners resample fork_release cube_audio cube_routing cube_identity
 unit: $(addprefix unit-,$(UNIT_TESTS))
 unit-hash:
 	@mkdir -p build
@@ -492,3 +492,7 @@ build/hassmic-routing-host: $(HASSMIC) devices/gazelle/board.c src/hassmic/audio
 unit-cube_routing:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/cube_routing_test.c src/hassmic/audio_cube.c src/hassmic/statefile.c -lpthread -lm -o build/cube_routing_test && build/cube_routing_test
+
+unit-cube_identity:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -DCUBE_NET_ROOT='"."' -Isrc/hassmic tests/unit/cube_identity_test.c src/hassmic/audio_cube.c src/hassmic/statefile.c -lpthread -lm -o build/cube_identity_test && build/cube_identity_test
