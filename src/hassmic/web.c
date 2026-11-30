@@ -63,6 +63,7 @@
 #include "apps.h"
 #include "json.h"
 #include "apkget.h"
+#include "appcfg.h"
 #include "kiosk.h"
 #include "procnet.h"
 #include "net.h"
@@ -4603,6 +4604,39 @@ static void apps_api(int fd, struct req *r)
     int write = !strcmp(r->method, "POST");
     if (!signed_ok(r, write)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
     const char *sub = r->path + 9;
+    if (!strcmp(sub, "/cfg")) {
+        /* An app's own settings (appcfg.h): GET them all; POST "<pkg>\n<key>=<value>..." or "<pkg>\nreset", or
+         * "<pkg>\nsecret <key> <hex>" for one whose value goes sealed (seal() as the Wi-Fi password's, 255 bytes at most) */
+        if (!write) {
+            size_t cap = 1 << 18; char *o = malloc(cap);
+            if (!o) { respond_sjson(fd, r, 500, "{\"error\":\"no memory\"}"); return; }
+            size_t n = appcfg_json(o, cap);
+            if (n >= cap) respond_sjson(fd, r, 500, "{\"error\":\"too much\"}"); else respond_sjson(fd, r, 200, o);
+            free(o); return;
+        }
+        char *body = r->body ? strndup(r->body, r->blen) : NULL, why[160] = "";
+        char *nl = body ? strchr(body, '\n') : NULL;
+        if (!nl) { free(body); respond_sjson(fd, r, 400, "{\"error\":\"<package>, then the settings\"}"); return; }
+        *nl = 0;
+        int e;
+        if (!strncmp(nl + 1, "secret ", 7)) {
+            char key[64] = "", hx[600] = ""; uint8_t sealed[256], v[257]; int n;
+            if (sscanf(nl + 8, "%63s %599s", key, hx) != 2 || (n = unhex_any(sealed, sizeof sealed, hx)) < 0 || unseal(r, sealed, (size_t)n, v)) {
+                free(body); respond_sjson(fd, r, 400, "{\"error\":\"secret <key> <sealed hex>\"}"); return;
+            }
+            v[n] = 0;
+            char line[340]; snprintf(line, sizeof line, "%s=%s", key, (char *)v);
+            e = appcfg_set(body, line, why, sizeof why);
+            crypto_wipe(v, sizeof v); crypto_wipe(line, sizeof line); crypto_wipe(sealed, sizeof sealed);
+        } else e = appcfg_set(body, nl + 1, why, sizeof why);
+        free(body);
+        if (e) {                                         /* (why may name an app's own title: no quote of it ends the string) */
+            for (char *c = why; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = '\'';
+            char o[240]; snprintf(o, sizeof o, "{\"error\":\"%s\"}", why); respond_sjson(fd, r, 400, o);
+        }
+        else respond_sjson(fd, r, 200, "{\"saved\":true}");
+        return;
+    }
     if (write && !strncmp(sub, "/apk/", 5)) {
         int e;
         if (!strcmp(sub + 5, "install")) {

@@ -519,7 +519,7 @@ static int by_label(const void *a, const void *b) { return strcasecmp(((const st
 
 void scene_apps(struct scene *s, struct ui_app *apps, int n)
 {
-    for (int i = 0; i < s->napps; i++) free(s->apps[i].icon.px);
+    for (int i = 0; i < s->napps; i++) { free(s->apps[i].icon.px); free(s->apps[i].cfg); }
     free(s->apps);
     if (n > 0) qsort(apps, (size_t)n, sizeof *apps, by_label);
     s->apps = apps; s->napps = n;
@@ -529,6 +529,10 @@ void scene_apps(struct scene *s, struct ui_app *apps, int n)
         for (char *c = l; *c; c++) if ((unsigned char)*c < 0x20 || *c == 0x7F) *c = ' ';
         if (strpbrk(apps[i].pkg, "\t\n\r ")) continue;
         send(s, "app %s\t%s\t%d", apps[i].pkg, l, apps[i].system);
+        for (char *c = apps[i].cfg, *e; c && *c; c = e + 1) {  /* its own settings (android.c read_cfg): whole lines, past send's 600 */
+            if (!(e = strchr(c, '\n'))) break;
+            *e = 0; if (s->p->send) s->p->send(s->ctx, c); *e = '\n';
+        }
     }
     send(s, "apps.");
 }

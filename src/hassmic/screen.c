@@ -35,6 +35,7 @@
 #define _GNU_SOURCE                     /* pipe2 on glibc */
 #endif
 #include "screen.h"
+#include "appcfg.h"
 #include "board.h"
 #include "core.h"
 #include "call.h"
@@ -592,6 +593,8 @@ static void on_line(char *l)
             a->sys = atoi(t2 + 1);
             if (pkg_ok(a->pkg) && a->pkg[0]) napps_new++;
         }
+    } else if (!strncmp(l, "cfg ", 4) || !strncmp(l, "cfgc ", 5)) {   /* an app's own settings (appcfg.h) */
+        appcfg_ui_line(l);
     } else if (!strncmp(l, "front ", 6)) {                     /* the UI's face in front (no app, music page, */
         atomic_store(&ui_front, atoi(l + 6) == 1);              /* drawer, setup): the screen saver's (ring_band.c) */
     } else if (!strncmp(l, "slept ", 6)) {                     /* the drawer's Screen off, until the screen is on */
@@ -600,6 +603,7 @@ static void on_line(char *l)
     } else if (!strcmp(l, "apps.")) {
         pthread_mutex_lock(&lock); memcpy(apps, apps_new, sizeof apps); napps = napps_new; pthread_mutex_unlock(&lock);
         napps_new = 0;
+        appcfg_ui_done(atomic_load(&ui_gen));
     } else {
         struct cmdq *q = &cq[l[0] == 'm' || l[0] == 'i' || !strncmp(l, "cmd ", 4)];   /* (ml, mplay, mq, mg, mv, mgv, mhere,
                                                                    img: Music Assistant's; cmd: Sendspin's) */

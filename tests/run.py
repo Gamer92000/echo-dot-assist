@@ -54,6 +54,7 @@ TESTS = [
     ("camera", [PY, "tests/fake_web_camera.py"]),
     ("apps", [PY, "tests/fake_web_apps.py"]),
     ("apkget", [PY, "tests/fake_web_apkget.py"]),
+    ("appcfg", [PY, "tests/fake_web_appcfg.py"]),
     ("kiosk-admin", [PY, "tests/fake_web_kiosk_admin.py"]),
     ("wifi-join", [PY, "tests/fake_wifi_join.py"]),
     ("wifi-roam", [PY, "tests/fake_wifi_roam.py"]),

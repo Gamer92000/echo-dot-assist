@@ -131,6 +131,39 @@ The layout an app draws on its Home is the app's own business: hassmic and Echo 
 app and give it Home Assistant's address and a login. Echo-Wall keeps its Home in Home Assistant through an
 integration of its own (Nt-f/Echo-Wall, `custom_components/echo_wall`, its `docs/integration.md`).
 
+## Settings of the app's own
+
+An app shows its own settings on the Echo's settings page (Screen & apps: the home app's beside "Home app", every
+other app's under "Drawer & apps") by declaring them the way any Android app declares settings someone else sets for
+it: **managed configurations**. Nothing of hassmic's is needed in the app, and an app that has them for a device
+manager's sake works here unchanged.
+
+1. A list in the APK: `res/xml/app_restrictions.xml`, named by the application's meta-data
+   `android.content.APP_RESTRICTIONS` (Android's documentation: "Set up managed configurations"). Each
+   `<restriction>`: `android:key`, `android:restrictionType` (`bool`, `integer`, `string`, `choice`, `multi-select`;
+   `bundle`, `bundle_array` and `hidden` are left out), `android:title` and `android:description` (a string resource
+   is shown in the Echo's language), `android:defaultValue`, and for the choices `android:entries` (labels) and
+   `android:entryValues`.
+2. Read the values with `RestrictionsManager.getApplicationRestrictions()` at start, and again on
+   `Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED` (a receiver registered while the app runs: Android sends it to
+   registered receivers only). A key not set is missing from the bundle: the app's own default applies.
+
+The screen UI (uid system, which Android lets set another app's restrictions) reads the list from each launchable
+app's APK (`src/ui/android.c` `read_cfg`) and hands hassmic the lines `cfg`/`cfgc`; hassmic (`appcfg.c`) keeps the
+values in `state/appcfg/<package>` (0600), checks each against the list (its kind, a choice it has, a number within 32
+bits, no control characters), and gives the UI the whole bundle (`cfgv`, `cfgset`), which it sets with
+`IUserManager.setApplicationRestrictions`. That happens when a value changes, and whenever a UI lists the app anew (its
+start, an install: Android forgets an app's restrictions when it is removed).
+
+Android has no secret kind: a `string` whose key or title says password, secret, token, passphrase or API key is taken
+as one. The page sends it sealed, as the Wi-Fi password, and never shows it again ("Set").
+
+Bounds: 16 apps, 32 settings an app, 24 choices a setting, 255 bytes a value. Settings of an app are not in the
+settings file (Export) nor copied between Echos yet.
+
+Echo-Wall declares its photo settings so (Immich address, API key, album, minutes a photo: what Echo Local's "Screen
+app settings" gave it before, by the keys of the layout its own integration keeps, which wins where both are set).
+
 ## What the Echo lacks
 
 - **No keyboard of Fire OS's.** The guided setup installs Simple Keyboard (open source, no network access); a home
