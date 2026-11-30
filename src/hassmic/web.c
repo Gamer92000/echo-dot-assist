@@ -4633,9 +4633,9 @@ static void apps_api(int fd, struct req *r)
         }
         n += (size_t)snprintf(o + n, sizeof o - n, "{\"apps\":[");
         for (int i = 0; i < apkget_napps && n < sizeof o; i++) {
-            char ab[600]; json_esc(ab, sizeof ab, apkget_apps[i].about);
+            char ab[600]; const struct apkget_app *ka = apkget_app(i); json_esc(ab, sizeof ab, ka->about);
             n += (size_t)snprintf(o + n, sizeof o - n, "%s{\"id\":\"%s\",\"name\":\"%s\",\"package\":\"%s\",\"about\":%s}", i ? "," : "",
-                                  apkget_apps[i].id, apkget_apps[i].name, apkget_apps[i].package, ab);
+                                  ka->id, ka->name, ka->package, ab);
         }
         if (n < sizeof o) n += (size_t)snprintf(o + n, sizeof o - n, "],\"get\":");
         if (n < sizeof o) n += apkget_json(o + n, sizeof o - n);

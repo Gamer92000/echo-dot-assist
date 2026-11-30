@@ -43,7 +43,7 @@ static const struct known known[] = {
       "2a77134ce11f65ba9d08bed669fdcb742a25633c5665a6135aeca30040b068fc" },      /* scripts/lib/kiosk.sh KIOSK_CERT, main.sh KIOSK_CERT_DER */
 };
 #define NKNOWN ((int)(sizeof known / sizeof *known))
-const struct apkget_app apkget_apps[] = { known[0].app, known[1].app };
+const struct apkget_app *apkget_app(int i) { return i >= 0 && i < NKNOWN ? &known[i].app : NULL; }
 const int apkget_napps = NKNOWN;
 
 #define LIST_MAX (512 << 10)            /* GitHub's answer for one release */

@@ -8,7 +8,7 @@
 
 /* the apps it knows: id ("echo-wall", "kiosk-satellite"), name, package */
 struct apkget_app { const char *id, *name, *package, *about; };
-extern const struct apkget_app apkget_apps[];
+const struct apkget_app *apkget_app(int i);       /* NULL past the last */
 extern const int apkget_napps;
 
 /* fetch and install the newest release of app ID in a thread of its own: 0 started, -1 (why in err) unknown, busy */
