@@ -17,6 +17,7 @@
 #define _GNU_SOURCE
 #endif
 #include "apps.h"
+#include "screen.h"
 #include "statefile.h"
 #include "../third_party/monocypher.h"
 #include <fcntl.h>
@@ -181,6 +182,8 @@ static void install_json(char *o, size_t cap)
     const char *state = request_pending() || (req_id && id != req_id) ? "installing"
         : w && !strcmp(w, "ok") ? "ok" : w && !strcmp(w, "failed") ? "failed" : staged_size() > 0 ? "receiving" : "idle";
     int ok = !strcmp(state, "ok"), failed = !strcmp(state, "failed");
+    static unsigned long told;                                  /* an install or removal ended: the screen UI lists the */
+    if ((ok || failed) && id && id != told) { told = id; screen_line("relist"); }   /* apps again (drawer, settings) */
     snprintf(o, cap, "{\"state\":\"%s\",\"package\":\"%s\",\"error\":\"%s\",\"have\":%ld}", state,
              ok && rest && strcmp(rest, "-") ? rest : "", failed && rest ? rest : "", staged_size());
 }

@@ -5,6 +5,8 @@
 #include "mbedtls/sha256.h"
 #include <assert.h>
 #include <stdio.h>
+void screen_line(const char *l);
+void screen_line(const char *l) { (void)l; }      /* (apps.c tells the screen UI to list the apps again) */
 #include <stdlib.h>
 #include <string.h>
 

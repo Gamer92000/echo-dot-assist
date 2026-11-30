@@ -4608,6 +4608,10 @@ static void apps_api(int fd, struct req *r)
         /* An app's own settings (appcfg.h): GET them all; POST "<pkg>\n<key>=<value>..." or "<pkg>\nreset", or
          * "<pkg>\nsecret <key> <hex>" for one whose value goes sealed (seal() as the Wi-Fi password's, 255 bytes at most) */
         if (!write) {
+            /* the screen UI lists the apps once at its start: an app installed since (adb, a store) is looked for
+               again, at most every 30 s; the page asks once more a moment later */
+            static long long relisted; long long t = now_ms();
+            if (!relisted || t - relisted > 30000) { relisted = t; screen_line("relist"); }
             size_t cap = 1 << 18; char *o = malloc(cap);
             if (!o) { respond_sjson(fd, r, 500, "{\"error\":\"no memory\"}"); return; }
             size_t n = appcfg_json(o, cap);

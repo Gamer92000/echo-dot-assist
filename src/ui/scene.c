@@ -970,6 +970,7 @@ void scene_msg(struct scene *s, const char *line, long long now)
     else if (eq(cmd, "mute")) { if (atoi(a) != s->mute) scene_active(s, "mic %s", atoi(a) ? "off" : "on"); s->mute = atoi(a); }
     else if (eq(cmd, "dnd")) { if (atoi(a) != s->dnd) scene_active(s, "Do not disturb %s", atoi(a) ? "on" : "off"); s->dnd = atoi(a); }
     else if (eq(cmd, "oobe")) s->oobe = atoi(a);
+    else if (eq(cmd, "relist")) { if (s->p->apps) s->p->apps(s->ctx); }   /* an app installed or removed: scene_apps follows */
     else if (eq(cmd, "mpage")) { int v = atoi(a); s->mpage = v == MP_FACE || v == MP_HOME ? v : MP_OFF; }
     else if (eq(cmd, "h12")) s->h12 = atoi(a);
     else if (eq(cmd, "ck")) {                                   /* the screen saver: on, the timeout (min, 0 never) */

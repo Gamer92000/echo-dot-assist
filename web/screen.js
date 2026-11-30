@@ -21,7 +21,7 @@ function buildScreenPage(el, list) {
     pick(BRIGHTNESS).length ? titled(pick(BRIGHTNESS).some((s) => s.name === 'screen_adaptive_colour') ? 'Brightness and colour' : 'Brightness', pick(BRIGHTNESS).map(settingRow)) : null,
     pick(['light_band']).length ? titled('Light band', pick(['light_band']).map(settingRow)) : null,
   ].filter(Boolean)));
-  loadAppCfg().catch(() => {});
+  loadAppCfg().then(() => setTimeout(() => loadAppCfg().catch(() => {}), 2500)).catch(() => {});   // (the Echo looks again meanwhile)
 }
 
 // ---------------------------------------------------------------- an app's own settings (appcfg.h)
