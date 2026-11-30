@@ -82,6 +82,7 @@ FILES="$OUT/hassmic $OUT/runas $OUT/NOTICE $(ls $OUT/plugrun $OUT/rcpbridge $OUT
 # the wake word aligners, as bundle.sh ships them: hassmic reads them next to itself (sysinstall.sh leaves them out
 # where the partition has no room for them; TWRP's way has no such check)
 FILES="$FILES $(echo wakealign/*.wa wakealign/*.was)"
+[ ! -f $OUT/libhmcam.so ] || FILES="$FILES $OUT/libhmcam.so"      # the camera (docs/camera.md), with screen.dex
 
 if [ -z "$TWRP" ]; then
     t "rm -rf $STAGE; mkdir -p $STAGE"

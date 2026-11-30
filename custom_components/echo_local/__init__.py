@@ -6,6 +6,7 @@ one click (and one press of its button, which lets Home Assistant in), and that 
 - Kiosk Satellite on an Echo Show, where it is installed: Home Assistant's address and a login of the Echo's own
   (ks.py);
 - Drop In from a dashboard: the "Echo Drop In" card (call.py, frontend/echo-local-call-card.js);
+- the Echo Show's camera (camera.py, docs/camera.md), H.264 sealed to Home Assistant;
 - the sidebar's "Echo Local": every Echo's own settings page, framed through Home Assistant (proxy.py), with no
   button to press per browser (panel.py).
 
@@ -14,19 +15,19 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from . import call, ks, panel, proxy, setup as one_click
 from .api import DEFAULT_PORT, Echo, EchoAuthError, EchoError, EchoKeyError
@@ -34,12 +35,44 @@ from .const import CALL_CARD_URL, CONF_KEY, CONF_PUB, DOMAIN, PANEL_PATH, PANEL_
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+PLATFORMS = [Platform.CAMERA]
+SCAN_INTERVAL_S = 30
 RENEW_EVERY = timedelta(days=30)        # the apps' login (ks.TOKEN_DAYS 90) renewed while Home Assistant runs for months
 
 
-@dataclass
-class EchoLocalData:
-    echo: Echo
+class EchoLocalCoordinator(DataUpdateCoordinator[dict]):
+    """The Echo (echo: its API, for the panel, the call and the camera) and what its entities show, read every
+    SCAN_INTERVAL_S: the camera's state (camera.py; {} on an Echo without one or a build before it)"""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, echo: Echo) -> None:
+        super().__init__(hass, _LOGGER, name=entry.title, update_interval=timedelta(seconds=SCAN_INTERVAL_S), config_entry=entry)
+        self.echo = echo
+
+    async def _async_update_data(self) -> dict:
+        last = (self.data or {}).get("camera", {})
+        if self.data is not None and not last.get("present"):
+            return {"camera": last}                 # none at the first look: no need to ask every 30 s
+        try:
+            return {"camera": await self.echo.camera()}
+        except EchoAuthError as e:
+            raise ConfigEntryAuthFailed(str(e)) from e
+        except EchoError as e:
+            if self.data is None:
+                return {"camera": {}}               # an older build (404, unsigned): no camera
+            raise UpdateFailed(str(e)) from e
+
+    async def run(self, what) -> None:
+        """a change on the Echo, then its state read again at once"""
+        try:
+            await what
+        except EchoAuthError as e:
+            self.config_entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(f"{self.config_entry.title}: Home Assistant is not let in any more") from e
+        except EchoError as e:
+            raise HomeAssistantError(f"{self.config_entry.title}: {e}") from e
+        await self.async_refresh()
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -87,7 +120,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.info("%s: the Echo's key pinned (%s...)", entry.title, hello["pub"][:16])
         hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_PUB: hello["pub"].lower()})
         echo.pin = hello["pub"].lower()
-    entry.runtime_data = EchoLocalData(echo)
+    coordinator = EchoLocalCoordinator(hass, entry, echo)
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     ks.setup_begins(hass, entry)                    # its kiosk login renewed once in this setup (ks.login)
 
     async def rest() -> None:
@@ -113,4 +149,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

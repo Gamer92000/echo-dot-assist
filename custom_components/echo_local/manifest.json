@@ -4,6 +4,7 @@
   "codeowners": [],
   "config_flow": true,
   "dependencies": [
+    "ffmpeg",
     "http",
     "frontend",
     "panel_custom",

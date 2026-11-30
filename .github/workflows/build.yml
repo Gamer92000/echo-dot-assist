@@ -230,6 +230,7 @@ jobs:
             build/${{ matrix.device }}/ot-ctl
             build/${{ matrix.device }}/zigbeed
             build/${{ matrix.device }}/gprcp
+            build/${{ matrix.device }}/libhmcam.so
           if-no-files-found: error
 
   # Two runners: the PC tests (tests/run.py, all at once) and the unit tests (make unit).  Together, unit's compiles kept
