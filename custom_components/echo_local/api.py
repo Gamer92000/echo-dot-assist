@@ -146,6 +146,14 @@ class Echo:
         sealed = self.seal(ctr, password.encode())
         await self.call("POST", "/api/kiosk/provision", sealed.hex().encode(), ctr=ctr)
 
+    async def kiosk_password(self, password: str) -> None:
+        """Kiosk Satellite's admin password kept on the Echo (web.c /api/kiosk/password), for its settings page's frame
+        of the app's admin; the app itself untouched"""
+        if self.k is None:
+            await self.get_hello()
+        ctr = self._counter()
+        await self.call("POST", "/api/kiosk/password", self.seal(ctr, password.encode()).hex().encode(), ctr=ctr)
+
     def _signed_headers(self, method: str, path: str) -> tuple[int, dict]:
         ctr = self._counter()
         mac = hashlib.blake2b(f"{method}\n{path}\n{ctr}\n".encode(), key=self.k, digest_size=16).hexdigest()

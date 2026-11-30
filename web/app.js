@@ -220,6 +220,7 @@ const PAGES = [
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
   { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring. It shows listening, thinking, speaking, errors and mute whatever you set here.' },
   { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
+  { id: 'kiosk', title: 'Kiosk Satellite', icon: 'screen', nav: 'This Echo', always: true, when: () => !!state.kiosk_app, intro: 'The Kiosk Satellite app on this Echo Show, with every setting it has: its own admin page, here and logged in.' },
   { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
   { id: 'radio', title: 'Thread & Zigbee', icon: 'net', nav: 'This Echo', groups: ['Radio'], intro: 'The Echo\'s Thread and Zigbee radio, for Home Assistant: a Thread border router or router of its own, or the radio itself for Zigbee2MQTT or a border router elsewhere. Amazon\'s own Thread border router and Zigbee hub are stopped.' },
@@ -1380,6 +1381,7 @@ const PAGE_BUILD = {
   models: (el) => buildModels(el),
   radio: (el, list) => buildRadio(el, list),              // radio.js
   plugins: (el, list) => buildPlugins(el, list),          // plugins.js
+  kiosk: (el) => buildKiosk(el),
   'plugins/browse': (el) => buildBrowse(el),
   system: (el, list) => buildSystem(el, list),
 };
@@ -3438,6 +3440,55 @@ async function apkRemove(pkg, card) {
   appsBusy = false;
 }
 
+
+
+// ---------------------------------------------------------------- Kiosk Satellite's own admin (web.c ks_proxy)
+
+// The app's remote admin is a page of its own, served by the app on port 2324; web.c hands it through under /ks/ on this
+// page's origin, and the app's page keeps its login per path in localStorage ("ks_token:/ks/", its static/core.js).  So
+// the Echo logs in with the password it keeps (POST /api/kiosk/admin-token), the login goes where the admin looks for
+// it, and the admin opens in a frame here, logged in.  The password is the one Echo Local set (Home Assistant), or
+// one typed here: sent sealed, kept on the Echo, never shown again.
+function buildKiosk(el) {
+  const box = h('div', { class: 'ks-box' }), msg = h('p', { class: 'help' });
+  const frame = h('iframe', { class: 'ks-frame hidden', title: 'Kiosk Satellite' });
+  const pw = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Kiosk Satellite’s admin password' });
+  const form = h('div', { class: 'ks-pw hidden' },
+    h('p', { class: 'help' }, 'The Echo does not know the app’s admin password yet. Echo Local in Home Assistant sets it up by itself (Set up again); or type the one you gave the app, and the Echo keeps it, sealed.'),
+    h('div', { style: 'display:flex;gap:8px;align-items:center' }, pw, h('button', { class: 'small', onclick: () => save() }, 'Save')));
+  const open = h('button', { class: 'small', onclick: () => window.open('/ks/', '_blank', 'noopener') }, 'Open in a tab ↗');
+  el.append(h('div', { class: 'card ks-card' },
+    cardHead('Kiosk Satellite', 'Its own admin: every setting of the app', 'screen', open,
+      'The app’s remote admin, as on port 2324, through the Echo. Its dashboard, screensaver, kiosk mode, theme, camera, intercom and the rest are the app’s; what the Echo itself does about the app (its internet, microphone and camera, DLNA) is on the System page. Leave its voice assistant off: the Echo is the voice satellite.'),
+    msg, form, frame));
+  async function login() {
+    msg.textContent = 'Logging in to Kiosk Satellite…';
+    let tok = null, why = '';
+    try { tok = (await echo.call('POST', '/api/kiosk/admin-token', '')).json().token; } catch (e) { why = e.message; }
+    if (!tok) {
+      msg.textContent = why === 'no password' || why === 'refused' ? '' : 'Not logged in: ' + errText(new Error(why));
+      form.classList.toggle('hidden', !(why === 'no password' || why === 'refused'));
+      if (why === 'refused') form.querySelector('.help').textContent = 'Kiosk Satellite refused the password the Echo keeps (changed in the app since?). Type the app’s admin password, or press Set up again in Echo Local.';
+      return;
+    }
+    try { localStorage.setItem('ks_token:/ks/', tok); } catch (e) { /* no storage: the app's own login shows */ }
+    msg.textContent = ''; form.classList.add('hidden');
+    frame.classList.remove('hidden');
+    frame.src = '/ks/';
+  }
+  async function save() {
+    const v = pw.value.trim();
+    if (!/^[A-Za-z0-9]{6,63}$/.test(v)) { toast('6 to 63 letters and digits'); return; }
+    try {
+      await echo.call('POST', '/api/kiosk/password', (ctr) => {
+        const t = enc.encode(v), b = new Uint8Array(64); b.set(t);
+        return hex(seal(echo.k, ctr, b));
+      });
+      pw.value = ''; await login();
+    } catch (e) { toast(errText(e)); }
+  }
+  login();
+}
 
 function homeRow() {
   const sel = h('select', { id: 'home-sel', onchange: async () => {

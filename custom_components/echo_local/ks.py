@@ -171,6 +171,10 @@ async def setup(hass: HomeAssistant, entry: ConfigEntry, echo: Echo, state: dict
                     break
             else:
                 raise EchoError("Kiosk Satellite's remote admin did not come up (is the app open on the Echo?)")
+        try:                                        # the Echo's settings page frames the app's admin with it
+            await echo.kiosk_password(pw)
+        except EchoError as e:
+            _LOGGER.debug("%s: the Echo did not keep Kiosk Satellite's password (an older build?): %s", entry.title, e)
         url = ha_url(hass, entry)
         token = await login(hass, entry)
         # a list of definitions, each with its key and value; a secret's value comes back empty, so whether the token

@@ -59,6 +59,7 @@
 #include "dropin.h"
 #include "artifacts.h"
 #include "apps.h"
+#include "net.h"
 #include "board.h"
 #include "davs.h"
 #include "diag.h"
@@ -114,7 +115,9 @@ struct web_asset { const char *path, *type; const unsigned char *data; unsigned 
 extern const struct web_asset web_assets[];            /* build/web_assets.c (tools/embed.py): gzip'd files of web/ */
 extern const int web_nassets;
 
-#define MAX_CONN    8
+/* 24: Kiosk Satellite's admin through /ks/ (ks_proxy) loads ~70 script modules a few at a time and keeps a websocket
+ * open, beside this page's own requests; 8 was this page's alone */
+#define MAX_CONN    24
 #define MAX_CLIENTS 32               /* a browser has a key per Echo page it opened, and each Echo may know all of them */
 #define FRAMED_MAX 8                 /* keys let in by another client (/api/clients/add) at a time */
 #define MAX_BODY    16384
@@ -1431,6 +1434,152 @@ static int kiosk_app(void)
 {
     const char *e = getenv("HASSMIC_KIOSK_APP");
     return board.kiosk && !access(e ? e : "/data/local/hassmic/kiosk-app", F_OK);
+}
+
+/* ---------------------------------------------------------------- Kiosk Satellite's own admin, under /ks/ */
+
+/* The app's remote admin (its port 2324, https://kiosksatellite.com/docs/remote-api/) is a page of its own made to run
+ * behind a reverse proxy under a path (Home Assistant's ingress: its static/core.js takes "/api/..." relative to the
+ * path it was served under, and keeps its login per path).  Served here under /ks/, it shares this page's origin: the
+ * settings page puts the login hassmic got for it (/api/kiosk/admin-token) where the admin looks for it
+ * (localStorage "ks_token:/ks/") and frames it, so the app's every setting is a page of the Echo's, logged in.
+ * Every request under /ks/ is handed through as it came, the path less "/ks", to 127.0.0.1:KS_PORT, and the
+ * connection is a pipe from then on (its websocket too).  Nothing is opened that was not: the app's API asks for its
+ * own login, and port 2324 is reachable from the home network anyway (lockdown.sh, KIOSK_PACKAGE). */
+#define KS_PORT "2324"
+static const char *ks_port(void) { const char *e = getenv("HASSMIC_KS_PORT"); return e ? e : KS_PORT; }
+
+/* 1 when the request waiting on fd is for /ks (peeked: nothing read) */
+static int ks_peek(int fd)
+{
+    char b[64]; ssize_t n = recv(fd, b, sizeof b - 1, MSG_PEEK);
+    if (n <= 0) return 0;
+    b[n] = 0;
+    char *sp = strchr(b, ' ');
+    return sp && (!strncmp(sp + 1, "/ks/", 4) || !strncmp(sp + 1, "/ks ", 4));
+}
+
+/* A response head of the app's, its X-Frame-Options line left out: SAMEORIGIN, and browsers ask it of every frame above,
+ * so the admin in this page in Echo Local's panel (Home Assistant's origin above both) would be refused */
+static size_t ks_unframe(char *h, size_t n)
+{
+    char *e = strstr(h, "\r\n\r\n"); if (!e) return n;
+    size_t hl = (size_t)(e - h) + 4;
+    char out[16384]; size_t o = 0;
+    for (char *l = h; l < h + hl; ) {
+        char *nl = strstr(l, "\r\n"); size_t ll = (size_t)(nl - l) + 2;
+        if (strncasecmp(l, "X-Frame-Options:", 16) && o + ll < sizeof out) { memcpy(out + o, l, ll); o += ll; }
+        l += ll;
+    }
+    memmove(h + o, h + hl, n - hl); memcpy(h, out, o);
+    return o + n - hl;
+}
+
+static void ks_proxy(int fd)
+{
+    char head[16384]; size_t n = 0; char *end = NULL;
+    while (n < sizeof head - 1 && !end) {
+        ssize_t k = recv(fd, head + n, sizeof head - 1 - n, 0);
+        if (k <= 0) return;
+        n += (size_t)k; head[n] = 0; end = strstr(head, "\r\n\r\n");
+    }
+    char *sp = strchr(head, ' ');
+    if (!end || !sp) { respond_json(fd, 400, "{\"error\":\"bad request\"}"); return; }
+    if (!strncmp(sp + 1, "/ks ", 4)) { respond(fd, 301, "text/plain", "Location: /ks/\r\n", "", 0); return; }
+    if (!kiosk_app()) { respond_json(fd, 404, "{\"error\":\"Kiosk Satellite is not installed\"}"); return; }
+    int up = net_connect("127.0.0.1", ks_port(), 5);
+    if (up < 0) { respond_json(fd, 502, "{\"error\":\"Kiosk Satellite's admin does not answer (its remote admin off?)\"}"); return; }
+    /* The head again: the request line without "/ks"; a websocket's as it came, anything else with "Connection: close"
+     * (one answer a connection, so that its head is the only one to look at: ks_unframe) */
+    size_t hl = (size_t)(end - head) + 4, pre = (size_t)(sp + 1 - head);
+    int ws = 0;
+    for (char *l = strstr(head, "\r\n") + 2; l < head + hl - 2; l = strstr(l, "\r\n") + 2) if (!strncasecmp(l, "Upgrade:", 8)) ws = 1;
+    char out[16600]; size_t o = 0;
+    memcpy(out, head, pre); o = pre;
+    char *rl = strstr(head, "\r\n"); size_t a = pre + 3;                 /* past "/ks" */
+    memcpy(out + o, head + a, (size_t)(rl + 2 - (head + a))); o += (size_t)(rl + 2 - (head + a));
+    for (char *l = rl + 2; l < head + hl - 2; ) {
+        char *nl = strstr(l, "\r\n"); size_t ll = (size_t)(nl - l) + 2;
+        if (ws || (strncasecmp(l, "Connection:", 11) && strncasecmp(l, "Keep-Alive:", 11))) { memcpy(out + o, l, ll); o += ll; }
+        l += ll;
+    }
+    if (!ws) { memcpy(out + o, "Connection: close\r\n", 19); o += 19; }
+    memcpy(out + o, "\r\n", 2); o += 2;
+    if (send_all(up, out, o) || (n > hl && send_all(up, head + hl, n - hl))) { close(up); return; }
+    struct timeval none = { 0, 0 };                     /* (handle's 10 s: a websocket waits longer than that) */
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
+    struct pollfd p[2] = { { fd, POLLIN, 0 }, { up, POLLIN, 0 } };
+    static __thread char buf[16384]; size_t rh = 0; int head_done = ws;
+    for (;;) {
+        int k = poll(p, 2, 10 * 60 * 1000);             /* idle for 10 min: given up */
+        if (k <= 0) { if (k < 0 && errno == EINTR) continue; break; }
+        int done = 0;
+        if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+            ssize_t r = recv(fd, buf, sizeof buf, 0);
+            if (r <= 0 || send_all(up, buf, (size_t)r)) done = 1;
+        }
+        if (!done && (p[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+            if (!head_done) {                           /* the answer's head first, gathered and cleaned */
+                ssize_t r = recv(up, buf + rh, sizeof buf - 1 - rh, 0);
+                if (r <= 0) done = 1;
+                else {
+                    rh += (size_t)r; buf[rh] = 0;
+                    if (strstr(buf, "\r\n\r\n") || rh >= sizeof buf - 1) {
+                        size_t m = ks_unframe(buf, rh); head_done = 1;
+                        if (send_all(fd, buf, m)) done = 1;
+                    }
+                }
+            } else {
+                ssize_t r = recv(up, buf, sizeof buf, 0);
+                if (r <= 0 || send_all(fd, buf, (size_t)r)) done = 1;
+            }
+        }
+        if (done) break;
+    }
+    close(up);
+}
+
+/* The app's admin password, as Echo Local set it (/api/kiosk/provision, /api/kiosk/password): state/kiosk-admin, 0600,
+ * never sent back; hassmic logs in with it for the page (ks_login) */
+static void ks_path(char *p, size_t cap) { snprintf(p, cap, "%s/kiosk-admin", state_dir()); }
+static int ks_save(const char *pw)
+{
+    char p[300]; ks_path(p, sizeof p);
+    return statefile_write(p, 0600, pw, strlen(pw));
+}
+
+/* POST /api/login on the app with that password: its token into tok (a session of 7 days, the app's own rule); 0 ok,
+ * -1 no password kept, -2 the app refused it, -3 no answer */
+static int ks_login(char *tok, size_t cap)
+{
+    char p[300], pw[97] = "", req[600], resp[2048]; size_t n = 0;
+    ks_path(p, sizeof p);
+    FILE *f = fopen(p, "r");
+    if (!f) return -1;
+    if (!fgets(pw, sizeof pw, f)) pw[0] = 0;
+    fclose(f);
+    pw[strcspn(pw, "\r\n")] = 0;
+    if (!pw[0]) return -1;
+    char body[200]; int bl = snprintf(body, sizeof body, "{\"password\":\"%s\"}", pw);      /* (letters and digits only) */
+    int rl = snprintf(req, sizeof req, "POST /api/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                      "Content-Length: %d\r\nConnection: close\r\n\r\n%s", bl, body);
+    crypto_wipe(pw, sizeof pw); crypto_wipe(body, sizeof body);
+    int s = net_connect("127.0.0.1", ks_port(), 5);
+    if (s < 0) { crypto_wipe(req, sizeof req); return -3; }
+    struct timeval tv = { 5, 0 }; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    int bad = send_all(s, req, (size_t)rl);
+    crypto_wipe(req, sizeof req);
+    while (!bad && n < sizeof resp - 1) { ssize_t k = recv(s, resp + n, sizeof resp - 1 - n, 0); if (k <= 0) break; n += (size_t)k; }
+    close(s); resp[n] = 0;
+    if (bad || !n) return -3;
+    if (strncmp(resp, "HTTP/1.1 200", 12) && strncmp(resp, "HTTP/1.0 200", 12)) return -2;
+    char *t = strstr(resp, "\"token\""); if (!t) return -2;
+    t = strchr(t + 7, '"'); if (!t) return -2;
+    t++; size_t l = strcspn(t, "\"");
+    if (!l || l >= cap) return -2;
+    for (size_t i = 0; i < l; i++) if (!isalnum((unsigned char)t[i]) && !strchr("-_.~+/=", t[i])) return -2;
+    memcpy(tok, t, l); tok[l] = 0;
+    return 0;
 }
 
 /* lock order: core_lock first (settings), lk only inside the helpers above */
@@ -4195,6 +4344,7 @@ static void handle(int fd)
     struct req r; int e; uint8_t pub[32];
     struct timeval tv = { 10, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (ks_peek(fd)) { ks_proxy(fd); return; }         /* Kiosk Satellite's admin: a pipe, not a request of ours */
     if ((e = read_request(fd, &r))) { if (e == -2) respond_json(fd, 413, "{\"error\":\"too large\"}"); return; }
     char *q = strchr(r.path, '?'); if (q) *q = 0;       /* no query strings in what we serve */
 
@@ -4345,10 +4495,41 @@ static void handle(int fd)
         else {
             char p[300];
             snprintf(p, sizeof p, "%s/kiosk-provision", state_dir());
-            if (statefile_write(p, 0600, pw, pl)) respond_sjson(fd, &r, 500, "{\"error\":\"cannot write it\"}");
+            if (statefile_write(p, 0600, pw, pl) || ks_save((char *)pw)) respond_sjson(fd, &r, 500, "{\"error\":\"cannot write it\"}");
             else { fprintf(stderr, "web: Kiosk Satellite's remote admin asked for (root sets it)\n"); respond_sjson(fd, &r, 200, "{\"provision\":\"asked\"}"); }
         }
         crypto_wipe(pw, sizeof pw); crypto_wipe(sealed, sizeof sealed);
+    }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/password")) {
+        /* Body: the app's admin password, sealed as for /api/kiosk/provision: kept for the page's admin (ks_login), the
+         * app not touched (Echo Local after it logged in, or someone who set the password in the app by hand) */
+        char hx[200]; uint8_t sealed[96], pw[97]; int n = -1, bad = 0; size_t pl = 0;
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        snprintf(hx, sizeof hx, "%.*s", (int)(r.blen < sizeof hx - 1 ? r.blen : sizeof hx - 1), r.body ? r.body : "");
+        hx[strcspn(hx, " \r\n")] = 0;
+        memset(pw, 0, sizeof pw);
+        if ((n = unhex_any(sealed, sizeof sealed, hx)) < 0 || unseal(&r, sealed, (size_t)n, pw)) bad = 1;
+        else {
+            pw[n] = 0; pl = strlen((char *)pw);
+            if (pl < 6 || pl > 64) bad = 1;
+            for (size_t i = 0; i < pl; i++) if (!isalnum(pw[i])) bad = 1;
+        }
+        if (bad) respond_sjson(fd, &r, 400, "{\"error\":\"a password of 6 to 64 letters and digits, sealed\"}");
+        else if (ks_save((char *)pw)) respond_sjson(fd, &r, 500, "{\"error\":\"cannot write it\"}");
+        else respond_sjson(fd, &r, 200, "{\"kept\":true}");
+        crypto_wipe(pw, sizeof pw); crypto_wipe(sealed, sizeof sealed);
+    }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/admin-token")) {
+        /* the app's login for this page's frame of its admin (/ks/): hassmic logs in with the password it keeps */
+        char tok[200], o[300];
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        int e2 = !kiosk_app() ? -4 : ks_login(tok, sizeof tok);
+        if (e2 == -4) respond_sjson(fd, &r, 409, "{\"error\":\"Kiosk Satellite is not installed\"}");
+        else if (e2 == -1) respond_sjson(fd, &r, 409, "{\"error\":\"no password\"}");
+        else if (e2 == -2) respond_sjson(fd, &r, 409, "{\"error\":\"refused\"}");
+        else if (e2) respond_sjson(fd, &r, 502, "{\"error\":\"Kiosk Satellite's admin does not answer\"}");
+        else { snprintf(o, sizeof o, "{\"token\":\"%s\"}", tok); respond_sjson(fd, &r, 200, o); }
+        crypto_wipe(tok, sizeof tok); crypto_wipe(o, sizeof o);
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/reset")) {       /* body "reset": not by a stray request */
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }

@@ -16,6 +16,12 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Echo Local's panel works in the Home Assistant app and over HTTPS**: each Echo's settings page comes through Home
   Assistant now, for administrators, instead of from the Echo's own address (which an HTTPS page may not show).
 
+## 2026-11-30 — Echo Show: Kiosk Satellite's own settings on the Echo's settings page (this fork)
+
+- **A "Kiosk Satellite" page on the settings page** (an Echo Show with the app) opens the app's own admin, every setting
+  it has, already logged in: the Echo logs in with the admin password Echo Local set (or one typed there, kept on the
+  Echo sealed). It shows inside Echo Local's panel in Home Assistant too, and "Open in a tab" opens it alone.
+
 ## 2026-11-30 — Echo Show: apps added, opened to the internet and removed from the settings page (this fork)
 
 - **The settings page's Screen page has an Apps card** again: add an app from an APK file (a 32-bit ARM build for
