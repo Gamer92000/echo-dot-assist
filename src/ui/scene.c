@@ -462,6 +462,21 @@ static void front_tell(struct scene *s)
 
 /* The activity in front.  An app gone while one is the home app (it ended, crashed, or Back left it): it comes back,
  * three times a minute at most, unless our own screen was asked for. */
+/* Kiosk Satellite in front by itself while another home app is chosen: root's kiosk helper wakes the app's content
+ * provider at every satellite start, and the app then opens its own screen (Show 5, 2026-11-30: ActivityManager START
+ * from its own uid, over Echo-Wall).  Nobody asked for it (no launch of ours named it: the drawer's row would), so the
+ * home app comes back, within the home relaunch's budget (not where the home app does not start: then any screen will
+ * do).  Looked at when the front changes, and when the home choice comes (a UI started with it in front already) */
+static int kiosk_over_home(struct scene *s, long long now)
+{
+    if (!kiosk[0] || !eq(s->top, kiosk) || !home_chosen || !s->home[0] || eq(s->home, kiosk) || s->home_broken
+        || eq(s->leaving_pkg, kiosk) || drawer_open(s) || now - s->relaunch[2] <= 60000) return 0;
+    send(s, "log %s came up by itself over the home app %s: the home app back", kiosk, s->home);
+    s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
+    launch(s, s->home, "contract:");
+    return 1;
+}
+
 void scene_top(struct scene *s, const char *pkg, long long now)
 {
     s->now = now;
@@ -471,17 +486,7 @@ void scene_top(struct scene *s, const char *pkg, long long now)
     if (!is_home(pkg)) scene_active(s, "%s in front", pkg);     /* (here: scene_prepare draws nothing behind an app, and
                                                                    the log would not say what ended the clock) */
     front_tell(s);
-    /* Kiosk Satellite in front by itself while another home app is chosen: root's kiosk helper wakes the app's content
-     * provider at every satellite start, and the app then opens its own screen (Show 5, 2026-11-30: over Echo-Wall,
-     * "from uid" its own).  Nobody asked for it (no launch of ours named it: the drawer's row would), so the home app
-     * comes back, within the home relaunch's budget (not where the home app does not start: then any screen will do) */
-    if (kiosk[0] && eq(pkg, kiosk) && home_chosen && s->home[0] && !eq(s->home, kiosk) && !s->home_broken && !eq(s->leaving_pkg, kiosk)
-        && !drawer_open(s) && now - s->relaunch[2] > 60000) {
-        send(s, "log %s came up by itself over the home app %s: the home app back", kiosk, s->home);
-        s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
-        launch(s, s->home, "contract:");
-        return;
-    }
+    if (kiosk_over_home(s, now)) return;
     if (!is_home(pkg)) {                                        /* the app is in front: what held its place goes */
         if (s->face_after) { s->view = V_FACE; s->face_after = 0; }
         s->leaving_until = 0;
@@ -984,6 +989,7 @@ void scene_msg(struct scene *s, const char *line, long long now)
         snprintf(kiosk, sizeof kiosk, "%s", a);
         if (!eq(was, home_app(s))) { s->home_broken = 0; s->home_retry_at = 0; s->home_retry_ms = 0; }
         if (home_known && !home_chosen && !eq(was, home_app(s))) { home_new = 1; home_apply(s); }
+        kiosk_over_home(s, now);                                /* (told after the home choice: in front already) */
     }
     else if (eq(cmd, "timers")) snprintf(s->timers, sizeof s->timers, "%s", a);
     else if (eq(cmd, "claim")) {                               /* the home app: what it draws itself while in front */
@@ -1030,6 +1036,7 @@ void scene_msg(struct scene *s, const char *line, long long now)
         if (!home_known) { home_known = 1; start_home(s); }
         else if (!eq(was, h)) { home_new = 1; home_apply(s); }  /* picked on the page: it applies now */
         else if (s->home_broken) { s->home_broken = 0; s->home_retry_at = 0; s->home_retry_ms = 0; home_new = 1; home_apply(s); }   /* the same again: tried again */
+        kiosk_over_home(s, now);                                /* (Kiosk Satellite in front at the UI's start) */
     } else if (!words_msg(s, cmd, a)) music_msg(s, cmd, a);
 }
 
