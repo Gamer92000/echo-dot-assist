@@ -38,7 +38,8 @@ class FakeKiosk:
     """Kiosk Satellite's remote API as far as Echo Local uses it (docs: kiosksatellite.com/docs/remote-api/)"""
     def __init__(self):
         self.password = None
-        self.values = {"ha.url": "", "ha.token": "", "ha.auto_login": False, "voice.enabled": True, "remote.enabled": False}
+        self.values = {"ha.url": "", "ha.token": "", "ha.auto_login": False, "voice.enabled": True, "remote.enabled": False,
+                       "browser.start_url": ""}
         self.tokens, self.commands, self.patches = set(), [], []
 
     async def start(self):
@@ -77,6 +78,8 @@ class FakeKiosk:
     async def command(self, req):
         from aiohttp import web
         if not self.authed(req): return web.json_response({"error": "auth"}, status=401)
+        if not self.values["browser.start_url"]:            # the app's wizard on the screen: as the real one answered
+            return web.json_response({"error": "setup"}, status=400)
         self.commands.append(req.match_info["name"])
         return web.json_response({"ok": True})
 
@@ -173,8 +176,9 @@ async def run(tmp):
 
             # Kiosk Satellite
             if show:
-                async def ks_done(): return "loadStartUrl" in ks.commands
+                async def ks_done(): return bool(ks.values["browser.start_url"])
                 check(await hr.until(ks_done, 40), f"Kiosk Satellite set up (patches {[sorted(p) for p in ks.patches]})")
+                check(ks.values["browser.start_url"] == f"{hr.HA}/lovelace", f"  its start page, which ends its wizard ({ks.values['browser.start_url']})")
                 check(ks.values["ha.url"] == hr.HA, f"  Home Assistant's address ({ks.values['ha.url']})")
                 check(ks.values["voice.enabled"] is False and ks.values["ha.auto_login"] is True, "  its voice assistant off, auto login on")
                 async with session.get(f"{hr.HA}/api/", headers={"Authorization": f"Bearer {ks.values['ha.token']}"}) as r:

@@ -157,16 +157,20 @@ async def setup(hass: HomeAssistant, entry: ConfigEntry, echo: Echo, state: dict
         # is the app's is what this entry sent last (DATA_SENT: a digest of it)
         current = {d.get("key"): d.get("value") for d in (await app.settings()).get("settings", []) if isinstance(d, dict)}
         want = {"ha.url": url, "ha.auto_login": True, "voice.enabled": False}
-        dash = (entry.options.get(OPT_DASHBOARD) or "").strip("/")
-        if dash and dash != "lovelace":
-            want["browser.start_url"] = f"{url}/{dash}"
+        # the start URL is what marks the app set up: its own wizard sets it last, and the app leaves the wizard and
+        # goes there by itself (remote-ui wizard.js); without it the wizard stays on the screen whatever else is set
+        dash = (entry.options.get(OPT_DASHBOARD) or "").strip("/") or "lovelace"
+        want["browser.start_url"] = f"{url}/{dash}"
         changed = {k: v for k, v in want.items() if current.get(k) != v}
         sent = hashlib.sha256(f"{url}\n{token}".encode()).hexdigest()[:32]
         if entry.data.get(DATA_SENT) != sent or not current.get("ha.url"):
             changed["ha.token"] = token
         if changed:
             await app.patch(changed)
-            await app.command("loadStartUrl")
+            try:
+                await app.command("loadStartUrl")       # (set up already: the start page again, with the new login)
+            except EchoError as e:
+                _LOGGER.debug("%s: %s (the app goes to its start page by itself)", entry.title, e)
             hass.config_entries.async_update_entry(entry, data={**entry.data, DATA_SENT: sent})
             _LOGGER.info("%s: Kiosk Satellite connected to Home Assistant at %s (%s)", entry.title, url,
                          ", ".join(k for k in changed if k != "ha.token") + (", a new login" if "ha.token" in changed else ""))
