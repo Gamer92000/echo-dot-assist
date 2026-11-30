@@ -805,7 +805,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   adb still needs that Echo's own button.
   Never send secrets: it is plain HTTP.  Log viewer: `GET /api/log/0|1` (signed) sends `boot.log` / `.1` (`HASSMIC_LOG`,
   tail of 2 MB), with the Sendspin pairing token blanked (`log_redact`; `setup.sh` greps it from the log over adb). The page's words (what each setting does, what a feature adds to HA) live in
-  `web/app.js`, keyed by setting name: a new setting gets a line in `SUB` (what it is for, a few words: what a row shows),
+  `web/app.js`, keyed by setting name: a new setting gets a line in `SUB` (what it is for, a few words; shown first behind the row's ⓘ, never under its
+  name: no row, card or page carries a line of words under its title, the owner's call 2026-11-30),
   an entry in `HELP` (the full words, behind the row's ⓘ, `moreOf`), and a place in `LAYOUT` (the cards of a page; one not
   named comes last in a card of its own, so nothing is lost). Layout: `flow` (cards in as many columns as fit, placed
   once per column count, by height); a card is one list of rows, all alike (`settingRow`, `infoRow`): never rows side by

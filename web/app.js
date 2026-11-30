@@ -1359,12 +1359,13 @@ function settingRow(s) {
   const info = HELP[s.name] || {}, c = control(s), saved = h('span', { class: 'saved' }, 'Saved');
   const status = info.status ? h('div', { class: 'row-status' }) : null;      // under the whole row: what the last change found
   const warns = info.warnings ? h('ul', { class: 'pc row-warn' }) : null;     // what it costs, with the long words
-  const more = (info.help && SUB[s.name]) || warns ? moreOf(s.name, info.help && SUB[s.name] ? h('p', {}, act(info.help)) : null, warns) : null;
+  // no line under the name (the owner's word: they only crowd the page): what it is for and the full words behind ⓘ
+  const words = [SUB[s.name], info.help].filter(Boolean);
+  const more = words.length || warns ? moreOf(s.name, ...words.map((t) => h('p', {}, act(t))), warns) : null;
   const row = h('div', { class: 'row' + (info.modes ? ' wide' : s.type === 'bool' ? '' : ' val') },
     h('div', { class: 'row-t' },
       h('div', { class: 'row-label' }, h('label', { for: 's-' + s.name }, label(s)), info.ha === true ? haMark() : null,
-        info.tag ? h('span', { class: 'badge' + (info.tag === 'Experimental' ? ' warn' : '') }, info.tag) : null, more ? more.btn : null, saved),
-      SUB[s.name] ? h('p', { class: 'help' }, act(SUB[s.name])) : info.help ? h('p', { class: 'help' }, act(info.help)) : null),
+        info.tag ? h('span', { class: 'badge' + (info.tag === 'Experimental' ? ' warn' : '') }, info.tag) : null, more ? more.btn : null, saved)),
     h('div', { class: 'ctl' }, c.el), more ? more.panel : null, status);
   const paint = () => {
     if (status) status.replaceChildren(...[info.status()].filter(Boolean));
@@ -1389,12 +1390,11 @@ function featureCard(s, children) {
   const info = HELP[s.name] || {}, c = control(s), saved = h('span', { class: 'saved' }, 'Saved');
   const kids = children.map((k) => { const r = settingRow(k); r.classList.add('f-child'); return r; });
   const status = h('div');
-  const more = moreOf(s.name, info.help ? h('p', {}, act(info.help)) : null,
+  const more = moreOf(s.name, SUB[s.name] ? h('p', {}, act(SUB[s.name])) : null, info.help ? h('p', {}, act(info.help)) : null,
     info.ha ? h('div', { class: 'f-ha' }, icon('ha'), h('span', {}, 'In Home Assistant while on: ', info.ha.map((n, i) => [i ? ', ' : '', h('b', {}, n)]))) : null);
   const card = h('article', { class: 'feature' },
     h('div', { class: 'f-head' }, h('span', { class: 'f-icon' }, icon(info.icon || 'sparkle')),
-      h('div', { class: 'f-text' }, h('div', { class: 'f-title' }, h('label', { for: 's-' + s.name }, label(s)), info.tag ? h('span', { class: 'badge warn' }, info.tag) : null, more.btn, saved),
-        SUB[s.name] ? h('p', { class: 'help' }, act(SUB[s.name])) : null), c.el),
+      h('div', { class: 'f-text' }, h('div', { class: 'f-title' }, h('label', { for: 's-' + s.name }, label(s)), info.tag ? h('span', { class: 'badge warn' }, info.tag) : null, more.btn, saved)), c.el),
     more.panel,
     info.note ? h('p', { class: 'f-note' }, info.note) : null,
     status,
@@ -1410,9 +1410,13 @@ function featureCard(s, children) {
 // ---------------------------------------------------------------- pages
 
 let pages = PAGES, curPage = '';
-const pageShell = (pg) => h('section', { class: 'page hidden', 'data-page': pg.id },
-  h('div', { class: 'p-head' }, h('span', { class: 'ic' }, icon(pg.icon)), h('h2', {}, pg.title)),
-  pg.intro ? h('p', { class: 'intro' }, pg.intro) : null);
+// the page's words behind ⓘ by its title, as a row's: the page opens on its settings
+const pageShell = (pg) => {
+  const more = pg.intro ? moreOf('page ' + pg.id, h('p', {}, pg.intro)) : null;
+  return h('section', { class: 'page hidden', 'data-page': pg.id },
+    h('div', { class: 'p-head' }, h('span', { class: 'ic' }, icon(pg.icon)), h('h2', {}, pg.title), more ? more.btn : null),
+    more ? h('div', { class: 'intro' }, more.panel) : null);
+};
 const titled = (title, ...rows) => h('div', { class: 'card' }, title ? h('div', { class: 'sub-head' }, title) : null, rows);
 
 // Cards in as many columns as the page has room for (min: a card's least width), each under the shortest column so far,
@@ -2424,9 +2428,9 @@ const nameList = (l) => l.length <= 2 ? l.join(' and ') : `${l.slice(0, -1).join
 let netHead, netWarn, devBox, syncBox, modelBox;
 
 function cardHead(title, help, ic, extra, long) {
-  const more = long ? moreOf('card ' + title, h('p', {}, long)) : null;
+  const more = long || help ? moreOf('card ' + title, help ? h('p', {}, help) : null, long ? h('p', {}, long) : null) : null;
   return h('div', { class: 'card-head' }, ic ? h('span', { class: 'ic' }, icon(ic)) : null,
-    h('div', { class: 'grow' }, h('h3', {}, title, more ? more.btn : null), help ? h('p', { class: 'help' }, help) : null, more ? more.panel : null), extra || null);
+    h('div', { class: 'grow' }, h('h3', {}, title, more ? more.btn : null), more ? more.panel : null), extra || null);
 }
 function empty(ic, text, ok) { return h('div', { class: 'empty' + (ok ? ' ok' : '') }, h('span', { class: 'ic' }, icon(ic)), h('div', {}, text)); }
 
@@ -3465,9 +3469,9 @@ function modal(title, cls) {
 
 // A row of the System cards: what it is (and what it is now), what it does, its buttons; extra (a form, the log) under it all
 function infoRow(title, sub, help, ctl, extra, val) {
-  const more = help ? moreOf('i ' + title, h('p', {}, help)) : null;
+  const more = help || sub ? moreOf('i ' + title, sub ? h('p', {}, sub) : null, help ? h('p', {}, help) : null) : null;
   return h('div', { class: 'row info' },
-    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, title), more ? more.btn : null), val || null, h('p', { class: 'help' }, sub)),
+    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, title), more ? more.btn : null), val || null),
     h('div', { class: 'ctl btns' }, ctl), more ? more.panel : null, extra || null);
 }
 
