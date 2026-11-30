@@ -9,12 +9,13 @@ import voluptuous as vol
 
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .api import DEFAULT_PORT, Echo, EchoError, new_key
-from . import call as c, ks as k
+from . import call as c, kiosk as h, ks as k
 from .const import CONF_KEY, CONF_MAC, CONF_NODE, CONF_PUB, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,15 +156,34 @@ class EchoLocalConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EchoLocalOptionsFlow(OptionsFlowWithReload):
-    """Kiosk Satellite on an Echo Show (ks.py): whether Echo Local sets it up, the dashboard it starts on, its login's
-    rights, Home Assistant's address for it.  The entry reloads on Submit, and its setup sends it on."""
+    """The Echo Show's screen: the home app made for hassmic (kiosk.py: Echo-Wall's screens and login) and Kiosk
+    Satellite (ks.py), the dashboard, the login's rights, Home Assistant's address.  The entry reloads on Submit, and
+    its setup sends it on."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         o = self.config_entry.options
         if user_input is not None:
             return self.async_create_entry(data={**o, **user_input})
+        kinds = [selector.SelectOptionDict(value=v, label=l) for v, l in (
+            ("wall", "Home: the home app's own (Echo-Wall's Home)"), ("dashboard", "A Home Assistant dashboard"),
+            ("clock", "Clock: the home app's own (where it has one)"), ("custom", "A web page of your own"))]
         schema = vol.Schema({
+            # the home app made for hassmic (Echo-Wall): kiosk.py
+            vol.Required(h.OPT_KIOSK, default=o.get(h.OPT_KIOSK, False)): bool,
+            vol.Optional(h.OPT_APP, default=o.get(h.OPT_APP, "")): str,
+            vol.Required(h.OPT_SCREENS, default=[x for x in o.get(h.OPT_SCREENS, ["wall", "dashboard"]) if x in h.SCREEN_KINDS]):
+                selector.SelectSelector(selector.SelectSelectorConfig(options=kinds, multiple=True)),
+            vol.Required(h.OPT_DEFAULT, default=o.get(h.OPT_DEFAULT) if o.get(h.OPT_DEFAULT) in h.SCREEN_KINDS else "wall"):
+                selector.SelectSelector(selector.SelectSelectorConfig(options=kinds, mode=selector.SelectSelectorMode.DROPDOWN)),
+            vol.Optional(h.OPT_CUSTOM_NAME, default=o.get(h.OPT_CUSTOM_NAME, "")): str,
+            vol.Optional(h.OPT_CUSTOM_URL, default=o.get(h.OPT_CUSTOM_URL, "")): str,
+            vol.Required(h.OPT_RETURN, default=o.get(h.OPT_RETURN, 120)):
+                selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=3600, step=10, unit_of_measurement="s", mode=selector.NumberSelectorMode.BOX)),
+            vol.Optional(h.OPT_APP_SETTINGS, default=o.get(h.OPT_APP_SETTINGS, "")):
+                selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            # Kiosk Satellite (ks.py)
             vol.Required(k.OPT_KS, default=o.get(k.OPT_KS, True)): bool,
+            # both: the dashboard, the login's rights, Home Assistant's address for the Echo
             vol.Optional(k.OPT_DASHBOARD, default=o.get(k.OPT_DASHBOARD, "")): str,
             vol.Required(k.OPT_ADMIN, default=o.get(k.OPT_ADMIN, False)): bool,
             vol.Optional(k.OPT_URL, default=o.get(k.OPT_URL, "")): str,

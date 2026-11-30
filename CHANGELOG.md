@@ -43,6 +43,15 @@ What changed for people using the Echo, newest first. Details and measurements a
   it; stopping the camera no longer holds up the settings or the buttons for up to 2 seconds. Echo Local tells every
   viewer when the camera's stream ends, a slow one too.
 
+## 2026-11-30 — Echo Show: Echo-Wall as the home app again, with the Echo's login and its words and rings (this fork)
+
+- **The home app contract is back**: an app made for hassmic (Echo-Wall) gets Home Assistant's address and a login of
+  the Echo's own from Echo Local (Configure: "Connect the home app to Home Assistant"), the request's words, what rings
+  and the next alarm to draw on its own screen, and its ring tapped there snoozes, held stops. Its screens are in the
+  drawer's row, Home opens its own Home, and while it draws the words or a ring itself the Echo leaves them to it.
+- The screen keeps its landscape rotation whatever the home app, and the home app's keyboard (Echo-Wall's) is the
+  Echo's where none works.
+
 ## 2026-11-30 — Echo Show: Kiosk Satellite's own settings on the Echo's settings page (this fork)
 
 - **A "Kiosk Satellite" page on the settings page** (an Echo Show with the app) opens the app's own admin, every setting

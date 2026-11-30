@@ -576,6 +576,43 @@ kiosk_tick() {
     [ -n "$kiosk_seen" ] || return 0
     if [ $kiosk_ask -le 0 ]; then kiosk_ask=30; kiosk_ask_helper; else kiosk_ask=$((kiosk_ask - 1)); fi
 }
+# The home app (screen.c's choice, state/screen_home; docs/screen-apps.md), Android models.  The Echo has no keyboard
+# of its own (Fire OS's went with Amazon's apps; the guided setup installs Simple Keyboard): where the one in use is
+# gone, the home app's, if it ships one (Echo-Wall's EchoKeyboard), is enabled and made the one in use.  And the
+# screen's rotation whatever the home app (kiosk_tick's watch runs only with Kiosk Satellite there): after an app's
+# reinstall the Show 5 came up in portrait with auto-rotate on, Echo-Wall drawn sideways (2026-11-04).  The home app's
+# name is the daemon's file: read as the daemon's user and for at most 2 s (a FIFO there would hold this loop; #130),
+# letters, digits, dots and underscores only.  Looked at when it changes, else every 10 min (ime and settings are
+# Java: a second each).
+home_seen= home_n=0
+home_tick() {
+    local h ime cur to
+    [ "$(getprop sys.boot_completed)" = 1 ] || return 0
+    if [ -n "$KIOSK_ROTATION" ]; then                   # dumpsys window policy: 20 ms, settings only when it is wrong
+        case "$(dumpsys window policy 2>/dev/null | grep mCurrentRotation)" in
+        ""|*"mCurrentRotation=$KIOSK_ROTATION"*) ;;
+        *)  settings put system accelerometer_rotation 0
+            settings put system user_rotation $KIOSK_ROTATION
+            echo "home app: the screen back to its rotation ($KIOSK_ROTATION)";;
+        esac
+    fi
+    to=; command -v timeout > /dev/null && to="timeout 2"
+    h=$($to $D/runas $DAEMON_USER $DAEMON_GROUPS head -c 200 /data/local/hassmic/state/screen_home 2>/dev/null | head -1)
+    case "$h" in ''|*[!A-Za-z0-9_.]*) home_seen=; return 0;; esac
+    if [ "$h" = "$home_seen" ] && [ $home_n -gt 0 ]; then home_n=$((home_n - 1)); return 0; fi
+    home_seen=$h home_n=60
+    ime=$(ime list -a -s 2>/dev/null | grep -m1 "^$h/")
+    [ -n "$ime" ] || return 0
+    cur=$(settings get secure default_input_method 2>/dev/null)
+    [ "$cur" = "$ime" ] && return 0
+    case "$cur" in ''|null) ;; *) ime list -a -s 2>/dev/null | grep -qxF "$cur" && return 0;; esac   # one that works: kept
+    ime enable $ime > /dev/null 2>&1
+    if ime set $ime > /dev/null 2>&1; then echo "home app: its keyboard $ime is the Echo's"; else echo "home app: its keyboard $ime could not be set"; fi
+}
+home_helper() {
+    [ "$ANDROID" = 1 ] || return 0
+    while :; do home_tick; sleep 10; done
+}
 kiosk_helper() {
     [ -n "$KIOSK_PACKAGE" ] || return 0
     while :; do kiosk_tick; sleep 10; done
@@ -1610,6 +1647,7 @@ satellite)
     export HASSMIC_RELEASE_PUB=$(release_pub)
     netwatch 2>&1 | stamped >> $LOG &
     kiosk_helper 2>&1 | stamped >> $LOG &
+    home_helper 2>&1 | stamped >> $LOG &
     radio_watch 2>&1 | stamped >> $LOG &
     kiosk_perm_sync 2>&1 | stamped >> $LOG &
     rm -f /data/local/hassmic/adaptive-colour       # readback from a previous boot is no proof the service is up now

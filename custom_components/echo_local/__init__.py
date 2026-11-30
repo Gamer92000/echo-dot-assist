@@ -29,7 +29,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from . import call, ks, panel, proxy, setup as one_click
+from . import call, kiosk, ks, panel, proxy, setup as one_click
 from .api import DEFAULT_PORT, Echo, EchoAuthError, EchoError, EchoKeyError
 from .const import CALL_CARD_URL, CONF_KEY, CONF_PUB, DOMAIN, PANEL_PATH, PANEL_URL
 
@@ -133,6 +133,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # after the setup: ESPHome's own flow and the app's wait for root take seconds, and nothing here needs them
         await one_click.run(hass, entry, echo.host, entry.data.get("mac") or hello.get("mac", ""), int(hello.get("api") or 0))
         await ks.setup(hass, entry, echo, state)
+        await home_app(hass, entry, echo)
     entry.async_create_background_task(hass, rest(), f"echo_local setup {entry.title}")
 
     async def renew(_now) -> None:
@@ -143,8 +144,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await ks.setup(hass, entry, echo, await echo.state())
         except EchoError as e:
             _LOGGER.debug("%s: the apps' login not renewed now: %s", entry.title, e)
+        await home_app(hass, entry, echo)
     entry.async_on_unload(async_track_time_interval(hass, renew, RENEW_EVERY, name=f"echo_local renew {entry.title}"))
     return True
+
+
+async def home_app(hass: HomeAssistant, entry: ConfigEntry, echo: Echo) -> None:
+    """The Echo Show's home app (kiosk.py, hassmic's kiosk.c: Echo-Wall and any app made for hassmic): its screens and a
+    login, where the options connect it.  An entry that never set this takes over what the Echo shows already (a
+    replaced entry's screens), with a login of its own"""
+    if kiosk.OPT_KIOSK not in entry.options:
+        try:
+            new = kiosk.adopt(hass, await echo.kiosk())
+        except EchoError:
+            new = None                                      # a build without the contract (404): nothing to adopt
+        if new:
+            _LOGGER.info("%s: taking over the screen the Echo shows (%s)", entry.title, ", ".join(new[kiosk.OPT_SCREENS]))
+            hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
+    if entry.options.get(kiosk.OPT_KIOSK) or entry.data.get(ks.DATA_USER):
+        try:
+            await kiosk.push(hass, entry, echo)
+        except EchoError:
+            pass                                            # logged; the next start or options change sends it again
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

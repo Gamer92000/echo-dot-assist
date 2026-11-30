@@ -89,6 +89,7 @@
 #include "logread.h"
 #include "adbwifi.h"
 #include "alarms.h"
+#include "kiosk.h"
 #include "arb.h"
 #include "dropin.h"
 #include "hfp.h"
@@ -1788,6 +1789,8 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
      * follow-up to a question has no wake word stage, so it starts at RUN_START there too */
     int fresh = stt_run ? type == EV_RUN_START : type == EV_WAKE_END;
+    if (type == EV_STT_END) kiosk_heard(said);             /* for a home app that draws the words (kiosk.h) */
+    if (type == EV_TTS_START) kiosk_reply(said);
     if (listed(KEY_LAST_HEARD) && (fresh || type == EV_STT_END || type == EV_TTS_START)) {
         if (type != EV_TTS_START) { state_text(last_heard, sizeof last_heard, type == EV_STT_END ? said : ""); send_setting(KEY_LAST_HEARD); }
         if (type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }

@@ -32,9 +32,24 @@ static int row_app(const struct scene *s, const struct ui_app *a)
     return !a->system && a->pkg[0] && !is_home(a->pkg) && !eq(a->pkg, home_app(s));
 }
 
+/* the home app's screens (its config's, from Echo Local: hassmic's kiosk.c), by name; the i-th into out */
+static int screen_name(const struct scene *s, int i, char *out, size_t cap)
+{
+    const char *p = s->screens;
+    if (!home_app(s)[0] || !p[0]) return 0;
+    for (int k = 0; *p; k++) {
+        size_t n = strcspn(p, "\t");
+        if (k == i) { snprintf(out, cap, "%.*s", (int)n, p); return n > 0; }
+        p += n; if (*p) p++;
+    }
+    return 0;
+}
+
+static int screens_count(const struct scene *s) { char b[64]; int n = 0; while (n < 8 && screen_name(s, n, b, sizeof b)) n++; return n; }
+
 static int row_count(const struct scene *s)
 {
-    int n = 0;
+    int n = screens_count(s);
     for (int i = 0; i < s->napps && n < MAX_ROW; i++) n += row_app(s, &s->apps[i]);
     return n;
 }
@@ -48,7 +63,7 @@ int drawer_open(const struct scene *s) { return s->dr.pos > 0.001f || s->dr.t > 
 static void done_closing(struct scene *s)
 {
     struct drawer *d = &s->dr;
-    if (d->go) launch(s, d->go_pkg, NULL);
+    if (d->go) launch(s, d->go_pkg, d->go_cls[0] ? d->go_cls : NULL);
     /* back to it, unless the page picked another home app meanwhile: that one (or the face) comes instead */
     else if (d->from_app && d->from[0] && !is_home(d->from) && !home_pending()) launch(s, d->from, NULL);
     else scene_backdrop(s, NULL, 0, 0);
@@ -68,13 +83,14 @@ void drawer_close_now(struct scene *s)
 }
 
 /* an app (the home app, or one of the row): the drawer goes, then the app comes (the one it was pulled over: back to
- * it) */
-static void drawer_go(struct scene *s, const char *pkg)
+ * it, unless one of its screens or its Home was asked for).  how: the contract's way (scene.h launch's cls: "home:",
+ * "screen:<name>"), NULL as launchers start it */
+static void drawer_go(struct scene *s, const char *pkg, const char *how)
 {
     struct drawer *d = &s->dr;
     drawer_close(s, 1);
-    if (d->from_app && eq(pkg, d->from)) return;
-    d->go = 1; snprintf(d->go_pkg, sizeof d->go_pkg, "%s", pkg);
+    if (d->from_app && eq(pkg, d->from) && !how) return;
+    d->go = 1; snprintf(d->go_pkg, sizeof d->go_pkg, "%s", pkg); snprintf(d->go_cls, sizeof d->go_cls, "%s", how ? how : "");
     /* what shows when that app is gone again: the face, but only once it is in front; until then the frame left up is
      * the one under the drawer (the Music view's, say), not a moment of the face's eyes */
     s->face_after = 1;
@@ -200,6 +216,17 @@ void drawer_draw(struct scene *s)
         struct rect r = { (int)U(12), (int)(ay - U(4)), s->w - (int)U(12), (int)(ay + U(APPS_H) - U(14)) }, saved;
         clip_push(s, r, &saved);
         int k = 0;
+        for (int i = 0; i < 8; i++) {                          /* first the home app's own screens, by name */
+            char nm[64]; if (!screen_name(s, i, nm, sizeof nm)) break;
+            float cx = x + U(CELL) / 2, is = U(60);
+            char l[8]; snprintf(l, sizeof l, "%c", nm[0] >= 'a' && nm[0] <= 'z' ? nm[0] - 32 : nm[0]);
+            if (pressed(s, A_DR_SCREEN, i)) rrect(s, ID_DRAWER + 100 + 4 * k, x + U(8), ay, x + U(CELL) - U(8), ay + U(100), U(16), 0x2A2E35, 255);
+            rrect(s, ID_DRAWER + 101 + 4 * k, cx - is / 2, ay + U(6), cx + is / 2, ay + U(6) + is, is / 2, SURF2, 255);
+            text(s, ID_DRAWER + 103 + 4 * k, l, U(26), 1, is, cx, ay + U(20), 1, FG, 255);
+            text(s, ID_DRAWER + 102 + 4 * k, nm, U(14), 0, U(CELL) - U(8), cx, ay + U(72), 1, DIM, 255);
+            hit(s, x + U(4), ay, x + U(CELL) - U(4), ay + U(100), A_DR_SCREEN, i);
+            x += U(CELL); total += U(CELL); k++;
+        }
         for (int i = 0; i < s->napps && k < MAX_ROW; i++) {
             const struct ui_app *a = &s->apps[i];
             if (!row_app(s, a)) continue;
@@ -233,7 +260,7 @@ int drawer_act(struct scene *s, int a, int arg, int ev)
     case A_DR_SHADE: if (d->t > 0) drawer_close(s, 1); break;   /* (closing already, maybe for a Home chosen: as it is) */
     case A_DR_HOME: {
         const char *pkg; home_label(s, &pkg);
-        if (pkg[0]) drawer_go(s, pkg);
+        if (pkg[0]) drawer_go(s, pkg, "home:");
         else { drawer_close(s, 0); go_home(s, V_FACE); music_page_hold(s); }
     } break;
     case A_DR_FACE: drawer_close(s, 0); go_home(s, V_FACE); ask_own(s); music_page_hold(s); break;
@@ -246,7 +273,12 @@ int drawer_act(struct scene *s, int a, int arg, int ev)
         break;
     case A_DR_PLAY: music_toggle(s); break;
     case A_DR_APP:                                              /* an app of the row: the drawer goes, then it comes */
-        if (arg >= 0 && arg < s->napps && row_app(s, &s->apps[arg])) drawer_go(s, s->apps[arg].pkg);
+        if (arg >= 0 && arg < s->napps && row_app(s, &s->apps[arg])) drawer_go(s, s->apps[arg].pkg, NULL);
+        break;
+    case A_DR_SCREEN: {                                         /* one of the home app's screens: the contract's extra */
+        char nm[64], how[80];
+        if (screen_name(s, arg, nm, sizeof nm)) { snprintf(how, sizeof how, "screen:%s", nm); drawer_go(s, home_app(s), how); }
+    }
         break;
     default: return 0;
     }

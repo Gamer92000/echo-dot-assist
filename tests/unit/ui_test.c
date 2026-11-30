@@ -1160,7 +1160,7 @@ int main(int argc, char **argv)
         scene_top(S, UI_HOME_PKG, now); run(100); msg("timers "); WSTEP(100);
         assert(nlaunched == 2 && !strcmp(launched[1], "org.example.other/"));
         scene_top(S, "org.example.other", now); run(100); now += 61000; scene_top(S, UI_HOME_PKG, now); run(100);   /* it left */
-        assert(nlaunched == 3 && !strcmp(launched[2], "org.example.app/"));
+        assert(nlaunched == 3 && !strcmp(launched[2], "org.example.app/contract:"));
         scene_top(S, "org.example.app", now); run(100);
         /* our screen does not come (the app keeps the front): asked for again every 10 s while it rings */
         nlaunched = 0; msg("timers Pizza"); WSTEP(100); assert(nlaunched == 1);
@@ -1236,7 +1236,7 @@ int main(int argc, char **argv)
       msg("mpage 1"); msg("mt Song\tArtist\tAlbum"); msg("mp 1 0 200000 1000"); run(1000);
       assert(nlaunched == nl && !S->mp_auto && !scene_visible(S));
       scene_top(S, UI_HOME_PKG, now); run(50);                    /* (it ended: brought back, as always) */
-      assert(nlaunched == nl + 1 && !strcmp(launched[nl], "org.example.kiosk/"));
+      assert(nlaunched == nl + 1 && !strcmp(launched[nl], "org.example.kiosk/contract:"));
       assert(S->view == V_FACE && !S->mp_auto && !S->own_asked); }
 
     /* in place of the home app too: our screen over it while the track plays, the app back when it stops */
@@ -1290,6 +1290,21 @@ int main(int argc, char **argv)
       msg("mpage 2"); msg("mt Song\tArtist\tAlbum"); msg("mp 1 0 200000 1000"); run(300); scene_top(S, UI_HOME_PKG, now); run(300);
       S->m.tab = 2; msg("mp 0 0 200000 1000"); run(6000);
       assert(nlaunched == nl + 1 && S->view == V_MUSIC && !S->mp_auto && S->own_asked && !S->mp_app[0]); }
+
+    /* the home app's contract (hassmic's kiosk.c): an app that claims the ring draws it itself, so no screen of ours
+     * comes up over it; its screens in the drawer's row, one tapped: the app by the contract with that screen; Home
+     * with "home"; and the home app brought back by the contract */
+    FRESH(); msg("home org.example.wall"); run(100); scene_top(S, "org.example.wall", now); run(4000); assert(!scene_visible(S));
+    { int nl0 = nlaunched; msg("claim org.example.wall 3"); msg("timers Tea"); run(300);
+      assert(!scene_visible(S) && nlaunched == nl0); msg("timers "); run(300); assert(nlaunched == nl0); }
+    msg("screens Wall\tMusic"); run(100); drag(W / 2, -1, W / 2, 300, 12, 16); run(600);   /* (over an app: the gate's pull) */
+    scene_top(S, UI_HOME_PKG, now); run(300); assert(drawer_open(S) && drawn_text("Wall"));
+    { int x, y, nl0 = nlaunched; hit_mid(A_DR_SCREEN, 1, &x, &y); tap(x, y); run(600);
+      assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/screen:Music")); }
+    scene_top(S, "org.example.wall", now); run(4000); drag(W / 2, -1, W / 2, 300, 12, 16); run(600);
+    scene_top(S, UI_HOME_PKG, now); run(300);
+    { int x, y, nl0 = nlaunched; hit_mid(A_DR_HOME, -1, &x, &y); tap(x, y); run(600);
+      assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/home:")); }
 
     printf("frames %d, dirty %.0f px a frame on average; drawing dirty-only %.3f ms a frame (worst %.3f), whole %.3f ms\n",
            frames, (double)drawn_px / frames, t_inc / frames * 1000, worst * 1000, t_full / frames * 1000);

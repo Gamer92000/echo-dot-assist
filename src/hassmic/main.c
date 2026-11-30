@@ -43,6 +43,7 @@
 #include "audio.h"
 #include "logread.h"
 #include "alarms.h"
+#include "kiosk.h"
 #include "a2dp.h"
 #include "arb.h"
 #include "ble.h"
@@ -473,6 +474,7 @@ void core_set_state(enum state s)
     else if (s == IDLE) screen_words(SCREEN_WORDS_IDLE, NULL);
     state = s; state_since = time(NULL);
     atomic_store(&busy, s != IDLE);
+    kiosk_run(s != IDLE);                           /* a request's words, for a home app that draws them (kiosk.h) */
     tell_plugins();                     /* `state` plugins hear it (plugin.c STATE): never what was said */
     /* the Echos that heard it too duck while we answer (duck.c); HA's media is no answer, a radio would hold them down */
     duck_busy(s != IDLE && !(s == SPEAKING && speak_media));
@@ -3142,6 +3144,14 @@ static long long mono_ms(void);
 static struct { char id[40], name[64]; int alarm; } ringing[RINGING_MAX];  /* lock held: in the order they finished;
                                                                             * alarm: alarms.c's id, 0 for a timer */
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
+/* lock held: what rings now (a timer's or an alarm's name, ", " between), for a home app that draws the ring itself
+ * (kiosk.h); after every change of ringing[], beside the screen's own (screen_timers_changed) */
+static void ringing_shown(void)
+{
+    char t[160]; size_t n = 0; t[0] = 0;
+    for (int i = 0; i < nringing && n < sizeof t; i++) n += (size_t)snprintf(t + n, sizeof t - n, "%s%s", i ? ", " : "", ringing[i].name);
+    kiosk_ringing(nringing ? t : NULL);
+}
 static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
  * alarm tone, the built-in blip, or one uploaded on the page; set with the lock, read by the earcon thread.  The
@@ -3217,7 +3227,7 @@ void core_timer_running(const char *id, const char *name, unsigned total, unsign
     running[i].total = total; running[i].active = active;
     running[i].left = left * 1000LL; running[i].end = mono_ms() + running[i].left;
     running_stale_at();
-    screen_timers_changed();
+    screen_timers_changed(); ringing_shown();
     if (connected && proto->timers_changed) proto->timers_changed();
 }
 
@@ -3262,7 +3272,7 @@ static void timers_prune(void)          /* lock held */
         running_drop(i); gone = 1;
     } else i++;
     running_stale_at();
-    if (gone) screen_timers_changed();
+    if (gone) screen_timers_changed(); ringing_shown();
     if (gone && connected && proto->timers_changed) proto->timers_changed();
 }
 
@@ -3294,7 +3304,7 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     ringing[i].alarm = 0;
     log_private("alarm: %s rings (%d ringing)", ringing[i].name, nringing);       /* (a timer's name, as it was said) */
     alarm_set(1);
-    screen_timers_changed();
+    screen_timers_changed(); ringing_shown();
     if (connected && proto->timers_changed) proto->timers_changed();
 }
 
@@ -3345,6 +3355,14 @@ int core_alarm_snooze(const char *why)
     return 1;
 }
 
+/* the home app's ring, tapped (snooze an alarm, stop a timer) or held (stop): GET /kiosk/ring/snooze|stop (kiosk.h),
+ * since an app that draws the ring itself is where the finger is.  Not the lock */
+void core_ring_tap(int stop)
+{
+    pthread_mutex_lock(&core_lock);
+    if (atomic_load(&alarm_on) && (stop || !core_alarm_snooze("the home app's ring tapped"))) core_alarm_stop(stop ? "the home app's ring held" : "the home app's ring tapped");
+    pthread_mutex_unlock(&core_lock);
+}
 int core_alarm_setting(int which, int set)
 {
     int *v[] = { &alarm_ring_min, &alarm_snooze_min, &alarm_ramp_s, &alarm_keys, &alarm_voice, NULL, &alarm_louder };
@@ -3362,13 +3380,13 @@ void core_timer_cancelled(const char *id)
     int r = running_find(id);
     if (r >= 0) {
         running_drop(r); running_stale_at();
-        screen_timers_changed();
+        screen_timers_changed(); ringing_shown();
         if (connected && proto->timers_changed) proto->timers_changed();
     }
     for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) {
         memmove(ringing + i, ringing + i + 1, sizeof ringing[0] * (size_t)(nringing - i - 1));
         if (!--nringing) alarm_set(0);
-        screen_timers_changed();
+        screen_timers_changed(); ringing_shown();
         if (connected && proto->timers_changed) proto->timers_changed();
         return;
     }
@@ -3382,7 +3400,7 @@ void core_alarm_stop(const char *why)
     for (int i = 0; i < nringing; i++) if (ringing[i].alarm > 0) { alarms_ended(ringing[i].alarm, 0); alarms++; }   /* once: off */
     nringing = 0;
     alarm_set(0);
-    screen_timers_changed();
+    screen_timers_changed(); ringing_shown();
     if (connected && proto->timers_changed) proto->timers_changed();
     if (alarms) alarm_event(!strcmp(why, "rang out") ? "rang_out" : "stopped");
 }
@@ -4757,6 +4775,7 @@ static void *volume_led_thread(void *arg)
         alarm_escalate();                           /* an unanswered alarm gets louder */
         if (atomic_exchange(&alarms_dirty, 0)) {    /* alarms.c's list changed: Home Assistant's sensors, the screen */
             pthread_mutex_lock(&core_lock); if (connected && proto->alarms_changed) proto->alarms_changed(); pthread_mutex_unlock(&core_lock);
+            kiosk_changed();                        /* the next alarm, for a home app's clock */
         }
         usleep(200000);
     }
@@ -5203,6 +5222,7 @@ int main(int argc, char **argv)
     ringlive_start(live_hold, live_level, live_changed);     /* where root gave hassmic the ring's frame (main.sh) */
     term_start();                       /* (after ringlive_start: its SIGTERM handler is the one before ours) */
     rd_start();                         /* designs asked for before this start: still installing, or back */
+    kiosk_load();                                             /* the home app's config (kiosk.h), set from Home Assistant */
     screen_start();                                 /* a model with a screen: its UI process (screen.h) */
     /* Wi-Fi motion for the screen ("Motion keeps the screen on", "... wakes"): its changes to the UI as they come, not at
        the band's next look; the poller from here, whatever the protocol (proto_esphome.c starts it only with Home

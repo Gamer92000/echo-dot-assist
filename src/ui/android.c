@@ -87,7 +87,7 @@ static jclass c_rect, c_session, c_sc, c_surface, c_sm, c_pm_stub, c_amn, c_list
               c_bfactory, c_im, c_keyevent, c_clock, c_dmg, c_wm_stub, c_scb;
 static jmethodID m_below, m_rect, m_sleep, m_wake, m_bmp_copy, m_session, m_sc_init, m_open, m_close, m_layer, m_pos, m_show, m_hide, m_alpha, m_surface, m_copy,
                  m_service, m_pm_as, m_interactive, m_amn_default, m_tasks, m_start, m_size, m_get, m_cn_pkg,
-                 m_intent0, m_intent, m_cat, m_classname, m_package, m_flags, m_ipm_as, m_query, m_plist_get,
+                 m_intent0, m_intent, m_cat, m_classname, m_package, m_flags, m_extra_s, m_extra_b, m_ipm_as, m_query, m_plist_get,
                  m_tostring, m_am_init, m_am_add, m_am_close, m_res_system, m_res_dm, m_res_cfg, m_res_init,
                  m_res_text, m_res_draw, m_dr_bounds, m_dr_draw, m_bmp_create, m_bmp_crop, m_bmp_scale, m_bmp_recycle,
                  m_bmp_w, m_bmp_h, m_canvas, m_drawtext, m_tpaint, m_textsize, m_settf, m_measure, m_metrics,
@@ -154,6 +154,8 @@ static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } m
     J(m_classname, "android/content/Intent", "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 0),
     J(m_package, "android/content/Intent", "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 0),
     J(m_flags, "android/content/Intent", "addFlags", "(I)Landroid/content/Intent;", 0),
+    J(m_extra_s, "android/content/Intent", "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 0),
+    J(m_extra_b, "android/content/Intent", "putExtra", "(Ljava/lang/String;Z)Landroid/content/Intent;", 0),
     J(m_ipm_as, "android/content/pm/IPackageManager$Stub", "asInterface", "(Landroid/os/IBinder;)Landroid/content/pm/IPackageManager;", 1),
     J(m_query, "android/content/pm/IPackageManager", "queryIntentActivities", "(Landroid/content/Intent;Ljava/lang/String;II)Landroid/content/pm/ParceledListSlice;", 0),
     J(m_plist_get, "android/content/pm/ParceledListSlice", "getList", "()Ljava/util/List;", 0),
@@ -407,6 +409,17 @@ static jobject package_manager(JNIEnv *env)
     return failed(env, "package manager") ? NULL : pm;
 }
 
+/* the activities for an action and category, of one package or all: a List of ResolveInfo */
+static jobject resolve_all(JNIEnv *env, jobject pm, const char *pkg, const char *action, const char *cat)
+{
+    jobject i = (*env)->NewObject(env, c_intent, m_intent, (*env)->NewStringUTF(env, action));
+    (*env)->CallObjectMethod(env, i, m_cat, (*env)->NewStringUTF(env, cat));
+    if (pkg) (*env)->CallObjectMethod(env, i, m_package, (*env)->NewStringUTF(env, pkg));
+    jobject sl = (*env)->CallObjectMethod(env, pm, m_query, i, NULL, 0, 0);
+    jobject l = sl ? (*env)->CallObjectMethod(env, sl, m_plist_get) : NULL;
+    return failed(env, "queryIntentActivities") ? NULL : l;
+}
+
 /* the launcher activities, of one package or all: a List of ResolveInfo */
 static jobject launchers(JNIEnv *env, jobject pm, const char *pkg)
 {
@@ -421,11 +434,40 @@ static jobject launchers(JNIEnv *env, jobject pm, const char *pkg)
 static struct scene *the_scene;
 static int screen_on_ = 1;                                      /* poll_front's last look */
 
+/* The screen-app contract (docs/screen-apps.md): an app made for hassmic declares the action SCREEN and is started by
+ * it, with an extra that says what to show: "home" (the drawer's Home) or "screen" (one of its screens by name).
+ * cls "home:", "screen:<name>" or "contract:" (no extra: the home app back after it went) asks for that; an app
+ * without the action is started as launchers start it */
+#define SCREEN_ACTION "io.github.gamer92000.echodotassist.action.SCREEN"
+static int launch_contract(JNIEnv *env, jobject am, const char *pkg, const char *how)
+{
+    jobject pm = package_manager(env), l = pm ? resolve_all(env, pm, pkg, SCREEN_ACTION, "android.intent.category.DEFAULT") : NULL;
+    if (!l || (*env)->CallIntMethod(env, l, m_size) <= 0) return -1;
+    char c[200] = "";
+    jobject ri = (*env)->CallObjectMethod(env, l, m_get, 0), ai = (*env)->GetObjectField(env, ri, f_ri_ai);
+    cstr(env, (*env)->GetObjectField(env, ai, f_pi_name), c, sizeof c);
+    if (!c[0]) return -1;
+    jobject i = (*env)->NewObject(env, c_intent, m_intent, (*env)->NewStringUTF(env, SCREEN_ACTION));
+    (*env)->CallObjectMethod(env, i, m_classname, (*env)->NewStringUTF(env, pkg), (*env)->NewStringUTF(env, c));
+    if (!strcmp(how, "home:")) (*env)->CallObjectMethod(env, i, m_extra_b, (*env)->NewStringUTF(env, "home"), (jboolean)JNI_TRUE);
+    else if (!strncmp(how, "screen:", 7)) (*env)->CallObjectMethod(env, i, m_extra_s, (*env)->NewStringUTF(env, "screen"), (*env)->NewStringUTF(env, how + 7));
+    (*env)->CallObjectMethod(env, i, m_flags, (jint)0x10000000);   /* NEW_TASK; the app's singleTask keeps one copy */
+    jint r = (*env)->CallIntMethod(env, am, m_start, NULL, NULL, i, NULL, NULL, NULL, 0, 0, NULL, NULL, 0);
+    if (failed(env, "startActivityAsUser (SCREEN)") || r < 0) return -1;
+    return 0;
+}
+
 static void p_launch(void *ctx, const char *pkg, const char *cls)
 {
     (void)ctx; JNIEnv *env = ui_env;
     if ((*env)->PushLocalFrame(env, 32)) return;
     char c[200] = "";
+    if (pkg && cls && (!strcmp(cls, "home:") || !strcmp(cls, "contract:") || !strncmp(cls, "screen:", 7))) {
+        jobject am0 = activity_manager(env);
+        if (am0 && !launch_contract(env, am0, pkg, cls)) goto out;
+        (*env)->ExceptionClear(env);
+        cls = NULL;                                              /* not made for hassmic: as launchers start it */
+    }
     if (pkg && (!cls || !cls[0])) {                              /* the package's own launcher activity */
         jobject pm = package_manager(env), l = pm ? launchers(env, pm, pkg) : NULL;
         if (l && (*env)->CallIntMethod(env, l, m_size) > 0) {

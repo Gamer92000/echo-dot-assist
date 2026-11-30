@@ -490,7 +490,7 @@ void scene_top(struct scene *s, const char *pkg, long long now)
     if (!was_home && h[0] && !s->home_broken && !s->own_asked && now >= s->want_home_until && now >= s->leaving_until && !drawer_open(s)) {   /* (not over an app on its way) */
         if (now - s->relaunch[2] > 60000) {
             s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
-            launch(s, h, NULL);
+            launch(s, h, "contract:");
         } else {                                                /* the face meanwhile; again once a minute is past */
             send(s, "log %s keeps leaving: the face stays a while", h);
             if (!s->home_retry_at) s->home_retry_at = s->relaunch[2] + 60001;
@@ -798,7 +798,7 @@ struct rect scene_prepare(struct scene *s, long long now, int *next_ms)
         if (h[0] && is_home(s->top) && !s->own_asked) {
             if (!drawer_open(s) && !on_its_way(s) && now >= s->want_home_until) {
                 s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
-                launch(s, h, NULL);
+                launch(s, h, "contract:");
             } else s->home_retry_at = now + 1000;               /* (not now: the drawer out, an app on its way: soon) */
         }
         if (s->home_broken && !s->home_retry_at) {             /* (not set again by a launch that failed at once) */
@@ -909,7 +909,7 @@ static void home_apply(struct scene *s)
     const char *h = home_app(s);
     home_new = 0; s->own_asked = 0;                             /* (a new choice: its app, and back when it leaves) */
     s->mp_app[0] = 0;                                           /* (the music page over the old one: no giving that back) */
-    if (h[0] && !eq(s->top, h)) launch(s, h, NULL);
+    if (h[0] && !eq(s->top, h)) launch(s, h, "contract:");
     else if (!h[0] && !is_home(s->top)) go_home(s, V_FACE);
 }
 
@@ -917,7 +917,7 @@ static void start_home(struct scene *s)
 {
     const char *h = home_app(s);
     if (h[0] && is_home(s->top) && !drawer_open(s) && s->view == V_FACE) {   /* at start: the home app first */
-        s->relaunch[0] = s->now; launch(s, h, NULL);
+        s->relaunch[0] = s->now; launch(s, h, "contract:");
     }
 }
 
@@ -975,6 +975,11 @@ void scene_msg(struct scene *s, const char *line, long long now)
         if (home_known && !home_chosen && !eq(was, home_app(s))) { home_new = 1; home_apply(s); }
     }
     else if (eq(cmd, "timers")) snprintf(s->timers, sizeof s->timers, "%s", a);
+    else if (eq(cmd, "claim")) {                               /* the home app: what it draws itself while in front */
+        char pkg[96] = ""; int m = 0;
+        if (sscanf(a, "%95s %d", pkg, &m) == 2) { snprintf(s->claim_pkg, sizeof s->claim_pkg, "%s", pkg); s->claim_mask = m; }
+    }
+    else if (eq(cmd, "screens")) snprintf(s->screens, sizeof s->screens, "%s", a);   /* its screens' names, tab-separated */
     else if (eq(cmd, "peer")) snprintf(s->peer, sizeof s->peer, "%s", a);
     else if (eq(cmd, "lg")) snprintf(s->lang, sizeof s->lang, "%s", eq(a, "-") ? "" : a);
     else if (eq(cmd, "tz")) { if (a[0]) setenv("TZ", a, 1); else unsetenv("TZ"); tzset(); }

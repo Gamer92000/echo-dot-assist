@@ -57,7 +57,7 @@
 enum {
     A_NONE,
     A_POKE = 1, A_PLAYPAUSE, A_TOMUSIC, A_ANSWER, A_HANGUP, A_TIMERSTOP, A_WAKE,               /* face.c */
-    A_DR_SHADE = 100, A_DR_HOME, A_DR_MUSIC, A_DR_DND, A_DR_SLEEP, A_DR_VOL, A_DR_PLAY, A_DR_NOW, A_DR_FACE, A_DR_APP,  /* drawer.c */
+    A_DR_SHADE = 100, A_DR_HOME, A_DR_MUSIC, A_DR_DND, A_DR_SLEEP, A_DR_VOL, A_DR_PLAY, A_DR_NOW, A_DR_FACE, A_DR_APP, A_DR_SCREEN,  /* drawer.c */
     A_M_TAB = 200, A_M_HOME, A_M_PLAY, A_M_PREV, A_M_NEXT, A_M_SHUFFLE, A_M_REPEAT, A_M_SEEK, A_M_VOL,  /* music.c */
     A_M_CAT, A_M_ITEM, A_M_BACK, A_M_DPLAY, A_M_DSHUF, A_M_DADD, A_M_DRADIO, A_M_QITEM, A_M_QDEL, A_M_QCLEAR,
     A_M_FIELD, A_M_KEY, A_M_CLEARQ, A_M_KBHIDE, A_M_SPK, A_M_SPKVOL, A_M_GVOL, A_M_LEAVE, A_M_SHEET, A_M_SHADE,
@@ -124,7 +124,8 @@ struct face { struct anim ew, lh, rh, gx, gy, mw, mh, ma, cr, cg, cb, br; long l
 struct drawer { float pos, t, grab, vy; long long ty; int pulling, from_app, go, was_open;   /* was_open: the pull began on it open */
                 char from[96], go_pkg[96];
                 long long vol_sent_at; int vol_drag; float vol_frac;
-                struct scroller apps; };                       /* the apps row, along */
+                struct scroller apps;                          /* the apps row, along */
+                char go_cls[80]; };                            /* how go_pkg is started (scene.h's launch: home:, screen:<name>) */
 
 /* ---------------------------------------------------------------- words.c's model */
 
@@ -183,6 +184,9 @@ struct scene {
     struct ui_image art; uint32_t art_avg;
     /* apps */
     struct ui_app *apps; int napps;
+    /* the home app's side of the contract (hassmic's kiosk.c): what it draws itself while in front (claim: 1 words,
+     * 2 a ring), its screens' names (the drawer's row) */
+    char claim_pkg[96], screens[400]; int claim_mask;
     /* view */
     int view, face_after, screen_on; char top[96];   /* face_after: the face once the app launched is in front */
     long long now, last, want_home_until, relaunch[3];

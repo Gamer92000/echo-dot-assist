@@ -40,12 +40,20 @@
   "options": {
     "step": {
       "init": {
-        "title": "Kiosk Satellite",
-        "description": "On an Echo Show with Kiosk Satellite (scripts/kiosk-install.sh), Echo Local switches on the app's remote admin, gives it Home Assistant's address and a login made for this Echo (local only, removed with this entry), and keeps its voice assistant off (the Echo is the satellite). Home Assistant's address as the Echo reaches it: {url}.",
+        "title": "The Echo Show's screen",
+        "description": "The home app made for hassmic (Echo-Wall): connected, it gets a Home Assistant login made for this Echo (local only, removed with this entry) and the pages below, which the Echo's drawer offers beside its own Face and Music. Kiosk Satellite, where installed, gets the same login, its remote admin and its voice assistant off. Home Assistant's address as the Echo reaches it: {url}.",
         "data": {
+          "kiosk": "Connect the home app to Home Assistant (a login of this Echo's own, and the pages below)",
+          "kiosk_app": "Home app: its package (empty: as the Echo has it; Echo-Wall is io.github.nt_f.echowall)",
+          "kiosk_screens": "Pages in the drawer",
+          "kiosk_default": "Opens on",
+          "kiosk_custom_name": "Your web page's name",
+          "kiosk_custom_url": "Your web page's address",
+          "kiosk_return": "Back to it after untouched for (seconds; 0: never)",
+          "kiosk_app_settings": "The home app's own settings, one key=value a line (Echo-Wall's photos: immich.url=, immich.key=, immich.album=)",
           "kiosk_satellite": "Set up Kiosk Satellite from Home Assistant",
-          "kiosk_dashboard": "Dashboard it starts on (its path; empty: the default)",
-          "kiosk_admin": "Its login is an administrator (Home Assistant's settings on the Echo)",
+          "kiosk_dashboard": "Dashboard (its path; empty: the default)",
+          "kiosk_admin": "The Echo's login is an administrator (Home Assistant's settings on the Echo)",
           "kiosk_ha_url": "Home Assistant's address for the Echo (empty: the one found)",
           "call_anyone": "Anyone in Home Assistant may drop in on this Echo (off: administrators only)"
         }
