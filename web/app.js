@@ -3517,8 +3517,10 @@ async function loadApps(card) {
     };
     const del = h('button', { class: 'icon-btn', title: 'Remove', 'aria-label': `Remove ${a.package}`, onclick: () => apkRemove(a.package, card) }, icon('trash'));
     const what = [a.net ? 'may reach the internet' : 'kept off the internet', a.lan ? 'its ports open to your network' : 'its ports closed'].join(', ');
-    return infoRow(a.package, `${what[0].toUpperCase()}${what.slice(1)} · version ${a.version}`, null,
-      [del, h('span', { class: 'help' }, 'Internet'), toggle('net', 'Internet', a.net), h('span', { class: 'help' }, 'Open ports'), toggle('lan', 'Open ports: devices on your network may connect to this app', a.lan)]);
+    // the switches on a line of their own under the name: beside it, in a card of half the page, they ran over it
+    return infoRow(a.package, `${what[0].toUpperCase()}${what.slice(1)} · version ${a.version}`, null, [del],
+      h('div', { class: 'app-sw' }, h('label', {}, toggle('net', 'Internet', a.net), h('span', { class: 'help' }, 'Internet')),
+        h('label', {}, toggle('lan', 'Open ports: devices on your network may connect to this app', a.lan), h('span', { class: 'help' }, 'Open ports'))));
   });
   appsBox.replaceChildren(...(rows.length ? rows : [h('p', { class: 'help' }, 'No apps installed yet.')]));
   if (!appsBusy) appsMsg.textContent = apkState(d.install || {});

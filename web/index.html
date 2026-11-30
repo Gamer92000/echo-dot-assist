@@ -558,7 +558,11 @@ button.mx-skip svg.i { width: 12px; height: 12px; stroke-width: 2.5; }
 /* Kiosk Satellite's admin (app.js buildKiosk): the app's own page, as tall as the window leaves */
 .ks-card { padding-bottom: 0; overflow: hidden; }
 .ks-frame { display: block; width: 100%; height: calc(100vh - 210px); min-height: 480px; border: 0; border-top: 1px solid var(--line); background: #fff; }
-.ks-pw { padding: 0 16px 16px; } .ks-pw input { flex: 1; min-width: 0; }
+.ks-pw { padding: 0 16px 16px; }
+/* the Apps card's rows (app.js loadApps): each app's two switches under its name, the name its own line */
+.app-sw { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding-top: 6px; }
+.app-sw label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+#apps .row-label span { overflow-wrap: anywhere; } .ks-pw input { flex: 1; min-width: 0; }
 @media (min-width: 1240px) { .models { grid-template-columns: minmax(380px, 450px) minmax(0, 1fr); } }
 dialog.modal.file-pick { width: min(620px, calc(100% - 24px)); }
 .file-tools { display: flex; align-items: center; gap: 12px; padding-bottom: 8px; }
