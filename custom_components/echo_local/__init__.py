@@ -11,6 +11,7 @@ one click (and one press of its button, which lets Home Assistant in), and that 
 It talks to the Echo through its settings page API (api.py), as a browser approved there does."""
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,16 +42,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await panel.async_setup(hass)
     await call.async_setup(hass)          # Drop In from a dashboard: the call card's websocket (call.py)
     fe = Path(__file__).parent / "frontend"
+    # the panel's and the card's addresses carry their contents' digest: under one address a browser kept running the
+    # old panel after an update (the fork's, whose tabs then called commands this one has not: "Unknown command")
+    v = await hass.async_add_executor_job(_digests, fe)
     # only code: no login to fetch them; the panel's data and the call come over the websocket with its login
     await hass.http.async_register_static_paths([StaticPathConfig(PANEL_URL, str(fe / "panel.js"), False),
                                                  StaticPathConfig(CALL_CARD_URL, str(fe / "echo-local-call-card.js"), False)])
     from homeassistant.components.frontend import add_extra_js_url
-    add_extra_js_url(hass, CALL_CARD_URL)           # on every dashboard (AudioWorklets: no legacy build)
+    add_extra_js_url(hass, f"{CALL_CARD_URL}?v={v['echo-local-call-card.js']}")    # on every dashboard (AudioWorklets: no legacy build)
     from homeassistant.components import panel_custom
     await panel_custom.async_register_panel(hass, frontend_url_path=PANEL_PATH, webcomponent_name="echo-local-panel",
                                             sidebar_title="Echo Local", sidebar_icon="mdi:speaker-wireless",
-                                            module_url=PANEL_URL, require_admin=True, embed_iframe=False)
+                                            module_url=f"{PANEL_URL}?v={v['panel.js']}", require_admin=True, embed_iframe=False)
     return True
+
+
+def _digests(fe: Path) -> dict[str, str]:
+    return {f.name: hashlib.sha256(f.read_bytes()).hexdigest()[:12] for f in fe.glob("*.js")}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
