@@ -4190,11 +4190,13 @@ static void handle(int fd)
         else respond_sjson(fd, &r, 200, "{\"dropin\":\"calling\"}");
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/clients/add")) {
-        /* Body "<browser key hex> <label>": a browser let in by a client that is already in with this Echo's own button
-         * (Echo Local, custom_components/echo_local: its panel frames this page, and the frame's key would otherwise
-         * wait for the button in every browser that opens the panel).  It comes in as a voucher's browser does
-         * (button 0): what only the button's browsers may do stays theirs.  The caller vouches with all it can do
-         * already: an approved client reads and changes every setting, so this lets in no one it could not act for */
+        /* Body "<browser key hex> <label>": a browser let in by a client that is already in (Echo Local,
+         * custom_components/echo_local: its panel frames this page, and the frame's key would otherwise wait for the
+         * button in every browser that opens the panel).  It comes in as a voucher's browser does (button 0): what
+         * only the button's browsers may do stays theirs.  Any approved client, as any approved browser can issue a
+         * voucher for another Echo (/api/vouch/issue): it reads and changes every setting already, so this lets in no
+         * one it could not act for.  (The button's own was asked first; an Echo Local let in before the button's
+         * browsers were recorded, 2026-11-20, never was one, and its panel waited for the button in every browser) */
         uint8_t who[32]; char lab[64] = "", h[65], kh[65] = ""; struct client *c; int ok = 0;
         if (!signed_ok(&r, 1) || unhex(pub, r.pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
         if (r.body && r.blen >= 64) { memcpy(kh, r.body, 64); kh[64] = 0; }         /* (unhex: the key alone, the label after it) */
@@ -4202,11 +4204,11 @@ static void handle(int fd)
         if (r.blen > 65) snprintf(lab, sizeof lab, "%.*s", (int)(r.blen - 65 < sizeof lab - 1 ? r.blen - 65 : sizeof lab - 1), r.body + 65);
         for (char *p = lab; *p; p++) if ((unsigned char)*p < 0x20 || *p == '"' || *p == '\\') *p = ' ';
         pthread_mutex_lock(&lk);
-        if ((c = client_of(pub)) && c->button) { add_client(who, lab[0] ? lab : "Home Assistant panel", 0); ok = 1; }
+        if ((c = client_of(pub))) { add_client(who, lab[0] ? lab : "Home Assistant panel", 0); ok = 1; }
         pthread_mutex_unlock(&lk);
         hex(h, who, 32);
-        if (!ok) respond_sjson(fd, &r, 403, "{\"error\":\"only a client let in with this Echo's button may let in another\"}");
-        else { fprintf(stderr, "web: browser %.8s let in by a client of the button's (%s)\n", h, lab[0] ? lab : "Home Assistant panel"); respond_sjson(fd, &r, 200, "{\"login\":\"approved\"}"); }
+        if (!ok) respond_json(fd, 401, "{\"error\":\"not logged in\"}");
+        else { fprintf(stderr, "web: browser %.8s let in by an approved client (%s)\n", h, lab[0] ? lab : "Home Assistant panel"); respond_sjson(fd, &r, 200, "{\"login\":\"approved\"}"); }
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/provision")) {
         /* Body: Kiosk Satellite's remote admin password, sealed (unseal: the page is plain HTTP), from Echo Local.  The

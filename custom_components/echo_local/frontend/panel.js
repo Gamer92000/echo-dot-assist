@@ -148,7 +148,7 @@ class EchoLocalPanel extends HTMLElement {
   renderNav() {
     const nav = this.shadowRoot.querySelector('nav'); if (!nav) return;
     const { echos, found, loaded, error } = this.state;
-    nav.replaceChildren(
+    nav.replaceChildren(...[
       h('div', { class: 'lbl' }, 'Echos'),
       echos.map((e) => h('button', { class: `echo${e.echo === this.echo ? ' on' : ''}`, onclick: () => this.select(e.echo) },
         e.title, h('span', { class: 'sub' }, e.host))),
@@ -156,7 +156,7 @@ class EchoLocalPanel extends HTMLElement {
       found.length ? h('div', { class: 'lbl' }, 'Found on your network') : null,
       // the zeroconf flows wait under Settings › Devices & services; there "Add" asks for the Echo's button
       found.map((f) => h('a', { class: 'echo', href: '/config/integrations/dashboard', title: 'Add it under Devices & services' },
-        f.name || 'An Echo', h('span', { class: 'sub' }, 'Add: Settings › Devices & services'))));
+        f.name || 'An Echo', h('span', { class: 'sub' }, 'Add: Settings › Devices & services')))].flat(Infinity).filter((x) => x != null && x !== false));
   }
 
   renderBar() {
@@ -169,7 +169,7 @@ class EchoLocalPanel extends HTMLElement {
         : k.step === 'provisioning' ? chip('Kiosk Satellite: switching on…', 'warn')
           : chip('Kiosk Satellite ✗', 'bad', k.error);
     const dropin = s.drop_in || '';
-    bar.replaceChildren(
+    bar.replaceChildren(...[
       h('span', { class: 'title' }, e.title),
       e.esphome ? chip('ESPHome ✓', 'ok') : chip(s.esphome ? `ESPHome: ${s.esphome}` : 'ESPHome: not yet', 'warn'),
       dropin ? chip(/^(added|there|set up before)$/.test(dropin) ? 'Drop In by voice ✓' : `Drop In: ${dropin}`, /^(added|there|set up before)$/.test(dropin) ? 'ok' : 'bad') : null,
@@ -177,7 +177,7 @@ class EchoLocalPanel extends HTMLElement {
       h('span', { class: 'spacer' }),
       h('span', { class: 'note', style: 'font-size:12px;color:var(--muted)' }),
       h('button', { class: 'act', id: 'again', onclick: () => this.again(), disabled: !e.loaded }, 'Set up again'),
-      h('a', { class: 'act', href: e.page, target: '_blank', rel: 'noopener' }, 'Open in a tab ↗'));
+      h('a', { class: 'act', href: e.page, target: '_blank', rel: 'noopener' }, 'Open in a tab ↗')].filter((x) => x != null && x !== false));
   }
 
   body() {

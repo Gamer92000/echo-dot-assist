@@ -203,7 +203,7 @@ async def run(tmp):
             await c.ws(type="echo_local/let_in", echo=el["echo"], pub=b.pub.hex())
             st = await b.state()
             check(st.get("device", {}).get("node") == el["echo"], "the panel let it in: it reads the Echo's state")
-            check("let in by a client of the button's (Home Assistant panel (Test))" in e.text(), "  the Echo's log says who")
+            check("let in by an approved client (Home Assistant panel (Test))" in e.text(), "  the Echo's log says who")
             try: await c.ws(type="echo_local/let_in", echo=el["echo"], pub="zz" * 32); bad = "taken"
             except RuntimeError: bad = "refused"
             check(bad == "refused", "  a key that is no key refused")
