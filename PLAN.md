@@ -7097,6 +7097,24 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
       camera stream ends after 10 s without a record or once its viewer is gone, Echo Local tells every viewer of the
       relay's end.
 
+## Settings page by task, apps' own settings — 2026-11-30
+
+- [x] Captions: no line of words under a row, card or page title (the owner: "useless messages"); the words behind ⓘ
+      (SUB first, then HELP), search unchanged.  `settingRow`, `featureCard`, `infoRow`, `cardHead`, `pageShell`.
+- [x] Pages by task: Listening & voice (voice + wake), Sound & music (sound + media + sounds), Alarms & timers (timers
+      from Voice), Calls & Drop In (new), Screen & apps (Kiosk Satellite's admin `screen/kiosk`), System & updates.
+      `PAGE_WAS` takes #/wake, #/media, #/kiosk to the new pages.
+- [x] Screen & apps: plain cards like every page, apps' own settings a card each (`web/screen.js`).  Concepts compared
+      first (A sidebar, B grouped lists, C screen-first); a picture of the screen whose parts opened their settings
+      (C inside A) was built and taken out again at the owner's word ("I don't like the C elements").
+- [x] Apps' own settings as Android's managed configurations (the owner's pick over a list of Echo-Wall's own on the
+      kiosk contract): `android.c` `read_cfg` (no Context: meta-data + Resources.getXml, the APK's own resources) and
+      `cfg_apply` (`IUserManager.setApplicationRestrictions`, uid system); `appcfg.c` keeps and checks; `/api/apps/cfg`;
+      `make unit-appcfg`, `tests/fake_web_appcfg.py`; JNI table checked against checkers' firmware (`mkscreen.py
+      --framework`).  Echo-Wall: `res/xml/app_restrictions.xml` (its four photo settings), `lib/managed.dart`.
+- [ ] Not yet: app settings in the settings file and in Compare & copy; secrets guessed by name (Android has no
+      secret kind); athena (SDK 28) not checked against its firmware here (not unpacked on this PC).
+
 ## Review fixes of #275 (the Apps card, Kiosk Satellite's admin) — 2026-12-01
 
 - [x] Kiosk Satellite's admin on an origin of its own: web.c `ks_conn` on TCP 28939 (lockdown.sh `ADMIN_JUMP` into

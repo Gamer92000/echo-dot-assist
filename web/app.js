@@ -1506,13 +1506,8 @@ const PAGE_BUILD = {
       list.some((x) => !x.feature && !parent(x)) ? titled('Answering', list.filter((x) => !x.feature && !parent(x)).map(settingRow)) : null].filter(Boolean), 360));
   },
   lights: (el, list) => { el.append(flow(settingCards(list, 'lights'))); buildRing(el); },
-  screen: (el, list) => {      // ring.js: the designs and where they show
-    const bright = list.filter((s) => BRIGHTNESS.includes(s.name)), words = list.filter((s) => WORDS.includes(s.name)), idle = list.filter((s) => IDLE.includes(s.name));
-    el.append(flow([titled(null, h('div', { id: 'home-app' }, homeRow()), list.filter((s) => !bright.includes(s) && !words.includes(s) && !idle.includes(s)).map(settingRow)),
-      idle.length ? titled('When idle', idle.map(settingRow)) : null,
-      bright.length ? titled(bright.some((s) => s.name === 'screen_adaptive_colour') ? 'Brightness and colour' : 'Brightness', bright.map(settingRow)) : null,
-      words.length ? titled('Words and timers', words.map(settingRow)) : null, appsCard()].filter(Boolean)));   // the owner's apps last
-  },
+  screen: (el, list) => buildScreenPage(el, list),       // screen.js
+
   clock: (el, list) => { el.append(h('div', { class: 'alarms-wrap' }, alarmsCard())); el.append(flow(settingCards(list, 'clock'))); },
   features: (el, list) => {
     const cards = list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => (HELP[k.name] || {}).parent === s.name)));
@@ -3719,10 +3714,10 @@ function homeRow() {
     if (document.activeElement !== sel) sel.value = v;
   } };
   homeCtl.paint();
+  const more = moreOf('home-app', h('p', {}, 'What the screen shows at start and goes back to when an app ends. The face is hassmic\'s own.'));
   return h('div', { class: 'row val' },
-    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('label', { for: 'home-sel' }, 'Home app')),
-      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face is hassmic\'s own.')),
-    h('div', { class: 'ctl' }, sel));
+    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('label', { for: 'home-sel' }, 'Home app'), more.btn)),
+    h('div', { class: 'ctl' }, sel), more.panel);
 }
 
 const MASS_STATE = { off: 'Not connected', connecting: 'Connecting…', up: 'Connected', auth: 'Token refused', error: 'Not reachable' };

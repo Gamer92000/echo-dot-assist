@@ -430,7 +430,7 @@ HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/wyoming_tts.c sr
 HASSMIC_H := $(wildcard src/hassmic/*.h src/include/*.h) sdk/plugmsg.h build/.build-id
 
 # The settings page (web.c), gzip'd into the binary
-WEB := web/index.html:/ web/app.js:/app.js web/crypto.js:/crypto.js web/tar.js:/tar.js web/loudness.js:/loudness.js web/matrix.js:/matrix.js web/ring.js:/ring.js web/plugins.js:/plugins.js web/radio.js:/radio.js
+WEB := web/index.html:/ web/app.js:/app.js web/crypto.js:/crypto.js web/tar.js:/tar.js web/loudness.js:/loudness.js web/matrix.js:/matrix.js web/ring.js:/ring.js web/plugins.js:/plugins.js web/radio.js:/radio.js web/screen.js:/screen.js
 # The countries' borders (geo.c; geo/README.md), built in as they are
 build/geo_data.c: tools/geo/embed.py geo/borders.bin
 	@mkdir -p build

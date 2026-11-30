@@ -43,6 +43,18 @@ What changed for people using the Echo, newest first. Details and measurements a
   it; stopping the camera no longer holds up the settings or the buttons for up to 2 seconds. Echo Local tells every
   viewer when the camera's stream ends, a slow one too.
 
+## 2026-11-30 — A tidier settings page, and apps' own settings on it
+
+- **No more line of words under every setting.** A row is its name, its value and its switch or slider; what it is
+  for is behind the ⓘ beside its name, as the full explanation was. Cards and pages likewise.
+- **Pages by what you came to do**: Listening & voice (the wake word and the microphone together), Sound & music (the
+  speaker, the Echo's sounds, Music Assistant, Bluetooth), Alarms & timers (timers are there now), Calls & Drop In
+  (new: Drop In, phone calls, answering by voice), Screen & apps, System & updates. Old bookmarks still land.
+- **Apps' own settings**: an app that declares settings the way Android lets any app declare them for a device
+  manager (managed configurations) gets them on this page, under its name, set like the Echo's own. Echo-Wall's
+  photo settings (Immich address, API key, album, minutes a photo) are there with an Echo-Wall that declares them.
+  A key or password is sent sealed and never shown again.
+
 ## 2026-11-30 — Echo Show: Echo-Wall and Kiosk Satellite installed from the settings page (this fork)
 
 - **The Apps card has "Get apps made for this screen"**: Install (or Update) Echo-Wall or Kiosk Satellite, and the Echo
