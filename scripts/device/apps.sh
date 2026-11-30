@@ -64,7 +64,14 @@ install)
     *Success*)
         rm -f $ST/apps-staged.apk
         p=$(stamps | grep -vxF -f $A/before | head -1); p=${p%% *}
-        if [ -n "$p" ] && owner "$p"; then answer ok "$p"
+        if [ -n "$p" ] && owner "$p"; then
+            answer ok "$p"
+            # the home app installed over itself: Android closed it and brought up whatever task was behind it (Kiosk
+            # Satellite, still open in the background, 2026-11-30), and the screen leaves an app in front alone.  So
+            # it is opened again, as launchers open it (kiosk_tick's way: as the shell user)
+            if [ "$p" = "$(screen_app)" ] && [ -n "$RUNAS" ]; then
+                $RUNAS shell shell sh -c "monkey -p $p -c android.intent.category.LAUNCHER 1" > /dev/null 2>&1 && echo "apps: $p opened again (the home app)"
+            fi
         elif [ -n "$p" ]; then
             # pm took it, but it is no app of the owner's (an update of a system app, one sharing a uid): taken off again,
             # as the firewall would never treat it as one.  Only a package that was not there before: an update of one
