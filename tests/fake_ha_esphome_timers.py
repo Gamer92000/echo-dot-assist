@@ -287,7 +287,11 @@ async def main(e):
           f"keyed link: Home Assistant's rule as the zone of its home's country, in state/timezone for root and state/zone: {read('timezone')!r} {read('zone')!r}")
     z = page.state()["zone"]
     check(z == {"zone": "Europe/Berlin", "how": "home", "country": "DE", "home": "DE", "wifi": "NL", "language": "de"}, f"the page: what Automatic stands on: {z}")
-    check("of the country of Home Assistant's home location, DE" in echo_log() and not any(c in echo_log() for c in ("50.93", "6.96")),
+    # (the line comes after state/zone, through the log's reader process: waited for, never read in the same breath)
+    await until(lambda: "of the country of Home Assistant's home location, DE" in echo_log(), 5)
+    # (what each line says, its stamp left off: "boot+146.960" holds "6.96", and failed CI on a run that was fine)
+    said = re.sub(r"(?m)^(boot\+[0-9.]+|\d{4}-\d\d-\d\d [0-9:.]+Z) ", "", echo_log())
+    check("of the country of Home Assistant's home location, DE" in said and not any(c in said for c in ("50.93", "6.96")),
           "the log names the country, never the home's coordinates")
     # the first zone written was already the home's (the zone waited for zone.home's answer after the time's): one line
     check(echo_log().count("time zone: Europe/") == 1 and "Amsterdam" not in echo_log(), f"one zone worked out at the start, not first without the home: {re.findall(r'time zone: Europe/.*', echo_log())}")
@@ -313,14 +317,22 @@ async def main(e):
     await asyncio.wait_for(started.wait(), 5); await until(lambda: len(mic) > 16000)
     check(len(mic) > 16000, f"encrypted: mic audio streamed: {len(mic)} bytes")
     enc.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(enc)
-    page.set(noise_reduction="medium")
+    page.set(noise_reduction="medium", wake_word_in_request="on")
     check(conf().get("noise_reduction") == "medium", f"noise reduction set to medium and persisted: {conf()}")
+    log_at = len(echo_log())
     started.clear(); mic.clear(); proc.send_signal(signal.SIGUSR1)
     await asyncio.wait_for(started.wait(), 5); await speech(mic); pk = peak(mic)
     check(len(mic) > 16000 and len(mic) % 320 == 0 and 8000 < pk <= 29100,
           f"with noise reduction: mic audio streamed in whole 10 ms frames at speech level: {len(mic)} bytes, peak {pk}")
+    # RNNoise at a Dot 2's cost (HASSMIC_FAKE_DENOISE_US): its warm-up (1 s) and the replay of the wake word in the
+    # request (0.7 s) took ~0.3 s in one block of the capture thread, and the mixer dropped audio after the word
+    # (issue #261); spread over the blocks behind it, none is held long (the line from 100 ms: CI's load gets 50)
+    await until(lambda: "the ring's audio caught up" in echo_log()[log_at:], 5)
+    held = [int(x) for x in re.findall(r"capture: a block took (\d+) ms", echo_log()[log_at:])]
+    check("the ring's audio caught up" in echo_log()[log_at:] and max(held, default=0) < 150,
+          f"with noise reduction: warm-up and replay spread over the capture's blocks, none held long: {held}")
     enc.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(enc)
-    page.set(noise_reduction="off")
+    page.set(noise_reduction="off", wake_word_in_request="off")
     before = os.path.getsize(play)
     res = await enc.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/a.wav", 15, "x")
     check(res.success and os.path.getsize(play) - before == 48000, "encrypted: announcement played")
@@ -395,5 +407,5 @@ async def main(e):
     check(all(k in ps for k in ("screen_brightness_auto", "screen_brightness", "screen_brightness_adjust")), "on the settings page")
 
 TZDATA = tempfile.mktemp(suffix=".tzdata"); build_tzdata(TZDATA)          # bionic's, from Python's tzdata
-try: run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_BACKLIGHT": "1", "HASSMIC_TZDATA": TZDATA}, log=True)
+try: run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_BACKLIGHT": "1", "HASSMIC_TZDATA": TZDATA, "HASSMIC_FAKE_DENOISE_US": "1800"}, log=True)
 finally: os.unlink(TZDATA)

@@ -107,12 +107,21 @@ STREAM_API(music) STREAM_API(bt) STREAM_API(voip)
 /* This Android helper has no separate micHfp stream. Calls retain the processed
  * assistant input; do not advertise the Dots' call microphone capability. */
 int callmic_present(void) { return 0; }
+float callmic_echo_cap(void) { return 0; }
+/* Fire OS retains its Bluetooth stack; the Cube helper exposes no native SCO path. */
+int audio_sco_native(void) { return 0; }
 int callmic_open(void) { return -1; }
 int callmic_read(const void **data) { (void)data; return -1; }
 void callmic_close(void) {}
 
 /* Direct AudioTrack playback-head accounting; no OpenSL prefill offset. */
 long long music_prime_us(void) { return 0; }
+long long music_steered_us(void) { return MUSIC_UNSTEERED; }
+/* The Cube installer does not launch upstream's plugin sandbox yet. */
+int plug_open(unsigned r,unsigned c) { (void)r; (void)c; return -1; }
+int plug_write(const void *d,size_t n) { (void)d; (void)n; return -1; }
+long long plug_queued_us(void) { return 0; }
+void plug_close(void) {}
 void (*audio_earcon_started)(unsigned lead_ms);
 static int always(void){return 1;}
 void play_earcon(const short *p,size_t n,unsigned r){play_earcon_while(p,n,r,always);}

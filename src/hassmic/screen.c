@@ -37,13 +37,14 @@
 #include "screen.h"
 #include "board.h"
 #include "core.h"
-#include "dropin.h"
+#include "call.h"
 #include "json.h"
 #include "mass.h"
 #include "ring.h"
 #include "sendspin.h"
 #include "settings.h"
 #include "statefile.h"
+#include "wifimotion.h"
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -111,7 +112,13 @@ static int words_on, words_hold = 8, timers_show;               /* (lock) */
 /* The idle screen (screen.h): the screen saver and its timeout, told to the UI with the words' settings (ck, at
  * wo_gen); the timeout read by ring_band.c too.  5 min: stock's screen_off_timeout_standard, what the Echo did before */
 static int clock_big, sleep_min = 5;                            /* (lock) */
+/* Wi-Fi motion as the idle screen's (screen.h): moving and the settings, told as mo at mo_gen, and again after every ck
+ * (a change of the settings is one of wo_gen's); moving not with ck: the UI takes a ck as the settings changing, which
+ * ends the clock */
+static int motion_keep, motion_wake, moving;                    /* (lock) */
+static unsigned mo_gen, mo_sent;
 static atomic_int ui_front;                                     /* the UI's "front": its face in front, the timeout the UI's */
+static atomic_int slept;                                        /* the UI's "slept": the drawer put the screen out (screen.h) */
 static char heard[1000], reply[1000]; static int w_idle; static long long w_idle_at;   /* (lock; a line holds 1023) */
 static unsigned words_gen, words_sent, wo_gen, wo_sent;
 static atomic_int timers_now, keep_on;                          /* a change to read now; timers shown: the screen stays on */
@@ -296,6 +303,19 @@ int screen_words_hold(int set) { return setting(&words_hold, set, 0, 120); }
 int screen_timers_on(int set) { return setting(&timers_show, set, 0, 1); }
 int screen_clock(int set) { return setting(&clock_big, set, 0, 1); }
 int screen_sleep_min(int set) { return setting(&sleep_min, set, 0, 120); }
+int screen_motion_keep(int set) { return setting(&motion_keep, set, 0, 1); }
+int screen_motion_wake(int set) { return setting(&motion_wake, set, 0, 1); }
+
+int screen_slept(void) { return atomic_load(&slept) && !atomic_load(&gave_up); }
+
+int screen_motion(void)
+{
+    int m = wifimotion_enable(-1) && wifimotion_motion() > 0;
+    pthread_mutex_lock(&lock);
+    if (m != moving) { moving = m; mo_gen++; kick(); }
+    pthread_mutex_unlock(&lock);
+    return m;
+}
 
 void screen_timers_changed(void)
 {
@@ -509,9 +529,9 @@ static void command(char *l)
         pthread_mutex_lock(&core_lock);
         if (settings_set(l[0] == 'v' ? "volume" : "do_not_disturb", v, e, sizeof e)) fprintf(stderr, "screen: %s\n", e);
         pthread_mutex_unlock(&core_lock);
-    } else if (!strcmp(l, "dropin answer")) {
-        dropin_answer();                                          /* a ringing call only: never ends one answered meanwhile */
-    } else if (!strcmp(l, "dropin hangup")) dropin_hangup("the screen");
+    } else if (!strcmp(l, "dropin answer")) {                  /* (the UI's words: any call, Drop In's or a plugin's) */
+        core_call_answer();                                       /* a ringing call only: never ends one answered meanwhile */
+    } else if (!strcmp(l, "dropin hangup")) core_call_hangup("the screen");
     else if (!strcmp(l, "timer stop")) { pthread_mutex_lock(&core_lock); core_alarm_stop("the screen"); pthread_mutex_unlock(&core_lock); }
     else if (!strcmp(l, "words clear")) screen_words(SCREEN_WORDS_RUN, NULL);   /* tapped away on the screen */
     else if (!strncmp(l, "timers hide ", 12)) { atomic_store(&hide_req, (unsigned)strtoul(l + 12, NULL, 10) + 1); screen_timers_changed(); }
@@ -547,6 +567,9 @@ static void on_line(char *l)
         }
     } else if (!strncmp(l, "front ", 6)) {                     /* the UI's face in front (no app, music page, */
         atomic_store(&ui_front, atoi(l + 6) == 1);              /* drawer, setup): the screen saver's (ring_band.c) */
+    } else if (!strncmp(l, "slept ", 6)) {                     /* the drawer's Screen off, until the screen is on */
+        int v = atoi(l + 6) == 1;                               /* again (ring_band.c: no motion wake meanwhile) */
+        if (atomic_exchange(&slept, v) != v) fprintf(stderr, "screen: %s\n", v ? "put out from the drawer: Wi-Fi motion leaves it dark" : "on again after the drawer's Screen off");
     } else if (!strcmp(l, "apps.")) {
         pthread_mutex_lock(&lock); memcpy(apps, apps_new, sizeof apps); napps = napps_new; pthread_mutex_unlock(&lock);
         napps_new = 0;
@@ -668,7 +691,7 @@ static unsigned tl_seq;                                         /* (the writer's
 
 static void read_core(int slow)
 {
-    char names[300] = "", peer[64] = "";
+    char names[300] = "", peer[128] = "";            /* (the core's whole: "<plugin's name>: <who>" is up to 114 bytes) */
     memset(now_s.run, 0, sizeof now_s.run);                     /* (compared whole: no bytes left of an older name) */
     pthread_mutex_lock(&core_lock);
     now_s.mute = core_muted(); now_s.dnd = core_dnd(-1) > 0; now_s.evol = core_volume();
@@ -689,8 +712,8 @@ static void read_core(int slow)
     if (hr && hr - 1 == tl_seq) { memcpy(hidden, sent_s.run, sizeof hidden); nhidden = sent_s.nrun; }
     if (nhidden >= 0 && (nhidden != now_s.nrun || memcmp(hidden, now_s.run, sizeof hidden))) nhidden = -1;
     atomic_store(&keep_on, show && (names[0] || (active && nhidden < 0)));
-    if (!dropin_running() || dropin_status(peer, sizeof peer) == DROPIN_IDLE) peer[0] = 0;   /* a call over: no peer */
-    clean(now_s.peer, sizeof now_s.peer, peer);
+    if (core_call_status(peer, sizeof peer) == CALL_IDLE) peer[0] = 0;      /* a call over: no peer */
+    clean_cut(now_s.peer, sizeof now_s.peer, peer);           /* (cut to the UI's 64 bytes at a character's edge) */
     if (slow) {                                                   /* every 10 s: what changes rarely */
         now_s.kiosk = kiosk_installed();
         web_url(now_s.web, sizeof now_s.web);
@@ -706,6 +729,7 @@ static void ui_gone(int *in, pid_t pid)
     pthread_mutex_lock(&lock);
     atomic_fetch_add(&ui_gen, 1); atomic_store(&ui_width, 0);    /* its reader's lines no more: a "ready" from a UI */
     ui_up = 0; fifo.n = 0; atomic_store(&ui_front, 0);           /* stopped as it came up would be the next one's; */
+    atomic_store(&slept, 0);                                     /* (nobody left to say "slept 0") */
     cq[1].n = 0;                                                 /* nor its requests (its lists' numbers: the next one's) */
     pthread_mutex_unlock(&lock);
     for (int i = 0; i < 20 && pid > 0 && !kill(pid, 0); i++) usleep(100000);   /* (SIGCHLD ignored: gone is gone) */
@@ -759,8 +783,9 @@ static void *writer(void *arg)
             pthread_mutex_lock(&lock);                          /* all of it again */
             for (int i = 0; i < npats; i++) { pats[i].told = pats[i].came = 0; pats[i].sent = pats[i].on ? pats[i].gen - 1 : pats[i].gen; }
             tz_sent = lang_sent = meta_sent = prog_sent = ctl_sent = art_sent = gone_sent = band_sent = 0; home_told = 0;
-            words_sent = words_gen - 1; wo_sent = wo_gen - 1;
+            words_sent = words_gen - 1; wo_sent = wo_gen - 1; mo_sent = mo_gen - 1;
             atomic_store(&hide_req, 0); nhidden = -1;             /* (a new UI shows them) */
+            atomic_store(&slept, 0);                              /* (the UI that said so is gone: it cannot unsay it) */
             if (!music) meta_sent = meta_gen, prog_sent = prog_gen, ctl_sent = ctl_gen;
             if (!music && !artn) art_sent = art_gen;              /* (a cover before any metadata: told too) */
             fifo.n = 0; ui_up = 1; atomic_store(&ui_front, 0);    /* answers to the last UI's requests: not this one's;
@@ -813,7 +838,8 @@ static void *writer(void *arg)
             if (artn && (img = malloc(artn))) { memcpy(img, art, artn); imgn = artn; }
             send_img = 1; art_sent = art_gen;
         }
-        if (wo_sent != wo_gen) { put(&o, "wo %d %d %d", words_on, timers_show, words_hold); put(&o, "ck %d %d", clock_big, sleep_min); wo_sent = wo_gen; }
+        if (wo_sent != wo_gen) { put(&o, "wo %d %d %d", words_on, timers_show, words_hold); put(&o, "ck %d %d", clock_big, sleep_min); mo_sent = mo_gen - 1; wo_sent = wo_gen; }
+        if (mo_sent != mo_gen) { put(&o, "mo %d %d %d", moving, motion_keep, motion_wake); mo_sent = mo_gen; }
         if (words_sent != words_gen) {                          /* (in this order: the UI takes ws as the end of a change) */
             put(&o, "wh %s", heard); put(&o, "wr %s", reply); put(&o, "ws %lld", w_idle ? now - w_idle_at : -1LL);
             words_sent = words_gen;
@@ -858,6 +884,10 @@ static void *writer(void *arg)
         int bad = o.n ? write_all(in, o.b, o.n, give) : 0;
         free(img); o.n = 0;
         if (o.cap > (1u << 20)) { free(o.b); o.b = NULL; o.cap = 0; }   /* a burst's (a cover, a long list): not kept */
+        /* its "ready" may have come while that write waited (the setup spinner's band fills the pipe within ~0.3 s of a
+         * start, a "ready" later than that is read only by its reader): a UI that came up and then took nothing is a
+         * hang, never a start that failed (counted in fails, 8 of them before giving up, not 3; CI's load, 2026-11-29) */
+        if (!ready_at && atomic_load(&ui_width)) ready_at = mono_ms();
         if (!bad && ready_at && atomic_load(&pong_n) != ping_n && now - ping_at > hung_ms) bad = -2;   /* no answer: hung all the same */
         if (bad == -2 && pid > 0) {
             fprintf(stderr, "screen: the UI takes nothing (hung): stopped\n"); kill(pid, SIGKILL);

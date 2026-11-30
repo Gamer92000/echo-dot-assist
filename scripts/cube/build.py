@@ -44,13 +44,17 @@ def build(sdk,java,stock,ndk=None):
     # The shared Makefile now selects ring.c/ring_band.c through $(RING).
     sources=re.findall(r'(?:src|build)/[\w/.-]+\.c',section.replace('$(RING)','src/hassmic/ring.c').replace('$(SCREEN)','src/hassmic/screen_none.c'))
     sources += ['src/third_party/rnnoise/'+n+'.c' for n in ['denoise','rnn','rnn_data','pitch','kiss_fft','celt_lpc']]
+    # Use the same vendored TLS implementation/configuration as the upstream Makefile.
+    sources += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'src/third_party/mbedtls/library').glob('*.c'))]
     sources += ['devices/gazelle/board.c','src/hassmic/audio_cube.c','src/hassmic/wake_pryon.c','src/hassmic/sound_none.c','src/hassmic/whisper_none.c']
     for name in ['libpryon.so','libopus.so']:
         if not (stock/name).is_file():raise SystemExit(f'Missing {stock/name}. Obtain it from your own unlocked Cube; do not redistribute Amazon libraries.')
     version=git('show','-s','--format=%cd','--date=format-local:%Y.%m.%d.%H%M%S','HEAD')
     revision=git('describe','--always','--dirty',"--exclude=*")
     built=git('show','-s','--format=%cI','HEAD')
-    flags=['-O2','-Wall','-Wextra','-fPIE','-DCUBE=1',f'-DVERSION="{version}"',f'-DBUILD="{revision}"',f'-DBUILD_TIME="{built}"','-Isrc/include','-Isrc/hassmic']
+    flags=['-O2','-Wall','-Wextra','-fPIE','-DCUBE=1',f'-DVERSION="{version}"',f'-DBUILD="{revision}"',f'-DBUILD_TIME="{built}"','-Isrc/include','-Isrc/hassmic','-Isdk',
+           '-Isrc/third_party/mbedtls/include','-Isrc/third_party/mbedtls','-Isrc/third_party/mbedtls/library',
+           '-DMBEDTLS_CONFIG_FILE="hassmic_config.h"',f'-DBUILD_EPOCH={git("show","-s","--format=%ct","HEAD")}LL']
     flags += sources+['-o',str(out/'hassmic'),'-pie','-fuse-ld=lld','-Wl,--allow-shlib-undefined','-lm','-ldl','-lz',str(stock/'libpryon.so'),str(stock/'libopus.so')]
     rsp=out/'build.rsp';rsp.write_text('\n'.join('"'+v.replace('\\','/').replace('"','\\"')+'"' for v in flags))
     run([clang,'@'+str(rsp)])

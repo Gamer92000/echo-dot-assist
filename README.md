@@ -30,6 +30,7 @@ as an ESPHome device, with no YAML and no add-on.
 | ✅ | Echo Show 8 2nd gen (2021)   | A8H3N2 | [`athena`](devices/athena/README.md)     | micro-USB, no soldering (a serial-port unlock); the ring as a band on screen |
 | ✅ | Echo Input (2018)            | C1125P | [`cupcake`](devices/cupcake/README.md)   | micro-USB, no soldering; no speaker (jack or Bluetooth), one LED |
 | 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; manual install only, no guided setup yet |
+| 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; manual install only, no guided setup yet; Thread and Zigbee radio |
 
 Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 from 2019–2020 (C78MP8) or
 with a clock (36EBT3) is another model, and not supported. Every other Echo, and which are being worked on:
@@ -55,6 +56,7 @@ with a clock (36EBT3) is another model, and not supported. Every other Echo, and
 | Only the nearest Echo answers           | ✅ decided in the cloud        | ✅ decided on your network                            |
 | Timers, announcements, follow-ups       | ✅                             | ✅                                                    |
 | Drop In between Echos                   | ✅ through Amazon              | ✅ [on your network](docs/GUIDE.md#drop-in)           |
+| Hands-free for your phone's calls       | –                              | ✅ [over Bluetooth](docs/GUIDE.md#phone-calls-over-bluetooth) |
 | Multiroom music                         | Amazon speaker groups          | [Music Assistant](docs/GUIDE.md#music) (Sendspin)     |
 | Bluetooth speaker for your phone        | SBC                            | SBC, AAC, aptX, aptX HD                               |
 | Plays on a Bluetooth speaker            | ✅                             | ✅                                                    |
@@ -102,11 +104,18 @@ by side to copy settings and wake words between them, the log. A press of the ac
 
 ## Requirements
 
-- A [supported Echo](#supported-echos), and a USB way into it (its page says what: a cable, or wires).
+- A [supported Echo](#supported-echos), and a USB way into it (its page says what: a cable, or wires). **The older
+  its firmware, the likelier the unlock works**: every unlock uses a hole in Amazon's software, and updates close such
+  holes. Which versions still unlock is not tracked here, and an unlock that does not take can leave the Echo
+  unusable. Never let the Echo update: do not set it up with the Alexa app, and keep it off Wi-Fi until the install
+  puts it there.
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
   USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
   about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
-  GitHub's build (8 for an Echo Input). On a live USB stick the session's own disk is RAM: keep the repository on a drive.
+  GitHub's build (8 for an Echo Input) — and about 35 GB for an Echo Dot 5, whose manual install builds the recovery
+  from a 26 GB source tree ([its page](devices/cannoli/README.md#what-you-need) breaks it down); an Echo 4 builds no
+  recovery, and needs about 4 GB for laser-os-builder's inputs and image ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
+  the session's own disk is RAM: keep the repository on a drive.
   The setup offers to install what is missing. An Echo that is **unlocked already** (by hand, as its XDA thread
   says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `unzip` and `curl`), `adb`
   (platform-tools) and `python3`.
@@ -159,7 +168,8 @@ names itself after its model and MAC address ("Echo Dot 3 5695c4"); give it your
 - **Online, installed from Home Assistant**: pick a channel under "Online updates" on the Echo's settings page. `release` gets releases (the
   `release` branch), `beta` also every build of `main` that changes the Echo's software, `off` (the default) nothing.
   The Echo's firmware entity then shows new versions and installs them. ESPHome mode only. The Echo downloads them
-  itself, so it needs internet access to GitHub; the page checks that before it takes a channel.
+  itself, so it needs internet access to GitHub; the page checks that before it takes a channel. A mirror on your
+  network, or a fork's releases on Forgejo or Gitea: [where software comes from](docs/GUIDE.md#where-software-comes-from).
 - **From your PC**: `git pull`, then `scripts/ota-push.sh <echo-ip>` (it remembers the address). It builds, or takes
   that commit's build from GitHub as the setup does, signs with your `secrets/update.key` and pushes over Wi-Fi
   (TCP 28929).
@@ -194,6 +204,15 @@ failed (`net: cannot ...`). No button sounds either? Check the volume.
 </details>
 
 <details>
+<summary><b>An update installs, but the old version comes back</b></summary>
+
+The log says `== update ... installed`, then `hassmic <old version>` and `the self test that passed was another
+build's`: a test build from the setup or `scripts/deploy.sh` is left in `/data/local/hassmic/hassmic` and runs in place
+of the installed one. Since 2026-11-28 the Echo removes it by itself at the next update. Before that:
+`adb shell rm /data/local/hassmic/hassmic`, then `adb shell reboot`.
+</details>
+
+<details>
 <summary><b>"Invalid encryption key" in Home Assistant</b></summary>
 
 After a reset of the Echo, or when something else set a key first:
@@ -210,7 +229,8 @@ Open issues and measurements: [PLAN.md](PLAN.md).
   if it gets internet.
 - **For good**: `scripts/install-system.sh --uninstall`. On the Echo Shows this also wipes the Echo's data, which
   Amazon's apps need to start again: it starts at Amazon's setup.
-- **All of it**: reflash the stock firmware from TWRP, step 1 of the model's page.
+- **All of it**: reflash the stock firmware from TWRP, step 1 of the model's page (cannoli: its
+  page's [Going back to stock](devices/cannoli/README.md#going-back-to-stock)).
 - **Start over** but keep the install: [factory reset](docs/GUIDE.md#factory-reset) (hold the action button 10 s).
 
 ## Security
@@ -231,9 +251,24 @@ install only with a valid signature. The whole model, including what it does not
 
 [MIT](LICENSE), for everything written here. `src/third_party/` keeps its own licences, stated in each file: monocypher
 (BSD-2-Clause OR CC0-1.0), `dr_flac.h` (public domain or MIT-0), `minimp3.h` (CC0-1.0), `rnnoise/` (BSD-3-Clause,
-`COPYING` beside it), `freeaptx.c`/`.h` (LGPL-2.1-or-later; linked statically, and everything needed to rebuild and
-relink it is in this repository). `wakealign/` is CC BY 4.0 (its README); `geo/` is made from Natural Earth's public
+`COPYING` beside it), `freeaptx.c`/`.h` (LGPL-2.1-or-later, `COPYING.LGPL-2.1`; linked statically, and everything needed to rebuild and
+relink it is in this repository), `mbedtls/` (Apache-2.0 OR GPL-2.0-or-later, `LICENSE` beside it). `wakealign/` is CC BY 4.0 (its README); `geo/` is made from Natural Earth's public
 domain borders.
+
+The Echo 4's radio programs are not all ours ([NOTICE](NOTICE) has each one's notices): `src/gprcp/` is ot-qorvo's
+GP712 platform for OpenThread (BSD-3-Clause, The OpenThread Authors, each file's header kept; ours are `timed.c`,
+`glibc_shim.c` and the edits to `radio.c`, `system.c`, `openthread-core-gp712-config.h` and `CMakeLists.txt`). The
+`gprcp` it builds links OpenThread and mbedTLS, and statically Qorvo's `libQorvoGP712_ftd.a`, which is fetched at
+build time, never in this repository, under [Qorvo's EULA](https://github.com/Qorvo/qpg-openthread/blob/2762d55db1d218be57f251a8c8eafbb1938c36a7/Qorvo_EULA.txt)
+(use only with Qorvo's chips, which the Echo 4's GP712 is): Copyright (c) 2017-2021, Qorvo Inc., a line `gprcp` also
+carries in itself (`gprcp --notice`); Zig links musl and its compiler_rt into it (MIT). `otbr-agent` and `ot-ctl` are
+ot-br-posix with the options and patches of `scripts/otbr-build.sh`: OpenThread (BSD-3-Clause) with its tcplp
+(BSD, much of it FreeBSD's), mbedTLS (Apache-2.0 OR GPL-2.0-or-later), cJSON and cpp-httplib (MIT), and the NDK's
+libc++ (Apache-2.0 with LLVM Exceptions, older parts MIT).
+
+[NOTICE](NOTICE) is what every model's programs contain of others' work, with the notices their licences ask to go
+with the binaries; each update bundle and install carries it as `NOTICE` beside them, cut to its model's parts
+(`scripts/notice.py`).
 
 Nothing of Amazon's is in this repository or covered by this licence: firmware, libraries and wake word models come
 from your own device and stay Amazon's. Not affiliated with or endorsed by Amazon, Home Assistant or Music Assistant;

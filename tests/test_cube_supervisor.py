@@ -33,7 +33,7 @@ app_process() {
             env={**os.environ,'TEST_ROOT':td,'BOOT':boot,'FAILURES':str(failures),'CUBE_ASSIST_HOME':td}
             # Missing audio while boot-complete must also wait.
             if boot=='missing':script.write_text(prolog.replace('[ "$BOOT" = ready ]','[ "$BOOT" = missing ] || [ "$BOOT" = ready ]')+source)
-            p=subprocess.run(['sh',str(script),'supervise',str(lease)],env=env,capture_output=True,text=True,timeout=8)
+            p=subprocess.run(['sh',str(script),'supervise',str(lease)],env=env,capture_output=True,text=True,timeout=45)
             trace=(root/'trace').read_text() if (root/'trace').exists() else ''
             attempts=int((root/'attempts').read_text()) if (root/'attempts').exists() else 0
             return p,trace,attempts

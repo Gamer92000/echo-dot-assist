@@ -196,3 +196,13 @@ TVs that do not report input changes may still need a forced output selection.
 The November 30 candidate needs Study hardware testing, especially cold boot,
 Ethernet with Wi-Fi disabled, and another HDMI input. Host tests simulate those
 conditions; they do not establish behavior on every TV or firmware.
+
+## November 30 upstream refresh
+
+The current candidate integrates EDA main `a82c470`, matching
+`v2026.11.29.174103-beta`. It uses upstream's vendored TLS library and new audio
+interfaces. Cube Sendspin continues to use the AudioTrack playback head directly;
+the Dot mixer clock-steering diagnostic is not applicable. The Cube installer
+does not yet launch the new upstream plugin sandbox, so plugin execution and
+migration to plugin-based wake engines are unavailable. Built-in Pryon and
+microWakeWord remain available. Existing Echo plugin support is unchanged.

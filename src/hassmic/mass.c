@@ -1,7 +1,9 @@
 /*
  * Music Assistant's own API, for the screen's music pages (src/ui/music.c).  Sendspin (sendspin.c) is how Music
  * Assistant plays here and says what plays; browsing the library, searching, the queue and grouping speakers are not
- * in it, and are the API Music Assistant's own frontend uses: a websocket on its port 8095 (ws://<server>:8095/ws).
+ * in it, and are the API Music Assistant's own frontend uses: a websocket on its port 8095 (ws://<server>:8095/ws), or
+ * over TLS where a proxy in front of it serves wss:// (an address given as https:// or wss://, port 443 unless named;
+ * tls.c, the certificate checked as for media, setting "https_verify"; never for the Sendspin server's address).
  *
  *   server     the address the page set (state/mass "url="; the page gives the one it found when none is typed), else,
  *              without a token, the one a Sendspin session came from (mass_peer: Music Assistant itself, its API on
@@ -20,13 +22,17 @@
  * queue), "qc" (its items changed), lists as "L"/"I"/"E", images as "img" with the bytes (the server's imageproxy
  * scales them: sizes 80, 160, 256, 512).  Tested against a stand-in server by tests/fake_ma_api.py.
  */
+#include "logread.h"
 #include "mass.h"
+#include "http.h"
+#include "https.h"
 #include "json.h"
 #include "net.h"
 #include "screen.h"
 #include "sendspin.h"
 #include "statefile.h"
 #include "ws.h"
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -55,18 +61,35 @@ static struct ws w; static int up, state;                   /* state: 0 off, 1 c
 /* w is sent on by any thread (the UI's requests) and closed by the session's: both under wslk, and only while wsopen
  * (ws_close destroys w's own lock, ws_connect makes it anew) */
 static pthread_mutex_t wslk = PTHREAD_MUTEX_INITIALIZER; static int wsopen;
-static char text_[200], host[200]; static int port, schema;
+static char text_[200], host[200]; static int port, secure, schema;    /* secure: the session's is TLS */
 static unsigned up_gen;                                     /* the gen the session up runs for: host and token belong together */
 static char self[96], queue[96], last_ma[260], last_pq[400];
+/* the queue's question: the one on its way (its message id, set as it is sent: the answer may come before send_how
+ * returns), when it went, and whether another is wanted once it is answered (what changed while it was out may have
+ * been after Music Assistant answered it); a tap that needs a queue ("mplay", "mhere") while this Echo had none, held
+ * for the answer (issue #222) */
+#define Q_WAIT_MS q_ms(0)               /* Music Assistant answers in ms: a question out 5 s is taken for lost */
+#define Q_HOLD_MS q_ms(1)               /* a held tap: played within 10 s, else "no queue" */
+static long long q_ms(int hold)         /* (HASSMIC_MASS_QUEUE_MS=<wait>:<hold> for the tests) */
+{
+    static long long w, h;
+    if (!w) { const char *e = getenv("HASSMIC_MASS_QUEUE_MS"); long long a = 0, b = 0; if (e) sscanf(e, "%lld:%lld", &a, &b); h = b > 0 ? b : 10000; w = a > 0 ? a : 5000; }
+    return hold ? h : w;
+}
+#define Q_HELD 4                        /* taps held at once (Add, Add, ...): a fifth takes the fourth's place */
+static int q_ask, q_again, q_heldn; static unsigned q_n, q_held_n, q_put_n; static long long q_ask_ms, q_held_ms;   /* q_put_n:
+                                           the newest question whose answer was taken: an older one's, late, is not */
+static char q_held[Q_HELD][1100];       /* q_n: questions sent; q_held_n: those sent before the last tap was held */
 static int next_id;
 
 enum { K_LIST = 1, K_CMD, K_GROUP, K_PLAYERS, K_QUEUE, K_AUTH };
-struct pend { int id, kind, ui_req, offset, paged, sent; char what[24]; char fallback[1300]; };   /* sent: items told of a listing in pieces */
+struct pend { int id, kind, ui_req, offset, paged, sent; unsigned n; char what[24]; char fallback[1300]; };   /* n: a queue question's number */   /* sent: items told of a listing in pieces */
 static struct pend pend[NPEND];
 
 /* the players as last told, and what the UI was told of each */
 struct player {
-    char id[96], provider[64], name[64], state[12], synced[96], group[96], playing[160], members[600], can[2400], outs[300];
+    char id[96], provider[64], name[64], state[12], synced[96], group[96], playing[160], members[600], can[2400], outs[300],
+         source[160];                                       /* active_source: an AirPlay receiver's while it plays, no queue's */
     int vol, gvol, muted, avail, shown, is_group, volctl, told;   /* gvol: a group's (its players' average), -1 none */
     unsigned long long line;                                /* what the UI was told: its line's hash */
 };
@@ -157,12 +180,13 @@ static void ws_shut(void)
 
 /* a command; how (kind 0: no answer wanted) is what its answer is for, filled in before it goes out (an answer may come
  * back before send returns) */
-static int send_how(const struct pend *how, const char *command, const char *args)
+static int send_how_id(const struct pend *how, const char *command, const char *args, int *idp)
 {
     char *m = malloc(strlen(args) + 300); int id;
     if (!m) return -1;
     pthread_mutex_lock(&lk);
     id = ++next_id;
+    if (idp) *idp = id;                                      /* (lk's: the caller's record of it, before any answer) */
     if (how && how->kind) {
         int k = 0; while (k < NPEND && pend[k].id) k++;
         if (k == NPEND) {                                     /* answers that never came: the oldest go (a list */
@@ -175,9 +199,13 @@ static int send_how(const struct pend *how, const char *command, const char *arg
     int n = sprintf(m, "{\"message_id\":\"%d\",\"command\":\"%s\",\"args\":%s}", id, command, args);
     int rc = ws_put(m, (size_t)n);
     wipe(m, (size_t)n); free(m);                               /* the login's has the token */
-    if (rc && how && how->kind) { pthread_mutex_lock(&lk); struct pend *p = pend_of(id); if (p) p->id = 0; pthread_mutex_unlock(&lk); }   /* never sent */
+    if (rc && how && how->kind) {                              /* never sent */
+        pthread_mutex_lock(&lk); struct pend *p = pend_of(id); if (p) p->id = 0; if (idp && *idp == id) *idp = 0; pthread_mutex_unlock(&lk);
+    }
     return rc ? -1 : id;
 }
+
+static int send_how(const struct pend *how, const char *command, const char *args) { return send_how_id(how, command, args, NULL); }
 
 static int send_cmd(int kind, int ui_req, const char *command, const char *args)
 {
@@ -397,7 +425,11 @@ static void player_put(struct json *j, int p)
         csv(j, json_get(j, p, "output_protocols"), outs, sizeof outs);
         json_str(j, json_get(j, p, "type"), ty, sizeof ty);
         int mine = cid && cid[0] && (!strcmp(id, cid) || in_csv(outs, cid));
-        if (!mine && !speaker_shown(j, p, ty)) return;
+        /* the player this Echo follows, or the group it plays in: kept though hidden (a sync group's leader may be a
+         * protocol player), on_event watches its source for this Echo's queue */
+        struct player *s = self[0] ? player_of(self) : NULL;
+        int near = s && (!strcmp(id, s->synced) || !strcmp(id, s->group));
+        if (!mine && !near && !speaker_shown(j, p, ty)) return;
         static const int order[3] = { 0, -1, 1 };              /* one hidden first, then one not in this answer yet, then
                                                                    one shown (past 128 speakers: this Echo before them) */
         for (int k = 0; npl == NPL && mine && k < 3; k++)
@@ -410,6 +442,7 @@ static void player_put(struct json *j, int p)
     if (!json_str(j, json_get(j, p, "playback_state"), e->state, sizeof e->state)) json_str(j, json_get(j, p, "state"), e->state, sizeof e->state);
     json_str(j, json_get(j, p, "synced_to"), e->synced, sizeof e->synced);
     json_str(j, json_get(j, p, "active_group"), e->group, sizeof e->group);
+    json_str(j, json_get(j, p, "active_source"), e->source, sizeof e->source);
     csv(j, json_get(j, p, "group_members"), e->members, sizeof e->members);
     if (!e->members[0]) csv(j, json_get(j, p, "group_childs"), e->members, sizeof e->members);   /* before 2.4 */
     csv(j, json_get(j, p, "can_group_with"), e->can, sizeof e->can);
@@ -462,23 +495,63 @@ static void player_gone(const char *id)    /* lk held */
     }
 }
 
-/* this Echo's queue: asked for whenever who it plays with may have changed */
+static long long mono_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000; }
+
+/* this Echo's queue: asked for whenever who it plays with, or what its leader plays from, may have changed.  One
+ * question at a time, and one more after its answer for whatever asked meanwhile: Music Assistant has no queue for a
+ * player while its leader plays from a source (AirPlay into a sync group), and as that ends it clears synced_to a few
+ * ms before the source (issue #222), so the answer to the first change can be "none" though the second gives one */
+static void no_queue_said(void) { ui("merr This Echo has no queue in Music Assistant yet"); }
+
 static void ask_queue(void)
 {
-    char a[700], e[600]; pthread_mutex_lock(&lk); int ok = self[0] != 0; json_esc(e, sizeof e, self); pthread_mutex_unlock(&lk);
-    if (!ok) return;
+    char a[700], e[600]; long long now = mono_ms(); int none = 0;
+    pthread_mutex_lock(&lk);
+    if (!self[0]) { none = q_heldn; q_heldn = 0; pthread_mutex_unlock(&lk); if (none) no_queue_said(); return; }
+    if (q_ask && now - q_ask_ms < Q_WAIT_MS) { q_again = 1; pthread_mutex_unlock(&lk); return; }
+    struct pend how; memset(&how, 0, sizeof how); how.kind = K_QUEUE;
+    json_esc(e, sizeof e, self); q_ask = 0; q_ask_ms = now; q_again = 0; how.n = ++q_n;   /* (q_ask 0: a lost one's late
+                                                                   answer is no longer the current one's) */
+    pthread_mutex_unlock(&lk);
     snprintf(a, sizeof a, "{\"player_id\":%s}", e);
-    send_cmd(K_QUEUE, 0, "player_queues/get_active_queue", a);
+    if (send_how_id(&how, "player_queues/get_active_queue", a, &q_ask) < 0) {   /* not sent: held taps told, unless */
+        pthread_mutex_lock(&lk); if (!q_ask && q_heldn) { q_heldn = 0; none = 1; } pthread_mutex_unlock(&lk);   /* another is out */
+        if (none) no_queue_said();
+    }
+}
+
+/* a tap that needs this Echo's queue while it has none: held, the queue asked for; played by the answer that has one */
+static void hold_tap(const char *line)
+{
+    pthread_mutex_lock(&lk);
+    if (queue[0]) { pthread_mutex_unlock(&lk); mass_ui(line); return; }   /* (came as this tap was read: in order) */
+    if (!q_heldn) q_held_ms = mono_ms();                       /* (the first's time: they end together) */
+    if (q_heldn == Q_HELD) q_heldn--;
+    snprintf(q_held[q_heldn++], sizeof q_held[0], "%s", line);
+    q_held_n = q_n;                                            /* a question sent before this tap: its "none" not final */
+    pthread_cond_signal(&iq_cv);                               /* (image_thread keeps its time) */
+    pthread_mutex_unlock(&lk);
+    ask_queue();                                               /* (one on its way: another after it) */
+}
+
+static int held_over(long long now)                         /* lk held */
+{
+    if (!q_heldn || now - q_held_ms < Q_HOLD_MS) return 0;
+    q_heldn = 0; return 1;
 }
 
 static void queue_put(struct json *j, int q)               /* lk held */
 {
     char id[96] = "", st[16] = "", rp[8] = "", name[96] = "";
-    if (json_type(j, q) != J_OBJ) { queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq); return; }
+    if (json_type(j, q) != J_OBJ) {                         /* none: its leader plays from a source, or it is new */
+        if (queue[0]) fprintf(stderr, "mass: this Echo's queue: none\n");
+        queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq); return;
+    }
     json_str(j, json_get(j, q, "queue_id"), id, sizeof id);
     json_str(j, json_get(j, q, "state"), st, sizeof st);
     json_str(j, json_get(j, q, "repeat_mode"), rp, sizeof rp);
     json_str(j, json_get(j, q, "display_name"), name, sizeof name); clean(name);
+    if (strcmp(queue, id)) fprintf(stderr, "mass: this Echo's queue: %s\n", id[0] ? id : "none");
     snprintf(queue, sizeof queue, "%s", id);
     char line[sizeof last_pq];
     snprintf(line, sizeof line, "pq %s\t%d\t%s\t%lld\t%lld\t%s", st, json_bool(j, json_get(j, q, "shuffle_enabled"), 0), rp[0] ? rp : "off",
@@ -559,10 +632,34 @@ static void on_result(int id, struct json *j, int r, const char *err)
         pthread_mutex_unlock(&lk);
         ask_queue();
         break;
-    case K_QUEUE:
-        pthread_mutex_lock(&lk); if (!err) queue_put(j, r); pthread_mutex_unlock(&lk);
+    case K_QUEUE: {                                         /* an older question's answer is taken too, but only the
+                                                                   newest's "none" is the last word for a held tap */
+        char run[Q_HELD][sizeof q_held[0]]; int nrun = 0, none = 0, again = 0;
+        pthread_mutex_lock(&lk);
+        int newest = p.n >= q_put_n;                           /* (a lost question's answer after a newer one's: dropped) */
+        if (newest) q_put_n = p.n;
+        if (!err && newest) queue_put(j, r);
+        int cur = id == q_ask;
+        if (cur) { q_ask = 0; again = q_again; q_again = 0; }
+        if (q_heldn && queue[0] && newest) { memcpy(run, q_held, sizeof run); nrun = q_heldn; q_heldn = 0; }
+        else if (held_over(mono_ms())) none = 1;
+        else if (q_heldn && cur && !again) {                   /* none: final only if asked after the last tap */
+            if (p.n > q_held_n) { q_heldn = 0; none = 1; } else again = 1;
+        }
+        pthread_mutex_unlock(&lk);
+        if (again) ask_queue();
+        if (none) no_queue_said();
+        for (int k = 0; k < nrun; k++) mass_ui(run[k]);        /* (has_q now: queue is the session thread's, this one) */
         break;
     }
+    }
+}
+
+/* what decides a player's queue: where it plays from and with whom (lk held) */
+static void play_key(const struct player *e, char *out, size_t n)
+{
+    if (!e) { snprintf(out, n, "-"); return; }
+    snprintf(out, n, "%s\t%s\t%s\t%s", e->state, e->source, e->synced, e->group);
 }
 
 static void on_event(struct json *j, int root)
@@ -573,15 +670,22 @@ static void on_event(struct json *j, int root)
     int d = json_get(j, root, "data");
     if (!strcmp(ev, "player_added") || !strcmp(ev, "player_updated")) {
         pthread_mutex_lock(&lk);
-        char was[96], ws_[96], wg[96]; snprintf(was, sizeof was, "%s", self);
+        char was[96], ws_[96], wg[96], pid[96] = "", wk[400], nk[400]; snprintf(was, sizeof was, "%s", self);
         struct player *m = me();
         snprintf(ws_, sizeof ws_, "%s", m ? m->synced : ""); snprintf(wg, sizeof wg, "%s", m ? m->group : "");
+        json_str(j, json_get(j, d, "player_id"), pid, sizeof pid);
+        play_key(player_of(pid), wk, sizeof wk);
         player_put(j, d);
         m = me();
         int moved = strcmp(was, self) || (m && (strcmp(ws_, m->synced) || strcmp(wg, m->group)));
+        /* no queue yet: asked again when this Echo, its leader or its group starts or stops playing from somewhere
+         * (an AirPlay source gone: the sync group's queue is this Echo's again).  Not on every second of play */
+        play_key(player_of(pid), nk, sizeof nk);
+        int near = m && pid[0] && (!strcmp(pid, m->id) || !strcmp(pid, m->synced) || !strcmp(pid, m->group));
+        int lost = !queue[0] && near && strcmp(wk, nk);
         players_tell(moved);
         pthread_mutex_unlock(&lk);
-        if (moved) ask_queue();
+        if (moved || lost) ask_queue();
     } else if (!strcmp(ev, "player_removed")) {
         pthread_mutex_lock(&lk); player_gone(obj); pthread_mutex_unlock(&lk);
     } else if (!strcmp(ev, "queue_updated")) {
@@ -599,12 +703,17 @@ static void on_event(struct json *j, int root)
  * to one a Sendspin session suggested, which any host on the network can) */
 static int stopped;                                         /* mass_stop: no session any more (lk) */
 
-static int target(char *h, size_t hn, int *p)               /* lk held */
+/* https:// or wss://: Music Assistant behind a proxy that serves TLS.  Lower case only, as stored (mass_set lowers a
+ * new address's scheme): an "HTTPS://" kept from a build before was plain ws:// on 8095, and its token stays there */
+static int tls_url(const char *u) { return !strncmp(u, "https://", 8) || !strncmp(u, "wss://", 6); }
+
+static int target(char *h, size_t hn, int *p, int *tls)     /* lk held */
 {
     const char *u = stopped ? "" : url[0] ? url : token[0] ? "" : peer;
-    if (!u[0] || !strncmp(u, "https://", 8) || !strncmp(u, "wss://", 6)) return -1;   /* (mass_set refuses them) */
+    if (!u[0]) return -1;
     const char *s = strstr(u, "://"); s = s ? s + 3 : u;
-    *p = 8095;
+    *tls = tls_url(u);
+    *p = *tls ? 443 : 8095;
     if (*s == '[') {                                           /* [v6]:port */
         const char *e = strchr(s, ']');
         if (!e) return -1;
@@ -615,7 +724,7 @@ static int target(char *h, size_t hn, int *p)               /* lk held */
     size_t n = strcspn(s, ":/");
     snprintf(h, hn, "%.*s", (int)n, s);
     if (s[n] == ':') *p = atoi(s + n + 1);
-    return h[0] && *p > 0 ? 0 : -1;
+    return h[0] && *p > 0 && *p < 65536 ? 0 : -1;
 }
 
 /* waits up to ms for a new configuration (or for ever, ms < 0); 1 if it came.  lk held, as every condition wait */
@@ -632,21 +741,26 @@ static int was_up;                                          /* the last session 
 
 static void session(unsigned seen)
 {
-    int op; uint8_t *d; size_t n; struct json j = { 0 }; char h[200], tok[2048]; int p;
+    int op; uint8_t *d; size_t n; struct json j = { 0 }; char h[200], tok[2048]; int p, t;
     pthread_mutex_lock(&lk);
-    int ok = !target(h, sizeof h, &p);
+    int ok = !target(h, sizeof h, &p, &t);
     snprintf(tok, sizeof tok, "%s", token);
-    if (ok) { snprintf(host, sizeof host, "%s", h); port = p; set_state(1, "%s:%d", h, p); }
+    if (ok) { snprintf(host, sizeof host, "%s", h); port = p; secure = t; set_state(1, "%s:%d", h, p); }
     pthread_mutex_unlock(&lk);
     if (!ok) { wipe(tok, sizeof tok); return; }
-    if (ws_connect(&w, h, p, "/ws")) {
+    char why[300] = "";
+    if (t ? ws_connect_tls(&w, h, p, "/ws", https_verify(-1), why, sizeof why) : ws_connect(&w, h, p, "/ws")) {
         wipe(tok, sizeof tok);
-        pthread_mutex_lock(&lk); set_state(4, "%s:%d does not answer", h, p); pthread_mutex_unlock(&lk);
+        if (why[0]) log_private("mass: %s", why);                 /* (the household's own name, maybe) */
+        pthread_mutex_lock(&lk);
+        if (t && http_cert_refused(why)) set_state(4, "%s:%d: its certificate does not check out", h, p);
+        else set_state(4, "%s:%d does not answer", h, p);
+        pthread_mutex_unlock(&lk);
         return;
     }
     /* Music Assistant pings every 25 s (aiohttp's heartbeat; ws.c answers), and so does the image thread (its own client
      * pings too: a server without a heartbeat, or a proxy between, answers): silence this long is a server gone */
-    struct timeval tv = { quiet_s(), 0 }; setsockopt(w.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    ws_timeout(&w, quiet_s());
     pthread_mutex_lock(&wslk); wsopen = 1; pthread_mutex_unlock(&wslk);
     /* the server's info first */
     if (ws_recv(&w, &op, &d, &n) != 1 || json_parse(&j, (char *)d, n) || json_get(&j, 0, "schema_version") < 0) {
@@ -727,7 +841,7 @@ static void session(unsigned seen)
     json_free(&j);
     ws_shut();                                                  /* first: a request after this fails (send_how), none waits for ever */
     pthread_mutex_lock(&lk);
-    up = 0; self[0] = queue[0] = 0; last_pq[0] = 0;
+    up = 0; self[0] = queue[0] = 0; last_pq[0] = 0; q_ask = q_again = q_heldn = 0; q_put_n = q_n;   /* (held taps: the UI hears "ma error") */
     for (int i = 0; i < npl; i++) if (pl[i].told) ui("pl- %s", pl[i].id);
     npl = 0;
     for (int k = 0; k < NPEND; k++) if (pend[k].id && pend[k].kind == K_LIST) ui("E %d connection lost", pend[k].ui_req);
@@ -741,7 +855,7 @@ static void *thread_main(void *arg)
     (void)arg; int fails = 0;
     for (;;) {
         pthread_mutex_lock(&lk);
-        unsigned seen = gen; char h[200]; int p, have = !target(h, sizeof h, &p);
+        unsigned seen = gen; char h[200]; int p, t, have = !target(h, sizeof h, &p, &t); (void)t;
         if (!have) { set_state(0, "%s", ""); wait_change(seen, -1); pthread_mutex_unlock(&lk); continue; }
         pthread_mutex_unlock(&lk);
         long long t0 = time(NULL);
@@ -766,52 +880,66 @@ static void urlenc(char *out, size_t n, const char *in)
     out[o] = 0;
 }
 
-/* GET of the imageproxy, HTTP/1.0 (no chunks), the token along where the server wants one */
-static uint8_t *http_get(const char *h, int p, const char *path, const char *tok, size_t *len)
+/* GET of the imageproxy (http.c: plain, or TLS where the session is), the token along where the server wants one */
+struct img_buf { uint8_t *p; size_t n, cap; };
+static int img_head(void *arg, int status, long long length) { (void)arg; return status != 200 || length > IMG_MAX; }
+static int img_data(void *arg, const void *d, size_t n)
 {
-    char ps[8]; snprintf(ps, sizeof ps, "%d", p);
-    int fd = net_connect(h, ps, 5);
-    if (fd < 0) return NULL;
-    char *req = malloc(strlen(path) + strlen(tok) + 300);
-    if (!req) { close(fd); return NULL; }
-    int v6 = strchr(h, ':') != NULL;                            /* [v6]:port */
-    int rn = sprintf(req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%d\r\n%s%s%sUser-Agent: hassmic\r\n\r\n", path, v6 ? "[" : "", h, v6 ? "]" : "", p,
-                     tok[0] ? "Authorization: Bearer " : "", tok, tok[0] ? "\r\n" : "");
-    int bad = send(fd, req, (size_t)rn, MSG_NOSIGNAL) != rn;
-    wipe(req, (size_t)rn); free(req);
-    size_t cap = 65536, have = 0; uint8_t *b = malloc(cap);
-    while (!bad && b) {
-        if (have == cap) { if (cap >= IMG_MAX + 8192) { bad = 1; break; } uint8_t *nb = realloc(b, cap * 2); if (!nb) { bad = 1; break; } b = nb; cap *= 2; }
-        ssize_t r = recv(fd, b + have, cap - have, 0);
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) break;
-        have += (size_t)r;
+    struct img_buf *b = arg;
+    if (b->n + n > IMG_MAX) return 1;
+    if (b->n + n > b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 65536; while (cap < b->n + n) cap *= 2;
+        uint8_t *nb = realloc(b->p, cap); if (!nb) return 1;
+        b->p = nb; b->cap = cap;
     }
-    close(fd);
-    if (bad || !b || have < 12 || memcmp(b, "HTTP/1.", 7) || memcmp(b + 9, "200", 3)) { free(b); return NULL; }
-    uint8_t *body = NULL;
-    for (size_t i = 0; i + 3 < have; i++) if (!memcmp(b + i, "\r\n\r\n", 4)) { body = b + i + 4; break; }
-    if (!body) { free(b); return NULL; }
-    *len = have - (size_t)(body - b);
-    memmove(b, body, *len);
-    return b;
+    memcpy(b->p + b->n, d, n); b->n += n;
+    return 0;
+}
+
+static uint8_t *http_get(const char *h, int p, int tls, const char *path, const char *tok, size_t *len)
+{
+    char *u = malloc(strlen(path) + 300), *auth = malloc(strlen(tok) + 40), err[300];
+    struct img_buf b = { 0 };
+    if (!u || !auth) { free(u); free(auth); return NULL; }
+    int v6 = strchr(h, ':') != NULL;                            /* [v6]:port */
+    sprintf(u, "%s://%s%s%s:%d%s", tls ? "https" : "http", v6 ? "[" : "", h, v6 ? "]" : "", p, path);
+    sprintf(auth, "Authorization: Bearer %s", tok);
+    const char *hdrs[] = { auth, NULL };
+    struct http r = { .url = u, .headers = tok[0] ? hdrs : NULL, .agent = "hassmic", .verify = https_verify(-1),
+                      .connect_s = 5, .total_s = 30, .low_s = 15, .low_bytes = 1, .head = img_head, .data = img_data, .arg = &b };
+    int rc = http_run(&r, err, sizeof err);
+    wipe(auth, strlen(auth)); free(auth); free(u);
+    if (rc || r.status != 200 || !b.n) { free(b.p); return NULL; }
+    *len = b.n;
+    return b.p;
 }
 
 static void *image_thread(void *arg)
 {
     (void)arg;
+    long long ping_at = 0;
     for (;;) {
         pthread_mutex_lock(&lk);
-        while (!iqn) {                                         /* (idle: the session's pings, see session()) */
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += quiet_s() / 3;
-            if (pthread_cond_timedwait(&iq_cv, &lk, &ts) == ETIMEDOUT && up) { pthread_mutex_unlock(&lk); ws_ping(); pthread_mutex_lock(&lk); }
+        while (!iqn) {                                         /* (idle: the session's pings every third of quiet_s(),
+                                                                   see session(); and the end of held taps, which no
+                                                                   answer may come to say) */
+            long long now = mono_ms(), per = quiet_s() * 1000LL / 3;
+            if (!ping_at) ping_at = now + per;
+            if (now >= ping_at) { ping_at = now + per; if (up) { pthread_mutex_unlock(&lk); ws_ping(); pthread_mutex_lock(&lk); } continue; }
+            if (held_over(now)) { pthread_mutex_unlock(&lk); no_queue_said(); pthread_mutex_lock(&lk); continue; }
+            long long wait = ping_at - now;
+            if (q_heldn && q_held_ms + Q_HOLD_MS - now < wait) wait = q_held_ms + Q_HOLD_MS - now;
+            if (wait < 1) wait = 1;
+            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec += wait / 1000; ts.tv_nsec += (wait % 1000) * 1000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&iq_cv, &lk, &ts);
         }
         char key[12]; int size = iq[iqn - 1].size;              /* the newest first: what the UI shows now */
         snprintf(key, sizeof key, "%s", iq[iqn - 1].key); iqn--;
         struct imgkey e; memset(&e, 0, sizeof e); struct imgkey *f = img_slot(key, 0); if (f) e = *f;
         /* host and token of one configuration: a new one (gen) may have a token for another host, and the session
          * still up is the old one's until it ends */
-        char h[200], tok[2048]; int p = port, ok = up && up_gen == gen && f;
+        char h[200], tok[2048]; int p = port, t = secure, ok = up && up_gen == gen && f;
         snprintf(h, sizeof h, "%s", host); snprintf(tok, sizeof tok, "%s", ok ? token : "");
         pthread_mutex_unlock(&lk);
         size_t n = 0; uint8_t *img = NULL;
@@ -820,7 +948,7 @@ static void *image_thread(void *arg)
             if (e.proxy[0]) { urlenc(a, sizeof a, e.proxy); snprintf(path, sizeof path, "/imageproxy/%s?size=%d&fmt=jpeg", a, size); }
             else { urlenc(a, sizeof a, e.path); urlenc(b, sizeof b, a); urlenc(a, sizeof a, e.provider);   /* the path encoded twice, as the frontend does */
                    snprintf(path, sizeof path, "/imageproxy?path=%s&provider=%s&size=%d&fmt=jpeg", b, a, size); }
-            img = http_get(h, p, path, tok, &n);
+            img = http_get(h, p, t, path, tok, &n);
         }
         wipe(tok, sizeof tok);
         char head[64]; snprintf(head, sizeof head, "img %s %zu %d", key, img ? n : 0, size);   /* the size: which of the UI's wants */
@@ -927,9 +1055,10 @@ void mass_ui(const char *line_in)
     if (!isup) { ui("merr Music Assistant is not connected"); return; }
     sscanf(rest, "%127s %599[^\n]", a1, a2);
     if (!strcmp(cmd, "mplay")) {
-        if (!has_q) { ui("merr This Echo has no queue in Music Assistant yet"); return; }
         int radio = !strcmp(a1, "radio"); char e[3700];
         if (strcmp(a1, "play") && strcmp(a1, "next") && strcmp(a1, "add") && strcmp(a1, "replace") && !radio) return;
+        if (!has_q && has_me) { hold_tap(line); return; }    /* asked again, played by its answer (issue #222) */
+        if (!has_q) { no_queue_said(); return; }
         /* radio: from schema 34 a radio playlist of the item (radio_mode is deprecated: music_assistant_client 1.7.1
          * turns it into one itself), before it the flag */
         char seed[700]; int rp = radio && schema >= 34;
@@ -976,6 +1105,8 @@ void mass_ui(const char *line_in)
         snprintf(x, sizeof x, "{\"player_id\":%s,\"volume_level\":%d}", ld, v);
         send_cmd(K_CMD, 0, "players/cmd/group_volume", x);
     } else if (!strcmp(cmd, "mhere")) {
+        if (!a1[0]) return;
+        if (!has_q && has_me) { hold_tap(line); return; }
         if (!has_q) return;
         char src[96] = "", e[600];
         pthread_mutex_lock(&lk);
@@ -1010,17 +1141,19 @@ void mass_peer(const char *ip)
     pthread_mutex_unlock(&lk);
 }
 
-/* -2: a token and no address; -3: the token kept for another address; -4 https (the API is plain ws on 8095 here).  The page sends the address it showed (the
+/* -2: a token and no address; -3: the token kept for another address (http:// and https:// of one host are two).  The page sends the address it showed (the
  * server that played here, mass_status_json "found") when none was typed: never one that came after, which the user did
  * not see.  A token goes only to the address it was given with: a new address takes it again */
 int mass_set(const char *u, const char *t)
 {
     pthread_mutex_lock(&lk);
     char nu[sizeof url]; snprintf(nu, sizeof nu, "%s", u ? u : "");
+    { char *e = strstr(nu, "://"); if (e) for (char *c = nu; c < e; c++) *c = (char)tolower((unsigned char)*c); }   /* (tls_url) */
     int tok = t && !strcmp(t, "-") ? 0 : t && t[0] ? 1 : token[0] != 0;
     if (tok && !nu[0]) { pthread_mutex_unlock(&lk); return -2; }
+    /* against the stored address as written: an older build's "HTTPS://host" ran as ws:// 8095 (tls_url), and taken as
+     * "https://host" the kept token would go to wss:// 443, which it was never given for (a review of this, 2026-11-26) */
     if (tok && !(t && t[0]) && strcmp(nu, url)) { pthread_mutex_unlock(&lk); return -3; }
-    if (!strncmp(nu, "https://", 8) || !strncmp(nu, "wss://", 6)) { pthread_mutex_unlock(&lk); return -4; }   /* plain only */
     char ou[sizeof url], ot[sizeof token]; memcpy(ou, url, sizeof url); memcpy(ot, token, sizeof token);
     memcpy(url, nu, sizeof url);
     if (t && !strcmp(t, "-")) wipe(token, sizeof token);
@@ -1035,7 +1168,7 @@ int mass_set(const char *u, const char *t)
     pthread_mutex_lock(&wslk);
     if (wsopen) shutdown(w.fd, SHUT_RDWR);                     /* the session sees the new settings at once */
     pthread_mutex_unlock(&wslk);
-    fprintf(stderr, "mass: %s, %s\n", u && u[0] ? u : "server found by itself", token[0] ? "a token" : "no token");
+    log_private("mass: %s, %s", u && u[0] ? u : "server found by itself", token[0] ? "a token" : "no token");      /* (the address the owner entered) */
     return rc;
 }
 

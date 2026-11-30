@@ -29,6 +29,7 @@ const RING_PLACES = [
   { id: 'setup', group: 'Setup', label: 'Not set up yet', help: 'Until Home Assistant has adopted the Echo.' },
   { id: 'reset', group: 'Setup', label: 'Factory reset', help: 'While the action button is held for a reset.' },
   { id: 'login', group: 'Setup', label: 'Page login', help: 'While a browser waits for the action button to log in to this page.' },
+  { id: 'plugin', group: 'Setup', label: 'Plugin install', help: 'While a plugin\'s install waits for the action button to accept what the plugin may do.' },
 ];
 const RING_TALKER = 10.5;              // where stock's listening ring points at turn 0: its light-blue pair, LEDs 10 and 11
 // The Echo Show has no ring: a band along the bottom of its screen shows the designs (ring_band.c), flattened and never
@@ -262,13 +263,13 @@ function ringImage(px, s, talker) {
 // so a tile shows it.  As fractions of a square canvas, for the designer's targets too
 const BAND_BOX = { x0: 0.04, x1: 0.96, top: 0.27, y0: 0.63, y1: 0.73 };
 // the band's colours left to right, w of them, as ring_band.c unroll() draws them: each LED a twelfth of the width,
-// running into the next over the middle 40 % between them
+// running into the next along the whole span between their centres, on a smoothstep
 function bandColours(px, w) {
   const n = px.length, out = new Array(w);
   for (let x = 0; x < w; x++) {
     const f = ((x + 0.5) * n) / w - 0.5, i = Math.floor(f), u = f - i;
     const a = px[bandLed(Math.max(0, i), n)], b = px[bandLed(Math.min(n - 1, i + 1), n)];
-    const k = Math.max(0, Math.min(1, (u - 0.5) * 2.5 + 0.5));
+    const k = u * u * (3 - 2 * u);
     out[x] = [0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * k);
   }
   return out;
@@ -1378,7 +1379,7 @@ function grainPattern(x) {
 
 // what a packshot shows first, of the animations a pack sets: the ones seen most
 const SHOT_ORDER = ['listen', 'think', 'talk', 'error', 'timer', 'mute', 'volume', 'dnd', 'unmute', 'call_in', 'call_live', 'identify',
-  'bt_pairing', 'call_out', 'call_end', 'setup', 'reset', 'login', 'end', 'timer_short', 'assist_volume'];
+  'bt_pairing', 'call_out', 'call_end', 'setup', 'reset', 'login', 'plugin', 'end', 'timer_short', 'assist_volume'];
 const SHOT_FONT = '"Inter", "SF Pro Display", -apple-system, "Segoe UI Variable Display", "Segoe UI", Roboto, "Helvetica Neue", system-ui, sans-serif';
 
 // a design at a share of its run (0..1), by time

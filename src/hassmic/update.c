@@ -9,9 +9,9 @@
  * (keys/release.conf names it; a fork's own: secrets/fork.conf) comes with every build and install; root checks the
  * signature against it from the copy that runs or the system partition (scripts/system/main.sh) before anything is
  * installed, and falls back to the factory copy if the new one does not stay up, as for a push.  So the download itself
- * needs no trust: GitHub over HTTPS, through the firmware's own libcurl 7.50.1 (dlopen'ed: OpenSSL and the system CA
- * store, /system/etc/security/cacerts, have GitHub's roots).  Its sockets are opened by us, as the group the egress
- * lock lets out (net_socket); libcurl's own would only reach the LAN.
+ * needs no trust: GitHub over HTTPS, through http.c on hassmic's own TLS (tls.c: the system CA store,
+ * /system/etc/security/cacerts, has GitHub's roots).  Its sockets are opened as the group the egress lock lets out
+ * (net_socket); a plain one would only reach the LAN.
  *
  * Looked at a minute after start, then every 6 hours, on a change of channel and when Home Assistant asks (the
  * entity's "check").  Release: /releases/latest, the newest that is not a prerelease.  Beta: the highest version among
@@ -23,23 +23,22 @@
  */
 #include "update.h"
 #include <ctype.h>
-#include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 #include "board.h"
 #include "core.h"
+#include "http.h"
 #include "net.h"
 #include "ota.h"
+#include "plugin.h"
+#include "sources.h"
 
-#ifdef RELEASE
-#define CURRENT VERSION                 /* a build CI published (Makefile RELEASE) */
-#else
-#define CURRENT VERSION "+" BUILD
-#endif
+#define CURRENT VERSION_NAME            /* (core.h) */
 /* The Makefile passes UPDATE_REPO (keys/release.conf, or a fork's secrets/fork.conf); this, as keys/release.conf, only
  * for a build outside it (an editor's) */
 #ifndef REPO
@@ -51,9 +50,22 @@
 
 const char *const update_channels[3] = { "off", "beta", "release" };
 
-/* tests point these at a local server */
-static const char *api_base(void) { const char *e = getenv("HASSMIC_UPDATE_API"); return e ? e : "https://api.github.com/repos/" REPO; }
-static const char *dl_base(void) { const char *e = getenv("HASSMIC_UPDATE_DOWNLOAD"); return e ? e : "https://github.com/" REPO "/releases/download"; }
+/* The owner's own server where the settings page names one (sources.c, issue #175: GitHub or a Forgejo/Gitea), else
+ * this project's releases; tests point the default at a local server */
+static const char *api_base(char *b, size_t cap)
+{
+    const char *e = getenv("HASSMIC_UPDATE_API");
+    if (sources_update_urls(b, cap, NULL, 0)) return b;
+    return e ? e : "https://api.github.com/repos/" REPO;
+}
+static const char *dl_base(char *b, size_t cap)
+{
+    const char *e = getenv("HASSMIC_UPDATE_DOWNLOAD");
+    if (sources_update_urls(NULL, 0, b, cap)) return b;
+    return e ? e : "https://github.com/" REPO "/releases/download";
+}
+/* what the summary and the log call it */
+static const char *server_name(void) { return sources_update_urls(NULL, 0, NULL, 0) ? "the update server" : "GitHub"; }
 
 static pthread_mutex_t ulock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ucond = PTHREAD_COND_INITIALIZER;
@@ -62,93 +74,96 @@ static struct update_state st = { .current = CURRENT, .latest = CURRENT };      
 static char tag[64];                                    /* ulock: tag of st.latest; "" until a look found one */
 static void (*notify)(void);
 
-/* ---------------------------------------------------------------- libcurl, from the firmware */
+/* ---------------------------------------------------------------- the fetch (http.c) */
 
-enum { OPT_WRITEDATA = 10001, OPT_URL = 10002, OPT_USERAGENT = 10018, OPT_TIMEOUT = 13, OPT_LOW_SPEED_LIMIT = 19,
-       OPT_LOW_SPEED_TIME = 20, OPT_NOPROGRESS = 43, OPT_FAILONERROR = 45, OPT_FOLLOWLOCATION = 52, OPT_XFERINFODATA = 10057,
-       OPT_MAXREDIRS = 68, OPT_CONNECTTIMEOUT = 78, OPT_NOSIGNAL = 99, OPT_OPENSOCKETFUNCTION = 20163,
-       OPT_OPENSOCKETDATA = 10164, OPT_PROTOCOLS = 181, OPT_REDIR_PROTOCOLS = 182, OPT_WRITEFUNCTION = 20011,
-       OPT_XFERINFOFUNCTION = 20219, INFO_RESPONSE_CODE = 0x200002, PROTO_HTTP_S = 1 | 2, CURLE_HTTP_RETURNED_ERROR = 22 };
-struct curl_sockaddr { int family, socktype, protocol; unsigned addrlen; };     /* followed by the address; unused here */
+struct buf { unsigned char *p; size_t n, cap, max; int progress, over, code; long long total;
+             const char *const *hdrs; int lan; };      /* update_fetch_lan's: headers to send; plain HTTP, no redirect, 200 only */
 
-static struct {
-    void *(*init)(void);
-    int (*setopt)(void *, int, ...);
-    int (*perform)(void *);
-    void (*cleanup)(void *);
-    int (*getinfo)(void *, int, ...);
-    const char *(*strerror)(int);
-} curl;
-
-static int curl_load(void)
+/* The final answer's head: 4xx and 5xx end it (libcurl's FAILONERROR, as before), and another Echo's port answers 200
+ * or nothing (a redirect's own answer is none) */
+static int on_head(void *arg, int status, long long length)
 {
-    static int done, ok; void *h;
-    if (done) return ok;
-    done = 1;
-    if (!(h = dlopen("libcurl.so", RTLD_NOW)) && !(h = dlopen("libcurl.so.4", RTLD_NOW))) {    /* Echo; PC */
-        fprintf(stderr, "update: no libcurl (%s)\n", dlerror()); return 0;
-    }
-    curl.init = (void *(*)(void))dlsym(h, "curl_easy_init");
-    curl.setopt = (int (*)(void *, int, ...))dlsym(h, "curl_easy_setopt");
-    curl.perform = (int (*)(void *))dlsym(h, "curl_easy_perform");
-    curl.cleanup = (void (*)(void *))dlsym(h, "curl_easy_cleanup");
-    curl.getinfo = (int (*)(void *, int, ...))dlsym(h, "curl_easy_getinfo");
-    curl.strerror = (const char *(*)(int))dlsym(h, "curl_easy_strerror");
-    return ok = curl.init && curl.setopt && curl.perform && curl.cleanup && curl.getinfo && curl.strerror;
-}
-
-struct buf { unsigned char *p; size_t n, cap, max; int progress; };
-
-static size_t on_data(char *d, size_t size, size_t n, void *arg)
-{
-    struct buf *b = arg; size_t len = size * n;
-    if (b->n + len > b->max) return 0;                  /* aborts the transfer */
-    if (b->n + len + 1 > b->cap) {
-        size_t cap = (b->n + len + 1) * 2; unsigned char *p = realloc(b->p, cap);
-        if (!p) return 0;
-        b->p = p; b->cap = cap;
-    }
-    memcpy(b->p + b->n, d, len); b->n += len; b->p[b->n] = 0;
-    return len;
-}
-
-static int on_progress(void *arg, int64_t total, int64_t now, int64_t ut, int64_t un)
-{
-    struct buf *b = arg; (void)ut; (void)un;
-    if (!b->progress || total <= 0) return 0;
-    float pct = 100.0f * (float)now / (float)total; int tell;
-    pthread_mutex_lock(&ulock);
-    tell = pct - st.progress >= 5 || (pct >= 100 && st.progress < 100);
-    if (tell) st.progress = pct;
-    pthread_mutex_unlock(&ulock);
-    if (tell && notify) notify();
+    struct buf *b = arg;
+    b->total = length;
+    if (status >= 400 || (b->lan && status != 200)) { b->code = status; return 1; }
     return 0;
 }
 
-static int on_socket(void *arg, int purpose, struct curl_sockaddr *a) { (void)arg; (void)purpose; return net_socket(a->family, a->socktype, a->protocol); }
-
-/* GET URL into B (at most MAX bytes); 0, or -1 with the reason in ERR.  QUICK: the page waits for the answer */
-static int fetch(const char *url, struct buf *b, size_t max, int progress, int quick, char *err, size_t cap)
+static int on_data(void *arg, const void *d, size_t len)
 {
-    void *h; int rc; long code = 0;
-    b->n = 0; b->max = max; b->progress = progress;
-    if (!curl_load() || !(h = curl.init())) { snprintf(err, cap, "no libcurl on this device"); return -1; }
-    curl.setopt(h, OPT_URL, url);
-    curl.setopt(h, OPT_USERAGENT, "hassmic/" CURRENT);   /* GitHub's API refuses requests without one */
-    curl.setopt(h, OPT_PROTOCOLS, (long)PROTO_HTTP_S); curl.setopt(h, OPT_REDIR_PROTOCOLS, (long)PROTO_HTTP_S);
-    curl.setopt(h, OPT_FOLLOWLOCATION, 1L); curl.setopt(h, OPT_MAXREDIRS, 5L);     /* downloads redirect to a CDN */
-    curl.setopt(h, OPT_FAILONERROR, 1L); curl.setopt(h, OPT_NOSIGNAL, 1L);
-    curl.setopt(h, OPT_CONNECTTIMEOUT, quick ? 10L : 20L); curl.setopt(h, OPT_TIMEOUT, quick ? 15L : 900L);
-    curl.setopt(h, OPT_LOW_SPEED_LIMIT, 512L); curl.setopt(h, OPT_LOW_SPEED_TIME, 60L);
-    curl.setopt(h, OPT_WRITEFUNCTION, on_data); curl.setopt(h, OPT_WRITEDATA, b);
-    curl.setopt(h, OPT_XFERINFOFUNCTION, on_progress); curl.setopt(h, OPT_XFERINFODATA, b); curl.setopt(h, OPT_NOPROGRESS, 0L);
-    curl.setopt(h, OPT_OPENSOCKETFUNCTION, on_socket); curl.setopt(h, OPT_OPENSOCKETDATA, NULL);
-    rc = curl.perform(h);
-    curl.getinfo(h, INFO_RESPONSE_CODE, &code);
-    curl.cleanup(h);
-    if (rc == CURLE_HTTP_RETURNED_ERROR) snprintf(err, cap, "HTTP %ld from %s", code, url);
-    else if (rc) snprintf(err, cap, "%s: %s", url, curl.strerror(rc));
+    struct buf *b = arg;
+    if (b->n + len > b->max) { b->over = 1; return 1; } /* ends the transfer */
+    if (b->n + len + 1 > b->cap) {
+        size_t cap = (b->n + len + 1) * 2; unsigned char *p = realloc(b->p, cap);
+        if (!p) return 1;
+        b->p = p; b->cap = cap;
+    }
+    memcpy(b->p + b->n, d, len); b->n += len; b->p[b->n] = 0;
+    if (b->progress && b->total > 0) {
+        float pct = 100.0f * (float)b->n / (float)b->total; int tell;
+        pthread_mutex_lock(&ulock);
+        tell = pct - st.progress >= 5 || (pct >= 100 && st.progress < 100);
+        if (tell) st.progress = pct;
+        pthread_mutex_unlock(&ulock);
+        if (tell && notify) notify();
+    }
+    return 0;
+}
+
+/* GET URL into B (at most MAX bytes); 0, or -1 with the reason in ERR.  SECS: all the time the transfer has, from
+ * the name lookup to the last byte (15: the page waits for the answer; LONG_S: a bundle over a slow link).  STOP set
+ * by another thread ends it within 250 ms (http.c), but for a name lookup (getaddrinfo), which ends with the
+ * resolver's timeouts */
+#define LONG_S 900
+/* UA: what the request says it is.  hassmic's own looks at GitHub's API name the version (GitHub refuses a request
+ * without one, and the version is what an update is about); update_fetch's, the plugin index's site, only "hassmic"
+ * (GitHub Pages needs none, and the index learns nothing of the Echo but its address and the file) */
+static int fetch(const char *url, struct buf *b, size_t max, int progress, long secs, const volatile int *stop, const char *ua, char *err, size_t cap)
+{
+    char why[300];
+    b->n = 0; b->max = max; b->progress = progress; b->over = 0; b->code = 0; b->total = -1;
+    if (secs < 1) secs = 1;
+    /* The first address may be plain HTTP (the tests' stand-ins; a site a fork names), a redirect only HTTPS: one to
+     * HTTP took whatever answered there for GitHub's (a review, 2026-11-21; the lists and the bundles are signed, but
+     * a package's bytes, the API's answer and what the page shows were not to come from anyone on the way).  GitHub's
+     * own redirects, the release assets' to their CDN, are HTTPS.  Another Echo's settings port (b->lan): plain HTTP
+     * and no redirect at all, through a plain socket, which the egress lock lets reach the local network only,
+     * whatever address a member's word named (a review of 6631974, 6; and 2026-11-21: a redirect was followed to any
+     * HTTPS address a member named) */
+    struct http r = { .url = url, .agent = ua, .headers = b->hdrs, .verify = 1, .stop = stop,
+                      .plain = b->lan, .lan = b->lan, .redirects = b->lan ? 0 : 5, .redirect_https = 1,
+                      .connect_s = secs <= 15 ? (secs < 10 ? (int)secs : 10) : 20, .total_s = (int)secs,
+                      .low_s = 60, .low_bytes = 512, .head = on_head, .data = on_data, .arg = b };
+    int rc = http_run(&r, why, sizeof why);
+    if (b->code) snprintf(err, cap, "HTTP %d from %s", b->code, url);
+    else if (rc == HTTP_CANCELLED) snprintf(err, cap, "cancelled");
+    else if (rc && b->over) snprintf(err, cap, "%s: more than %zu bytes", url, max);
+    else if (rc) snprintf(err, cap, "%s: %s", url, why);
     return rc ? -1 : 0;
+}
+
+/* The same fetch for plugin_fetch.c (docs/plugins.md 5.6 has the two share it), as "hassmic" with no version: URL into *DATA (the caller's to
+ * free, a NUL after its *LEN bytes), at most MAX bytes; 0, or -1 with why in ERR ("HTTP <code> from ..." when the
+ * server answered: reached, as update_probe counts it).  SECS: all the time it has (fetch).
+ * STOP (may be NULL): set by another thread, the transfer ends within 250 ms (fetch says when it does not).
+ * Blocks; no lock held. */
+int update_fetch(const char *url, size_t max, long secs, const volatile int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
+{
+    struct buf b = { 0 }; int rc;
+    rc = fetch(url, &b, max, 0, secs, stop, "hassmic", err, cap);
+    if (rc || !b.p) { free(b.p); *data = NULL; *len = 0; if (!rc) snprintf(err, cap, "%s: an empty answer", url); return -1; }
+    *data = b.p; *len = b.n;
+    return 0;
+}
+
+int update_fetch_lan(const char *url, const char *const *hdrs, size_t max, long secs, unsigned char **data, size_t *len, char *err, size_t cap)
+{
+    struct buf b = { 0 }; int rc;
+    b.hdrs = hdrs; b.lan = 1;
+    rc = fetch(url, &b, max, 0, secs, NULL, "hassmic", err, cap);
+    if (rc || !b.p) { free(b.p); *data = NULL; *len = 0; if (!rc) snprintf(err, cap, "%s: an empty answer", url); return -1; }
+    *data = b.p; *len = b.n;
+    return 0;
 }
 
 /* ---------------------------------------------------------------- the few fields of GitHub's answer */
@@ -261,9 +276,9 @@ static void set_failed(const char *what, const char *why)
 /* newest on channel CH into st; 0 if found */
 static int look(int ch)
 {
-    char url[400], err[300], t[64], page[192], body[1024], *notes = body; struct buf b = { 0 }; int found;
-    snprintf(url, sizeof url, ch == UPDATE_RELEASE ? "%s/releases/latest" : "%s/releases?per_page=10", api_base());
-    if (fetch(url, &b, 1u << 20, 0, 0, err, sizeof err)) {
+    char url[400], err[300], t[64], page[192], body[1024], *notes = body, ab[300]; struct buf b = { 0 }; int found;
+    snprintf(url, sizeof url, ch == UPDATE_RELEASE ? "%s/releases/latest" : "%s/releases?per_page=10", api_base(ab, sizeof ab));
+    if (fetch(url, &b, 1u << 20, 0, LONG_S, NULL, "hassmic/" CURRENT, err, sizeof err)) {
         set_failed("could not look for updates", strstr(err, "HTTP 404") && ch == UPDATE_RELEASE ? "no release published yet" : err);
         free(b.p); return -1;
     }
@@ -284,7 +299,7 @@ static int look(int ch)
         if (!json_get(rs, re, "body", body, sizeof body)) body[0] = 0;
     }
     free(b.p);
-    if (!found) { set_failed("could not look for updates", ch == UPDATE_BETA ? "nothing published yet" : "unexpected answer from GitHub"); return -1; }
+    if (!found) { char w[60]; snprintf(w, sizeof w, "unexpected answer from %s", server_name()); set_failed("could not look for updates", ch == UPDATE_BETA ? "nothing published yet" : w); return -1; }
     if (!version_ok(t)) { set_failed("could not look for updates", "a release with an unexpected tag"); return -1; }
     while (isspace((unsigned char)*notes)) notes++;
     pthread_mutex_lock(&ulock);
@@ -303,7 +318,7 @@ static int look(int ch)
 
 static void install(int ch)
 {
-    char url[400], err[300], t[64], res[256]; struct buf b = { 0 }, s = { 0 };
+    char url[400], err[300], t[64], res[256], db[300]; struct buf b = { 0 }, s = { 0 }; uint8_t pk[32]; int own, unchecked = sources_update_unchecked();
     if (look(ch)) return;
     pthread_mutex_lock(&ulock);
     snprintf(t, sizeof t, "%s", tag);
@@ -313,14 +328,25 @@ static void install(int ch)
     if (same) { fprintf(stderr, "update: %s runs already, nothing to install\n", CURRENT); return; }
     if (notify) notify();
     fprintf(stderr, "update: downloading %s for %s\n", t, board.codename);
-    snprintf(url, sizeof url, "%s/%s/hassmic-%s.bundle", dl_base(), t, board.codename);
-    if (fetch(url, &b, MAX_BUNDLE, 1, 0, err, sizeof err)) { set_failed("download failed", err); goto out; }
-    snprintf(url, sizeof url, "%s/%s/hassmic-%s.bundle.sig", dl_base(), t, board.codename);
-    if (fetch(url, &s, 64, 0, 0, err, sizeof err)) { set_failed("download failed", err); goto out; }
-    if (s.n != 64) { set_failed("download failed", "the signature is not 64 bytes"); goto out; }
-    if (ota_handoff(b.p, b.n, s.p, res, sizeof res)) { set_failed("not installed", res + (strncmp(res, "FAILED ", 7) ? 0 : 7)); goto out; }
+    snprintf(url, sizeof url, "%s/%s/hassmic-%s.bundle", dl_base(db, sizeof db), t, board.codename);
+    if (fetch(url, &b, MAX_BUNDLE, 1, LONG_S, NULL, "hassmic/" CURRENT, err, sizeof err)) { set_failed("download failed", err); goto out; }
+    if (unchecked) {
+        /* No signature check (Sources, the owner's word with the action button): none is fetched, whatever the
+         * server has; hassmic's own key signs what came, the key root was told to trust (sources.c) */
+        if (!(s.p = malloc(64)) || sources_update_sign(b.p, b.n, s.p)) { set_failed("not installed", "hassmic's own key for updates without a signature check is missing"); goto out; }
+        s.n = 64;
+        fprintf(stderr, "update: %s downloaded and NOT CHECKED (Sources: no signature check), signed with hassmic's own key for root\n", t);
+    } else {
+        snprintf(url, sizeof url, "%s/%s/hassmic-%s.bundle.sig", dl_base(db, sizeof db), t, board.codename);
+        if (fetch(url, &s, 64, 0, LONG_S, NULL, "hassmic/" CURRENT, err, sizeof err)) { set_failed("download failed", err); goto out; }
+        if (s.n != 64) { set_failed("download failed", "the signature is not 64 bytes"); goto out; }
+    }
+    /* (nothing of the plugins' to do first: a hassmic update never breaks a plugin, sdk/PROTOCOL.md "Versions") */
+    own = sources_update_key(pk);
+    if (ota_handoff(b.p, b.n, s.p, own ? pk : NULL, res, sizeof res)) { set_failed("not installed", res + (strncmp(res, "FAILED ", 7) ? 0 : 7)); goto out; }
     pthread_mutex_lock(&ulock);
-    snprintf(st.summary, sizeof st.summary, "%s installed, restarting", st.latest);    /* root restarts us in 2 s */
+    /* root restarts us in 2 s */
+    snprintf(st.summary, sizeof st.summary, "%s installed, restarting", st.latest);
     st.progress = 100;
     pthread_mutex_unlock(&ulock);
 out:
@@ -379,12 +405,12 @@ int update_channel(int ch)
  * what fails is name lookup, connecting or TLS. */
 int update_probe(char *err, size_t cap)
 {
-    char url[400], why[300]; struct buf b = { 0 }; int rc;
-    snprintf(url, sizeof url, "%s/releases?per_page=1", api_base());
-    rc = fetch(url, &b, 1u << 20, 0, 1, why, sizeof why);
+    char url[400], why[300], ab[300]; struct buf b = { 0 }; int rc;
+    snprintf(url, sizeof url, "%s/releases?per_page=1", api_base(ab, sizeof ab));
+    rc = fetch(url, &b, 1u << 20, 0, 15, NULL, "hassmic/" CURRENT, why, sizeof why);
     free(b.p);
     if (rc && strstr(why, "HTTP ") == why) rc = 0;
-    if (rc) { size_t ul = strlen(url); snprintf(err, cap, "%s", strncmp(why, url, ul) ? why : why + ul + 2); fprintf(stderr, "update: GitHub not reachable: %s\n", why); }
+    if (rc) { size_t ul = strlen(url); snprintf(err, cap, "%s", strncmp(why, url, ul) ? why : why + ul + 2); fprintf(stderr, "update: %s not reachable: %s\n", server_name(), why); }
     return rc ? -1 : 0;
 }
 
