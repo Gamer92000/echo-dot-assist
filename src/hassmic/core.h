@@ -74,6 +74,9 @@ struct proto {
     /* may be NULL: the IPv4 addresses (network order) of Home Assistant's links, at most max: the keyed ones where a
      * device key is set, else every subscribed one (radio.c lets these in) */
     int (*peers)(uint32_t *addr, int max);
+    void (*alarms_changed)(void);               /* may be NULL: the Echo's alarms (alarms.h) or the next one changed */
+    void (*alarm)(const char *event);           /* may be NULL: an alarm rang, was snoozed, stopped, set... (core_alarm_events) */
+    void (*say)(const char *text);              /* may be NULL: have the server speak this on the Echo (an alarm request's answer) */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 
@@ -265,10 +268,22 @@ int    core_timer_next(char *name, size_t cap, unsigned *total, long long *left_
  * or what is left (paused).  The count */
 struct core_timer { char name[64]; unsigned total; int active; long long end_ms, left_ms; };
 int    core_timers_running(struct core_timer *t, int max);
-void   core_alarm_stop(const char *why);                    /* every ringing timer; why: for the log */
 /* Lock held.  A "stop" another Echo heard ends the ring here (ringstop.c): as stop_word would, a run this Echo's own wake
  * word opened over the ring is dropped (listening) or starts none (its round still runs) */
 void   core_alarm_stop_elsewhere(const char *why);
+void   core_alarm_stop(const char *why);                    /* every ringing timer and alarm; why: for the log */
+/* The Echo's own alarms (alarms.h) ring with the timers.  Snooze (lock held): the alarms ringing come back in their
+ * snooze time, timers ringing with them ring on; 0 if no alarm rang */
+int    core_alarm_snooze(const char *why);
+int    core_alarm_ringing(void);                            /* no lock needed: an alarm (not only timers) rings */
+/* their settings (lock held): CORE_ALARM_RING minutes a ring lasts (0 until stopped), _SNOOZE minutes, _RAMP seconds to
+ * full volume, _LOUDER points of volume a minute it gets louder after that (0, the default: never), _KEYS 0 the volume keys snooze / 1 they set the volume, _VOICE answer alarm requests here, _SOUND a
+ * TIMER_SOUND_* (refused without its file).  set INT_MIN (or < 0 for the sound) reads */
+enum { CORE_ALARM_RING, CORE_ALARM_SNOOZE, CORE_ALARM_RAMP, CORE_ALARM_KEYS, CORE_ALARM_VOICE, CORE_ALARM_SOUND, CORE_ALARM_LOUDER };
+int    core_alarm_setting(int which, int set);
+void   core_alarms_changed(void);                           /* any thread, any lock: the alarms' list or their wording changed */
+extern const char *const core_alarm_events[];               /* the "Alarm" event entity's types */
+extern const int core_alarm_nevents;
 int    core_transcript(const char *text);                   /* speech to text's result: 1 if it stopped a ring ("stop",
                                                                or anything with core_timer_stop_any), a Drop In or music
                                                                ("stop"); run cancelled: drop the rest of it */
