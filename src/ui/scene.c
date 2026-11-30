@@ -471,6 +471,17 @@ void scene_top(struct scene *s, const char *pkg, long long now)
     if (!is_home(pkg)) scene_active(s, "%s in front", pkg);     /* (here: scene_prepare draws nothing behind an app, and
                                                                    the log would not say what ended the clock) */
     front_tell(s);
+    /* Kiosk Satellite in front by itself while another home app is chosen: root's kiosk helper wakes the app's content
+     * provider at every satellite start, and the app then opens its own screen (Show 5, 2026-11-30: over Echo-Wall,
+     * "from uid" its own).  Nobody asked for it (no launch of ours named it: the drawer's row would), so the home app
+     * comes back, within the home relaunch's budget (not where the home app does not start: then any screen will do) */
+    if (kiosk[0] && eq(pkg, kiosk) && home_chosen && s->home[0] && !eq(s->home, kiosk) && !s->home_broken && !eq(s->leaving_pkg, kiosk)
+        && !drawer_open(s) && now - s->relaunch[2] > 60000) {
+        send(s, "log %s came up by itself over the home app %s: the home app back", kiosk, s->home);
+        s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
+        launch(s, s->home, "contract:");
+        return;
+    }
     if (!is_home(pkg)) {                                        /* the app is in front: what held its place goes */
         if (s->face_after) { s->view = V_FACE; s->face_after = 0; }
         s->leaving_until = 0;

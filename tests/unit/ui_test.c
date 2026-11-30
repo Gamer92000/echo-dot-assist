@@ -1306,6 +1306,14 @@ int main(int argc, char **argv)
     { int x, y, nl0 = nlaunched; hit_mid(A_DR_HOME, -1, &x, &y); tap(x, y); run(600);
       assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/home:")); }
 
+    /* Kiosk Satellite in front by itself (root's helper woke it) while Echo-Wall is the home app: the home app back;
+     * opened from the drawer's row it stays */
+    FRESH(); msg("kiosk me.jxl.kiosk_satellite"); msg("home org.example.wall"); run(100); scene_top(S, "org.example.wall", now); run(4000);
+    { int nl0 = nlaunched; now += 61000; scene_top(S, "me.jxl.kiosk_satellite", now); run(100);
+      assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/contract:"));
+      scene_top(S, "org.example.wall", now); run(4000);
+      launch(S, "me.jxl.kiosk_satellite", NULL); int nl1 = nlaunched; now += 61000; scene_top(S, "me.jxl.kiosk_satellite", now); run(100);
+      assert(nlaunched == nl1); }
     printf("frames %d, dirty %.0f px a frame on average; drawing dirty-only %.3f ms a frame (worst %.3f), whole %.3f ms\n",
            frames, (double)drawn_px / frames, t_inc / frames * 1000, worst * 1000, t_full / frames * 1000);
     scene_free(S);
