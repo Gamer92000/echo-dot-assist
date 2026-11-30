@@ -98,7 +98,8 @@ class EchoLocalCallCard extends HTMLElement {
   getCardSize() { return 5; }
   static getStubConfig(hass) {
     const s = Object.keys(hass.states).find((k) => /^sensor\..*_drop_in$/.test(k));
-    return { echo: s ? s.slice(7, -8).replace(/_/g, '-') : 'echo-dot-3-000000' };
+    const cam = Object.keys(hass.states).find((k) => k.startsWith('camera.') && hass.states[k].attributes.shows_video !== undefined);
+    return { echo: s ? s.slice(7, -8).replace(/_/g, '-') : 'echo-dot-3-000000', ...(cam ? { camera: cam } : {}) };
   }
 
   render() {

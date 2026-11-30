@@ -59,8 +59,11 @@ class EchoLocalCoordinator(DataUpdateCoordinator[dict]):
         except EchoAuthError as e:
             raise ConfigEntryAuthFailed(str(e)) from e
         except EchoError as e:
-            if self.data is None:
-                return {"camera": {}}               # an older build (404, unsigned): no camera
+            # an older build answers 404, or unsigned: no camera.  Anything else at the first look (the Echo restarting
+            # under an update as Home Assistant starts) is no answer: the entry is set up again later, not left without
+            # its camera for good
+            if self.data is None and ("404" in str(e) or "signature" in str(e)):
+                return {"camera": {}}
             raise UpdateFailed(str(e)) from e
 
     async def run(self, what) -> None:
