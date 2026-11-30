@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Echo Show: switch between apps from the drawer, pulled from the top over any app (this fork)
+
+- **The drawer has a row of your apps**: every app you installed on the Echo Show (not Android's own, not the home
+  app, which Home opens), along a row that scrolls sideways. Tap one: the drawer goes and the app comes, the app you
+  pulled the drawer over staying on the screen until the new one is in front.
+- **A swipe down from the top over an app opens the drawer without taking rows from the app**: a touch that starts in
+  the middle of the top edge is held back from the app until it shows what it is. A pull is the drawer's alone, a
+  tap or a sideways swipe reaches the app from its start, and a touch anywhere else goes to the app at once. The 16
+  black rows along the top that a pull needed before are gone where this works (it needs Android's uinput; elsewhere
+  they stay). The drawer opens from a third of the way down and shuts from a tenth up, or with a light flick.
+
 ## 2026-11-29 — Echo Local: an Echo set up from Home Assistant in one go (this fork)
 
 - **Echo Local, a Home Assistant integration in `custom_components/echo_local`, adds an Echo with one click and one
