@@ -3485,7 +3485,7 @@ let massCtl = null, homeCtl = null;
 // pieces, then install, which root's apps.sh does with Android's pm).  Only on an Echo with Android: elsewhere the
 // card stays hidden
 const APK_PIECE = 262144;                                    // apps.h APPS_CHUNK
-let appsBox = null, appsMsg = null, appsBusy = false;
+let appsBox = null, appsMsg = null, appsBusy = false, getBox = null, appsNow = [];
 function appsCard() {
   appsBox = h('div'); appsMsg = h('p', { class: 'help' });
   const file = h('input', { type: 'file', accept: '.apk,application/vnd.android.package-archive', class: 'hidden' });
@@ -3493,9 +3493,9 @@ function appsCard() {
     cardHead('Apps', 'Apps you installed beside the home app', 'box', h('div', { class: 'ringd-headbtns' },
       h('button', { class: 'small', onclick: () => file.click() }, icon('up'), 'Add app…'), file),
       'An app added here (an APK file: a 32-bit ARM build, armeabi-v7a, for Android 7.1) appears in the drawer\'s row of apps by itself: pull down from the middle of the top edge of the screen, over any app, and tap it. The Echo\'s firewall keeps everything but hassmic on your own network, so an app reaches the internet only once its Internet switch is on here, and nothing on your network can reach an app until its Network switch is on (then only the ports that app itself listens on, from your own network: a DLNA renderer, a cast receiver). Amazon\'s own apps can never be. The Echo Local integration in Home Assistant can add and remove apps too.'),
-    appsBox, appsMsg);
+    appsBox, appsMsg, getBox = h('div', { class: 'apps-get' }));
   file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) apkAdd(f, card); };
-  loadApps(card).catch(() => {});
+  loadApps(card).then(() => loadGet(card)).catch(() => {});
   return card;
 }
 
@@ -3522,12 +3522,44 @@ async function loadApps(card) {
       h('div', { class: 'app-sw' }, h('label', {}, toggle('net', 'Internet', a.net), h('span', { class: 'help' }, 'Internet')),
         h('label', {}, toggle('lan', 'Open ports: devices on your network may connect to this app', a.lan), h('span', { class: 'help' }, 'Open ports'))));
   });
+  appsNow = d.apps;
   appsBox.replaceChildren(...(rows.length ? rows : [h('p', { class: 'help' }, 'No apps installed yet.')]));
   if (!appsBusy) appsMsg.textContent = apkState(d.install || {});
   return d;
 }
 
 // root installs or removes in the background (5 to 30 s): asked until it says
+// The apps made for this screen, fetched by the Echo itself (apkget.c): the newest release from GitHub, its signer checked
+// against the one the Echo knows, then installed as any APK here.  Nothing of it passes through this browser
+const GET_SAYS = { looking: 'Looking for the newest release…', downloading: 'Downloading', checking: 'Checking who signed it…', installing: 'Installing…' };
+async function loadGet(card) {
+  if (!getBox) return;
+  let d;
+  try { d = (await echo.call('GET', '/api/apps/get')).json(); } catch (e) { return; }
+  const g = d.get || {}, busy = ['looking', 'downloading', 'checking'].includes(g.state);
+  const rows = (d.apps || []).map((a) => {
+    const have = appsNow.find((x) => x.package === a.package), mine = g.id === a.id;
+    let sub = a.about;
+    if (mine && busy) sub = `${GET_SAYS[g.state]}${g.state === 'downloading' && g.progress ? ` ${g.progress} %` : ''}${g.version ? ` (${g.version})` : ''}`;
+    else if (mine && g.state === 'failed') sub = `Not installed: ${g.error}`;
+    const b = h('button', { class: 'small', disabled: busy || appsBusy, onclick: () => apkGet(a, card) }, icon('up'), have ? 'Update' : 'Install');
+    return infoRow(a.name, have ? `${sub} · installed, version ${have.version}` : sub, null, [b]);
+  });
+  getBox.replaceChildren(h('div', { class: 'sub-head' }, 'Get apps made for this screen'), ...rows);
+  if (busy) setTimeout(() => loadGet(card), 1000);
+  else if (g.state === 'installing' && !appsBusy) {               /* handed to root: its answer as for an upload */
+    appsBusy = true;
+    try { appsMsg.textContent = 'Installing…'; appsMsg.textContent = apkState(await apkWait(card)); } catch (e) { appsMsg.textContent = ''; toast(errText(e)); }
+    appsBusy = false; loadGet(card);
+  }
+}
+
+async function apkGet(a, card) {
+  if (!await ask({ title: `Install ${a.name}?`, ok: 'Install', body: `The Echo fetches the newest ${a.name} from its GitHub releases, checks that its developer signed it (the Echo knows who), and installs it. ${a.about}.` })) return;
+  try { await echo.call('POST', '/api/apps/get', a.id); } catch (e) { toast(errText(e)); return; }
+  loadGet(card);
+}
+
 async function apkWait(card) {
   for (let i = 0; i < 90; i++) {
     await sleep(1000);

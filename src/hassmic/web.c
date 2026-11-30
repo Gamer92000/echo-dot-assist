@@ -61,6 +61,8 @@
 #include "video.h"
 #include "artifacts.h"
 #include "apps.h"
+#include "json.h"
+#include "apkget.h"
 #include "kiosk.h"
 #include "procnet.h"
 #include "net.h"
@@ -4616,6 +4618,29 @@ static void apps_api(int fd, struct req *r)
         if (e == -2) respond_sjson(fd, r, 409, "{\"error\":\"an install or removal is under way\"}");
         else if (e) respond_sjson(fd, r, 500, "{\"error\":\"cannot write the APK\"}");
         else respond_sjson(fd, r, 200, "{\"ok\":true}");
+        return;
+    }
+    /* the apps made for the screen, fetched by the Echo itself (apkget.h): GET what they are and what a fetch does,
+     * POST "<id>" fetches and installs the newest release (its signer checked against the one pinned) */
+    if (!strcmp(sub, "/get")) {
+        char o[4096]; size_t n = 0;
+        if (write) {
+            char id[32] = "", e[120], ej[160];
+            if (r->body) sscanf(r->body, "%31s", id);
+            if (apkget_start(id, e, sizeof e)) { jesc(ej, sizeof ej, e); snprintf(o, sizeof o, "{\"error\":\"%s\"}", ej); respond_sjson(fd, r, 409, o); }
+            else respond_sjson(fd, r, 200, "{\"ok\":true}");
+            return;
+        }
+        n += (size_t)snprintf(o + n, sizeof o - n, "{\"apps\":[");
+        for (int i = 0; i < apkget_napps && n < sizeof o; i++) {
+            char ab[600]; json_esc(ab, sizeof ab, apkget_apps[i].about);
+            n += (size_t)snprintf(o + n, sizeof o - n, "%s{\"id\":\"%s\",\"name\":\"%s\",\"package\":\"%s\",\"about\":%s}", i ? "," : "",
+                                  apkget_apps[i].id, apkget_apps[i].name, apkget_apps[i].package, ab);
+        }
+        if (n < sizeof o) n += (size_t)snprintf(o + n, sizeof o - n, "],\"get\":");
+        if (n < sizeof o) n += apkget_json(o + n, sizeof o - n);
+        if (n < sizeof o) n += (size_t)snprintf(o + n, sizeof o - n, "}");
+        respond_sjson(fd, r, 200, o);
         return;
     }
     if (write && !strcmp(sub, "/uninstall")) {

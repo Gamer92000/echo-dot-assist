@@ -43,6 +43,12 @@ What changed for people using the Echo, newest first. Details and measurements a
   it; stopping the camera no longer holds up the settings or the buttons for up to 2 seconds. Echo Local tells every
   viewer when the camera's stream ends, a slow one too.
 
+## 2026-11-30 — Echo Show: Echo-Wall and Kiosk Satellite installed from the settings page (this fork)
+
+- **The Apps card has "Get apps made for this screen"**: Install (or Update) Echo-Wall or Kiosk Satellite, and the Echo
+  fetches the newest release from the app's GitHub releases itself, checks that the app's own developer signed it (it
+  knows who: a file signed by anyone else is refused before it is installed), and installs it. No PC, no adb.
+
 ## 2026-11-30 — Echo Show: Echo-Wall as the home app again, with the Echo's login and its words and rings (this fork)
 
 - **The home app contract is back**: an app made for hassmic (Echo-Wall) gets Home Assistant's address and a login of
