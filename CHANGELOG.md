@@ -16,6 +16,14 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Echo Local's panel works in the Home Assistant app and over HTTPS**: each Echo's settings page comes through Home
   Assistant now, for administrators, instead of from the Echo's own address (which an HTTPS page may not show).
 
+## 2026-11-30 — Echo Show: apps added, opened to the internet and removed from the settings page (this fork)
+
+- **The settings page's Screen page has an Apps card** again: add an app from an APK file (a 32-bit ARM build for
+  Android 7.1), remove one, and two switches per app. **Internet**: the Echo's firewall keeps every app off the
+  internet until this is on. **Network**: devices on your network reach the ports that app listens on (a DLNA
+  renderer, a cast receiver), from your own network only. Amazon's apps can never be let out, and the home app cannot
+  be removed from here. Apps added appear in the drawer's row of apps.
+
 ## 2026-11-29 — Echo Show: switch between apps from the drawer, pulled from the top over any app (this fork)
 
 - **The drawer has a row of your apps**: every app you installed on the Echo Show (not Android's own, not the home

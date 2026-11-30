@@ -49,6 +49,7 @@ TESTS = [
     ("sendspin", [PY, "tests/fake_ma_sendspin.py"]),
     ("sendspin-9", [PY, "tests/fake_ma_sendspin.py", "--legacy"]),
     ("wifi", [PY, "tests/fake_web_wifi.py"]),
+    ("apps", [PY, "tests/fake_web_apps.py"]),
     ("wifi-join", [PY, "tests/fake_wifi_join.py"]),
     ("wifi-roam", [PY, "tests/fake_wifi_roam.py"]),
     ("volumes", [PY, "tests/fake_ha_volumes.py"]),

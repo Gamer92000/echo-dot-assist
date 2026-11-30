@@ -136,12 +136,13 @@ a = [x for x in sys.argv[1:] if x not in ("-w", "--noflush")]
 if sys.argv[0].endswith("-restore"):
     for l in sys.stdin.read().split("\n"):
         if l.startswith(":hassmic_out"): s["chains"] = ["hassmic_out"]; cmd(["-F", "hassmic_out"])
+        elif l.startswith(":hassmic_apps"): s["chains"].append("hassmic_apps"); cmd(["-F", "hassmic_apps"])
         elif l.startswith(":hassmic_in"): s["chains"].append("hassmic_in"); cmd(["-F", "hassmic_in"])
         elif l.startswith(":hassmic_self"): s["chains"].append("hassmic_self"); cmd(["-F", "hassmic_self"])
         elif l.startswith(":INPUT"): s["pol"] = l.split()[1]
         elif l[:2] in ("-A", "-D", "-I"): cmd(l.split())
 elif a[:1] == ["-S"]:
-    if a[1:] in (["hassmic_out"], ["hassmic_in"], ["hassmic_self"]): print("\n".join(["-N " + a[1]] + [r for r in s["rules"] if r.startswith("-A " + a[1] + " ")]))
+    if a[1:] in (["hassmic_out"], ["hassmic_in"], ["hassmic_self"], ["hassmic_apps"]): print("\n".join(["-N " + a[1]] + [r for r in s["rules"] if r.startswith("-A " + a[1] + " ")]))
     elif a[1:] == ["OUTPUT"]: print("\n".join(["-P OUTPUT ACCEPT"] + [r for r in s["rules"] if r.startswith("-A OUTPUT ")]))
     elif a[1:] == ["INPUT"]: print("\n".join(["-P INPUT " + s["pol"]] + [r for r in s["rules"] if r.startswith("-A INPUT ")]))
     else: print("\n".join(["-P INPUT " + s["pol"]] + s["rules"]))
