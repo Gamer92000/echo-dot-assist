@@ -122,7 +122,7 @@ int main(int argc, char **argv)
       take = 0; }
     buttons_multi_press(0);
     unlink(argv[1]);
-    int a0 = actions, e0 = events;
+    a0 = actions; int e0 = events;
     sw(SW_CAMERA_LENS_COVER, 1); settle();
     check(lens == 1 && lens_calls == 1 && actions == a0 && events == e0, "the lens cover closed: the camera told, no key");
     sw(SW_CAMERA_LENS_COVER, 0); settle();

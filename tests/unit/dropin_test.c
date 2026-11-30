@@ -70,6 +70,18 @@ static int held, holding;                           /* held: core_call waits; ho
 #define TOLD_MAX 64
 static struct { int st, shown; } heard[TOLD_MAX]; static atomic_int nheard;
 static atomic_int results;
+/* video.c's and camera.c's, which this test does not link: no screen to show a picture, no camera to send one */
+int  video_present(void) { return 0; }
+void video_show(int gen, int type, long long pts_us, const uint8_t *data, size_t len) { (void)gen; (void)type; (void)pts_us; (void)data; (void)len; }
+void video_self(int gen, int type, long long pts_us, const uint8_t *data, size_t len) { (void)gen; (void)type; (void)pts_us; (void)data; (void)len; }
+void video_blur(int gen, int ms) { (void)gen; (void)ms; }
+void video_stop(int gen) { (void)gen; }
+void video_self_stop(int gen) { (void)gen; }
+int  camera_present(void) { return 0; }
+int  camera_begin_call(const char **why, int kbps) { (void)kbps; *why = "absent"; return -1; }
+int  camera_next(int id, int *type, long long *pts_us, uint8_t **data, size_t *len, int wait_ms) { (void)id; (void)type; (void)pts_us; (void)data; (void)len; (void)wait_ms; return -1; }
+void camera_end(int id) { (void)id; }
+
 void core_call(int who, int st, const char *peer, int outgoing)
 {
     (void)peer; (void)outgoing;
