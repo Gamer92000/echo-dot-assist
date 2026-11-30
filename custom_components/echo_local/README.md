@@ -25,8 +25,13 @@ no browser waits for the Echo's button. The page is plain HTTP on your network: 
 the browser shows no such page inside it, and the panel links to it in a tab instead (that tab asks for the button the
 first time).
 
+**Drop In from a dashboard.** The card "Echo Drop In" (`type: custom:echo-local-call-card`, `echo: echo-show-5-5695c4`,
+the Echo's node as the panel lists it) calls the Echo through Home Assistant: its sound here, your microphone there,
+muted until you press Unmute (which needs Home Assistant over HTTPS or the app). It rings or connects as the Echo's
+"Drop In answers" setting says, and ends from either side. The users Echo Local makes for Echo screens get no call.
+
 **What travels how.** Echo Local talks to the Echo's settings page API as an approved browser does: every request and
-answer signed, Kiosk Satellite's password sealed. Kiosk Satellite's own API is plain HTTP (its "Use HTTPS" is off by
+answer signed, Kiosk Satellite's password sealed, a call's sound sealed both ways under keys of that call's. Kiosk Satellite's own API is plain HTTP (its "Use HTTPS" is off by
 default): its login token and the Home Assistant token Echo Local gives it cross your network as they would from
 the app's own admin page.
 

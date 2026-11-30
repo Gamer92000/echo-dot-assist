@@ -77,9 +77,15 @@ static struct {
     uint8_t esk[32], epk[32], key[32];
     long long since, sig_at, rx_at, live_at;
     int media;                                          /* call.c's generation while connected, -1 before */
+    int ha;                                             /* the far end is Home Assistant (web.c GET /api/call): no
+                                                         * messages, PCM frames through ha_out and dropin_ha_in */
+    uint32_t ha_seq;                                    /* the next frame's number from Home Assistant */
     /* the frames taken (on_audio): the newest number, and a bit per number RX_WIN back from it (bit 0 the newest) */
     uint32_t rx_hi, rx_seen; int rx_any;
 } c = { .media = -1 };
+/* Home Assistant's call (dropin_ha_*): this side's frames for web.c to take, 1 s; behind that, the oldest go (dl) */
+#define HAQ 50
+static uint8_t ha_out[HAQ][CALL_PCM_BYTES]; static unsigned ha_out_in, ha_out_out;
 /* call.c's jitter buffer is 32 frames: a frame further back is dropped there all the same */
 #define RX_WIN 32
 static struct { int left; long long at; uint8_t to[8]; uint8_t p[ARB_MSG_MAX]; size_t n; } bye;
@@ -165,6 +171,7 @@ static size_t msg(uint8_t *p, int kind, const char *reason)
 
 static void send_msg(int kind, const char *reason)
 {
+    if (c.ha) return;                                   /* Home Assistant's call has no Echo to tell */
     uint8_t p[ARB_MSG_MAX]; size_t n = msg(p, kind, reason);
     if (arb_tell(c.peer, p, n)) fprintf(stderr, "drop in: cannot send (no network)\n");
 }
@@ -194,12 +201,14 @@ static int derive(const uint8_t peer_epk[32])
 }
 
 static void send_audio(const uint8_t *frame, size_t len, uint32_t seq, void *arg);
+static void send_ha(const uint8_t *frame, size_t len, uint32_t seq, void *arg);
 
 static void go_live(long long now)
 {
     ev_push(DROPIN_LIVE, c.node, c.outgoing, c.outgoing ? DROPIN_R_CONNECTED : -1, 0);
     c.state = DROPIN_LIVE; c.live_at = c.rx_at = now; c.rx_any = 0; c.rx_seen = 0;
-    c.media = call_begin(CALL_DROPIN, CALL_CODEC_OPUS, send_audio, NULL);
+    c.media = c.ha ? call_begin(CALL_DROPIN, CALL_CODEC_PCM, send_ha, NULL)
+                   : call_begin(CALL_DROPIN, CALL_CODEC_OPUS, send_audio, NULL);
     fprintf(stderr, "drop in: connected with %s\n", c.node);
 }
 
@@ -215,12 +224,12 @@ static void end_call(const char *why, int tell, int result)
                 st.lost, st.late, st.gap_max);
     }
     else fprintf(stderr, "drop in: %s %s: %s\n", c.outgoing ? "call to" : "call from", c.node, why);
-    if (tell) {
+    if (tell && !c.ha) {
         bye.n = msg(bye.p, M_BYE, why); memcpy(bye.to, c.peer, 8);
         arb_tell(bye.to, bye.p, bye.n); bye.left = 2; bye.at = now_ms();
     }
     memcpy(ended[ended_n++ % 4], c.id, 8);
-    c.state = DROPIN_IDLE; c.gen++; c.keyed = 0; c.rang = 0;
+    c.state = DROPIN_IDLE; c.gen++; c.keyed = 0; c.rang = 0; c.ha = 0;
     /* The claim (call.h) stays Drop In's until the core has heard "idle" (tell_core): let go here, a plugin's call
      * could begin in the 20 ms before the loop tells the core, and this call's "idle" then took the ring, the sounds,
      * the screen and the music's pause away from it while it rang or heard the room (C1 of a review of fc43c40) */
@@ -231,7 +240,8 @@ static void end_call(const char *why, int tell, int result)
 static void fresh_call(const uint8_t peer[8], const char *node, uint32_t ip, int outgoing)
 {
     memset(&c.id, 0, sizeof c.id);
-    c.outgoing = outgoing; c.gen++; c.keyed = 0; c.rang = 0; c.invited = 0;
+    c.outgoing = outgoing; c.gen++; c.keyed = 0; c.rang = 0; c.invited = 0; c.ha = 0; c.ha_seq = 0;
+    ha_out_in = ha_out_out = 0;
     memcpy(c.peer, peer, 8); snprintf(c.node, sizeof c.node, "%s", node); c.ip = ip; c.port = 0;
     ws_random(c.esk, 32); crypto_x25519_public_key(c.epk, c.esk);
     c.since = c.sig_at = now_ms();
@@ -484,6 +494,88 @@ static void on_audio(const uint8_t *p, size_t n, const struct sockaddr_in *from)
     media = c.media;
     pthread_mutex_unlock(&dl);
     call_rx(media, seq, frame, n - 17 - 16);
+}
+
+/* ---------------------------------------------------------------- Home Assistant as the far end (web.c /api/call) */
+
+/* A call from Home Assistant (Echo Local's call card, docs/video-dropin.md in the fork that had it first): web.c's
+ * connection is the far end.  It rings or connects as a call from an Echo does (ask), the core shows it the same
+ * (core_call, peer "home-assistant"), and call.c carries its audio as for a plugin's call: PCM frames after the
+ * gate and the gain (CALL_CODEC_PCM), which web.c seals onto the connection, and the frames from it into call.c's
+ * jitter buffer.  The connection's frames, silence too, are its keepalive (LOST_MS) */
+
+/* call.c's sending side for Home Assistant's call: tx_mu held, takes dl, never calls into call.c */
+static void send_ha(const uint8_t *frame, size_t len, uint32_t seq, void *arg)
+{
+    (void)seq; (void)arg;
+    if (len != CALL_PCM_BYTES) return;
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.state == DROPIN_LIVE) {
+        if (ha_out_in - ha_out_out >= HAQ) ha_out_out++;
+        memcpy(ha_out[ha_out_in++ % HAQ], frame, CALL_PCM_BYTES);
+    }
+    pthread_mutex_unlock(&dl);
+}
+
+int dropin_ha_begin(char *err, size_t errsz)
+{
+    if (!running) { snprintf(err, errsz, "Drop In is not running on this Echo"); return -1; }
+    const char *no = core_call_refusal(1);                  /* before dl: core_lock comes first */
+    uint8_t none[8] = { 0 }; int gen = -1;
+    pthread_mutex_lock(&dl);
+    int other = call_claimed() != CALL_NOBODY && call_claimed() != CALL_DROPIN;
+    if (!enabled) snprintf(err, errsz, "Drop In is off there");
+    else if (no) snprintf(err, errsz, "%s", no);
+    else if (c.state || other) snprintf(err, errsz, "busy in another call");
+    else if (call_claim(CALL_DROPIN)) snprintf(err, errsz, "busy in another call");
+    else {
+        fresh_call(none, "home-assistant", 0, 0);
+        c.ha = 1; c.keyed = 1; ws_random(c.id, 8);
+        gen = c.gen;
+        c.rx_at = now_ms();
+        if (ask) { c.state = DROPIN_RINGING; ev_push(DROPIN_RINGING, c.node, 0, -1, 0);
+                   fprintf(stderr, "drop in: Home Assistant calls, ringing until the action button\n"); }
+        else { fprintf(stderr, "drop in: Home Assistant drops in\n"); answer(); }
+    }
+    if (gen < 0) fprintf(stderr, "drop in: call from Home Assistant refused: %s\n", err);
+    pthread_mutex_unlock(&dl);
+    return gen;
+}
+
+int dropin_ha_state(int gen)
+{
+    pthread_mutex_lock(&dl);
+    int st = c.ha && c.gen == gen ? c.state : DROPIN_IDLE;
+    pthread_mutex_unlock(&dl);
+    return st;
+}
+
+int dropin_ha_out(int gen, int16_t pcm[CALL_FRAME])
+{
+    int r = 0;
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.gen == gen && ha_out_out != ha_out_in) { memcpy(pcm, ha_out[ha_out_out++ % HAQ], CALL_PCM_BYTES); r = 1; }
+    pthread_mutex_unlock(&dl);
+    return r;
+}
+
+void dropin_ha_in(int gen, const int16_t pcm[CALL_FRAME])
+{
+    int media = -1; uint32_t seq = 0;
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.gen == gen) {
+        c.rx_at = now_ms();                             /* ringing too: it is still there */
+        if (c.state == DROPIN_LIVE) { media = c.media; seq = c.ha_seq++; }
+    }
+    pthread_mutex_unlock(&dl);
+    if (media >= 0) call_rx(media, seq, (const uint8_t *)pcm, CALL_PCM_BYTES);
+}
+
+void dropin_ha_end(int gen, const char *why)
+{
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.gen == gen) end_call(why, 0, -1);
+    pthread_mutex_unlock(&dl);
 }
 
 /* ---------------------------------------------------------------- the loop: audio in, retries, timeouts */

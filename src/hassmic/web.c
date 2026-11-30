@@ -103,6 +103,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
@@ -3979,6 +3980,108 @@ static void log_api(int fd, struct req *r)
     free(t);
 }
 
+/* A Drop In from Home Assistant (dropin.h dropin_ha_*; Echo Local's call.py and its call card): a signed GET, then
+ * this connection is the call, both ways: the head signed over the server's nonce (respond_s's MAC, the nonce as its
+ * body), each record sealed with ChaCha20-Poly1305 (the record's number per direction as the nonce's last 8 bytes, its
+ * 4-byte length as associated data) under a key of this call's and direction's,
+ *     SK = BLAKE2b-256 keyed with K over "hassmic call 1 <down|up>\n" <counter> "\n" <nonce, 16 bytes>
+ * down (Echo -> Home Assistant):  'S' <state: dropin_states[]>   on every change; "idle" last
+ *                                  'A' <320 samples s16le, 16 kHz> this side's mic, through the call's gate and gain
+ * up (Home Assistant -> Echo):    'A' <320 samples s16le>         to play; sent all along, silence too: the stream is
+ *                                                                  the call's keepalive (dropin.c LOST_MS)
+ *                                  'H'                             hung up
+ * The connection's end hangs up as well.  No pictures (the camera is not on this build). */
+#define CALL_REC_MAX 1024
+static int call_seal(int fd, const uint8_t sk[32], unsigned long long *seq, uint8_t type, const void *p, size_t n)
+{
+    uint8_t rec[4 + 1 + CALL_REC_MAX + 16], n12[12] = { 0 }; crypto_aead_ctx a;
+    size_t pl = 1 + n;
+    if (n > CALL_REC_MAX) return -1;
+    uint8_t *pt = rec + 4;                              /* sealed in place: crypto_aead_write takes the same buffer */
+    pt[0] = type; if (n) memcpy(pt + 1, p, n);
+    for (int i = 0; i < 4; i++) rec[i] = (uint8_t)((pl + 16) >> (8 * i));
+    for (int i = 0; i < 8; i++) n12[4 + i] = (uint8_t)(*seq >> (8 * i));
+    crypto_aead_init_ietf(&a, sk, n12);
+    crypto_aead_write(&a, rec + 4, rec + 4 + pl, rec, 4, pt, pl);
+    crypto_wipe(&a, sizeof a); (*seq)++;
+    return send_all(fd, rec, 4 + pl + 16);
+}
+
+static void call_key(uint8_t out[32], const uint8_t k[32], const char *dir, const char *ctr, const uint8_t nonce[16])
+{
+    crypto_blake2b_ctx ctx; char lb[32];
+    int l = snprintf(lb, sizeof lb, "hassmic call 1 %s\n", dir);
+    crypto_blake2b_keyed_init(&ctx, 32, k, 32);
+    crypto_blake2b_update(&ctx, (const uint8_t *)lb, (size_t)l);
+    crypto_blake2b_update(&ctx, (const uint8_t *)ctr, strlen(ctr)); crypto_blake2b_update(&ctx, (const uint8_t *)"\n", 1);
+    crypto_blake2b_update(&ctx, nonce, 16);
+    crypto_blake2b_final(&ctx, out);
+}
+
+static void call_api(int fd, const struct req *r)
+{
+    uint8_t pub[32], k[32], down[32], up[32], nonce[16], mac[16]; char nh[33], mh[33], h[600], why[96] = "";
+    crypto_blake2b_ctx ctx; int bad;
+    if (!signed_ok(r, 0) || unhex(pub, r->pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    pthread_mutex_lock(&lk); bad = session_key(k, pub); pthread_mutex_unlock(&lk);
+    if (bad) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    int gen = dropin_ha_begin(why, sizeof why);
+    if (gen < 0) { char o[160], w[100]; jesc(w, sizeof w, why); snprintf(o, sizeof o, "{\"error\":\"%s\"}", w); respond_sjson(fd, r, 409, o); crypto_wipe(k, sizeof k); return; }
+    ws_random(nonce, sizeof nonce); hex(nh, nonce, 16);
+    call_key(down, k, "down", r->ctr, nonce); call_key(up, k, "up", r->ctr, nonce);
+    crypto_blake2b_keyed_init(&ctx, 16, k, 32);
+    crypto_blake2b_update(&ctx, (const uint8_t *)"RESP\n", 5);
+    crypto_blake2b_update(&ctx, (const uint8_t *)r->ctr, strlen(r->ctr)); crypto_blake2b_update(&ctx, (const uint8_t *)"\n", 1);
+    crypto_blake2b_update(&ctx, (const uint8_t *)nh, 32);
+    crypto_blake2b_final(&ctx, mac); crypto_wipe(k, sizeof k); hex(mh, mac, 16);
+    int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/x-hassmic-call\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                      "X-HM-Nonce: %s\r\nX-HM-Mac: %s\r\n\r\n", nh, mh);
+    const char *end = "Home Assistant went";
+    unsigned long long dseq = 0, useq = 0; int last = -1, frames_in = 0, frames_out = 0;
+    uint8_t in[4 * (4 + 1 + CALL_REC_MAX + 16)], pt[1 + CALL_REC_MAX]; size_t have = 0;
+    if (send_all(fd, h, (size_t)hn)) goto done;
+    for (;;) {
+        int st = dropin_ha_state(gen), fail = 0;
+        if (st != last) { last = st; if (call_seal(fd, down, &dseq, 'S', dropin_states[st], strlen(dropin_states[st]))) break; }
+        if (st == DROPIN_IDLE) { end = NULL; break; }             /* ended here: the Echo's button, "hang up", lost */
+        int16_t pcm[320];
+        while (dropin_ha_out(gen, pcm)) { if (call_seal(fd, down, &dseq, 'A', pcm, sizeof pcm)) { fail = 1; break; } frames_out++; }
+        if (fail) break;
+        struct pollfd q = { fd, POLLIN, 0 };
+        int k2 = poll(&q, 1, 10);
+        if (k2 < 0 && errno != EINTR) break;
+        if (k2 <= 0) continue;
+        ssize_t got = recv(fd, in + have, sizeof in - have, MSG_DONTWAIT);
+        if (got == 0) break;
+        if (got < 0) { if (errno == EAGAIN || errno == EINTR) continue; break; }
+        have += (size_t)got;
+        size_t at = 0;
+        while (have - at >= 4) {
+            uint32_t n = (uint32_t)in[at] | (uint32_t)in[at + 1] << 8 | (uint32_t)in[at + 2] << 16 | (uint32_t)in[at + 3] << 24;
+            if (n < 1 + 16 || n > 1 + CALL_REC_MAX + 16) { fail = 1; break; }
+            if (have - at < 4 + n) break;
+            uint8_t n12[12] = { 0 }; crypto_aead_ctx a;
+            for (int i = 0; i < 8; i++) n12[4 + i] = (uint8_t)(useq >> (8 * i));
+            crypto_aead_init_ietf(&a, up, n12);
+            int ok = !crypto_aead_read(&a, pt, in + at + 4 + n - 16, in + at, 4, in + at + 4, n - 16);
+            crypto_wipe(&a, sizeof a);
+            if (!ok) { fprintf(stderr, "web: a call record not sealed by Home Assistant\n"); fail = 1; break; }
+            useq++;
+            size_t pl = n - 16;
+            if (pt[0] == 'A' && pl == 1 + 640) { int16_t f[320]; memcpy(f, pt + 1, 640); dropin_ha_in(gen, f); frames_in++; }
+            else if (pt[0] == 'H') { end = "Home Assistant hung up"; fail = 1; break; }
+            at += 4 + n;
+        }
+        if (fail) break;
+        memmove(in, in + at, have - at); have -= at;
+    }
+done:
+    if (end) dropin_ha_end(gen, end);
+    if (dropin_ha_state(gen) == DROPIN_IDLE && last != DROPIN_IDLE) call_seal(fd, down, &dseq, 'S', "idle", 4);   /* (it may hear it) */
+    crypto_wipe(down, sizeof down); crypto_wipe(up, sizeof up);
+    fprintf(stderr, "web: call from Home Assistant closed: %d frames in, %d out\n", frames_in, frames_out);
+}
+
 /* Online updates come from GitHub: a line of BODY that switches them on (from off) counts only once this Echo reached
  * it (update_probe), else it is turned into a comment and WHY says what failed.  Imports go the same way.  Before
  * core_lock: the probe takes up to 15 s.  Lines are read as settings_apply_text reads them (its first
@@ -4199,6 +4302,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/plugins", 12)) plugins_api(fd, &r);
     else if (!strncmp(r.path, "/api/ring", 9)) ring_api(fd, &r);
     else if (!strncmp(r.path, "/api/wifi", 9)) wifi_api(fd, &r);
+    else if (!strcmp(r.method, "GET") && !strcmp(r.path, "/api/call")) call_api(fd, &r);
     else if (!strcmp(r.path, "/api/radio")) radio_api(fd, &r);
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);

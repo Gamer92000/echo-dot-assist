@@ -5,6 +5,7 @@ one click (and one press of its button, which lets Home Assistant in), and that 
 - Drop In by voice (hassmic's blueprint and an automation of it);
 - Kiosk Satellite on an Echo Show, where it is installed: Home Assistant's address and a login of the Echo's own
   (ks.py);
+- Drop In from a dashboard: the "Echo Drop In" card (call.py, frontend/echo-local-call-card.js);
 - the sidebar's "Echo Local": every Echo's own settings page, framed, with no button to press per browser (panel.py).
 
 It talks to the Echo through its settings page API (api.py), as a browser approved there does."""
@@ -23,9 +24,9 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from . import ks, panel, setup as one_click
+from . import call, ks, panel, setup as one_click
 from .api import DEFAULT_PORT, Echo, EchoAuthError, EchoError
-from .const import CONF_KEY, DOMAIN, PANEL_PATH, PANEL_URL
+from .const import CALL_CARD_URL, CONF_KEY, DOMAIN, PANEL_PATH, PANEL_URL
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -38,9 +39,13 @@ class EchoLocalData:
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await panel.async_setup(hass)
+    await call.async_setup(hass)          # Drop In from a dashboard: the call card's websocket (call.py)
     fe = Path(__file__).parent / "frontend"
-    # only code: no login to fetch it; the panel's data comes over the websocket with its login
-    await hass.http.async_register_static_paths([StaticPathConfig(PANEL_URL, str(fe / "panel.js"), False)])
+    # only code: no login to fetch them; the panel's data and the call come over the websocket with its login
+    await hass.http.async_register_static_paths([StaticPathConfig(PANEL_URL, str(fe / "panel.js"), False),
+                                                 StaticPathConfig(CALL_CARD_URL, str(fe / "echo-local-call-card.js"), False)])
+    from homeassistant.components.frontend import add_extra_js_url
+    add_extra_js_url(hass, CALL_CARD_URL)           # on every dashboard (AudioWorklets: no legacy build)
     from homeassistant.components import panel_custom
     await panel_custom.async_register_panel(hass, frontend_url_path=PANEL_PATH, webcomponent_name="echo-local-panel",
                                             sidebar_title="Echo Local", sidebar_icon="mdi:speaker-wireless",

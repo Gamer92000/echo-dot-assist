@@ -6,3 +6,4 @@ CONF_NODE = "node"
 CONF_MAC = "mac"
 PANEL_PATH = "echo-local"               # the sidebar panel (frontend/panel.js): /echo-local
 PANEL_URL = "/echo_local/panel.js"
+CALL_CARD_URL = "/echo_local/echo-local-call-card.js"     # Drop In from a dashboard (call.py)

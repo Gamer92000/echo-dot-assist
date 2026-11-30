@@ -13,6 +13,11 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **The sidebar's "Echo Local" shows each Echo's own settings page**, with no button to press in each browser that
   opens it: Echo Local, which the Echo let in, lets the panel's browser in too. With Home Assistant over HTTPS the
   browser refuses a plain HTTP page inside it, and the panel opens the page in a tab instead.
+- **Drop In on an Echo from a dashboard**: the "Echo Drop In" card (`type: custom:echo-local-call-card`, `echo:` the
+  Echo's node) calls the Echo through Home Assistant and you talk with whoever is there. It rings or connects as a
+  Drop In from another Echo does (the "Drop In answers" setting), the Echo's button or "hang up" ends it, and your
+  microphone stays muted until you press Unmute. Sound only, and your microphone only where Home Assistant is opened
+  over HTTPS or in the app (browsers keep it from plain HTTP pages).
 
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 

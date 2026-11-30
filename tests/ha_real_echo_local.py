@@ -11,7 +11,9 @@ sets up by itself:
   its password (a stand-in of main.sh kiosk_provision: state/kiosk-provision taken and handed over), then gets
   ha.url, ha.token (a token Home Assistant takes), voice.enabled off and loadStartUrl; the password never in the log;
 - the panel's commands: the list, a browser key let in (it then reads the Echo's state signed), refused for a key that
-  is no key.
+  is no key;
+- Drop In from a dashboard: the card's websocket (call.py) to the Echo's /api/call, a tone up that plays on its Voip
+  stream, its microphone down, the hang-up; the Echo screen's own user refused.
 
 Same isolation and Home Assistant as tests/ha_real_dropin.py (build/ha-venv, unshare -rn)."""
 import asyncio, base64, hashlib, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile
@@ -202,6 +204,16 @@ async def run(tmp):
             except RuntimeError: bad = "refused"
             check(bad == "refused", "  a key that is no key refused")
 
+            # Drop In from a dashboard: the card's websocket (call.py) through to the Echo (web.c /api/call)
+            async with session.get(f"{hr.HA}/echo_local/echo-local-call-card.js") as r:
+                check(r.status == 200 and "echo-local-call-card" in await r.text(), "the call card served, no login needed (only code)")
+            await call_check(c, session, el["echo"], e)
+            if show:
+                # an Echo's own screen's user (ks.py) gets no call
+                async with session.get(f"{hr.HA}/api/echo_local/call/{el['echo']}",
+                                       headers={"Authorization": f"Bearer {ks.values['ha.token']}"}) as r:
+                    check(r.status == 403, f"  the Echo screen's own user is refused ({r.status})")
+
             # the same Echo set up again: nothing doubled
             await c.ws(type="echo_local/setup", echo=el["echo"])
             items = open(os.path.join(conf, "automations.yaml")).read()
@@ -219,6 +231,49 @@ async def run(tmp):
 
 
 async def _exists(p): return os.path.exists(p)
+
+
+async def call_check(c, session, node, e):
+    """the card's side of a call: signed path, states, 2 s of a 440 Hz tone up (it plays on the Echo's Voip stream),
+    the Echo's frames down, a hang-up; the Echo's log counts both"""
+    import math, struct, time
+    import aiohttp
+    p = (await c.ws(type="auth/sign_path", path=f"/api/echo_local/call/{node}", expires=30))["path"]
+    voip = os.path.join(e.state, "voip.raw")
+    before = os.path.getsize(voip) if os.path.exists(voip) else 0
+    ws = await session.ws_connect(f"{hr.HA}{p}")
+    states, down = [], 0
+    async def recv_until(cond, secs):
+        nonlocal down
+        end = time.monotonic() + secs
+        while time.monotonic() < end and not cond():
+            try: m = await ws.receive(timeout=max(0.05, end - time.monotonic()))
+            except asyncio.TimeoutError: break
+            if m.type == aiohttp.WSMsgType.TEXT: states.append(json.loads(m.data))
+            elif m.type == aiohttp.WSMsgType.BINARY and m.data[:1] == b"A" and len(m.data) == 641: down += 1
+            elif m.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE): break
+    await recv_until(lambda: {"state": "connected"} in states, 10)
+    check({"state": "connected"} in states, f"Drop In from the card: connected ({states})")
+    t0 = time.monotonic()
+    for i in range(100):                                    # 2 s, paced as the card does
+        f = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * (i * 320 + k) / 16000))) for k in range(320))
+        await ws.send_bytes(b"A" + f)
+        await recv_until(lambda: False, max(0.0, t0 + (i + 1) * 0.02 - time.monotonic()))
+    await recv_until(lambda: False, 0.5)
+    check(down >= 50, f"  the Echo's microphone comes down ({down} frames in ~2.5 s)")
+    await ws.send_str(json.dumps({"hangup": True}))
+    await recv_until(lambda: {"state": "idle"} in states, 5)
+    check({"state": "idle"} in states, "  hung up: idle")
+    await ws.close()
+    check(await hr.until(lambda: _has(e, "call from Home Assistant closed"), 5), "  the Echo closed its side")
+    import re
+    m = re.findall(r"call from Home Assistant closed: (\d+) frames in, (\d+) out", e.text())
+    check(m and int(m[-1][0]) >= 90, f"  the Echo took the card's frames ({m[-1] if m else None})")
+    raw = open(voip, "rb").read()[before:] if os.path.exists(voip) else b""
+    pcm = struct.unpack(f"<{len(raw) // 2}h", raw[: len(raw) // 2 * 2]) if raw else ()
+    loud = sum(1 for x in pcm if abs(x) > 2000)
+    check(loud > 8000, f"  and played the tone on its Voip stream ({len(raw)} bytes, {loud} loud samples)")
+    check("drop in: Home Assistant drops in" in e.text(), "  as a Drop In of Home Assistant's")
 
 
 def main():
