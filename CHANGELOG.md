@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-11-29 — Echo Local: an Echo set up from Home Assistant in one go (this fork)
+
+- **Echo Local, a Home Assistant integration in `custom_components/echo_local`, adds an Echo with one click and one
+  press of its button**, and then sets up the rest by itself: the Echo in ESPHome (so Music Assistant pairs with it,
+  as it already does for an Echo added to ESPHome by hand), Drop In by voice (the blueprint and an automation of it,
+  once), and on an Echo Show with Kiosk Satellite the app connected to Home Assistant (its address and a login made
+  for that Echo, its own voice assistant off). Kiosk Satellite's own setup page is not needed for that: Echo Local
+  switches on the app's remote admin through the Echo, which only the Echo can do.
+- **The sidebar's "Echo Local" shows each Echo's own settings page**, with no button to press in each browser that
+  opens it: Echo Local, which the Echo let in, lets the panel's browser in too. With Home Assistant over HTTPS the
+  browser refuses a plain HTTP page inside it, and the panel opens the page in a tab instead.
+
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
 - **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured

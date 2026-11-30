@@ -1387,8 +1387,9 @@ static size_t hello_json(char *o, size_t cap, int members)
     char p[65], name[160], node[160], nt[NOTE_MAX * 2 + 8]; size_t n;    /* no control characters in it: 2 bytes a byte at most */
     hex(p, pk, 32); jesc(name, sizeof name, core_name); jesc(node, sizeof node, core_node_name());
     pthread_mutex_lock(&note_lk); jesc(nt, sizeof nt, note); pthread_mutex_unlock(&note_lk);
-    n = (size_t)snprintf(o, cap, "{\"name\":\"%s\",\"node\":\"%s\",\"note\":\"%s\",\"model\":\"%s\",\"codename\":\"%s\",\"version\":\"%s\",\"pub\":\"%s\",\"start\":\"%s\",\"port\":%d",
-                         name, node, nt, board.model, board.codename, VERSION, p, start_id, core_web_port);
+    n = (size_t)snprintf(o, cap, "{\"name\":\"%s\",\"node\":\"%s\",\"note\":\"%s\",\"model\":\"%s\",\"codename\":\"%s\",\"version\":\"%s\",\"pub\":\"%s\",\"start\":\"%s\",\"port\":%d,\"api\":%d",
+                         name, node, nt, board.model, board.codename, VERSION, p, start_id, core_web_port,
+                         core_port);    /* api: the protocol's port (-p; ESPHome's 26053), for Echo Local's ESPHome entry */
     /* no action button (board.action_combo): the page names what stands in for it */
     if (board.action_combo && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"action\":\"volume_keys\"");
     if (members && n < cap) { n += (size_t)snprintf(o + n, cap - n, ",\"members\":"); if (n < cap) n += arb_members_json(o + n, cap - n); }
@@ -4084,6 +4085,52 @@ static void handle(int fd)
         else if (!strcmp(t, "end")) { dropin_hangup("settings page"); respond_sjson(fd, &r, 200, "{\"dropin\":\"ended\"}"); }
         else if (dropin_call(t, e, sizeof e)) { jesc(ej, sizeof ej, e); snprintf(o, sizeof o, "{\"error\":\"%s\"}", ej); respond_sjson(fd, &r, 409, o); }
         else respond_sjson(fd, &r, 200, "{\"dropin\":\"calling\"}");
+    }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/clients/add")) {
+        /* Body "<browser key hex> <label>": a browser let in by a client that is already in with this Echo's own button
+         * (Echo Local, custom_components/echo_local: its panel frames this page, and the frame's key would otherwise
+         * wait for the button in every browser that opens the panel).  It comes in as a voucher's browser does
+         * (button 0): what only the button's browsers may do stays theirs.  The caller vouches with all it can do
+         * already: an approved client reads and changes every setting, so this lets in no one it could not act for */
+        uint8_t who[32]; char lab[64] = "", h[65], kh[65] = ""; struct client *c; int ok = 0;
+        if (!signed_ok(&r, 1) || unhex(pub, r.pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        if (r.body && r.blen >= 64) { memcpy(kh, r.body, 64); kh[64] = 0; }         /* (unhex: the key alone, the label after it) */
+        if (!r.body || r.blen < 64 || (r.blen > 64 && r.body[64] != ' ') || unhex(who, kh, 32)) { respond_sjson(fd, &r, 400, "{\"error\":\"key\"}"); free(r.body); return; }
+        if (r.blen > 65) snprintf(lab, sizeof lab, "%.*s", (int)(r.blen - 65 < sizeof lab - 1 ? r.blen - 65 : sizeof lab - 1), r.body + 65);
+        for (char *p = lab; *p; p++) if ((unsigned char)*p < 0x20 || *p == '"' || *p == '\\') *p = ' ';
+        pthread_mutex_lock(&lk);
+        if ((c = client_of(pub)) && c->button) { add_client(who, lab[0] ? lab : "Home Assistant panel", 0); ok = 1; }
+        pthread_mutex_unlock(&lk);
+        hex(h, who, 32);
+        if (!ok) respond_sjson(fd, &r, 403, "{\"error\":\"only a client let in with this Echo's button may let in another\"}");
+        else { fprintf(stderr, "web: browser %.8s let in by a client of the button's (%s)\n", h, lab[0] ? lab : "Home Assistant panel"); respond_sjson(fd, &r, 200, "{\"login\":\"approved\"}"); }
+    }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/provision")) {
+        /* Body: Kiosk Satellite's remote admin password, sealed (unseal: the page is plain HTTP), from Echo Local.  The
+         * app starts its remote API (port 2324) only once a password is set, and only the adb shell may set one from
+         * outside the app (its ProvisionActivity refuses other apps).  So root does it: state/kiosk-provision, taken by
+         * main.sh kiosk_tick, which builds the app's JSON itself from the letters and digits it reads, nothing else.
+         * Echo Local then logs in to the app and sets the rest (ha.url, ha.token) through the app's own API */
+        char hx[200]; uint8_t sealed[96], pw[97]; int n = -1, bad = 0; size_t pl = 0;
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        snprintf(hx, sizeof hx, "%.*s", (int)(r.blen < sizeof hx - 1 ? r.blen : sizeof hx - 1), r.body ? r.body : "");
+        hx[strcspn(hx, " \r\n")] = 0;
+        memset(pw, 0, sizeof pw);
+        if (!kiosk_app()) { respond_sjson(fd, &r, 409, "{\"error\":\"Kiosk Satellite is not installed\"}"); free(r.body); return; }
+        if ((n = unhex_any(sealed, sizeof sealed, hx)) < 0 || unseal(&r, sealed, (size_t)n, pw)) bad = 1;
+        else {
+            pw[n] = 0; pl = strlen((char *)pw);         /* (zeros after it: padding) */
+            if (pl < 16 || pl > 64) bad = 1;
+            for (size_t i = 0; i < pl; i++) if (!isalnum(pw[i])) bad = 1;
+        }
+        if (bad) respond_sjson(fd, &r, 400, "{\"error\":\"a password of 16 to 64 letters and digits, sealed\"}");
+        else {
+            char p[300];
+            snprintf(p, sizeof p, "%s/kiosk-provision", state_dir());
+            if (statefile_write(p, 0600, pw, pl)) respond_sjson(fd, &r, 500, "{\"error\":\"cannot write it\"}");
+            else { fprintf(stderr, "web: Kiosk Satellite's remote admin asked for (root sets it)\n"); respond_sjson(fd, &r, 200, "{\"provision\":\"asked\"}"); }
+        }
+        crypto_wipe(pw, sizeof pw); crypto_wipe(sealed, sizeof sealed);
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/reset")) {       /* body "reset": not by a stray request */
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }

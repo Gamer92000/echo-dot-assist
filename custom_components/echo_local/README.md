@@ -1,0 +1,34 @@
+# Echo Local
+
+A Home Assistant integration for Echos running hassmic. Copy `custom_components/echo_local` into Home Assistant's
+`config/custom_components/` (or add this repository to HACS as an integration) and restart Home Assistant.
+
+**Adding an Echo.** Echos announce themselves: Settings › Devices & services lists each one as "Echo Local" under
+Discovered. Press **Add**, then the Echo's action button (on an Echo Show: both volume keys together) within a minute,
+then **Submit**. That is the only press. Echo Local then sets up, each once:
+
+- **ESPHome**: the Echo in Home Assistant's ESPHome integration (voice satellite, media player, every entity). Home
+  Assistant hands Music Assistant the Echo's pairing token, and Music Assistant pairs with it by itself.
+- **Drop In by voice**: hassmic's blueprint (`blueprints/automation/hassmic/drop_in.yaml`) and an automation of it,
+  "Echo Drop In by voice", in `automations.yaml`. Delete the automation to do without it; Echo Local does not add it
+  back unless you press **Set up again**.
+- **Kiosk Satellite** (an Echo Show where `scripts/kiosk-install.sh` installed it): the app's remote admin switched on
+  with a password Echo Local keeps (the Echo's root does that: the app takes a password from outside only through the
+  adb shell), then, through the app's own API on port 2324, Home Assistant's address, a login of a Home Assistant user
+  made for this Echo ("<Echo> kiosk", local only, not an administrator unless the options say so; removed with the
+  entry), and the app's voice assistant off: the Echo is the voice satellite. The options (Configure) say which
+  dashboard it starts on, or switch this off.
+
+**The panel.** The sidebar's **Echo Local** (administrators) lists the Echos and shows each one's own settings page,
+with what was set up above it and **Set up again**. A browser that opens the page there is let in by Echo Local, so
+no browser waits for the Echo's button. The page is plain HTTP on your network: with Home Assistant opened over HTTPS
+the browser shows no such page inside it, and the panel links to it in a tab instead (that tab asks for the button the
+first time).
+
+**What travels how.** Echo Local talks to the Echo's settings page API as an approved browser does: every request and
+answer signed, Kiosk Satellite's password sealed. Kiosk Satellite's own API is plain HTTP (its "Use HTTPS" is off by
+default): its login token and the Home Assistant token Echo Local gives it cross your network as they would from
+the app's own admin page.
+
+Tests: `tests/ha_real_echo_local.py` (a real Home Assistant, build/ha-venv; `make DEVICE=checkers build/hassmic-host`
+copied to `build/hassmic-host-checkers` for the Kiosk Satellite part).

@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Echo Local (custom_components/echo_local) in a real Home Assistant against build/hassmic-host-checkers (an Echo Show
+5's board on the PC; `make DEVICE=checkers build/hassmic-host` copied there, else the Dot's build/hassmic-host and no
+Kiosk Satellite): the Echo added through the config flow and its action button (SIGUSR2), and what that one click
+sets up by itself:
+
+- the Echo in ESPHome (an entry of esphome for it, its device with hassmic's entities);
+- Drop In by voice: the blueprint in blueprints/automation/hassmic/ and one automation of it, made once (an Echo
+  added again finds it there);
+- Kiosk Satellite: a stand-in of the app's remote API on 127.0.0.1:2324 that answers logins only once "root" set
+  its password (a stand-in of main.sh kiosk_provision: state/kiosk-provision taken and handed over), then gets
+  ha.url, ha.token (a token Home Assistant takes), voice.enabled off and loadStartUrl; the password never in the log;
+- the panel's commands: the list, a browser key let in (it then reads the Echo's state signed), refused for a key that
+  is no key.
+
+Same isolation and Home Assistant as tests/ha_real_dropin.py (build/ha-venv, unshare -rn)."""
+import asyncio, base64, hashlib, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ha_real_dropin as hr
+from ha_real_dropin import check
+
+ROOT = hr.ROOT
+SHOW = os.path.join(ROOT, "build", "hassmic-host-checkers")
+WEB = 26200
+
+
+def api_module():
+    """Echo Local's own client (api.py), as the browser key's stand-in: aiohttp and cryptography only"""
+    spec = importlib.util.spec_from_file_location("el_api", os.path.join(ROOT, "custom_components", "echo_local", "api.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+
+class FakeKiosk:
+    """Kiosk Satellite's remote API as far as Echo Local uses it (docs: kiosksatellite.com/docs/remote-api/)"""
+    def __init__(self):
+        self.password = None
+        self.values = {"ha.url": "", "ha.token": "", "ha.auto_login": False, "voice.enabled": True, "remote.enabled": False}
+        self.tokens, self.commands, self.patches = set(), [], []
+
+    async def start(self):
+        from aiohttp import web
+        app = web.Application()
+        app.router.add_post("/api/login", self.login)
+        app.router.add_get("/api/settings", self.get)
+        app.router.add_patch("/api/settings", self.patch)
+        app.router.add_post("/api/commands/{name}", self.command)
+        self.runner = web.AppRunner(app); await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", 2324).start()
+
+    def authed(self, req):
+        return req.headers.get("Authorization", "")[7:] in self.tokens
+
+    async def login(self, req):
+        from aiohttp import web
+        j = await req.json()
+        if not self.password or j.get("password") != self.password:
+            return web.json_response({"error": "invalid password"}, status=401)
+        t = base64.b16encode(os.urandom(8)).decode(); self.tokens.add(t)
+        return web.json_response({"token": t})
+
+    async def get(self, req):
+        from aiohttp import web
+        if not self.authed(req): return web.json_response({"error": "auth"}, status=401)
+        return web.json_response({"settings": [{"key": k, "value": "" if k == "ha.token" else v, "secret": k == "ha.token"}
+                                               for k, v in self.values.items()], "subpageHints": {}})
+
+    async def patch(self, req):
+        from aiohttp import web
+        if not self.authed(req): return web.json_response({"error": "auth"}, status=401)
+        j = await req.json(); self.patches.append(j); self.values.update(j)
+        return web.json_response({"ok": True})
+
+    async def command(self, req):
+        from aiohttp import web
+        if not self.authed(req): return web.json_response({"error": "auth"}, status=401)
+        self.commands.append(req.match_info["name"])
+        return web.json_response({"ok": True})
+
+
+async def fake_root(state, ks):
+    """main.sh kiosk_provision's stand-in: the request taken, letters and digits only, the app's password set"""
+    p = os.path.join(state, "kiosk-provision")
+    while True:
+        if os.path.exists(p):
+            pw = "".join(c for c in open(p).read(64) if c.isalnum()); os.unlink(p)
+            if len(pw) >= 16: ks.password = pw; ks.values["remote.enabled"] = True
+        await asyncio.sleep(0.2)
+
+
+def write_config(conf):
+    os.makedirs(os.path.join(conf, ".storage"))
+    shutil.copytree(os.path.join(ROOT, "custom_components", "echo_local"), os.path.join(conf, "custom_components", "echo_local"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    open(os.path.join(conf, "configuration.yaml"), "w").write(
+        "homeassistant:\n  name: Test\n  unit_system: metric\n  time_zone: UTC\n  latitude: 0\n  longitude: 0\n  elevation: 0\n"
+        "  country: DE\n  internal_url: http://127.0.0.1:%d\napi:\nconfig:\nonboarding:\nconversation:\nfrontend:\n"
+        "automation: !include automations.yaml\nlogger:\n  default: warning\n  logs:\n    custom_components.echo_local: debug\n"
+        "    homeassistant.components.esphome: info\n" % hr.HA_PORT)
+    open(os.path.join(conf, "automations.yaml"), "w").write("[]\n")
+    json.dump({"version": 2, "minor_version": 2, "key": "http", "data": {
+        "stable": {"server_port": hr.HA_PORT, "server_host": ["127.0.0.1"], "cors_allowed_origins": [], "login_attempts_threshold": -1,
+                   "ip_ban_enabled": False, "ssl_profile": "modern", "use_x_frame_options": True,
+                   "created_at": "2026-10-11T00:00:00+00:00", "error": None, "error_message": None},
+        "pending": None, "yaml_migration_done": True}}, open(os.path.join(conf, ".storage", "http"), "w"))
+
+
+async def add_echo(c, e, port):
+    """Settings > Devices & services > Add > Echo Local: the address, then the Echo's button, then Submit"""
+    f = await c.post("/api/config/config_entries/flow", {"handler": "echo_local", "show_advanced_options": False})
+    check(f.get("step_id") == "user", f"the flow asks for the address ({f.get('step_id')})")
+    f = await c.post(f"/api/config/config_entries/flow/{f['flow_id']}", {"host": "127.0.0.1", "port": port})
+    check(f.get("step_id") == "approve", f"then waits for the Echo's button ({f.get('step_id')}: {f.get('errors')})")
+    e.proc.send_signal(signal.SIGUSR2)
+    await hr.until(lambda: _has(e, "login approved"), 5)
+    f = await c.post(f"/api/config/config_entries/flow/{f['flow_id']}", {})
+    check(f.get("type") == "create_entry", f"the Echo added ({f.get('type')} {f.get('errors') or f.get('reason') or ''})")
+    return f
+
+
+async def _has(e, t): return t in e.text()
+
+
+async def run(tmp):
+    import aiohttp
+    conf = os.path.join(tmp, "ha")
+    write_config(conf)
+    show = os.path.exists(SHOW)
+    if not show: print("note: no build/hassmic-host-checkers: the Dot's build, Kiosk Satellite not checked")
+    e = hr.Echo(tmp, "Echo Show 5 a1b2c3", "02:00:00:a1:b2:c3", 26190,
+                f"{int.from_bytes(os.urandom(8), 'little') | 1:016x} " + base64.b64encode(os.urandom(32)).decode(),
+                SHOW if show else os.path.join(ROOT, "build", "hassmic-host"))
+    os.unlink(os.path.join(e.state, "api_key"))         # no key: ESPHome's flow connects without one
+    kmark = os.path.join(tmp, "kiosk-app"); open(kmark, "w").close()
+    os.environ["HASSMIC_KIOSK_APP"] = kmark               # (hr.Echo's env is os.environ's)
+    ks = FakeKiosk(); await ks.start()
+    root = asyncio.ensure_future(fake_root(e.state, ks))
+    halog = open(os.path.join(tmp, "ha.log"), "w")
+    hass = subprocess.Popen([hr.HA_PY, "-m", "homeassistant", "-c", conf, "--skip-pip"], stdout=halog, stderr=subprocess.STDOUT, cwd=conf)   # (not the repository: its custom_components/ would hide the config\'s own)
+    e.start()
+    try:
+        async with aiohttp.ClientSession() as session:
+            for _ in range(240):
+                try:
+                    async with session.get(f"{hr.HA}/api/onboarding") as r:
+                        if r.status == 200: break
+                except aiohttp.ClientError: pass
+                if hass.poll() is not None: raise RuntimeError("Home Assistant ended")
+                await asyncio.sleep(0.5)
+            tok = await hr.onboard(session)
+            c = hr.Client(session, tok); await c.ws_open()
+            check(await hr.until(lambda: _has(e, "esphome on"), 10), "the Echo up")
+            await add_echo(c, e, e.port + 10)
+
+            # ESPHome, by itself
+            async def esph():
+                return any(x["domain"] == "esphome" for x in await c.get("/api/config/config_entries/entry"))
+            check(await hr.until(esph, 30), "an ESPHome entry made for the Echo")
+            async def dev():
+                return any(d.get("manufacturer") == "hassmic" for d in await c.ws(type="config/device_registry/list"))
+            check(await hr.until(dev, 30), "  and its device, hassmic's")
+
+            # Drop In by voice
+            bp = os.path.join(conf, "blueprints", "automation", "hassmic", "drop_in.yaml")
+            check(await hr.until(lambda: _exists(bp), 20), "the Drop In blueprint installed")
+            check(open(bp).read() == open(os.path.join(ROOT, "blueprints", "automation", "drop_in.yaml")).read(),
+                  "  the repository's, word for word (custom_components/echo_local/blueprints is a copy of it)")
+            async def auto(): return await c.state("automation.echo_drop_in_by_voice") == "on"
+            check(await hr.until(auto, 20), "  and an automation of it, on")
+
+            # Kiosk Satellite
+            if show:
+                async def ks_done(): return "loadStartUrl" in ks.commands
+                check(await hr.until(ks_done, 40), f"Kiosk Satellite set up (patches {[sorted(p) for p in ks.patches]})")
+                check(ks.values["ha.url"] == hr.HA, f"  Home Assistant's address ({ks.values['ha.url']})")
+                check(ks.values["voice.enabled"] is False and ks.values["ha.auto_login"] is True, "  its voice assistant off, auto login on")
+                async with session.get(f"{hr.HA}/api/", headers={"Authorization": f"Bearer {ks.values['ha.token']}"}) as r:
+                    check(r.status == 200, f"  its token one Home Assistant takes ({r.status})")
+                users = await c.ws(type="config/auth/list")
+                check(any(u["name"] == "Echo Show 5 a1b2c3 kiosk" and not u.get("is_owner") and "system-admin" not in u.get("group_ids", []) for u in users),
+                      "  a user of the Echo's own, no administrator")
+                check(ks.password and ks.password not in e.text() and ks.password not in open(os.path.join(tmp, "ha.log")).read(),
+                      "  the app's password in neither log")
+
+            # the panel
+            r = await c.ws(type="echo_local/list")
+            el = r["echos"][0] if r["echos"] else {}
+            check(el.get("page") == f"http://127.0.0.1:{e.port + 10}/" and el.get("esphome"), f"the panel's list: {el}")
+            if show: check((el.get("kiosk_satellite") or {}).get("ok") is True, f"  Kiosk Satellite done there ({el.get('kiosk_satellite')})")
+            m = api_module()
+            b = m.Echo(session, "127.0.0.1", e.port + 10)
+            await b.get_hello()
+            try: await b.state(); fresh = "let in"
+            except m.EchoAuthError: fresh = "not"
+            check(fresh == "not", "a new browser key is not let in by itself")
+            await c.ws(type="echo_local/let_in", echo=el["echo"], pub=b.pub.hex())
+            st = await b.state()
+            check(st.get("device", {}).get("node") == el["echo"], "the panel let it in: it reads the Echo's state")
+            check("let in by a client of the button's (Home Assistant panel (Test))" in e.text(), "  the Echo's log says who")
+            try: await c.ws(type="echo_local/let_in", echo=el["echo"], pub="zz" * 32); bad = "taken"
+            except RuntimeError: bad = "refused"
+            check(bad == "refused", "  a key that is no key refused")
+
+            # the same Echo set up again: nothing doubled
+            await c.ws(type="echo_local/setup", echo=el["echo"])
+            items = open(os.path.join(conf, "automations.yaml")).read()
+            check(items.count("hassmic/drop_in.yaml") == 1, "set up again: still one Drop In automation")
+            check(sum(1 for x in await c.get("/api/config/config_entries/entry") if x["domain"] == "esphome") == 1, "  and one ESPHome entry")
+    finally:
+        root.cancel()
+        e.stop(); hass.send_signal(signal.SIGTERM)
+        try: hass.wait(30)
+        except subprocess.TimeoutExpired: hass.kill()
+        await ks.runner.cleanup()
+        if check.failed:
+            print("---- Home Assistant's log (tail)"); print(open(os.path.join(tmp, "ha.log"), errors="replace").read()[-6000:])
+            print("---- the Echo's log (tail)"); print(e.text()[-4000:])
+
+
+async def _exists(p): return os.path.exists(p)
+
+
+def main():
+    if os.environ.get("HASSMIC_IN_NETNS") != "1":
+        if not os.path.exists(hr.HA_PY):
+            hr.skip(f"no Home Assistant at {hr.HA_PY} (.venv/bin/python tests/ha_real_dropin.py --setup makes one)")
+        if not os.path.exists(os.path.join(ROOT, "build", "hassmic-host")): sys.exit("make host first")
+        if subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode:
+            hr.skip("unshare -rn is not allowed here")
+        env = dict(os.environ, HASSMIC_IN_NETNS="1")
+        sys.exit(subprocess.run(["unshare", "-rn", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env=env).returncode)
+    hr.loopback_up()
+    tmp = tempfile.mkdtemp(prefix="ha-echolocal-")
+    try: asyncio.run(run(tmp))
+    finally: shutil.rmtree(tmp, ignore_errors=True)
+    print("FAILED" if check.failed else "all good")
+    sys.exit(1 if check.failed else 0)
+
+
+if __name__ == "__main__":
+    main()

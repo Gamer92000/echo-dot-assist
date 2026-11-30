@@ -610,7 +610,7 @@ async function start() {
   // no answer at all, which fetch calls a TypeError ("Failed to fetch").  It answers again within seconds
   for (let i = 0; ; i++) {
     try { await load(); return; } catch (e) {
-      if (e.message === 'login') { showLogin(); return; }
+      if (e.message === 'login') { showLogin(); askFrame(hello); return; }
       if (state || !(e instanceof TypeError) || i >= 15) { toast('Error: ' + e.message); return; }   // state: it answered
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -636,6 +636,22 @@ function setTitle(d = echo && echo.hello) {
 }
 
 function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); }
+
+// Framed by Echo Local's panel in Home Assistant (custom_components/echo_local/frontend/panel.js): this browser's key
+// for this Echo lives in the frame's own storage (browsers keep a framed page's apart from the page opened by itself),
+// so it would wait for the action button in every browser that opens the panel.  The panel asks Echo Local, which this
+// Echo let in with its button, to let the key in (web.c /api/clients/add), and says so; then the page loads.  Only the
+// key goes out, and only to the window framing this one; the answer only makes the page look again, so a frame of
+// anyone else's gets nothing from it.  The login page stays meanwhile: the button works as ever.
+function askFrame(hello) {
+  if (window.parent === window) return;
+  const onMsg = async (ev) => {
+    if (ev.source !== window.parent || !ev.data || ev.data.type !== 'hm-frame-approved') return;
+    try { await load(); window.removeEventListener('message', onMsg); $('login').classList.add('hidden'); } catch (e) { /* not yet: the button still does it */ }
+  };
+  window.addEventListener('message', onMsg);
+  window.parent.postMessage({ type: 'hm-frame-login', pub: hex(me.pub), node: hello.node }, '*');
+}
 
 // The login page: an Echo of this one's network that this browser is approved on can vouch for it.  Its page opens in a
 // small window, asks you, and sends the voucher back here (postMessage).

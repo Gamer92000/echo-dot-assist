@@ -437,6 +437,21 @@ kiosk_brightness() {      # (a write that failed is not tried again for this ins
     if [ "$(kiosk_prefs "$u" write)" = written ]; then echo "kiosk satellite: its own adaptive brightness switched off (the Echo's brightness settings set the screen)"
     else echo "kiosk satellite: its adaptive brightness could not be switched off"; kiosk_bfail=$kiosk_seen; fi
 }
+# Kiosk Satellite's remote admin (its API on 2324, which Echo Local sets the app up through) asked for by Echo Local
+# (web.c /api/kiosk/provision): state/kiosk-provision holds the password it chose.  The app runs that API only with a
+# password set, and takes one from outside only by its ProvisionActivity, which only the adb shell may start (measured
+# on a Show 5, 2026-11-29).  The request is taken (take), and of what it holds only letters and digits count, 16 to 64
+# of them: the JSON is root's own, nothing of the daemon's but those reaches a command line.
+kiosk_provision() {
+    local f pw
+    f=$(take kiosk-provision) || return 0
+    pw=$(dd if=$f bs=64 count=1 2>/dev/null | tr -cd 'A-Za-z0-9'); rm -f $f
+    if [ ${#pw} -lt 16 ]; then echo "kiosk satellite: a remote admin request without a password, ignored"; return 0; fi
+    if $D/runas shell shell am start -n $KIOSK_PACKAGE/.ProvisionActivity --es ks.provision \
+            "{\"remote.enabled\":true,\"remote.password\":\"$pw\"}" > /dev/null 2>&1
+    then echo "kiosk satellite: remote admin switched on for Echo Local"
+    else echo "kiosk satellite: its remote admin could not be switched on"; fi
+}
 kiosk_seen= kiosk_bfail= kiosk_wait=0 kiosk_failing= kiosk_ask=0 kiosk_norot= kiosk_pm=0
 kiosk_tick() {
     [ "$(getprop sys.boot_completed)" = 1 ] || return 0
@@ -457,6 +472,7 @@ kiosk_tick() {
     fi
     kiosk_helper_said
     [ -n "$BACKLIGHT" ] && [ -n "$kiosk_seen" ] && kiosk_brightness
+    [ -n "$kiosk_seen" ] && kiosk_provision
     # The app writes accelerometer_rotation=1, user_rotation=0 about 5 s after it opens.  With no sensor Android keeps the
     # rotation it has, until something makes it look again: after a reinstall the Show 5 went to portrait, band across
     # the middle (2026-11-01).  So on the rotation itself, not the settings the app keeps writing; settings is Java, only then.
