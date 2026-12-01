@@ -712,7 +712,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (`video_sender` at `CALL_KBPS`, config inline per key frame; `on_video` one frame at a time, a key frame after a
   loss), the browser's camera up as 'V' records (web.c `CALL_UP_MAX`); both into `video.c` (a queue and a writer
   thread to cam.c's play mode; `video_stop` in every `end_call`); the records that leave also to a self-view (`video_self`: a second player,
-  `HMCAM_SELF`), and the caller frosts an Echo that did not ring (`video_blur`, `FROST_MS`; the card by its states).
+  `HMCAM_SELF`).  The frosted start is held by the sender: the Echo called sends no picture for `FROST_MS` from the call
+  going live unless a person answered it (`dropin_video_ok`, for `video_sender` and web.c `call_api` alike; its camera
+  runs meanwhile and its records are dropped, then the picture starts at a key frame with its config;
+  `HASSMIC_DROPIN_FROST_MS`), and the caller still frosts an Echo that did not ring (`video_blur`; the card by its states).
 - **Bluetooth**: `ble.c`/`ble_crypto.c` talk raw HCI (`hci.h`) to the controller for the HA Bluetooth proxy (scan, GATT,
   Just Works pairing); Amazon's `btmanagerd` is stopped. A2DP shares the controller; scanning pauses while a phone plays,
   and for 1 s from a wake word round (`ble_quiet` in `main.c` `wake_heard`): the scan's share of the antenna costs
