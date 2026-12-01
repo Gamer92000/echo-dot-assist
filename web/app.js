@@ -3442,13 +3442,20 @@ async function apkRemove(pkg, card) {
 
 
 
-// ---------------------------------------------------------------- Kiosk Satellite's own admin (web.c ks_proxy)
+// ---------------------------------------------------------------- Kiosk Satellite's own admin (web.c ks_conn)
 
-// The app's remote admin is a page of its own, served by the app on port 2324; web.c hands it through under /ks/ on this
-// page's origin, and the app's page keeps its login per path in localStorage ("ks_token:/ks/", its static/core.js).  So
-// the Echo logs in with the password it keeps (POST /api/kiosk/admin-token), the login goes where the admin looks for
-// it, and the admin opens in a frame here, logged in.  The password is the one Echo Local set (Home Assistant), or
-// one typed here: sent sealed, kept on the Echo, never shown again.
+// The app's remote admin is a page of its own, served by the app on port 2324.  The Echo hands it through on a port of
+// its own (28939: another origin, so that nothing the app serves shares this page's storage, where this browser's key
+// is), logged in: the Echo logs in with the password it keeps and answers a ticket (POST /api/kiosk/admin-ticket), the
+// frame opens the admin's port with it once, and the Echo's answer there puts the app's login where the admin looks for
+// it ("ks_token:/ks/", its static/core.js) and keeps a session for that browser.  The password is the one Echo Local set
+// (Home Assistant), or one typed here: sent sealed, kept on the Echo, never shown again.
+async function ksTicketUrl() {
+  const d = (await echo.call('POST', '/api/kiosk/admin-ticket', '')).json();
+  let host = location.hostname;
+  try { if (echo.base) host = new URL(echo.base).hostname; } catch (e) { /* this page's own */ }
+  return `http://${host}:${d.port}/ks/?ticket=${d.ticket}`;
+}
 function buildKiosk(el) {
   const box = h('div', { class: 'ks-box' }), msg = h('p', { class: 'help' });
   const frame = h('iframe', { class: 'ks-frame hidden', title: 'Kiosk Satellite' });
@@ -3456,25 +3463,28 @@ function buildKiosk(el) {
   const form = h('div', { class: 'ks-pw hidden' },
     h('p', { class: 'help' }, 'The Echo does not know the app’s admin password yet. Echo Local in Home Assistant sets it up by itself (Set up again); or type the one you gave the app, and the Echo keeps it, sealed.'),
     h('div', { style: 'display:flex;gap:8px;align-items:center' }, pw, h('button', { class: 'small', onclick: () => save() }, 'Save')));
-  const open = h('button', { class: 'small', onclick: () => window.open('/ks/', '_blank', 'noopener') }, 'Open in a tab ↗');
+  const open = h('button', { class: 'small', onclick: async () => {
+    const w = window.open('', '_blank');               // now, in the click: a window opened after the wait is blocked
+    try { const u = await ksTicketUrl(); if (w) { w.opener = null; w.location = u; } }
+    catch (e) { if (w) w.close(); toast(errText(e)); }
+  } }, 'Open in a tab ↗');
   el.append(h('div', { class: 'card ks-card' },
     cardHead('Kiosk Satellite', 'Its own admin: every setting of the app', 'screen', open,
       'The app’s remote admin, as on port 2324, through the Echo. Its dashboard, screensaver, kiosk mode, theme, camera, intercom and the rest are the app’s; what the Echo itself does about the app (its internet, microphone and camera, DLNA) is on the System page. Leave its voice assistant off: the Echo is the voice satellite.'),
     msg, form, frame));
   async function login() {
     msg.textContent = 'Logging in to Kiosk Satellite…';
-    let tok = null, why = '';
-    try { tok = (await echo.call('POST', '/api/kiosk/admin-token', '')).json().token; } catch (e) { why = e.message; }
-    if (!tok) {
+    let url = null, why = '';
+    try { url = await ksTicketUrl(); } catch (e) { why = e.message; }
+    if (!url) {
       msg.textContent = why === 'no password' || why === 'refused' ? '' : 'Not logged in: ' + errText(new Error(why));
       form.classList.toggle('hidden', !(why === 'no password' || why === 'refused'));
       if (why === 'refused') form.querySelector('.help').textContent = 'Kiosk Satellite refused the password the Echo keeps (changed in the app since?). Type the app’s admin password, or press Set up again in Echo Local.';
       return;
     }
-    try { localStorage.setItem('ks_token:/ks/', tok); } catch (e) { /* no storage: the app's own login shows */ }
     msg.textContent = ''; form.classList.add('hidden');
     frame.classList.remove('hidden');
-    frame.src = '/ks/';
+    frame.src = url;
   }
   async function save() {
     const v = pw.value.trim();

@@ -6944,3 +6944,30 @@ Risks, in order: the public library and Amazon's driver differ in version (Phase
 timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel features NAT64 or the backbone router need
 (IPv6 multicast routing, NAT); Qorvo's EULA.
 
+## Review fixes of #275 (the Apps card, Kiosk Satellite's admin) — 2026-12-01
+
+- [x] Kiosk Satellite's admin on an origin of its own: web.c `ks_conn` on TCP 28939 (lockdown.sh `ADMIN_JUMP` into
+      `hassmic_in`: private and link-local sources), never on 28931, where the page's localStorage holds the browser's
+      key (`hm.sk`).  `POST /api/kiosk/admin-ticket` (signed: hassmic logs in to the app then) answers a one-time
+      ticket (60 s); `GET /ks/?ticket=` on 28939 answers the session's cookie (HttpOnly, SameSite=Strict, 8 sessions,
+      12 h idle) and a page that puts the app's token in that origin's localStorage; everything else 403 before a
+      byte reaches the app; `frame-ancestors http://<Host>:28931` in place of the app's X-Frame-Options;
+      X-Forwarded-For; 8 connections of its own (the listener waits for a place), a head in 10 s; 28931 back to 8.
+      Nothing goes to 2324 (the password neither) unless every listener on it is the app's uid (`procnet.c`,
+      `apps_uid`).  `tests/fake_web_kiosk_admin.py`.  Not yet: Echo Local's panel (Home Assistant's origin above the
+      settings page) cannot show the nested admin until the panel proxies it through Home Assistant.
+- [x] Root's grants to Kiosk Satellite by signer, not by name: main.sh `kiosk_signed` compares the `<cert key=...>`
+      PackageManager recorded for the package (or, where the key went with an earlier package of the same signer,
+      the one of its index) with `KIOSK_CERT_DER` byte for byte (the Echo has sha1sum only; the DER is 809 bytes,
+      SHA-256 = scripts/lib/kiosk.sh `KIOSK_CERT`, `kiosk_test.py` holds them together).  Mark `kiosk-app` "<uid>
+      <folder>", which lockdown.sh's `kiosk_state` asks before `KSUID` and the ports.  **To measure on an Echo**: the
+      checkers' and athena's `packages.xml` for Kiosk Satellite (`grep -A3 '<package name="me.jxl.kiosk_satellite"'`):
+      that its `<cert>` lines look as Android 7's and 9's `PackageSignatures.writeXml` write them (read from AOSP, not
+      seen on these Echos); until then a format that differs takes the app's grants, internet and ports away (fails
+      closed), said once in boot.log ("is not signed by the app's developer").
+- [x] lockdown.sh: `state/apps` read as the daemon's user with `timeout 2` (`apps_text`, a FIFO there held root's
+      loop); `lan_ports`: a port only while the app's uid alone holds it (a TIME_WAIT's uid 0 aside), TCP LISTEN, UDP
+      unconnected, never 32768-60999, 16 an app by number (the old `sort -u | head -64` cut by text).  apps.sh: the
+      staged APK read within `timeout 120`; an install pm took that is no app of the owner's removed again (only one
+      that was not there before).  main.sh: apps.sh's lock removed at the firewall's start.  apps.c: no piece of an APK
+      while root installs the staged one (409).

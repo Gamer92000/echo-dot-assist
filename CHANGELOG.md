@@ -16,6 +16,18 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Echo Local's panel works in the Home Assistant app and over HTTPS**: each Echo's settings page comes through Home
   Assistant now, for administrators, instead of from the Echo's own address (which an HTTPS page may not show).
 
+## 2026-12-01 — Kiosk Satellite's admin on a port of its own
+
+- **Kiosk Satellite's own admin, on the Screen & apps page, now comes from port 28939** of the Echo instead of the
+  settings page's own address. Nothing changes in how you use it; the app's pages no longer share the settings page's
+  storage, where your browser keeps its key to the Echo. "Open in a tab" opens it there. Reached from your home
+  network only.
+- **What the Echo grants Kiosk Satellite** (its permissions, internet, open ports, the update helper) only goes to the
+  app signed by its own developer: an app of the same name signed by anyone else gets none of it.
+- **Apps' open ports**: only while that app alone holds the port, and never a port of the range Android gives outgoing
+  connections. An install that Android took but that is no app of yours (an update of a system app) is removed again,
+  and said.
+
 ## 2026-11-30 — Echo Show: Kiosk Satellite's own settings on the Echo's settings page (this fork)
 
 - **A "Kiosk Satellite" page on the settings page** (an Echo Show with the app) opens the app's own admin, every setting

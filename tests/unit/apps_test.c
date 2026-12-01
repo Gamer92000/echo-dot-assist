@@ -44,6 +44,11 @@ int main(void)
                           "\"install\":{\"state\":\"idle\",\"package\":\"\",\"error\":\"\",\"have\":0}}"));
     free(j);
 
+    /* the uid of an app of the owner's (web.c: what must listen on Kiosk Satellite's port), none of anything else */
+    CHECK(apps_uid("org.schabi.newpipe") == 10004 && apps_uid("org.hassmic.screen") == 10002);
+    CHECK(apps_uid("com.amazon.webview.chromium") == -1 && apps_uid("com.amazon.updated") == -1 && apps_uid("com.shared") == -1);
+    CHECK(apps_uid("org.schabi") == -1 && apps_uid("org.schabi.newpip") == -1 && apps_uid("org\"x") == -1);
+
     CHECK(apps_set_net("org.schabi.newpipe", 1) == 0);
     CHECK(!strcmp(file(st), "net org.schabi.newpipe\n"));
     CHECK(apps_set_net("org.schabi.newpipe", 1) == 0);              /* once */
@@ -94,10 +99,16 @@ int main(void)
     unsigned long id = strtoul(file(req), NULL, 10);
     CHECK(id && strstr(file(req), " install 600000\n"));
     CHECK(apps_install(sizeof data, hex) == -2);                    /* one at a time */
+    CHECK(apps_chunk(0, data, 10) == -4);                           /* nor a piece while root is asked */
     CHECK(apps_uninstall("org.schabi.newpipe") == -2);
     j = apps_json(NULL); CHECK(j && strstr(j, "\"state\":\"installing\"")); free(j);
     unlink(req);                                                   /* root took it ... */
     j = apps_json(NULL); CHECK(j && strstr(j, "\"state\":\"installing\"")); free(j);   /* ... no answer yet */
+    CHECK(apps_chunk(0, data, 10) == -4);                           /* the staged APK root reads: not written meanwhile */
+    setenv("HASSMIC_APPS_BUSY_MS", "1", 1); usleep(5000);
+    CHECK(apps_chunk(0, data, 10) == 0);                            /* root never answered: not for good */
+    CHECK(apps_chunk(0, data, sizeof data) == 0);                   /* (the staged APK as it was, for what follows) */
+    unsetenv("HASSMIC_APPS_BUSY_MS");
     f = fopen(res, "w"); fprintf(f, "%lu ok org.schabi.newpipe\n", id); fclose(f);
     j = apps_json(NULL); CHECK(j && strstr(j, "\"install\":{\"state\":\"ok\",\"package\":\"org.schabi.newpipe\",\"error\":\"\"")); free(j);
     CHECK(apps_uninstall("com.amazon.webview.chromium") == -1);

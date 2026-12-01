@@ -59,6 +59,7 @@
 #include "dropin.h"
 #include "artifacts.h"
 #include "apps.h"
+#include "procnet.h"
 #include "net.h"
 #include "board.h"
 #include "davs.h"
@@ -96,6 +97,7 @@
 #include <limits.h>
 #include <fcntl.h>
 #include <math.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -115,13 +117,13 @@ struct web_asset { const char *path, *type; const unsigned char *data; unsigned 
 extern const struct web_asset web_assets[];            /* build/web_assets.c (tools/embed.py): gzip'd files of web/ */
 extern const int web_nassets;
 
-/* 24: Kiosk Satellite's admin through /ks/ (ks_proxy) loads ~70 script modules a few at a time and keeps a websocket
- * open, beside this page's own requests; 8 was this page's alone */
-#define MAX_CONN    24
+/* a browser opens few (Kiosk Satellite's admin, which opens many, has a listener of its own: KS_CONN_MAX) */
+#define MAX_CONN    8
 #define MAX_CLIENTS 32               /* a browser has a key per Echo page it opened, and each Echo may know all of them */
 #define FRAMED_MAX 8                 /* keys let in by another client (/api/clients/add) at a time */
 #define MAX_BODY    16384
 /* HASSMIC_LOGIN_MS=<wait>[:<quiet>] for the tests (one number: the quiet time half of it) */
+static int port;                    /* the settings page's (web_start) */
 static int LOGIN_MS = 60000;        /* a wait for the button lasts this long: a person reads the page, walks to the Echo, presses */
 static int QUIET_MS = 30000;        /* after any wait: no login of another browser that is not approved is armed for this long (login section) */
 #define REFUSED_MS 3000             /* a refused login is told for this long: the page asks once a second while it is told "waiting", every two while "contested" or "busy" (web/app.js) */
@@ -1436,107 +1438,57 @@ static int kiosk_app(void)
     return board.kiosk && !access(e ? e : "/data/local/hassmic/kiosk-app", F_OK);
 }
 
-/* ---------------------------------------------------------------- Kiosk Satellite's own admin, under /ks/ */
+/* ---------------------------------------------------------------- Kiosk Satellite's own admin, on an origin of its own */
 
 /* The app's remote admin (its port 2324, https://kiosksatellite.com/docs/remote-api/) is a page of its own made to run
  * behind a reverse proxy under a path (Home Assistant's ingress: its static/core.js takes "/api/..." relative to the
- * path it was served under, and keeps its login per path).  Served here under /ks/, it shares this page's origin: the
- * settings page puts the login hassmic got for it (/api/kiosk/admin-token) where the admin looks for it
- * (localStorage "ks_token:/ks/") and frames it, so the app's every setting is a page of the Echo's, logged in.
- * Every request under /ks/ is handed through as it came, the path less "/ks", to 127.0.0.1:KS_PORT, and the
- * connection is a pipe from then on (its websocket too).  Nothing is opened that was not: the app's API asks for its
- * own login, and port 2324 is reachable from the home network anyway (lockdown.sh, KIOSK_PACKAGE). */
+ * path it was served under, and keeps its login per path: localStorage "ks_token:/ks/").  hassmic serves it under /ks/,
+ * logged in with the password it keeps, so that the app's every setting is a page of the Echo's.
+ *
+ * Not on this page's origin (port 28931): the app's page and its scripts would then share this page's localStorage,
+ * where the browser's private key is (web/app.js myKey, "hm.sk"), and whatever the app serves could sign as that
+ * browser.  So on a port of its own, KS_ADMIN_PORT (28939; lockdown.sh admits it from private and link-local sources
+ * only, ADMIN_JUMP), where nothing of this page's is: an origin is scheme, host and port.  Cookies are not kept apart by
+ * port, so this page uses none and the session's is HttpOnly.  There:
+ *   - GET /ks/?ticket=<hex> takes a ticket the settings page asked for (POST /api/kiosk/admin-ticket, signed: hassmic
+ *     logs in to the app then and keeps its token with the ticket), once and within KS_TICKET_MS, and answers a page
+ *     that sets the session's cookie, puts the token where the app's admin looks for it, and goes on to /ks/;
+ *   - anything else is refused (403) unless it carries a session's cookie (KS_SESSIONS, KS_IDLE_MS), before a byte
+ *     goes to the app;
+ *   - and nothing goes to the app unless what listens on 2324 is Kiosk Satellite's uid (ks_owner_ok: another app could
+ *     take the port while it is down, and would be handed the password and the browser's requests).
+ * Then the request is handed through as it came, the path less "/ks", the client's address as X-Forwarded-For, to
+ * 127.0.0.1:KS_PORT, and the connection is a pipe from then on (its websocket too).  Its own connections (KS_CONN_MAX,
+ * a head in KS_HEAD_MS) keep strangers from taking this page's.  The answers may be framed by the settings page alone
+ * (ks_csp).  Echo Local's panel in Home Assistant shows the settings page under Home Assistant's origin, so the admin
+ * cannot show nested in it until the panel proxies it through Home Assistant as well (planned). */
 #define KS_PORT "2324"
+#define KS_ADMIN_PORT 28939
+#define KS_CONN_MAX   8             /* the admin loads ~70 script modules a few at a time and keeps a websocket: the */
+                                    /* listener waits for a place rather than refuse a browser's next one */
+#define KS_HEAD_MS    10000         /* a request's head, whole: a trickle does not keep a place */
+#define KS_TICKET_MS  60000
+#define KS_TICKETS    4
+#define KS_SESSIONS   8
+#define KS_IDLE_MS    (12LL * 3600 * 1000)
 static const char *ks_port(void) { const char *e = getenv("HASSMIC_KS_PORT"); return e ? e : KS_PORT; }
+static int ks_admin_port(void) { const char *e = getenv("HASSMIC_KS_ADMIN_PORT"); return e && atoi(e) > 0 ? atoi(e) : KS_ADMIN_PORT; }
+#define KS_APP_PKG "me.jxl.kiosk_satellite"     /* screen.c KIOSK_PKG, device.conf KIOSK_PACKAGE */
 
-/* 1 when the request waiting on fd is for /ks (peeked: nothing read) */
-static int ks_peek(int fd)
+/* what listens on the app's port is the app: its uid from packages.xml (apps_uid: an app of the owner's), every
+ * listening socket on that port its own (procnet.h).  HASSMIC_KS_UID: the uid expected, or a file that holds it (tests:
+ * on the PC everything is one user's, the stand-in admin included) */
+static int ks_owner_ok(void)
 {
-    char b[64]; ssize_t n = recv(fd, b, sizeof b - 1, MSG_PEEK);
-    if (n <= 0) return 0;
-    b[n] = 0;
-    char *sp = strchr(b, ' ');
-    return sp && (!strncmp(sp + 1, "/ks/", 4) || !strncmp(sp + 1, "/ks ", 4));
-}
-
-/* A response head of the app's, its X-Frame-Options line left out: SAMEORIGIN, and browsers ask it of every frame above,
- * so the admin in this page in Echo Local's panel (Home Assistant's origin above both) would be refused */
-static size_t ks_unframe(char *h, size_t n)
-{
-    char *e = strstr(h, "\r\n\r\n"); if (!e) return n;
-    size_t hl = (size_t)(e - h) + 4;
-    char out[16384]; size_t o = 0;
-    for (char *l = h; l < h + hl; ) {
-        char *nl = strstr(l, "\r\n"); size_t ll = (size_t)(nl - l) + 2;
-        if (strncasecmp(l, "X-Frame-Options:", 16) && o + ll < sizeof out) { memcpy(out + o, l, ll); o += ll; }
-        l += ll;
+    const char *e = getenv("HASSMIC_KS_UID"); char fu[24] = "";     /* (a path: the number read from that file each time) */
+    if (e && e[0] == '/') { FILE *f = fopen(e, "r"); if (f) { if (!fgets(fu, sizeof fu, f)) fu[0] = 0; fclose(f); } e = fu[0] ? fu : "-1"; }
+    long uid = e ? atol(e) : apps_uid(KS_APP_PKG);
+    if (uid < 0 || !procnet_listener_is((unsigned)atoi(ks_port()), uid)) {
+        static long long said;
+        if (!said || now_ms() - said > 60000) { said = now_ms(); fprintf(stderr, "web: port %s is not Kiosk Satellite's (uid %ld): nothing sent to it\n", ks_port(), uid); }
+        return 0;
     }
-    memmove(h + o, h + hl, n - hl); memcpy(h, out, o);
-    return o + n - hl;
-}
-
-static void ks_proxy(int fd)
-{
-    char head[16384]; size_t n = 0; char *end = NULL;
-    while (n < sizeof head - 1 && !end) {
-        ssize_t k = recv(fd, head + n, sizeof head - 1 - n, 0);
-        if (k <= 0) return;
-        n += (size_t)k; head[n] = 0; end = strstr(head, "\r\n\r\n");
-    }
-    char *sp = strchr(head, ' ');
-    if (!end || !sp) { respond_json(fd, 400, "{\"error\":\"bad request\"}"); return; }
-    if (!strncmp(sp + 1, "/ks ", 4)) { respond(fd, 301, "text/plain", "Location: /ks/\r\n", "", 0); return; }
-    if (!kiosk_app()) { respond_json(fd, 404, "{\"error\":\"Kiosk Satellite is not installed\"}"); return; }
-    int up = net_connect("127.0.0.1", ks_port(), 5);
-    if (up < 0) { respond_json(fd, 502, "{\"error\":\"Kiosk Satellite's admin does not answer (its remote admin off?)\"}"); return; }
-    /* The head again: the request line without "/ks"; a websocket's as it came, anything else with "Connection: close"
-     * (one answer a connection, so that its head is the only one to look at: ks_unframe) */
-    size_t hl = (size_t)(end - head) + 4, pre = (size_t)(sp + 1 - head);
-    int ws = 0;
-    for (char *l = strstr(head, "\r\n") + 2; l < head + hl - 2; l = strstr(l, "\r\n") + 2) if (!strncasecmp(l, "Upgrade:", 8)) ws = 1;
-    char out[16600]; size_t o = 0;
-    memcpy(out, head, pre); o = pre;
-    char *rl = strstr(head, "\r\n"); size_t a = pre + 3;                 /* past "/ks" */
-    memcpy(out + o, head + a, (size_t)(rl + 2 - (head + a))); o += (size_t)(rl + 2 - (head + a));
-    for (char *l = rl + 2; l < head + hl - 2; ) {
-        char *nl = strstr(l, "\r\n"); size_t ll = (size_t)(nl - l) + 2;
-        if (ws || (strncasecmp(l, "Connection:", 11) && strncasecmp(l, "Keep-Alive:", 11))) { memcpy(out + o, l, ll); o += ll; }
-        l += ll;
-    }
-    if (!ws) { memcpy(out + o, "Connection: close\r\n", 19); o += 19; }
-    memcpy(out + o, "\r\n", 2); o += 2;
-    if (send_all(up, out, o) || (n > hl && send_all(up, head + hl, n - hl))) { close(up); return; }
-    struct timeval none = { 0, 0 };                     /* (handle's 10 s: a websocket waits longer than that) */
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
-    struct pollfd p[2] = { { fd, POLLIN, 0 }, { up, POLLIN, 0 } };
-    static __thread char buf[16384]; size_t rh = 0; int head_done = ws;
-    for (;;) {
-        int k = poll(p, 2, 10 * 60 * 1000);             /* idle for 10 min: given up */
-        if (k <= 0) { if (k < 0 && errno == EINTR) continue; break; }
-        int done = 0;
-        if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-            ssize_t r = recv(fd, buf, sizeof buf, 0);
-            if (r <= 0 || send_all(up, buf, (size_t)r)) done = 1;
-        }
-        if (!done && (p[1].revents & (POLLIN | POLLHUP | POLLERR))) {
-            if (!head_done) {                           /* the answer's head first, gathered and cleaned */
-                ssize_t r = recv(up, buf + rh, sizeof buf - 1 - rh, 0);
-                if (r <= 0) done = 1;
-                else {
-                    rh += (size_t)r; buf[rh] = 0;
-                    if (strstr(buf, "\r\n\r\n") || rh >= sizeof buf - 1) {
-                        size_t m = ks_unframe(buf, rh); head_done = 1;
-                        if (send_all(fd, buf, m)) done = 1;
-                    }
-                }
-            } else {
-                ssize_t r = recv(up, buf, sizeof buf, 0);
-                if (r <= 0 || send_all(fd, buf, (size_t)r)) done = 1;
-            }
-        }
-        if (done) break;
-    }
-    close(up);
+    return 1;
 }
 
 /* The app's admin password, as Echo Local set it (/api/kiosk/provision, /api/kiosk/password): state/kiosk-admin, 0600,
@@ -1549,10 +1501,11 @@ static int ks_save(const char *pw)
 }
 
 /* POST /api/login on the app with that password: its token into tok (a session of 7 days, the app's own rule); 0 ok,
- * -1 no password kept, -2 the app refused it, -3 no answer */
+ * -1 no password kept, -2 the app refused it, -3 no answer, -5 what listens there is not the app */
 static int ks_login(char *tok, size_t cap)
 {
     char p[300], pw[97] = "", req[600], resp[2048]; size_t n = 0;
+    if (!ks_owner_ok()) return -5;
     ks_path(p, sizeof p);
     FILE *f = fopen(p, "r");
     if (!f) return -1;
@@ -1580,6 +1533,299 @@ static int ks_login(char *tok, size_t cap)
     for (size_t i = 0; i < l; i++) if (!isalnum((unsigned char)t[i]) && !strchr("-_.~+/=", t[i])) return -2;
     memcpy(tok, t, l); tok[l] = 0;
     return 0;
+}
+
+
+static pthread_mutex_t ks_lk = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ks_cv = PTHREAD_COND_INITIALIZER;
+static int ks_nconn;                                                    /* ks_lk */
+static struct { uint8_t id[16]; char tok[200]; long long at; int used; } ks_tickets[KS_TICKETS];   /* ks_lk */
+static struct { uint8_t id[16]; long long seen; int used; } ks_sess[KS_SESSIONS];                 /* ks_lk */
+
+static int unhex16(uint8_t out[16], const char *s)
+{
+    for (int i = 0; i < 16; i++) {
+        unsigned v; char b[3] = { s[2 * i], s[2 * i + 1], 0 };
+        if (!isxdigit((unsigned char)b[0]) || !isxdigit((unsigned char)b[1])) return -1;
+        sscanf(b, "%2x", &v); out[i] = (uint8_t)v;
+    }
+    return isxdigit((unsigned char)s[32]) ? -1 : 0;
+}
+
+/* a ticket for the app's token, in hex into out (33 bytes); the oldest one's place when all are taken */
+static void ks_ticket_new(const char *tok, char *out)
+{
+    long long now = now_ms(); int at = 0;
+    pthread_mutex_lock(&ks_lk);
+    for (int i = 0; i < KS_TICKETS; i++) {
+        if (!ks_tickets[i].used || now - ks_tickets[i].at > KS_TICKET_MS) { at = i; break; }
+        if (ks_tickets[i].at < ks_tickets[at].at) at = i;
+    }
+    ws_random(ks_tickets[at].id, 16); snprintf(ks_tickets[at].tok, sizeof ks_tickets[at].tok, "%s", tok);
+    ks_tickets[at].at = now; ks_tickets[at].used = 1;
+    hex(out, ks_tickets[at].id, 16);
+    pthread_mutex_unlock(&ks_lk);
+}
+
+/* the ticket taken: its token into tok, and a new session's id into sid (hex, 33 bytes); 0, or -1 for none such */
+static int ks_ticket_take(const char *hx, char *tok, size_t cap, char *sid)
+{
+    uint8_t id[16]; long long now = now_ms(); int r = -1;
+    if (unhex16(id, hx)) return -1;
+    pthread_mutex_lock(&ks_lk);
+    for (int i = 0; i < KS_TICKETS; i++) {
+        if (!ks_tickets[i].used || crypto_verify16(ks_tickets[i].id, id)) continue;
+        int fresh = now - ks_tickets[i].at <= KS_TICKET_MS;
+        if (fresh) snprintf(tok, cap, "%s", ks_tickets[i].tok);
+        crypto_wipe(&ks_tickets[i], sizeof ks_tickets[i]);              /* once, fresh or not */
+        if (!fresh) break;
+        int at = 0;                                                     /* a free place, else the longest idle's */
+        for (int s = 0; s < KS_SESSIONS; s++) {
+            if (!ks_sess[s].used || now - ks_sess[s].seen > KS_IDLE_MS) { at = s; break; }
+            if (ks_sess[s].seen < ks_sess[at].seen) at = s;
+        }
+        ws_random(ks_sess[at].id, 16); ks_sess[at].seen = now; ks_sess[at].used = 1;
+        hex(sid, ks_sess[at].id, 16);
+        r = 0; break;
+    }
+    pthread_mutex_unlock(&ks_lk);
+    return r;
+}
+
+/* 1 when the request's Cookie header names a live session (its idle time begins again) */
+static int ks_session_ok(const char *head, size_t hl)
+{
+    long long now = now_ms(); int ok = 0;
+    for (const char *l = strstr(head, "\r\n"); l && l + 2 < head + hl; l = strstr(l + 2, "\r\n")) {
+        if (strncasecmp(l + 2, "Cookie:", 7)) continue;
+        const char *e = strstr(l + 2, "\r\n"), *c = l + 9;
+        while (c < e) {
+            const char *sc = memchr(c, ';', (size_t)(e - c)), *ce = sc ? sc : e;
+            while (c < ce && *c == ' ') c++;
+            uint8_t id[16];
+            if (ce - c == 37 && !strncmp(c, "hmks=", 5)) {
+                char hx[33]; memcpy(hx, c + 5, 32); hx[32] = 0;
+                if (!unhex16(id, hx)) {
+                    pthread_mutex_lock(&ks_lk);
+                    for (int s = 0; s < KS_SESSIONS; s++)
+                        if (ks_sess[s].used && now - ks_sess[s].seen <= KS_IDLE_MS && !crypto_verify16(ks_sess[s].id, id)) { ks_sess[s].seen = now; ok = 1; }
+                    pthread_mutex_unlock(&ks_lk);
+                }
+            }
+            c = sc ? sc + 1 : e;
+        }
+    }
+    return ok;
+}
+
+/* "Content-Security-Policy: frame-ancestors <the settings page>\r\n": the page this admin is a frame of is the Echo's
+ * own on the settings page's port, by the name or address the browser used for this one (the Host header without its
+ * port: letters, digits, dots, dashes, or an IPv6 address in brackets; anything else and nobody may frame it) */
+static void ks_csp(const char *head, size_t hl, char *out, size_t cap)
+{
+    char host[100] = "";
+    for (const char *l = strstr(head, "\r\n"); l && l + 2 < head + hl; l = strstr(l + 2, "\r\n")) {
+        if (strncasecmp(l + 2, "Host:", 5)) continue;
+        const char *v = l + 7, *e = strstr(l + 2, "\r\n");
+        while (v < e && *v == ' ') v++;
+        size_t n = 0;
+        if (*v == '[') { const char *b = memchr(v, ']', (size_t)(e - v)); if (b) n = (size_t)(b - v) + 1; }
+        else while (v + n < e && v[n] != ':') n++;
+        if (n && n < sizeof host) { memcpy(host, v, n); host[n] = 0; }
+        break;
+    }
+    int ok = host[0] != 0;
+    for (char *c = host; *c; c++) if (!isalnum((unsigned char)*c) && !strchr(host[0] == '[' ? "[]:." : ".-", *c)) ok = 0;
+    if (ok) snprintf(out, cap, "Content-Security-Policy: frame-ancestors http://%s:%d\r\n", host, port);
+    else snprintf(out, cap, "Content-Security-Policy: frame-ancestors 'none'\r\n");
+}
+
+static void ks_reply(int fd, int code, const char *csp, const char *extra, const char *type, const char *body)
+{
+    char h[1024]; size_t len = strlen(body);
+    const char *msg = code == 200 ? "OK" : code == 301 ? "Moved Permanently" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden"
+                    : code == 404 ? "Not Found" : code == 502 ? "Bad Gateway" : "Error";
+    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                     "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n%s%s\r\n", code, msg, type, len, csp, extra ? extra : "");
+    if (n > 0 && (size_t)n < sizeof h && !send_all(fd, h, (size_t)n)) send_all(fd, body, len);
+}
+
+/* An answer's head of the app's: X-Frame-Options out (SAMEORIGIN: the frame's parent is the settings page, another
+ * origin), and a frame-ancestors directive of the app's own out of its Content-Security-Policy (the rest of it kept);
+ * ours in their place */
+static size_t ks_reframe(char *h, size_t n, size_t cap, const char *csp)
+{
+    char *e = strstr(h, "\r\n\r\n"); if (!e) return n;
+    size_t hl = (size_t)(e - h) + 2;                    /* up to the last line's CRLF */
+    static __thread char out[17000]; size_t o = 0;
+    for (char *l = h; l < h + hl; ) {
+        char *nl = strstr(l, "\r\n"); size_t ll = (size_t)(nl - l) + 2;
+        if (!strncasecmp(l, "X-Frame-Options:", 16)) {}
+        else if (!strncasecmp(l, "Content-Security-Policy:", 24) && o + ll < sizeof out) {
+            memcpy(out + o, l, 24); o += 24;                                    /* its directives but frame-ancestors */
+            for (char *d = l + 24; d < nl; ) {
+                char *sc = memchr(d, ';', (size_t)(nl - d)); char *de = sc ? sc : nl;
+                char *k = d; while (k < de && *k == ' ') k++;
+                if ((size_t)(de - k) < 15 || strncasecmp(k, "frame-ancestors", 15)) { memcpy(out + o, d, (size_t)(de - d)); o += (size_t)(de - d); if (sc) out[o++] = ';'; }
+                d = sc ? sc + 1 : nl;
+            }
+            memcpy(out + o, "\r\n", 2); o += 2;
+        }
+        else if (o + ll < sizeof out) { memcpy(out + o, l, ll); o += ll; }
+        l += ll;
+    }
+    size_t cl = strlen(csp);
+    if (o + cl + 2 > sizeof out || o + cl + 2 + (n - hl - 2) > cap) return n;   /* (never: heads are 16 kB at most) */
+    memcpy(out + o, csp, cl); o += cl;
+    memcpy(out + o, "\r\n", 2); o += 2;
+    size_t rest = n - hl - 2;
+    memmove(h + o, h + hl + 2, rest); memcpy(h, out, o);
+    return o + rest;
+}
+
+/* the head of a request on fd into head (NUL-ended), within KS_HEAD_MS in all; its length up to and with the blank
+ * line, and in *n what was read (a body's beginning beyond it); 0 for none */
+static size_t ks_head(int fd, char *head, size_t cap, size_t *n)
+{
+    long long until = now_ms() + KS_HEAD_MS; char *end = NULL;
+    *n = 0;
+    while (*n < cap - 1 && !end) {
+        long long left = until - now_ms();
+        struct pollfd p = { fd, POLLIN, 0 };
+        if (left <= 0 || poll(&p, 1, (int)left) <= 0) return 0;
+        ssize_t k = recv(fd, head + *n, cap - 1 - *n, 0);
+        if (k <= 0) return 0;
+        *n += (size_t)k; head[*n] = 0; end = strstr(head, "\r\n\r\n");
+    }
+    return end ? (size_t)(end - head) + 4 : 0;
+}
+
+static void ks_conn(int fd)
+{
+    static __thread char head[16384]; size_t n, hl = ks_head(fd, head, sizeof head, &n);
+    char csp[200], *sp = hl ? strchr(head, ' ') : NULL;
+    if (!hl || !sp) return;
+    ks_csp(head, hl, csp, sizeof csp);
+    const char *path = sp + 1;
+    if (!strncmp(head, "GET ", 4) && (!strncmp(path, "/ks/?ticket=", 12) || !strncmp(path, "/ks?ticket=", 11))) {
+        char tok[200], sid[33], page[600], cookie[120];
+        const char *tk = strchr(path, '=') + 1;
+        if (ks_ticket_take(tk, tok, sizeof tok, sid)) {
+            ks_reply(fd, 403, csp, NULL, "text/html; charset=utf-8", "<!doctype html><meta charset=utf-8><title>Kiosk Satellite</title>"
+                     "<p>This link was used already, or has run out. Open Kiosk Satellite again from the Echo's settings page.");
+            return;
+        }
+        /* the token: letters, digits and -_.~+/= only (ks_login), nothing a script's string would read otherwise */
+        snprintf(page, sizeof page, "<!doctype html><meta charset=utf-8><title>Kiosk Satellite</title><script>"
+                 "try{localStorage.setItem('ks_token:/ks/','%s')}catch(e){}location.replace('/ks/')</script>", tok);
+        snprintf(cookie, sizeof cookie, "Set-Cookie: hmks=%s; Path=/; HttpOnly; SameSite=Strict\r\n", sid);
+        ks_reply(fd, 200, csp, cookie, "text/html; charset=utf-8", page);
+        crypto_wipe(tok, sizeof tok); crypto_wipe(page, sizeof page); crypto_wipe(sid, sizeof sid); crypto_wipe(cookie, sizeof cookie);
+        return;
+    }
+    if (!ks_session_ok(head, hl)) {
+        ks_reply(fd, 403, csp, NULL, "text/plain; charset=utf-8", "Open Kiosk Satellite from the Echo's settings page.\n");
+        return;
+    }
+    if (!strncmp(path, "/ks ", 4)) { ks_reply(fd, 301, csp, "Location: /ks/\r\n", "text/plain", ""); return; }
+    if (strncmp(path, "/ks/", 4)) { ks_reply(fd, 404, csp, NULL, "text/plain", "not found\n"); return; }
+    if (!kiosk_app()) { ks_reply(fd, 404, csp, NULL, "text/plain", "Kiosk Satellite is not installed\n"); return; }
+    if (!ks_owner_ok()) { ks_reply(fd, 502, csp, NULL, "text/plain", "What answers on Kiosk Satellite's port is not Kiosk Satellite.\n"); return; }
+    int up = net_connect("127.0.0.1", ks_port(), 5);
+    if (up < 0) { ks_reply(fd, 502, csp, NULL, "text/plain", "Kiosk Satellite's admin does not answer (its remote admin off?)\n"); return; }
+    /* The head again: the request line without "/ks"; our cookie, a client's X-Forwarded-For and (but for a websocket)
+     * Connection out; the client's address as X-Forwarded-For, and "Connection: close" (one answer a connection, so
+     * that its head is the only one to look at: ks_reframe) */
+    char ip[INET6_ADDRSTRLEN] = "unknown"; struct sockaddr_storage pa; socklen_t pl = sizeof pa;
+    if (!getpeername(fd, (struct sockaddr *)&pa, &pl)) {
+        if (pa.ss_family == AF_INET) inet_ntop(AF_INET, &((struct sockaddr_in *)&pa)->sin_addr, ip, sizeof ip);
+        else if (pa.ss_family == AF_INET6) inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&pa)->sin6_addr, ip, sizeof ip);
+    }
+    size_t pre = (size_t)(sp + 1 - head);
+    int ws = 0;
+    for (char *l = strstr(head, "\r\n") + 2; l < head + hl - 2; l = strstr(l, "\r\n") + 2) if (!strncasecmp(l, "Upgrade:", 8)) ws = 1;
+    static __thread char out[16800]; size_t o = 0;
+    memcpy(out, head, pre); o = pre;
+    char *rl = strstr(head, "\r\n"); size_t a = pre + 3;                 /* past "/ks" */
+    memcpy(out + o, head + a, (size_t)(rl + 2 - (head + a))); o += (size_t)(rl + 2 - (head + a));
+    for (char *l = rl + 2; l < head + hl - 2; ) {
+        char *nl = strstr(l, "\r\n"); size_t ll = (size_t)(nl - l) + 2;
+        if (!strncasecmp(l, "X-Forwarded-For:", 16)) {}
+        else if (!strncasecmp(l, "Cookie:", 7)) {                          /* the app's own cookies, not ours */
+            char c[4096]; size_t cn = 0;
+            for (char *k = l + 7; k < nl; ) {
+                char *sc = memchr(k, ';', (size_t)(nl - k)); char *ke = sc ? sc : nl;
+                while (k < ke && *k == ' ') k++;
+                if (ke > k && strncmp(k, "hmks=", 5) && cn + (size_t)(ke - k) + 2 < sizeof c) { if (cn) { c[cn++] = ';'; c[cn++] = ' '; } memcpy(c + cn, k, (size_t)(ke - k)); cn += (size_t)(ke - k); }
+                k = sc ? sc + 1 : nl;
+            }
+            if (cn) o += (size_t)snprintf(out + o, sizeof out - o, "Cookie: %.*s\r\n", (int)cn, c);
+        }
+        else if (ws || (strncasecmp(l, "Connection:", 11) && strncasecmp(l, "Keep-Alive:", 11))) { memcpy(out + o, l, ll); o += ll; }
+        l += ll;
+    }
+    o += (size_t)snprintf(out + o, sizeof out - o, "X-Forwarded-For: %s\r\n%s\r\n", ip, ws ? "" : "Connection: close\r\n");
+    if (send_all(up, out, o) || (n > hl && send_all(up, head + hl, n - hl))) { close(up); return; }
+    struct timeval none = { 0, 0 };                     /* (10 s: a websocket waits longer than that) */
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
+    struct pollfd p[2] = { { fd, POLLIN, 0 }, { up, POLLIN, 0 } };
+    static __thread char buf[16384]; size_t rh = 0; int head_done = 0;
+    for (;;) {
+        int k = poll(p, 2, 10 * 60 * 1000);             /* idle for 10 min: given up */
+        if (k <= 0) { if (k < 0 && errno == EINTR) continue; break; }
+        int done = 0;
+        if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+            ssize_t r = recv(fd, buf, sizeof buf, 0);
+            if (r <= 0 || send_all(up, buf, (size_t)r)) done = 1;
+        }
+        if (!done && (p[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+            if (!head_done) {                           /* the answer's head first, gathered and reframed */
+                ssize_t r = recv(up, buf + rh, sizeof buf - 1 - rh - 400, 0);
+                if (r <= 0) done = 1;
+                else {
+                    rh += (size_t)r; buf[rh] = 0;
+                    if (strstr(buf, "\r\n\r\n") || rh >= sizeof buf - 1 - 400) {
+                        size_t m = ks_reframe(buf, rh, sizeof buf, csp); head_done = 1;
+                        if (send_all(fd, buf, m)) done = 1;
+                    }
+                }
+            } else {
+                ssize_t r = recv(up, buf, sizeof buf, 0);
+                if (r <= 0 || send_all(fd, buf, (size_t)r)) done = 1;
+            }
+        }
+        if (done) break;
+    }
+    close(up);
+}
+
+static void *ks_conn_thread(void *arg)
+{
+    int fd = (int)(long)arg;
+    struct timeval tv = { 10, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    ks_conn(fd); close(fd);
+    pthread_mutex_lock(&ks_lk); ks_nconn--; pthread_cond_signal(&ks_cv); pthread_mutex_unlock(&ks_lk);
+    return NULL;
+}
+
+static void *ks_listener(void *arg)
+{
+    int p = ks_admin_port(), ls = net_listen(p);
+    (void)arg;
+    if (ls < 0) perror("web: listen (Kiosk Satellite's admin)");
+    else fprintf(stderr, "web: Kiosk Satellite's admin on port %d\n", p);
+    for (;;) {
+        pthread_mutex_lock(&ks_lk);                     /* a place first: the next connection waits in the backlog */
+        while (ks_nconn >= KS_CONN_MAX) pthread_cond_wait(&ks_cv, &ks_lk);
+        pthread_mutex_unlock(&ks_lk);
+        int c = net_accept_kept(&ls, p, "web (Kiosk Satellite's admin)"); pthread_t t;
+        if (c < 0) continue;
+        pthread_mutex_lock(&ks_lk); ks_nconn++; pthread_mutex_unlock(&ks_lk);
+        if (pthread_create(&t, NULL, ks_conn_thread, (void *)(long)c)) { pthread_mutex_lock(&ks_lk); ks_nconn--; pthread_mutex_unlock(&ks_lk); close(c); }
+        else pthread_detach(t);
+    }
+    return NULL;
 }
 
 /* lock order: core_lock first (settings), lk only inside the helpers above */
@@ -4180,6 +4426,7 @@ static void apps_api(int fd, struct req *r)
             e = apps_chunk(off, r->body ? r->body : "", r->blen);
             if (e == -1) { respond_sjson(fd, r, 409, "{\"error\":\"not where the APK ends\"}"); return; }
             if (e == -2) { respond_sjson(fd, r, 413, "{\"error\":\"an APK of 200 MB at most\"}"); return; }
+            if (e == -4) { respond_sjson(fd, r, 409, "{\"error\":\"an install is under way\"}"); return; }
         }
         if (e == -2) respond_sjson(fd, r, 409, "{\"error\":\"an install or removal is under way\"}");
         else if (e) respond_sjson(fd, r, 500, "{\"error\":\"cannot write the APK\"}");
@@ -4344,7 +4591,6 @@ static void handle(int fd)
     struct req r; int e; uint8_t pub[32];
     struct timeval tv = { 10, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    if (ks_peek(fd)) { ks_proxy(fd); return; }         /* Kiosk Satellite's admin: a pipe, not a request of ours */
     if ((e = read_request(fd, &r))) { if (e == -2) respond_json(fd, 413, "{\"error\":\"too large\"}"); return; }
     char *q = strchr(r.path, '?'); if (q) *q = 0;       /* no query strings in what we serve */
 
@@ -4519,17 +4765,19 @@ static void handle(int fd)
         else respond_sjson(fd, &r, 200, "{\"kept\":true}");
         crypto_wipe(pw, sizeof pw); crypto_wipe(sealed, sizeof sealed);
     }
-    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/admin-token")) {
-        /* the app's login for this page's frame of its admin (/ks/): hassmic logs in with the password it keeps */
-        char tok[200], o[300];
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/admin-ticket")) {
+        /* the app's admin for this page's frame (ks_conn, on its own port): hassmic logs in with the password it keeps
+         * and hands back a ticket for that login, which the frame takes once on the admin's port */
+        char tok[200], tk[33], o[120];
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
         int e2 = !kiosk_app() ? -4 : ks_login(tok, sizeof tok);
         if (e2 == -4) respond_sjson(fd, &r, 409, "{\"error\":\"Kiosk Satellite is not installed\"}");
         else if (e2 == -1) respond_sjson(fd, &r, 409, "{\"error\":\"no password\"}");
         else if (e2 == -2) respond_sjson(fd, &r, 409, "{\"error\":\"refused\"}");
+        else if (e2 == -5) respond_sjson(fd, &r, 502, "{\"error\":\"what answers on Kiosk Satellite's port is not Kiosk Satellite\"}");
         else if (e2) respond_sjson(fd, &r, 502, "{\"error\":\"Kiosk Satellite's admin does not answer\"}");
-        else { snprintf(o, sizeof o, "{\"token\":\"%s\"}", tok); respond_sjson(fd, &r, 200, o); }
-        crypto_wipe(tok, sizeof tok); crypto_wipe(o, sizeof o);
+        else { ks_ticket_new(tok, tk); snprintf(o, sizeof o, "{\"ticket\":\"%s\",\"port\":%d}", tk, ks_admin_port()); respond_sjson(fd, &r, 200, o); }
+        crypto_wipe(tok, sizeof tok); crypto_wipe(tk, sizeof tk); crypto_wipe(o, sizeof o);
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/reset")) {       /* body "reset": not by a stray request */
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
@@ -4619,7 +4867,6 @@ static void *conn_thread(void *arg)
     return NULL;
 }
 
-static int port;
 static void *listener(void *arg)
 {
     int ls = net_listen(port);
@@ -4687,5 +4934,6 @@ int web_start(int p, const struct web_hooks *h)
     note_load();
     if (r) return -1;
     if (!pthread_create(&t, NULL, expiry, NULL)) pthread_detach(t);
+    if (board.kiosk && !pthread_create(&t, NULL, ks_listener, NULL)) pthread_detach(t);   /* the Shows with the app */
     return pthread_create(&t, NULL, listener, NULL) ? -1 : (pthread_detach(t), 0);
 }

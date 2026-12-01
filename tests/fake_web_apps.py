@@ -25,12 +25,12 @@ PM = r'''#!/bin/sh
 X=$PACKAGES_XML
 case "$1" in
 install) f=$3; head -c 3 "$f" | grep -q bad && { echo "Failure [INSTALL_FAILED_NO_MATCHING_ABIS: no native code]"; exit 1; }
-    n=$(head -1 "$f" | sed -n 's/^PK pkg //p')
+    n=$(head -1 "$f" | sed -n 's/^PK \(pkg\|sys\) //p'); fl=0; head -1 "$f" | grep -q '^PK sys ' && fl=1
     grep -v "name=\"$n\"" $X > $X.new
     sed -i '$d' $X.new
-    echo "<package name=\"$n\" codePath=\"/data/app/$n-1\" publicFlags=\"0\" privateFlags=\"0\" ft=\"1\" it=\"1\" ut=\"$(date +%s%N)\" version=\"7\" userId=\"10050\">" >> $X.new
+    echo "<package name=\"$n\" codePath=\"/data/app/$n-1\" publicFlags=\"$fl\" privateFlags=\"0\" ft=\"1\" it=\"1\" ut=\"$(date +%s%N)\" version=\"7\" userId=\"10050\">" >> $X.new
     echo "</packages>" >> $X.new; mv $X.new $X; echo Success;;
-uninstall) grep -v "name=\"$2\"" $X > $X.new; mv $X.new $X; echo Success;;
+uninstall) echo "$2" >> $X.removed; grep -v "name=\"$2\"" $X > $X.new; mv $X.new $X; echo Success;;
 esac
 '''
 
@@ -99,6 +99,8 @@ def main():
         st, _, _ = b.call("POST", "/api/apps/apk/install", f"{len(apk)} {digest}".encode())
         check(st == 200 and os.path.exists(os.path.join(state, "apps-request")), "install: a request for root")
         check(b.call("POST", "/api/apps/uninstall", b"org.schabi.newpipe")[0] == 409, "one at a time: 409")
+        st, _, body = b.call("POST", "/api/apps/apk/0", b"PK pkg org.other\n")
+        check(st == 409 and "under way" in body.decode(), "no piece while root installs the staged APK: 409")
         check(json.loads(b.call("GET", "/api/apps")[2])["install"]["state"] == "installing", "installing until root answers")
         out = root()
         d = json.loads(b.call("GET", "/api/apps")[2])
@@ -113,6 +115,15 @@ def main():
         root()
         i = json.loads(b.call("GET", "/api/apps")[2])["install"]
         check(i["state"] == "failed" and i["error"] == "INSTALL_FAILED_NO_MATCHING_ABIS", f"pm's reason told ({i})")
+
+        # ---- pm takes one that is no app of the owner's (a system app's update here): taken off again
+        sysapk = b"PK sys org.example.sysupdate\n" + bytes(100)
+        b.call("POST", "/api/apps/apk/0", sysapk)
+        b.call("POST", "/api/apps/apk/install", f"{len(sysapk)} {hashlib.blake2b(sysapk, digest_size=32).hexdigest()}".encode())
+        root()
+        i = json.loads(b.call("GET", "/api/apps")[2])["install"]
+        check(i["state"] == "failed" and "removed again" in i["error"] and open(px + ".removed").read() == "org.example.sysupdate\n"
+              and "org.example.sysupdate" not in open(px).read(), f"no app of the owner's after pm: removed again, said ({i})")
 
         # ---- removing
         check(b.call("POST", "/api/apps/uninstall", b"com.amazon.webview.chromium")[0] == 400, "Amazon's: not removable")

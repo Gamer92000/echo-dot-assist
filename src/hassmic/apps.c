@@ -48,6 +48,12 @@ static void result_path(char *out, size_t cap)
 
 static long staged = -1;                /* bytes in state/apps-staged.apk; -1: not looked yet */
 static unsigned long req_id;            /* the last request of this run; 0: none */
+static long long req_at;                /* when it was made (monotonic ms) */
+/* how long a request root took and has not answered keeps the staged file from new pieces: pm takes 5 to 30 s; a
+ * root's apps.sh that ended without answering (killed, a reboot) must not keep it for good.  HASSMIC_APPS_BUSY_MS for
+ * tests */
+#define BUSY_MS (10 * 60 * 1000)
+static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
 /* letters, digits, _ and dots, no empty part: what Android takes, and nothing a shell or JSON would read otherwise */
 static int is_pkg(const char *s, size_t n)
@@ -106,12 +112,48 @@ static int each_app(void (*fn)(const char *pkg, long version, void *ctx), void *
     return 0;
 }
 
+long apps_uid(const char *pkg)
+{
+    const char *e = getenv("HASSMIC_PACKAGES_XML");
+    if (!is_pkg(pkg, strlen(pkg))) return -1;
+    size_t n; char *x = slurp(e ? e : "/data/system/packages.xml", XML_MAX, &n);
+    if (!x) return -1;
+    char k[PKG_MAX + 20]; snprintf(k, sizeof k, "<package name=\"%s\" ", pkg);
+    long r = -1;
+    char *p = strstr(x, k), *end = p ? strchr(p, '>') : NULL;
+    char code[300], flags[24], uid[16];
+    /* the same rule as each_app: an app of the owner's, a uid of its own */
+    if (end && attr(p, end, "codePath", code, sizeof code) && !strncmp(code, "/data/app/", 10)
+        && attr(p, end, "publicFlags", flags, sizeof flags) && !(atol(flags) & 1)
+        && attr(p, end, "userId", uid, sizeof uid) && atol(uid) >= 10000 && atol(uid) <= 19999) r = atol(uid);
+    free(x);
+    return r;
+}
+
 /* ---------------------------------------------------------------- installing and removing (root's apps.sh) */
 
 static int request_pending(void)
 {
     char p[300]; state_file(p, sizeof p, "apps-request");
     return access(p, F_OK) == 0;
+}
+
+/* the id of root's last answer (apps/result), 0: none */
+static unsigned long answered(void)
+{
+    char p[300], line[64] = ""; result_path(p, sizeof p);
+    FILE *f = fopen(p, "r");
+    if (f) { if (!fgets(line, sizeof line, f)) line[0] = 0; fclose(f); }
+    return strtoul(line, NULL, 10);
+}
+
+/* a request of ours stands, or root took it (apps.sh moves it into its own folder first) and has not answered: root may
+ * be reading the staged file.  Lock held */
+static int under_way(void)
+{
+    const char *e = getenv("HASSMIC_APPS_BUSY_MS");
+    long long busy = e && atoll(e) > 0 ? atoll(e) : BUSY_MS;
+    return request_pending() || (req_id && answered() != req_id && mono_ms() - req_at < busy);
 }
 
 static long staged_size(void)
@@ -231,7 +273,10 @@ int apps_chunk(long off, const void *data, size_t n)
     char p[300]; state_file(p, sizeof p, "apps-staged.apk");
     pthread_mutex_lock(&lock);
     int r = 0;
-    if (off < 0 || (off && off != staged_size())) r = -1;
+    /* root's apps.sh reads the staged file while a request is under way: a write now would change what it installs,
+     * after apps_install checked its digest (an install takes 5 to 30 s; a page's or apkget's next upload meanwhile) */
+    if (under_way()) r = -4;
+    else if (off < 0 || (off && off != staged_size())) r = -1;
     else if (off + (long)n > APPS_APK_MAX) r = -2;
     else {
         /* O_NOFOLLOW: a link put there would not be written through */
@@ -257,7 +302,7 @@ static int request(const char *what)
     if (id <= req_id) id = req_id + 1;
     int n = snprintf(t, sizeof t, "%lu %s\n", id, what);
     if (statefile_write(p, 0644, t, (size_t)n)) return -3;
-    req_id = id;
+    req_id = id; req_at = mono_ms();
     return 0;
 }
 

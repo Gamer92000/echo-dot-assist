@@ -21,10 +21,13 @@ int   apps_set_net(const char *pkg, int on);
 int   apps_set_lan(const char *pkg, int on);
 
 /* An APK in pieces (state/apps-staged.apk), each at most APPS_CHUNK, in order: offset 0 starts anew.  0 ok, -1 not
- * at the end of what is staged (409), -2 too big, -3 not written */
+ * at the end of what is staged (409), -2 too big, -3 not written, -4 an install is under way (409: root reads the
+ * staged file meanwhile; a piece then would change what it installs) */
 #define APPS_CHUNK   262144
 #define APPS_APK_MAX (200L << 20)
 int   apps_chunk(long off, const void *data, size_t n);
+/* the uid of an app of the owner's (packages.xml, the rule above), -1 when it is none or not installed */
+long  apps_uid(const char *pkg);
 /* the staged APK checked (size, BLAKE2b-256 of the whole file, hex) and handed to root's apps.sh: 0 queued, -1 not
  * what was staged, -2 busy, -3 not written */
 int   apps_install(long size, const char *hex);

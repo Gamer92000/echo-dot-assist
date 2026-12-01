@@ -52,7 +52,10 @@ case "$what" in
 install)
     case "$arg" in ''|*[!0-9]*) answer failed "no size"; exit 0;; esac
     [ -n "$READ_AS" ] || { answer failed "no READ_AS"; exit 0; }
-    $READ_AS cat $ST/apps-staged.apk > $A/new.apk 2>/dev/null
+    # for at most 2 min (an APK of APPS_APK_MAX takes seconds): a FIFO put there for it would hold this script, its lock
+    # with it, for good; without timeout, nothing is read
+    command -v timeout > /dev/null || { answer failed "no timeout on this Echo"; exit 0; }
+    timeout 120 $READ_AS cat $ST/apps-staged.apk > $A/new.apk 2>/dev/null
     [ "$(wc -c < $A/new.apk)" = "$arg" ] || { answer failed "the staged APK is not $arg bytes"; exit 0; }
     chmod 644 $A/new.apk
     stamps > $A/before
@@ -62,7 +65,13 @@ install)
         rm -f $ST/apps-staged.apk
         p=$(stamps | grep -vxF -f $A/before | head -1); p=${p%% *}
         if [ -n "$p" ] && owner "$p"; then answer ok "$p"
-        elif [ -n "$p" ]; then answer failed "$p is not an app of the owner's"
+        elif [ -n "$p" ]; then
+            # pm took it, but it is no app of the owner's (an update of a system app, one sharing a uid): taken off again,
+            # as the firewall would never treat it as one.  Only a package that was not there before: an update of one
+            # that was (whatever it is) removed would take its data with it
+            if grep -q "^$(echo "$p" | sed 's/[.]/[.]/g') " $A/before; then answer failed "$p is not an app of the owner's (it was there before: left as pm made it)"
+            elif o2=$(pm uninstall "$p" 2>&1) && case "$o2" in *Success*) true;; *) false;; esac; then answer failed "$p is not an app of the owner's: removed again"
+            else answer failed "$p is not an app of the owner's, and it could not be removed again"; fi
         else answer ok "-"; fi;;
     *) why=$(echo "$out" | sed -n 's/.*\[\([A-Z_]*\).*/\1/p' | head -1); answer failed "${why:-$(echo $out | tr -cd 'a-zA-Z0-9_ .:' | cut -c1-120)}";;
     esac;;
