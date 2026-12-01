@@ -2,6 +2,10 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Wi-Fi signal strength sensor
+
+- **Wi-Fi signal strength in Home Assistant.** A new **Wi-Fi signal** toggle (settings page, Features, on by default)
+  exposes the Echo's Wi-Fi RSSI in dBm from `/proc/net/wireless`, polled every 10 seconds.
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
