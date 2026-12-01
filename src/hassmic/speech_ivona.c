@@ -32,6 +32,7 @@
  * by onLoadLanguage (4.6 s, no restart; resident memory the same, 157 MB, 2026-11-02).  onLoadLanguage takes a
  * language and country only: two voices of one language and country cannot be told apart, the glue takes one. */
 #include "speech.h"
+#include "logread.h"
 #include "statefile.h"
 #include <jni.h>
 #include <dlfcn.h>
@@ -49,8 +50,11 @@
 
 #define VOICE_DIR "/data/securedStorageLocation/com.amazon.providers.contentsupport/tts/ivona/"
 #define BUF 8192
-#define QUEUE 32                                           /* a streamed reply queues each sentence as its text comes
+#define OWN_MAX 32                                         /* a streamed reply queues each sentence as its text comes
                                                             * (wyoming_tts.c): an LLM writes faster than the voice speaks */
+#define RENDERS_MAX 16                                     /* renders for others (wyoming_tts.c, open to the LAN) take at
+                                                            * most these places: the Echo's own OWN_MAX are never theirs */
+#define QUEUE (OWN_MAX + RENDERS_MAX)
 #define CONTRAST 0
 
 static const char *const glue_dirs[] = {                  /* the app's libraries: moved by sysinstall.sh, or stock's */
@@ -400,7 +404,7 @@ static void *thread(void *arg)
         clock_gettime(CLOCK_MONOTONIC, &t1);
         int cancelled = atomic_load(&cancel_now);
         if (sink_now) sink_now->end(sink_now->arg, r >= 0 && started && !cancelled); else out->end(tag_now);
-        fprintf(stderr, "speech: \"%.60s%s\" %s in %ld ms\n", text, strlen(text) > 60 ? "..." : "",
+        log_private("speech: \"%.60s%s\" %s in %ld ms", text, strlen(text) > 60 ? "..." : "",
                 r < 0 ? (atomic_load(&cancel_now) ? "cancelled" : "failed") : "said",
                 (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000));
         jfree(s); free(text);
@@ -437,7 +441,9 @@ static int enqueue(const char *text, int tag, const struct speech_sink *sink)
     char *t = strdup(text);
     if (!t) return -1;
     pthread_mutex_lock(&lk);
-    if (q_n == QUEUE) { pthread_mutex_unlock(&lk); free(t); return -1; }
+    int renders = 0;
+    for (int k = 0; k < q_n; k++) renders += sinks[(q_head + k) % QUEUE] != NULL;
+    if (sink ? renders >= RENDERS_MAX : q_n - renders >= OWN_MAX) { pthread_mutex_unlock(&lk); free(t); return -1; }
     int i = (q_head + q_n) % QUEUE;
     queue[i] = t; tags[i] = tag; sinks[i] = sink; q_n++;
     pthread_cond_signal(&cv);

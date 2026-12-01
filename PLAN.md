@@ -7023,6 +7023,12 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
       through HA's MP3.  `tests/fake_ha_own_voice.py` with a stand-in voice (`HASSMIC_FAKE_SPEECH`, speech_none.c).
       Open: the first sentence's latency on the Show 5 with a real LLM; the clash with a tts.speak to the same TTS
       entity during a streamed reply (taken for the reply: documented, not seen).
+      Review of #276 (2026-12-01): 16710 had no check on who claims the reply (anyone on the LAN at the right moment
+      had his text said as the answer): only Home Assistant's addresses (`core_ha_peers`) may claim now, a stranger's
+      stream is rendered for him (`fake_ha_own_voice.py`, a client from 127.0.0.2).  Bounds: 4 links, 10 s a write,
+      64 sentences / 64 kB a stream, 2 MB unsent audio a render, 16 of the voice's 48 places for renders.  Open: a
+      render queued ahead of the Echo's own sentences still delays them (the voice's queue is one FIFO); it no
+      longer refuses them.
 
 ## Review fixes of #275 (the Apps card, Kiosk Satellite's admin) — 2026-12-01
 

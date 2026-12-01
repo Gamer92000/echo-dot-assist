@@ -17,13 +17,27 @@
  *
  * A stream that is this Echo's own run's reply (main.c core_reply_claim: own_voice_replies on, the run waiting for its
  * streamed reply) is not made for Home Assistant: its sentences are said here at once (core_reply_part) and Home
- * Assistant gets 100 ms of silence, which it plays nowhere (the Echo does not fetch it). */
+ * Assistant gets 100 ms of silence, which it plays nowhere (the Echo does not fetch it).
+ *
+ * Who may do what.  The port has no login (no Wyoming server has one), so an ordinary render stays open to the LAN, as
+ * every Wyoming TTS server's is: whoever connects gets audio of his own text and nothing of the Echo.  The Echo's own
+ * reply is another matter: a link that claimed it would have its text said here as the assistant's answer.  So only a
+ * link from one of Home Assistant's addresses (core_ha_peers: its ESPHome links that hold the key, or before a key
+ * the ones that subscribed to states, as radio.c's ports) is ever asked about the reply (core_reply_claim); any other
+ * link's stream is rendered for it, whatever the Echo's run waits for.  Bounds, so one client cannot hold the voice or
+ * the memory: LINKS_MAX links at once, a write that waits SEND_WAIT_S ends its link, a stream's sentences waiting to be
+ * made at most STREAM_Q / STREAM_Q_BYTES (more: an error and the link closed), a render's audio not yet sent at most
+ * RENDER_BACKLOG, and the voice's queue keeps room for the Echo's own sentences (speech_ivona.c RENDERS_MAX). */
 #include "wyoming_tts.h"
 #include "speech.h"
 #include "wyoming.h"
 #include "netio.h"
 #include "core.h"
+#include "logread.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,12 +50,17 @@
 #define SENTENCE_MAX 400            /* a "sentence" without an end longer than this is cut at a space: an LLM's lists */
 #define SILENCE_RATE 16000          /* Home Assistant's silence for a reply said here: 100 ms (its ffmpeg takes any rate) */
 #define CLAIM_WAIT_MS 500           /* how long a synthesis waits for its run's event (core_reply_claim -1) */
+#define LINKS_MAX 4                 /* Home Assistant describes and speaks at once: two; a third and fourth to spare */
+#define SEND_WAIT_S 10              /* a write that waits this long: the reader is gone or does not read */
+#define STREAM_Q 64                 /* a stream's sentences waiting to be made (the voice makes ~6 a second) */
+#define STREAM_Q_BYTES (64 << 10)
+#define RENDER_BACKLOG (2 << 20)    /* a render's audio made and not yet sent: ~47 s at 22 050 Hz, made in ~8 s */
 #include <time.h>
 
 /* one synthesize: the speech thread appends, the connection's thread sends */
 struct job {
     pthread_mutex_t m; pthread_cond_t c;
-    unsigned char *buf; size_t len, cap;
+    unsigned char *buf; size_t head, len, cap;    /* buf[head, len): made and not yet taken by the sender */
     unsigned rate; int begun, done, ok, failed;
     struct speech_sink sink;
 };
@@ -53,6 +72,11 @@ static void j_data(void *arg, const void *pcm, unsigned len)
 {
     struct job *j = arg;
     pthread_mutex_lock(&j->m);
+    /* a reader that takes nothing (its writes wait SEND_WAIT_S each): the backlog is bounded, not the render's length */
+    if (!j->failed && j->len - j->head + len > RENDER_BACKLOG) j->failed = 1;
+    if (!j->failed && j->len + len > j->cap && j->head) {        /* what was sent makes room first */
+        memmove(j->buf, j->buf + j->head, j->len - j->head); j->len -= j->head; j->head = 0;
+    }
     if (!j->failed && j->len + len > j->cap) {
         size_t cap = j->cap ? j->cap * 2 : 1 << 16;
         while (cap < j->len + len) cap *= 2;
@@ -67,7 +91,8 @@ static void j_data(void *arg, const void *pcm, unsigned len)
 static void j_end(void *arg, int ok)
 { struct job *j = arg; pthread_mutex_lock(&j->m); j->done = 1; j->ok = ok && !j->failed; pthread_cond_signal(&j->c); pthread_mutex_unlock(&j->m); }
 
-/* the data block's "text" as UTF-8: JSON escapes, \uXXXX with surrogate pairs (Python's json writes non-ASCII so) */
+/* the data block's "text" as UTF-8: JSON escapes, \uXXXX with surrogate pairs (Python's json writes non-ASCII so by
+ * default; the wyoming package writes it raw, ensure_ascii=False).  Longer than CAP: its start, never a character cut */
 static int hex4(const char *p, unsigned *v)
 {
     *v = 0;
@@ -113,7 +138,7 @@ int wytts_json_text(const char *json, const char *key, char *out, size_t cap)
                 p += 4;
                 if (cp >= 0xd800 && cp < 0xdc00 && p[1] == '\\' && p[2] == 'u' && !hex4(p + 3, &lo) && lo >= 0xdc00 && lo < 0xe000) {
                     cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00); p += 6;
-                }
+                } else if (cp >= 0xd800 && cp < 0xe000) cp = 0xfffd;   /* a half without its pair: no UTF-8 has it */
                 m = utf8(cp, b);
                 break;
             }
@@ -122,7 +147,7 @@ int wytts_json_text(const char *json, const char *key, char *out, size_t cap)
             }
             p++;
         }
-        if (n + m >= cap) break;                                 /* longer than we take: the start of it */
+        if (n + m >= cap) { n = wytts_char_start(out, n); break; }   /* longer than we take: the start of it, whole */
         memcpy(out + n, b, m); n += m;
     }
     out[n] = 0;
@@ -178,9 +203,22 @@ size_t wytts_sentence(const char *s, size_t n, int final)
     if (n >= SENTENCE_MAX) {
         size_t sp = SENTENCE_MAX;
         while (sp > SENTENCE_MAX / 2 && s[sp - 1] != ' ') sp--;
-        return sp > SENTENCE_MAX / 2 ? sp : SENTENCE_MAX;
+        return sp > SENTENCE_MAX / 2 ? sp : wytts_char_start(s, SENTENCE_MAX);
     }
     return 0;
+}
+
+/* The first N bytes of S cut where no UTF-8 character is in two: N, or less by the bytes of a character that N's cut
+ * would leave without its end (its lead byte says how long it is) */
+size_t wytts_char_start(const char *s, size_t n)
+{
+    for (size_t i = n; i > 0 && n - i < 4; i--) {
+        unsigned char c = (unsigned char)s[i - 1];
+        if ((c & 0xc0) == 0x80) continue;                   /* a continuation byte: its lead is further back */
+        size_t len = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        return i - 1 + len > n ? i - 1 : n;
+    }
+    return n;
 }
 
 /* what is said of a piece of text: line breaks as spaces, the spaces around it gone; nothing but white space = nothing */
@@ -247,10 +285,10 @@ static int render(struct link *l, const char *text, int *started, unsigned *rate
     unsigned char chunk[CHUNK]; char hd[96];
     for (;;) {
         pthread_mutex_lock(&j->m);
-        while (!j->done && !(j->begun && !sent_start) && j->len - sent < CHUNK) pthread_cond_wait(&j->c, &j->m);
-        size_t n = j->len - sent; if (n > CHUNK) n = CHUNK;
-        if (n) memcpy(chunk, j->buf + sent, n);
-        int done = j->done && j->len - sent <= n, begun = j->begun; unsigned rate = j->rate;
+        while (!j->done && !(j->begun && !sent_start) && j->len - j->head < CHUNK) pthread_cond_wait(&j->c, &j->m);
+        size_t n = j->len - j->head; if (n > CHUNK) n = CHUNK;
+        if (n) { memcpy(chunk, j->buf + j->head, n); j->head += n; }
+        int done = j->done && j->len == j->head, begun = j->begun; unsigned rate = j->rate;
         ok = j->ok;
         pthread_mutex_unlock(&j->m);
         if (begun && !sent_start) {
@@ -263,7 +301,7 @@ static int render(struct link *l, const char *text, int *started, unsigned *rate
         sent += n;
         if (done) break;                                         /* rc < 0 (Home Assistant left): read on to the end */
     }
-    fprintf(stderr, "wyoming tts: \"%.60s%s\" %s, %zu bytes\n", text, strlen(text) > 60 ? "..." : "", ok ? "made" : "failed", sent);
+    log_private("wyoming tts: \"%.60s%s\" %s, %zu bytes", text, strlen(text) > 60 ? "..." : "", ok ? "made" : "failed", sent);
     pthread_mutex_destroy(&j->m); pthread_cond_destroy(&j->c);
     free(j->buf); free(j);
     *ok_out = ok;
@@ -303,7 +341,8 @@ struct stream {
     char text[TEXT_MAX]; size_t n;              /* what came that is no whole sentence yet */
     /* S_RENDER: the sentences, made one after the other by the sender thread */
     pthread_mutex_t m; pthread_cond_t c; pthread_t th; int th_on;
-    char **q; size_t qn, qcap, qhead; int closed;
+    char **q; size_t qn, qcap, qhead, qbytes; int closed;
+    int over;                                   /* more text waited than STREAM_Q / STREAM_Q_BYTES: the link is ended */
     int started, rc; unsigned rate;
     int sentences;
 };
@@ -315,7 +354,7 @@ static void *sender(void *arg)
         pthread_mutex_lock(&st->m);
         while (st->qhead == st->qn && !st->closed) pthread_cond_wait(&st->c, &st->m);
         if (st->qhead == st->qn) { pthread_mutex_unlock(&st->m); break; }
-        char *t = st->q[st->qhead]; st->q[st->qhead++] = NULL;
+        char *t = st->q[st->qhead]; st->q[st->qhead++] = NULL; st->qbytes -= strlen(t) + 1;
         pthread_mutex_unlock(&st->m);
         int ok;
         if (st->rc == 0) st->rc = render(st->l, t, &st->started, &st->rate, &ok);
@@ -338,13 +377,20 @@ static void stream_sentence(struct stream *st, char *t)
     char *d = strdup(t);
     if (!d) return;
     pthread_mutex_lock(&st->m);
+    if (st->qn - st->qhead >= STREAM_Q || st->qbytes + strlen(d) + 1 > STREAM_Q_BYTES) {
+        st->over = 1; st->mode = S_SILENT;                   /* nothing more is queued; conn ends the link */
+        pthread_mutex_unlock(&st->m); free(d);
+        fprintf(stderr, "wyoming tts: a stream's text came faster than %d sentences or %d kB can wait: ended\n", STREAM_Q, STREAM_Q_BYTES >> 10);
+        return;
+    }
+    if (st->qhead && st->qhead == st->qn) st->qn = st->qhead = 0;     /* all taken: the array from its start again */
     if (st->qn == st->qcap) {
         size_t cap = st->qcap ? st->qcap * 2 : 16;
         char **q = realloc(st->q, cap * sizeof *q);
         if (!q) { pthread_mutex_unlock(&st->m); free(d); return; }
         st->q = q; st->qcap = cap;
     }
-    st->q[st->qn++] = d;
+    st->q[st->qn++] = d; st->qbytes += strlen(d) + 1;
     pthread_cond_signal(&st->c);
     pthread_mutex_unlock(&st->m);
 }
@@ -357,7 +403,15 @@ static void stream_text(struct stream *st, const char *text)
         while (m) {                                          /* longer than the buffer: what is in it goes first */
             size_t k = sizeof st->text - 1 - st->n; if (k > m) k = m;
             memcpy(st->text + st->n, text, k); st->n += k; st->text[st->n] = 0; text += k; m -= k;
-            for (size_t e; st->n && (e = wytts_sentence(st->text, st->n, st->n == sizeof st->text - 1)); ) {
+            for (size_t e; st->n && (e = wytts_sentence(st->text, st->n, 0)); ) {
+                char t[TEXT_MAX];
+                memcpy(t, st->text, e); t[e] = 0;
+                memmove(st->text, st->text + e, st->n - e); st->n -= e; st->text[st->n] = 0;
+                stream_sentence(st, t);
+            }
+            /* the buffer full without an end (SENTENCE_MAX cuts long before: not reached as things are): what is in
+             * it goes on, never a character in two */
+            for (size_t e; st->n == sizeof st->text - 1 && (e = wytts_char_start(st->text, st->n)); ) {
                 char t[TEXT_MAX];
                 memcpy(t, st->text, e); t[e] = 0;
                 memmove(st->text, st->text + e, st->n - e); st->n -= e; st->text[st->n] = 0;
@@ -369,15 +423,34 @@ static void stream_text(struct stream *st, const char *text)
     if (st->n) { char t[TEXT_MAX]; memcpy(t, st->text, st->n + 1); st->n = 0; st->text[0] = 0; stream_sentence(st, t); }
 }
 
+/* the link's peer is one of Home Assistant's addresses (its ESPHome links, proto->peers): only such a link may be
+ * this Echo's reply.  IPv4, and IPv4 in IPv6 (::ffff:a.b.c.d) should a listener ever take both */
+static int from_ha(int fd)
+{
+    struct sockaddr_storage a; socklen_t al = sizeof a; uint32_t ip, ha[8];
+    if (getpeername(fd, (struct sockaddr *)&a, &al)) return 0;
+    if (a.ss_family == AF_INET) ip = ((struct sockaddr_in *)&a)->sin_addr.s_addr;
+    else if (a.ss_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&((struct sockaddr_in6 *)&a)->sin6_addr))
+        memcpy(&ip, ((struct sockaddr_in6 *)&a)->sin6_addr.s6_addr + 12, 4);
+    else return 0;
+    int n = core_ha_peers(ha, 8);
+    for (int i = 0; i < n; i++) if (ha[i] == ip) return 1;
+    return 0;
+}
+
 static struct stream *stream_start(struct link *l)
 {
     struct stream *st = calloc(1, sizeof *st);
     if (!st) return NULL;
     st->l = l;
     pthread_mutex_init(&st->m, NULL); pthread_cond_init(&st->c, NULL);
-    /* whose: the Echo's own run's reply, or someone else's (core_reply_claim); its event may come a moment after it */
-    int r; long long until = now_ms() + CLAIM_WAIT_MS;
-    while ((r = core_reply_claim()) < 0 && now_ms() < until) usleep(20000);
+    /* whose: the Echo's own run's reply, or someone else's (core_reply_claim); its event may come a moment after it.
+     * Asked only for Home Assistant's links: a claim takes the reply, and its text is said here as the answer */
+    int r = 0;
+    if (from_ha(l->fd)) {
+        long long until = now_ms() + CLAIM_WAIT_MS;
+        while ((r = core_reply_claim()) < 0 && now_ms() < until) usleep(20000);
+    }
     st->mode = r == 1 ? S_OWN : r == 2 ? S_SILENT : S_RENDER;
     if (st->mode == S_RENDER) st->th_on = pthread_create(&st->th, NULL, sender, st) == 0;
     fprintf(stderr, "wyoming tts: streamed synthesis, %s\n", st->mode == S_OWN ? "this Echo's reply: said here" :
@@ -409,13 +482,15 @@ static int stream_end(struct stream *st, int stopped)
     return rc;
 }
 
+static atomic_int links;                                       /* links open (LINKS_MAX) */
+
 static void *conn(void *arg)
 {
     struct link l = { (int)(intptr_t)arg, PTHREAD_MUTEX_INITIALIZER };
     struct wy_reader r; struct wy_event *ev = malloc(sizeof *ev);
     char *text = malloc(TEXT_MAX);
     struct stream *st = NULL;
-    if (!ev || !text || wy_reader_init(&r, l.fd)) { free(ev); free(text); close(l.fd); return NULL; }
+    if (!ev || !text || wy_reader_init(&r, l.fd)) { free(ev); free(text); close(l.fd); atomic_fetch_sub(&links, 1); return NULL; }
     while (wy_read(&r, ev) == 1) {
         int rc = 0;
         if (!strcmp(ev->type, "describe")) rc = send_info(&l);
@@ -425,6 +500,10 @@ static void *conn(void *arg)
             if (!st) rc = lw(&l, "error", "{\"text\":\"out of memory\",\"code\":\"failed\"}", NULL, 0);
         } else if (!strcmp(ev->type, "synthesize-chunk")) {
             if (st && !ev->data_dropped && !wytts_json_text(ev->json, "text", text, TEXT_MAX)) stream_text(st, text);
+            if (st && st->over) {                               /* text faster than it is made, beyond the bounds */
+                lw(&l, "error", "{\"text\":\"too much text waits to be spoken\",\"code\":\"failed\"}", NULL, 0);
+                rc = -1;
+            }
         } else if (!strcmp(ev->type, "synthesize-stop")) {
             if (st) { rc = stream_end(st, 1); st = NULL; }
             else rc = lw(&l, "synthesize-stopped", NULL, NULL, 0);
@@ -439,6 +518,7 @@ static void *conn(void *arg)
     if (st) stream_end(st, 0);                                  /* the link went: a reply said here ends with what came */
     wy_reader_free(&r); free(ev); free(text);
     close(l.fd);
+    atomic_fetch_sub(&links, 1);
     return NULL;
 }
 
@@ -451,10 +531,17 @@ static void *server(void *arg)
     for (;;) {
         int c = net_accept(ls);
         if (c < 0) { usleep(100000); continue; }
-        struct timeval tv = { 300, 0 };                         /* a link Home Assistant left open and forgot */
+        if (atomic_load(&links) >= LINKS_MAX) {                 /* one more would be a client that opens and holds */
+            static long long said;
+            if (now_ms() - said > 10000) { said = now_ms(); fprintf(stderr, "wyoming tts: %d links open already, one more refused\n", LINKS_MAX); }
+            close(c); continue;
+        }
+        struct timeval tv = { 300, 0 }, sv = { SEND_WAIT_S, 0 };   /* a link Home Assistant left open and forgot */
         setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &sv, sizeof sv);
+        atomic_fetch_add(&links, 1);
         pthread_t t;
-        if (pthread_create(&t, NULL, conn, (void *)(intptr_t)c)) close(c); else pthread_detach(t);
+        if (pthread_create(&t, NULL, conn, (void *)(intptr_t)c)) { close(c); atomic_fetch_sub(&links, 1); } else pthread_detach(t);
     }
     return NULL;
 }

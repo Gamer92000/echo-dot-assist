@@ -29,6 +29,12 @@ Put the Echo on a network without internet as a second layer.
   **Until then anyone on the network can connect**, or set a key first (then see
   [When something is wrong](../README.md#when-something-is-wrong)). The key lives in `/data/local/hassmic/state/api_key`.
 - **Wyoming**: unencrypted and unauthenticated, like every Wyoming satellite.
+- **The Echo's own voice** (Wyoming text to speech on 16710, where a voice is installed): unencrypted and
+  unauthenticated like every Wyoming server, so anyone on the network can have it make speech of his own text, which
+  goes back to him and is not played on the Echo. The Echo's own reply is not open like that: a stream is taken for
+  the reply the Echo is waiting for, and said on its speaker, only from one of Home Assistant's addresses (those of its
+  ESPHome links that hold the key, or before a key is set those that subscribed to states). Four links at most at
+  once, and what one may hold of the voice and of memory is bounded.
 - **HTTPS out** (replies and media from a Home Assistant that serves HTTPS, online updates, the plugin index,
   Amazon's downloads, a Music Assistant given as `https://`/`wss://`): hassmic's own TLS client (mbedTLS 3.6 LTS, TLS
   1.2 and 1.3, `src/third_party/mbedtls`; not the firmware's 2016 BoringSSL any more, issue #236). Certificates are

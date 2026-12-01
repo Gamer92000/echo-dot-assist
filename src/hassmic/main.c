@@ -3103,7 +3103,7 @@ void core_error_say(const char *code, const char *message)
     char s[300];
     if (!error_speech || core_muted() || dnd) return;
     errsay_sentence(code, message, s, sizeof s);
-    if (s[0] && speech_local(s, "en")) fprintf(stderr, "error said: %s\n", s);
+    if (s[0] && speech_local(s, "en")) log_private("error said: %s", s);     /* it may carry Home Assistant's words */
 }
 
 static const struct speech_out speech_core = { speech_begin, speech_data, speech_end };

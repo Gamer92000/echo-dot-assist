@@ -10,4 +10,6 @@ void wytts_start(int port);         /* where a voice is installed: listens in a 
 int  wytts_json_text(const char *json, const char *key, char *out, size_t cap);
 /* The length of the first whole sentence of S (N bytes), 0 while it may go on; FINAL: no more text comes */
 size_t wytts_sentence(const char *s, size_t n, int final);
+/* N, or less where a cut after N bytes of S would leave a UTF-8 character in two */
+size_t wytts_char_start(const char *s, size_t n);
 #endif

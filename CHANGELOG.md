@@ -29,6 +29,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   connections. An install that Android took but that is no app of yours (an update of a system app) is removed again,
   and said.
 
+## 2026-12-01 — The Echo's own voice and Drop In's picture, held tighter
+
+- **Only Home Assistant can have the Echo say its reply.** The Echo's own text-to-speech server (port 16710) has no
+  login, as no Wyoming server has; before, whoever on the network sent it text at the right moment had that text said
+  on the Echo as the assistant's answer. Now only Home Assistant's own address can; anyone else just gets audio of his
+  text back, as from any Wyoming server. Four links at once at most, and one client can no longer fill the voice's
+  queue or memory: the Echo's own sentences always have their places.
+
 ## 2026-11-30 — Echo Show: Kiosk Satellite's own settings on the Echo's settings page (this fork)
 
 - **A "Kiosk Satellite" page on the settings page** (an Echo Show with the app) opens the app's own admin, every setting

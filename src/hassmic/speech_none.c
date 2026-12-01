@@ -6,6 +6,7 @@
  * per character (at least FAKE_MS_MIN) at FAKE_RATE, made 8x faster than real time in 20 ms pieces (Ivona: ~6x), so a
  * test knows each sentence's length in bytes: chars * 640 at 16 kHz.  It logs as speech_ivona.c does. */
 #include "speech.h"
+#include "logread.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -17,7 +18,9 @@
 #define FAKE_RATE 16000
 #define FAKE_MS_CHAR 20
 #define FAKE_MS_MIN 200
-#define QUEUE 32
+#define OWN_MAX 32                                         /* as speech_ivona.c: the Echo's own sentences, and */
+#define RENDERS_MAX 16                                     /* renders for others, each with places of its own */
+#define QUEUE (OWN_MAX + RENDERS_MAX)
 
 static int fake(void)
 {
@@ -56,7 +59,7 @@ static void *thread(void *arg)
             usleep(20000 / 8);
         }
         if (k) k->end(k->arg, !cancelled); else out->end(tag);
-        fprintf(stderr, "speech: \"%.60s%s\" %s in %ld ms\n", text, strlen(text) > 60 ? "..." : "", cancelled ? "cancelled" : "said", ms / 8);
+        log_private("speech: \"%.60s%s\" %s in %ld ms", text, strlen(text) > 60 ? "..." : "", cancelled ? "cancelled" : "said", ms / 8);
         pthread_mutex_lock(&lk); sink_now = NULL; pthread_mutex_unlock(&lk);
         free(text);
     }
@@ -81,7 +84,9 @@ static int enqueue(const char *text, int tag, const struct speech_sink *sink)
     char *t = strdup(text);
     if (!t) return -1;
     pthread_mutex_lock(&lk);
-    if (q_n == QUEUE) { pthread_mutex_unlock(&lk); free(t); return -1; }
+    int renders = 0;
+    for (int k = 0; k < q_n; k++) renders += sinks[(q_head + k) % QUEUE] != NULL;
+    if (sink ? renders >= RENDERS_MAX : q_n - renders >= OWN_MAX) { pthread_mutex_unlock(&lk); free(t); return -1; }
     int i = (q_head + q_n) % QUEUE;
     queue[i] = t; tags[i] = tag; sinks[i] = sink; q_n++;
     pthread_cond_signal(&cv);

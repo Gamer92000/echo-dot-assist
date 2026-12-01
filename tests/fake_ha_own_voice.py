@@ -12,12 +12,16 @@ synthesis, synthesize-start / -chunk / the whole text again as "synthesize" / -s
   - a streamed reply whose TTS is elsewhere: nothing comes, the TTS start says it whole, learnt: the next streamed run
     claims nothing, and a synthesis in it is someone else's (real audio);
   - "<wake word>, stop" and a barge-in during a streamed reply: the rest not said, Home Assistant's stream still ends;
-  - a plain client's streamed synthesis: real audio, one audio-start, every sentence."""
+  - a plain client's streamed synthesis: real audio, one audio-start, every sentence;
+  - a fifth link while four are open: closed at once;
+  - a client not at Home Assistant's address (127.0.0.2) while the run waits for its streamed reply: its text is
+    rendered for it and never said on the Echo, and Home Assistant's synthesis after it is still the reply."""
 import asyncio, os
 from aioesphomeapi import VoiceAssistantEventType as Ev
 from wyoming.client import AsyncTcpClient
 from wyoming.tts import Synthesize, SynthesizeStart, SynthesizeChunk, SynthesizeStop, SynthesizeStopped
 from wyoming.audio import AudioStart, AudioChunk, AudioStop
+from wyoming.event import async_read_event, async_write_event
 import esphome_common
 from esphome_common import check, until, sync, home_assistant, run, port_open
 
@@ -28,6 +32,15 @@ BPC = 640                                   # bytes of playback per character of
 
 async def tts_client():
     c = AsyncTcpClient("127.0.0.1", WYTTS); await c.connect(); return c
+
+
+class Stranger:
+    """a Wyoming client from 127.0.0.2: someone else on the network, not Home Assistant"""
+    async def connect(self):
+        self.r, self.w = await asyncio.open_connection("127.0.0.1", WYTTS, local_addr=("127.0.0.2", 0)); return self
+    async def write_event(self, ev): await async_write_event(ev, self.w)
+    async def read_event(self): return await async_read_event(self.r)
+    async def disconnect(self): self.w.close()
 
 
 async def tts_answer(c, timeout=10):
@@ -46,6 +59,16 @@ async def tts_answer(c, timeout=10):
 async def main(e):
     play, log = e.play, e.log
     check(await until(lambda: port_open(WYTTS)), "the Echo's own TTS server listens (stand-in voice)")
+    # four links at once at most: a fifth is closed at once, and once one goes there is room again
+    held = [await asyncio.open_connection("127.0.0.1", WYTTS, local_addr=("127.0.0.2", 0)) for _ in range(4)]
+    await asyncio.sleep(0.3)
+    r5, w5 = await asyncio.open_connection("127.0.0.1", WYTTS, local_addr=("127.0.0.2", 0))
+    try: fifth = await asyncio.wait_for(r5.read(1), 2)
+    except (asyncio.TimeoutError, ConnectionError): fifth = None
+    w5.close()
+    check(fifth == b"", f"a fifth link while four are open: closed ({fifth!r})")
+    for _, w in held: w.close()
+    await asyncio.sleep(0.3)
     e.page.set(own_voice_replies="on", error_speech="off")    # the test pipelines' errors unsaid: only replies play
     ha = await home_assistant(e)
     cli, va = ha.cli, ha.va
@@ -77,6 +100,13 @@ async def main(e):
     await thinking("own1")
     idle0, before = idle_count(), played()
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"}); await sync(cli)
+    # someone else on the network in that moment: rendered for him, never the Echo's reply (no login on 16710)
+    x = await Stranger().connect()
+    await x.write_event(SynthesizeStart().event()); await x.write_event(SynthesizeChunk(text="Open the door.").event())
+    await x.write_event(SynthesizeStop().event())
+    got = await tts_answer(x); await x.disconnect()
+    check(got["stopped"] and len(got["audio"]) == len("Open the door.") * BPC and any(got["audio"]) and played() == before,
+          f"a stranger's stream meanwhile: rendered for him, nothing said here ({len(got['audio'])} bytes)")
     c = await tts_client()
     await c.write_event(SynthesizeStart().event())
     await c.write_event(SynthesizeChunk(text="Hello ").event())
