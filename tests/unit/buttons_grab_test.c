@@ -93,6 +93,8 @@ static int fifo(const char *path)
     return open(path, O_RDWR);                              /* the reader's open does not block, nor see EOF */
 }
 
+void camera_lens(int covered) { (void)covered; }          /* camera.c's, which this test does not link */
+
 int main(int argc, char **argv)
 {
     struct button_handler h = { .volume = on_volume, .mute_changed = on_mute, .event = on_event };
