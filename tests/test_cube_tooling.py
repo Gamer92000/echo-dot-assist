@@ -16,6 +16,15 @@ class Tooling(unittest.TestCase):
         for version in setup.TESTED_BUILDS:self.assertEqual(setup.preflight(Device(version),True)['firmware'],version)
         for version in ['PS7718.5826NX','PS7718.5826','PS9999.1','prefixPS7717.5741N']:
             with self.assertRaises(RuntimeError):setup.preflight(Device(version))
+    def test_plugin_keys_follow_upstream_configuration(self):
+        flags=build.plugin_defines()
+        self.assertIn('-DPLUGINS_PUB="'+(ROOT/'keys/plugins.pub').read_bytes().hex()+'"',flags)
+        with tempfile.TemporaryDirectory() as td,patch.object(build,'ROOT',Path(td)):
+            root=Path(td);(root/'keys').mkdir();(root/'scripts').mkdir()
+            (root/'keys/plugins.conf').write_bytes((ROOT/'keys/plugins.conf').read_bytes())
+            (root/'scripts/otatool.py').write_bytes((ROOT/'scripts/otatool.py').read_bytes())
+            (root/'keys/plugins.pub').write_bytes(bytes(32))
+            with self.assertRaises(ValueError):build.plugin_defines()
     def test_ndk_selection(self):
         with tempfile.TemporaryDirectory() as td,patch.object(build,'ROOT',Path(td)):
             root=Path(td);sdk=root/'sdk'

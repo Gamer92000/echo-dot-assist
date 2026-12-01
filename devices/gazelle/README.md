@@ -202,7 +202,30 @@ conditions; they do not establish behavior on every TV or firmware.
 The current candidate integrates EDA main `a82c470`, matching
 `v2026.11.29.174103-beta`. It uses upstream's vendored TLS library and new audio
 interfaces. Cube Sendspin continues to use the AudioTrack playback head directly;
-the Dot mixer clock-steering diagnostic is not applicable. The Cube installer
-does not yet launch the new upstream plugin sandbox, so plugin execution and
-migration to plugin-based wake engines are unavailable. Built-in Pryon and
-microWakeWord remain available. Existing Echo plugin support is unchanged.
+the Dot mixer clock-steering diagnostic is not applicable. The Cube installer now packages upstream's plugin launcher; plugin processes use
+its unchanged UID separation, syscall filter, resource limits and broker protocol.
+Existing Echo plugin support is unchanged.
+
+## Plugin sandbox on Cube
+
+The installer packages `plugrun` and starts hassmic through it. Existing settings,
+HA/Sendspin pairings and plugin files are preserved on update. The launcher exits
+with hassmic and kills its plugin children. Older bundles without a launcher remain
+installable for rollback; built-in Amazon wake detection needs no plugin.
+
+Plugin music has its own helper connection and AudioTrack, separate from Sendspin,
+and shares Cube/TV routing, output levels and complete-reply ducking. Upstream
+plugin signature checks, capabilities, action-button approvals and watchdogs remain
+in charge. Community plugins stay disabled unless the owner enables them.
+
+The Study PS7717.5741N Cube passed all 76 checks of upstream's ARM sandbox probe on
+1 December 2026: plugin UID/GID 6900, syscall filtering, 32 MB address-space limit,
+64 descriptors and eight threads. This is a probe result, not yet an end-to-end
+plugin or new-firmware validation.
+
+This Magisk installation has no dedicated plugin SELinux domain or usable plugin
+CPU scheduling groups. Global Fire OS SELinux remains enforcing. The launcher
+retains its upstream fallback: separate unprivileged users, the syscall filter,
+resource limits and the broker's CPU watchdog, but no dedicated SELinux wall or
+CPU-share guarantee. The page explains that limitation without recommending Echo
+flashing scripts. No firmware or SELinux policy is changed by this installer.

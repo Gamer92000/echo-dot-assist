@@ -41,6 +41,18 @@ static void *helper(void *unused) {
         }
         close(fd);
     }
+    /* Two independent music connections: closing a plugin cannot close Sendspin. */
+    int music=accept(listener,NULL,NULL);assert(music>=0);
+    assert(get(music)==0x43554241 && get(music)==2 && get(music)==48000 && get(music)==1);put(music,0);
+    int plug=accept(listener,NULL,NULL);assert(plug>=0);
+    assert(get(plug)==0x43554241 && get(plug)==2 && get(plug)==16000 && get(plug)==1);put(plug,0);
+    int streams[]={plug,music};
+    for(int i=0;i<2;i++){
+        int fd=streams[i];assert(get(fd)==1 && get(fd)==sizeof pcm);
+        int16_t received[5];exact(fd,received,sizeof received,0);assert(!memcmp(received,pcm,sizeof pcm));put(fd,sizeof pcm);
+        assert(get(fd)==2);put(fd,0);put(fd,i?700:1100);
+        assert(get(fd)==3 && get(fd)==0);put(fd,0);close(fd);
+    }
     return NULL;
 }
 int main(void) {
@@ -67,6 +79,10 @@ int main(void) {
     const void *captured; assert(!cap_open()); assert(cap_read(&captured) == sizeof pcm);
     assert(!memcmp(captured, pcm, sizeof pcm)); cap_close();
     vol_write(VOL_MAIN, 100); audio_earcon_started = started; play_earcon(pcm, 5, 16000);
-    assert(earcons == 1); pthread_join(thread, NULL); close(listener);
-    puts("PASS: Cube volume, AFE listening IPC, unmodified capture and earcon callback");
+    assert(earcons == 1);
+    assert(!music_open(48000,1) && !plug_open(16000,1));
+    assert(!plug_write(pcm,sizeof pcm) && plug_queued_us()==1100);plug_close();
+    assert(!music_write(pcm,sizeof pcm) && music_queued_us()==700);music_close();
+    pthread_join(thread, NULL); close(listener);
+    puts("PASS: Cube volume, AFE listening IPC, unmodified capture earcon callback and independent plugin/Sendspin streams");
 }

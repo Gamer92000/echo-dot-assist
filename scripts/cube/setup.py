@@ -10,6 +10,7 @@ HOOK='/data/adb/service.d/90-cube-assist.sh'
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 FILES={'hassmic','classes.dex','service.sh'}
+OPTIONAL_BINARIES={'plugrun'}
 TESTED_BUILDS=('PS7717.5741N','PS7718.5826N')
 
 def quoted(value):return shlex.quote(str(value))
@@ -22,15 +23,17 @@ def validate_bundle(path):
     with zipfile.ZipFile(path) as z:
         names=z.namelist()
         if len(names)!=len(set(names)) or not FILES|{'manifest.json'} <= set(names):raise ValueError('Unexpected bundle contents')
-        extras=set(names)-FILES-{'manifest.json'}
+        binaries=OPTIONAL_BINARIES.intersection(names)
+        extras=set(names)-FILES-binaries-{'manifest.json'}
         if len(extras)>128 or any(not re.fullmatch(r'[a-zA-Z0-9_-]+\.wa[s]?',n) and n!='wakealign-LICENSE.txt' for n in extras):raise ValueError('Unexpected bundle resource')
         if any(i.file_size>32*1024*1024 for i in z.infolist()):raise ValueError('Bundle file too large')
         m=json.loads(z.read('manifest.json'))
-        if m.get('format')!=1 or m.get('device')!='gazelle' or set(m.get('files',{}))!=FILES|extras:raise ValueError('Not a Cube Assist gazelle bundle')
-        content={name:z.read(name) for name in FILES|extras}
+        if m.get('format')!=1 or m.get('device')!='gazelle' or set(m.get('files',{}))!=FILES|binaries|extras:raise ValueError('Not a Cube Assist gazelle bundle')
+        content={name:z.read(name) for name in FILES|binaries|extras}
         for name,data in content.items():
             if hashlib.sha256(data).hexdigest()!=m['files'][name]:raise ValueError('Checksum mismatch: '+name)
         if not content['hassmic'].startswith(b'\x7fELF') or not content['classes.dex'].startswith(b'dex\n'):raise ValueError('Invalid executable format')
+        if any(not content[n].startswith(b'\x7fELF') for n in binaries):raise ValueError('Invalid plugin launcher format')
         return m,content
 
 class Device:
@@ -113,7 +116,7 @@ def install(d,bundle,protocol='esphome',trial=False,preset=None):
         d.put((original+'\n').encode(),root+'/original-wake-setting')
         for name,data in files.items():
             dest=root+'/service.sh' if name=='service.sh' else root+'/current/'+name
-            d.put(data,dest,'700' if name in ('hassmic','service.sh') else '600')
+            d.put(data,dest,'700' if name in ('hassmic','plugrun','service.sh') else '600')
             if d.shell('sha256sum '+dest).split()[0]!=manifest['files'][name]:raise RuntimeError('Device checksum mismatch: '+name)
         d.put((protocol+'\n').encode(),root+'/protocol')
         if preset_data is not None:d.put(preset_data,root+'/state/preset')

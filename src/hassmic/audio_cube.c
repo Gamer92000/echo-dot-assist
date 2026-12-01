@@ -81,7 +81,7 @@ void audio_music_gain(float g){atomic_store(&music_q,q(g));}
 void audio_tts_gain(float g){atomic_store(&tts_q,q(g));}
 void audio_call_gain(float g){atomic_store(&call_q,q(g));}
 struct stream {int fd;int role;atomic_int *gain;};
-static struct stream tts={-1,1,&tts_q},music={-1,2,&music_q},bt={-1,4,&music_q},voip={-1,5,&call_q};
+static struct stream tts={-1,1,&tts_q},music={-1,2,&music_q},plug={-1,2,&music_q},bt={-1,4,&music_q},voip={-1,5,&call_q};
 static int open_stream(struct stream *s,unsigned rate,unsigned ch){s->fd=connect_role(s->role,rate,ch);return s->fd<0?-1:0;}
 static int write_stream(struct stream *s,const void *pcm,size_t len) {
     const unsigned char *p=pcm;if(s->fd<0||len%2)return -1;
@@ -103,7 +103,7 @@ int name##_open(unsigned r,unsigned c){return open_stream(&name,r,c);} \
 int name##_write(const void*d,size_t n){return write_stream(&name,d,n);} \
 long long name##_queued_us(void){return queued(&name);} \
 void name##_close(void){close_stream(&name,0);}
-STREAM_API(music) STREAM_API(bt) STREAM_API(voip)
+STREAM_API(music) STREAM_API(plug) STREAM_API(bt) STREAM_API(voip)
 /* This Android helper has no separate micHfp stream. Calls retain the processed
  * assistant input; do not advertise the Dots' call microphone capability. */
 int callmic_present(void) { return 0; }
@@ -117,11 +117,6 @@ void callmic_close(void) {}
 /* Direct AudioTrack playback-head accounting; no OpenSL prefill offset. */
 long long music_prime_us(void) { return 0; }
 long long music_steered_us(void) { return MUSIC_UNSTEERED; }
-/* The Cube installer does not launch upstream's plugin sandbox yet. */
-int plug_open(unsigned r,unsigned c) { (void)r; (void)c; return -1; }
-int plug_write(const void *d,size_t n) { (void)d; (void)n; return -1; }
-long long plug_queued_us(void) { return 0; }
-void plug_close(void) {}
 void (*audio_earcon_started)(unsigned lead_ms);
 static int always(void){return 1;}
 void play_earcon(const short *p,size_t n,unsigned r){play_earcon_while(p,n,r,always);}

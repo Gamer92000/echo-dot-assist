@@ -23,6 +23,26 @@ def select_ndk(sdk,explicit=None):
         if compiler(ndk).is_file():return compiler(ndk)
     raise SystemExit('No usable Android NDK for '+host+'. Pass --ndk NDK_ROOT, install one under the SDK, or use toolchain/android-ndk-r21e.')
 
+def plugin_defines():
+    # Read the same public index keys and replay floors as the upstream Makefile.
+    conf=dict(re.findall(r'^(\w+)=(.*)$',(ROOT/'keys/plugins.conf').read_text(encoding='utf8'),re.M))
+    values={k:v.strip() for k,v in conf.items()}
+    if not re.fullmatch(r'https://[^\s\'"]+/',values['PLUGIN_INDEX']):raise ValueError('Invalid plugin index URL')
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('cube_otatool',ROOT/'scripts/otatool.py')
+    otatool=importlib.util.module_from_spec(spec);spec.loader.exec_module(otatool)
+    for name in ['PLUGINS_PUB','PLUGINS_PUB2']:
+        data=(ROOT/values[name]).read_bytes() if values[name] else b''
+        if data and (len(data)!=32 or otatool.weak(data)):raise ValueError('Invalid plugin public key')
+        values[name]=data.hex()
+    if not values['PLUGINS_PUB']:raise ValueError('Missing plugin public key')
+    if values['PLUGINS_PUB2'] and (values['PLUGINS_PUB2_WITH'].lower()!=values['PLUGINS_PUB'] or values['PLUGINS_PUB2']==values['PLUGINS_PUB']):raise ValueError('Invalid plugin key rotation')
+    flags=[f'-D{k}="{values[k]}"' for k in ['PLUGIN_INDEX','PLUGINS_PUB','PLUGINS_PUB2']]
+    for k in ['PLUGINS_LEAST_INDEX','PLUGINS_LEAST_REVOKED']:
+        if not re.fullmatch(r'[0-9]{1,12}',values[k]):raise ValueError('Invalid plugin serial floor')
+        flags.append(f'-D{k}={values[k]}LL')
+    return flags
+
 def build(sdk,java,stock,ndk=None):
     clang=select_ndk(sdk,ndk)
     platform=sorted((sdk/'platforms').glob('android-*'),key=lambda p:int(p.name.split('-')[1]))[-1]
@@ -52,19 +72,24 @@ def build(sdk,java,stock,ndk=None):
     version=git('show','-s','--format=%cd','--date=format-local:%Y.%m.%d.%H%M%S','HEAD')
     revision=git('describe','--always','--dirty',"--exclude=*")
     built=git('show','-s','--format=%cI','HEAD')
-    flags=['-O2','-Wall','-Wextra','-fPIE','-DCUBE=1',f'-DVERSION="{version}"',f'-DBUILD="{revision}"',f'-DBUILD_TIME="{built}"','-Isrc/include','-Isrc/hassmic','-Isdk',
+    flags=['-O2','-Wall','-Wextra','-fPIE','-DCUBE=1','-DINSTALL_METHOD="cube"',f'-DVERSION="{version}"',f'-DBUILD="{revision}"',f'-DBUILD_TIME="{built}"','-Isrc/include','-Isrc/hassmic','-Isdk',
            '-Isrc/third_party/mbedtls/include','-Isrc/third_party/mbedtls','-Isrc/third_party/mbedtls/library',
            '-DMBEDTLS_CONFIG_FILE="hassmic_config.h"',f'-DBUILD_EPOCH={git("show","-s","--format=%ct","HEAD")}LL']
+    flags += plugin_defines()
     flags += sources+['-o',str(out/'hassmic'),'-pie','-fuse-ld=lld','-Wl,--allow-shlib-undefined','-lm','-ldl','-lz',str(stock/'libpryon.so'),str(stock/'libopus.so')]
     rsp=out/'build.rsp';rsp.write_text('\n'.join('"'+v.replace('\\','/').replace('"','\\"')+'"' for v in flags))
     run([clang,'@'+str(rsp)])
+    # The upstream launcher keeps its own process/UID/filter boundaries on Fire OS.
+    run([os.sys.executable,ROOT/'tools/mkfilter.py',ROOT/'sdk/filter.def',ROOT/'build/plugfilter.h'])
+    run([clang,'-Os','-Wall','-Wextra','-ffunction-sections','-fdata-sections','-Isrc/include','-Ibuild',
+         'src/tools/plugrun.c','-o',out/'plugrun','-static','-s','-fuse-ld=lld','-Wl,--gc-sections'])
     manifest={'format':1,'product':'Cube Assist','version':version+'-dev','device':'gazelle','source_commit':git('rev-parse','HEAD'),'source_revision':revision,'files':{}}
     shutil.copyfile(ROOT/'scripts/cube/service.sh',out/'service.sh')
     # Keep upstream alignment data beside the binary; do not package the speech corpus.
     align=sorted((ROOT/'wakealign').glob('*.wa'))+sorted((ROOT/'wakealign').glob('*.was'))
     for p in align: shutil.copyfile(p,out/p.name)
     shutil.copyfile(ROOT/'wakealign/README.md',out/'wakealign-LICENSE.txt')
-    for name in ['hassmic','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
+    for name in ['hassmic','plugrun','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
         manifest['files'][name]=hashlib.sha256((out/name).read_bytes()).hexdigest()
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)

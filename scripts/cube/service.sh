@@ -93,7 +93,12 @@ supervise)
             continue
         fi
         [ ! -f "$ROOT/boot.log" ] || mv "$ROOT/boot.log" "$ROOT/boot.previous.log"
-        "$ROOT/current/hassmic" -P "$protocol" -p "$port" -z 28928 -a 28930 -i 28932 -W 28931 -o 0 -L -B -V > "$ROOT/boot.log" 2>&1 &
+        # Upstream's launcher execs hassmic with the same PID; its plugins die with it.
+        # Older rollback bundles without a launcher still run built-in wake engines.
+        unset HASSMIC_PLUGIN_FD
+        set -- "$ROOT/current/hassmic"
+        if [ -x "$ROOT/current/plugrun" ]; then set -- "$ROOT/current/plugrun" -L -- "$@"; fi
+        "$@" -P "$protocol" -p "$port" -z 28928 -a 28930 -i 28932 -W 28931 -o 0 -L -B -V > "$ROOT/boot.log" 2>&1 &
         native_pid=$!;echo "$native_pid" > "$ROOT/native.pid"
         while kill -0 "$native_pid" 2>/dev/null && kill -0 "$audio_pid" 2>/dev/null; do
             [ -f "$ROOT/stop" ] && exit 0

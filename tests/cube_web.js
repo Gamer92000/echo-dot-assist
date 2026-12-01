@@ -25,3 +25,18 @@ function run(codename,platform){
 for(const name of ['donut','biscuit','radar','checkers','crown','cronos','athena','cupcake','cannoli','laser','gazelle'])run(name,undefined);
 run('gazelle','fire_tv');
 console.log('PASS: current page navigation, Echo defaults, Cube routing/bar pages, safe system controls');
+
+// A Cube's missing SELinux domain must never recommend Echo firmware flashing.
+const plugins=fs.readFileSync('web/plugins.js','utf8');
+for(const cube of [false,true]){
+ const c={isCube:()=>cube,h:node,callout:(...x)=>node('notice',{},...x)};vm.createContext(c);
+ vm.runInContext(plugins.match(/const SANDBOX = \{[\s\S]*?\n\};/)[0],c);
+ vm.runInContext(fn(plugins,'plgSandboxInfo')+fn(plugins,'plgFix')+fn(plugins,'plgWallWarning'),c);
+ const info=vm.runInContext("plgSandboxInfo('su')",c).join(' ');
+ if(cube){
+  assert.ok(info.includes('not disabled'));
+  const warning=JSON.stringify(vm.runInContext("plgWallWarning('su','cube','gazelle')",c));
+  assert.ok(warning.includes('unprivileged'));assert.ok(!warning.includes('scripts/install-system.sh'));
+ }else assert.ok(info.includes('scripts/install-system.sh'));
+}
+console.log('PASS: Cube sandbox limitations and unchanged Echo remediation');

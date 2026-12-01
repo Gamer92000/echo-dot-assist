@@ -4,12 +4,15 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 @unittest.skipIf(os.name=='nt','POSIX shell fixture; run in Linux/WSL')
 class Supervisor(unittest.TestCase):
-    def run_supervisor(self,boot='late',failures=0,lease=0,stop=False):
+    def run_supervisor(self,boot='late',failures=0,lease=0,stop=False,launcher=False):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);(root/'current').mkdir();(root/'state').mkdir()
             (root/'original-wake-setting').write_text('0');(root/'protocol').write_text('esphome')
             if stop:(root/'stop').touch()
             native=root/'current/hassmic';native.write_text('#!/bin/sh\necho native >> "$TEST_ROOT/trace"\necho services\n');native.chmod(0o700)
+            if launcher:
+                launch=root/'current/plugrun'
+                launch.write_text('#!/bin/sh\necho launcher >> "$TEST_ROOT/trace"\n[ "$1" = -L ] && [ "$2" = -- ] || exit 1\nshift 2\nexec "$@"\n');launch.chmod(0o700)
             prolog=r'''getprop() {
  n=$(cat "$TEST_ROOT/polls" 2>/dev/null); n=${n:-0}; n=$((n+1)); echo "$n" > "$TEST_ROOT/polls"
  if [ "$BOOT" = ready ] || { [ "$BOOT" = late ] && [ "$n" -gt 3 ]; }; then echo 1; else echo 0; fi
@@ -39,6 +42,9 @@ app_process() {
             return p,trace,attempts
     def test_late_boot_then_transient_audio_failure_recovers(self):
         p,t,n=self.run_supervisor(failures=1);self.assertEqual(p.returncode,0,p.stdout+p.stderr);self.assertEqual(n,2);self.assertIn('Waiting for Android',p.stdout);self.assertIn('attempt 1/5',p.stdout)
+    def test_launcher_wraps_native_and_exits_with_it(self):
+        p,t,n=self.run_supervisor(boot='ready',launcher=True)
+        self.assertEqual(p.returncode,0,p.stdout+p.stderr);self.assertIn('launcher',t);self.assertIn('native',t)
     def test_audio_retries_are_bounded(self):
         p,t,n=self.run_supervisor(boot='ready',failures=99);self.assertNotEqual(p.returncode,0);self.assertEqual(n,5);self.assertIn('settings',t)
     def test_boot_timeout_never_starts_audio(self):
