@@ -33,7 +33,7 @@
 
 static uint32_t inc[W * H], ref[W * H];
 static char sent[256][160]; static int nsent;
-static char launched[64][200]; static int nlaunched, backs, apps_asked, shots_asked, sleeps, sleep_ok = 1;
+static char launched[256][200]; static int nlaunched, backs, apps_asked, shots_asked, sleeps, sleep_ok = 1;
 static char asked[64][48]; static int asked_px[64], nasked;
 static const char *shots;
 static struct scene *S;
@@ -215,6 +215,7 @@ static void hit_mid(int act, int arg, int *x, int *y)
     }
     fprintf(stderr, "no hit %d\n", act); exit(1);
 }
+static void tap_hit(int act) { int x, y; hit_mid(act, -1, &x, &y); tap(x, y); }   /* where it is drawn now (the face's music card) */
 static int tab_y(int t) { return (int)(76 + (t + 0.5f) * (H - 76) / 5); }   /* the rail, music.c's layout */
 
 int main(int argc, char **argv)
@@ -381,23 +382,23 @@ int main(int argc, char **argv)
     for (int y = 0; y < 400; y++) for (int x = 0; x < 400; x++) art[y * 400 + x] = 0xFF000000u | (uint32_t)(x * 255 / 400) << 16 | (uint32_t)(y * 255 / 400) | 0x4000;
     scene_art(S, art, 400, 400);
     run(400); ppm("face_music", inc);
-    tap((int)(0.78f * W) - 37, (int)(0.87f * H));                 /* the bottom line's play/pause */
+    tap_hit(A_PLAYPAUSE);                 /* the music card's play/pause */
     assert(sent_has("cmd pause"));
     /* shown at once: an older word from Sendspin does not flip it back, its own confirms it; a tap it never agrees
      * with goes back to what it said, after 2.5 s */
     assert(S->mstate == 2);
     msg("mp 1 62000 354000 1000"); run(100); assert(S->mstate == 2);
     msg("mp 2 62100 354000 1000"); run(100); assert(S->mstate == 2);
-    nsent = 0; tap((int)(0.78f * W) - 37, (int)(0.87f * H));
+    nsent = 0; tap_hit(A_PLAYPAUSE);
     assert(sent_has("cmd play") && S->mstate == 1);
     run(2000); assert(S->mstate == 1);
     run(700); assert(S->mstate == 2 && music_pos(S) == 62100);
     msg("mp 1 62100 354000 1000"); run(100);
     /* pause, then play at once: a word older than both that agrees with the play, then the pause's answer: still play */
-    tap((int)(0.78f * W) - 37, (int)(0.87f * H)); run(300); tap((int)(0.78f * W) - 37, (int)(0.87f * H)); assert(S->mstate == 1);
+    tap_hit(A_PLAYPAUSE); run(300); tap_hit(A_PLAYPAUSE); assert(S->mstate == 1);
     msg("mp 1 62200 354000 1000"); run(50); msg("mp 2 62300 354000 1000"); run(100); assert(S->mstate == 1);
     msg("mp 1 62300 354000 1000"); run(2600); assert(S->mstate == 1);
-    tap(W / 2, (int)(0.87f * H)); run(1500); ppm("music_now", inc);
+    tap_hit(A_TOMUSIC); run(1500); ppm("music_now", inc);
     nsent = 0;
     { int x, y; hit_mid(A_M_NEXT, -1, &x, &y); tap(x, y); } run(100);   /* next: 4th of 5 buttons right of the cover */
     assert(sent_has("cmd next"));
@@ -635,16 +636,32 @@ int main(int argc, char **argv)
       for (int i = 0; i < 10; i++) { snprintf(b, sizeof b, "pl- x%d", i); msg(b); }
       run(800); assert(S->m.spk.pos == 0); }
 
-    /* the drawer over our own screen: DND, the volume; no apps in it */
+    /* the drawer over our own screen: DND, the volume; of the apps only the owner's (the app switcher's row) */
     nsent = 0; pull_drawer();
     assert(shots_asked == 0);
-    struct ui_app *apps = calloc(2, sizeof *apps);
+    struct ui_app *apps = calloc(3, sizeof *apps);
     snprintf(apps[0].pkg, sizeof apps[0].pkg, "me.jxl.kiosk_satellite"); snprintf(apps[0].label, sizeof apps[0].label, "Kiosk Satellite");
     snprintf(apps[1].pkg, sizeof apps[1].pkg, "org.example.app01"); snprintf(apps[1].label, sizeof apps[1].label, "App 1"); apps[1].system = 1;
-    scene_apps(S, apps, 2);
+    snprintf(apps[2].pkg, sizeof apps[2].pkg, "org.example.mine"); snprintf(apps[2].label, sizeof apps[2].label, "Mine");
+    scene_apps(S, apps, 3);
     assert(sent_has("app me.jxl.kiosk_satellite\tKiosk Satellite\t0") && sent_has("app org.example.app01\tApp 1\t1") && sent_has("apps."));
     run(300); ppm("drawer", inc);
-    assert(!drawn_text("App 1"));                                 /* (the apps listed: none of them in it) */
+    assert(!drawn_text("App 1") && drawn_text("Mine"));           /* (Android's own not in it, the owner's are) */
+    { int x, y, nl0 = nlaunched; hit_mid(A_DR_APP, 2, &x, &y); tap(x, y); run(600);   /* tapped: the drawer goes, then it */
+      assert(!drawer_open(S) && nlaunched == nl0 + 1 && strstr(launched[nl0], "org.example.mine"));
+      scene_top(S, "org.example.mine", now); run(100); assert(!scene_visible(S));
+      scene_top(S, UI_HOME_PKG, now); go_home(S, V_FACE); run(300); }
+    /* shut by a swipe up from anywhere, easily: from its apps row (sideways that row scrolls, up it shuts), a short
+     * slow push up (a tenth of it) is enough; a short slow pull down from the top opens it (a third) */
+    pull_drawer(); run(300);
+    { int x, y; hit_mid(A_DR_APP, 2, &x, &y); drag(x, y, x, y - 70, 10, 30); run(600); assert(!drawer_open(S)); }
+    pull_drawer(); run(300);
+    { int x, y; hit_mid(A_DR_APP, 2, &x, &y); drag(x, y, x - 80, y - 10, 8, 30); run(600); assert(drawer_open(S)); }   /* (sideways: the row's) */
+    drag(W / 2, 100, W / 2, 50, 10, 40); run(600); assert(!drawer_open(S));   /* 50 px of 338, slowly: shut */
+    drag(W / 2, 3, W / 2, 130, 12, 40); run(600); assert(drawer_open(S));     /* 127 px down, slowly: open */
+    drag(W / 2, 100, W / 2, 50, 10, 40); run(600); assert(!drawer_open(S));
+    drag(W / 2, 40, W / 2, 200, 12, 30); run(600); assert(drawer_open(S));    /* from 40 px below the top, not its very edge */
+    drag(W / 2, 150, W / 2, 80, 10, 40); run(600); assert(!drawer_open(S)); pull_drawer(); run(300);
     tap(278, 60); run(100); assert(sent_has("dnd 1"));            /* Home, Music, Do not disturb, Screen off */
     /* a drag goes on whatever the hits become meanwhile: music starts under the volume slider's drag */
     msg("mx"); run(4000); nsent = 0;                              /* (the toasts gone) */
@@ -679,6 +696,12 @@ int main(int argc, char **argv)
     msg("home org.example.app01"); run(50);
     assert(nlaunched == nl + 1 && strstr(launched[nl], "org.example.app01/"));
     scene_top(S, "org.example.app01", now); run(100); assert(!scene_visible(S));
+    /* the drawer's Home from the Music view: the music stays up while the home app comes (no moment of the face),
+     * the face is what shows after it, once it is in front */
+    go_home(S, V_MUSIC); scene_top(S, UI_HOME_PKG, now); run(300); assert(scene_visible(S) && S->view == V_MUSIC);
+    nl = nlaunched; pull_drawer(); run(300); tap(66, 60); run(600);
+    assert(nlaunched == nl + 1 && strstr(launched[nl], "org.example.app01/") && S->view == V_MUSIC);
+    scene_top(S, "org.example.app01", now); run(100); assert(!scene_visible(S) && S->view == V_FACE);
     /* over the app: a pull from the app's own top is the app's; from the grip above it, the drawer's */
     nl = nlaunched;
     drag(W / 2, 4, W / 2, 300, 12, 16); run(300);
@@ -826,14 +849,18 @@ int main(int argc, char **argv)
     msg("home org.example.app03"); run(100);                      /* (launched while hidden: nothing drawn for it) */
     assert(S->leaving_until > now && !S->leaving_drawn);
     scene_top(S, UI_HOME_PKG, now); run(200); assert(S->leaving_drawn);   /* our home first: a frame of its own, then held */
-    /* pulled over another app, the drawer's Home: its picture goes at once (ours while the home app comes) */
+    /* pulled over another app, the drawer's Home: its picture stays while the home app comes (no face for that
+     * second), and goes once the home app is in front */
     msg("home me.jxl.kiosk_satellite"); scene_top(S, "me.jxl.kiosk_satellite", now); run(100);
     scene_top(S, "org.example.other", now); run(4000);
     drag(W / 2, -8, W / 2, 300, 12, 16); run(600); scene_top(S, UI_HOME_PKG, now); run(300);
     { uint32_t *pic = malloc((size_t)W * H * 4); for (int i = 0; i < W * H; i++) pic[i] = 0xFF808080u; scene_backdrop(S, pic, W, H); }
     run(100); tap(66, 60); run(50);
-    assert(!S->backdrop.px);
+    assert(S->backdrop.px);
     run(600);
+    assert(S->backdrop.px && inc[(H / 2) * W + W / 2] == 0xFF808080u);   /* the app's picture, not the face */
+    scene_top(S, "me.jxl.kiosk_satellite", now); run(100);
+    assert(!S->backdrop.px);
     /* an app takes the front while the drawer is pulled over our own screen: the finger moving on pulls nothing */
     scene_top(S, UI_HOME_PKG, now); run(4500);
     { int sh = shots_asked; scene_touch(S, TOUCH_DOWN, W / 2, 3, now);
@@ -1133,7 +1160,7 @@ int main(int argc, char **argv)
         scene_top(S, UI_HOME_PKG, now); run(100); msg("timers "); WSTEP(100);
         assert(nlaunched == 2 && !strcmp(launched[1], "org.example.other/"));
         scene_top(S, "org.example.other", now); run(100); now += 61000; scene_top(S, UI_HOME_PKG, now); run(100);   /* it left */
-        assert(nlaunched == 3 && !strcmp(launched[2], "org.example.app/"));
+        assert(nlaunched == 3 && !strcmp(launched[2], "org.example.app/contract:"));
         scene_top(S, "org.example.app", now); run(100);
         /* our screen does not come (the app keeps the front): asked for again every 10 s while it rings */
         nlaunched = 0; msg("timers Pizza"); WSTEP(100); assert(nlaunched == 1);
@@ -1209,7 +1236,7 @@ int main(int argc, char **argv)
       msg("mpage 1"); msg("mt Song\tArtist\tAlbum"); msg("mp 1 0 200000 1000"); run(1000);
       assert(nlaunched == nl && !S->mp_auto && !scene_visible(S));
       scene_top(S, UI_HOME_PKG, now); run(50);                    /* (it ended: brought back, as always) */
-      assert(nlaunched == nl + 1 && !strcmp(launched[nl], "org.example.kiosk/"));
+      assert(nlaunched == nl + 1 && !strcmp(launched[nl], "org.example.kiosk/contract:"));
       assert(S->view == V_FACE && !S->mp_auto && !S->own_asked); }
 
     /* in place of the home app too: our screen over it while the track plays, the app back when it stops */
@@ -1264,6 +1291,29 @@ int main(int argc, char **argv)
       S->m.tab = 2; msg("mp 0 0 200000 1000"); run(6000);
       assert(nlaunched == nl + 1 && S->view == V_MUSIC && !S->mp_auto && S->own_asked && !S->mp_app[0]); }
 
+    /* the home app's contract (hassmic's kiosk.c): an app that claims the ring draws it itself, so no screen of ours
+     * comes up over it; its screens in the drawer's row, one tapped: the app by the contract with that screen; Home
+     * with "home"; and the home app brought back by the contract */
+    FRESH(); msg("home org.example.wall"); run(100); scene_top(S, "org.example.wall", now); run(4000); assert(!scene_visible(S));
+    { int nl0 = nlaunched; msg("claim org.example.wall 3"); msg("timers Tea"); run(300);
+      assert(!scene_visible(S) && nlaunched == nl0); msg("timers "); run(300); assert(nlaunched == nl0); }
+    msg("screens Wall\tMusic"); run(100); drag(W / 2, -1, W / 2, 300, 12, 16); run(600);   /* (over an app: the gate's pull) */
+    scene_top(S, UI_HOME_PKG, now); run(300); assert(drawer_open(S) && drawn_text("Wall"));
+    { int x, y, nl0 = nlaunched; hit_mid(A_DR_SCREEN, 1, &x, &y); tap(x, y); run(600);
+      assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/screen:Music")); }
+    scene_top(S, "org.example.wall", now); run(4000); drag(W / 2, -1, W / 2, 300, 12, 16); run(600);
+    scene_top(S, UI_HOME_PKG, now); run(300);
+    { int x, y, nl0 = nlaunched; hit_mid(A_DR_HOME, -1, &x, &y); tap(x, y); run(600);
+      assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/home:")); }
+
+    /* Kiosk Satellite in front by itself (root's helper woke it) while Echo-Wall is the home app: the home app back;
+     * opened from the drawer's row it stays */
+    FRESH(); msg("kiosk me.jxl.kiosk_satellite"); msg("home org.example.wall"); run(100); scene_top(S, "org.example.wall", now); run(4000);
+    { int nl0 = nlaunched; now += 61000; scene_top(S, "me.jxl.kiosk_satellite", now); run(100);
+      assert(nlaunched == nl0 + 1 && !strcmp(launched[nl0], "org.example.wall/contract:"));
+      scene_top(S, "org.example.wall", now); run(4000);
+      launch(S, "me.jxl.kiosk_satellite", NULL); int nl1 = nlaunched; now += 61000; scene_top(S, "me.jxl.kiosk_satellite", now); run(100);
+      assert(nlaunched == nl1); }
     printf("frames %d, dirty %.0f px a frame on average; drawing dirty-only %.3f ms a frame (worst %.3f), whole %.3f ms\n",
            frames, (double)drawn_px / frames, t_inc / frames * 1000, worst * 1000, t_full / frames * 1000);
     scene_free(S);

@@ -17,10 +17,10 @@ python3 scripts/otatool.py pack "$1" "$2" $OUT/hassmic.bundle \
     $(for k in wakealign/*.wa wakealign/*.was; do echo "$k:644"; done) \
     scripts/system/main.sh scripts/system/boot.sh scripts/system/sysinstall.sh $DDIR/hassmic.rc:644 \
     $([ ! -f "$DDIR/prepare.sh" ] || echo "$DDIR/prepare.sh") \
-    scripts/device/lockdown.sh scripts/device/alexa-off.sh scripts/device/alexa-on.sh scripts/device/artifact-install.sh scripts/device/wifi.sh scripts/device/roam.sh \
+    scripts/device/lockdown.sh scripts/device/alexa-off.sh scripts/device/alexa-on.sh scripts/device/artifact-install.sh scripts/device/apps.sh scripts/device/wifi.sh scripts/device/roam.sh \
     $([ -z "$HOME_APK" ] || echo scripts/device/$HOME_APK:644) \
     $([ -n "$ANDROID" ] && echo scripts/device/wifictl.dex:644) $([ -n "$SCREEN_BAND" ] && echo scripts/device/ringbar.dex:644) \
-    $([ ! -f $OUT/libhmui.so ] || echo $OUT/libhmui.so:644 scripts/device/screen.dex:644) \
+    $([ ! -f $OUT/libhmui.so ] || echo $OUT/libhmui.so:644 scripts/device/screen.dex:644) $([ ! -f $OUT/libhmcam.so ] || echo $OUT/libhmcam.so:644) \
     $([ ! -f $OUT/libhmled.so ] || echo $OUT/libhmled.so:644) \
     $([ -z "$RADIO_RCP" ] || echo $OUT/rcpbridge $OUT/otbr-agent $OUT/otbr-agent-csl $OUT/ot-ctl $OUT/zigbeed $OUT/gprcp)
 # wifictl: WifiService's client (wifi.sh), Android models only (device.conf ANDROID); ringbar: the light band's renderer

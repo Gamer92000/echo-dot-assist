@@ -7,13 +7,18 @@ What protects an Echo running hassmic, and where that ends. Nobody has audited a
 
 | Direction | What gets through |
 |---|---|
-| **Out** | Amazon's daemons: local addresses only, plus DNS to the servers DHCP hands out (so Amazon's names may still be looked up; on the Android models Android's captive portal test, which looked two of them up every few minutes, is set to off: measured on the Echo Show 5, not yet on the others, issue #189). `otad` and `ace_otad` (firmware updates): never. hassmic itself: anywhere, to fetch replies and music from where Home Assistant or Music Assistant point it. On the screen models the Kiosk Satellite app too, while "Kiosk Satellite internet access" is on (default; one rule for that app's uid, nothing else of Amazon's or the system's gets out through it). |
-| **In, TCP** | 16384–32767 only: 26053 ESPHome, 16700 Wyoming, 28928 Sendspin, 28929 updates, 28931 settings page; on the screen models that name a Kiosk Satellite package (`KIOSK_PACKAGE`), also 2324 (the app's remote administration) and 6053 (its ESPHome API), from private addresses only; with "Kiosk Satellite DLNA renderer" on (off by default), also its DLNA renderer's port (the one the app's own setting names, so any the app picks), from private addresses only and only while the app listens there; the renderer has no login (DLNA has none) |
+| **Out** | Amazon's daemons: local addresses only, plus DNS to the servers DHCP hands out (so Amazon's names may still be looked up; on the Android models Android's captive portal test, which looked two of them up every few minutes, is set to off: measured on the Echo Show 5, not yet on the others, issue #189). `otad` and `ace_otad` (firmware updates): never. hassmic itself: anywhere, to fetch replies and music from where Home Assistant or Music Assistant point it. On the screen models the Kiosk Satellite app too, while "Kiosk Satellite internet access" is on (default; one rule for that app's uid, nothing else of Amazon's or the system's gets out through it). Any other app you installed on an Echo Show: local addresses only, until you switch its **Internet** on (settings page or Echo Local's Apps tab); Amazon's apps never. |
+| **In, TCP** | 16384–32767 only: 26053 ESPHome, 16700 Wyoming, 16710 the Echo's own voice (Wyoming text to speech, where one is installed), 28928 Sendspin, 28929 updates, 28931 settings page; on the screen models with Kiosk Satellite, 28939 (the app's own admin through the Echo, below) from private and link-local addresses only; on the screen models that name a Kiosk Satellite package (`KIOSK_PACKAGE`), also 2324 (the app's remote administration) and 6053 (its ESPHome API), from private addresses only; with "Kiosk Satellite DLNA renderer" on (off by default), also its DLNA renderer's port (the one the app's own setting names, so any the app picks), from private addresses only and only while the app listens there; the renderer has no login (DLNA has none); and the ports an app you installed listens on while its **Open ports** switch is on, from private and link-local addresses only (issue #109) |
 | **In, UDP** | 16384–32767 only (28930: arbitration between Echos, 28932: Drop In audio), and 2330 only while arbitration is in Kiosk Satellite mode (their fixed port); with "Kiosk Satellite DLNA renderer" on, 1900 (SSDP searches to 239.255.255.250, from private addresses) while the Kiosk Satellite app holds that port and nothing else on the Echo does (looked at every 5 s) |
+| **In, an app's own ports** | Echo Shows: none, until you switch an app's **Open ports** on; then the TCP ports it listens on and the UDP ports it holds unconnected (a DLNA renderer's, its SSDP 1900), from private and link-local addresses only, found by the app's uid in the kernel's socket tables and followed when they move (issue #109); a port only while that app alone holds it, 16 an app at most. Never below 1024, never in the kernel's range for outgoing connections (32768–60999), never an Amazon app's. |
 | **In, ICMP** | ping (echo request) from private and link-local addresses only; answers to the Echo's own traffic |
 | **Thread** (Echo 4, radio set to Thread) | in and out on the Thread interface (`ot0`), forwarding between the Thread network and the Wi-Fi both ways (Home Assistant's Matter server reaches Thread devices through the border router, and they it), mDNS on IPv6 for the border router's advertising proxy; the Thread devices' own traffic is forwarded wherever they send it |
 
-**Kiosk Satellite**, where you install it, is an app you trust like adb. Its update helper runs the app's own code as the shell user, every few minutes, so the app and each update of it can do what an adb shell can, `pm grant` included. It also gets storage and location without asking. The "microphone" and "camera" switches are Android's permissions, no wall against the app itself. Setup and `scripts/kiosk-install.sh` check who signed the APK against a pinned certificate on the PC, before it reaches the Echo; a copy you install by hand and the app's own updates are not checked by this project. The helper's provider is exported with no manifest permission, so another app on the Echo might reach it: install nothing else you do not trust. Ports 2324 and 6053 are open only while the app is installed, its DLNA renderer's only while you switch that on and the renderer listens. Its page on 2324 asks for a login once the app's remote admin password is set (seen on 2026.10.45): set one. Beyond that its pages are the app's own, and this project has not reviewed them.
+**Kiosk Satellite**, where you install it, is an app you trust like adb. Its update helper runs the app's own code as the shell user, every few minutes, so the app and each update of it can do what an adb shell can, `pm grant` included. It also gets storage and location without asking. The "microphone" and "camera" switches are Android's permissions, no wall against the app itself. Setup, `scripts/kiosk-install.sh` and the Apps card's "Get apps made for this screen" check who signed the APK against a pinned certificate before it reaches Android; a copy you install another way is not checked then, but root grants it nothing unless the same developer signed it (below), and Android refuses an update the installed app's developer did not sign. The helper's provider is exported with no manifest permission, so another app on the Echo might reach it: install nothing else you do not trust. Ports 2324 and 6053 are open only while the app is installed, its DLNA renderer's only while you switch that on and the renderer listens. Its page on 2324 asks for a login once the app's remote admin password is set (seen on 2026.10.45): set one. Beyond that its pages are the app's own, and this project has not reviewed them.
+
+What the Echo itself grants the app (its permissions, device admin, the update helper, its internet, its ports 2324 and 6053, the admin password Echo Local set) goes only to an install signed by the app's developer: root compares the certificate Android recorded for the package (`packages.xml`) with the one pinned in `main.sh`, byte for byte, at every look; an app of that name signed by anyone else gets none of it. Not tried on an Echo yet (PLAN.md).
+
+**The app's admin through the settings page** is served on a port of its own, 28939, not on the settings page's 28931: there it would share the page's origin, and with it the storage where your browser keeps the key that signs its requests to the Echo, with whatever the app serves. On 28939 a request reaches the app only with a session the settings page started (a one-time ticket from a signed request, good for a minute; then a cookie, HttpOnly and SameSite=Strict, kept in the Echo's memory, 12 hours idle at most, 8 at once), and only while what listens on 2324 is Kiosk Satellite's own uid; the app's answers may be framed by the settings page alone. Cookies are not kept apart by port: the settings page uses none, and the session's cannot be read by a script. The app's login (its token) is handed to that browser for the app's own page, which keeps it in that origin's storage, as the app's own admin page does when you log in there. In Echo Local's panel the admin comes through Home Assistant instead (below, Echo Local).
 
 Put the Echo on a network without internet as a second layer.
 
@@ -24,6 +29,12 @@ Put the Echo on a network without internet as a second layer.
   **Until then anyone on the network can connect**, or set a key first (then see
   [When something is wrong](../README.md#when-something-is-wrong)). The key lives in `/data/local/hassmic/state/api_key`.
 - **Wyoming**: unencrypted and unauthenticated, like every Wyoming satellite.
+- **The Echo's own voice** (Wyoming text to speech on 16710, where a voice is installed): unencrypted and
+  unauthenticated like every Wyoming server, so anyone on the network can have it make speech of his own text, which
+  goes back to him and is not played on the Echo. The Echo's own reply is not open like that: a stream is taken for
+  the reply the Echo is waiting for, and said on its speaker, only from one of Home Assistant's addresses (those of its
+  ESPHome links that hold the key, or before a key is set those that subscribed to states). Four links at most at
+  once, and what one may hold of the voice and of memory is bounded.
 - **HTTPS out** (replies and media from a Home Assistant that serves HTTPS, online updates, the plugin index,
   Amazon's downloads, a Music Assistant given as `https://`/`wss://`): hassmic's own TLS client (mbedTLS 3.6 LTS, TLS
   1.2 and 1.3, `src/third_party/mbedtls`; not the firmware's 2016 BoringSSL any more, issue #236). Certificates are
@@ -957,6 +968,89 @@ hands to Music Assistant, which then pairs by itself) and the older "Sendspin pa
 state until then. Before adoption someone on the network could set a key first and then ask, but that takes the Echo
 from Home Assistant, which you would notice. The token is also in the Echo's log, read over adb, and at the end of
 `scripts/setup.sh`. The settings page never shows it, and its log viewer blanks it.
+
+## Camera
+
+The Echo Show's camera ([guide](GUIDE.md#camera-echo-show), [design](camera.md)) is off by default, and only an
+approved client of the settings page can switch it on or watch: in practice the Echo Local integration, approved with
+the action button like a browser. A stream is a signed request with a fresh counter, so a recorded one does not start
+the camera again; the video is encrypted and authenticated (ChaCha20-Poly1305) with a key of that stream's, derived
+from the key that client shares with the Echo, so others on the network see only its size and timing. One viewer at a
+time: a second client asking meanwhile is refused rather than handed the camera. While pictures leave the Echo a red
+dot shows in the screen's corner, drawn by the process that drives the camera, over every app. The lens cover stops
+the camera at once (the Echo reads its switch, the image would be dark anyway); the microphone button does not.
+
+Inside Home Assistant, Echo Local hands the video on in the clear on 127.0.0.1, at a URL with a random token made at
+each start: other programs on the Home Assistant machine that learn that URL (its add-ons with host networking, say)
+can watch while it runs. Any approved browser of the settings page can switch the camera on as well: revoke the
+logins you no longer use (System page).
+
+Drop In from Home Assistant (Echo Show, Echo Local's call card): the call is a signed request of the Echo Local
+integration with a fresh counter, then sealed both ways with keys of that call and direction; the picture only with the
+camera setting on, under the red dot, and, unless someone at the Echo answered it, not before 4 s after it connected
+(the Echo holds it back itself, whatever the viewer does). In Home Assistant the card reaches the call only through a signed path, as a
+logged-in user who is not one of the Echos' kiosk users, and an administrator unless that Echo's Echo Local option
+"Anyone in Home Assistant may drop in on this Echo" is on (a call opens the room's microphone, and the camera where
+it is on). A call that rings (drop_in_answer) rings until the button, the card's end or 30 s.
+
+A call's picture the other way, onto an Echo Show's screen: from a browser only when its user presses the card's
+Camera button (off at the start of every call), sealed on the call's channel like its sound; between two Echo Shows
+only while the sending Show's camera setting is on and its lens open, under its red dot, encrypted with the call's own
+key on the call's UDP port (no new port), and only to an Echo that said it shows pictures. The receiving Echo shows it
+only during the call: every end of a call removes it, and the player hides it by itself 3 s after the last frame.
+
+## Echo Local
+
+Echo Local is a client of the settings page, let in once with the action button. It pins the Echo's own key at that
+moment (entries made before it pin it at their next start, trust on first use) and never talks to a host that answers
+with another: the page's hello is unsigned plain HTTP, and the shared key is derived from the key the host presents.
+An Echo announced on the network under the node of one added already moves that entry to its address only where it
+holds the pinned key and answers signed under the entry's key; else the entry stays where it was. After a factory
+reset (a new key) the entry asks for the button again.
+
+What Echo Local may do on the Echo is what any approved client may, with these bounds:
+
+- **Letting a browser in** (`/api/clients/add`, its panel's frame): never a key that is a client already (no
+  relabelling), at most 8 such keys at a time (the oldest of them goes), and a new one's place is never that of a
+  browser let in with the button nor the asking client's own; when only those are left it is refused. A browser let
+  in this way counts as let in on another's word: what only the button's browsers may do stays theirs.
+- **Kiosk Satellite's admin password** (`/api/kiosk/provision`, which root acts on): only a client let in with this
+  Echo's own button, and one request at a time.
+- **Drop In** (`GET /api/call`): a signed request whose counter is kept on the flash, so a recorded one does not start
+  a call again after a restart either.
+
+**The panel's frame goes through Home Assistant** (`/api/echo_local/ui/<session>/`, like an add-on's ingress): a
+session is made for an administrator over Home Assistant's websocket, bound to one Echo, 32 random bytes, ended after
+12 hours unused, at most 8 a user, in memory only; every request asks again that its user is an active administrator.
+The frame sends no Home Assistant login, so whoever learns a session's address reaches that Echo's page through Home
+Assistant while it lives (the page never sends it elsewhere: Referrer-Policy same-origin). Only the headers of the
+page's signed protocol go to the Echo, and only the page's own headers come back; the Echo's own login still applies:
+every call is signed with a browser key the Echo let in. The page's HTML and scripts come from the Echo over plain
+HTTP, unsigned (only the API's answers are signed), so they never run in Home Assistant's origin: the frame is
+sandboxed without `allow-same-origin` (and the proxy sends the same sandbox as the page's Content-Security-Policy,
+should it be opened by its address), so the page runs in an opaque origin of its own and reaches nothing of Home
+Assistant's: not its login or storage, not the panel's window. The proxy answers the page's own requests with CORS
+`*` and no credentials (the session is in the path; no cookie carries anything). What is left: whoever controls the
+Echo, or can change what passes between Home Assistant and the Echo on your network, controls that Echo's page, as
+before the proxy. The cost: no storage in an opaque origin, so the page makes a new browser key at every load, which
+the panel lets in; the 8 framed keys at a time bound that, the oldest going first, never a browser of the button's
+or Echo Local's own.
+
+**Kiosk Satellite's admin in the panel** comes the same way, on the same session (`/api/echo_local/ks/<session>/`):
+the browser holds no ticket and no cookie of the Echo's. Home Assistant asks the Echo for a ticket with Echo Local's
+own key, takes it on the admin's port itself and keeps that session's cookie and the app's login token in its memory,
+one per Echo, handing on to the admin's port only the request headers the admin's page uses (its own login among
+them) and never a cookie either way. The admin's page needs its login in its storage, which an opaque origin has
+none of: the proxy puts a script first in that page's HTML that gives it a storage in memory holding the app's token,
+so the token reaches whoever holds the session's path, as it reaches any browser the settings page shows the admin to.
+The app's own Content-Security-Policy is not handed on (it would refuse that script); the page is sandboxed like the
+settings page instead. It carries no `frame-ancestors` and no `X-Frame-Options`: its parent, the sandboxed settings
+page, is an opaque origin, and no source of either lets a browser frame anything there (Chrome refused `'self'`, the
+origin by name and `*`); whoever could frame it holds the session's path, which opens it outright as well.
+
+The Home Assistant login Echo Local makes for the Echo Show's apps (Kiosk Satellite, the home app) is valid 90 days
+and renewed at every start of the entry; the one before it stays until the next renewal (an app that could not be
+reached keeps its login meanwhile).
 
 ## Arbitration between Echos
 

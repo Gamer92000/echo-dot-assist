@@ -312,6 +312,52 @@ avahi_start() {
 # Runtime permissions and app ops it would otherwise ask a person for on a screen with no one at it.  Android's "unknown
 # permission" for those a release lacks is ignored.  Idempotent, a few hundred ms.
 KIOSK_APP=/data/local/hassmic/kiosk-app         # exists while the app is installed: the page's answer, as adb-open
+# Everything below is given to the app by its package name, and anyone may install an app of that name on the Echo
+# (the Apps card, adb, the app's own update helper).  So only an install signed by the app's developer counts: the one
+# certificate PackageManager recorded for it (packages.xml: <cert index="N" key="<the certificate's DER in hex>"/>, the
+# key on its first use in the file, later uses name the index only; Android 7's and 9's PackageSignatures.writeXml) has
+# to be this one, byte for byte (scripts/lib/kiosk.sh KIOSK_CERT is its SHA-256: tests/unit/kiosk_test.py holds the
+# two together; the Echo has no sha256sum).  Android verified the APK against it at the install.  Then
+# $KIOSK_APP says "<uid> <the APK's folder>", which lockdown.sh's kiosk_state also asks before it lets the app's uid
+# out or admits its ports.  The app's developer changing keys: both pins follow, or the app gets nothing
+KIOSK_CERT_DER=308203253082020da00302010202084835591607bfd33f300d06092a864886f70d01010c050030403111300f060355040a13086a786c617272656131\
+11300f060355040b13086a786c6172726561311830160603550403130f4b696f736b20536174656c6c6974653020170d323630373137323335313430\
+5a180f32303536303730393233353134305a30403111300f060355040a13086a786c61727265613111300f060355040b13086a786c61727265613118\
+30160603550403130f4b696f736b20536174656c6c69746530820122300d06092a864886f70d01010105000382010f003082010a0282010100b52649\
+6c270476383e6eb2499031893765d28ed6b57c8083069a52254a33f300974decbfcbf572910adda2ebdaf1851334033085f61c444f17e050531e07a5\
+7fd4d6619ffc32f23b6750d473158cadaf70abfeab5fef62d7691c7c131ffbd153b97db23e826e3aabdd7df0e6b2c2020ad1a2c770c0ea032dfa2e0c\
+9e7f74c7a28777889f60c354b19c8a7552ab5c0f2baf5b4b86c997f3ccff08fd33c10362b1baac6c65aba0881abda7b327fe785ff7f02577cd565230\
+fd3baaa8f9cc1e3a93469474875fbfa4689c2d25153ae84d2b90b956d5e475aeb2fbdb54f16d752d95cf2625bc9673531642eb59db3eda582bcf5ae5\
+2bc5f49e1e17bcd5eee96240650203010001a321301f301d0603551d0e0416041404383a899f7272b7dcb02df996f695807f4f44bd300d06092a8648\
+86f70d01010c050003820101006fceaf0b8b7adf2d9388a18de22b9ee7d081e0abcba30ceca484da70a37e158fa1f4645948b5c5433a1bfe4c04d049\
+86363f1ef2fe3ce3a0eb96b460b77f4b3e48c3c775a3434631ccc76f9f009f749a0e3aeb3d63fda887c9e3ff373786f02869f36eaeca1a3e9166acc4\
+e160b530cc73d941c49ca13497e8c308c83d26ab31d3a4e500eab91a72eaa60137bbbda9b8983d0a8b7eccb63c935e6e9657a231e8a68f1aa22eb54a\
+524f20c49b3d6890bceb0a8c1baa2e6df0733ea12fa8a99a1f70a4f496d4398fbdb85858a9f7ca5a384b663b192f01cf7c1789b676315085f58ddbb9\
+1ec12a54f1ad94df531b3f2e762420547b923c3a2820b4e5374d425522
+# The app's uid when its every certificate is KIOSK_CERT_DER, else false.  Its <package> element only (dots in the
+# name taken as dots), every <cert> in it (Android 9's past certificates too: a rotated key is not this one)
+kiosk_signed() {
+    local x=${KIOSK_PKGXML:-/data/system/packages.xml} n r
+    # PackageManager writes the file anew after renaming the last one to packages-backup.xml, and deletes that once
+    # the new one is whole; while it is there it is the record (Settings.readLPw takes it first, as here)
+    [ -f ${x%.xml}-backup.xml ] && x=${x%.xml}-backup.xml
+    n=$(echo "$KIOSK_PACKAGE" | sed 's/[.]/[.]/g')
+    r=$(sed -n "/^ *<package name=\"$n\" /,/^ *<\/package>/p" $x 2>/dev/null | while IFS= read -r l; do
+        case "$l" in
+        *"<package name=\"$KIOSK_PACKAGE\" "*) u=${l#*' userId="'}; u=${u%%'"'*}; case "$u" in 1[0-9][0-9][0-9][0-9]) echo "uid $u";; *) echo bad;; esac;;
+        *"<cert "*)
+            i=${l#*' index="'}; i=${i%%'"'*}
+            case "$i" in ''|*[!0-9]*) echo bad; continue;; esac
+            case "$l" in *' key="'*) k=$l;; *) k=$(grep -m1 "^ *<cert index=\"$i\" key=\"" $x);; esac
+            k=${k#*' key="'}; k=${k%%'"'*}
+            if [ "$k" = "$KIOSK_CERT_DER" ]; then echo cert; else echo bad; fi;;
+        esac
+    done)
+    case "$r" in *bad*|"") return 1;; esac
+    echo "$r" | grep -qx cert || return 1
+    r=$(echo "$r" | sed -n 's/^uid //p')
+    case "$r" in 1[0-9][0-9][0-9][0-9]) echo $r;; *) return 1;; esac
+}
 kiosk_grants() {
     for p in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION; do
         pm grant $KIOSK_PACKAGE android.permission.$p > /dev/null 2>&1
@@ -437,18 +483,49 @@ kiosk_brightness() {      # (a write that failed is not tried again for this ins
     if [ "$(kiosk_prefs "$u" write)" = written ]; then echo "kiosk satellite: its own adaptive brightness switched off (the Echo's brightness settings set the screen)"
     else echo "kiosk satellite: its adaptive brightness could not be switched off"; kiosk_bfail=$kiosk_seen; fi
 }
-kiosk_seen= kiosk_bfail= kiosk_wait=0 kiosk_failing= kiosk_ask=0 kiosk_norot= kiosk_pm=0
+# Kiosk Satellite's remote admin (its API on 2324, which Echo Local sets the app up through) asked for by Echo Local
+# (web.c /api/kiosk/provision): state/kiosk-provision holds the password it chose.  The app runs that API only with a
+# password set, and takes one from outside only by its ProvisionActivity, which only the adb shell may start (measured
+# on a Show 5, 2026-11-29).  The request is taken (take), and of what it holds only letters and digits count, 16 to 64
+# of them: the JSON is root's own, nothing of the daemon's but those reaches a command line.
+kiosk_provision() {
+    local f pw
+    f=$(take kiosk-provision) || return 0
+    pw=$(dd if=$f bs=64 count=1 2>/dev/null | tr -cd 'A-Za-z0-9'); rm -f $f
+    if [ ${#pw} -lt 16 ]; then echo "kiosk satellite: a remote admin request without a password, ignored"; return 0; fi
+    if $D/runas shell shell am start -n $KIOSK_PACKAGE/.ProvisionActivity --es ks.provision \
+            "{\"remote.enabled\":true,\"remote.password\":\"$pw\"}" > /dev/null 2>&1
+    then echo "kiosk satellite: remote admin switched on for Echo Local"
+    else echo "kiosk satellite: its remote admin could not be switched on"; fi
+}
+kiosk_seen= kiosk_bfail= kiosk_wait=0 kiosk_failing= kiosk_ask=0 kiosk_norot= kiosk_pm=0 kiosk_unsigned= kiosk_nosig=0
 kiosk_tick() {
+    local u m=
     [ "$(getprop sys.boot_completed)" = 1 ] || return 0
     k=$(ls -d /data/app/$KIOSK_PACKAGE-* 2>/dev/null)
     if [ -z "$k" ]; then
         kiosk_stale > /dev/null
         [ -f $KIOSK_APP ] && { kiosk_helper_end; echo "kiosk satellite: uninstalled"; }
-        rm -f $KIOSK_APP $KIOSK_PID $KIOSK_SAID $KIOSK_SAID.new; kiosk_seen=
+        rm -f $KIOSK_APP $KIOSK_PID $KIOSK_SAID $KIOSK_SAID.new; kiosk_seen= kiosk_unsigned=
         return 0
     fi
-    [ -f $KIOSK_APP ] || : > $KIOSK_APP
-    if [ "$k" != "$kiosk_seen" ]; then
+    # its signer at every tick (a sed over packages.xml: a reinstall in the same folder is another app): unsigned,
+    # nothing of what follows that is the app's by its name (grants, the remote admin's password, its update helper,
+    # the mark the page and the firewall go by); the screen's rotation and opening it go on
+    # (the mark renamed into place: lockdown.sh reads it every 5 s and must never find it half written)
+    if u=$(kiosk_signed); then
+        { read -r m < $KIOSK_APP; } 2>/dev/null
+        [ "$m" = "$u $k" ] || { echo "$u $k" > $KIOSK_APP.new && mv -f $KIOSK_APP.new $KIOSK_APP; }
+        kiosk_unsigned= kiosk_nosig=0
+    elif [ -n "$kiosk_seen" ] && [ $kiosk_nosig -lt 1 ]; then
+        kiosk_nosig=$((kiosk_nosig + 1))        # once, of an install that was signed: a look that met packages.xml
+                                                # between its rename and its write (kiosk_signed) is not the app's end
+    else
+        [ "$kiosk_unsigned" = "$k" ] || echo "kiosk satellite: $k is not signed by the app's developer (or Android has not recorded it yet): nothing granted"
+        [ -f $KIOSK_APP ] && { kiosk_stale > /dev/null; kiosk_helper_end; }
+        rm -f $KIOSK_APP; kiosk_unsigned=$k kiosk_seen= kiosk_nosig=0
+    fi
+    if [ -z "$kiosk_unsigned" ] && [ "$k" != "$kiosk_seen" ]; then
         # the folder may come first, and grants before the package manager knows the app would fail and not come back
         # (a leftover folder never comes right: pm is a whole runtime, so once a minute)
         if [ $kiosk_pm -gt 0 ]; then kiosk_pm=$((kiosk_pm - 1))
@@ -457,6 +534,7 @@ kiosk_tick() {
     fi
     kiosk_helper_said
     [ -n "$BACKLIGHT" ] && [ -n "$kiosk_seen" ] && kiosk_brightness
+    [ -n "$kiosk_seen" ] && kiosk_provision
     # The app writes accelerometer_rotation=1, user_rotation=0 about 5 s after it opens.  With no sensor Android keeps the
     # rotation it has, until something makes it look again: after a reinstall the Show 5 went to portrait, band across
     # the middle (2026-11-01).  So on the rotation itself, not the settings the app keeps writing; settings is Java, only then.
@@ -495,7 +573,47 @@ kiosk_tick() {
         *) kiosk_failing=;;
         esac
     fi
+    [ -n "$kiosk_seen" ] || return 0
     if [ $kiosk_ask -le 0 ]; then kiosk_ask=30; kiosk_ask_helper; else kiosk_ask=$((kiosk_ask - 1)); fi
+}
+# The home app (screen.c's choice, state/screen_home; docs/screen-apps.md), Android models.  The Echo has no keyboard
+# of its own (Fire OS's went with Amazon's apps; the guided setup installs Simple Keyboard): where the one in use is
+# gone, the home app's, if it ships one (Echo-Wall's EchoKeyboard), is enabled and made the one in use.  And the
+# screen's rotation whatever the home app (kiosk_tick's watch runs only with Kiosk Satellite there): after an app's
+# reinstall the Show 5 came up in portrait with auto-rotate on, Echo-Wall drawn sideways (2026-11-04).  The home app's
+# name is the daemon's file: read as the daemon's user and for at most 2 s (a FIFO there would hold this loop; #130),
+# letters, digits, dots and underscores only.  Looked at when it changes, else every 10 min (ime and settings are
+# Java: a second each).
+home_seen= home_n=0
+home_tick() {
+    local h ime cur to
+    [ "$(getprop sys.boot_completed)" = 1 ] || return 0
+    if [ -n "$KIOSK_ROTATION" ]; then                   # dumpsys window policy: 20 ms, settings only when it is wrong
+        case "$(dumpsys window policy 2>/dev/null | grep mCurrentRotation)" in
+        ""|*"mCurrentRotation=$KIOSK_ROTATION"*) ;;
+        *)  settings put system accelerometer_rotation 0
+            settings put system user_rotation $KIOSK_ROTATION
+            echo "home app: the screen back to its rotation ($KIOSK_ROTATION)";;
+        esac
+    fi
+    to=; command -v timeout > /dev/null && to="timeout 2"
+    h=$($to $D/runas $DAEMON_USER $DAEMON_GROUPS head -c 200 /data/local/hassmic/state/screen_home 2>/dev/null | head -1)
+    case "$h" in ''|*[!A-Za-z0-9_.]*) home_seen=; return 0;; esac
+    if [ "$h" = "$home_seen" ] && [ $home_n -gt 0 ]; then home_n=$((home_n - 1)); return 0; fi
+    home_seen=$h home_n=60
+    # exactly "<package>/" at a line's start: as a pattern the dots of the name matched any letter (comXexample's
+    # keyboard taken for com.example's).  A case per line: no awk
+    ime=$(ime list -a -s 2>/dev/null | while IFS= read -r l; do case "$l" in "$h"/*) echo "$l"; break;; esac; done)
+    [ -n "$ime" ] || return 0
+    cur=$(settings get secure default_input_method 2>/dev/null)
+    [ "$cur" = "$ime" ] && return 0
+    case "$cur" in ''|null) ;; *) ime list -a -s 2>/dev/null | grep -qxF "$cur" && return 0;; esac   # one that works: kept
+    ime enable $ime > /dev/null 2>&1
+    if ime set $ime > /dev/null 2>&1; then echo "home app: its keyboard $ime is the Echo's"; else echo "home app: its keyboard $ime could not be set"; fi
+}
+home_helper() {
+    [ "$ANDROID" = 1 ] || return 0
+    while :; do home_tick; sleep 10; done
 }
 kiosk_helper() {
     [ -n "$KIOSK_PACKAGE" ] || return 0
@@ -908,6 +1026,12 @@ ota_watch() {
             echo "$id $LEDS $LEDWHY" > /data/local/hassmic/leds.result.new && mv /data/local/hassmic/leds.result.new /data/local/hassmic/leds.result
             chmod 644 /data/local/hassmic/leds.result
             say "== light ring designs: $LEDS${LEDWHY:+ ($LEDWHY)}"
+        fi
+        # Apps from the settings page or Home Assistant (src/hassmic/apps.c): an APK installed or an app removed by pm, 5 to
+        # 30 s, so in the background, one at a time (apps.sh's lock)
+        if [ -f /data/local/hassmic/state/apps-request ] && [ ! -d /data/local/hassmic/apps/lock ] && [ -f $D/apps.sh ]; then
+            READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" RUNAS="$D/runas" sh $D/apps.sh take 2>&1 | stamped &
+            sleep 1                                     # its lock taken before the next look
         fi
         # Wi-Fi from the settings page (src/hassmic/wifi.c): a scan, or a switch to another network, which takes up to two
         # minutes; so in the background, one at a time (wifi.sh's lock), and a request waits while one runs
@@ -1496,6 +1620,8 @@ case "$1" in
 firewall)
     quiet
     [ -f $D/wifi.sh ] && sh $D/wifi.sh clean           # a Wi-Fi request from before this start is nobody's
+    rm -rf /data/local/hassmic/apps/lock               # nor apps.sh's lock: one that ended without its trap (a reboot
+                                                       # mid-install) kept every install and removal out for good
     rm -f /data/local/hassmic/state/reboot             # nor a reboot: it would reboot every boot
     sh $D/lockdown.sh watch 2>&1 | stamped >> $LOG &
     ota_watch >> $LOG 2>&1                              # execs on an update: no pipe around it, its lines say when
@@ -1523,6 +1649,7 @@ satellite)
     export HASSMIC_RELEASE_PUB=$(release_pub)
     netwatch 2>&1 | stamped >> $LOG &
     kiosk_helper 2>&1 | stamped >> $LOG &
+    home_helper 2>&1 | stamped >> $LOG &
     radio_watch 2>&1 | stamped >> $LOG &
     kiosk_perm_sync 2>&1 | stamped >> $LOG &
     rm -f /data/local/hassmic/adaptive-colour       # readback from a previous boot is no proof the service is up now

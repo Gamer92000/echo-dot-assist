@@ -26,6 +26,20 @@ int  dropin_ask(int set);                       /* "drop_in_answer": 0 connects 
  * why in err */
 int  dropin_call(const char *target, char *err, size_t errsz);
 void dropin_hangup(const char *why);            /* ends whatever runs: a call, a ringing one, a call going out */
+/* A call from Home Assistant (web.c GET /api/call, Echo Local's call card): the connection is the far end, 20 ms frames
+ * of 16 kHz PCM both ways (call.h CALL_FRAME).  begin: the call's generation (>= 0; connected at once, or ringing with
+ * drop_in_answer), or -1 and why (the refusal words of a call from an Echo).  state: DROPIN_* of that call (IDLE once
+ * it is over, whoever ended it).  out: the next frame of this side's mic, 1 if one was waiting.  in: a frame to play
+ * (and the keepalive, silence too).  end: Home Assistant hung up or went */
+int  dropin_ha_begin(char *err, size_t errsz);
+int  dropin_ha_state(int gen);
+int  dropin_ha_out(int gen, int16_t pcm[320]);
+void dropin_ha_in(int gen, const int16_t pcm[320]);
+void dropin_ha_end(int gen, const char *why);
+/* the call GEN is live and this side's picture may leave: at once for the caller and a callee a person answered,
+ * else FROST_MS after it went live (the frosted start, dropin.c).  web.c's call to Home Assistant and the picture to
+ * another Echo both ask before they start the camera */
+int  dropin_video_ok(int gen);
 int  dropin_button(void);                       /* the action button: answers a ringing call or ends one; 1 if it did */
 int  dropin_answer(void);                       /* the screen's Answer: a ringing call only (one answered meanwhile stays) */
 int  dropin_status(char *peer, size_t cap);     /* DROPIN_*; peer: the other Echo's node ("" when idle) */

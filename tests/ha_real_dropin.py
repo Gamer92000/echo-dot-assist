@@ -30,7 +30,8 @@ HA_PORT, ARB = 18123, 28996
 HA = f"http://127.0.0.1:{HA_PORT}"
 # what Home Assistant sets up here besides what it always does (bootstrap.py); their requirements go into the venv
 CONFIGURED = ["api", "config", "onboarding", "conversation", "automation", "esphome", "assist_satellite",
-              "google_translate"]                     # onboarding sets up its TTS
+              "google_translate",                     # onboarding sets up its TTS
+              "stream"]                               # tests/ha_real_camera.py: HLS of Echo Local's camera (PyAV)
 
 
 def check(cond, what):
@@ -260,7 +261,7 @@ async def run(tmp, old):
     hall = Echo(tmp, "Echo Dot 3 7a8b9c", "02:00:00:7a:8b:9c", 26193, net, new)
     echos = (office, kitchen, guest, hall)
     halog = open(os.path.join(tmp, "ha.log"), "w")
-    hass = subprocess.Popen([HA_PY, "-m", "homeassistant", "-c", conf, "--skip-pip"], stdout=halog, stderr=subprocess.STDOUT)
+    hass = subprocess.Popen([HA_PY, "-m", "homeassistant", "-c", conf, "--skip-pip"], stdout=halog, stderr=subprocess.STDOUT, cwd=conf)   # (not the repository: its custom_components/ would hide the config\'s own)
     for e in echos: e.start()
     try:
         async with aiohttp.ClientSession() as session:

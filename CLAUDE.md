@@ -15,7 +15,7 @@ Docs: `README.md` (short user-facing overview with figures; every feature in det
 `scripts/setup.sh`; every Echo on Fire OS or Vega OS and its status in `devices/MODELS.md`), `DEVELOPMENT.md` (architecture, layout, tests, contributing), `PLAN.md` (phases, open issues, every measurement), `CHANGELOG.md`
 (user-visible changes by date), `docs/` (reverse-engineering findings: `FINDINGS.md`, `re-platform.md`, `re-pryon.md`, `re-aed.md`, `re-whisper.md`, `re-vad.md`, `re-a2dp-source.md`, `re-hfp.md` (phone calls over Bluetooth: where each chip puts a call's audio), `re-davs-login.md`, `re-thread.md` (the Echo 4's Thread and Zigbee radio), `zigbee.md` (zigbeed, our Zigbee stack), `wake-word-end.md` (where the request starts after the wake word: measurements on the speech
 corpus, tables generated into `wake-word-end/`), `re-checkers.md`, `re-athena.md`,
-`sendspin-digest.md`, `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows).
+`sendspin-digest.md`, `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows, `camera.md`: the Shows' camera through Echo Local, H.264 relayed encrypted, and why not ESPHome's camera).
 
 ## Build and test
 
@@ -72,6 +72,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_zigbee_z2m.py     # zigbeed against Zigbee2MQTT's library (tests/zigbee-js, npm ci): its deconz
                                              # adapter on our coordinator; zigbee-on-host as the trust center our router
                                              # joins, an end device joining through our router
+.venv/bin/python tests/fake_ha_alarms.py      # the Echo's own alarms: requests answered on the Echo and announced, HA's
+                                             # entities and actions, a ring on the moved clock, snooze, stop, the page
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud
                                              # (no speech in the front end's records written into the capture), quieter
                                              # voices on another pitch; end of audio, not an abort; the gain left alone;
@@ -90,6 +92,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # data over HCI (HASSMIC_SCO=hci); remote volume, a second call (+CCWA,
                                              # CHLD, +CLCC answered from the fake's call list); codec negotiation and
                                              # mSBC both ways (sbcenc/sbcdec -m); the feature off
+.venv/bin/python tests/fake_ha_dropin_video.py # video between Echo Shows (dropin.c "HMV1", video.c; stand-in camera and
+                                             # player, tests/fake_video.py): key frames first, none to a Dot, losses
 .venv/bin/python tests/blueprint_dropin.py    # the Drop In voice blueprint against stand-ins of HA's registries, states,
                                              # actions and template engine: renamed ids, other devices, failures, replies
 .venv/bin/python tests/ha_real_end.py         # the Echo's end of audio in a real Home Assistant (stand-in STT and TTS as a
@@ -127,6 +131,11 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web_wifi.py       # Wi-Fi switch: sealed password, PSK, root's wifi.sh against a fake wpa_cli;
                                              # the fixed address (issue #191): refusals, tried, kept once reached, back,
                                              # netwatch's keep (WIFI_TCP: a stand-in /proc/net/tcp)
+.venv/bin/python tests/fake_web_camera.py     # the camera (camera.c, GET /api/camera/stream) with a stand-in camera
+                                             # (tests/fake_camera.py): sealed records through Echo Local's api.py and
+                                             # tsmux.py, one viewer, refusals, the lens, the setting, not exported
+.venv/bin/python tests/ha_real_camera.py      # Echo Local's camera entity in a real HA: on/off, a still from the H.264,
+                                             # live view as HLS (PyAV: --setup installs stream's requirements)
 .venv/bin/python tests/fake_wifi_join.py      # checkers' setup join (wifi-join.sh) through a fake adb and WifiService
 .venv/bin/python tests/fake_wifi_roam.py      # roaming between access points (issue #234): root's roam.sh against a fake
                                              # wpa_cli (Amazon's picker, a Dot 5's scan_results, BTM), pinned moves
@@ -479,9 +488,32 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (host build, `HASSMIC_FAKE_SOUND`; `HASSMIC_FAKE_SOUND_MODEL` names the model, `broken` fails to load). `sound_model()`
   says which model it takes, for the page; a start that fails switches the setting off via `settings_set` and sets
   `core_sound_failed()` (page warning). Picked in the Makefile from the wake word backend.
+- **Alarms** (`alarms.c`, `alarms.h`): the Echo's own, in `state/alarms`, rung on local time by a clock thread through
+  the timers' ring (main.c `core_alarm_ring`, `ringing[].alarm`; `core_alarm_snooze`, `core_alarm_stop` dismisses a
+  once alarm); settings `alarm_*`, `clock_format`, feature `alarms` (HA's entities: "Next alarm" timestamp, "Alarms",
+  "Alarm ringing", "Snooze alarm", event "Alarm" `core_alarm_events`, actions `set_alarm`/`delete_alarm`).  Spoken
+  requests (`alarms_command`, English; a question only with "my", "alarms", "next", "do I have": "is the alarm on" is
+  an alarm panel's) are answered in main.c `alarm_request` from `core_transcript`, the run
+  cancelled, the answer through `proto->say` (assist_satellite.announce, the Bluetooth announcements' queue).  A
+  volume key snoozes (`alarm_keys`), a ring starts quiet (`alarm_ramp`).  Page: "Clock & alarms", `/api/alarms`.
+  `HASSMIC_FAKE_CLOCK_OFFSET` (seconds, or a file holding them) moves the Echo's clock for tests (`alarms_now`).
+  Unanswered, an alarm may get louder (`alarm_louder`, off by default; `alarm_boost` lifts `loudest()`).  Spoken requests
+  (`alarm_voice`) off by default: the answer needs HA's "perform actions".  `set_alarm`/`delete_alarm` only over the
+  keyed link, as Drop In.  Snooze snoozes the alarms only; timers ringing with them ring on.
 - **Sound packs** (`soundpack.c`, `soundpack.h`): sets of the Sounds card's sounds in `state/sound-packs/<id>/` (`name`,
   `<sound>.wav`), `/api/sound-pack`, page `packsCard`, a `.soundpack` file = a tar of `pack.json` + WAVs (`web/tar.js`).
   A pack is a whole set; 16 packs, 30 MB, 32 MB left on the partition (`HASSMIC_SOUNDPACK_MAX`, `_FREE_MIN` for tests).
+- **The Echo's own voice (`speech.h`)**: `speech_ivona.c` (Fire OS's offline Ivona engine through its app's JNI glue,
+  dlopen'd, with a JNIEnv of our own; device.mk `SPEECH`, checkers; docs/re-ivona.md) or `speech_none.c`.  Its
+  sentences go through the playback queue as replies (main.c `Q_SPEECH`/`Q_REPLY`, `speech_local`): failures said
+  (`errsay.c`, setting `error_speech`), Home Assistant's replies from their text (`own_voice_replies`,
+  `core_reply_local`), alarm answers, Bluetooth announcements; `wyoming_tts.c` serves it to Home Assistant as Wyoming
+  text to speech on 16710.  Open to the LAN as every Wyoming server, but a stream claims the reply the run waits for
+  (`core_reply_claim`) only on a link from one of Home Assistant's addresses (`core_ha_peers`: `proto->peers`); any
+  other is a render for its client (`S_RENDER`).  `LINKS_MAX` 4 links, 10 s a write, 64 sentences / 64 kB a stream,
+  2 MB unsent audio a render; the voice's queue `OWN_MAX` 32 places for the Echo's own sentences, `RENDERS_MAX` 16 for
+  renders (never the Echo's); the spoken text in the log through `log_private()`.  `make unit-wytts`,
+  `tests/fake_ha_own_voice.py`.
 - **Whisper detection (`whisper.h`)**: `whisper_pryon.c` (libpryon `WhisperApi_*`, one detector per request fed from the
   ring at the request's start as HA gets it (`main.c` `whisper_from`: the wake word's tail end; live with `-w remote`),
   end of utterance on HA's VAD end (`core_mic_off`), finished in a thread at once, cut-off 500, result into the ESPHome
@@ -670,6 +702,20 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   last of its two threads: a free under a blocked write was a kernel oops and a reboot), or H4 type 3 on the PC
   (`hci`, `HASSMIC_SCO=hci`; `audio_sco_native()` 0 in audio_file.c).  Probes: `src/tools/scoprobe.c` (a
   synchronous link between two Echos on raw HCI), `ebcprobe.c` (`/dev/ebc`).  `make unit-cvsd`, `tests/fake_hfp.py`.
+  From Home Assistant (docs/video-dropin.md): web.c `GET /api/call` (signed; records sealed both ways, keys per call
+  and direction) is the far end, `dropin_ha_*`: PCM 16 kHz 20 ms frames instead of Opus/UDP, no arb messages, peer
+  "home-assistant", the camera's records ('V') while connected with the camera on; Echo Local's `api.py` `Echo.drop_in()`
+  / `EchoCall`, `call.py` (the card's websocket, signed path), `frontend/echo-local-call-card.js` (WebCodecs, AudioWorklets).
+  The gate and the gain go by RNNoise's speech probability (a `micdenoise.c` instance per call: the Show's mic puts
+  speech at its room's level), setting `drop_in_gate` (full/light/off).  Video: a caps byte after the reason on
+  invite/accept (`CAP_SHOWS`, `CAP_SENDS`; none from older builds), "HMV1" fragments on the call's UDP and key
+  (`video_sender` at `CALL_KBPS`, config inline per key frame; `on_video` one frame at a time, a key frame after a
+  loss), the browser's camera up as 'V' records (web.c `CALL_UP_MAX`); both into `video.c` (a queue and a writer
+  thread to cam.c's play mode; `video_stop` in every `end_call`); the records that leave also to a self-view (`video_self`: a second player,
+  `HMCAM_SELF`).  The frosted start is held by the sender: the Echo called sends no picture for `FROST_MS` from the call
+  going live unless a person answered it (`dropin_video_ok`, for `video_sender` and web.c `call_api` alike; its camera
+  runs meanwhile and its records are dropped, then the picture starts at a key frame with its config;
+  `HASSMIC_DROPIN_FROST_MS`), and the caller still frosts an Echo that did not ring (`video_blur`; the card by its states).
 - **Bluetooth**: `ble.c`/`ble_crypto.c` talk raw HCI (`hci.h`) to the controller for the HA Bluetooth proxy (scan, GATT,
   Just Works pairing); Amazon's `btmanagerd` is stopped. A2DP shares the controller; scanning pauses while a phone plays,
   and for 1 s from a wake word round (`ble_quiet` in `main.c` `wake_heard`): the scan's share of the antenna costs
@@ -788,6 +834,31 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   an Echo joining only a group it agrees with all of), `pick`, `skip`, `column`, `changes` (all Apply reads).
   Past six columns a table narrows and grouping starts on (`grouping`: the stored choice wins); the other Echos are polled
   only while a page shows them (`othersShown`).
+- **Echo Local** (`custom_components/echo_local/`, its README; docs/SECURITY.md "Echo Local"): a Home Assistant
+  integration that is an approved client of the settings page (`api.py`, the Echo's key pinned at approval, `CONF_PUB`).
+  Its panel frames each Echo's page through Home Assistant (`proxy.py` `UiView`, `/api/echo_local/ui/<session>/`, as an
+  add-on's ingress: a session is 32 random bytes per administrator and Echo, 12 h idle, 8 a user, in memory; path and
+  query handed on byte for byte, the page signing the Echo's own path; only the signed protocol's headers either way),
+  in a frame sandboxed without `allow-same-origin` (and the same sandbox in the HTML's CSP): the Echo's unsigned HTML
+  never runs in Home Assistant's origin; its requests come from origin "null", answered with CORS `*` without
+  credentials, OPTIONS answered there; no storage there, so a new browser key per load, let in by the panel
+  (`/api/clients/add`, 8 such framed keys at most).  web/app.js under a prefix: `HERE`, `Echo.url()`, `selfHost`.
+  `tests/ha_real_echo_local.py` (headless Chrome where there is one).
+  Kiosk Satellite's admin in that frame comes the same way (`KsView`, `/api/echo_local/ks/<session>/`): Home Assistant
+  takes the Echo's ticket and keeps the `hmks` cookie and the app's token per entry (a ticket again on web.c's 403);
+  no cookie crosses either way; the admin's HTML gets an in-memory localStorage/sessionStorage first in its `<head>`,
+  the token under `ks_token:/ks/` and the served path's key; the app's CSP is dropped (it refused that script); its
+  websocket proxied.  No frame-ancestors or X-Frame-Options there: its parent, the sandboxed page, is an opaque origin
+  and Chrome refuses every source of either for it, so its answers go out prepared (Home Assistant's middleware adds
+  X-Frame-Options to the rest).  web/app.js `ksUrl` (its `status` first, no ticket in the browser).
+- **Kiosk Satellite's admin** (web.c `ks_conn`, the Shows with the app; `tests/fake_web_kiosk_admin.py`): the app's
+  remote admin (127.0.0.1:2324) handed through on a port of its own, 28939 (`HASSMIC_KS_ADMIN_PORT`), never the
+  settings page's origin, whose localStorage holds the browser's key.  Signed `POST /api/kiosk/admin-ticket`: hassmic
+  logs in with the password Echo Local set (`state/kiosk-admin`, `/api/kiosk/password`) and answers a one-time ticket
+  (60 s); `GET /ks/?ticket=` there answers a cookie `hmks` (HttpOnly, SameSite=Strict, 8 sessions, 12 h idle) and a
+  page that puts the app's token in `ks_token:/ks/`; anything else without a session is 403 before a byte reaches the
+  app, and nothing goes to 2324 unless every listener there is the app's uid (`ks_owner_ok`, `procnet_listener_is`;
+  `HASSMIC_KS_UID`).  Framed by the settings page alone (`ks_csp`), the app's X-Frame-Options and frame-ancestors out.
 - **Amazon downloads** (`davs.c` + `dha.c`): the settings page's "Download from Amazon".  `dha.c` builds the device
   attestation token `/auth/register` needs, in the two shapes Amazon's MAPs make: a drvV1 JWT (biscuit, radar; RSA
   keymaster through `libacehal_dha.so`, dlopen'd, needs group drmrpc) or donut's drvV3 token around the dhav2
@@ -1813,6 +1884,23 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (group/ungroup where unknown), images from `/imageproxy/<proxy_id>?size=` (80/160/256/512, `fmt=jpeg`, the token
   along).  `json.c` is a token reader (no DOM copies, depth 64; `tests/unit/json_test.c` fuzzes it).
   `tests/fake_ma_api.py`: a stand-in MA server.
+- **Camera** (`camera.c`, `camera.h`, `src/cam/cam.c` = `libhmcam.so`; docs/camera.md): the Echo Show's camera to Echo
+  Local only (not ESPHome's MJPEG camera: why in docs/camera.md).  cam.c runs in an app_process of its own (screen.dex
+  loads it as libhmui.so), hassmic's child only while a stream runs: Camera1 opened by hand through JNI (`native_setup`
+  with package "android": app_process has no ActivityThread), preview into MediaCodec's input surface, records (20 byte
+  header "HMCV", type, length, pts) on stdout, stdin's end stops it; a red dot layer while pictures leave
+  (`HMCAM_DOT`).  `camera.c`: one viewer (a second is "busy"), setting `camera` (Features, off, not exported), the lens
+  cover (`camera_lens` from buttons.c: `SW_CAMERA_LENS_COVER`, `EVIOCGSW` at start) stops it; `board.camera` + device.mk
+  `CAMERA`.  web.c `GET /api/camera` (state) and `GET /api/camera/stream`: signed, the head signed over a nonce, records
+  sealed ChaCha20-Poly1305 with SK from K, counter and nonce.  Echo Local: `api.py` `camera_stream`, `camera.py` (relay on
+  127.0.0.1 with a token per start, one upstream for every viewer, 10 s linger; stills through HA's ffmpeg),
+  `tsmux.py` (MPEG-TS with the Echo's pts).  PC: `HASSMIC_FAKE_CAMERA` (a program writing cam.c's records),
+  `HASSMIC_FAKE_LENS` (a file, "1" covered).
+  The other side's picture in a call: cam.c `HMCAM_MODE=play` (records on stdin, MediaCodec's decoder into a
+  SurfaceTexture drawn by GLES 2 into a layer at `VIDEO_LAYER`, under the band: crop to fill, `HMCAM_SELF` mirrored in
+  a corner, `HMCAM_BLUR_MS` frosted; `HMCAM_GL=0` the decoder straight into the layer; gone on stdin's end, 3 s idle
+  or a kill), started by `video.c` through camera.c
+  `camera_player`; PC: `HASSMIC_FAKE_VIDEO` (tests/fake_video.py; `FAKE_VIDEO_LOG`, `FAKE_VIDEO_DUMP`).
 - **Light band** (`ring_band.c`, the Echo Show's `RING` in device.mk instead of `ring.c`): the same `ring.h` drawn as a
   band along the bottom of the screen, every pattern as the Dots' ring unrolled (12 virtual LEDs blended on a
   smoothstep across the width, the talker's side in the middle; the patterns that are not one colour everywhere are
@@ -1841,9 +1929,15 @@ stock behaviour. `scripts/device/` holds on-device helpers (`lockdown.sh` firewa
 
 Firewall invariant: Amazon's daemons may only reach local addresses; hassmic itself may reach any address (it fetches
 TTS/media URLs from HA/MA). `otad`/`ace_otad` (firmware updates) must never get out. Inbound TCP and UDP are only admitted on
-16384–32767, so every listening port (26053 ESPHome, 16700 Wyoming, 28928 Sendspin, 28929 OTA, 28931 settings page, UDP 28930 arbitration)
-must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
-`state/config` says `arbitration_mode=kiosk` (`kiosk_state`), and, where device.conf has `KIOSK_PACKAGE` (and the board `kiosk`, for the settings), the app's own TCP 2324 and 6053 from private addresses while it is installed, and with `kiosk_dlna` on its DLNA renderer (`kiosk_dlna` in `lockdown.sh`: the TCP port of the app's own setting `flutter.ks.dlna.port`, read through `runas` as its user, while its uid listens there per `/proc/net/tcp*`; UDP 1900 to 239.255.255.250 only while its uid alone holds 1900; issue #109); its uid may also reach the internet unless `kiosk_internet` is off (`KSUID`). Ping (ICMP echo request) is admitted from the private
+16384–32767, so every listening port (26053 ESPHome, 16700 Wyoming, 16710 the Echo's own voice over Wyoming (Echo Shows with one), 28928 Sendspin, 28929 OTA, 28931 settings page, UDP 28930 arbitration)
+must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread; TCP 28939 Kiosk Satellite's admin through hassmic, web.c `ks_conn`, the Shows with the app: from private and link-local sources only, `ADMIN_JUMP` into chain `hassmic_in`, third in INPUT).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
+`state/config` says `arbitration_mode=kiosk` (`kiosk_state`), and, where device.conf has `KIOSK_PACKAGE` (and the board `kiosk`, for the settings), the app's own TCP 2324 and 6053 from private addresses while it is installed, and with `kiosk_dlna` on its DLNA renderer (`kiosk_dlna` in `lockdown.sh`: the TCP port of the app's own setting `flutter.ks.dlna.port`, read through `runas` as its user, while its uid listens there per `/proc/net/tcp*`; UDP 1900 to 239.255.255.250 only while its uid alone holds 1900; issue #109); its uid may also reach the internet unless `kiosk_internet` is off (`KSUID`); and on the Shows the ports of any other app of the owner's whose
+"Open ports" is on (`state/apps` `lan <package>`, `lockdown.sh` `lan_ports`/`rules_in`: chain `hassmic_in`, the app's uid's
+listening TCP and bound unconnected UDP sockets from `/proc/net`, only while that uid alone holds the port, never 32768–60999,
+16 an app; `state/apps` read as the daemon's user with `timeout`, `apps_text`; from private and link-local sources only; issue #109).
+What root grants Kiosk Satellite (`kiosk_grants`, provision, the update helper, `KSUID`, its ports) goes only to an install whose
+`packages.xml` certificate is main.sh's `KIOSK_CERT_DER` (`kiosk_signed`; mark `/data/local/hassmic/kiosk-app` "<uid> <folder>",
+which `lockdown.sh` `kiosk_state` asks). Ping (ICMP echo request) is admitted from the private
 and link-local ranges of `LOCAL4` only. A stock rule hassmic comes to depend on (INPUT or OUTPUT) goes into `keep`, worded as `iptables -S`
 prints it. Plugins' users (6900–6907, `PLUGIN_UID`/`PLUGIN_SLOTS`) get nothing out at all: one DROP rule a user, first in `hassmic_out`
 after adbd's and before `-o lo`; a plugin's sockets are hassmic's (plain = local only, `net_socket` = anywhere, for the server the owner entered).
@@ -1854,7 +1948,7 @@ locked BPF filter holds the same where the chain is missing (the PC).  What come
 Echo's own address (a broadcast the kernel hands back to the Echo's own sockets) is dropped by chain `hassmic_self`
 (`rules_self`: `-s <address>/32 -j DROP` for every address of the Echo's own, `own4`: `/proc/net/fib_trie`'s "/32 host
 LOCAL" entries but loopback's (no `ip` on the Dots, no `xt_addrtype` in any model's kernel), read at every look), jumped from INPUT's first rule (`SELF_JUMP`,
-`--sport 28940:28999`), checked by `wrong()` (both jumps the first two of INPUT, in that order).
+`--sport 28940:28999`), checked by `wrong()` (both jumps the first two of INPUT, in that order, `ADMIN_JUMP` third).
 
 `tools/speechcorpus/` makes a speech corpus of OmniVoice's designed voices into `testdata/corpus/` (Git LFS, CC BY-NC: its README;
 DEVELOPMENT.md "Speech corpus"): checked by STT, words timed by MFA; look there before making speech for a test.

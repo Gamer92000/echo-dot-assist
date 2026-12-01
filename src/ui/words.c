@@ -121,6 +121,10 @@ int scene_words(struct scene *s, long long now, float *alpha, int *next_ms)
     *next_ms = -1; *alpha = 0; w->shown = 0;
     if (!s->screen_on || drawer_open(s)) { w->alpha = 0; w->solid = 0; return 0; }   /* (back: it fades in again) */
     int k = what(s), redraw = 0;
+    /* the home app in front draws this itself (it claims it: hassmic's kiosk.c, the contract): not over it, and no
+     * screen of ours brought up for its ring */
+    if (!scene_visible(s) && s->claim_pkg[0] && !strcmp(s->top, s->claim_pkg)
+        && ((k == W_WORDS && (s->claim_mask & 1)) || (k == W_RING && (s->claim_mask & 2)))) k = W_NONE;
     /* a ring over an app: our screen up, so that its Stop can be tapped; that app again once it has stopped ringing (not
      * when another took the screen meanwhile) */
     if (k == W_RING && w->grab < 0 && !scene_visible(s) && s->top[0] && (!w->ring_from[0] || now - w->ring_at >= RING_AGAIN_MS)) {

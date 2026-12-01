@@ -29,10 +29,12 @@ def wav_bytes(rate, seconds):
 
 
 late_asked, late_done = threading.Event(), threading.Event()
+requested = []                                          # every path the Echo fetched, in order
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        requested.append(self.path)
         if self.path.startswith("/moved"):            # Home Assistant behind a proxy that redirects
             self.send_response(302); self.send_header("Location", "/a.wav"); self.send_header("Content-Length", "0"); self.end_headers(); return
         if "slow" in self.path:                         # TTS still rendering: not even a status line for a while
@@ -158,9 +160,9 @@ def assistant(cli):
     return va
 
 
-async def home_assistant(e):
-    """Home Assistant connected in plaintext: entities listed, states and the voice assistant subscribed"""
-    cli = APIClient("127.0.0.1", e.PORT, None)
+async def home_assistant(e, psk=None):
+    """Home Assistant connected in plaintext (psk: with that key): entities listed, states and the voice assistant subscribed"""
+    cli = APIClient("127.0.0.1", e.PORT, None, noise_psk=psk)
     await cli.connect(login=True)
     entities, _ = await cli.list_entities_services()
     states = []; cli.subscribe_states(states.append)

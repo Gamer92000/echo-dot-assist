@@ -4,7 +4,7 @@ apkcert.py, setup's step, kiosk-install.sh), on the PC with stand-ins for Androi
 
 Both are root's scripts on the Echo, with paths under /data: the text is cut out and those paths moved to a temporary
 folder.  Rule text as "iptables -S" prints it, since `wrong()` compares it word for word."""
-import hashlib, json, os, shutil, stat, struct, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, stat, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PKG = "me.jxl.kiosk_satellite"
@@ -53,9 +53,20 @@ def fake_fib(tmp, addrs=None):
     with open(tmp + "/net/fib_trie", "w") as f: f.write("Main:\n" + t + "Local:\n" + t)
 
 
-def lockdown(tmp, conf, config, pkglist):
+def signed(tmp, mark=True):
+    """main.sh kiosk_tick's mark of a signed install (kiosk_signed), which lockdown.sh's kiosk_state asks: "<uid> <folder>";
+    MARK True: 10042's in a folder that is there, a text: that, None: none"""
+    os.makedirs(tmp + "/hassmic", exist_ok=True); os.makedirs(f"{tmp}/app/{PKG}-1", exist_ok=True)
+    if mark is None:
+        if os.path.exists(tmp + "/hassmic/kiosk-app"): os.unlink(tmp + "/hassmic/kiosk-app")
+    else:
+        with open(tmp + "/hassmic/kiosk-app", "w") as f: f.write((f"10042 {tmp}/app/{PKG}-1" if mark is True else mark) + "\n")
+
+
+def lockdown(tmp, conf, config, pkglist, mark=True):
     """the rules for this state: every line of hassmic_out and of keep"""
     os.makedirs(tmp + "/hassmic/state", exist_ok=True); os.makedirs(tmp + "/system", exist_ok=True)
+    signed(tmp, mark)
     with open(tmp + "/hassmic/state/config", "w") as f: f.write(config or "")
     with open(tmp + "/system/packages.list", "w") as f: f.write(pkglist)
     with open(tmp + "/device.conf", "w") as f: f.write(conf)
@@ -112,6 +123,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check("and it alone admits nothing", "2324" not in o and "10190" not in o, o)
     o = lockdown(tmp, "", "", LIST)
     check("a model without the package: nothing", "--uid-owner 10042" not in o and "2324" not in o, o)
+    # finding 7 of #275's review: by name alone nothing; only the install main.sh found signed by the app's developer
+    for m, what in ((None, "no mark (not signed by the app's developer)"), (f"10043 {tmp}/app/{PKG}-1", "a mark of another uid"),
+                    (f"10042 {tmp}/app/{PKG}-9", "a mark of a folder that is gone")):
+        o = lockdown(tmp, CONF, "", LIST, mark=m)
+        check(f"{what}: no uid rule and no ports", "--uid-owner 10042" not in o and "2324" not in o and "6053" not in o, o)
 
 # ------------------------------------------------------------------ the same through load, check and apply
 
@@ -136,12 +152,13 @@ a = [x for x in sys.argv[1:] if x not in ("-w", "--noflush")]
 if sys.argv[0].endswith("-restore"):
     for l in sys.stdin.read().split("\n"):
         if l.startswith(":hassmic_out"): s["chains"] = ["hassmic_out"]; cmd(["-F", "hassmic_out"])
+        elif l.startswith(":hassmic_apps"): s["chains"].append("hassmic_apps"); cmd(["-F", "hassmic_apps"])
         elif l.startswith(":hassmic_in"): s["chains"].append("hassmic_in"); cmd(["-F", "hassmic_in"])
         elif l.startswith(":hassmic_self"): s["chains"].append("hassmic_self"); cmd(["-F", "hassmic_self"])
         elif l.startswith(":INPUT"): s["pol"] = l.split()[1]
         elif l[:2] in ("-A", "-D", "-I"): cmd(l.split())
 elif a[:1] == ["-S"]:
-    if a[1:] in (["hassmic_out"], ["hassmic_in"], ["hassmic_self"]): print("\n".join(["-N " + a[1]] + [r for r in s["rules"] if r.startswith("-A " + a[1] + " ")]))
+    if a[1:] in (["hassmic_out"], ["hassmic_in"], ["hassmic_self"], ["hassmic_apps"]): print("\n".join(["-N " + a[1]] + [r for r in s["rules"] if r.startswith("-A " + a[1] + " ")]))
     elif a[1:] == ["OUTPUT"]: print("\n".join(["-P OUTPUT ACCEPT"] + [r for r in s["rules"] if r.startswith("-A OUTPUT ")]))
     elif a[1:] == ["INPUT"]: print("\n".join(["-P INPUT " + s["pol"]] + [r for r in s["rules"] if r.startswith("-A INPUT ")]))
     else: print("\n".join(["-P INPUT " + s["pol"]] + s["rules"]))
@@ -153,6 +170,7 @@ json.dump(s, open(st, "w"))
 
 def firewall(tmp, steps, addr=None):
     """one shell over lockdown.sh's functions with stand-in iptables (and ifconfig: ADDR the Echo's): returns its output"""
+    if not os.path.exists(tmp + "/hassmic/kiosk-app"): signed(tmp)
     b = tmp + "/bin"; os.makedirs(b, exist_ok=True); fake_ifconfig(b, addr if isinstance(addr, str) else None); fake_fib(tmp, addr)
     for n in ("iptables", "iptables-restore", "ip6tables", "ip6tables-restore"):
         with open(f"{b}/{n}", "w") as f: f.write(FAKE_IPT)
@@ -181,9 +199,10 @@ with tempfile.TemporaryDirectory() as tmp:
         o = firewall(tmp, f"{load}; wrong && echo RIGHT")
         check(f"{name}: installed, ports and uid in, and the check agrees", "RIGHT" in o and len(ports()) == 8 and UID_RULE in rules(), o + str(rules()))
         check(f"{name}: no port rule in IPv6", "--dport 2324" not in open(tmp + "/ip6tables.json").read())
-        r0 = [r for r in rules() if r.startswith("-A INPUT ")][:2]
-        check(f"{name}: what a plugin's port sends the Echo itself, then the plugins' ports' chain: jumped to first in INPUT",
-              r0 == ["-A INPUT -i wlan0 -p udp -m udp --sport 28940:28999 -j hassmic_self", "-A INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in"]
+        r0 = [r for r in rules() if r.startswith("-A INPUT ")][:3]
+        check(f"{name}: what a plugin's port sends the Echo itself, then the plugins' ports' chain, then the app's admin (28939): jumped to first in INPUT",
+              r0 == ["-A INPUT -i wlan0 -p udp -m udp --sport 28940:28999 -j hassmic_self", "-A INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in",
+                     "-A INPUT -i wlan0 -p tcp -m tcp --dport 28939 -j hassmic_in"]
               and "-A hassmic_in -j DROP" in rules() and "hassmic_in" not in open(tmp + "/ip6tables.json").read() and "hassmic_self" not in open(tmp + "/ip6tables.json").read(), r0)
         check(f"{name}: A1: from the Echo's own address and a plugin's port: dropped", [r for r in rules() if r.startswith("-A hassmic_self")] == [f"-A hassmic_self -s {OWN}/32 -j DROP"], rules())
         if name == "load_once":
@@ -209,7 +228,7 @@ with tempfile.TemporaryDirectory() as tmp:
                   "RIGHT" in o and [r for r in rules() if r.startswith("-A hassmic_self")] == [f"-A hassmic_self -s 10.0.0.5/32 -j DROP", "-A hassmic_self -s 10.0.1.9/32 -j DROP"], o + str(rules()))
             js = json.load(open(tmp + "/iptables.json")); js["rules"].remove("-A hassmic_in -j DROP"); json.dump(js, open(tmp + "/iptables.json", "w"))
             o = firewall(tmp, f"{load}; wrong && echo RIGHT")
-            check(f"{name}: loaded again, as it has to be", "RIGHT" in o and [r for r in rules() if r.startswith("-A INPUT ")][:2] == r0 and all(rules().count("-A " + x[3:]) == 1 for x in r0), o)
+            check(f"{name}: loaded again, as it has to be", "RIGHT" in o and [r for r in rules() if r.startswith("-A INPUT ")][:3] == r0 and all(rules().count("-A " + x[3:]) == 1 for x in r0), o)
         state(False)
         o = firewall(tmp, "wrong || echo NOTICED")
         check(f"{name}: uninstall noticed", "NOTICED" in o, o)
@@ -414,7 +433,24 @@ window) [ "$2" = policy ] && cat {tmp}/rotation;;
         block = t[t.index("# >>> kiosk"):t.index("# <<< kiosk")]
         block = next(l for l in t.splitlines() if l.startswith("cfg() {")) + "\n" + block    # state/config's reader
         self.block = f"D={tmp}\nKIOSK_PACKAGE={PKG}\nKIOSK_ROTATION=1\nBACKLIGHT=1\n" + moved(block, tmp)
+        os.makedirs(tmp + "/system", exist_ok=True)
+        self.signer(CERT_DER)
 
+    def signer(self, key, shared=False):
+        """packages.xml as Android 7 writes it: the app's <package> with its <cert>; SHARED: the key written with an
+        earlier package's entry (the same signer's), the app's naming its index only"""
+        other = '    <package name="me_jxl.kiosk_satellitf" codePath="/data/app/x-1" publicFlags="0" userId="10077">\n' \
+                '        <sigs count="1">\n            <cert index="2" key="3082ffff" />\n        </sigs>\n    </package>\n'
+        first = f'    <package name="com.same.signer" codePath="/data/app/y-1" publicFlags="0" userId="10078">\n' \
+                f'        <sigs count="1">\n            <cert index="7" key="{key}" />\n        </sigs>\n    </package>\n'
+        cert = '<cert index="7" />' if shared else f'<cert index="7" key="{key}" />'
+        with open(self.tmp + "/system/packages.xml", "w") as f:
+            f.write('<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<packages>\n' + other + (first if shared else "")
+                    + f'    <package name="{PKG}" codePath="/data/app/{PKG}-1" nativeLibraryPath="/data/app/{PKG}-1/lib" publicFlags="944291396" '
+                    f'privateFlags="0" ft="19ac5a3c1e8" it="19ac5a3c6b0" ut="19ac5a3c6b0" version="20261138" userId="10042">\n'
+                    f'        <sigs count="1">\n            {cert}\n        </sigs>\n        <perms>\n'
+                    f'            <item name="android.permission.INTERNET" granted="true" flags="0" />\n        </perms>\n'
+                    f'        <proper-signing-keyset identifier="3" />\n    </package>\n</packages>\n')
     def top(self, what):
         with open(self.tmp + "/top", "w") as f: f.write(f"    mResumedActivity: ActivityRecord{{1 u0 {what} t1}}\n")
 
@@ -438,11 +474,36 @@ window) [ "$2" = policy ] && cat {tmp}/rotation;;
         return r.stdout + r.stderr, calls
 
 
+CERT_DER = re.search(r"\nKIOSK_CERT_DER=((?:[0-9a-f]+\\\n)*[0-9a-f]+)\n", open(ROOT + "/scripts/system/main.sh").read()).group(1).replace("\\\n", "")
+KIOSK_CERT = [l for l in open(ROOT + "/scripts/lib/kiosk.sh") if l.startswith("KIOSK_CERT=")][0].split("=")[1].strip()
+check("main.sh's KIOSK_CERT_DER is the certificate scripts/lib/kiosk.sh pins", hashlib.sha256(bytes.fromhex(CERT_DER)).hexdigest() == KIOSK_CERT, CERT_DER[:80])
+
 with tempfile.TemporaryDirectory() as tmp:
     e = Echo(tmp)
     o, c = e.ticks("t")
     check("no app: nothing touched", c == "" and not os.path.exists(tmp + "/hassmic/kiosk-app"), c + o)
 
+    # finding 7 of #275's review: an app by the name, signed by someone else: nothing that is the app's by its name
+    e.install(1); e.signer("3082" + "ab" * 40)
+    o, c = e.ticks("t; t")
+    check("another signer: no grants, no mark, no helper, no password, said once", "pm grant" not in c and "appops" not in c
+          and "dpm" not in c and "content" not in c and not os.path.exists(tmp + "/hassmic/kiosk-app") and o.count("not signed") == 1, c + o)
+    e.signer(CERT_DER, shared=True)
+    o, c = e.ticks("t")
+    check("its developer's certificate by its index (the key with an earlier package of the same signer): taken",
+          open(tmp + "/hassmic/kiosk-app").read() == f"10042 {tmp}/app/{PKG}-1\n" and "appops" in c, c + o)
+    # PackageManager writing the file anew: the last one renamed to packages-backup.xml, the new one half there
+    px = tmp + "/system/packages.xml"
+    os.rename(px, tmp + "/system/packages-backup.xml"); open(px, "w").write("<?xml version")
+    o, c = e.ticks("t")
+    check("packages.xml mid-write: its backup is the record, the mark stays", os.path.exists(tmp + "/hassmic/kiosk-app") and "not signed" not in o, c + o)
+    os.rename(tmp + "/system/packages-backup.xml", px)
+    mk = tmp + "/hassmic/kiosk-app"
+    o, c = e.ticks(f"t; mv {px} {px}.away; t; [ -f {mk} ] && echo KEPT; t; [ -f {mk} ] || echo GONE")
+    check("one look that finds no signer (in the loop's one shell): the mark stays", "KEPT" in o and o.index("KEPT") < o.find("not signed"), c + o)
+    check("two in a row: taken away, said once", "GONE" in o and o.count("not signed") == 1, c + o)
+    e.signer(CERT_DER)
+    e.install(0); e.ticks("t"); e.signer(CERT_DER)
     e.install(1)
     o, c = e.ticks("t")
     check("installed: the page is told", os.path.exists(tmp + "/hassmic/kiosk-app"))
@@ -638,6 +699,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check("uninstalled: its folder and log gone, nothing else", os.listdir(tmp + "/ltmp") == ["other"], str(os.listdir(tmp + "/ltmp")))
     o, c = e.ticks("t; t")
     check("and nothing more after", "uninstalled" not in o and c == "", c + o)
+
+# home_tick: the home app's keyboard, exactly "<package>/" (finding 10 of #278's review: a pattern's dots matched any
+# letter, so another package's keyboard listed first was taken)
+with tempfile.TemporaryDirectory() as tmp:
+    e = Echo(tmp)
+    tool(e.bin, "ime", f'''case "$1" in list) printf 'comXexample/.Evil\\ncom.example.more/.Other\\ncom.example/.Kbd\\n';; *) echo "ime $*" >> {e.log};; esac''')
+    with open(tmp + "/hassmic/state/screen_home", "w") as f: f.write("com.example\n")
+    o, c = e.ticks("DAEMON_USER=system DAEMON_GROUPS=system; home_tick")
+    check("the home app's keyboard: its own package's, not one whose name only matches as a pattern",
+          "ime enable com.example/.Kbd" in c and "ime set com.example/.Kbd" in c and "Evil" not in c and "Other" not in c, c + o)
 
 # ------------------------------------------------------------------ scripts/lib/kiosk.sh: the download
 
