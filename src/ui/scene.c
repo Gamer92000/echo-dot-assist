@@ -10,7 +10,7 @@
 #include <strings.h>
 #include <time.h>
 
-#define EDGE_TOP   22                   /* the top edge's grip, in units: a pull from there is the drawer's */
+#define EDGE_TOP   48                   /* the top edge's grip, in units: a pull from there is the drawer's (a fingertip below the edge, not only its very top) */
 #define BACK_PX    140                  /* along the band: Back */
 #define FLING_TAU  325.0f               /* a fling slows as Android's scrollers do: e^(-t/325 ms) */
 
@@ -410,7 +410,7 @@ void go_home(struct scene *s, int view)
         if (s->p->launch) s->p->launch(s->ctx, NULL, NULL);    /* grace, and an app that comes takes the screen (first: */
     }                                                           /* a launch that fails at once ends it) */
     s->leaving_until = 0;
-    s->view = view;
+    s->view = view; s->face_after = 0;
 }
 
 void launch(struct scene *s, const char *pkg, const char *cls)
@@ -429,7 +429,7 @@ void ask_own(struct scene *s) { s->own_asked = 1; home_new = 0; }
 void scene_launch_failed(struct scene *s, const char *pkg, long long now)
 {
     s->now = now;
-    if (eq(s->leaving_pkg, pkg ? pkg : UI_HOME_PKG)) s->leaving_until = 0;
+    if (eq(s->leaving_pkg, pkg ? pkg : UI_HOME_PKG)) { s->leaving_until = 0; s->face_after = 0; }
     if (!pkg && s->want_home_until) {                           /* our own did not start: the app keeps the screen, */
         s->want_home_until = 0;                                 /* and a drawer pulled over it goes */
         if (s->dr.from_app && drawer_open(s)) { drawer_close_now(s); s->edge = 0; s->pressed = 0; scene_backdrop(s, NULL, 0, 0); }
@@ -472,6 +472,7 @@ void scene_top(struct scene *s, const char *pkg, long long now)
                                                                    the log would not say what ended the clock) */
     front_tell(s);
     if (!is_home(pkg)) {                                        /* the app is in front: what held its place goes */
+        if (s->face_after) { s->view = V_FACE; s->face_after = 0; }
         s->leaving_until = 0;
         if (s->mp_gave) { s->mp_gave = 0; s->view = V_FACE; }   /* (the music page given back: the face under the app) */
         if (eq(pkg, home_app(s))) s->own_asked = 0;             /* (the home app back: it comes back again after this) */
@@ -626,8 +627,9 @@ void scene_touch(struct scene *s, int ev, int x, int y, long long now)
             return;
         }
         if (s->dragging) { act(s, s->pact, s->parg, EV_DRAG); return; }
-        /* up on the open drawer, not along its apps: it goes with the finger */
-        if (drawer_open(s) && !s->sc_drag && dy < -TAP_PX && abs(dy) > abs(dx) && (!s->sc || s->sc->axis)) {
+        /* up on the open drawer, from anywhere on it or under it (its apps row too: along it the row scrolls, up it
+         * shuts): it goes with the finger */
+        if (drawer_open(s) && !s->sc_drag && dy < -TAP_PX && abs(dy) > abs(dx) && (!s->sc || !s->sc->axis)) {
             s->edge = 1; s->pressed = 0; drawer_pull(s, s->y0, TOUCH_DOWN); drawer_pull(s, y, TOUCH_MOVE);
             return;
         }

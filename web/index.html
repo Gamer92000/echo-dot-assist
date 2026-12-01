@@ -555,6 +555,10 @@ button.mx-skip svg.i { width: 12px; height: 12px; stroke-width: 2.5; }
 .models { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 .models-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .models .card { margin-bottom: 0; min-width: 0; }
+/* Kiosk Satellite's admin (app.js buildKiosk): the app's own page, as tall as the window leaves */
+.ks-card { padding-bottom: 0; overflow: hidden; }
+.ks-frame { display: block; width: 100%; height: calc(100vh - 210px); min-height: 480px; border: 0; border-top: 1px solid var(--line); background: #fff; }
+.ks-pw { padding: 0 16px 16px; } .ks-pw input { flex: 1; min-width: 0; }
 @media (min-width: 1240px) { .models { grid-template-columns: minmax(380px, 450px) minmax(0, 1fr); } }
 dialog.modal.file-pick { width: min(620px, calc(100% - 24px)); }
 .file-tools { display: flex; align-items: center; gap: 12px; padding-bottom: 8px; }
@@ -1164,13 +1168,13 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="/crypto.js"></script>
-<script src="/tar.js"></script>
-<script src="/loudness.js"></script>
-<script src="/matrix.js"></script>
-<script src="/app.js"></script>
-<script src="/ring.js"></script>
-<script src="/plugins.js"></script>
-<script src="/radio.js"></script>
+<script src="crypto.js"></script>
+<script src="tar.js"></script>
+<script src="loudness.js"></script>
+<script src="matrix.js"></script>
+<script src="app.js"></script>
+<script src="ring.js"></script>
+<script src="plugins.js"></script>
+<script src="radio.js"></script>
 </body>
 </html>

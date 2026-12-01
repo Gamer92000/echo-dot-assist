@@ -26,8 +26,9 @@ adb_install() {
 # Kiosk Satellite: the newest release, not a pinned one: the app updates itself from there as soon as it runs, so a pinned
 # file would only mean a commit here per release of theirs.  GitHub's sha256 comes in the same answer as the address, so
 # it catches a broken download and nothing more.  What is pinned is who signed it: KIOSK_CERT, the SHA-256 of the signing
-# certificate, looked at on the PC before anything reaches the Echo (apkcert.py), since the Echo's kiosk_tick grants an
-# app of that name its permissions and runs its script within 10 s of seeing it.
+# certificate, looked at on the PC before anything reaches the Echo (apkcert.py).  The Echo's root holds the same
+# certificate whole (main.sh KIOSK_CERT_DER, kiosk_signed) and grants nothing to an install of another signer; hassmic's
+# own download pins it too (src/hassmic/apkget.c).  tests/unit/kiosk_test.py holds the three together.
 # 32-bit ARM on every Show (armeabi-v7a; docs/kiosk-satellite.md).
 KIOSK_CERT=2a77134ce11f65ba9d08bed669fdcb742a25633c5665a6135aeca30040b068fc
 KIOSK_RELEASES=${KIOSK_RELEASES:-https://api.github.com/repos/jxlarrea/kiosk-satellite/releases/latest}
