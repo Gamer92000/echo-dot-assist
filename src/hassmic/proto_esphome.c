@@ -100,6 +100,7 @@
 #include "radio.h"
 #include "clock.h"
 #include "update.h"
+#include "jack.h"
 #include "wifimotion.h"
 #include "net.h"
 #include "netio.h"
@@ -171,7 +172,8 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PLUGIN = KEY_LIVE_LED + RING_LEDS_MAX, KEY_MWW_DEPRECATED,
        /* a phone's calls over Bluetooth (hfp.h) */
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
-       KEY_PHONE_WAITING, KEY_PHONE_SWITCH };
+       KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
+       KEY_LINE_OUT };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -449,6 +451,9 @@ static void send_setting(int key)       /* lock held */
     case KEY_WIFI_MOTION:               /* unknown while switched off */
         if (wifimotion_present()) { int m = wifimotion_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
         break;
+    case KEY_LINE_OUT:                  /* unknown while switched off */
+        if (jack_present()) { int j = jack_state(); pb_uint(&b, 2, j > 0); pb_uint(&b, 3, j < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
@@ -709,6 +714,7 @@ static int listed(int key)
     case KEY_WAKE_ENGINE: return core_local_wake && core_wake_engine(-1) >= WAKE_PLUGIN;     /* only while the engine is a plugin */
     case KEY_MWW_DEPRECATED: return core_local_wake && core_wake_engine(-1) == WAKE_MWW;      /* only while the built-in one listens */
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
+    case KEY_LINE_OUT: return jack_present() && settings_on("line_out_jack");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -896,6 +902,11 @@ static void send_setting_entities(void)
           pb_str(&b, 3, "Wi-Fi motion sensitivity (experimental)"); pb_str(&b, 5, "mdi:tune");
           pb_float(&b, 6, WIFIMOTION_SENS_MIN); pb_float(&b, 7, WIFIMOTION_SENS_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2);
           send_msg(LIST_NUMBER, &b); }
+    }
+    /* Line-out jack (jack.c): the 3.5 mm output's insertion switch */
+    if (listed(KEY_LINE_OUT)) {
+        PB(b, 192); pb_str(&b, 1, "line_out"); pb_fixed32(&b, 2, KEY_LINE_OUT); pb_str(&b, 3, "Line out");
+        pb_str(&b, 5, "plug"); send_msg(LIST_BINARY_SENSOR, &b);
     }
     /* The wake word engine is a plugin (plugin.h) and does not listen: it is missing and Amazon's wake word stands in,
      * or it is installed and down and no wake word is heard at all.  For an automation that tells someone: an Echo on
@@ -1519,6 +1530,7 @@ static void bt_changed(void)
 }
 static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ADB_WIFI); pthread_mutex_unlock(&core_lock); }
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
+static void jack_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_LINE_OUT); pthread_mutex_unlock(&core_lock); }
 static void update_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_UPDATE); pthread_mutex_unlock(&core_lock); }
 
 static const struct ble_handler ble_handler = {
@@ -1929,6 +1941,7 @@ static void send_all_settings(void)
         send_setting(KEY_SS_UNPAIRED); send_setting(KEY_ADB_WIFI);
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
+        send_setting(KEY_LINE_OUT);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
@@ -2222,7 +2235,7 @@ static void serve(int fd)
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
-                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); update_start(update_changed);
+                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); jack_start(jack_changed); update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
     if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }
