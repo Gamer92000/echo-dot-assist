@@ -144,6 +144,9 @@ def install(d,bundle,protocol='esphome',trial=False,preset=None):
         return hello
     except BaseException:
         try:
+            # A failed network transfer can leave adb's transport offline. Reconnect
+            # before rollback; never blindly retry an interrupted file mutation.
+            d.connect()
             if d.exists(root+'/service.sh'):d.service('stop',root)
             if d.exists(root):d.shell(f'mv {root} {backup}/failed-installation')
             if existed:

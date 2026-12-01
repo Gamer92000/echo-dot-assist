@@ -278,3 +278,40 @@ HA's encrypted connection and paired Sendspin session automatically. All eleven
 checked key/routing/calibration files still matched the pre-update hashes; plugins
 remained enabled and global SELinux remained enforcing. A power-disconnected cold
 boot and listening confirmation of voice/music/bars remain untested on this build.
+
+### SELinux follow-up validation (1 December 2026)
+
+Study now runs `7344559` / `2026.12.01.075040-dev`. The first policy candidate
+exposed missing netd access to daemon sockets and was automatically rolled back;
+reusing EDA's incoming-permission mirror resolved it. An unrelated ADB transfer
+drop was recovered from the complete backup. The installer now reconnects before
+attempting rollback, without blindly retrying an interrupted write.
+
+- The compiled policy audit includes inherited attributes: the daemon cannot set
+  Android properties, change security policy, change domains or ptrace processes.
+  Plugins retain only their private attribute and the upstream allow-list.
+- All 76 upstream seccomp probe checks pass inside the plugin domain. That probe
+  alone does not prove broker networking: its standalone control socket belongs
+  to the launcher, which this policy intentionally refuses.
+- `tests/cube_selinux_probe.c` separately checks permitted broker-labelled socket
+  and file I/O, and denied file opens, socket creation, Binder access and domain
+  escapes. It runs as root without seccomp to isolate SELinux's effect. All 14
+  checks pass, including after reboot. It is a temporary test, not an installed plugin.
+- Rebooting the restored old installation removed the temporary policy additions.
+  Rebooting the updated installation reapplied them automatically, restored HA
+  and paired Sendspin, and resumed processed-microphone capture. SELinux remained
+  enforcing and all twelve checked config/key/routing/calibration hashes matched.
+- A silent audio probe running in the daemon domain drained the plugin queue
+  (88 ms to zero) and kept Sendspin usable after plugin close. The helper returned
+  to idle. The device reports `sandbox complete`; no plugin is installed yet.
+- Twelve installer, nine supervisor, four tooling and three policy-loader host
+  tests pass, as do Cube API/routing and Echo/Cube UI regressions. Policy errors
+  are fatal before helper/native startup, repeated loading is tested, and legacy
+  downgrade removes newer policy/wrapper files.
+
+The shared policy, mirror, launcher, process wrapper, broker and syscall filter
+remain identical to upstream. Only Study was updated. An official-plugin install
+through normal physical approval, fresh audible voice/music/bar checks, and a
+power-disconnected cold boot remain pending; PS7718 has not been tested here with
+this policy. The installer and documentation follow-up does not change the
+installed `7344559` executable payload.

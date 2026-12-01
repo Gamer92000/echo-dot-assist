@@ -25,6 +25,7 @@ class Fake:
         return ''
     def put(self,data,dest,mode='600'):self.written[dest]=data
     def service(self,action,root=setup.ROOT):self.services.append((action,root))
+    def connect(self):self.commands.append('reconnect')
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):self.temp=tempfile.TemporaryDirectory();self.path=Path(self.temp.name)/'bundle.zip';bundle(self.path)
@@ -113,6 +114,7 @@ class InstallerTests(unittest.TestCase):
         with patch.object(setup,'preflight',return_value={'original_wake_setting':'1'}),patch.object(setup,'health',side_effect=RuntimeError('no mic')):
             with self.assertRaises(RuntimeError):setup.install(d,self.path)
         self.assertEqual(d.services[-1],('start 0',setup.ROOT))
+        self.assertIn('reconnect',d.commands)
         self.assertTrue(any(c.startswith('cp -a ') and c.endswith('/installation '+setup.ROOT) for c in d.commands))
         self.assertEqual(d.written[setup.ROOT+'/original-wake-setting'],b'0\n')
 
