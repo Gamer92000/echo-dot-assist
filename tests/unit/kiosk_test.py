@@ -700,6 +700,16 @@ with tempfile.TemporaryDirectory() as tmp:
     o, c = e.ticks("t; t")
     check("and nothing more after", "uninstalled" not in o and c == "", c + o)
 
+# home_tick: the home app's keyboard, exactly "<package>/" (finding 10 of #278's review: a pattern's dots matched any
+# letter, so another package's keyboard listed first was taken)
+with tempfile.TemporaryDirectory() as tmp:
+    e = Echo(tmp)
+    tool(e.bin, "ime", f'''case "$1" in list) printf 'comXexample/.Evil\\ncom.example.more/.Other\\ncom.example/.Kbd\\n';; *) echo "ime $*" >> {e.log};; esac''')
+    with open(tmp + "/hassmic/state/screen_home", "w") as f: f.write("com.example\n")
+    o, c = e.ticks("DAEMON_USER=system DAEMON_GROUPS=system; home_tick")
+    check("the home app's keyboard: its own package's, not one whose name only matches as a pattern",
+          "ime enable com.example/.Kbd" in c and "ime set com.example/.Kbd" in c and "Evil" not in c and "Other" not in c, c + o)
+
 # ------------------------------------------------------------------ scripts/lib/kiosk.sh: the download
 
 

@@ -8,4 +8,9 @@
  * included) and every listening socket on that port, whatever its address, is UID's; else 0 */
 int procnet_listener_is(unsigned port, long uid);
 
+/* the uid of the process at the other end of the loopback TCP connection FD: the client's own row of the tables, the
+ * whole four-tuple (its local address and port = our peer, its remote = our own address and port), ESTABLISHED, in
+ * tcp or tcp6 whichever family the client's socket has (a v4-mapped peer of ours may be either); -1 for none */
+long procnet_peer_uid(int fd);
+
 #endif

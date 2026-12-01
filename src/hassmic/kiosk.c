@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 #endif
 #include "kiosk.h"
+#include "procnet.h"
 #include "alarms.h"
 #include "screen.h"
 #include "statefile.h"
@@ -168,31 +169,43 @@ static void take(struct screen *sc, int ns, int d, int r, const char *h, const c
     screen_screens(names);                                  /* the drawer's row: the home app's screens */
 }
 
+/* What parse() fills, a call's own (on the heap: 11 kB): kiosk_store runs on web.c's request threads, two at once
+ * where two browsers or Echo Local and a browser save, and static copies were filled by one and taken by the other */
+struct parsed { struct screen sc[KIOSK_SCREENS]; struct set st[SETS]; char h[URL_MAX + 1], t[TOKEN_MAX + 1], ap[APP_MAX + 1]; int ns, d, r, nst; };
+static void parsed_free(struct parsed *x) { if (x) { memset(x->t, 0, sizeof x->t); memset(x->st, 0, sizeof x->st); free(x); } }
+
 void kiosk_load(void)
 {
-    char p[300], err[100]; FILE *f; static char text[16384];
+    char p[300], err[100]; FILE *f;
     path(p, sizeof p);
     if (!(f = fopen(p, "r"))) return;
-    size_t n = fread(text, 1, sizeof text - 1, f); fclose(f); text[n] = 0;
-    static struct screen sc[KIOSK_SCREENS]; int ns, d, r, nst; char h[URL_MAX + 1], t[TOKEN_MAX + 1], ap[APP_MAX + 1]; static struct set st[SETS];
-    if (parse(text, sc, &ns, &d, &r, h, t, ap, st, &nst, err, sizeof err)) { fprintf(stderr, "kiosk: state/kiosk refused (%s)\n", err); return; }
-    take(sc, ns, d, r, h, t, st, nst);
+    char *text = malloc(16384); struct parsed *x = calloc(1, sizeof *x);
+    if (!text || !x) { fclose(f); free(text); free(x); return; }
+    size_t n = fread(text, 1, 16383, f); fclose(f); text[n] = 0;
+    int bad = parse(text, x->sc, &x->ns, &x->d, &x->r, x->h, x->t, x->ap, x->st, &x->nst, err, sizeof err);
+    memset(text, 0, 16384); free(text);
+    if (bad) { fprintf(stderr, "kiosk: state/kiosk refused (%s)\n", err); parsed_free(x); return; }
+    take(x->sc, x->ns, x->d, x->r, x->h, x->t, x->st, x->nst);
+    int ns = x->ns; const char *t = x->t, *ap = x->ap;
     fprintf(stderr, "kiosk: %d screen%s%s\n", ns, ns == 1 ? "" : "s", t[0] ? ", with a login" : "");
     /* written by a build before the home app was the Screen page's: its "app" line (the screen app then) is the home
      * app where none was chosen since (state/screen_home) */
     char sh[300]; const char *e = getenv("HASSMIC_STATE");
     snprintf(sh, sizeof sh, "%s/screen_home", e ? e : "/data/local/hassmic/state");
     if (ap[0] && access(sh, F_OK)) { fprintf(stderr, "kiosk: %s, the screen app before, is the home app now\n", ap); screen_set_home(ap); }
+    parsed_free(x);
 }
 
 int kiosk_store(const char *text, char *err, size_t cap)
 {
-    static struct screen sc[KIOSK_SCREENS]; int ns, d, r, nst; char h[URL_MAX + 1], t[TOKEN_MAX + 1], p[300], ap[APP_MAX + 1];
-    static struct set st[SETS];
-    if (parse(text, sc, &ns, &d, &r, h, t, ap, st, &nst, err, cap)) return -1;
+    struct parsed *x = calloc(1, sizeof *x); char p[300];
+    if (!x) { snprintf(err, cap, "out of memory"); return -1; }
+    if (parse(text, x->sc, &x->ns, &x->d, &x->r, x->h, x->t, x->ap, x->st, &x->nst, err, cap)) { parsed_free(x); return -1; }
+    struct screen *sc = x->sc; struct set *st = x->st; int ns = x->ns, d = x->d, r = x->r, nst = x->nst;
+    const char *h = x->h, *t = x->t, *ap = x->ap;
     /* written back as parsed: only what was taken (the app is the Screen page's, kept there) */
     size_t cap_ = 16384, n = 0; char *o = malloc(cap_);
-    if (!o) { snprintf(err, cap, "out of memory"); return -1; }
+    if (!o) { parsed_free(x); snprintf(err, cap, "out of memory"); return -1; }
     if (h[0]) n += (size_t)snprintf(o + n, cap_ - n, "ha %s\n", h);
     if (t[0]) n += (size_t)snprintf(o + n, cap_ - n, "token %s\n", t);
     for (int i = 0; i < ns; i++) n += (size_t)snprintf(o + n, cap_ - n, "screen %s\t%s\n", sc[i].name, sc[i].url);
@@ -200,14 +213,15 @@ int kiosk_store(const char *text, char *err, size_t cap)
     for (int i = 0; i < nst; i++) n += (size_t)snprintf(o + n, cap_ - n, "set %s %s\n", st[i].key, st[i].val);
     path(p, sizeof p);
     int bad = statefile_write(p, 0600, o, n);
-    free(o);
-    if (bad) { snprintf(err, cap, "cannot write state/kiosk"); return -1; }
+    memset(o, 0, cap_); free(o);
+    if (bad) { parsed_free(x); snprintf(err, cap, "cannot write state/kiosk"); return -1; }
     take(sc, ns, d, r, h, t, st, nst);
     /* Echo Local names the home app: the Screen page's choice from now on (one home app, whoever picked it) */
     char cur[APP_MAX + 1] = "";
     if (ap[0] && (screen_home(cur, sizeof cur) || strcmp(cur, ap))) screen_set_home(ap);
     fprintf(stderr, "kiosk: %d screen%s from Home Assistant%s%s%s\n", ns, ns == 1 ? "" : "s", t[0] ? ", with a login" : "",
             ap[0] ? ", home app " : "", ap);
+    parsed_free(x);
     return 0;
 }
 
@@ -255,32 +269,6 @@ void kiosk_polled(int front, int draws_)
     if (now != was) screen_claim(app, now);
 }
 
-/* the uid of the process at the other end of a loopback TCP connection: the kernel's table of sockets has the
- * client's own entry (local = its address and port, remote = ours) with its owner */
-static long peer_uid(int fd)
-{
-    struct sockaddr_storage a, b; socklen_t na = sizeof a, nb = sizeof b;
-    if (getpeername(fd, (struct sockaddr *)&a, &na) || getsockname(fd, (struct sockaddr *)&b, &nb)) return -1;
-    unsigned pp = ntohs(a.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&a)->sin6_port : ((struct sockaddr_in *)&a)->sin_port);
-    unsigned lp = ntohs(b.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&b)->sin6_port : ((struct sockaddr_in *)&b)->sin_port);
-    static const char *const tabs[] = { "/proc/net/tcp6", "/proc/net/tcp" };
-    for (int i = 0; i < 2; i++) {
-        FILE *f = fopen(tabs[i], "r"); char line[512];
-        if (!f) continue;
-        if (!fgets(line, sizeof line, f)) { fclose(f); continue; }          /* the header */
-        while (fgets(line, sizeof line, f)) {
-            char loc[64], rem[64]; unsigned st; long uid;
-            /* sl local rem st tx:rx tr:when retrnsmt uid */
-            if (sscanf(line, "%*s %63s %63s %x %*s %*s %*s %ld", loc, rem, &st, &uid) != 4) continue;
-            char *lc = strrchr(loc, ':'), *rc = strrchr(rem, ':');
-            if (!lc || !rc) continue;
-            if (strtoul(lc + 1, NULL, 16) == pp && strtoul(rc + 1, NULL, 16) == lp) { fclose(f); return uid; }
-        }
-        fclose(f);
-    }
-    return -1;
-}
-
 int kiosk_peer_ok(int fd)
 {
     char p[300], pkg[APP_MAX + 1] = ""; struct stat st;
@@ -288,7 +276,7 @@ int kiosk_peer_ok(int fd)
     if (screen_home(pkg, sizeof pkg) || !is_pkg(pkg)) return 0;   /* no app of the owner's is the home app */
     snprintf(p, sizeof p, "%s/%s", root ? root : "/data/data", pkg);
     if (stat(p, &st)) return 0;                             /* not installed */
-    long uid = peer_uid(fd);
+    long uid = procnet_peer_uid(fd);      /* the client's own row, the whole four-tuple (ports alone matched another's) */
     if (uid < 0 || (long)st.st_uid != uid) {
         static long last = -2;
         if (uid != last) { fprintf(stderr, "kiosk: config refused to uid %ld (the home app %s is %ld)\n", uid, pkg, (long)st.st_uid); last = uid; }
@@ -340,7 +328,9 @@ static void jesc_(char *o, size_t cap, const char *s)
 
 size_t kiosk_state_json(char *out, size_t cap)
 {
-    static char h[2100], r[4100], g[520];
+    /* this call's own (the long poll's threads answer at once when the words change): static ones were written by one
+     * request under the lock and read by another after it */
+    char h[2100], r[4100], g[520];
     pthread_mutex_lock(&lock);
     unsigned v = ver; int run = running;
     int words = run || (words_until && mono_ms() < words_until && (heard[0] || reply[0]));

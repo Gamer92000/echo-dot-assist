@@ -601,7 +601,9 @@ home_tick() {
     case "$h" in ''|*[!A-Za-z0-9_.]*) home_seen=; return 0;; esac
     if [ "$h" = "$home_seen" ] && [ $home_n -gt 0 ]; then home_n=$((home_n - 1)); return 0; fi
     home_seen=$h home_n=60
-    ime=$(ime list -a -s 2>/dev/null | grep -m1 "^$h/")
+    # exactly "<package>/" at a line's start: as a pattern the dots of the name matched any letter (comXexample's
+    # keyboard taken for com.example's).  A case per line: no awk
+    ime=$(ime list -a -s 2>/dev/null | while IFS= read -r l; do case "$l" in "$h"/*) echo "$l"; break;; esac; done)
     [ -n "$ime" ] || return 0
     cur=$(settings get secure default_input_method 2>/dev/null)
     [ "$cur" = "$ime" ] && return 0

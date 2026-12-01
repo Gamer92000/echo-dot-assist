@@ -7137,3 +7137,14 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
       staged APK read within `timeout 120`; an install pm took that is no app of the owner's removed again (only one
       that was not there before).  main.sh: apps.sh's lock removed at the firewall's start.  apps.c: no piece of an APK
       while root installs the staged one (409).
+
+## Review fixes of #278 (the home app's contract) — 2026-12-01
+
+- [x] kiosk.c's caller check (`kiosk_peer_ok`) by the client's whole row: procnet.c `procnet_peer_uid`, local address
+      and port = our peer, remote = our own, ESTABLISHED, in tcp or tcp6 (a v4-mapped peer either way); ports alone
+      matched another app's connection between two other loopback addresses.  `make unit-procnet` on real loopback
+      connections with stand-in tables; checked against the PC's own /proc too.
+- [x] main.sh `home_tick`: the home app's keyboard is the `ime list` line that begins with exactly "<package>/" (a
+      `case`), not a pattern whose dots match any letter.
+- [x] Buffers a request's thread used as static ones (web.c `kiosk_api`'s sealed lines, kiosk.c `kiosk_store`/
+      `kiosk_load`'s parse, `kiosk_state_json`'s escaped words) are each call's own.

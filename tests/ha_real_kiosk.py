@@ -130,7 +130,9 @@ async def run(tmp):
             os.makedirs(os.path.join(apps, "org.example.screen"))
             async with session.get(f"{web}/kiosk/config") as r:
                 j = await r.json() if r.status == 200 else {}
-            check(r.status == 200 and j.get("app") == "org.example.screen" and j.get("token") == tok, f"its folder ours: handed to us again ({r.status}, {j.get('app')})")
+            # (the options changed: the entry set up again, and every setup makes the apps' login anew, ks.py setup_begins)
+            check(r.status == 200 and j.get("app") == "org.example.screen" and j.get("token"), f"its folder ours: handed to us again ({r.status}, {j.get('app')})")
+            tok = j.get("token") or tok
             await api_kiosk_app(c, entry, "")
             # the token only on loopback: the signed API (the integration's, the page's) never hands it out (display_test)
             async with session.get(f"{web}/api/kiosk") as r:

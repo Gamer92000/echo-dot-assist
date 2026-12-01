@@ -4573,9 +4573,12 @@ static void kiosk_api(int fd, struct req *r)
                 crypto_wipe(plain, sizeof plain);
             }
         } else if (len > 7 && !strncmp(p, "sealed ", 7)) {
-            static uint8_t sealed[2048], plain[2049]; static char h[4100]; int sl;
+            /* this request's own (8 kB on the stack: web.c's threads run on bionic's 1 MB): a static one was shared by
+             * two requests at once, one's secrets in the other's store */
+            uint8_t sealed[2048], plain[2049]; char h[4100]; int sl;
             snprintf(h, sizeof h, "%.*s", (int)(len - 7), p + 7); h[strcspn(h, "\r")] = 0;
             if ((sl = unhex_any(sealed, sizeof sealed, h)) < 0 || unseal(r, sealed, (size_t)sl, plain)) {
+                crypto_wipe(plain, sizeof plain);
                 free(t); respond_sjson(fd, r, 400, "{\"error\":\"sealed: not sealed for this Echo\"}"); return;
             }
             plain[sl] = 0;
