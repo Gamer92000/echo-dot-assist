@@ -62,10 +62,14 @@ supervise)
     start=$(cut -d. -f1 /proc/uptime)
     trap 'cleanup; rmdir "$ROOT/run.lock" 2>/dev/null' EXIT
     trap 'touch "$ROOT/stop"; exit 0' TERM INT
-    tries=0
+    tries=0;policy_ready=0
     while [ ! -f "$ROOT/stop" ]; do
         wait_android || exit 1
         cleanup
+        if [ -f "$ROOT/current/selinux.sh" ] && [ "$policy_ready" = 0 ]; then
+            sh "$ROOT/current/selinux.sh" || { echo 'SELinux setup failed; stopped with Alexa restored'; exit 1; }
+            policy_ready=1
+        fi
         rm -f "$ROOT/state/restart" "$ROOT/state/reboot"
         if [ -f "$ROOT/state/reset" ]; then
             stamp=$(cut -d. -f1 /proc/uptime)
@@ -97,6 +101,7 @@ supervise)
         # Older rollback bundles without a launcher still run built-in wake engines.
         unset HASSMIC_PLUGIN_FD
         set -- "$ROOT/current/hassmic"
+        if [ "$policy_ready" = 1 ]; then set -- "$ROOT/current/runas" -Z u:r:hassmic:s0 root root "$@"; fi
         if [ -x "$ROOT/current/plugrun" ]; then set -- "$ROOT/current/plugrun" -L -- "$@"; fi
         "$@" -P "$protocol" -p "$port" -z 28928 -a 28930 -i 28932 -W 28931 -o 0 -L -B -V > "$ROOT/boot.log" 2>&1 &
         native_pid=$!;echo "$native_pid" > "$ROOT/native.pid"

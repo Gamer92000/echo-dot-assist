@@ -12,6 +12,11 @@ class Device:
     def exists(self,path):return True
     def shell(self,cmd):return {'id -u':'0','getprop ro.product.device':'gazelle','getprop ro.build.version.sdk':'28','getprop ro.build.display.id':self.firmware,'settings get secure alexa_wake_word_disabled':'1','magisk -V':'27000'}[cmd]
 class Tooling(unittest.TestCase):
+    def test_cube_policy_tracks_upstream_without_forking_its_rules(self):
+        import re
+        expected=re.sub(r'\bsu\b','magisk',(ROOT/'scripts/system/sepolicy-hassmic.rules').read_text())
+        actual=build.selinux_policy()
+        self.assertEqual(actual.split('\n',1)[1],expected+'\nenforce hassmic\nenforce hassmic_plugin\n')
     def test_firmware_allowlist(self):
         for version in setup.TESTED_BUILDS:self.assertEqual(setup.preflight(Device(version),True)['firmware'],version)
         for version in ['PS7718.5826NX','PS7718.5826','PS9999.1','prefixPS7717.5741N']:

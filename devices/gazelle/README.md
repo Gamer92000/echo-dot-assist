@@ -208,7 +208,9 @@ Existing Echo plugin support is unchanged.
 
 ## Plugin sandbox on Cube
 
-The installer packages `plugrun` and starts hassmic through it. Existing settings,
+The installer packages upstream's unchanged `plugrun` and `runas`. The launcher
+stays in Magisk's root domain; `runas -Z` moves hassmic into `u:r:hassmic:s0` and the
+launcher moves each plugin into `u:r:hassmic_plugin:s0` as its own UID/GID. Existing settings,
 HA/Sendspin pairings and plugin files are preserved on update. The launcher exits
 with hassmic and kills its plugin children. Older bundles without a launcher remain
 installable for rollback; built-in Amazon wake detection needs no plugin.
@@ -223,12 +225,34 @@ The Study PS7717.5741N Cube passed all 76 checks of upstream's ARM sandbox probe
 64 descriptors and eight threads. This is a probe result, not yet an end-to-end
 plugin or new-firmware validation.
 
-This Magisk installation has no dedicated plugin SELinux domain or usable plugin
-CPU scheduling groups. Global Fire OS SELinux remains enforcing. The launcher
-retains its upstream fallback: separate unprivileged users, the syscall filter,
-resource limits and the broker's CPU watchdog, but no dedicated SELinux wall or
-CPU-share guarantee. The page explains that limitation without recommending Echo
-flashing scripts. No firmware or SELinux policy is changed by this installer.
+The Cube build derives its policy directly from
+`scripts/system/sepolicy-hassmic.rules`, replacing only the launcher's `su` domain
+with `magisk` and explicitly enforcing the two process domains. The shared policy,
+launcher, broker and filter are not forked. No Echo model policy or broad domain
+attribute mirror is applied: Cube audio is brokered by its existing privileged
+Android helper, rather than Echo mixer services. The native daemon still uses UID
+0, which that helper authenticates; this is not a claim that the whole Cube service
+runs unprivileged. Plugin UIDs, dropped capabilities and restrictions are upstream's.
+
+On startup, `selinux.sh` compiles the additions against the live policy before
+loading them through Magisk. It rejects dropped-rule diagnostics, verifies the
+daemon domain transition and leaves global SELinux enforcing. A failure stops
+startup with Alexa restored; it does not silently enable plugins in the weaker
+fallback. This needs a working `magiskpolicy` (tested with Magisk 30.7). The policy
+is loaded into memory only, after Android starts, using the existing removable
+Cube service hook. No firmware, boot image or system partition is changed.
+
+Uninstall removes that hook; reboot afterward to remove the in-memory policy
+additions. Failed installation restores the old files and settings, but those
+additions likewise remain until reboot. Downgrading removes newer policy/wrapper
+files; reboot after downgrading to a pre-policy bundle before using its plugins.
+Do not use Echo flashing scripts on a Cube. Trial installation has the same
+in-memory policy lifetime even after its ten-minute service lease expires.
+
+The Study kernel still supplies no usable plugin CPU-share controls. Per-plugin
+users, seccomp, resource limits, SELinux and the broker watchdog are active, but
+CPU-share scheduling is not guaranteed. The configuration page's upstream
+“complete” sandbox label refers to its filter and dedicated SELinux domain.
 
 The sandbox-enabled `9d64094` build was installed on Study with a complete backup.
 Its HA and paired Sendspin connections recovered, and saved keys, output levels,

@@ -16,7 +16,7 @@ files={
 for directory in ['src','web','devices/gazelle','tools','wakealign','geo','sdk','keys']:
     for p in (ROOT/directory).rglob('*'):
         if p.is_file() and '__pycache__' not in p.parts:files['source/'+p.relative_to(ROOT).as_posix()]=p
-for name in ['Makefile','LICENSE','NOTICE','scripts/cube/build.py','scripts/cube/service.sh','scripts/cube/setup.py']:
+for name in ['Makefile','LICENSE','NOTICE','scripts/cube/build.py','scripts/cube/service.sh','scripts/cube/selinux.sh','scripts/cube/setup.py','scripts/system/sepolicy-hassmic.rules','scripts/otatool.py']:
     files['source/'+name]=ROOT/name
 with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
     for name,p in sorted(files.items()):

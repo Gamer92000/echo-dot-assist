@@ -57,6 +57,35 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(self.path, 'a') as z: z.writestr('unexpected.key', b'not permitted')
         with self.assertRaises(ValueError): setup.validate_bundle(self.path)
 
+    def test_policy_bundle_is_all_or_nothing_and_hashed(self):
+        def add(files,m):
+            for name in ['runas','plugrun','selinux.sh','sepolicy.rules']:
+                files[name]=b'\x7fELFtest' if name in setup.OPTIONAL_BINARIES else b'policy'
+                m['files'][name]=hashlib.sha256(files[name]).hexdigest()
+        bundle(self.path,add);self.assertIn('sepolicy.rules',setup.validate_bundle(self.path)[1])
+        def partial(files,m):
+            add(files,m);del files['sepolicy.rules'];del m['files']['sepolicy.rules']
+        bundle(self.path,partial)
+        with self.assertRaisesRegex(ValueError,'Incomplete'):setup.validate_bundle(self.path)
+        def tampered(files,m):add(files,m);files['sepolicy.rules']=b'changed'
+        bundle(self.path,tampered)
+        with self.assertRaisesRegex(ValueError,'Checksum'):setup.validate_bundle(self.path)
+
+    def test_legacy_downgrade_removes_new_policy_files(self):
+        d=Fake(True)
+        with patch.object(setup,'preflight',return_value={'original_wake_setting':'0'}),patch.object(setup,'health',return_value={'name':'Cube'}),patch.object(setup.time,'sleep'):
+            setup.install(d,self.path)
+        for n in setup.POLICY_FILES:self.assertIn('rm -f '+setup.ROOT+'/current/'+n,d.commands)
+
+    def test_policy_preflight_fails_before_stopping_existing_service(self):
+        def add(files,m):
+            for n in ['runas','plugrun','selinux.sh','sepolicy.rules']:
+                files[n]=b'\x7fELFtest' if n in setup.OPTIONAL_BINARIES else b'policy';m['files'][n]=hashlib.sha256(files[n]).hexdigest()
+        bundle(self.path,add);d=Fake(True)
+        with patch.object(setup,'preflight',return_value={'original_wake_setting':'0'}):
+            with self.assertRaisesRegex(RuntimeError,'enforcing SELinux'):setup.install(d,self.path)
+        self.assertFalse(d.services);self.assertFalse(d.written)
+
     def test_tampered_binary_refused_before_device_access(self):
         bundle(self.path,lambda f,m:f.update(hassmic=b'changed'))
         with self.assertRaises(ValueError):setup.install(None,self.path)

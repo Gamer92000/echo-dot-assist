@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 @unittest.skipIf(os.name=='nt','POSIX shell fixture; run in Linux/WSL')
 class Supervisor(unittest.TestCase):
-    def run_supervisor(self,boot='late',failures=0,lease=0,stop=False,launcher=False):
+    def run_supervisor(self,boot='late',failures=0,lease=0,stop=False,launcher=False,policy=None):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);(root/'current').mkdir();(root/'state').mkdir()
             (root/'original-wake-setting').write_text('0');(root/'protocol').write_text('esphome')
@@ -13,6 +13,10 @@ class Supervisor(unittest.TestCase):
             if launcher:
                 launch=root/'current/plugrun'
                 launch.write_text('#!/bin/sh\necho launcher >> "$TEST_ROOT/trace"\n[ "$1" = -L ] && [ "$2" = -- ] || exit 1\nshift 2\nexec "$@"\n');launch.chmod(0o700)
+            if policy is not None:
+                (root/'current/selinux.sh').write_text('#!/bin/sh\necho policy >> "$TEST_ROOT/trace"\nexit '+str(policy)+'\n')
+                wrap=root/'current/runas'
+                wrap.write_text('#!/bin/sh\necho domain >> "$TEST_ROOT/trace"\n[ "$1" = -Z ] && [ "$2" = u:r:hassmic:s0 ] && [ "$3" = root ] && [ "$4" = root ] || exit 1\nshift 4\nexec "$@"\n');wrap.chmod(0o700)
             prolog=r'''getprop() {
  n=$(cat "$TEST_ROOT/polls" 2>/dev/null); n=${n:-0}; n=$((n+1)); echo "$n" > "$TEST_ROOT/polls"
  if [ "$BOOT" = ready ] || { [ "$BOOT" = late ] && [ "$n" -gt 3 ]; }; then echo 1; else echo 0; fi
@@ -45,6 +49,13 @@ app_process() {
     def test_launcher_wraps_native_and_exits_with_it(self):
         p,t,n=self.run_supervisor(boot='ready',launcher=True)
         self.assertEqual(p.returncode,0,p.stdout+p.stderr);self.assertIn('launcher',t);self.assertIn('native',t)
+    def test_policy_precedes_helper_and_launcher_stays_outside_daemon_domain(self):
+        p,t,n=self.run_supervisor(boot='ready',launcher=True,policy=0)
+        self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertLess(t.index('policy'),t.index('audio-1'));self.assertIn('launcher\ndomain\nnative',t)
+    def test_policy_failure_starts_no_helper_or_native(self):
+        p,t,n=self.run_supervisor(boot='ready',launcher=True,policy=1)
+        self.assertNotEqual(p.returncode,0);self.assertEqual(n,0);self.assertNotIn('native',t);self.assertNotIn('launcher',t);self.assertIn('settings',t)
     def test_audio_retries_are_bounded(self):
         p,t,n=self.run_supervisor(boot='ready',failures=99);self.assertNotEqual(p.returncode,0);self.assertEqual(n,5);self.assertIn('settings',t)
     def test_boot_timeout_never_starts_audio(self):

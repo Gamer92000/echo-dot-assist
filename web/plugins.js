@@ -98,7 +98,7 @@ function plgCapList(caps, widens) {
 // How the system install writes this model's SELinux policy (web.c /api/plugins "install_method": device.conf INSTALL), and so how the gap
 // in the sandbox closes (docs/plugins.md 2.7's table, word for word where it has the words)
 function plgFix(install, model) {
-  if (model === 'gazelle') return ['use the Cube installer and its documented limitations; the Echo system-install scripts do not apply to Fire TV'];
+  if (model === 'gazelle') return ['update with the Cube installer, which loads EDA\'s SELinux policy through Magisk; the Echo system-install scripts do not apply to Fire TV'];
   if (install === 'boot') return ['run ', h('code', {}, 'scripts/install-system.sh'), ' again; it flashes the boot image again, which needs the Echo in fastboot as at the first install (', h('code', {}, `devices/${model}/README.md`), ')'];
   if (install === 'cannoli-ubi') return ['build and flash the firmware ZIP again (', h('code', {}, `devices/${model}/README.md`), ')'];
   if (install === 'laser-emmc') return ['build the firmware bundle again with laser-os-builder (', h('code', {}, '--port'), ') and flash it with ', h('code', {}, 'firebreak unlock --device laser'), ' (', h('code', {}, `devices/${model}/README.md`), ')'];
@@ -106,7 +106,7 @@ function plgFix(install, model) {
 }
 function plgSandboxInfo(sandbox) {
   if (typeof isCube === 'function' && isCube()) {
-    if (sandbox === 'su' || sandbox === 'hassmic') return ['Sandbox: without a dedicated SELinux wall', 'Separate plugin users, system call filtering and resource limits are active. The Cube installer does not add a dedicated plugin SELinux policy. Fire OS SELinux is not disabled.'];
+    if (sandbox === 'su' || sandbox === 'hassmic') return ['Sandbox: without a dedicated SELinux wall', 'Separate plugin users, system call filtering and resource limits are active, but the plugin SELinux policy is missing. Update with the Cube installer. Fire OS SELinux is not disabled.'];
     if (sandbox === 'none') return ['No sandbox on this Cube', 'The kernel could not enforce the plugin sandbox; no plugin runs.'];
   }
   return SANDBOX[sandbox] || SANDBOX.none;
@@ -119,7 +119,7 @@ function plgWallWarning(sandbox, install, model) {
   if (model === 'gazelle') return callout('warn',
     h('p', {}, h('b', {}, "This Cube's plugin sandbox has no dedicated SELinux wall.")),
     h('p', {}, 'Plugins still run as separate unprivileged users with a system call filter, resource limits and only the capabilities you approve. Fire OS SELinux remains enforcing, but the plugins inherit the launcher domain, which is not a separate plugin security boundary.'),
-    h('p', {}, 'Community plugins are unreviewed code. The current Cube installer does not add a plugin SELinux policy; running Echo flashing or system-install scripts is not a remedy. Use trusted plugins only.'));
+    h('p', {}, 'Community plugins are unreviewed code. Update with the Cube installer to load the plugin SELinux policy; running Echo flashing or system-install scripts is not a remedy. Use trusted plugins only.'));
   return callout('warn', h('p', {}, h('b', {}, 'This Echo\'s sandbox is missing one of its walls.')),
     h('p', {}, 'Community plugins are programs by people this project does not know, and nobody has reviewed them.'),
     h('p', {}, h('b', {}, 'Missing here: '), 'the SELinux wall. ', sandbox === 'hassmic' ? 'If a plugin gets past the system call filter, SELinux would stop little of what it tries.'

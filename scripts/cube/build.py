@@ -43,6 +43,13 @@ def plugin_defines():
         flags.append(f'-D{k}={values[k]}LL')
     return flags
 
+def selinux_policy():
+    # Keep one policy source: only the root launcher's domain differs on Magisk.
+    policy=(ROOT/'scripts/system/sepolicy-hassmic.rules').read_text(encoding='utf8')
+    return ('# Generated from scripts/system/sepolicy-hassmic.rules; su -> magisk.\n'
+            + re.sub(r'\bsu\b','magisk',policy)
+            + '\nenforce hassmic\nenforce hassmic_plugin\n')
+
 def build(sdk,java,stock,ndk=None):
     clang=select_ndk(sdk,ndk)
     platform=sorted((sdk/'platforms').glob('android-*'),key=lambda p:int(p.name.split('-')[1]))[-1]
@@ -83,13 +90,16 @@ def build(sdk,java,stock,ndk=None):
     run([os.sys.executable,ROOT/'tools/mkfilter.py',ROOT/'sdk/filter.def',ROOT/'build/plugfilter.h'])
     run([clang,'-Os','-Wall','-Wextra','-ffunction-sections','-fdata-sections','-Isrc/include','-Ibuild',
          'src/tools/plugrun.c','-o',out/'plugrun','-static','-s','-fuse-ld=lld','-Wl,--gc-sections'])
+    run([clang,'-Os','-Wall','-Wextra','src/tools/runas.c','-o',out/'runas','-static','-s'])
     manifest={'format':1,'product':'Cube Assist','version':version+'-dev','device':'gazelle','source_commit':git('rev-parse','HEAD'),'source_revision':revision,'files':{}}
     shutil.copyfile(ROOT/'scripts/cube/service.sh',out/'service.sh')
+    (out/'selinux.sh').write_text((ROOT/'scripts/cube/selinux.sh').read_text(),encoding='utf8',newline='\n')
+    (out/'sepolicy.rules').write_text(selinux_policy(),encoding='utf8',newline='\n')
     # Keep upstream alignment data beside the binary; do not package the speech corpus.
     align=sorted((ROOT/'wakealign').glob('*.wa'))+sorted((ROOT/'wakealign').glob('*.was'))
     for p in align: shutil.copyfile(p,out/p.name)
     shutil.copyfile(ROOT/'wakealign/README.md',out/'wakealign-LICENSE.txt')
-    for name in ['hassmic','plugrun','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
+    for name in ['hassmic','plugrun','runas','selinux.sh','sepolicy.rules','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
         manifest['files'][name]=hashlib.sha256((out/name).read_bytes()).hexdigest()
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)

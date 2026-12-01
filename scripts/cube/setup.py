@@ -10,7 +10,8 @@ HOOK='/data/adb/service.d/90-cube-assist.sh'
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 FILES={'hassmic','classes.dex','service.sh'}
-OPTIONAL_BINARIES={'plugrun'}
+OPTIONAL_BINARIES={'plugrun','runas'}
+POLICY_FILES={'runas','selinux.sh','sepolicy.rules'}
 TESTED_BUILDS=('PS7717.5741N','PS7718.5826N')
 
 def quoted(value):return shlex.quote(str(value))
@@ -24,12 +25,14 @@ def validate_bundle(path):
         names=z.namelist()
         if len(names)!=len(set(names)) or not FILES|{'manifest.json'} <= set(names):raise ValueError('Unexpected bundle contents')
         binaries=OPTIONAL_BINARIES.intersection(names)
-        extras=set(names)-FILES-binaries-{'manifest.json'}
+        policy=POLICY_FILES.intersection(names)
+        if policy and (policy!=POLICY_FILES or 'plugrun' not in binaries):raise ValueError('Incomplete Cube sandbox bundle')
+        extras=set(names)-FILES-binaries-policy-{'manifest.json'}
         if len(extras)>128 or any(not re.fullmatch(r'[a-zA-Z0-9_-]+\.wa[s]?',n) and n!='wakealign-LICENSE.txt' for n in extras):raise ValueError('Unexpected bundle resource')
         if any(i.file_size>32*1024*1024 for i in z.infolist()):raise ValueError('Bundle file too large')
         m=json.loads(z.read('manifest.json'))
-        if m.get('format')!=1 or m.get('device')!='gazelle' or set(m.get('files',{}))!=FILES|binaries|extras:raise ValueError('Not a Cube Assist gazelle bundle')
-        content={name:z.read(name) for name in FILES|binaries|extras}
+        if m.get('format')!=1 or m.get('device')!='gazelle' or set(m.get('files',{}))!=FILES|binaries|policy|extras:raise ValueError('Not a Cube Assist gazelle bundle')
+        content={name:z.read(name) for name in FILES|binaries|policy|extras}
         for name,data in content.items():
             if hashlib.sha256(data).hexdigest()!=m['files'][name]:raise ValueError('Checksum mismatch: '+name)
         if not content['hassmic'].startswith(b'\x7fELF') or not content['classes.dex'].startswith(b'dex\n'):raise ValueError('Invalid executable format')
@@ -96,6 +99,8 @@ def install(d,bundle,protocol='esphome',trial=False,preset=None):
         if len(preset_data)>65536 or b'\0' in preset_data:raise ValueError('Preset must be a settings export of at most 64 KiB')
         preset_data.decode('utf-8')
     report=preflight(d,not trial);root=TRIAL if trial else ROOT
+    if 'selinux.sh' in files:
+        if d.shell('getenforce')!='Enforcing' or not d.shell('command -v magiskpolicy'):raise RuntimeError('The Cube sandbox requires enforcing SELinux and magiskpolicy. No changes made.')
     other=ROOT if trial else TRIAL
     if d.exists(other+'/run.lock'):raise RuntimeError('Stop the other Cube Assist instance first; trial and installed services cannot share the microphone.')
     if not trial and d.exists(HOOK) and 'Cube Assist owned boot hook' not in d.shell('cat '+HOOK):raise RuntimeError('The boot-hook filename belongs to another installation; left unchanged.')
@@ -113,10 +118,13 @@ def install(d,bundle,protocol='esphome',trial=False,preset=None):
     print('Backup:',backup)
     try:
         d.shell(f'mkdir -p {root}/current {root}/state {root}/models && chmod 700 {root} {root}/current {root}/state {root}/models')
+        # Downgrades must not leave the newer policy hook or wrapper active.
+        for name in sorted((OPTIONAL_BINARIES|POLICY_FILES)-files.keys()):
+            d.shell('rm -f '+quoted(root+'/current/'+name))
         d.put((original+'\n').encode(),root+'/original-wake-setting')
         for name,data in files.items():
             dest=root+'/service.sh' if name=='service.sh' else root+'/current/'+name
-            d.put(data,dest,'700' if name in ('hassmic','plugrun','service.sh') else '600')
+            d.put(data,dest,'700' if name in ('hassmic','plugrun','runas','service.sh','selinux.sh') else '600')
             if d.shell('sha256sum '+dest).split()[0]!=manifest['files'][name]:raise RuntimeError('Device checksum mismatch: '+name)
         d.put((protocol+'\n').encode(),root+'/protocol')
         if preset_data is not None:d.put(preset_data,root+'/state/preset')
@@ -125,6 +133,9 @@ def install(d,bundle,protocol='esphome',trial=False,preset=None):
         # A failed PC connection cannot leave a first trial permanently installed.
         d.service('start 600' if trial else 'start 0',root)
         hello=health(d,root,10700 if protocol=='wyoming' else 26053)
+        if 'selinux.sh' in files:
+            context=d.shell(f'cat /proc/$(cat {quoted(root+"/native.pid")})/attr/current').rstrip('\0')
+            if context!='u:r:hassmic:s0':raise RuntimeError('Assist did not enter its SELinux domain; restoring the previous installation.')
         time.sleep(3);health(d,root,10700 if protocol=='wyoming' else 26053,5)
         if not trial:
             hook=b'#!/system/bin/sh\n# Cube Assist owned boot hook\nCUBE_ASSIST_HOME=/data/local/cube-assist sh /data/local/cube-assist/service.sh start 0\n'
@@ -142,6 +153,7 @@ def install(d,bundle,protocol='esphome',trial=False,preset=None):
                 if hook_existed:d.shell(f'cp -p {backup}/boot-hook {HOOK}')
                 elif d.exists(HOOK):d.shell(f'mv {HOOK} {backup}/failed-boot-hook')
             print('Previous files and Alexa setting restored. Evidence retained at',backup)
+            if 'selinux.sh' in files:print('In-memory SELinux additions remain until reboot; no firmware policy was changed.')
         except Exception as e:print('Automatic restoration needs attention:',e,'Backup:',backup,file=sys.stderr)
         raise
 
@@ -157,6 +169,7 @@ def uninstall(d,trial=False):
         d.shell(f'mv {HOOK} {backup}/boot-hook')
     d.shell(f'mv {root} {backup}/installation');restore_wake(d,original)
     print('Uninstalled. Alexa setting restored. Settings and files retained at',backup)
+    print('Reboot to remove any in-memory Cube SELinux policy additions.')
 
 def guide(d,protocol,interactive=True,trial=False):
     print(f'\n1. Home Assistant: Settings > Devices & services > Add integration > '+('ESPHome' if protocol=='esphome' else 'Wyoming Protocol'))

@@ -20,8 +20,9 @@ jobs:
           python3 -m unittest discover -s tests -p test_cube_installer.py
           python3 -m unittest discover -s tests -p test_cube_tooling.py
           python3 -m unittest discover -s tests -p test_cube_supervisor.py
+          python3 -m unittest discover -s tests -p test_cube_selinux.py
       - name: Supervisor shell syntax
-        run: sh -n scripts/cube/service.sh
+        run: sh -n scripts/cube/service.sh && sh -n scripts/cube/selinux.sh
       - name: Cube audio interface with a local fake helper
         run: make unit-cube_audio unit-cube_routing unit-cube_identity
       - name: Cube routing policy
