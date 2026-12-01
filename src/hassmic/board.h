@@ -22,6 +22,8 @@ struct board {
     /* inputs */
     const char *keypad;             /* input device with action and volume keys (-b overrides) */
     const char *keypad2;            /* second input device with more keys; NULL if one is enough */
+    int afe_meta;                   /* 1: the micAsr stream's samples carry afemeta 3.3 records (afemeta.h): the frame
+                                       level and DNN VAD; measured per model (ambnoise.c, micend) */
     const char *privacy_state;      /* sysfs file, '1' = mics muted by the hardware latch; NULL if there is no latch */
     const char *privacy_input;      /* input device that reports changes of that latch; NULL if the keypad does */
     int action_combo;               /* 1: no action button: both volume keys pressed together and let go within a second

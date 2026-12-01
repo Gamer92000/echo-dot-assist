@@ -62,6 +62,7 @@
 #include "micdenoise.h"
 #include "earsup.h"
 #include "afemeta.h"
+#include "ambnoise.h"
 #include "micend.h"
 #include "micgain.h"
 #include "wordtail.h"
@@ -4484,6 +4485,7 @@ static void *capture_thread(void *arg)
 
         if (core_local_wake && atomic_exchange(&wake_switch, 0)) wake_load();     /* another wake word, engine or model */
         if (core_local_wake) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); }
+        ambnoise_feed(pcm, n / 2);                  /* the frames' level in their metadata: the ambient noise sensor */
         if (atomic_load(&sound_want) != sound_running) {           /* Home Assistant switched sound detection */
             if (!sound_running) {
                 const char *types[SOUND_MAP]; for (int i = 0; i < SOUND_MAP; i++) types[i] = sound_map[i].amazon;

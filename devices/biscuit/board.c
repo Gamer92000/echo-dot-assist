@@ -13,6 +13,7 @@ const struct board board = {
     /* event1 "mtk-kpd": action (•) = KEY_HELP, mic mute = KEY_MUTE, volume down; event2 "keys": volume ± (getevent -il) */
     .keypad = "/dev/input/event1",
     .keypad2 = "/dev/input/event2",
+    .afe_meta = 1,                                                  /* afemeta 3.3 records on micAsr (afemeta.h) */
     /* Mute latch kept by the keypad driver, as on radar (same SoC, same line in init.mt8163_amazon.rc).  On the Echo:
      * world-readable, 0 with the mics on; not yet read with the button lit.  Read only this file of the directory:
      * power_button_state beside it takes the kernel down (NULL gpio in get_power_button_state, watchdog reboot). */
