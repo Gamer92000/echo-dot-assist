@@ -13,6 +13,7 @@ const struct board board = {
     /* gpio-keys: KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_HELP (the action button), as cannoli's.
      * Resolve names, not event numbers: runtime probe order is unknown. */
     .keypad = "name:gpio-keys",
+    .afe_meta = 1,                  /* verified on the running device: micAsr carries 3.3 records (rms_db, VAD) */
     /* the gpio-privacy driver as cannoli's: its input devices are the latch ("gpio-privacy-state", SW_MUTE_DEVICE) and
      * the button ("gpio-privacy-button", KEY_MUTE); none is called "gpio-privacy".  The device tree's
      * enable-gpio-toggle-duration is 2 ms here, so the latch confirms a press at once: no early notice from the button

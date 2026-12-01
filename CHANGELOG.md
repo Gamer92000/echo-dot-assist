@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Ambient noise sensor
+
+- **Ambient room noise level in Home Assistant.** A new **Ambient noise** toggle (settings page, Features, on by default
+  on models whose `micAsr` stream carries AFE 3.3 metadata, currently Echo 4th gen and Echo Dot 2) reports the room
+  noise floor in dB below full scale, excluding the Echo's own playback.
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
