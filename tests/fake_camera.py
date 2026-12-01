@@ -3,7 +3,8 @@
 (testdata/camera_testsrc.h264: Baseline like the Echo's encoder, a key frame a second; looped), paced at 15 fps with the Echo's kind of
 pts (a boot clock in us, far from 0), until stdin ends.  The codec config first in a record of its own, as
 MediaCodec gives it.  FAKE_CAMERA_LOG: a file it appends "start"/"stop" to; FAKE_CAMERA_FAIL=1: exits at once (a
-camera another app has)."""
+camera another app has); FAKE_CAMERA_STALL=<file>: while that file exists, no record after the config (a camera
+that hangs without ending)."""
 import os, select, struct, sys, time
 
 FPS = 15
@@ -59,6 +60,9 @@ def main():
             r, _, _ = select.select([0], [], [], 0)
             if r and not os.read(0, 64):
                 break
+            stall = os.environ.get("FAKE_CAMERA_STALL")
+            if stall and os.path.exists(stall):
+                time.sleep(0.05); t0, i = time.monotonic(), 0; continue
             key, au = aus[i % len(aus)]
             rec(2 if key else 3, pts, au)
             i += 1; pts += 1_000_000 // FPS

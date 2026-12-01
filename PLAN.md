@@ -7088,6 +7088,14 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
       layer 1999995001) fed the records that leave (`video_self`).  On checkers with the test clip (no camera): frosted
       at 2.5 s, sharp at 7 s, two decoders at once (both first pictures 120-240 ms, 109 and 94 shown of 113 and 98),
       `HMCAM_GL=0` keeps a frosted picture hidden for its 4 s.  Not tried: the camera's own stream into the self-view.
+      Review of #277 (2026-12-01): the frosted start is the sender's now, not only the viewer's: the Echo called sends
+      nothing for `FROST_MS` unless a person answered (`dropin_video_ok`), to Echos and to Home Assistant alike; its
+      camera runs meanwhile (held back, Home Assistant's still took the camera in those seconds in
+      `ha_real_camera.py`), the picture from a key frame with its config after.  First picture: the hold plus up to a
+      key frame interval (2.03 s for a 1.5 s hold, `fake_web_call.py`).  Also: call_api's buffers per connection, the
+      camera's stop waited for by a reaper thread (not under its lock, not on the settings' or buttons' threads), a
+      camera stream ends after 10 s without a record or once its viewer is gone, Echo Local tells every viewer of the
+      relay's end.
 
 ## Review fixes of #275 (the Apps card, Kiosk Satellite's admin) — 2026-12-01
 

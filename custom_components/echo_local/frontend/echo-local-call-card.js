@@ -277,7 +277,8 @@ class EchoLocalCallCard extends HTMLElement {
       if (m.state) {
         this.state = m.state;
         if (m.state === 'ringing') { this.rang = true; this.$.canvas.classList.remove('frost'); this.say('Ringing: someone presses the button on the Echo…'); }
-        else if (m.state === 'connected') this.say(this.listenOnly || this.noVideo || (this.gotPicture ? '' : 'Connected: no picture (the Echo\'s camera is off or covered)'));
+        // an Echo that did not ring sends its picture only 4 s in (its frosted start), a camera's start takes ~3 s
+        else if (m.state === 'connected') this.say(this.listenOnly || this.noVideo || (this.gotPicture ? '' : 'Connected: the picture comes in a few seconds, unless the Echo\'s camera is off or covered'));
         else if (m.state === 'idle') this.ended = 'The call ended';
       }
       return;

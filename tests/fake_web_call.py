@@ -4,7 +4,8 @@ against build/hassmic-host, called by the Echo Local integration's own client (c
 Echo.drop_in): connected at once, its tone played on the Echo's Voip stream, the Echo's mic coming back in frames; hung
 up from Home Assistant, from the Echo (the settings page's end) and by Home Assistant going; ringing with
 drop_in_answer until the action button; refused while busy and with do not disturb; lost when Home Assistant falls
-silent; unsigned requests refused."""
+silent; unsigned requests refused.  The frosted start at the sender: a call answered at once sends no picture before
+HASSMIC_DROPIN_FROST_MS (1.5 s here, 4 s on an Echo), one a person answered sends it at once."""
 import array, asyncio, math, os, random, signal, subprocess, sys, tempfile, time
 import aiohttp
 
@@ -45,7 +46,7 @@ def tone(i, hz=440, amp=8000):
 async def talk(call, secs, frames=None, quiet=False):
     """frames to the Echo every 20 ms for secs (silence when quiet), what comes back meanwhile: (states, audio frames)"""
     states, audio, i = [], 0, 0
-    talk.video = []; talk.levels = []
+    talk.video = []; talk.levels = []; talk.vt = []
     async def rx():
         nonlocal audio
         while True:
@@ -54,9 +55,9 @@ async def talk(call, secs, frames=None, quiet=False):
             if r[0] == "S": states.append(r[1])
             elif r[0] == "A":
                 audio += 1; talk.levels.append(max(abs(x) for x in array.array("h", r[1])))
-            elif r[0] == "V": talk.video.append(r[1])
-    t = asyncio.ensure_future(rx())
+            elif r[0] == "V": talk.video.append(r[1]); talk.vt.append(time.monotonic() - t0)
     t0 = time.monotonic()
+    t = asyncio.ensure_future(rx())
     try:
         while time.monotonic() - t0 < secs and not t.done():
             await call.audio(bytes(640) if quiet else tone(i)); i += 1
@@ -78,6 +79,7 @@ async def main():
     env = dict(os.environ, HASSMIC_STATE=state, HASSMIC_CAP=os.path.join(state, "cap.raw"), HASSMIC_PLAY=os.path.join(state, "play.raw"),
                HASSMIC_VOIP=voip, HASSMIC_MDNS_FILE=os.path.join(state, "none"), HASSMIC_ARB_ADDR="127.255.255.255",
                HASSMIC_DROPIN_TIMES="4000 1500",             # lost after 1.5 s without Home Assistant's frames
+               HASSMIC_DROPIN_FROST_MS="1500",               # the frosted start, shorter than an Echo's 4 s
                HASSMIC_FAKE_CAMERA=os.path.join(ROOT, "tests", "fake_camera.py"),
                HASSMIC_FAKE_VIDEO=os.path.join(ROOT, "tests", "fake_video.py"), FAKE_VIDEO_LOG=os.path.join(state, "video.log"))             # lost after 1.5 s without Home Assistant's frames
     log = os.path.join(state, "log")
@@ -114,10 +116,13 @@ async def main():
             # the camera on: the call carries its picture (the stand-in camera's records), config first
             b.call("POST", "/api/set", b"camera=on\n")
             call = await echo.drop_in(); await call.recv()
-            states, audio = await talk(call, 3)
+            states, audio = await talk(call, 4.5)
             types = [v[0] for v in talk.video]
             check(types[:1] == [api.CAM_CONFIG] and api.CAM_KEY in types and len(types) > 20,
                   f"the camera on: its picture in the call ({len(types)} records, {types[:3]})")
+            first = talk.vt[0] if talk.vt else None
+            check(first is not None and first >= 1.4 and "no picture from here for 1500 ms: nobody answered" in text(),
+                  f"  not before the frosted start's 1.5 s: nobody answered here (the first at {first} s)")
             slog = os.path.join(state, "video.log.self")
             sl = open(slog).read() if os.path.exists(slog) else ""
             check("self=1" in sl and sl.count("rec ") > 20 and "this Show's own picture in the corner" in text(),
@@ -172,8 +177,8 @@ async def main():
             await asyncio.wait_for(rx(), 6)
             check(states[-1:] == ["idle"] and "lost: no audio" in text(), f"no frames from Home Assistant: lost ({states})")
 
-            # ringing until the action button
-            b.call("POST", "/api/set", b"drop_in_answer=ask\n")
+            # ringing until the action button; the camera on: answered by a person, its picture at once
+            b.call("POST", "/api/set", b"drop_in_answer=ask\ncamera=on\n")
             call = await echo.drop_in()
             first = await call.recv()
             check(first == ("S", "ringing"), f"drop_in_answer ask: it rings ({first})")
@@ -182,6 +187,7 @@ async def main():
             asyncio.ensure_future(press())
             states, audio = await talk(call, 2)
             check(states[:1] == ["connected"] and audio > 20, f"the action button answers ({states}, {audio} frames)")
+            check(talk.vt and talk.vt[0] < 0.8 + 1.0, f"  answered by a person: the picture without the frosted start's wait ({talk.vt[:1]})")
             await call.hangup()
             await until(lambda: text().count("Home Assistant hung up") >= 2, 3)
 
@@ -196,7 +202,7 @@ async def main():
             states, audio = await talk(call, 2)
             check(states[:1] == ["connected"] and audio > 20, f"answered by the button after 8 s of ringing ({states}, {audio} frames)")
             await call.hangup()
-            b.call("POST", "/api/set", b"drop_in_answer=auto\n")
+            b.call("POST", "/api/set", b"drop_in_answer=auto\ncamera=off\n")
             await until(lambda: text().count("Home Assistant hung up") >= 3, 3)
 
             # do not disturb refuses it

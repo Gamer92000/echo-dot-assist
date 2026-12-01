@@ -36,6 +36,12 @@ What changed for people using the Echo, newest first. Details and measurements a
   on the Echo as the assistant's answer. Now only Home Assistant's own address can; anyone else just gets audio of his
   text back, as from any Wyoming server. Four links at once at most, and one client can no longer fill the voice's
   queue or memory: the Echo's own sentences always have their places.
+- **Dropped in on, an Echo Show keeps its picture to itself for 4 seconds** unless someone there answered: for Home
+  Assistant's call card too now, not only between Shows, and kept by the Echo itself rather than left to the viewer
+  to blur. Its red dot is on meanwhile. The viewer still blurs it for the seconds after.
+- **The camera's stream ends when nothing comes for 10 seconds or the viewer has gone**, and the camera stops with
+  it; stopping the camera no longer holds up the settings or the buttons for up to 2 seconds. Echo Local tells every
+  viewer when the camera's stream ends, a slow one too.
 
 ## 2026-11-30 — Echo Show: Kiosk Satellite's own settings on the Echo's settings page (this fork)
 

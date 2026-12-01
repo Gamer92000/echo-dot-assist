@@ -4,7 +4,8 @@ camera (tests/fake_camera.py), read by the Echo Local integration's own client (
 and muxed by its tsmux.py: off by default and refused then; switched on, records sealed per stream that decrypt and
 mux into an MPEG-TS ffprobe reads at the camera's own rate; one viewer at a time; unsigned, forged and replayed
 requests refused; the camera process gone when the viewer goes, the lens is covered or the setting goes off; not in
-an export; a camera that does not open ends the stream at once; the page answers meanwhile."""
+an export; a camera that does not open ends the stream at once, one that gives nothing after 10 s; the page answers
+meanwhile."""
 import asyncio, http.client, json, os, shutil, subprocess, sys, tempfile, time
 import aiohttp
 
@@ -52,10 +53,12 @@ async def take(echo, secs=None, n=None):
 
 async def main():
     state = tempfile.mkdtemp(); lens = os.path.join(state, "lens"); camlog = os.path.join(state, "camera.log")
+    stall = os.path.join(state, "stall")
     open(lens, "w").write("0\n")
     env = dict(os.environ, HASSMIC_STATE=state, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(state, "play.raw"),
                HASSMIC_MDNS_FILE=os.path.join(state, "none"), HASSMIC_ARB_ADDR="127.255.255.255",
-               HASSMIC_FAKE_CAMERA=os.path.join(ROOT, "tests", "fake_camera.py"), HASSMIC_FAKE_LENS=lens, FAKE_CAMERA_LOG=camlog)
+               HASSMIC_FAKE_CAMERA=os.path.join(ROOT, "tests", "fake_camera.py"), HASSMIC_FAKE_LENS=lens, FAKE_CAMERA_LOG=camlog,
+               FAKE_CAMERA_STALL=os.path.join(state, "stall"))
     log = os.path.join(state, "log")
     proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(PORT), "-n", "Echo Cam", "-z", "0", "-o", "0",
                              "-a", "16993", "-W", str(WEB)], env=env, stderr=open(log, "w"))
@@ -141,6 +144,14 @@ async def main():
             check(await until(lambda: stops() == n0 + 1, 4), "and the camera process stopped")
             check((await echo.camera())["covered"] == 1 and (await take(echo, n=1))[1] == "covered", "covered: GET /api/camera says so, a stream is refused")
             open(lens, "w").write("0\n")
+
+            # a camera that hangs without ending: no record for 10 s ends the stream and the camera (web.c CAM_IDLE_MS)
+            open(stall, "w").close(); n0 = starts()
+            t0 = time.monotonic(); recs, err = await take(echo, secs=25)
+            check(len(recs) == 1 and err is None and 9.5 < time.monotonic() - t0 < 14 and "no picture for 10 s" in open(log).read()
+                  and await until(lambda: stops() == n0 + 1, 4),
+                  f"a camera that gives nothing: the stream ends after 10 s, the camera process stopped ({len(recs)} records, {time.monotonic() - t0:.1f} s)")
+            os.unlink(stall)
 
             # switched off while it streams
             n0 = starts()

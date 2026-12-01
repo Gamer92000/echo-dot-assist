@@ -64,6 +64,7 @@ TESTS = [
     ("dropin", [PY, "tests/fake_ha_dropin.py"]),
     ("hfp", [PY, "tests/fake_hfp.py"]),
     ("dropin-video", [PY, "tests/fake_ha_dropin_video.py"]),
+    ("web-call", [PY, "tests/fake_web_call.py"]),
     ("unit", ["make", "-s", "-j4", "unit"]),
     ("mww", [PY, "tests/fake_web_mww.py"]),
     ("plugins", [PY, "tests/fake_plugins.py"]),

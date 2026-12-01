@@ -111,15 +111,26 @@ class Feed:
         if not self.viewers and self.task:
             self.task.cancel()
 
+    @staticmethod
+    def _end(q: asyncio.Queue) -> None:
+        """the end (None) into a viewer's queue, full or not: what it has not taken yet goes"""
+        while True:
+            try:
+                q.put_nowait(None)
+                return
+            except asyncio.QueueFull:
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+
     def _send(self, item) -> None:
         for q in list(self.viewers):
             try:
                 q.put_nowait(item)
             except asyncio.QueueFull:                       # a viewer that does not keep up: let go, it reconnects
                 self.viewers.discard(q)
-                while not q.empty():
-                    q.get_nowait()
-                q.put_nowait(None)
+                self._end(q)
 
     async def _upstream(self) -> None:
         base = None
@@ -142,9 +153,13 @@ class Feed:
         except asyncio.CancelledError:
             pass
         finally:
-            for q in list(self.viewers):
-                q.put_nowait(None)
-            self.c.async_update_listeners()
+            # every viewer told, a full queue too (a QueueFull here left the others waiting for good), then Home
+            # Assistant, whatever came of that
+            try:
+                for q in list(self.viewers):
+                    self._end(q)
+            finally:
+                self.c.async_update_listeners()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:

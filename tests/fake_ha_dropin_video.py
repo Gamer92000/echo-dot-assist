@@ -7,7 +7,8 @@ back; hung up, the hall's player goes; the Dot is never sent one (the kitchen's 
 every 7th fragment lost on the way, the picture comes back at each key frame and nothing broken reaches the player.
 The kitchen's own picture is in its own corner while it sends (the self-view: a player with HMCAM_SELF=1), and the
 caller sees an Echo that did not ring frosted at first (HMCAM_BLUR_MS): the hall calling the kitchen, not the other
-way, nor once the kitchen rings and is answered by its button."""
+way, nor once the kitchen rings and is answered by its button.  The frosted start is the sender's first: the kitchen,
+called and answered by nobody, sends no picture for its first 4 s (its camera runs, what it makes is dropped)."""
 import asyncio, base64, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,9 +68,14 @@ async def main():
         await asyncio.sleep(1)
 
         # 1b. the hall drops in on the kitchen: the kitchen's picture on the hall's screen, frosted at first
-        n0 = len(players(b))
+        n0 = len(players(b)); r0 = len(recs(b)); c0 = camtext(a).count("start")
         await b.call(a.name)
-        check(await until(lambda: len(players(b)) > n0 and len(recs(b)) > 0, 6), "the hall drops in on the kitchen: its picture on the hall")
+        check(await until(lambda: a.dropin()[0] == "connected", 4), "the hall drops in on the kitchen: connected")
+        await asyncio.sleep(3)
+        check(len(recs(b)) == r0 and "no picture from here for 4000 ms: nobody answered" in a.text(),
+              f"  the kitchen sends nothing for its first 4 s: nobody answered there ({len(recs(b)) - r0} records)")
+        check(camtext(a).count("start") == c0 + 1, "  its camera runs meanwhile (the call has it, the red dot on), what it makes dropped")
+        check(await until(lambda: len(players(b)) > n0 and len(recs(b)) > r0, 6), "  then its picture on the hall")
         check(players(b)[n0:n0 + 1] == [{"self": "0", "blur": "4000"}] and "frosted for 4000 ms" in b.text(),
               f"  frosted for its first 4 s: the kitchen did not ring ({players(b)[n0:]})")
         b.press("end_drop_in")

@@ -3051,6 +3051,10 @@ static void pl_close(unsigned gen, int state, int keep, const char *err)
  *     plaintext: type u8 (camera.h CAM_*) | pts u64 LE (us) | H.264 (Annex B)
  * The video is K's alone on the LAN; the signed request (fresh counter) is what lets the camera on.  A failed send is
  * the viewer gone: the camera stops with it. */
+#define CAM_IDLE_MS 10000
+#ifndef POLLRDHUP
+#define POLLRDHUP 0x2000                /* Linux's, which glibc names only with _GNU_SOURCE */
+#endif
 static void camera_api(int fd, const struct req *r)
 {
     uint8_t pub[32], k[32], sk[32], nonce[16], mac[16]; char nh[33], mh[33], h[600]; const char *why = "";
@@ -3074,11 +3078,22 @@ static void camera_api(int fd, const struct req *r)
     int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/x-hassmic-camera\r\nConnection: close\r\nCache-Control: no-store\r\n"
                       "X-HM-Nonce: %s\r\nX-HM-Mac: %s\r\n\r\n", nh, mh);
     int t; long long pts; uint8_t *d = NULL; size_t len; unsigned long long seq = 0; int sent = 0;
+    long long last = now_ms(); const char *end = "the camera's stream ended";
     if (send_all(fd, h, (size_t)hn)) goto done;
     for (;;) {
+        /* the viewer gone while nothing was sent (a camera that gives nothing never makes a send fail): its end of
+         * the connection read here, never waited for (the integration sends nothing after its request) */
+        struct pollfd q = { fd, POLLIN | POLLRDHUP, 0 }; char junk[256];
+        if (poll(&q, 1, 0) > 0 && ((q.revents & (POLLHUP | POLLERR | POLLRDHUP)) ||
+                                   ((q.revents & POLLIN) && recv(fd, junk, sizeof junk, MSG_DONTWAIT) == 0))) { end = "the viewer went"; break; }
         int g = camera_next(id, &t, &pts, &d, &len, 1000);
         if (g < 0) break;
-        if (!g) continue;
+        if (!g) {
+            /* no record for CAM_IDLE_MS: a camera process that hangs without ending holds the camera for nobody */
+            if (now_ms() - last > CAM_IDLE_MS) { end = "no picture for 10 s"; break; }
+            continue;
+        }
+        last = now_ms();
         size_t pl = 9 + len, rl = 4 + pl + 16; uint8_t *rec = malloc(rl), *pt = malloc(pl);
         if (!rec || !pt) { free(rec); free(pt); free(d); break; }
         pt[0] = (uint8_t)t;
@@ -3092,13 +3107,13 @@ static void camera_api(int fd, const struct req *r)
         crypto_wipe(&a, sizeof a); seq++;
         int f = send_all(fd, rec, rl);
         free(rec); free(pt);
-        if (f) break;
+        if (f) { end = "the viewer went"; break; }
         sent++;
     }
 done:
     crypto_wipe(sk, sizeof sk);
     camera_end(id);
-    fprintf(stderr, "web: camera stream closed after %d records\n", sent);
+    fprintf(stderr, "web: camera stream closed after %d records (%s)\n", sent, end);
 }
 
 /* lk held: the press came.  1 and what to install, if the slot still is what the press was armed for: the same
@@ -4568,7 +4583,10 @@ static void apps_api(int fd, struct req *r)
  *                                  'A' <320 samples s16le, 16 kHz>          this side's mic, through Drop In's gate and gain
  *                                  'V' <type u8> <pts u64 LE, us> <H.264>   the camera (camera.h's records) while the call is
  *                                                                           connected, the setting "camera" is on and the lens
- *                                                                           open: one viewer, as a stream; the red dot shows
+ *                                                                           open: one viewer, as a stream; the red dot shows.
+ *                                                                           Not before the frosted start is over (dropin.c
+ *                                                                           FROST_MS: 4 s unless someone here answered),
+ *                                                                           then the config and a key frame first
  * up (Home Assistant -> Echo):    'A' <320 samples s16le>                  to play; sent all along, silence too: the
  *                                                                           stream is the call's keepalive (LOST_MS)
  *                                  'V' <type u8> <pts u64 LE, us> <H.264>   the browser's camera, for this screen (video.c;
@@ -4615,8 +4633,14 @@ static void call_api(int fd, const struct req *r)
     if (!signed_ok(r, 1) || unhex(pub, r->pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
     pthread_mutex_lock(&lk); bad = session_key(k, pub); pthread_mutex_unlock(&lk);
     if (bad) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    /* this connection's own: another handler thread runs a refused call's request beside it (dropin_ha_begin says
+     * busy only once it looked), and two calls' records must never share a buffer.  Before the call begins: no
+     * memory, no call */
+    enum { IN_CAP = 4 + 1 + CALL_UP_MAX + 16 + 8192 };
+    uint8_t *in = malloc(IN_CAP), *pt = malloc(1 + CALL_UP_MAX); size_t have = 0;
+    if (!in || !pt) { free(in); free(pt); crypto_wipe(k, sizeof k); respond_sjson(fd, r, 503, "{\"error\":\"out of memory\"}"); return; }
     int gen = dropin_ha_begin(why, sizeof why);
-    if (gen < 0) { char o[160], w[100]; jesc(w, sizeof w, why); snprintf(o, sizeof o, "{\"error\":\"%s\"}", w); respond_sjson(fd, r, 409, o); crypto_wipe(k, sizeof k); return; }
+    if (gen < 0) { char o[160], w[100]; jesc(w, sizeof w, why); snprintf(o, sizeof o, "{\"error\":\"%s\"}", w); respond_sjson(fd, r, 409, o); crypto_wipe(k, sizeof k); free(in); free(pt); return; }
     ws_random(nonce, sizeof nonce); hex(nh, nonce, 16);
     call_key(down, k, "down", r->ctr, nonce); call_key(up, k, "up", r->ctr, nonce);
     crypto_blake2b_keyed_init(&ctx, 16, k, 32);
@@ -4628,9 +4652,7 @@ static void call_api(int fd, const struct req *r)
                       "X-HM-Nonce: %s\r\nX-HM-Mac: %s\r\n\r\n", nh, mh);
     const char *end = "Home Assistant went";
     unsigned long long dseq = 0, useq = 0; int last = -1, frames_in = 0, frames_out = 0, cam = -1, pictures = 0; long long cam_try = 0;
-    static uint8_t in[4 + 1 + CALL_UP_MAX + 16 + 8192]; size_t have = 0;   /* (one call at a time: dropin_ha_begin) */
-    static uint8_t pt[1 + CALL_UP_MAX];
-    int videos_in = 0;
+    int videos_in = 0, held = 1; uint8_t *vcfg = NULL; size_t vcfg_n = 0;   /* held: the frosted start, then a key frame */
     if (send_all(fd, h, (size_t)hn)) goto done;
     for (;;) {
         int st = dropin_ha_state(gen);
@@ -4643,13 +4665,31 @@ static void call_api(int fd, const struct req *r)
          * had the camera over) */
         if (st == DROPIN_LIVE && cam < 0 && now_ms() - cam_try > 2000) {
             const char *cw = ""; cam_try = now_ms();
-            if (camera_present() && (cam = camera_begin(&cw)) < 0 && strcmp(cw, "off") && strcmp(cw, "covered")) fprintf(stderr, "web: no picture in the call: %s\n", cw);
+            if (camera_present() && (cam = camera_begin_call(&cw, 0)) < 0 && strcmp(cw, "off") && strcmp(cw, "covered")) fprintf(stderr, "web: no picture in the call: %s\n", cw);
         }
         while (cam > 0) {
             int t; long long pts; uint8_t *d = NULL; size_t len;
             int g = camera_next(cam, &t, &pts, &d, &len, 0);
-            if (g < 0) { camera_end(cam); cam = -1; cam_try = now_ms(); video_self_stop(gen); break; }
+            if (g < 0) { camera_end(cam); cam = -1; cam_try = now_ms(); video_self_stop(gen); held = 1; break; }
             if (!g) break;
+            /* the frosted start (dropin_video_ok): nothing leaves until it is over, then the config and a key frame
+             * first; the camera runs meanwhile, so the call has it (dropin.c FROST_MS says why) */
+            if (t == CAM_CONFIG) { uint8_t *k = malloc(len ? len : 1); if (k) { free(vcfg); vcfg = k; memcpy(vcfg, d, len); vcfg_n = len; } }
+            if (held) {
+                if (t != CAM_KEY || !dropin_video_ok(gen)) { free(d); continue; }
+                held = 0;
+                if (vcfg && t == CAM_KEY) {
+                    uint8_t *v = malloc(9 + vcfg_n);
+                    if (v) {
+                        v[0] = CAM_CONFIG; for (int i = 0; i < 8; i++) v[1 + i] = (uint8_t)((unsigned long long)pts >> (8 * i));
+                        memcpy(v + 9, vcfg, vcfg_n);
+                        video_self(gen, CAM_CONFIG, pts, vcfg, vcfg_n);
+                        if (call_seal(fd, down, &dseq, 'V', v, 9 + vcfg_n)) fail = 1;
+                        free(v);
+                    }
+                    if (fail) { free(d); break; }
+                }
+            }
             video_self(gen, t, pts, d, len);                       /* what leaves, in this screen's corner */
             uint8_t *v = malloc(9 + len);
             if (v) {
@@ -4666,7 +4706,7 @@ static void call_api(int fd, const struct req *r)
         int k2 = poll(&q, 1, 10);
         if (k2 < 0 && errno != EINTR) break;
         if (k2 <= 0) continue;
-        ssize_t got = recv(fd, in + have, sizeof in - have, MSG_DONTWAIT);
+        ssize_t got = recv(fd, in + have, IN_CAP - have, MSG_DONTWAIT);
         if (got == 0) break;
         if (got < 0) { if (errno == EAGAIN || errno == EINTR) continue; break; }
         have += (size_t)got;
@@ -4699,6 +4739,7 @@ done:
     if (end) dropin_ha_end(gen, end);
     if (dropin_ha_state(gen) == DROPIN_IDLE && last != DROPIN_IDLE) call_seal(fd, down, &dseq, 'S', "idle", 4);   /* (it may hear it) */
     crypto_wipe(down, sizeof down); crypto_wipe(up, sizeof up);
+    free(in); free(pt); free(vcfg);
     video_stop(gen);
     fprintf(stderr, "web: call from Home Assistant closed: %d frames in, %d out, %d pictures, %d of the browser's\n", frames_in, frames_out, pictures, videos_in);
 }

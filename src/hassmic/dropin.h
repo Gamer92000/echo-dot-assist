@@ -36,6 +36,10 @@ int  dropin_ha_state(int gen);
 int  dropin_ha_out(int gen, int16_t pcm[320]);
 void dropin_ha_in(int gen, const int16_t pcm[320]);
 void dropin_ha_end(int gen, const char *why);
+/* the call GEN is live and this side's picture may leave: at once for the caller and a callee a person answered,
+ * else FROST_MS after it went live (the frosted start, dropin.c).  web.c's call to Home Assistant and the picture to
+ * another Echo both ask before they start the camera */
+int  dropin_video_ok(int gen);
 int  dropin_button(void);                       /* the action button: answers a ringing call or ends one; 1 if it did */
 int  dropin_answer(void);                       /* the screen's Answer: a ringing call only (one answered meanwhile stays) */
 int  dropin_status(char *peer, size_t cap);     /* DROPIN_*; peer: the other Echo's node ("" when idle) */

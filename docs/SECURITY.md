@@ -987,7 +987,8 @@ logins you no longer use (System page).
 
 Drop In from Home Assistant (Echo Show, Echo Local's call card): the call is a signed request of the Echo Local
 integration with a fresh counter, then sealed both ways with keys of that call and direction; the picture only with the
-camera setting on, under the red dot. In Home Assistant the card reaches the call only through a signed path, as a
+camera setting on, under the red dot, and, unless someone at the Echo answered it, not before 4 s after it connected
+(the Echo holds it back itself, whatever the viewer does). In Home Assistant the card reaches the call only through a signed path, as a
 logged-in user who is not one of the Echos' kiosk users, and an administrator unless that Echo's Echo Local option
 "Anyone in Home Assistant may drop in on this Echo" is on (a call opens the room's microphone, and the camera where
 it is on). A call that rings (drop_in_answer) rings until the button, the card's end or 30 s.

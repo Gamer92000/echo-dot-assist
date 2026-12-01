@@ -5,6 +5,9 @@
  * Home Assistant's go2rtc and stream both wait out).  Started as screen.c starts the UI: everything made before the
  * fork, pipes close-on-exec, every other descriptor closed in the child, execve.  hassmic ignores SIGCHLD, so the
  * kernel reaps it; stopping it = its stdin closed (cam.c lets the camera go and exits), SIGKILL 2 s on if it hangs.
+ * That wait is a thread's of its own (reaper): stops come from the settings' and the buttons' threads, which must not
+ * stand 2 s, nor hold the lock that long.  Until it is gone the next stream is "busy" (a viewer's waits for it first,
+ * up to 2.5 s: begin()): the camera may be the old process's still.
  *
  * One viewer at a time: the integration relays one stream to every viewer in Home Assistant, so a second request is
  * a second integration (or a stale one) and gets "busy" rather than taking the first one's camera.
@@ -22,6 +25,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +37,7 @@
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static int on, covered = -1, id_next = 1;
 static struct { int id; pid_t pid; int in, out, ended; } cur = { 0, 0, -1, -1, 0 };
+static int stopping;                    /* lk: camera processes told to stop and not gone yet (reaper) */
 
 static long long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 
@@ -65,14 +70,34 @@ static int lens_now(void)
     return covered;
 }
 
+/* the stopped process's end, waited for without lk: 2 s, then SIGKILL.  The kernel reaps it (SIGCHLD ignored), so
+ * kill(p, 0) failing is its end; its pid is not taken again while it is a zombie, and it is none for long */
+static void *reaper(void *arg)
+{
+    pid_t p = (pid_t)(intptr_t)arg;
+    for (int i = 0; i < 100 && !kill(p, 0); i++) usleep(20000);         /* (a viewer's next stream waits for it) */
+    if (!kill(p, 0)) {
+        kill(p, SIGKILL); fprintf(stderr, "camera: the camera process did not stop, killed\n");
+        for (int i = 0; i < 20 && !kill(p, 0); i++) usleep(100000);
+    }
+    pthread_mutex_lock(&lk); stopping--; pthread_mutex_unlock(&lk);
+    return NULL;
+}
+
+/* lk held: the stream ends now; its process is told (stdin closed) and waited for by a reaper, never here */
 static void stop_locked(const char *why)
 {
     if (!cur.id) return;
     if (cur.in >= 0) { close(cur.in); cur.in = -1; }            /* cam.c: stdin's end, the camera let go */
     if (cur.pid > 0) {
-        pid_t p = cur.pid;
-        for (int i = 0; i < 20 && !kill(p, 0); i++) usleep(100000);
-        if (!kill(p, 0)) { kill(p, SIGKILL); fprintf(stderr, "camera: the camera process did not stop, killed\n"); }
+        pthread_t t; pthread_attr_t at;
+        pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+        stopping++;
+        if (pthread_create(&t, &at, reaper, (void *)(intptr_t)cur.pid)) {
+            stopping--; kill(cur.pid, SIGKILL);                 /* no thread to wait: it goes now */
+            fprintf(stderr, "camera: no thread to wait for the camera process, killed\n");
+        }
+        pthread_attr_destroy(&at);
     }
     cur.pid = 0; cur.ended = 1;
     fprintf(stderr, "camera: stream %d ended: %s\n", cur.id, why);
@@ -173,18 +198,24 @@ static pid_t child(const char *fake, char **mine, size_t nmine, int *in, int *ou
     return pid;
 }
 
-int camera_begin(const char **why) { return camera_begin_call(why, 0); }
+static int begin(const char **why, int kbps, int wait);
+int camera_begin(const char **why) { return begin(why, 0, 1); }
+int camera_begin_call(const char **why, int kbps) { return begin(why, kbps, 0); }
 
-int camera_begin_call(const char **why, int kbps)
+/* WAIT: the viewer's own thread (web.c camera_api), which may stand: the last stream's process still on its way out
+ * (reaper) is waited for, 2 s and the SIGKILL's moment at most, so a stream right after another starts.  A call's
+ * threads carry its sound (web.c call_api) and try again every 2 s anyway: "busy" at once */
+static int begin(const char **why, int kbps, int wait)
 {
     int r = -1;
     pthread_mutex_lock(&lk);
+    for (long long until = ms() + 2500; wait && stopping && ms() < until; ) { pthread_mutex_unlock(&lk); usleep(20000); pthread_mutex_lock(&lk); }
     if (!camera_present()) *why = "absent";
     else if (!on) *why = "off";
     else if (lens_now() == 1) *why = "covered";
     /* busy until the last stream's reader let go of its pipe (camera_end): closed here, the number could come back
      * for the new pipe under a reader still polling it */
-    else if ((cur.id && !cur.ended) || cur.out >= 0) *why = "busy";
+    else if ((cur.id && !cur.ended) || cur.out >= 0 || stopping) *why = "busy";
     else {
         int in, out; stream_kbps = kbps; pid_t pid = spawn(&in, &out);
         if (pid < 0) *why = "failed";

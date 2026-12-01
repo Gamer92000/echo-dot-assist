@@ -25,7 +25,8 @@ async def run(tmp):
     camlog = os.path.join(tmp, "camera.log")
     vidlog = os.path.join(tmp, "video.log")
     os.environ.update(HASSMIC_FAKE_CAMERA=os.path.join(hr.ROOT, "tests", "fake_camera.py"), FAKE_CAMERA_LOG=camlog,
-                      HASSMIC_FAKE_VIDEO=os.path.join(hr.ROOT, "tests", "fake_video.py"), FAKE_VIDEO_LOG=vidlog)
+                      HASSMIC_FAKE_VIDEO=os.path.join(hr.ROOT, "tests", "fake_video.py"), FAKE_VIDEO_LOG=vidlog,
+                      HASSMIC_DROPIN_FROST_MS="1500")        # the frosted start at the Echo: 1.5 s here, 4 s on an Echo
     net = f"{int.from_bytes(os.urandom(8), 'little') | 1:016x} " + base64.b64encode(os.urandom(32)).decode()
     echo = hr.Echo(tmp, "Echo Show 5 c4c4c4", "02:00:00:c4:c4:c4", 26190, net, os.path.join(hr.ROOT, "build", "hassmic-host"))
     halog = open(os.path.join(tmp, "ha.log"), "w")
@@ -110,24 +111,26 @@ async def run(tmp):
             sp = await c.ws(type="auth/sign_path", path=f"/api/echo_local/call/{NODE}", expires=30)
             n0 = starts()
             async with session.ws_connect(f"{hr.HA}{sp['path']}") as w:
-                got, audio, video, sent = [], 0, [], 0
+                got, audio, video, sent, vfirst = [], 0, [], 0, None
                 t0 = asyncio.get_running_loop().time()
                 async def feed():
                     nonlocal sent
                     while True:
                         await w.send_bytes(b"A" + bytes(640)); sent += 1; await asyncio.sleep(0.02)
                 fd = asyncio.ensure_future(feed())
-                while asyncio.get_running_loop().time() - t0 < 4:
+                while asyncio.get_running_loop().time() - t0 < 5:
                     try: m = await asyncio.wait_for(w.receive(), 1)
                     except TimeoutError: continue
                     if m.type == aiohttp.WSMsgType.TEXT: got.append(json.loads(m.data))
                     elif m.type == aiohttp.WSMsgType.BINARY and m.data[:1] == b"A": audio += 1
-                    elif m.type == aiohttp.WSMsgType.BINARY and m.data[:1] == b"V": video.append(m.data[1])
+                    elif m.type == aiohttp.WSMsgType.BINARY and m.data[:1] == b"V":
+                        video.append(m.data[1]); vfirst = vfirst or asyncio.get_running_loop().time() - t0
                     else: break
                 await w.send_str(json.dumps({"hangup": True}))
                 fd.cancel()
             check(got[:1] == [{"state": "connected"}] and audio > 100 and video[:1] == [1] and 2 in video,
                   f"Drop In from the card's websocket: connected, the Echo's sound ({audio} frames) and picture ({len(video)} records)")
+            check(vfirst is not None and vfirst >= 1.4, f"  its picture only after the Echo's frosted start (1.5 s here): nobody answered there (the first at {vfirst} s)")
             async def hung(): return "Home Assistant hung up" in echo.text()
             check(await hr.until(hung, 5) and await hr.until(lambda: _ended(starts, stops), 5), "hung up from the card: the call ends on the Echo, the camera too")
             async with session.get(f"{hr.HA}/api/echo_local/call/{NODE}") as r:
