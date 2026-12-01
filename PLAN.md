@@ -7112,6 +7112,12 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
       `cfg_apply` (`IUserManager.setApplicationRestrictions`, uid system); `appcfg.c` keeps and checks; `/api/apps/cfg`;
       `make unit-appcfg`, `tests/fake_web_appcfg.py`; JNI table checked against checkers' firmware (`mkscreen.py
       --framework`).  Echo-Wall: `res/xml/app_restrictions.xml` (its four photo settings), `lib/managed.dart`.
+- [x] Review (#280): the values kept with the signer's SHA-256 (`cfg_signer`: getPackageInfo GET_SIGNATURES +
+      MessageDigest; `cfgsig`, the file's `sig` line; another signer: deleted; none read: neither kept nor taken),
+      deleted when the page removes the app (apps.c -> `appcfg_forget`); secrets by words (`secretish`) and only
+      sealed; keys and choice values whole or left out (`cfg_exact`); a multi-select's default keeps its `\x1f`; an
+      app's cfg once per listing; a UI's half listing dropped by generation; `/api/apps/cfg` leaves out an app that
+      does not fit (`omitted`) instead of a 500.
 - [ ] Not yet: app settings in the settings file and in Compare & copy; secrets guessed by name (Android has no
       secret kind); athena (SDK 28) not checked against its firmware here (not unpacked on this PC).
 

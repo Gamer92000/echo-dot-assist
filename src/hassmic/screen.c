@@ -581,7 +581,7 @@ static void *commands(void *arg)
 }
 
 /* what the UI says: one line each (scene.h) */
-static void on_line(char *l)
+static void on_line(char *l, unsigned gen)
 {
     if (!strncmp(l, "log ", 4)) fprintf(stderr, "screen: %s\n", l + 4);
     else if (!strncmp(l, "app ", 4)) {                          /* <pkg>\t<label>\t<system> */
@@ -593,8 +593,8 @@ static void on_line(char *l)
             a->sys = atoi(t2 + 1);
             if (pkg_ok(a->pkg) && a->pkg[0]) napps_new++;
         }
-    } else if (!strncmp(l, "cfg ", 4) || !strncmp(l, "cfgc ", 5)) {   /* an app's own settings (appcfg.h) */
-        appcfg_ui_line(l);
+    } else if (!strncmp(l, "cfg ", 4) || !strncmp(l, "cfgc ", 5) || !strncmp(l, "cfgsig ", 7)) {   /* an app's own settings */
+        appcfg_ui_line(l, gen);                                                                  /* (appcfg.h) */
     } else if (!strncmp(l, "front ", 6)) {                     /* the UI's face in front (no app, music page, */
         atomic_store(&ui_front, atoi(l + 6) == 1);              /* drawer, setup): the screen saver's (ring_band.c) */
     } else if (!strncmp(l, "slept ", 6)) {                     /* the drawer's Screen off, until the screen is on */
@@ -603,7 +603,7 @@ static void on_line(char *l)
     } else if (!strcmp(l, "apps.")) {
         pthread_mutex_lock(&lock); memcpy(apps, apps_new, sizeof apps); napps = napps_new; pthread_mutex_unlock(&lock);
         napps_new = 0;
-        appcfg_ui_done(atomic_load(&ui_gen));
+        appcfg_ui_done(gen);
     } else {
         struct cmdq *q = &cq[l[0] == 'm' || l[0] == 'i' || !strncmp(l, "cmd ", 4)];   /* (ml, mplay, mq, mg, mv, mgv, mhere,
                                                                    img: Music Assistant's; cmd: Sendspin's) */
@@ -634,7 +634,7 @@ static void *reader(void *arg)
                 if (mine && s[0] == 'p') atomic_store(&pong_n, (unsigned)strtoul(s + 5, NULL, 10));
                 pthread_mutex_unlock(&lock);
                 if (mine && s[0] == 'r') fprintf(stderr, "screen: up, %s\n", s + 6);
-            } else if (!skip && gen == atomic_load(&ui_gen)) on_line(s);
+            } else if (!skip && gen == atomic_load(&ui_gen)) on_line(s, gen);
             skip = 0; s = nl + 1;
         }
         have = strlen(s); memmove(buf, s, have);

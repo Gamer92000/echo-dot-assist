@@ -150,15 +150,25 @@ manager's sake works here unchanged.
 
 The screen UI (uid system, which Android lets set another app's restrictions) reads the list from each launchable
 app's APK (`src/ui/android.c` `read_cfg`) and hands hassmic the lines `cfg`/`cfgc`; hassmic (`appcfg.c`) keeps the
-values in `state/appcfg/<package>` (0600), checks each against the list (its kind, a choice it has, a number within 32
+values in `state/appcfg/<package>` (0600) with the SHA-256 of the app's signing certificates (the UI reads it,
+`cfgsig`; the file's first line), checks each against the list (its kind, a choice it has, a number within 32
 bits, no control characters), and gives the UI the whole bundle (`cfgv`, `cfgset`), which it sets with
 `IUserManager.setApplicationRestrictions`. That happens when a value changes, and whenever a UI lists the app anew (its
 start, an install: Android forgets an app's restrictions when it is removed).
 
-Android has no secret kind: a `string` whose key or title says password, secret, token, passphrase or API key is taken
-as one. The page sends it sealed, as the Wi-Fi password, and never shows it again ("Set").
+The values are the signer's, not the package name's: an app the UI lists signed by another developer than the one they
+were kept for gets none of them (the file is deleted, and the log says so), an app whose signer the UI could not read
+gets none and takes none, and removing an app from the settings page deletes its values.
 
-Bounds: 16 apps, 32 settings an app, 24 choices a setting, 255 bytes a value. Settings of an app are not in the
+Android has no secret kind: a `string` whose key or title says it is one is taken as one: a word `key` or one ending
+in it (`apiKey`, `access_key`, "Licence key"; camelCase and `-`, `_`, `.`, spaces break words), `pin` as a word, or
+`pass`, `pwd`, `secret`, `token`, `auth`, `cred` anywhere. Too many rather than too few: one taken for a secret only
+hides its value. The page sends it sealed, as the Wi-Fi password, and never shows it again ("Set"); hassmic refuses it
+in plain text.
+
+Bounds: 16 apps, 32 settings an app, 24 choices a setting, 255 bytes a value, 63 bytes a key or a choice's value (one
+longer is left out, never cut: the app compares them); an app whose settings would not fit in the page's answer is left
+out of it and named (`omitted`). Settings of an app are not in the
 settings file (Export) nor copied between Echos yet.
 
 Echo-Wall declares its photo settings so (Immich address, API key, album, minutes a photo: what Echo Local's "Screen

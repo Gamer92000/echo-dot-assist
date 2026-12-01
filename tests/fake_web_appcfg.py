@@ -7,21 +7,25 @@ restrictions for the app):
 - the list as the page gets it: kinds, choices, a secret by its name; a bundle left out
 - values of each kind kept and handed to the app; refused ones (another kind, a choice it has not, another app, a
   key it has not) change nothing; a secret only sealed, never shown again; unsigned requests refused
-- kept over a restart of hassmic, handed to the app again by the new UI; "reset" hands an empty bundle"""
+- kept over a restart of hassmic, handed to the app again by the new UI; "reset" hands an empty bundle
+- kept with the app's signer: the same package signed by another developer finds none (the file deleted); a secret
+  never taken from a plain request; a multi-select's default with its values apart"""
 import json, os, signal, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 PKG = "io.github.nt_f.echowall"
+SIG = os.environ.get("FAKE_UI_SIG", "ab" * 32)
 UI_LINES = ["ready 960 480",
             f"app {PKG}\tEcho-Wall\t0",
+            f"cfgsig {PKG}\t{SIG}",
             f"cfg {PKG}\tdashboard\t2\tDashboard after Home\tIts sections become pages\toverview",
             f"cfgc {PKG}\tdashboard\toverview\tOverview",
             f"cfgc {PKG}\tdashboard\tpool\tPool",
             f"cfg {PKG}\tclock2\t1\tSecond clock\t\tfalse",
             f"cfg {PKG}\tlock_minutes\t5\tLock screen after\t\t5",
-            f"cfg {PKG}\tpages\t4\tPages\t\t",
+            f"cfg {PKG}\tpages\t4\tPages\t\trooms\x1fcams",
             f"cfgc {PKG}\tpages\trooms\tRooms",
             f"cfgc {PKG}\tpages\tcams\tCameras",
             f"cfg {PKG}\timmich_key\t6\tImmich API key\t\t",
@@ -82,6 +86,7 @@ def main():
         check(list(keys) == ["dashboard", "clock2", "lock_minutes", "pages", "immich_key"], f"its five, the bundle left out ({list(keys)})")
         check(keys["dashboard"]["kind"] == "choice" and keys["dashboard"]["choices"] == [["overview", "Overview"], ["pool", "Pool"]], "a choice with its labels")
         check(keys["immich_key"]["secret"] and keys["immich_key"]["set"] is False and "default" not in keys["immich_key"], "the API key taken as a secret")
+        check(keys["pages"]["default"] == "rooms\x1fcams", f"a multi-select's default, its values apart ({keys['pages']['default']!r})")
         check(not any(a["pkg"] == "org.schabi.newpipe" for a in d["apps"]), "an app that declares nothing: not listed")
 
         st, _, _ = b.call("POST", "/api/apps/cfg", f"{PKG}\nclock2=true\nlock_minutes=12\ndashboard=pool\npages=rooms\x1fcams".encode())
@@ -93,12 +98,16 @@ def main():
         for bad, what in ((f"{PKG}\nclock2=yes", "a bool that is not one"), (f"{PKG}\ndashboard=garage", "a choice it has not"),
                           (f"{PKG}\nlock_minutes=1e3", "a number that is not one"), (f"{PKG}\nlayout=1", "a bundle"),
                           (f"{PKG}\nnot_there=1", "a key it has not"), ("org.schabi.newpipe\nx=1", "an app without settings"),
-                          (f"{PKG}\nimmich_key=a\tb", "a control character")):
+                          (f"{PKG}\nimmich_key=plain", "a secret in plain text")):
             st, _, body = b.call("POST", "/api/apps/cfg", bad.encode())
             check(st == 400 and json.loads(body).get("error"), f"refused: {what} ({json.loads(body).get('error')})")
         v = {e["key"]: e.get("value") for e in next(a for a in get()["apps"] if a["pkg"] == PKG)["entries"]}
         check(v["clock2"] == "true" and v["dashboard"] == "pool" and v["lock_minutes"] == "12", "nothing of the refused ones kept")
 
+        st, _, body = b.call("POST", "/api/apps/cfg", lambda ctr: f"{PKG}\nsecret immich_key {b.seal(ctr, b'a' + bytes([9]) + b'b').hex()}".encode())
+        check(st == 400, f"refused: a control character, sealed ({json.loads(body).get('error')})")
+        st, _, body = b.call("POST", "/api/apps/cfg", lambda ctr: f"{PKG}\nsecret immich_key {b.seal(ctr, b'a' + bytes([10]) + b'clock2=false').hex()}".encode())
+        check(st == 400, "refused: a sealed value is one line, never a second setting")
         secret = b"s3cr3t-Immich-key"
         st, _, _ = b.call("POST", "/api/apps/cfg", lambda ctr: f"{PKG}\nsecret immich_key {b.seal(ctr, secret).hex()}".encode())
         check(st == 200, "a secret sent sealed")
@@ -115,6 +124,16 @@ def main():
         open(uin, "w").close()
         st, _, _ = b.call("POST", "/api/apps/cfg", f"{PKG}\nreset".encode())
         check(st == 200 and until(lambda: f"cfgset {PKG}" in ui_in()) and "cfgv" not in ui_in(), "reset: an empty bundle, the app's own defaults")
+        st, _, _ = b.call("POST", "/api/apps/cfg", f"{PKG}\nclock2=true".encode())
+        check(st == 200 and open(os.path.join(state, "appcfg", PKG)).readline() == f"sig {SIG}\n", "kept with its signer")
+        proc.send_signal(signal.SIGTERM); proc.wait(10)
+        open(uin, "w").close()
+        env["FAKE_UI_SIG"] = "cd" * 32
+        proc = start(); wait_port(API, WEB)
+        check(until(lambda: any(a["pkg"] == PKG for a in get()["apps"]), 15), "listed again, signed by another developer")
+        v = [e.get("value") for e in next(a for a in get()["apps"] if a["pkg"] == PKG)["entries"]]
+        check(v == [None] * len(v) and not os.path.exists(os.path.join(state, "appcfg", PKG)) and "cfgv" not in ui_in(),
+              "another signer: none of the values, the file deleted, nothing handed to it")
     finally:
         proc.terminate()
         try: proc.wait(5)

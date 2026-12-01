@@ -127,12 +127,17 @@ def main():
 
         # ---- removing
         check(b.call("POST", "/api/apps/uninstall", b"com.amazon.webview.chromium")[0] == 400, "Amazon's: not removable")
+        os.makedirs(os.path.join(state, "appcfg"), exist_ok=True)              # its own settings (appcfg.c): go with it
+        for p in ("io.github.nt_f.echowall", "org.example.tube"):
+            with open(os.path.join(state, "appcfg", p), "w") as f: f.write("sig " + "ab" * 32 + "\nx=1\n")
         b.call("POST", "/api/apps/uninstall", b"io.github.nt_f.echowall"); root()
         i = json.loads(b.call("GET", "/api/apps")[2])["install"]
         check(i["state"] == "failed" and "screen app" in i["error"], "the screen app: refused by root")
         b.call("POST", "/api/apps/uninstall", b"org.example.tube"); root()
         d = json.loads(b.call("GET", "/api/apps")[2])
         check(d["install"]["state"] == "ok" and "org.example.tube" not in [a["package"] for a in d["apps"]], "removed")
+        check(not os.path.exists(os.path.join(state, "appcfg", "org.example.tube")) and os.path.exists(os.path.join(state, "appcfg", "io.github.nt_f.echowall")),
+              "its own settings deleted with it; the app root refused to remove keeps its")
     finally:
         proc.terminate(); proc.wait()
         if fails: print(open(log).read()[-3000:])

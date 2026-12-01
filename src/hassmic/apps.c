@@ -17,6 +17,7 @@
 #define _GNU_SOURCE
 #endif
 #include "apps.h"
+#include "appcfg.h"
 #include "screen.h"
 #include "statefile.h"
 #include "../third_party/monocypher.h"
@@ -55,6 +56,7 @@ static long long req_at;                /* when it was made (monotonic ms) */
  * tests */
 #define BUSY_MS (10 * 60 * 1000)
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static char req_rm[PKG_MAX + 1];        /* the package it removes, "": an install */
 
 /* letters, digits, _ and dots, no empty part: what Android takes, and nothing a shell or JSON would read otherwise */
 static int is_pkg(const char *s, size_t n)
@@ -166,8 +168,9 @@ static long staged_size(void)
     return staged;
 }
 
-/* the result of the last request: root's answer, or still running.  Lock held */
-static void install_json(char *o, size_t cap)
+/* the result of the last request: root's answer, or still running; gone: the package a removal that ended took away,
+   for its settings (appcfg_forget, after the lock).  Lock held */
+static void install_json(char *o, size_t cap, char *gone)
 {
     char p[300], line[300] = ""; result_path(p, sizeof p);
     FILE *f = fopen(p, "r");
@@ -183,7 +186,10 @@ static void install_json(char *o, size_t cap)
         : w && !strcmp(w, "ok") ? "ok" : w && !strcmp(w, "failed") ? "failed" : staged_size() > 0 ? "receiving" : "idle";
     int ok = !strcmp(state, "ok"), failed = !strcmp(state, "failed");
     static unsigned long told;                                  /* an install or removal ended: the screen UI lists the */
-    if ((ok || failed) && id && id != told) { told = id; screen_line("relist"); }   /* apps again (drawer, settings) */
+    if ((ok || failed) && id && id != told) {                  /* apps again (drawer, settings) */
+        told = id; screen_line("relist");
+        if (ok && id == req_id && req_rm[0] && rest && !strcmp(rest, req_rm)) snprintf(gone, PKG_MAX + 1, "%s", req_rm);
+    }
     snprintf(o, cap, "{\"state\":\"%s\",\"package\":\"%s\",\"error\":\"%s\",\"have\":%ld}", state,
              ok && rest && strcmp(rest, "-") ? rest : "", failed && rest ? rest : "", staged_size());
 }
@@ -232,8 +238,9 @@ char *apps_json(size_t *len)
     struct out o = { malloc(4096), 0, 4096, 0, &a };
     if (o.o) o.n = (size_t)snprintf(o.o, o.cap, "{\"apps\":[");
     int r = o.o ? each_app(add_json, &o) : -1;
-    char st[400]; install_json(st, sizeof st);
+    char st[400], gone[PKG_MAX + 1] = ""; install_json(st, sizeof st, gone);
     pthread_mutex_unlock(&lock);
+    if (gone[0]) appcfg_forget(gone);
     if (r < 0 || !o.o) { free(o.o); return NULL; }
     size_t need = o.n + strlen(st) + 16;
     if (need > o.cap) { char *b = realloc(o.o, need); if (!b) { free(o.o); return NULL; } o.o = b; o.cap = need; }
@@ -305,7 +312,7 @@ static int request(const char *what)
     if (id <= req_id) id = req_id + 1;
     int n = snprintf(t, sizeof t, "%lu %s\n", id, what);
     if (statefile_write(p, 0644, t, (size_t)n)) return -3;
-    req_id = id; req_at = mono_ms();
+    req_id = id; req_at = mono_ms(); req_rm[0] = 0;
     return 0;
 }
 
@@ -342,6 +349,7 @@ int apps_uninstall(const char *pkg)
     if (request_pending()) { pthread_mutex_unlock(&lock); return -2; }
     char what[PKG_MAX + 20]; snprintf(what, sizeof what, "uninstall %s", pkg);
     int r = request(what);
+    if (!r) snprintf(req_rm, sizeof req_rm, "%s", pkg);
     pthread_mutex_unlock(&lock);
     if (!r) fprintf(stderr, "apps: %s handed to root to remove\n", pkg);
     return r;

@@ -53,7 +53,10 @@ function drawAppCfg() {
       a.entries.map((e) => appCfgRow(a, e, label(a.pkg))));
   };
   if (appCfgBoxes.home) appCfgBoxes.home.replaceChildren(...apps.filter((a) => a.pkg === home && a.entries.length).map(card));
-  if (appCfgBoxes.others) appCfgBoxes.others.replaceChildren(...apps.filter((a) => a.pkg !== home && a.entries.length).map(card));
+  // an app whose settings did not fit in the Echo's answer beside the others' (appcfg.c): said, not lost without a word
+  const left = ((appCfg || {}).omitted || []).map((p) => h('div', { class: 'card appcfg' }, cardHead(`${label(p)} settings`, null, 'box'),
+    h('p', { class: 'help' }, `${label(p)} declares more settings than the Echo hands this page at once: not shown here.`)));
+  if (appCfgBoxes.others) appCfgBoxes.others.replaceChildren(...apps.filter((a) => a.pkg !== home && a.entries.length).map(card), ...left);
   reflowPage();                                              // (cards that came: the columns placed again)
 }
 

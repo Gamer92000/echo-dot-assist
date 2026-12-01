@@ -4,6 +4,8 @@
 #include <stdio.h>
 void screen_line(const char *l);
 void screen_line(const char *l) { (void)l; }      /* (apps.c tells the screen UI to list the apps again) */
+void appcfg_forget(const char *pkg);
+void appcfg_forget(const char *pkg) { (void)pkg; }   /* (and an app removed has its settings deleted) */
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>

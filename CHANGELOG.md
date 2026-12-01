@@ -53,7 +53,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Apps' own settings**: an app that declares settings the way Android lets any app declare them for a device
   manager (managed configurations) gets them on this page, under its name, set like the Echo's own. Echo-Wall's
   photo settings (Immich address, API key, album, minutes a photo) are there with an Echo-Wall that declares them.
-  A key or password is sent sealed and never shown again.
+  A key, password, PIN or token is sent sealed and never shown again. The values belong to the app's developer:
+  an app of the same name signed by someone else gets none of them, and removing the app deletes them.
 
 ## 2026-11-30 — Echo Show: Echo-Wall and Kiosk Satellite installed from the settings page (this fork)
 

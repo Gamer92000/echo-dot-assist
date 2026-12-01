@@ -4615,7 +4615,7 @@ static void apps_api(int fd, struct req *r)
             size_t cap = 1 << 18; char *o = malloc(cap);
             if (!o) { respond_sjson(fd, r, 500, "{\"error\":\"no memory\"}"); return; }
             size_t n = appcfg_json(o, cap);
-            if (n >= cap) respond_sjson(fd, r, 500, "{\"error\":\"too much\"}"); else respond_sjson(fd, r, 200, o);
+            if (n >= cap) respond_sjson(fd, r, 500, "{\"error\":\"too much\"}"); else respond_sjson(fd, r, 200, o);   /* (never: an app that does not fit is left out, appcfg_json) */
             free(o); return;
         }
         char *body = r->body ? strndup(r->body, r->blen) : NULL, why[160] = "";
@@ -4630,9 +4630,9 @@ static void apps_api(int fd, struct req *r)
             }
             v[n] = 0;
             char line[340]; snprintf(line, sizeof line, "%s=%s", key, (char *)v);
-            e = appcfg_set(body, line, why, sizeof why);
+            e = appcfg_set(body, line, 1, why, sizeof why);
             crypto_wipe(v, sizeof v); crypto_wipe(line, sizeof line); crypto_wipe(sealed, sizeof sealed);
-        } else e = appcfg_set(body, nl + 1, why, sizeof why);
+        } else e = appcfg_set(body, nl + 1, 0, why, sizeof why);
         free(body);
         if (e) {                                         /* (why may name an app's own title: no quote of it ends the string) */
             for (char *c = why; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = '\'';

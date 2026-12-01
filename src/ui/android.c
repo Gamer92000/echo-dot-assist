@@ -93,7 +93,9 @@ static jmethodID m_below, m_rect, m_sleep, m_wake, m_bmp_copy, m_session, m_sc_i
                  m_bmp_w, m_bmp_h, m_canvas, m_drawtext, m_tpaint, m_textsize, m_settf, m_measure, m_metrics,
                  m_tf_create, m_ellipsize, m_decode, m_im_get, m_inject, m_key, m_uptime, m_dmg_get, m_dinfo,
                  m_wm_as, m_overscan, m_scb_init, m_scb_name, m_scb_size, m_scb_format, m_scb_flags, m_scb_build, m_tasks1;
-static jclass c_bundle, c_um_stub, c_string;
+static jclass c_bundle, c_um_stub, c_string, c_md;
+static jmethodID m_pkginfo, m_sig_bytes, m_md_get, m_md_update, m_md_digest;
+static jfieldID f_pkg_sigs;
 static jmethodID m_bb_getint, m_res_xml, m_res_texts, m_res_strs, m_res_bool, m_res_int, m_xp_next, m_xp_name, m_xp_depth,
                  m_as_val, m_as_res, m_as_int, m_xr_close, m_bundle_init, m_bb_putbool, m_bb_putint, m_bb_putstr,
                  m_bb_putstrs, m_um_as, m_um_setres;
@@ -125,6 +127,7 @@ static const struct { jclass *v; const char *n; int from, to; } classes[] = {
     C(c_dmg, "android/hardware/display/DisplayManagerGlobal"), C(c_wm_stub, "android/view/IWindowManager$Stub"),
     CV(c_scb, "android/view/SurfaceControl$Builder", 26, 0),
     C(c_bundle, "android/os/Bundle"), C(c_um_stub, "android/os/IUserManager$Stub"), C(c_string, "java/lang/String"),
+    C(c_md, "java/security/MessageDigest"),
 };
 static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } methods[] = {
     J(m_session, "android/view/SurfaceSession", "<init>", "()V", 0),
@@ -149,6 +152,12 @@ static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } m
     J(m_bb_putstrs, "android/os/BaseBundle", "putStringArray", "(Ljava/lang/String;[Ljava/lang/String;)V", 0),
     J(m_um_as, "android/os/IUserManager$Stub", "asInterface", "(Landroid/os/IBinder;)Landroid/os/IUserManager;", 1),
     J(m_um_setres, "android/os/IUserManager", "setApplicationRestrictions", "(Ljava/lang/String;Landroid/os/Bundle;I)V", 0),
+    /* whose they are: the SHA-256 of the app's signing certificates (GET_SIGNATURES), kept with its values by hassmic */
+    J(m_pkginfo, "android/content/pm/IPackageManager", "getPackageInfo", "(Ljava/lang/String;II)Landroid/content/pm/PackageInfo;", 0),
+    J(m_sig_bytes, "android/content/pm/Signature", "toByteArray", "()[B", 0),
+    J(m_md_get, "java/security/MessageDigest", "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;", 1),
+    J(m_md_update, "java/security/MessageDigest", "update", "([B)V", 0),
+    J(m_md_digest, "java/security/MessageDigest", "digest", "()[B", 0),
     JV(m_sc_init, "android/view/SurfaceControl", "<init>", "(Landroid/view/SurfaceSession;Ljava/lang/String;IIII)V", 0, 0, 26),
     JV(m_scb_init, "android/view/SurfaceControl$Builder", "<init>", "(Landroid/view/SurfaceSession;)V", 0, 26, 0),
     JV(m_scb_name, "android/view/SurfaceControl$Builder", "setName", "(Ljava/lang/String;)Landroid/view/SurfaceControl$Builder;", 0, 26, 0),
@@ -243,6 +252,7 @@ static const struct { jfieldID *v; const char *c, *n, *s; int st; } fields[] = {
     F(f_app_src, "android/content/pm/ApplicationInfo", "sourceDir", "Ljava/lang/String;", 0),
     F(f_app_flags, "android/content/pm/ApplicationInfo", "flags", "I", 0),
     F(f_pi_meta, "android/content/pm/PackageItemInfo", "metaData", "Landroid/os/Bundle;", 0),
+    F(f_pkg_sigs, "android/content/pm/PackageInfo", "signatures", "[Landroid/content/pm/Signature;", 0),
     F(f_fm_ascent, "android/graphics/Paint$FontMetrics", "ascent", "F", 0),
     F(f_fm_descent, "android/graphics/Paint$FontMetrics", "descent", "F", 0),
     F(f_cfg_alpha8, "android/graphics/Bitmap$Config", "ALPHA_8", "Landroid/graphics/Bitmap$Config;", 1),
@@ -584,8 +594,19 @@ static void cfg_clean(char *o, size_t n, const char *in)
     o[k] = 0;
 }
 
-/* an attribute's text: a reference into the APK's resources, or the literal */
-static void cfg_attr(JNIEnv *env, jobject xp, jobject res, jstring ns, const char *name, char *out, size_t n)
+/* a key or a choice's value: what the app compares, so whole or not at all ("": none) */
+#define CFG_KEY 64                                      /* (appcfg.c's bound of both, with its NUL) */
+static void cfg_exact(char *o, size_t n, const char *in)
+{
+    size_t l = in ? strlen(in) : 0;
+    o[0] = 0;
+    if (!l || l >= n || l >= CFG_KEY) return;
+    for (size_t i = 0; i < l; i++) if ((unsigned char)in[i] < 0x20 || in[i] == 0x7F) return;
+    memcpy(o, in, l + 1);
+}
+
+/* an attribute's text: a reference into the APK's resources, or the literal; exact: cfg_exact's */
+static void cfg_attr(JNIEnv *env, jobject xp, jobject res, jstring ns, const char *name, char *out, size_t n, int exact)
 {
     char raw[400] = "";
     jstring a = (*env)->NewStringUTF(env, name);
@@ -594,11 +615,12 @@ static void cfg_attr(JNIEnv *env, jobject xp, jobject res, jstring ns, const cha
     if (rid) { jobject t = (*env)->CallObjectMethod(env, res, m_res_text, rid); if (!failed(env, name)) cstr(env, t, raw, sizeof raw); }
     else { jobject t = (*env)->CallObjectMethod(env, xp, m_as_val, ns, a); if (!failed(env, name)) cstr(env, t, raw, sizeof raw); }
     (*env)->DeleteLocalRef(env, a);
-    cfg_clean(out, n, raw);
+    if (exact) cfg_exact(out, n, raw); else cfg_clean(out, n, raw);
 }
 
-/* an array resource: its items, each cleaned, max at most */
-static int cfg_array(JNIEnv *env, jobject res, int rid, int texts, char items[][64], int max)
+/* an array resource: its items, each cleaned (exact: cfg_exact's, one that is not whole stays in its place as ""), max
+   at most */
+static int cfg_array(JNIEnv *env, jobject res, int rid, int texts, char items[][64], int max, int exact)
 {
     if (!rid) return 0;
     jobjectArray arr = (*env)->CallObjectMethod(env, res, texts ? m_res_texts : m_res_strs, rid);
@@ -607,7 +629,7 @@ static int cfg_array(JNIEnv *env, jobject res, int rid, int texts, char items[][
     for (int i = 0; i < len && k < max; i++) {
         jobject it = (*env)->GetObjectArrayElement(env, arr, i);
         char raw[200] = ""; cstr(env, it, raw, sizeof raw); (*env)->DeleteLocalRef(env, it);
-        cfg_clean(items[k++], 64, raw);
+        if (exact) cfg_exact(items[k++], 64, raw); else cfg_clean(items[k++], 64, raw);
     }
     (*env)->DeleteLocalRef(env, arr);
     return k;
@@ -620,7 +642,31 @@ static void cfg_put(char **o, size_t *n, size_t *cap, const char *line)
     memcpy(*o + *n, line, l); (*o)[*n + l] = '\n'; *n += l + 1; (*o)[*n] = 0;
 }
 
-static char *read_cfg(JNIEnv *env, jobject app, jobject res, const char *pkg)
+/* the SHA-256 of a package's signing certificates, in hex ("": not read) */
+static void cfg_signer(JNIEnv *env, jobject pm, const char *pkg, char hex[65])
+{
+    hex[0] = 0;
+    if (!pm || (*env)->PushLocalFrame(env, 32)) return;
+    jobject pi = (*env)->CallObjectMethod(env, pm, m_pkginfo, (*env)->NewStringUTF(env, pkg), 0x40, 0);   /* GET_SIGNATURES, user 0 */
+    jobjectArray sigs = pi && !failed(env, "signer") ? (*env)->GetObjectField(env, pi, f_pkg_sigs) : NULL;
+    jobject md = sigs ? (*env)->CallStaticObjectMethod(env, c_md, m_md_get, (*env)->NewStringUTF(env, "SHA-256")) : NULL;
+    int n = md && !failed(env, "SHA-256") ? (*env)->GetArrayLength(env, sigs) : 0;
+    for (int i = 0; i < n; i++) {                              /* (several: all of them, in the order Android keeps) */
+        jobject b = (*env)->CallObjectMethod(env, (*env)->GetObjectArrayElement(env, sigs, i), m_sig_bytes);
+        if (failed(env, "signer") || !b) { n = 0; break; }
+        (*env)->CallVoidMethod(env, md, m_md_update, b);
+        if (failed(env, "signer")) { n = 0; break; }
+    }
+    jbyteArray d = n ? (*env)->CallObjectMethod(env, md, m_md_digest) : NULL;
+    if (d && !failed(env, "signer") && (*env)->GetArrayLength(env, d) == 32) {
+        jbyte v[32]; (*env)->GetByteArrayRegion(env, d, 0, 32, v);
+        for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", (unsigned char)v[i]);
+    }
+    (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+}
+
+static char *read_cfg(JNIEnv *env, jobject pm, jobject app, jobject res, const char *pkg)
 {
     char *o = NULL; size_t n = 0, cap = 0; int entries = 0;
     if ((*env)->PushLocalFrame(env, 32)) return NULL;
@@ -637,20 +683,23 @@ static char *read_cfg(JNIEnv *env, jobject app, jobject res, const char *pkg)
         char tag[32] = ""; cstr(env, (*env)->CallObjectMethod(env, xp, m_xp_name), tag, sizeof tag);
         int depth = (*env)->CallIntMethod(env, xp, m_xp_depth);
         if (failed(env, "tag") || strcmp(tag, "restriction") || depth != 2) { (*env)->PopLocalFrame(env, NULL); continue; }
-        char key[64], title[96], about[300], def[256] = "", line[1000];
-        cfg_attr(env, xp, res, ns, "key", key, sizeof key);
+        char key[CFG_KEY], title[96], about[300], def[256] = "", line[1000];
+        cfg_attr(env, xp, res, ns, "key", key, sizeof key, 1);          /* (longer than appcfg.c takes: left out) */
         int kind = (*env)->CallIntMethod(env, xp, m_as_int, ns, (*env)->NewStringUTF(env, "restrictionType"), -1);
         if (failed(env, "restrictionType")) kind = -1;
-        cfg_attr(env, xp, res, ns, "title", title, sizeof title);
-        cfg_attr(env, xp, res, ns, "description", about, sizeof about);
+        cfg_attr(env, xp, res, ns, "title", title, sizeof title, 0);
+        cfg_attr(env, xp, res, ns, "description", about, sizeof about, 0);
         int drid = (*env)->CallIntMethod(env, xp, m_as_res, ns, (*env)->NewStringUTF(env, "defaultValue"), 0);
         if (failed(env, "defaultValue")) drid = 0;
         if (drid && kind == 1) snprintf(def, sizeof def, "%s", (*env)->CallBooleanMethod(env, res, m_res_bool, drid) ? "true" : "false");
         else if (drid && kind == 5) snprintf(def, sizeof def, "%d", (*env)->CallIntMethod(env, res, m_res_int, drid));
         else if (drid && kind == 4) {
-            char items[24][64]; int k = cfg_array(env, res, drid, 0, items, 24); size_t at = 0;
-            for (int i = 0; i < k && at < sizeof def; i++) at += (size_t)snprintf(def + at, sizeof def - at, "%s%s", i ? "\x1f" : "", items[i]);
-        } else cfg_attr(env, xp, res, ns, "defaultValue", def, sizeof def);
+            char items[24][64]; int k = cfg_array(env, res, drid, 0, items, 24, 1); size_t at = 0;
+            for (int i = 0; i < k; i++) {                          /* whole values only: one that does not fit, left out */
+                if (!items[i][0] || at + (at ? 1 : 0) + strlen(items[i]) >= sizeof def) continue;
+                at += (size_t)snprintf(def + at, sizeof def - at, "%s%s", at ? "\x1f" : "", items[i]);
+            }
+        } else cfg_attr(env, xp, res, ns, "defaultValue", def, sizeof def, 0);
         if (failed(env, "defaultValue")) def[0] = 0;
         if (key[0] && (kind == 1 || kind == 2 || kind == 4 || kind == 5 || kind == 6)) {
             snprintf(line, sizeof line, "cfg %s\t%s\t%d\t%s\t%s\t%s", pkg, key, kind, title, about, def);
@@ -661,8 +710,9 @@ static char *read_cfg(JNIEnv *env, jobject app, jobject res, const char *pkg)
                 int vr = (*env)->CallIntMethod(env, xp, m_as_res, ns, (*env)->NewStringUTF(env, "entryValues"), 0);
                 if (failed(env, "entries")) lr = vr = 0;
                 char labels[24][64], vals[24][64];
-                int nl = cfg_array(env, res, lr, 1, labels, 24), nv = cfg_array(env, res, vr, 0, vals, 24);
-                for (int i = 0; i < nv; i++) {
+                int nl = cfg_array(env, res, lr, 1, labels, 24, 0), nv = cfg_array(env, res, vr, 0, vals, 24, 1);
+                for (int i = 0; i < nv; i++) {                     /* (a value not whole: that choice left out, labels in step) */
+                    if (!vals[i][0]) continue;
                     snprintf(line, sizeof line, "cfgc %s\t%s\t%s\t%s", pkg, key, vals[i], i < nl ? labels[i] : vals[i]);
                     cfg_put(&o, &n, &cap, line);
                 }
@@ -673,8 +723,15 @@ static char *read_cfg(JNIEnv *env, jobject app, jobject res, const char *pkg)
     if (xp) { (*env)->CallVoidMethod(env, xp, m_xr_close); failed(env, "close"); }
     (*env)->ExceptionClear(env);
     (*env)->PopLocalFrame(env, NULL);
-    if (entries) say("app settings: %s declares %d", pkg, entries);
-    return o;
+    if (!entries || !o) return o;
+    char sig[65], first[200]; cfg_signer(env, pm, pkg, sig);        /* first: whose values these are (appcfg.h) */
+    say("app settings: %s declares %d%s", pkg, entries, sig[0] ? "" : ", its signer unread");
+    if (!sig[0]) return o;
+    int fl = snprintf(first, sizeof first, "cfgsig %s\t%s\n", pkg, sig);
+    char *w = malloc((size_t)fl + n + 1);
+    if (!w) { free(o); return NULL; }
+    memcpy(w, first, (size_t)fl); memcpy(w + fl, o, n + 1); free(o);
+    return w;
 }
 
 /* hassmic's values for one app ("cfgv <pkg>\t<key>\t<kind>\t<value>" lines, then "cfgset <pkg>"): one bundle, which
@@ -769,7 +826,9 @@ static void *apps_thread(void *arg)
         else if (res && lres) { jobject t = (*env)->CallObjectMethod(env, res, m_res_text, lres); if (!failed(env, "label")) cstr(env, t, a->label, sizeof a->label); }
         if (!a->label[0]) snprintf(a->label, sizeof a->label, "%s", a->pkg);
         if (res) { a->icon.px = render_icon(env, res, ires); a->icon.w = a->icon.h = a->icon.px ? ICON_PX : 0; }
-        if (res && !a->cfg) a->cfg = read_cfg(env, app, res, a->pkg);
+        int again = 0;                                     /* an app with two launcher activities: its settings once */
+        for (int j = 0; j < n; j++) again |= !strcmp(apps[j].pkg, a->pkg);
+        if (res && !a->cfg && !again) a->cfg = read_cfg(env, pm, app, res, a->pkg);
         if (am) (*env)->CallVoidMethod(env, am, m_am_close);
         (*env)->ExceptionClear(env);
         (*env)->PopLocalFrame(env, NULL);
