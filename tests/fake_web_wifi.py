@@ -118,6 +118,13 @@ def main(android=False):
         check(len(nets) == 6 and [n["signal"] for n in w["scan"]["networks"]] == sorted((n["signal"] for n in w["scan"]["networks"]), reverse=True),
               "the hidden one left out, strongest first")
         check(b.state()["wifi"] == {"ssid": "HomeNet", "ip": "192.168.1.20", "fixed": False, "ap": None, "moves": []}, "the page's state: the network now")
+        # the Dot 5's wpa_supplicant prints a country_code column before the SSID (issue #252): the same names
+        wd = W(); wd["country"] = "US"; json.dump(wd, open(world, "w"))
+        sid2 = json.loads(b.call("POST", "/api/wifi/scan")[2]).get("id"); root_run()
+        w2 = json.loads(b.call("GET", "/api/wifi")[2])
+        check(w2["scan"]["id"] == sid2 and w2["scan"]["networks"] == w["scan"]["networks"],
+              f"a country column (Dot 5): the same networks, the SSID the last field ({[n['ssid'] for n in w2['scan']['networks']]})")
+        wd = W(); wd.pop("country"); json.dump(wd, open(world, "w"))
 
         # ---- roaming (issue #234): root's record (scripts/device/roam.sh), the signal from /proc/net/wireless
         if not android:
@@ -467,6 +474,12 @@ def main(android=False):
             on_air("[WPA2-PSK+SAE+PSK-SHA256-CCMP][ESS]")
             p = join("Only3", "whatever!")
             check(p.returncode == 1 and "WPA3" not in p.stdout and "password is probably wrong" in p.stdout, f"mixed, the wrong password: as before ({p.stdout.strip()!r})")
+            world_set(country="US")       # the Dot 5's country column (issue #252): the flags still found
+            p = join("Only3", "whatever!")
+            check(p.returncode == 1 and "WPA3" not in p.stdout and "password is probably wrong" in p.stdout, f"mixed, a country column: as before ({p.stdout.strip()!r})")
+            on_air("[WPA2-SAE-CCMP][ESS]"); world_set(country="US")
+            p = join("Only3", "whatever!")
+            check(p.returncode == 1 and "WPA3 only" in p.stdout, f"WPA3 only, a country column: says so ({p.stdout.strip()!r})")
             p = join("Elsewhere", "whatever!")
             check(p.returncode == 1 and "WPA3" not in p.stdout and "no network named" in p.stdout, f"a name not on the air: as before ({p.stdout.strip()!r})")
     finally:

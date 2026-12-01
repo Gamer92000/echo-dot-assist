@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Echo Dot 5: a Wi-Fi network picked from the list is joined
+
+- **On the Echo Dot 5, switching Wi-Fi to a network picked from the settings page's list works** (issue #252). The Dot 5's
+  `wpa_supplicant` lists each network's country before its name, and that went in front of every name picked: the Echo looked for a
+  network called "US" followed by a tab and the name, found none, and went back after 30 s. The name is now read as the last column,
+  as the roaming already did; the guided setup's list of networks the Echo hears and its WPA3 check had the same fault on a Dot 5 and
+  read it the same way now. Typing the name by hand had always worked. The other models print no country column.
+
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
