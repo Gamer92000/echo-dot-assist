@@ -1541,7 +1541,9 @@ Run in this order. Each step says what it proves.
       request itself); then a scan, every channel first and at most every 10 min, the network's own channels (learnt
       from every scan: the stand-in for a neighbor report) in between, one a minute, then 2, 4 and every 5 min while none
       is found (one router far away has nothing to move to; a level of -9999 or 0 counts as none); a candidate 8 dB stronger
-      and at least -67 dBm, pinned, roamed, unpinned; a target that does not take within 5 s left alone 10 min; 60 s of
+      and at least -67 dBm, pinned, roamed, unpinned; a target that does not take within 5 s: pinned back to the old AP
+      and roamed there at once (issue #282, below), then unpinned, the target left alone 10 min (doubling to 1 h, a hold
+      per target, 8 kept); 60 s of
       quiet after any change.  A pin a killed netwatch left (`wifi/roam-pin`) goes at the next round; a network the
       owner pinned is left alone; the setting `wifi_roaming` (System page, on, exported) off: nothing but the record.
       Every change of AP said in boot.log (ours, the AP's, the supplicant's own after a lost link) and kept for the
@@ -1556,6 +1558,15 @@ Run in this order. Each step says what it proves.
       [ ] the BTM query against an access point that offers it: none here takes it on the IoT SSID (UniFi's "BSS
       Transition" off), so only its decision and the fake were run; the radar not tried (same driver family as biscuit).
       [ ] 802.11r on cannoli, whose driver takes an FT association: needs an FT network whose key we have.
+      Issue #282 (2026-12-01, radar, FRITZ!Box 7590 + 6490 Cable + FRITZ!Repeater 1200 AX, one SSID, WPA2-PSK only): every
+      authentication to the repeater (both bands, -63..-65 dBm, the Echo on the 6490 at -73..-79) timed out, by roam.sh and
+      by a manual `wpa_cli roam` alike.  roam.sh unpinned after its 5 s; wpa_supplicant went on to its own 10 s, then
+      Amazon's picker tried every BSS of the SSID strongest first, ASSOC-REJECT status 16 after 9-10 s each, until one
+      took: 43-65 s off the network, 44 % of pings lost, every 2.5 min (one hold for all: the repeater's other band was
+      the next target).  The boot's 74 s to Wi-Fi looks the same (the picker starts at the repeater).  Now: back to the
+      old BSS pinned at once (`rm_go ... back`: `roam`, or `reassociate` when there is no current network to roam from),
+      within 10 s or left to wpa_supplicant; holds per target.  The fake's `hang`.
+      [ ] the way back on a device (radar), and why the repeater never answers the Echo 2 (dmesg, `wpa_cli bss` asked).
 - [~] Wi-Fi switch on the settings page (2026-10-07, asked: scan plus a name typed by hand, password before or after
       picking, back to the old network if the new one fails, warn about the new address). hassmic (puffin) may not talk
       to wpa_supplicant: `state/wifi-request` for root (`main.sh` ota_watch, every 2 s) -> `scripts/device/wifi.sh` in the

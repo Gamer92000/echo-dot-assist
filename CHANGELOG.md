@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-02 — A move to a stronger access point that fails no longer costs a minute off Wi-Fi
+
+- **When "Move to a stronger access point" tries an access point that does not answer, the Echo goes straight back to the one
+  it was on** (issue #282). Before, it let go after 5 s and its Wi-Fi client went on trying that access point and then every other
+  one of the network, 10 s each: an Echo 2 whose FRITZ!Repeater never answered it was off Wi-Fi for about a minute every
+  2.5 minutes, Home Assistant and music cut off each time. Now it is sent back at once, held to that access point; only if that
+  one does not take it within 10 s either is the search left to the Wi-Fi client.
+- **Each access point that refused is left alone on its own**, 10 minutes, then 20, 40, up to an hour. Before, there was one hold
+  for all, so a repeater's other band was tried next and the first one again five minutes later.
+- The log line about 802.11v now says what happened: the Echo asked its access point for a better one (it was read as the access
+  point asking).
+
 ## 2026-12-02 — Time from the internet, and a warning when the Echo does not know the time
 
 - **New: Time from the internet** (System page, card **Time**, off by default; discussion #268). A Dot has no battery for its

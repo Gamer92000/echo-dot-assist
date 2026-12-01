@@ -82,11 +82,14 @@ def on_bss(w, air):
 
 def roam_to(w, target):
     """wpa_cli roam as the Dots' wpa_supplicant does it: Amazon's picker (world "picker") takes another access point
-    unless the network is pinned to the target; one in "refuse" is not joined (the Echo stays where it was)"""
+    unless the network is pinned to the target; one in "refuse" is not joined (the Echo stays where it was), one in
+    "hang" never answers its authentication (issue #282: the Echo is off the network until told to go elsewhere)"""
     n, air = connected(w)
     if not n or not any(b[0] == target for b in air["bss"]): return "FAIL"
     if n.get("bssid") not in (None, target): return "FAIL"
     if target in w.get("refuse", []): return "OK"
+    if target in w.get("hang", []): w["authing"] = target; return "OK"
+    w.pop("authing", None)
     w["bssid"] = target if n.get("bssid") == target or not w.get("picker") else w["picker"]
     w.setdefault("roams", []).append([target, n.get("bssid")])
     return "OK"
@@ -96,7 +99,7 @@ def wpa(w, args):
     cmd, a = args[0], args[1:]
     net = lambda i: next((n for n in w["networks"] if str(n["id"]) == i), None)
     if cmd == "status":
-        st = associate(w)
+        st = "AUTHENTICATING" if w.get("authing") else associate(w)
         if st != "COMPLETED": return f"wpa_state={st}\naddress=02:00:00:00:00:01"
         n, air = connected(w)
         b = on_bss(w, air)
@@ -151,8 +154,9 @@ def wpa(w, args):
         w["networks"].remove(n)
         if w.get("current") == n["id"] or w.get("target") == n["id"]: w["current"] = w["target"] = None
         return "OK"
-    if cmd == "reassociate": w["current"] = w["target"] = None; return "OK"
+    if cmd == "reassociate": w["current"] = w["target"] = None; w.pop("authing", None); return "OK"
     if cmd == "signal_poll":
+        if w.get("authing"): return "FAIL"
         n, air = connected(w)
         return f"RSSI={on_bss(w, air)[2]}\nLINKSPEED=65\nNOISE=9999\nFREQUENCY={on_bss(w, air)[1]}" if n else "FAIL"
     if cmd == "bss":                                # what the roaming reads: age and the access point's elements

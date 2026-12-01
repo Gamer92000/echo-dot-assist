@@ -1335,7 +1335,9 @@ questions (802.11v, "BSS transition" in many routers' settings), then scans: eve
 off its channel), only the channels your network was seen on after that (half a second): once a minute while the
 signal stays weak, then less often (up to every 5 minutes) while it finds none stronger, as with a single router far
 away. It moves only to an access point at least 8 dB stronger and no weaker than -67 dBm, which takes
-a quarter of a second and keeps its address. An access point that does not take it is left alone for 10 minutes. The
+a quarter of a second and keeps its address. If the access point does not take it within 5 s, the Echo goes straight
+back to the one it came from (issue #282), and that access point is left alone for 10 minutes, twice as long each time it
+refuses again (each one on its own: a repeater's two bands are two). The
 Wi-Fi row shows the access point the Echo is on (its band and signal) and the last move; the log has each one
 ("Wi-Fi moved to ..."). Without this the Echo stays on the access point it joined, however weak, until the link
 breaks: the Wi-Fi service that moved it in Amazon's software is stopped on these Echos, and the Wi-Fi client they keep
