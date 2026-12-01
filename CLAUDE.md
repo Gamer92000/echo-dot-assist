@@ -788,6 +788,16 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   an Echo joining only a group it agrees with all of), `pick`, `skip`, `column`, `changes` (all Apply reads).
   Past six columns a table narrows and grouping starts on (`grouping`: the stored choice wins); the other Echos are polled
   only while a page shows them (`othersShown`).
+- **Echo Local** (`custom_components/echo_local/`, its README; docs/SECURITY.md "Echo Local"): a Home Assistant
+  integration that is an approved client of the settings page (`api.py`, the Echo's key pinned at approval, `CONF_PUB`).
+  Its panel frames each Echo's page through Home Assistant (`proxy.py` `UiView`, `/api/echo_local/ui/<session>/`, as an
+  add-on's ingress: a session is 32 random bytes per administrator and Echo, 12 h idle, 8 a user, in memory; path and
+  query handed on byte for byte, the page signing the Echo's own path; only the signed protocol's headers either way),
+  in a frame sandboxed without `allow-same-origin` (and the same sandbox in the HTML's CSP): the Echo's unsigned HTML
+  never runs in Home Assistant's origin; its requests come from origin "null", answered with CORS `*` without
+  credentials, OPTIONS answered there; no storage there, so a new browser key per load, let in by the panel
+  (`/api/clients/add`, 8 such framed keys at most).  web/app.js under a prefix: `HERE`, `Echo.url()`, `selfHost`.
+  `tests/ha_real_echo_local.py` (headless Chrome where there is one).
 - **Amazon downloads** (`davs.c` + `dha.c`): the settings page's "Download from Amazon".  `dha.c` builds the device
   attestation token `/auth/register` needs, in the two shapes Amazon's MAPs make: a drvV1 JWT (biscuit, radar; RSA
   keymaster through `libacehal_dha.so`, dlopen'd, needs group drmrpc) or donut's drvV3 token around the dhav2
