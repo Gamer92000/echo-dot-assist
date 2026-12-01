@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-02 — Time from the internet, and a warning when the Echo does not know the time
+
+- **New: Time from the internet** (System page, card **Time**, off by default; discussion #268). A Dot has no battery for its
+  clock: after a power cut it starts at 1970, and only Home Assistant set it, over ESPHome. Over Wyoming, or while Home Assistant
+  cannot reach the Echo, every certificate then looked "not yet valid": online updates, the plugin index, Download from Amazon,
+  `https://` media and Music Assistant over `https://` failed. Switched on, the Echo asks an NTP server (`pool.ntp.org`, or one you
+  name under **Time server**, such as your router; both go with the settings file and Compare & copy) whenever Home Assistant has not given it the time since it started. Home
+  Assistant's time always wins. NTP has no signature: docs/SECURITY.md says what that means.
+- **The settings page warns on every page when the Echo does not know the time**, two minutes after it started: what does not work
+  without it, and a link to the switch. The **Clock** row says who set the time.
+
 ## 2026-12-01 — Echo Dot 5: a Wi-Fi network picked from the list is joined
 
 - **On the Echo Dot 5, switching Wi-Fi to a network picked from the settings page's list works** (issue #252). The Dot 5's

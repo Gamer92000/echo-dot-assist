@@ -120,9 +120,10 @@ dozen daemons phone home within seconds.
       posting to `api.amazon.com`, plus DHCP hands out 8.8.8.8 as second DNS. Not covered: the boot window before `lockdown.sh`
       (router-side only)
 - [x] **(device)** Persistent: rules in `/system/bin/debug_firewall.sh` (stock `firewall.sh` runs it after its own flush) plus init service for `lockdown.sh watch` — solved differently: init service `hassmic_fw` runs `lockdown.sh watch` from `on boot`
-- [ ] Clock: no NTP once locked down. Nothing in hassmic needs wall-clock time (timers are Home Assistant's, hassmic only rings;
-      "Next timer" takes HA's time, not the Echo's clock;
-      the log carries no timestamps). Only if timestamps in `boot.log` are ever wanted: point `sntp` at the router
+- [x] Clock: no NTP once locked down; Home Assistant sets it (below, 2026-10-06).  Over Wyoming or without a link it stayed
+      at 1970 after every power cut (a Dot has no battery for it) and every certificate looked "not yet valid" (discussion
+      #268): setting `internet_time` (2026-12-02, off by default) asks an NTP server, hassmic's own SNTP client
+      (`sntp.c`), not stock's sntpd (one of the cloud services, stopped).  Below.
 
 ## Phase 3 — First contact **(device)**
 
@@ -1454,6 +1455,22 @@ Run in this order. Each step says what it proves.
       Dot 2: clock set 83082 s, RTC follows, stamps UTC from then on, viewer shows local time. Tests: fake_ha_esphome
       (state/clock only from the keyed link), fake_web (boot+ stamps), fake_ha_arbitration (UTC stamps); clock_set's
       branches run under the Echo's mksh with stubs
+- [x] Time from the internet (2026-12-02, discussion #268; setting `internet_time`, off).  `sntp.c`: SNTP (RFC 4330) to
+      pool.ntp.org or the owner's server (`state/ntp_server`, page `POST /api/time`; exported after the switch as
+      `internet_time_server=`, settings.c's one line that is no row of the table), each of up to 4 addresses 2 s, on a
+      connected `net_socket` (the egress lock: hassmic's real group; the answer by the firewall's RELATED,ESTABLISHED);
+      taken only to our 64 random bits as the originate time, mode 4, version 3-4, stratum 1-15, LI not 3 (Kiss-o'-Death:
+      its code on the page), from 2026 on and below 2^31 (mksh); the time at receipt is the transmit time plus half the
+      delay less the server's own time, handed as "<epoch> <boot clock less the fraction> ntp" (`clock_from_ntp`, never
+      within 30 s of Home Assistant's handoff nor once the clock is Home Assistant's).  Root's `clock_set` takes the third
+      word, ignores "ntp" while `hassmic.clock.from` is `ha`, sets that property before `hassmic.clock.synced` (an older
+      main.sh reads "<at> ntp" as not understood: the page says root did not take it after 30 s).  Again every 6 h,
+      after a failure 15 s doubling to 30 min.  `clock_ha()` (Home Assistant's since boot) for the plugin index's
+      serials (`pi_clock`); `clock_synced()` (anyone's) for certificates and log stamps.  Page: `/api/state` `clock`
+      (`warn`: not set past 2 min after start, `HASSMIC_CLOCK_GRACE_MS`), a red callout on every page linking to
+      `#/system/internet_time`, the System page's card Time (Clock, the switch, Time server).  Tests:
+      `tests/fake_web_time.py` (a stand-in server on loopback, `HASSMIC_NTP_PORT`, root played through
+      `HASSMIC_CLOCK_FROM`; clock_set cut out of main.sh with stubs).  Not run on an Echo yet.
 - [x] Log viewer on the settings page (2026-10-06): `GET /api/log/0|1`, signed, tail of 2 MB of `boot.log` / `.1`,
       Sendspin pairing token blanked (signed is not encrypted: a sniffer reads the answer); filter, older part, download.
       Kiosk claims logged once a second at most (unauthenticated, and `boot.log` is on flash: /data, mmcblk0p16 ext4).

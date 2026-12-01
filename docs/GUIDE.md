@@ -1024,6 +1024,18 @@ your Wi-Fi router says it is in. With neither it keeps a zone set on it before, 
 whose name may be another country's; that one never sets the language ("Language you speak", under Voice). Its log
 stays in UTC.
 
+**Time from the internet** (System page, card **Time**, off by default): a Dot has no battery for its clock, so after a
+power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome. Over Wyoming, or while
+Home Assistant cannot reach the Echo, nothing does, and every certificate then looks "not yet valid": online updates,
+the plugin index, Download from Amazon, `https://` media and Music Assistant over `https://` or `wss://` fail, and the
+log counts seconds since start. Switched on, the Echo asks an NTP server for the time whenever Home Assistant has not
+given it since the Echo started, and again every 6 hours; Home Assistant's time always wins, and once it came nothing
+else is asked. **Time server** names the server: `pool.ntp.org` by default, or your router on a network kept off the
+internet (a host name or an IPv4 address; in the settings file and Compare & copy with the switch). The Echo needs UDP port 123 to
+it. NTP has no signature: someone on the way to the server can set the Echo's clock wrong (docs/SECURITY.md). The
+**Clock** row says who set the time. While nobody has, two minutes after the Echo started, every page of the settings
+page shows a red warning with what does not work and a link to the switch.
+
 A new IP address (the router hands out another one, or a Wi-Fi switch): Home Assistant finds the Echo again by itself,
 within about two minutes. It ignores the Echo's announcement while it still holds the old connection (90 s), so the
 Echo announces itself again after 100 s without Home Assistant, then less and less often, at most every 30 min.

@@ -127,6 +127,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web_wifi.py       # Wi-Fi switch: sealed password, PSK, root's wifi.sh against a fake wpa_cli;
                                              # the fixed address (issue #191): refusals, tried, kept once reached, back,
                                              # netwatch's keep (WIFI_TCP: a stand-in /proc/net/tcp)
+.venv/bin/python tests/fake_web_time.py       # Time from the internet (sntp.c) against a stand-in NTP server: the page's
+                                             # warning, refusals, answers that do not count, Home Assistant first; root's
+                                             # clock_set with stubs
 .venv/bin/python tests/fake_wifi_join.py      # checkers' setup join (wifi-join.sh) through a fake adb and WifiService
 .venv/bin/python tests/fake_wifi_roam.py      # roaming between access points (issue #234): root's roam.sh against a fake
                                              # wpa_cli (Amazon's picker, a Dot 5's scan_results, BTM), pinned moves
@@ -1378,6 +1381,13 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   after options) turns stderr/stdout into a pipe to a double-forked reader that stamps lines and drops known Amazon
   noise; it ignores hassmic's signals and ends at EOF. Never make it hassmic's direct child (Amazon's DHA module waits
   for all children). Host: `HASSMIC_CLOCK_SYNCED=0` plays an unset clock.
+  Time from the internet (`sntp.c`, setting `internet_time`, off; discussion #268): SNTP to pool.ntp.org or
+  `state/ntp_server` (page `POST /api/time`; exported after the switch as `internet_time_server=`, `SNTP_SERVER_KEY`) while the clock is not Home Assistant's since boot, handed as
+  `state/clock` with a third word `ntp` (`clock_from_ntp`); root's `clock_set` sets `hassmic.clock.from` ha|ntp before
+  `.synced` and takes no NTP time over Home Assistant's.  `clock_ha()` (Home Assistant's) for the plugin index's
+  serials, `clock_synced()` (anyone's) for the rest.  `/api/state` `clock` (`warn` 2 min after start without a time:
+  app.js `clockCallout` on every page), System card Time.  `HASSMIC_NTP_PORT`, `HASSMIC_CLOCK_FROM` (a file as root's
+  property), `HASSMIC_CLOCK_GRACE_MS` for tests.
   Time zone: GetTimeResponse field 2 (a POSIX TZ string, aioesphomeapi's `timezone.py`; HA keeps the name) ->
   `clock_zone_from_ha` (with `core_lock` held: hands the rule to a thread of its own, `zone_thread`) -> `tz.c` `tz_lookup`: a zone of bionic's one-file `tzdata` whose TZif footer is that rule (a
   country's first by area, then zone.tab order: the country of Home Assistant's home, `zone.home`'s latitude/longitude

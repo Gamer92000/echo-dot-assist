@@ -205,6 +205,9 @@ kmod() {
 # Home Assistant's keyed link; here only a time from 2026 on counts, and only a fresh one (a file from before a reboot
 # speaks of another boot's clock).  mksh's numbers end at 2^31 on these Echos (2038 for the time, 248 days of uptime
 # in centiseconds): so seconds and centiseconds apart, and nothing larger is formed.
+# A third word "ntp": an NTP server's time (src/hassmic/sntp.c, the owner's setting "Time from the internet"), taken
+# only while the clock is not Home Assistant's since boot (hassmic.clock.from says whose it is; hassmic asks no NTP
+# server then either: Home Assistant's time comes over its keyed link, NTP's over anything on the path).
 WIFI=/data/local/hassmic/wifi                   # scripts/device/wifi.sh's answers and lock
 # A request or file of the daemon's (state/NAME) taken into root's own folder before root looks at it: a rename moves a
 # link as a link, and there nothing can swap it between the look and the read (no link, no FIFO that would hold this
@@ -220,23 +223,26 @@ take() {
     rm -rf $t; return 1
 }
 clock_set() {
-    local t= at= up now was d a first ds c
+    local t= at= src= up now was d a first ds c who
     c=$(take clock) || return 0
-    read -r t at < $c; rm -f $c
+    read -r t at src < $c; rm -f $c
     read -r up _ < /proc/uptime
     case "$t" in ''|*[!0-9]*) t=x;; esac
     case "$at" in [0-9]*.[0-9][0-9]) case "${at%.*}${at#*.}" in *[!0-9]*) t=x;; esac;; *) t=x;; esac
+    case "$src" in '') who="Home Assistant" src=ha;; ntp) who="the internet (NTP)";; *) t=x;; esac
     [ "$t" = x ] && { echo "clock: state/clock not understood, ignored"; return; }
+    if [ $src = ntp ] && [ "$(getprop hassmic.clock.from)" = ha ]; then echo "clock: Home Assistant's time stands, NTP's ignored"; return; fi
     if [ ${#t} -ne 10 ] || [ $t -lt 1767225600 ]; then echo "clock: $t is not a time of ours, ignored"; return; fi
     ds=$(( ${up%.*} - ${at%.*} ))                   # whole seconds since hassmic had the time
-    if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: Home Assistant's time is stale, ignored"; return; fi
+    if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: the time from $who is stale, ignored"; return; fi
     now=$(( t + (ds * 100 + 1${up#*.} - 1${at#*.} + 50) / 100 )) was=$(date +%s)     # 1xx: centiseconds without octal
     if ! date -u @$now > /dev/null 2>&1 || [ $(( $(date +%s) - now )) -gt 2 ]; then echo "clock: could not be set"; return; fi
     hwclock -w -u 2>/dev/null
     first=; [ "$(getprop hassmic.clock.synced)" = 1 ] || first=1
+    setprop hassmic.clock.from $src                 # before .synced: hassmic reads "synced" first, then whose
     setprop hassmic.clock.synced 1
     d=$((now - was)); a=behind; [ $d -lt 0 ] && { d=$((-d)); a=ahead; }
-    echo "clock: set from Home Assistant, $d s $a${first:+ (times in this log are UTC from here on, seconds since boot before)}"
+    echo "clock: set from $who, $d s $a${first:+ (times in this log are UTC from here on, seconds since boot before)}"
 }
 
 # Home Assistant's time zone (src/hassmic/clock.c, tz.c): state/timezone holds a zone name of this Echo's time zone
