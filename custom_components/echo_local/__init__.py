@@ -6,7 +6,8 @@ one click (and one press of its button, which lets Home Assistant in), and that 
 - Kiosk Satellite on an Echo Show, where it is installed: Home Assistant's address and a login of the Echo's own
   (ks.py);
 - Drop In from a dashboard: the "Echo Drop In" card (call.py, frontend/echo-local-call-card.js);
-- the sidebar's "Echo Local": every Echo's own settings page, framed, with no button to press per browser (panel.py).
+- the sidebar's "Echo Local": every Echo's own settings page, framed through Home Assistant (proxy.py), with no
+  button to press per browser (panel.py).
 
 It talks to the Echo through its settings page API (api.py), as a browser approved there does."""
 from __future__ import annotations
@@ -27,7 +28,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from . import call, ks, panel, setup as one_click
+from . import call, ks, panel, proxy, setup as one_click
 from .api import DEFAULT_PORT, Echo, EchoAuthError, EchoError, EchoKeyError
 from .const import CALL_CARD_URL, CONF_KEY, CONF_PUB, DOMAIN, PANEL_PATH, PANEL_URL
 
@@ -44,6 +45,7 @@ class EchoLocalData:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await panel.async_setup(hass)
     await call.async_setup(hass)          # Drop In from a dashboard: the call card's websocket (call.py)
+    await proxy.async_setup(hass)         # the settings pages through Home Assistant, for the panel's frame (proxy.py)
     fe = Path(__file__).parent / "frontend"
     # the panel's and the card's addresses carry their contents' digest: under one address a browser kept running the
     # old panel after an update (the fork's, whose tabs then called commands this one has not: "Unknown command")

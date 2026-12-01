@@ -13,6 +13,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **automations.yaml is no longer written anew** when Echo Local adds Drop In by voice: its automation is added at the
   end, and your comments and includes stay.
 - The login Echo Local makes for the Echo Show's apps is valid 90 days (it was 10 years) and renewed at every start.
+- **Echo Local's panel works in the Home Assistant app and over HTTPS**: each Echo's settings page comes through Home
+  Assistant now, for administrators, instead of from the Echo's own address (which an HTTPS page may not show).
 
 ## 2026-11-29 — Echo Show: switch between apps from the drawer, pulled from the top over any app (this fork)
 

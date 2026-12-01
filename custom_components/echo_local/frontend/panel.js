@@ -2,13 +2,14 @@
 //
 //   - left: the Echos added (config entries of echo_local) and those found on the network, not added yet
 //   - right: what Echo Local set up on the one picked (ESPHome, Drop In by voice, Kiosk Satellite) and its settings
-//     page (web.c, http://<echo>:28931/) in a frame
+//     page (web.c's) in a frame, through Home Assistant (proxy.py: /api/echo_local/ui/<session>/, a session asked for
+//     over the websocket), so it shows over HTTPS and in the app too
 //
 // The framed page keeps its browser key in the frame's own storage, which no button press let in yet: it asks this
 // panel (web/app.js askFrame, postMessage 'hm-frame-login' with its key), the panel asks Echo Local over the websocket
 // (panel.py echo_local/let_in -> web.c /api/clients/add) and answers 'hm-frame-approved'; the page then loads.  A
-// message counts only from the frame of the Echo picked, and only that Echo's key is let in.  Home Assistant over
-// HTTPS: the browser refuses a plain HTTP frame (mixed content), so the page opens in a tab of its own instead.
+// message counts only from the frame of the Echo picked, served from Home Assistant's origin, and only that Echo's key
+// is let in.
 // Only Home Assistant's websocket (this.hass.connection).  Plain custom element, no build step.
 'use strict';
 
@@ -89,7 +90,6 @@ class EchoLocalPanel extends HTMLElement {
 
   ws(msg) { return this._hass.connection.sendMessagePromise(msg); }
   cur() { return this.state.echos.find((e) => e.echo === this.echo); }
-  framed() { return location.protocol !== 'https:'; }   // a plain HTTP frame in an HTTPS page: the browser refuses it
 
   async load() {
     await this.refresh();
@@ -114,12 +114,12 @@ class EchoLocalPanel extends HTMLElement {
   async message(ev) {
     const d = ev.data, e = this.cur();
     if (!d || d.type !== 'hm-frame-login' || !this.frame || ev.source !== this.frame.contentWindow || !e) return;
-    // the frame's window may have been navigated elsewhere since: its origin must still be the Echo's page
-    try { if (ev.origin !== new URL(e.page).origin) return; } catch (_) { return; }
+    // the frame's window may have been navigated elsewhere since: it must still be the proxied page, Home Assistant's
+    if (ev.origin !== location.origin) return;
     if (d.node !== e.echo || !/^[0-9a-f]{64}$/.test(d.pub || '')) return;
     try {
       await this.ws({ type: 'echo_local/let_in', echo: e.echo, pub: d.pub });
-      this.frame.contentWindow.postMessage({ type: 'hm-frame-approved' }, new URL(e.page).origin);
+      this.frame.contentWindow.postMessage({ type: 'hm-frame-approved' }, location.origin);
     } catch (err) {
       this.note(`${e.title}: ${(err && err.message) || err}. Its page waits for the button on the Echo instead.`);
     }
@@ -192,13 +192,23 @@ class EchoLocalPanel extends HTMLElement {
           'Press Add and then the button on the Echo once: Echo Local adds it to ESPHome (Music Assistant pairs with it by itself), ',
           'sets up Drop In by voice and, on an Echo Show with Kiosk Satellite, connects the app to Home Assistant.'));
     }
-    if (!this.framed()) {
-      return h('div', { class: 'empty' },
-        h('p', {}, 'Home Assistant is open over HTTPS here, and the Echo’s settings page is plain HTTP on your network: the browser shows no such page inside this one. ',
-          h('a', { href: e.page, target: '_blank', rel: 'noopener' }, 'Open it in a tab'), ' (the first time, the Echo asks for its button).'));
-    }
-    this.frame = h('iframe', { src: e.page, title: `${e.title} settings`, allow: 'clipboard-write' });
+    this.frame = h('iframe', { title: `${e.title} settings`, allow: 'clipboard-write' });
+    this.openFrame(e, this.frame);
     return this.frame;
+  }
+
+  // a session of the proxy's for this Echo (proxy.py), kept per Echo while it answers; a new one where it ended (12 h
+  // unused, Home Assistant restarted: its 404)
+  async openFrame(e, frame) {
+    this.sessions = this.sessions || {};
+    try {
+      let p = this.sessions[e.echo];
+      if (p && !(await fetch(p + 'api/hello', { cache: 'no-store' }).then((r) => r.ok, () => false))) p = null;
+      if (!p) p = this.sessions[e.echo] = (await this.ws({ type: 'echo_local/ui_session', echo: e.echo })).path;
+      if (this.frame === frame) frame.src = p;
+    } catch (err) {
+      if (this.frame === frame) frame.replaceWith(h('div', { class: 'empty' }, h('p', {}, `${e.title}: ${(err && err.message) || err}`)));
+    }
   }
 }
 

@@ -21,9 +21,11 @@ then **Submit**. That is the only press. Echo Local then sets up, each once:
 
 **The panel.** The sidebar's **Echo Local** (administrators) lists the Echos and shows each one's own settings page,
 with what was set up above it and **Set up again**. A browser that opens the page there is let in by Echo Local, so
-no browser waits for the Echo's button. The page is plain HTTP on your network: with Home Assistant opened over HTTPS
-the browser shows no such page inside it, and the panel links to it in a tab instead (that tab asks for the button the
-first time).
+no browser waits for the Echo's button. The page comes through Home Assistant (`/api/echo_local/ui/<session>/`, as an
+add-on's ingress), so it shows over HTTPS, from outside your network and in the Home Assistant app too: a session is
+an administrator's, for one Echo, and ends after 12 hours unused or when Home Assistant restarts. Calls from the page
+to your other Echos still go to them directly (plain HTTP: not from a page opened over HTTPS). **Open in a tab** opens
+the Echo's own address.
 
 **Drop In from a dashboard.** The card "Echo Drop In" (`type: custom:echo-local-call-card`, `echo: echo-show-5-5695c4`,
 the Echo's node as the panel lists it) calls the Echo through Home Assistant: its sound here, your microphone there,

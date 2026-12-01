@@ -229,6 +229,9 @@ async def run(tmp):
             except m.EchoKeyError: pin = "refused"
             check(pin == "refused", "Echo Local's client refuses an Echo whose key is not the pinned one")
 
+            # the settings page through Home Assistant (proxy.py): a session of the admin's, the page and a signed call
+            await proxy_check(c, session, el["echo"], more[-1], m, ks.values["ha.token"] if show else None)
+
             # Drop In from a dashboard: the card's websocket (call.py) through to the Echo (web.c /api/call)
             async with session.get(f"{hr.HA}/echo_local/echo-local-call-card.js") as r:
                 check(r.status == 200 and "echo-local-call-card" in await r.text(), "the call card served, no login needed (only code)")
@@ -256,6 +259,40 @@ async def run(tmp):
 
 
 async def _exists(p): return os.path.exists(p)
+
+
+async def proxy_check(c, session, node, let_in, m, user_token):
+    """the panel's frame: /api/echo_local/ui/<session>/ hands the Echo's page and its API on, signatures intact"""
+    import aiohttp
+    path = (await c.ws(type="echo_local/ui_session", echo=node))["path"]
+    check(path.startswith("/api/echo_local/ui/") and len(path.split("/")[4]) == 64, f"a session for the frame ({path[:30]}...)")
+    async with session.get(f"{hr.HA}{path}") as r:
+        page = await r.text()
+        check(r.status == 200 and '<script src="app.js">' in page, f"  the page through Home Assistant, no login needed in the frame ({r.status})")
+        check(r.headers.get("Content-Security-Policy") == "frame-ancestors 'self'" and r.headers.get("X-Content-Type-Options") == "nosniff",
+              "  framed by Home Assistant's own pages only")
+    async with session.get(f"{hr.HA}{path}app.js", auto_decompress=False) as r:
+        raw = await r.read()
+        check(r.status == 200 and r.headers.get("Content-Encoding") == "gzip" and raw[:2] == b"\x1f\x8b", f"  its script, gzip'd as the Echo serves it ({r.status})")
+
+    class Proxied(m.Echo):
+        @property
+        def base(self): return hr.HA + path.rstrip("/")
+    p = Proxied(session, "127.0.0.1", 0, let_in.key)
+    await p.get_hello()
+    st = await p.state()                 # call(): the answer's X-HM-Mac checked against the Echo's key
+    check(st.get("device", {}).get("node") == node, "  a signed call through it: the Echo's own signature on the answer")
+    try: await p.call("GET", "/api/artifact/read/sound/a%20b%2Fc/0/16"); enc = "answered"
+    except m.EchoAuthError: enc = "signature refused"
+    except m.EchoError as x: enc = f"answered ({x})"
+    check(enc.startswith("answered"), f"  a path with encoded characters signed as the page sent it ({enc})")
+    async with session.get(f"{hr.HA}/api/echo_local/ui/{'0' * 64}/api/hello") as r:
+        check(r.status == 404, f"  a session that is none: 404 ({r.status})")
+    if user_token:
+        u = hr.Client(session, user_token); await u.ws_open()
+        try: await u.ws(type="echo_local/ui_session", echo=node); got = "a session"
+        except RuntimeError: got = "refused"
+        check(got == "refused", "  no session for a user who is not an administrator")
 
 
 async def call_check(c, session, node, e):

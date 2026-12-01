@@ -26,6 +26,14 @@ function myKey() {
 }
 const me = myKey();
 
+// Where this page was served from: '' straight from the Echo, or a proxy's prefix (Echo Local's panel in Home
+// Assistant: /api/echo_local/ui/<session>), under which the Echo's own paths are asked for.  Signatures stay over the
+// Echo's own path: the proxy hands the request on as it came
+const HERE = location.pathname.replace(/\/[^/]*$/, '');
+const PROXIED = HERE !== '';
+// this Echo's address as others reach it (behind the proxy, location is Home Assistant's)
+const selfHost = () => (PROXIED && typeof state !== 'undefined' && state && state.wifi && state.wifi.ip) || location.hostname;
+
 // An Echo the page talks to: base URL ('' = the one that served the page) and its key
 class Echo {
   constructor(base, hello) {
@@ -49,11 +57,12 @@ class Echo {
   // Returns { bytes, text(), json() } once the answer's signature checks out.  Errors: 'login' (not approved here), 'old'
   // (an Echo whose answers are not signed yet: update it), 'forged', or the Echo's own words.
   // signal: an AbortSignal that gives up on it (within())
+  url(path) { return (this.base || HERE) + path; }
   async call(method, path, body = '', signal = undefined) {
     const ctr = String(this.nextCtr()), raw = typeof body === 'function' ? body(ctr) : body;
     const b = typeof raw === 'string' ? enc.encode(raw) : raw;
     const mac = blake2b(16, this.k, cat(enc.encode(`${method}\n${path}\n${ctr}\n`), b));
-    const r = await fetch(this.base + path, { method, body: method === 'POST' ? b : undefined, signal,
+    const r = await fetch(this.url(path), { method, body: method === 'POST' ? b : undefined, signal,
       headers: { 'X-HM-Pub': hex(me.pub), 'X-HM-Ctr': ctr, 'X-HM-Mac': hex(mac) } });
     if (r.status === 401) throw new Error('login');
     const bytes = new Uint8Array(await r.arrayBuffer()), got = r.headers.get('X-HM-Mac');
@@ -64,15 +73,15 @@ class Echo {
   }
   // 'approved' | 'waiting' | 'refused'; this.asked has the answer whole (why a login was refused: web.c login_ask)
   async login() {
-    const r = await fetch(this.base + '/api/login', { method: 'POST', body: `${hex(me.pub)} ${browserLabel()}` });
+    const r = await fetch(this.url('/api/login'), { method: 'POST', body: `${hex(me.pub)} ${browserLabel()}` });
     this.asked = await r.json();
     return this.asked.login;
   }
   // Echos of one network trust each other: let in here because `via` (an Echo this browser is approved on) vouches
-  async nonce() { return (await (await fetch(this.base + '/api/vouch/nonce', { method: 'POST', body: hex(me.pub) })).json()).nonce; }
+  async nonce() { return (await (await fetch(this.url('/api/vouch/nonce'), { method: 'POST', body: hex(me.pub) })).json()).nonce; }
   async voucherLogin(nonce, v) {
     const body = `${hex(me.pub)} ${nonce} ${v.voucher} ${hex(enc.encode(v.via))} ${browserLabel()}`;
-    return (await (await fetch(this.base + '/api/vouch/login', { method: 'POST', body })).json()).login;
+    return (await (await fetch(this.url('/api/vouch/login'), { method: 'POST', body })).json()).login;
   }
   async through(via) {
     const n = await this.nonce();
@@ -594,7 +603,7 @@ async function start() {
   let hello = null;
   for (let i = 0; !hello; i++) {
     try {
-      const r = await fetch('/api/hello'), j = r.ok ? await r.json() : null;
+      const r = await fetch(HERE + '/api/hello'), j = r.ok ? await r.json() : null;
       if (!j || !j.pub) throw new Error(`the Echo answered ${r.status}`);       // a proxy's error page, say
       hello = j;
     } catch (e) {
@@ -657,7 +666,8 @@ function askFrame(hello) {
 // small window, asks you, and sends the voucher back here (postMessage).
 function renderThrough(members) {
   const box = $('through'); box.innerHTML = '';
-  if (!members.length) return;
+  // (behind Echo Local's proxy the panel lets the page in itself; the other Echo's window could not answer this origin)
+  if (!members.length || PROXIED) return;
   box.append(h('p', { class: 'or' }, h('span', {}, 'or, if this browser is logged in on another of your Echos')));
   for (const m of members) box.append(h('button', { class: 'big', style: 'margin-top:8px', onclick: () => askThrough(m) }, `Log in through ${m.node}`));
 }
@@ -1802,7 +1812,7 @@ function renderOverview() {
   keepFocus(ovTiles, () => ovTiles.replaceChildren(...[
     tile('ha', 'Home Assistant', state.ha ? 'Connected' : 'Not connected', state.ha ? 'Requests go through' : 'The Echo cannot answer requests', null, state.ha ? 'ok' : 'bad'),
     engine !== undefined ? tile('ear', 'Wake word engine', (CHOICE_NAMES.wake_engine || {})[engine] || engine, null, '#/wake') : null,
-    tile('wifi', 'Wi-Fi', w && w.ssid ? w.ssid : 'Not known yet', (w && w.ip) || location.hostname, '#/system/wifi'),
+    tile('wifi', 'Wi-Fi', w && w.ssid ? w.ssid : 'Not known yet', (w && w.ip) || selfHost(), '#/system/wifi'),
     tile('sliders', 'Firmware', state.device.version, up !== undefined ? `Online updates: ${(CHOICE_NAMES.online_updates || {})[up] || up}` : null, '#/system/online_updates'),
     d.soc_temp !== null || d.cpu !== null ? tile('wave', d.soc_temp !== null ? 'Chip temperature' : 'CPU', d.soc_temp !== null ? `${Math.round(d.soc_temp)} °C` : `${d.cpu} %`,
       d.soc_temp !== null && d.cpu !== null ? `CPU ${d.cpu} %` : null) : null].filter(Boolean)));
@@ -2353,7 +2363,9 @@ function knownIps() {
   if (a) for (const m of [...a.members, ...(a.others || [])]) if (m.ip) ips.add(m.ip);
   return ips;
 }
-const unseen = () => [...knownIps()].some((ip) => { const b = baseOf(ip); return b !== location.origin && !selfAt.has(b) && !others.has(b); });
+// this Echo's own address among the others' (behind the proxy location.origin is Home Assistant's: its address then)
+const isSelf = (b) => b === location.origin || selfAt.has(b) || (PROXIED && b === baseOf(selfHost()));
+const unseen = () => [...knownIps()].some((ip) => { const b = baseOf(ip); return !isSelf(b) && !others.has(b); });
 
 // One round at a time; a call during a round gets one more after it, so what a login or a copy changed shows
 function refreshDevices() {
@@ -2374,7 +2386,7 @@ async function scanDevices() {
   for (const [base, d] of others) if (!ips.has(d.ip)) others.delete(base);     // moved, or added by hand and removed
   for (const ip of ips) {
     const base = baseOf(ip);
-    if (base === location.origin || selfAt.has(base)) continue;
+    if (isSelf(base)) continue;
     if (!others.has(base)) others.set(base, { ip });
     jobs.push(probe(base).finally(() => { renderDevices(); renderAttention(); }));     // (the other Echos' notes of copied plugins: on every page that polls them)
   }
@@ -2461,7 +2473,7 @@ function drawDevices() {
   devBox.innerHTML = '';
   const a = state.arbitration;
   devBox.append(h('div', { class: 'echo me' }, h('span', { class: 'mini-puck on' }),
-    h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, echo.hello.name), echo.hello.note ? h('div', { class: 'echo-note' }, echo.hello.note) : null, h('div', { class: 'echo-addr' }, location.host)),
+    h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, echo.hello.name), echo.hello.note ? h('div', { class: 'echo-note' }, echo.hello.note) : null, h('div', { class: 'echo-addr' }, PROXIED ? `${selfHost()}:${echoPort()}` : location.host)),
       h('div', { class: 'echo-meta' }, h('span', { class: 'badge acc' }, 'This Echo'), a && !a.arbitrates ? h('span', { class: 'badge' }, 'Arbitration off')
         : a && a.mode === 'kiosk' ? h('span', { class: 'badge' }, 'Kiosk Satellite mode') : null,
         state.dropin && state.dropin.state !== 'idle' ? h('span', { class: 'badge ok' }, icon('talk'), `Drop In ${DROPIN_WORDS[state.dropin.state]} ${state.dropin.peer}`) : null),
@@ -3073,14 +3085,14 @@ async function sendArt(to, art, read, step) {
 // every 2 s and installs before it restarts, so for seconds the old process still answers: taken for the new one, the
 // page reloaded into its exit ("Failed to fetch", an Echo 2 on 2026-10-25).  A build without the id: 3 s, as before
 async function startOf(e) {                     // the start that answers now, before something restarts it
-  try { e.hello.start = (await (await fetch(e.base + '/api/hello', { signal: within(5000) })).json()).start; } catch (err) { /* the one known */ }
+  try { e.hello.start = (await (await fetch(e.url('/api/hello'), { signal: within(5000) })).json()).start; } catch (err) { /* the one known */ }
   return e.hello.start;
 }
 async function waitBack(e, was = e.hello.start) {
   await new Promise((r) => setTimeout(r, was ? 500 : 3000));
   for (let i = 0; i < (was ? 90 : 40); i++) {
     try {
-      const h = await (await fetch(e.base + '/api/hello', { signal: within(5000) })).json();
+      const h = await (await fetch(e.url('/api/hello'), { signal: within(5000) })).json();
       if (!was || (h.start && h.start !== was)) { e.hello.start = h.start; return true; }
     } catch (err) { /* still restarting */ }
     await new Promise((r) => setTimeout(r, 1000));
