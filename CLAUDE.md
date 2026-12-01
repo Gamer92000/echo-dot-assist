@@ -290,7 +290,11 @@ signed in the `release` job only (secret `RELEASE_SIGNING_KEY` of the GitHub env
 build jobs sign with a throwaway key) with the release key (base64 of `secrets/release.key`; public half `keys/release.pub`,
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
-own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  No key may be of small order
+own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The Echo Dot 5's release has a
+third file, `hassmic-cannoli-overlay.zip`: its layer for firebreak, which roots a Dot 5 with nothing to build and bakes
+the layer in (`scripts/overlay.py` from the bundle: the bundle's files, the release key's public half as
+`update.pub`, the Dot's SELinux chain with the mirror script; the release job holds its own to the build job's as the bundle's; cannoli's content ID hashes the
+layer; `tests/overlay_test.py`; `devices/cannoli/README.md`).  No key may be of small order
 (`src/include/edkey.h` `ed_key_weak`: the null signature verifies under it for every text; Monocypher's check is
 cofactored): the Makefile refuses one (`key_bad`, through `scripts/otatool.py` `weak()`, which also refuses every
 encoding `decode()` does not read: six Monocypher reads as small order; no python3: no key passes), and every place

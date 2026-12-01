@@ -97,6 +97,7 @@ TESTS = [
     ("screen-words", [PY, "tests/fake_screen_words.py"]),
     ("ma-api", [PY, "tests/fake_ma_api.py"]),
     ("otatool", ["sh", "tests/otatool_test.sh"]),
+    ("overlay", [PY, "tests/overlay_test.py"]),
 ]
 # what a test needs from the network, made here before the namespaces (each a no-op once done); a test whose setup
 # failed says so itself

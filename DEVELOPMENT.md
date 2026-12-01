@@ -265,7 +265,8 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes.
+to `release` always publishes. On the Echo Dot 5 the ID is that of its firebreak layer (below), the bundle's files with
+the policy files: a rule or the mirror script changed publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -280,6 +281,16 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
+
+The Echo Dot 5 (`cannoli`) has a third file, `hassmic-cannoli-overlay.zip`: its layer for firebreak
+(`scripts/overlay.py`, [its page](devices/cannoli/README.md)), the bundle's files with the update key and the SELinux
+chain, packed again by the release job and held to the build job's as the bundle is (`cannoli.overlay-sha256`). It is
+not signed: firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
+on, so it is code from this release like the bundle, and is to come from a release that is trusted. Its `update.pub`
+is the key the bundle is signed with, so a Dot takes what its builder signs afterwards: for a released bundle the
+release key's public half (`RELEASE_PUB`, which CI names), for a bundle of an owner's own, signed with their
+`secrets/update.key`, their `secrets/update.pub`, which `scripts/overlay.py` takes by itself when it verifies the
+bundle's signature.
 
 Plugins are not in hassmic's releases, official ones neither: each plugin's own repository releases its package,
 and the plugin index (`hassmic-plugins`) lists it and publishes it with its listing, signed by the index key

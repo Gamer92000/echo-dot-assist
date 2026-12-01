@@ -7,6 +7,9 @@
 # with version 0.  Packing is deterministic (version line, then each file's name, mode, size and bytes) and builds repeat
 # byte for byte (Wi-Fi motion's module at the same path only, as in CI: its debug info names the build folder); the key
 # is a throwaway, since only the bundle is hashed, not its signature.
+# On the Echo Dot 5 (cannoli) what CI publishes besides the bundle is firebreak's layer (scripts/overlay.py): the bundle's
+# files, the release key and the policy files, so the layer is hashed there, and a change to a rule or to the mirror
+# script publishes too.
 set -e
 cd "$(dirname "$0")/.."
 . scripts/lib/device.sh; device_load
@@ -17,4 +20,9 @@ find $OUT -maxdepth 1 -type f ! -name hassmic ! -name 'hassmic.bundle*' -exec cp
 make -s DEVICE=$DEVICE RELEASE=1 OUT=$N VERSION=0 BUILD=0 BUILD_TIME=0 "$@" $N/hassmic >&2
 python3 scripts/otatool.py keygen $N/throwaway.key $N/throwaway.pub > /dev/null
 BUNDLE_FROM=$N scripts/bundle.sh $N/throwaway.key 0 > /dev/null
-sha256sum $N/hassmic.bundle | cut -d' ' -f1
+if [ "$DEVICE" = cannoli ]; then
+    scripts/overlay.py pack $N/hassmic.bundle $N/overlay.zip "$RELEASE_PUB" > /dev/null
+    sha256sum $N/overlay.zip | cut -d' ' -f1
+else
+    sha256sum $N/hassmic.bundle | cut -d' ' -f1
+fi
