@@ -19,7 +19,7 @@ WorkSource)V.  Output is shaped like wpa_cli's, so scripts/device/wifi.sh can se
     list_networks                   the configured networks, wpa_cli list_networks's shape
     keys                            id, a tab, the stored preSharedKey as it is (- for none), per network:
                                     root reads it to put a key back that an add of the same name replaced
-    scan_results                    bssid / frequency / signal level / flags / ssid
+    scan_results                    bssid / frequency / signal level / flags / ssid (escaped as wpa_cli's)
     scan                            OK when the framework took it (wpa_cli scan)
     add <ssid hex> <psk|->          addOrUpdateNetwork, prints the network id; psk = the WPA PSK itself
                                     (64 hex digits, as wifi.c derives it), - = open
@@ -146,7 +146,10 @@ The Java source it stands for:
                 Object s = "";
                 s = cat(s, fget(r, "BSSID")); s = cat(s, "\\t"); s = cat(s, fget(r, "frequency")); s = cat(s, "\\t");
                 s = cat(s, fget(r, "level")); s = cat(s, "\\t");
-                s = cat(s, fget(r, "capabilities")); s = cat(s, "\\t"); s = cat(s, fget(r, "SSID"));
+                s = cat(s, fget(r, "capabilities")); s = cat(s, "\\t");
+                String n = (String) fget(r, "SSID");          // escaped as wpa_cli does: the last field (issue #252)
+                if (n != null) n = n.replace("\\\\", "\\\\\\\\").replace("\\t", "\\\\t").replace("\\n", "\\\\n").replace("\\r", "\\\\r");
+                s = cat(s, n);
                 p(s);
             }
         }
@@ -694,8 +697,8 @@ def emit():
         m.append(("keys", c))
 
     def scanres():
-        # w=0 rs=1 it=2 r=3 s=4 t=5 u=6
-        c = Code(7, 1)
+        # w=0 rs=1 it=2 r=3 s=4 t=5 u=6 v=7
+        c = Code(8, 1)
         c.const_string(2, "getScanResults")
         c.const_string(3, "java.lang.String")
         c.invoke(STATIC, "pkg", []); c.move_result(4, True)
@@ -710,6 +713,16 @@ def emit():
         c.const_string(4, "")
         for f in ("BSSID", "frequency", "level", "capabilities", "SSID"):
             c.const_string(5, f); c.invoke(STATIC, "fget", [3, 5]); c.move_result(6, True)
+            if f == "SSID":
+                # escaped as wpa_cli's printf_encode does, the escapes wifi.c's wpa_unescape reads: the SSID is
+                # the line's last field (issue #252), so a tab in a name must not split it, and a backslash in
+                # one was read as an escape.  ScanResult.SSID is the name as text ("" hidden); a null passes as before
+                c.ifz(IFEQZ, 6, "nossid")
+                c.check_cast(6, STR)
+                for a, b in (("\\", "\\\\"), ("\t", "\\t"), ("\n", "\\n"), ("\r", "\\r")):
+                    c.const_string(5, a); c.const_string(7, b)
+                    c.invoke(VIRT, "str.repl", [6, 5, 7]); c.move_result(6, True)
+                c.label("nossid")
             c.invoke(STATIC, "cat", [4, 6]); c.move_result(4, True)
             if f != "SSID":
                 c.const_string(5, "\t")

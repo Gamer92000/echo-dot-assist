@@ -443,7 +443,7 @@ static int scan_read(struct wifi_net *nets, int max, unsigned *sid)
     while (fgets(line, sizeof line, f)) {
         /* bssid, frequency, signal, flags, then the SSID as the LAST field: the Dot 5's wpa_supplicant prints a
          * country_code column ("US ") before it (issue #252: every name picked there was "US \tname").  The SSID
-         * itself never holds a tab, wpa_supplicant writes one as \t */
+         * itself never holds a tab: wpa_cli writes one as \t, and so does wifictl.dex (the Android models) */
         char *fld[8], *s = line; int i;
         line[strcspn(line, "\r\n")] = 0;
         if (sscanf(line, "id %u", sid) == 1) continue;
