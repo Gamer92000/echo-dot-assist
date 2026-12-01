@@ -3450,6 +3450,18 @@ async function apkRemove(pkg, card) {
 // frame opens the admin's port with it once, and the Echo's answer there puts the app's login where the admin looks for
 // it ("ks_token:/ks/", its static/core.js) and keeps a session for that browser.  The password is the one Echo Local set
 // (Home Assistant), or one typed here: sent sealed, kept on the Echo, never shown again.
+// Under Echo Local's proxy (HERE = <Home Assistant>/api/echo_local/ui/<session>) the admin comes through Home Assistant
+// too, on the same session's /ks/ path (proxy.py KsView): Home Assistant takes the ticket and keeps the session itself,
+// and gives the page the app's login in a storage of its own (an opaque origin has none); the browser holds no ticket
+// (and could not frame http://<echo>:28939 from an HTTPS page).  Its status says why not where it cannot log in.
+const ksProxy = () => { const m = /^(.*\/api\/echo_local\/)ui\/([0-9a-f]{64})$/.exec(HERE); return m ? `${m[1]}ks/${m[2]}/` : null; };
+async function ksUrl() {
+  const px = ksProxy();
+  if (!px) return ksTicketUrl();
+  const d = await (await fetch(px + 'status', { cache: 'no-store' })).json();
+  if (!d.ok) throw new Error(d.error || 'not logged in');
+  return new URL(px + 'ks/', location.href).href;
+}
 async function ksTicketUrl() {
   const d = (await echo.call('POST', '/api/kiosk/admin-ticket', '')).json();
   let host = location.hostname;
@@ -3465,7 +3477,7 @@ function buildKiosk(el) {
     h('div', { style: 'display:flex;gap:8px;align-items:center' }, pw, h('button', { class: 'small', onclick: () => save() }, 'Save')));
   const open = h('button', { class: 'small', onclick: async () => {
     const w = window.open('', '_blank');               // now, in the click: a window opened after the wait is blocked
-    try { const u = await ksTicketUrl(); if (w) { w.opener = null; w.location = u; } }
+    try { const u = await ksUrl(); if (w) { w.opener = null; w.location = u; } }
     catch (e) { if (w) w.close(); toast(errText(e)); }
   } }, 'Open in a tab ↗');
   el.append(h('div', { class: 'card ks-card' },
@@ -3475,7 +3487,7 @@ function buildKiosk(el) {
   async function login() {
     msg.textContent = 'Logging in to Kiosk Satellite…';
     let url = null, why = '';
-    try { url = await ksTicketUrl(); } catch (e) { why = e.message; }
+    try { url = await ksUrl(); } catch (e) { why = e.message; }
     if (!url) {
       msg.textContent = why === 'no password' || why === 'refused' ? '' : 'Not logged in: ' + errText(new Error(why));
       form.classList.toggle('hidden', !(why === 'no password' || why === 'refused'));

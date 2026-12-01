@@ -798,6 +798,21 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   credentials, OPTIONS answered there; no storage there, so a new browser key per load, let in by the panel
   (`/api/clients/add`, 8 such framed keys at most).  web/app.js under a prefix: `HERE`, `Echo.url()`, `selfHost`.
   `tests/ha_real_echo_local.py` (headless Chrome where there is one).
+  Kiosk Satellite's admin in that frame comes the same way (`KsView`, `/api/echo_local/ks/<session>/`): Home Assistant
+  takes the Echo's ticket and keeps the `hmks` cookie and the app's token per entry (a ticket again on web.c's 403);
+  no cookie crosses either way; the admin's HTML gets an in-memory localStorage/sessionStorage first in its `<head>`,
+  the token under `ks_token:/ks/` and the served path's key; the app's CSP is dropped (it refused that script); its
+  websocket proxied.  No frame-ancestors or X-Frame-Options there: its parent, the sandboxed page, is an opaque origin
+  and Chrome refuses every source of either for it, so its answers go out prepared (Home Assistant's middleware adds
+  X-Frame-Options to the rest).  web/app.js `ksUrl` (its `status` first, no ticket in the browser).
+- **Kiosk Satellite's admin** (web.c `ks_conn`, the Shows with the app; `tests/fake_web_kiosk_admin.py`): the app's
+  remote admin (127.0.0.1:2324) handed through on a port of its own, 28939 (`HASSMIC_KS_ADMIN_PORT`), never the
+  settings page's origin, whose localStorage holds the browser's key.  Signed `POST /api/kiosk/admin-ticket`: hassmic
+  logs in with the password Echo Local set (`state/kiosk-admin`, `/api/kiosk/password`) and answers a one-time ticket
+  (60 s); `GET /ks/?ticket=` there answers a cookie `hmks` (HttpOnly, SameSite=Strict, 8 sessions, 12 h idle) and a
+  page that puts the app's token in `ks_token:/ks/`; anything else without a session is 403 before a byte reaches the
+  app, and nothing goes to 2324 unless every listener there is the app's uid (`ks_owner_ok`, `procnet_listener_is`;
+  `HASSMIC_KS_UID`).  Framed by the settings page alone (`ks_csp`), the app's X-Frame-Options and frame-ancestors out.
 - **Amazon downloads** (`davs.c` + `dha.c`): the settings page's "Download from Amazon".  `dha.c` builds the device
   attestation token `/auth/register` needs, in the two shapes Amazon's MAPs make: a drvV1 JWT (biscuit, radar; RSA
   keymaster through `libacehal_dha.so`, dlopen'd, needs group drmrpc) or donut's drvV3 token around the dhav2

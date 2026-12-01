@@ -6954,8 +6954,21 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
       byte reaches the app; `frame-ancestors http://<Host>:28931` in place of the app's X-Frame-Options;
       X-Forwarded-For; 8 connections of its own (the listener waits for a place), a head in 10 s; 28931 back to 8.
       Nothing goes to 2324 (the password neither) unless every listener on it is the app's uid (`procnet.c`,
-      `apps_uid`).  `tests/fake_web_kiosk_admin.py`.  Not yet: Echo Local's panel (Home Assistant's origin above the
-      settings page) cannot show the nested admin until the panel proxies it through Home Assistant.
+      `apps_uid`).  `tests/fake_web_kiosk_admin.py`.
+- [x] Kiosk Satellite's admin in Echo Local's panel (2026-12-01): through Home Assistant on the settings page's
+      session, `proxy.py` `KsView` at `/api/echo_local/ks/<session>/` (the panel is HTTPS-able, a frame of
+      http://<echo>:28939 was mixed content).  Home Assistant takes the ticket itself (the entry's client) and keeps
+      the cookie and the app's token per entry, a ticket again on web.c's 403; no cookie crosses; the admin's HTML gets
+      an in-memory localStorage/sessionStorage first in its `<head>` holding the token under `ks_token:/ks/` and the
+      served path's key (an opaque origin has no storage); the app's CSP dropped (it refused that script); its
+      websocket proxied.  No frame-ancestors or X-Frame-Options on it: measured in headless Chrome, a frame whose
+      parent is an opaque origin (the sandboxed settings page) is refused under every frame-ancestors source ('self',
+      the origin, `*`) and under X-Frame-Options SAMEORIGIN, which Home Assistant's middleware adds to every answer it
+      gets unprepared (so all of KsView's go out prepared).  web/app.js `ksUrl`: under the proxy the frame is
+      `<prefix>/ks/<session>/ks/` after its `status`, no ticket in the browser.  `tests/ha_real_echo_local.py`
+      (aiohttp and headless Chrome: the stand-in admin's page reads its token and asks the app's API from inside the
+      sandboxed settings page).  Not checked against the real app's admin (its core.js's storage key is from its
+      source, both keys are seeded).
 - [x] Root's grants to Kiosk Satellite by signer, not by name: main.sh `kiosk_signed` compares the `<cert key=...>`
       PackageManager recorded for the package (or, where the key went with an earlier package of the same signer,
       the one of its index) with `KIOSK_CERT_DER` byte for byte (the Echo has sha1sum only; the DER is 809 bytes,

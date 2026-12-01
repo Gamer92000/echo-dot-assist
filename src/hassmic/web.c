@@ -1460,8 +1460,9 @@ static int kiosk_app(void)
  * Then the request is handed through as it came, the path less "/ks", the client's address as X-Forwarded-For, to
  * 127.0.0.1:KS_PORT, and the connection is a pipe from then on (its websocket too).  Its own connections (KS_CONN_MAX,
  * a head in KS_HEAD_MS) keep strangers from taking this page's.  The answers may be framed by the settings page alone
- * (ks_csp).  Echo Local's panel in Home Assistant shows the settings page under Home Assistant's origin, so the admin
- * cannot show nested in it until the panel proxies it through Home Assistant as well (planned). */
+ * (ks_csp).  Echo Local's panel in Home Assistant shows the settings page through Home Assistant, and the admin in it
+ * comes through Home Assistant as well (custom_components/echo_local/proxy.py KsView: it takes the ticket itself and
+ * keeps this session's cookie; this page's answer to a ticket is what it reads the app's token from). */
 #define KS_PORT "2324"
 #define KS_ADMIN_PORT 28939
 #define KS_CONN_MAX   8             /* the admin loads ~70 script modules a few at a time and keeps a websocket: the */

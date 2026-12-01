@@ -25,7 +25,9 @@ no browser waits for the Echo's button. The page comes through Home Assistant (`
 add-on's ingress), so it shows over HTTPS, from outside your network and in the Home Assistant app too: a session is
 an administrator's, for one Echo, and ends after 12 hours unused or when Home Assistant restarts. The frame is
 sandboxed in an origin of its own: the Echo's page reaches nothing of Home Assistant's, and makes a new browser key
-at each load, which the panel lets in. Calls from the page
+at each load, which the panel lets in. Kiosk Satellite's own admin on an Echo Show's Screen page comes through Home
+Assistant too (`/api/echo_local/ks/<session>/`): Home Assistant logs in to it for the page, with the password it set,
+and keeps that login itself. Calls from the page
 to your other Echos still go to them directly (plain HTTP: not from a page opened over HTTPS). **Open in a tab** opens
 the Echo's own address.
 

@@ -18,7 +18,7 @@ What protects an Echo running hassmic, and where that ends. Nobody has audited a
 
 What the Echo itself grants the app (its permissions, device admin, the update helper, its internet, its ports 2324 and 6053, the admin password Echo Local set) goes only to an install signed by the app's developer: root compares the certificate Android recorded for the package (`packages.xml`) with the one pinned in `main.sh`, byte for byte, at every look; an app of that name signed by anyone else gets none of it. Not tried on an Echo yet (PLAN.md).
 
-**The app's admin through the settings page** is served on a port of its own, 28939, not on the settings page's 28931: there it would share the page's origin, and with it the storage where your browser keeps the key that signs its requests to the Echo, with whatever the app serves. On 28939 a request reaches the app only with a session the settings page started (a one-time ticket from a signed request, good for a minute; then a cookie, HttpOnly and SameSite=Strict, kept in the Echo's memory, 12 hours idle at most, 8 at once), and only while what listens on 2324 is Kiosk Satellite's own uid; the app's answers may be framed by the settings page alone. Cookies are not kept apart by port: the settings page uses none, and the session's cannot be read by a script. The app's login (its token) is handed to that browser for the app's own page, which keeps it in that origin's storage, as the app's own admin page does when you log in there. Echo Local's panel in Home Assistant cannot show this admin inside it yet (the settings page there is under Home Assistant's origin).
+**The app's admin through the settings page** is served on a port of its own, 28939, not on the settings page's 28931: there it would share the page's origin, and with it the storage where your browser keeps the key that signs its requests to the Echo, with whatever the app serves. On 28939 a request reaches the app only with a session the settings page started (a one-time ticket from a signed request, good for a minute; then a cookie, HttpOnly and SameSite=Strict, kept in the Echo's memory, 12 hours idle at most, 8 at once), and only while what listens on 2324 is Kiosk Satellite's own uid; the app's answers may be framed by the settings page alone. Cookies are not kept apart by port: the settings page uses none, and the session's cannot be read by a script. The app's login (its token) is handed to that browser for the app's own page, which keeps it in that origin's storage, as the app's own admin page does when you log in there. In Echo Local's panel the admin comes through Home Assistant instead (below, Echo Local).
 
 Put the Echo on a network without internet as a second layer.
 
@@ -999,6 +999,18 @@ Echo, or can change what passes between Home Assistant and the Echo on your netw
 before the proxy. The cost: no storage in an opaque origin, so the page makes a new browser key at every load, which
 the panel lets in; the 8 framed keys at a time bound that, the oldest going first, never a browser of the button's
 or Echo Local's own.
+
+**Kiosk Satellite's admin in the panel** comes the same way, on the same session (`/api/echo_local/ks/<session>/`):
+the browser holds no ticket and no cookie of the Echo's. Home Assistant asks the Echo for a ticket with Echo Local's
+own key, takes it on the admin's port itself and keeps that session's cookie and the app's login token in its memory,
+one per Echo, handing on to the admin's port only the request headers the admin's page uses (its own login among
+them) and never a cookie either way. The admin's page needs its login in its storage, which an opaque origin has
+none of: the proxy puts a script first in that page's HTML that gives it a storage in memory holding the app's token,
+so the token reaches whoever holds the session's path, as it reaches any browser the settings page shows the admin to.
+The app's own Content-Security-Policy is not handed on (it would refuse that script); the page is sandboxed like the
+settings page instead. It carries no `frame-ancestors` and no `X-Frame-Options`: its parent, the sandboxed settings
+page, is an opaque origin, and no source of either lets a browser frame anything there (Chrome refused `'self'`, the
+origin by name and `*`); whoever could frame it holds the session's path, which opens it outright as well.
 
 The Home Assistant login Echo Local makes for the Echo Show's apps (Kiosk Satellite, the home app) is valid 90 days
 and renewed at every start of the entry; the one before it stays until the next renewal (an app that could not be

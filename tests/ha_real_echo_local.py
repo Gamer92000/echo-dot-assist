@@ -13,7 +13,11 @@ sets up by itself:
 - the panel's commands: the list, a browser key let in (it then reads the Echo's state signed), refused for a key that
   is no key;
 - Drop In from a dashboard: the card's websocket (call.py) to the Echo's /api/call, a tone up that plays on its Voip
-  stream, its microphone down, the hang-up; the Echo screen's own user refused.
+  stream, its microphone down, the hang-up; the Echo screen's own user refused;
+- the settings page through Home Assistant (proxy.py), and Kiosk Satellite's admin in it through Home Assistant too
+  (/api/echo_local/ks/<session>/: Home Assistant takes the Echo's ticket itself, no cookie reaches the browser, the
+  page's HTML carries the app's login in a storage of its own; its API and websocket through; a ticket again once the
+  Echo forgot the session); in headless Chrome the admin framed inside the sandboxed page, its login read there.
 
 Same isolation and Home Assistant as tests/ha_real_dropin.py (build/ha-venv, unshare -rn)."""
 import asyncio, base64, hashlib, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile
@@ -35,17 +39,32 @@ def api_module():
     return m
 
 
+# the admin's page, as the app's: its login read from localStorage under the path it was served under (and /ks/'s),
+# its API asked relative to that path; what it found posted to its parent, over and over (the settings page that
+# frames it is built at once, before the test listens)
+KS_PAGE = ("<!doctype html><html><head><title>Kiosk Satellite Remote</title><script>(async () => {"
+           "const r = { origin: self.origin }; try { const b = location.pathname.replace(/[^/]*$/, '');"
+           " const t = localStorage.getItem('ks_token:/ks/'); r.token = t; r.keyed = localStorage.getItem('ks_token:' + b) === t;"
+           " r.settings = await (await fetch(b + 'api/settings', { headers: { Authorization: 'Bearer ' + t } })).json();"
+           " } catch (e) { r.error = String(e); }"
+           " setInterval(() => parent.postMessage({ type: 'ks-test', r }, '*'), 300); })();</script></head>"
+           "<body>Kiosk Satellite's admin</body></html>")
+
+
 class FakeKiosk:
-    """Kiosk Satellite's remote API as far as Echo Local uses it (docs: kiosksatellite.com/docs/remote-api/)"""
+    """Kiosk Satellite's remote API as far as Echo Local uses it (docs: kiosksatellite.com/docs/remote-api/), and its
+    admin's page and websocket as far as the frame goes"""
     def __init__(self):
         self.password = None
         self.values = {"ha.url": "", "ha.token": "", "ha.auto_login": False, "voice.enabled": True, "remote.enabled": False,
                        "browser.start_url": ""}
-        self.tokens, self.commands, self.patches = set(), [], []
+        self.tokens, self.commands, self.patches, self.cookies, self.ws_got = set(), [], [], [], []
 
     async def start(self):
         from aiohttp import web
         app = web.Application()
+        app.router.add_get("/", self.page)
+        app.router.add_get("/api/ws", self.ws)
         app.router.add_post("/api/login", self.login)
         app.router.add_get("/api/settings", self.get)
         app.router.add_patch("/api/settings", self.patch)
@@ -54,7 +73,25 @@ class FakeKiosk:
         await web.TCPSite(self.runner, "127.0.0.1", 2324).start()
 
     def authed(self, req):
+        self.cookies.append(req.headers.get("Cookie"))
         return req.headers.get("Authorization", "")[7:] in self.tokens
+
+    async def page(self, req):
+        from aiohttp import web
+        self.cookies.append(req.headers.get("Cookie"))
+        # the app's own framing rules, a cookie of its own, and a CSP that would refuse every inline script
+        return web.Response(text=KS_PAGE, content_type="text/html",
+                            headers={"X-Frame-Options": "SAMEORIGIN", "Set-Cookie": "ks_app=1; Path=/",
+                                     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'"})
+
+    async def ws(self, req):
+        from aiohttp import web, WSMsgType
+        if req.query.get("token") not in self.tokens: return web.Response(status=401)
+        w = web.WebSocketResponse(); await w.prepare(req)
+        await w.send_str(json.dumps({"type": "hello"}))
+        async for msg in w:
+            if msg.type == WSMsgType.TEXT: self.ws_got.append(msg.data); await w.send_str("echo " + msg.data)
+        return w
 
     async def login(self, req):
         from aiohttp import web
@@ -141,6 +178,8 @@ async def run(tmp):
     os.unlink(os.path.join(e.state, "api_key"))         # no key: ESPHome's flow connects without one
     kmark = os.path.join(tmp, "kiosk-app"); open(kmark, "w").close()
     os.environ["HASSMIC_KIOSK_APP"] = kmark               # (hr.Echo's env is os.environ's)
+    kuid = os.path.join(tmp, "ks-uid"); open(kuid, "w").write(f"{os.getuid()}\n")
+    os.environ["HASSMIC_KS_UID"] = kuid                   # what listens on 2324 is "the app's" uid: this test's own
     ks = FakeKiosk(); await ks.start()
     root = asyncio.ensure_future(fake_root(e.state, ks))
     halog = open(os.path.join(tmp, "ha.log"), "w")
@@ -232,7 +271,8 @@ async def run(tmp):
 
             # the settings page through Home Assistant (proxy.py): a session of the admin's, the page and a signed call
             await proxy_check(c, session, el["echo"], more[-1], m, ks.values["ha.token"] if show else None)
-            await browser_check(session, el["echo"], e, tmp)
+            if show: await ks_proxy_check(c, session, el["echo"], ks, more[-1], e)
+            await browser_check(session, el["echo"], e, tmp, ks if show else None)
 
             # Drop In from a dashboard: the card's websocket (call.py) through to the Echo (web.c /api/call)
             async with session.get(f"{hr.HA}/echo_local/echo-local-call-card.js") as r:
@@ -296,7 +336,65 @@ class Cdp:
         return None if "exceptionDetails" in r else r["result"].get("value")
 
 
-async def browser_check(session, node, e, tmp):
+async def ks_proxy_check(c, session, node, ks, let_in, e):
+    """Kiosk Satellite's admin through Home Assistant (proxy.py KsView): the session's /ks/ path, Home Assistant
+    holding the Echo's ticket and cookie, the page's login in its HTML"""
+    import aiohttp, re
+    path = (await c.ws(type="echo_local/ui_session", echo=node))["path"]
+    px = path.replace("/api/echo_local/ui/", "/api/echo_local/ks/", 1)
+    async with session.get(f"{hr.HA}{px}status") as r:
+        st = await r.json() if r.status == 200 else {}
+    check(r.status == 200 and st.get("ok") is True and r.headers.get("Access-Control-Allow-Origin") == "*",
+          f"Kiosk Satellite's admin through Home Assistant: logged in by Home Assistant ({r.status} {st})")
+    n0 = len(ks.cookies)
+    async with session.get(f"{hr.HA}{px}ks/", headers={"Cookie": "hmks=" + "1" * 32 + "; theirs=2", "Origin": "null"}) as r:
+        page = await r.text()
+        hd = r.headers
+    tok = (re.search(r'"ks_token:/ks/": "([^"]+)"', page) or [None, ""])[1]
+    check(r.status == 200 and "Kiosk Satellite Remote" in page and tok in ks.tokens,
+          f"  its page, the app's own login in it ({r.status}, {len(tok)} chars)")
+    check(page.index("Object.defineProperty(window,'localStorage'") < page.index("<title>")
+          and f'"ks_token:{px}ks/": "{tok}"' in page, "  a storage of its own first in <head>, the token under /ks/ and the path served")
+    csp = hd.get("Content-Security-Policy", "")
+    # (no frame-ancestors, no X-Frame-Options: its parent, the sandboxed settings page, is an opaque origin, which no
+    # source of either lets frame anything; the browser check below frames it there)
+    check(csp.startswith("sandbox allow-scripts") and "allow-same-origin" not in csp and "default-src" not in csp
+          and "X-Frame-Options" not in hd and hd.get("X-Content-Type-Options") == "nosniff",
+          f"  sandboxed as the settings page, the app's own framing rules and CSP not handed on ({csp})")
+    check("Set-Cookie" not in hd and all(x is None for x in ks.cookies[n0:]),
+          f"  no cookie either way: none to the browser, the browser's not to the app ({ks.cookies[n0:]})")
+    async with session.get(f"{hr.HA}{px}ks/api/settings", headers={"Authorization": f"Bearer {tok}", "Origin": "null"}) as r:
+        j = await r.json(content_type=None) if r.status == 200 else {}
+    check(r.status == 200 and any(d.get("key") == "ha.url" for d in j.get("settings", [])) and r.headers.get("Access-Control-Allow-Origin") == "*",
+          f"  the app's API through it with its token: the stand-in's answer ({r.status})")
+    async with session.get(f"{hr.HA}{px}ks/api/settings") as r:
+        check(r.status == 401, f"  and the app's own login holds without the token ({r.status})")
+    async with session.options(f"{hr.HA}{px}ks/api/settings", headers={"Origin": "null", "Access-Control-Request-Method": "PATCH",
+                                                                         "Access-Control-Request-Headers": "authorization, content-type"}) as r:
+        check(r.status == 204 and "Authorization" in r.headers.get("Access-Control-Allow-Headers", "")
+              and "PATCH" in r.headers.get("Access-Control-Allow-Methods", ""), f"  the admin's preflight answered ({r.status})")
+    async with session.ws_connect(f"{hr.HA}{px}ks/api/ws?token={tok}") as w:
+        first = await w.receive_json(timeout=5)
+        await w.send_str("ping from the page")
+        back = (await w.receive(timeout=5)).data
+    check(first.get("type") == "hello" and back == "echo ping from the page" and ks.ws_got[-1:] == ["ping from the page"],
+          "  its websocket through, both ways")
+    for bad in (f"/api/echo_local/ks/{'0' * 64}/ks/", f"/api/echo_local/ks/{'0' * 64}/status"):
+        async with session.get(f"{hr.HA}{bad}") as r:
+            check(r.status == 404, f"  a session that is none: 404 ({bad[-11:]}: {r.status})")
+    async with session.get(f"{hr.HA}{px}api/state") as r:
+        check(r.status == 404, f"  nothing but the admin's /ks/ through it ({r.status})")
+    # the Echo forgets Home Assistant's session (8 at most: eight more tickets taken push it out): a ticket again
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as other:
+        for _ in range(8):
+            t = json.loads(await let_in.call("POST", "/api/kiosk/admin-ticket", b""))
+            async with other.get(f"http://127.0.0.1:{t['port']}/ks/?ticket={t['ticket']}") as r:
+                assert r.status == 200
+    async with session.get(f"{hr.HA}{px}ks/api/settings", headers={"Authorization": f"Bearer {tok}"}) as r:
+        check(r.status == 200, f"  a session the Echo forgot: Home Assistant takes a ticket again by itself ({r.status})")
+
+
+async def browser_check(session, node, e, tmp, ks=None):
     """the panel in headless Chrome as the administrator: the Echo's page in the sandboxed frame, through Home Assistant,
     let in by the panel's handshake (a key of its own: no storage in an opaque origin), the overview shown; and the page
     reaches nothing of Home Assistant's (its storage, the parent window)"""
@@ -348,6 +446,20 @@ async def browser_check(session, node, e, tmp):
             ls = await b.js("(() => { try { return String(localStorage.getItem('hassTokens')); } catch (x) { return 'blocked'; } })()", sid=frame_sid)
             check(origin == "null" and ha == "blocked" and ls == "blocked",
                   f"  sandboxed: an opaque origin, Home Assistant's window and storage out of reach ({origin}, {ha}, {ls})")
+        if frame_sid and ks:
+            # Kiosk Satellite's admin on its page, framed in the framed page through Home Assistant: the stand-in's page
+            # reads its login from localStorage and asks the app's API with it, and says what it found
+            got = await b.js("new Promise((res) => { addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'ks-test')"
+                             " res(JSON.stringify(Object.assign({ frame: (document.querySelector('iframe.ks-frame') || {}).src || '' }, ev.data.r))); });"
+                             " location.hash = '#/' + (PAGES.some((p) => p.id === 'screen/kiosk') ? 'screen/kiosk' : 'kiosk');"
+                             " setTimeout(() => res('{}'), 15000); })", sid=frame_sid)
+            r = json.loads(got or "{}")
+            check("/api/echo_local/ks/" in r.get("frame", "") and "ticket" not in r.get("frame", ""),
+                  f"  Kiosk Satellite's admin framed through Home Assistant, no ticket in the browser ({r.get('frame', '')[:60]})")
+            check(r.get("origin") == "null" and r.get("token") in ks.tokens and r.get("keyed") is True,
+                  f"  in its own opaque origin, its login in the storage Home Assistant gave it ({r.get('origin')}, {r.get('error')})")
+            check(any(d.get("key") == "ha.url" for d in (r.get("settings") or {}).get("settings", [])),
+                  f"  and the app's API answers it ({str(r.get('settings'))[:80]})")
         await b.ws.close()
     finally:
         chrome.terminate()
