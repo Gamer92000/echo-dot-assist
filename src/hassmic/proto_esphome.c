@@ -110,6 +110,9 @@
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD                 /* plain C: same code on the PC and on the armv7 build */
 #include "../third_party/minimp3.h"
+#define DR_FLAC_NO_STDIO
+#define DR_FLAC_NO_OGG
+#include "../third_party/dr_flac.h"                 /* (its implementation: sendspin.c) */
 
 enum {
     HELLO_REQ = 1, HELLO_RESP, CONNECT_REQ, CONNECT_RESP, DISCONNECT_REQ, DISCONNECT_RESP, PING_REQ, PING_RESP,
@@ -1285,12 +1288,55 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     return began ? 0 : -1;
 }
 
+/* FLAC: what Home Assistant's Voice PE decodes besides MP3, so integrations announce in it (Voice Alarms streams its
+ * alarm as FLAC paced in real time, wav is refused there).  dr_flac (sendspin.c has its implementation) reads the
+ * socket through these: a read waits for the bytes asked for or the end (a paced stream: one FLAC frame's worth), a
+ * seek is only ever forward (metadata blocks skipped by reading past them), the header's first bytes come from the
+ * sniff in play_url. */
+struct flac_src { int fd; const unsigned char *head; size_t have, used; long long pos; };
+static size_t flac_read(void *u, void *out, size_t n)
+{
+    struct flac_src *f = u; size_t got = 0;
+    while (got < n && f->used < f->have) ((unsigned char *)out)[got++] = f->head[f->used++];
+    while (got < n) { ssize_t r = read(f->fd, (unsigned char *)out + got, n - got); if (r <= 0) break; got += (size_t)r; }
+    f->pos += (long long)got;
+    return got;
+}
+static drflac_bool32 flac_seek(void *u, int off, drflac_seek_origin origin)
+{
+    struct flac_src *f = u; long long to = origin == DRFLAC_SEEK_CUR ? f->pos + off : origin == DRFLAC_SEEK_SET ? off : -1;
+    unsigned char sink[1024];
+    if (to < f->pos) return DRFLAC_FALSE;                   /* a socket: never back, never from its end */
+    while (f->pos < to) { size_t k = (size_t)(to - f->pos < (long long)sizeof sink ? to - f->pos : (long long)sizeof sink); if (flac_read(f, sink, k) != k) return DRFLAC_FALSE; }
+    return DRFLAC_TRUE;
+}
+static drflac_bool32 flac_tell(void *u, drflac_int64 *at) { *at = ((struct flac_src *)u)->pos; return DRFLAC_TRUE; }
+
+static int play_flac(struct media_job *job, int fd, const unsigned char *head, size_t have)
+{
+    struct flac_src src = { fd, head, have, 0, 0 };
+    drflac *f = drflac_open(flac_read, flac_seek, flac_tell, &src, NULL);
+    if (!f) { fprintf(stderr, "media: not a FLAC stream it can read\n"); return -1; }
+    unsigned rate = f->sampleRate, ch = f->channels; int began = 0;
+    if (ch < 1 || ch > 2 || !rate) fprintf(stderr, "media: unsupported FLAC (%u Hz, %u ch)\n", rate, ch);
+    else if (tts_begin(job, rate, ch) == 0) {
+        fprintf(stderr, "media: FLAC %u Hz x%u, %u bit\n", rate, ch, f->bitsPerSample);
+        began = 1;
+        drflac_int16 pcm[4096 * 2];
+        for (drflac_uint64 n; !core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0; )
+            feed(job, pcm, (size_t)n * ch * 2);
+    }
+    drflac_close(f);
+    return began ? 0 : -1;
+}
+
 static int play_url(struct media_job *job, int fd)
 {
     unsigned char h[12];
     if (read_full(fd, h, 12) != 12) { fprintf(stderr, "media: empty response\n"); return -1; }
     if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) return play_wav(job, fd, h, 12);
-    if (!memcmp(h, "fLaC", 4) || !memcmp(h, "OggS", 4)) { fprintf(stderr, "media: FLAC/Ogg is not supported, only WAV and MP3\n"); return -1; }
+    if (!memcmp(h, "fLaC", 4)) return play_flac(job, fd, h, 12);
+    if (!memcmp(h, "OggS", 4)) { fprintf(stderr, "media: Ogg is not supported, only WAV, MP3 and FLAC\n"); return -1; }
     return play_mp3(job, fd, h, 12);
 }
 

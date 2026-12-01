@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Announcements in FLAC
+
+- **Home Assistant's announcements in FLAC play** (they were refused: only WAV and MP3 did), as Voice PE plays them.
+  Voice Alarms (hass_alarm) rings its alarms that way, streamed as they play, so its alarms and reminders now ring on
+  the Echo too.
+
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
 - **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured

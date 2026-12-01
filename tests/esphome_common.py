@@ -28,6 +28,43 @@ def wav_bytes(rate, seconds):
     return b.getvalue()
 
 
+def _crc8(b):
+    c = 0
+    for x in b:
+        c ^= x
+        for _ in range(8): c = ((c << 1) ^ 0x07) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+    return c
+
+
+def _crc16(b):
+    c = 0
+    for x in b:
+        c ^= x << 8
+        for _ in range(8): c = ((c << 1) ^ 0x8005) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+    return c
+
+
+def flac_frames(pcm, rate=48000, block=4096):
+    """Uncompressed FLAC (VERBATIM subframes, 16-bit mono at 48 kHz) as Voice Alarms (hass_alarm's FlacWriter) streams
+    its alarm: the header with STREAMINFO (total samples 0: a stream of unknown length), then one frame per block"""
+    n = len(pcm) // 2
+    info = struct.pack(">HH", block, block) + b"\0" * 6               # block sizes, frame sizes unknown
+    info += ((rate << 44) | (0 << 41) | (15 << 36) | 0).to_bytes(8, "big") + b"\0" * 16   # 1 ch, 16 bit, 0 samples, MD5
+    head = b"fLaC" + bytes([0x80, 0, 0, 34]) + info                      # the last metadata block: STREAMINFO
+    frames = []
+    for k, at in enumerate(range(0, n, block)):
+        m = min(block, n - at)
+        bs = 12 if m == block else 7                                     # 4096, else 16-bit size - 1 after the number
+        h = bytes([0xFF, 0xF8, (bs << 4) | 10, 0x08])                    # 48 kHz; mono, 16 bit
+        h += bytes([k]) if k < 0x80 else bytes([0xC0 | k >> 6, 0x80 | k & 0x3F])   # the frame number, UTF-8 coded
+        if bs == 7: h += struct.pack(">H", m - 1)
+        h += bytes([_crc8(h)])
+        samples = struct.unpack("<%dh" % m, pcm[at * 2:(at + m) * 2])
+        f = h + b"\x02" + struct.pack(">%dh" % m, *samples)             # VERBATIM
+        frames.append(f + struct.pack(">H", _crc16(f)))
+    return head, frames, block / rate
+
+
 late_asked, late_done = threading.Event(), threading.Event()
 
 
@@ -39,6 +76,14 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(1.5)
         if "missing" in self.path:                      # and then none (a TTS engine that failed, a file gone)
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.path.endswith(".flac"):                 # Voice Alarms' alarm: FLAC, each frame when it is due
+            head, frames, dt = flac_frames(tone(48000, 2.0))
+            self.send_response(200); self.send_header("Content-Type", "audio/flac"); self.end_headers()
+            try:
+                self.wfile.write(head); self.wfile.flush()
+                for f in frames: self.wfile.write(f); self.wfile.flush(); time.sleep(dt)
+            except OSError: pass
+            return
         body = wav_bytes(48000, 3.0 if "s=3" in self.path else 0.5)
         if self.path.endswith(".mp3"):                  # what Home Assistant sends for a TTS announcement before any pipeline ran
             # 1 s of 440 Hz, 24 kHz mono: ffmpeg -bitexact -f lavfi -i sine=frequency=440:duration=1 -ar 24000 -ac 1

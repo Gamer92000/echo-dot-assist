@@ -3,13 +3,13 @@
 info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pairing), entities and settings, the voice assistant (mic stream, wake words, replies, a second client, barge-in, "stop",
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
-import asyncio, os, signal, subprocess
+import asyncio, os, signal, struct, subprocess, time
 from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, tone
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
 TLS12_PORT = 16968
@@ -286,6 +286,17 @@ async def main(e):
     got = os.path.getsize(play) - before
     check(res.success and 44000 <= got <= 52000, f"MP3 announcement decoded and played: {got} bytes (1 s at 24 kHz = 48000)")
 
+    # FLAC, as Voice Alarms (hass_alarm) streams an alarm: uncompressed frames paced in real time, the length unknown
+    before = os.path.getsize(play); t0 = time.monotonic()
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/alarm.flac", 15, "flac")
+    got = os.path.getsize(play) - before
+    with open(play, "rb") as f: f.seek(before); played = f.read()
+    # the tone as sent, scaled by the volume (the played file is after the Echo's gain): a least-squares fit, past a
+    # possible fade-in, leaves less than 1 % of its energy
+    p = struct.unpack(f"<{len(played) // 2}h", played)[2000:]; t = struct.unpack(f"<{len(played) // 2}h", tone(48000, 2.0)[:len(played)])[2000:]
+    g = sum(a * b for a, b in zip(p, t)) / max(1, sum(b * b for b in t)); rest = sum((a - g * b) ** 2 for a, b in zip(p, t)); energy = sum(a * a for a in p)
+    check(res.success and got == 2 * 96000 and g > 0 and rest < 0.01 * energy and time.monotonic() - t0 >= 1.5,
+          f"FLAC announcement streamed in real time decoded and played as sent: {got} bytes in {time.monotonic() - t0:.1f} s, gain {g:.2f}, rest {rest / max(energy, 1):.4f}")
     res = await cli.send_voice_assistant_announcement_await_response("http://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success, "unreachable announcement URL reports failure")
 
