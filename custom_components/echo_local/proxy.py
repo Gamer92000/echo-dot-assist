@@ -10,7 +10,13 @@ bytes, bound to the entry and the administrator who asked, ended by 12 h without
 user, kept in memory only (a restart of Home Assistant ends them all).  At every request the user must still be an
 active administrator and the entry loaded; else 404, as an unknown session.  Nothing of Home Assistant's own goes to
 the Echo (only the headers the page's signed protocol uses), and the page's own login still applies: every API call is
-signed with a browser key the Echo let in (the panel's let_in, web.c /api/clients/add)."""
+signed with a browser key the Echo let in (the panel's let_in, web.c /api/clients/add).
+
+The page runs sandboxed in an opaque origin of its own (panel.js's frame without allow-same-origin, and SANDBOX on the
+HTML itself, should it be opened by its address): its HTML and script are the Echo's, unsigned over plain HTTP, and in
+Home Assistant's origin they could read the administrator's login.  So its own requests come from origin "null" and
+are answered with CORS: "*" without credentials (the session is in the path, nothing rides on cookies), its headers
+allowed and the X-HM-* ones exposed, OPTIONS answered here."""
 from __future__ import annotations
 
 import logging
@@ -26,6 +32,7 @@ from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.http import request_handler_factory
 
 from .api import DEFAULT_PORT
 from .const import DOMAIN
@@ -41,6 +48,9 @@ BODY_MAX = 2 << 20                      # the page's uploads go in pieces of 256
 # what the page's signed protocol sends and reads (web/app.js Echo.call, web.c): nothing else crosses either way
 REQ_HEADERS = ("Content-Type", "X-HM-Pub", "X-HM-Ctr", "X-HM-Mac", "X-HM-Ticket")
 RESP_HEADERS = ("Content-Type", "Content-Encoding", "Cache-Control")
+SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
+CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+        "Access-Control-Allow-Headers": ", ".join(REQ_HEADERS), "Access-Control-Max-Age": "600"}
 
 
 def _sessions(hass: HomeAssistant) -> dict:
@@ -70,7 +80,20 @@ async def ws_ui_session(hass: HomeAssistant, connection, msg: dict) -> None:
     connection.send_result(msg["id"], {"path": f"{PREFIX}{new_session(hass, e.entry_id, connection.user.id)}/"})
 
 
-class UiView(HomeAssistantView):
+
+class _OwnCors:
+    """Routes added as HomeAssistantView.register adds them, but never handed to Home Assistant's CORS: where
+    http's cors_allowed_origins has any origin (many installs; the cloud adds one), aiohttp_cors puts an OPTIONS
+    handler of its own on every view's resource, which collides with this view's at setup (ValueError: "already has
+    OPTIONS handler", the entry never loads) and would refuse the opaque frame's preflight anyway.  These views
+    answer CORS themselves: `*` without credentials, the session being in the path"""
+    def register(self, hass, app, router) -> None:
+        for method in ("get", "post", "put", "patch", "delete", "head", "options"):
+            if (handler := getattr(self, method, None)):
+                router.add_route(method, self.url, request_handler_factory(hass, self, handler))
+
+
+class UiView(_OwnCors, HomeAssistantView):
     url = PREFIX + "{session}/{path:.*}"
     name = "api:echo_local:ui"
     requires_auth = False                  # a frame carries no bearer token: the session is the authorization
@@ -125,11 +148,16 @@ class UiView(HomeAssistantView):
             for k in RESP_HEADERS:
                 if k in up.headers:
                     out.headers[k] = up.headers[k]
-            for k, v in up.headers.items():
-                if k.lower().startswith("x-hm-"):
-                    out.headers[k] = v
-            # framed by Home Assistant's own pages only; the session's path never in a Referer to another site
-            out.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+            hm = [k for k in up.headers if k.lower().startswith("x-hm-")]
+            for k in hm:
+                out.headers[k] = up.headers[k]
+            out.headers.update(CORS)
+            if hm:
+                out.headers["Access-Control-Expose-Headers"] = ", ".join(hm)
+            # framed by Home Assistant's own pages only, the page sandboxed whoever frames or opens it; the session's
+            # path never in a Referer to another site
+            html = out.headers.get("Content-Type", "").startswith("text/html")
+            out.headers["Content-Security-Policy"] = "frame-ancestors 'self'" + (f"; sandbox {SANDBOX}" if html else "")
             out.headers["X-Content-Type-Options"] = "nosniff"
             out.headers["Referrer-Policy"] = "same-origin"
             if up.content_length is not None:
@@ -154,6 +182,12 @@ class UiView(HomeAssistantView):
 
     async def post(self, request: web.Request, session: str, path: str) -> web.StreamResponse:
         return await self._forward(request, session)
+
+    async def options(self, request: web.Request, session: str, path: str) -> web.Response:
+        """the page's preflight (its X-HM-* headers make every signed call one): answered here, nothing forwarded"""
+        if await self._entry(request.app["hass"], session) is None:
+            raise web.HTTPNotFound()
+        return web.Response(status=204, headers={**CORS, "X-Content-Type-Options": "nosniff"})
 
 
 async def async_setup(hass: HomeAssistant) -> None:

@@ -12,7 +12,13 @@ const fitBytes = (v, max) => { while (enc.encode(v).length > max) v = [...v].sli
 const cat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 const $ = (id) => document.getElementById(id);
 
-function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+// Behind Echo Local's proxy the page runs in a sandboxed frame of its own opaque origin, where any touch of localStorage
+// throws: then kept in memory for this load (the browser key too: a new one each load, which the panel lets in)
+const memStore = new Map();
+function store(k, v) {
+  try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); }
+  catch (e) { if (v === undefined) return memStore.has(k) ? memStore.get(k) : null; memStore.set(k, v); }
+}
 
 // Light or dark: the system's unless picked here (the page's foot); index.html's tokens go by data-theme
 const setTheme = (v) => { if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v; };

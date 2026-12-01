@@ -23,7 +23,9 @@ then **Submit**. That is the only press. Echo Local then sets up, each once:
 with what was set up above it and **Set up again**. A browser that opens the page there is let in by Echo Local, so
 no browser waits for the Echo's button. The page comes through Home Assistant (`/api/echo_local/ui/<session>/`, as an
 add-on's ingress), so it shows over HTTPS, from outside your network and in the Home Assistant app too: a session is
-an administrator's, for one Echo, and ends after 12 hours unused or when Home Assistant restarts. Calls from the page
+an administrator's, for one Echo, and ends after 12 hours unused or when Home Assistant restarts. The frame is
+sandboxed in an origin of its own: the Echo's page reaches nothing of Home Assistant's, and makes a new browser key
+at each load, which the panel lets in. Calls from the page
 to your other Echos still go to them directly (plain HTTP: not from a page opened over HTTPS). **Open in a tab** opens
 the Echo's own address.
 

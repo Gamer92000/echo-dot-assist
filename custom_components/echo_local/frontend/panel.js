@@ -8,8 +8,10 @@
 // The framed page keeps its browser key in the frame's own storage, which no button press let in yet: it asks this
 // panel (web/app.js askFrame, postMessage 'hm-frame-login' with its key), the panel asks Echo Local over the websocket
 // (panel.py echo_local/let_in -> web.c /api/clients/add) and answers 'hm-frame-approved'; the page then loads.  A
-// message counts only from the frame of the Echo picked, served from Home Assistant's origin, and only that Echo's key
-// is let in.
+// message counts only from the frame of the Echo picked, and only that Echo's key is let in.  The frame is sandboxed
+// without allow-same-origin: the Echo's page (unsigned HTML and script over plain HTTP) runs in an opaque origin of
+// its own and can reach nothing of Home Assistant's (its login, its storage, this window), as a frame straight from
+// the Echo could not either.
 // Only Home Assistant's websocket (this.hass.connection).  Plain custom element, no build step.
 'use strict';
 
@@ -114,12 +116,14 @@ class EchoLocalPanel extends HTMLElement {
   async message(ev) {
     const d = ev.data, e = this.cur();
     if (!d || d.type !== 'hm-frame-login' || !this.frame || ev.source !== this.frame.contentWindow || !e) return;
-    // the frame's window may have been navigated elsewhere since: it must still be the proxied page, Home Assistant's
-    if (ev.origin !== location.origin) return;
+    // the sandboxed frame's origin is opaque: 'null' is all a message from it can say (its window is the check above)
+    if (ev.origin !== 'null') return;
     if (d.node !== e.echo || !/^[0-9a-f]{64}$/.test(d.pub || '')) return;
     try {
       await this.ws({ type: 'echo_local/let_in', echo: e.echo, pub: d.pub });
-      this.frame.contentWindow.postMessage({ type: 'hm-frame-approved' }, location.origin);
+      // '*': an opaque origin cannot be named as a target, and the target is the frame's own window; the message
+      // carries nothing (it only makes the page look again)
+      this.frame.contentWindow.postMessage({ type: 'hm-frame-approved' }, '*');
     } catch (err) {
       this.note(`${e.title}: ${(err && err.message) || err}. Its page waits for the button on the Echo instead.`);
     }
@@ -192,7 +196,8 @@ class EchoLocalPanel extends HTMLElement {
           'Press Add and then the button on the Echo once: Echo Local adds it to ESPHome (Music Assistant pairs with it by itself), ',
           'sets up Drop In by voice and, on an Echo Show with Kiosk Satellite, connects the app to Home Assistant.'));
     }
-    this.frame = h('iframe', { title: `${e.title} settings`, allow: 'clipboard-write' });
+    this.frame = h('iframe', { title: `${e.title} settings`, allow: 'clipboard-write',
+      sandbox: 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals' });
     this.openFrame(e, this.frame);
     return this.frame;
   }

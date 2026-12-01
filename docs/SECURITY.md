@@ -984,13 +984,16 @@ session is made for an administrator over Home Assistant's websocket, bound to o
 The frame sends no Home Assistant login, so whoever learns a session's address reaches that Echo's page through Home
 Assistant while it lives (the page never sends it elsewhere: Referrer-Policy same-origin). Only the headers of the
 page's signed protocol go to the Echo, and only the page's own headers come back; the Echo's own login still applies:
-every call is signed with a browser key the Echo let in. What this costs: the page now runs in Home Assistant's
-origin, and its HTML and scripts come from the Echo over plain HTTP, unsigned (only the API's answers are signed).
-Whoever controls the Echo, or can change what passes between Home Assistant and the Echo on your network, could have
-script run in Home Assistant's origin, where it can read the logged-in administrator's Home Assistant login. A frame
-straight from the Echo (as before) was another origin and put only the Echo's own login at stake. The alternative, a
-sandboxed frame without Home Assistant's origin, would need the proxy to answer cross-origin and make the page a new
-browser key at every load; not built.
+every call is signed with a browser key the Echo let in. The page's HTML and scripts come from the Echo over plain
+HTTP, unsigned (only the API's answers are signed), so they never run in Home Assistant's origin: the frame is
+sandboxed without `allow-same-origin` (and the proxy sends the same sandbox as the page's Content-Security-Policy,
+should it be opened by its address), so the page runs in an opaque origin of its own and reaches nothing of Home
+Assistant's: not its login or storage, not the panel's window. The proxy answers the page's own requests with CORS
+`*` and no credentials (the session is in the path; no cookie carries anything). What is left: whoever controls the
+Echo, or can change what passes between Home Assistant and the Echo on your network, controls that Echo's page, as
+before the proxy. The cost: no storage in an opaque origin, so the page makes a new browser key at every load, which
+the panel lets in; the 8 framed keys at a time bound that, the oldest going first, never a browser of the button's
+or Echo Local's own.
 
 The Home Assistant login Echo Local makes for the Echo Show's apps (Kiosk Satellite, the home app) is valid 90 days
 and renewed at every start of the entry; the one before it stays until the next renewal (an app that could not be

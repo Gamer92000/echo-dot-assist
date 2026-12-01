@@ -106,7 +106,8 @@ def write_config(conf):
         "    homeassistant.components.esphome: info\n" % hr.HA_PORT)
     open(os.path.join(conf, "automations.yaml"), "w").write(COMMENT + "\n[]\n")
     json.dump({"version": 2, "minor_version": 2, "key": "http", "data": {
-        "stable": {"server_port": hr.HA_PORT, "server_host": ["127.0.0.1"], "cors_allowed_origins": [], "login_attempts_threshold": -1,
+        # (an origin: Home Assistant's CORS then takes every view, proxy.py _OwnCors)
+        "stable": {"server_port": hr.HA_PORT, "server_host": ["127.0.0.1"], "cors_allowed_origins": ["https://cors.example"], "login_attempts_threshold": -1,
                    "ip_ban_enabled": False, "ssl_profile": "modern", "use_x_frame_options": True,
                    "created_at": "2026-10-11T00:00:00+00:00", "error": None, "error_message": None},
         "pending": None, "yaml_migration_done": True}}, open(os.path.join(conf, ".storage", "http"), "w"))
@@ -231,6 +232,7 @@ async def run(tmp):
 
             # the settings page through Home Assistant (proxy.py): a session of the admin's, the page and a signed call
             await proxy_check(c, session, el["echo"], more[-1], m, ks.values["ha.token"] if show else None)
+            await browser_check(session, el["echo"], e, tmp)
 
             # Drop In from a dashboard: the card's websocket (call.py) through to the Echo (web.c /api/call)
             async with session.get(f"{hr.HA}/echo_local/echo-local-call-card.js") as r:
@@ -261,6 +263,98 @@ async def run(tmp):
 async def _exists(p): return os.path.exists(p)
 
 
+class Cdp:
+    """Chrome's DevTools protocol, flat sessions: the panel's page and the sandboxed frame (its own process in Chrome)"""
+    async def open(self, session, port):
+        import urllib.request
+        tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json").read())
+        self.ws = await session.ws_connect([t for t in tabs if t["type"] == "page"][0]["webSocketDebuggerUrl"], max_msg_size=0)
+        self.n, self.wait, self.attached = 0, {}, []
+        asyncio.ensure_future(self._read())
+        return self
+
+    async def _read(self):
+        async for m in self.ws:
+            r = json.loads(m.data)
+            if "id" in r and r["id"] in self.wait: self.wait.pop(r["id"]).set_result(r)
+            elif r.get("method") == "Target.attachedToTarget":
+                self.attached.append(r["params"])
+                await self.call("Runtime.runIfWaitingForDebugger", sid=r["params"]["sessionId"], wait=False)
+
+    async def call(self, method, sid=None, wait=True, **params):
+        self.n += 1; i = self.n
+        f = asyncio.get_event_loop().create_future(); self.wait[i] = f
+        await self.ws.send_json({"id": i, "method": method, "params": params, **({"sessionId": sid} if sid else {})})
+        if not wait: return None
+        r = await asyncio.wait_for(f, 20)
+        if "error" in r: raise RuntimeError(f"{method}: {r['error']}")
+        return r["result"]
+
+    async def js(self, expr, sid=None, ctx=None):
+        r = await self.call("Runtime.evaluate", sid=sid, expression=expr, awaitPromise=True, returnByValue=True,
+                            **({"contextId": ctx} if ctx else {}))
+        return None if "exceptionDetails" in r else r["result"].get("value")
+
+
+async def browser_check(session, node, e, tmp):
+    """the panel in headless Chrome as the administrator: the Echo's page in the sandboxed frame, through Home Assistant,
+    let in by the panel's handshake (a key of its own: no storage in an opaque origin), the overview shown; and the page
+    reaches nothing of Home Assistant's (its storage, the parent window)"""
+    import time, urllib.request
+    if not shutil.which("google-chrome"):
+        print("note: no google-chrome: the panel's frame not checked in a browser"); return
+    async with session.post(f"{hr.HA}/auth/login_flow", json={"client_id": f"{hr.HA}/", "handler": ["homeassistant", None],
+                                                               "redirect_uri": f"{hr.HA}/"}) as r:
+        flow = (await r.json())["flow_id"]
+    async with session.post(f"{hr.HA}/auth/login_flow/{flow}", json={"client_id": f"{hr.HA}/", "username": "test", "password": "test-test-test"}) as r:
+        code = (await r.json())["result"]
+    async with session.post(f"{hr.HA}/auth/token", data={"grant_type": "authorization_code", "code": code, "client_id": f"{hr.HA}/"}) as r:
+        t = await r.json()
+    async with session.post(f"{hr.HA}/api/onboarding/integration", headers={"Authorization": f"Bearer {t['access_token']}"},
+                            json={"client_id": f"{hr.HA}/", "redirect_uri": f"{hr.HA}/"}) as r: pass
+    port = 9333
+    chrome = subprocess.Popen(["google-chrome", "--headless=new", "--no-sandbox", f"--remote-debugging-port={port}",
+                               f"--user-data-dir={tmp}/chrome", "--no-first-run", "about:blank"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        for _ in range(100):
+            try: urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=1); break
+            except Exception: await asyncio.sleep(0.2)
+        b = await Cdp().open(session, port)
+        await b.call("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=False, flatten=True)
+        await b.call("Page.enable")
+        await b.call("Page.navigate", url=f"{hr.HA}/robots.txt")
+        await asyncio.sleep(1)
+        tokens = {"access_token": t["access_token"], "token_type": "Bearer", "expires_in": t["expires_in"], "refresh_token": t["refresh_token"],
+                  "hassUrl": hr.HA, "clientId": f"{hr.HA}/", "expires": int(time.time() * 1000) + t["expires_in"] * 1000}
+        await b.js(f"localStorage.setItem('hassTokens', {json.dumps(json.dumps(tokens))}); null")
+        lets = e.text().count("let in by an approved client")
+        await b.call("Page.navigate", url=f"{hr.HA}/echo-local")
+        state, frame_sid = "", None
+        for _ in range(150):                                # the frame: its own process (OOPIF), or in this one
+            await asyncio.sleep(0.4)
+            for a in [a for a in b.attached if a["targetInfo"].get("type") == "iframe"]:
+                st = await b.js("(() => { if (!location.pathname.startsWith('/api/echo_local/ui/')) return ''; const a = document.getElementById('app');"
+                                " return a && !a.classList.contains('hidden') && document.getElementById('login').classList.contains('hidden')"
+                                " ? 'in:' + location.pathname : 'out'; })()", sid=a["sessionId"]) or ""
+                if st: frame_sid, state = a["sessionId"], st
+            if state.startswith("in"): break
+        check(frame_sid is not None, "in a browser: the panel frames the Echo's page through Home Assistant")
+        check(state.startswith("in:/api/echo_local/ui/"), f"  let in by the panel's handshake, the overview shown ({state})")
+        check(e.text().count("let in by an approved client") > lets, "  the frame's own key, let in by Echo Local")
+        if frame_sid:
+            origin = await b.js("self.origin", sid=frame_sid)
+            ha = await b.js("(() => { try { return String(window.parent.document.title); } catch (x) { return 'blocked'; } })()", sid=frame_sid)
+            ls = await b.js("(() => { try { return String(localStorage.getItem('hassTokens')); } catch (x) { return 'blocked'; } })()", sid=frame_sid)
+            check(origin == "null" and ha == "blocked" and ls == "blocked",
+                  f"  sandboxed: an opaque origin, Home Assistant's window and storage out of reach ({origin}, {ha}, {ls})")
+        await b.ws.close()
+    finally:
+        chrome.terminate()
+        try: chrome.wait(10)
+        except subprocess.TimeoutExpired: chrome.kill()
+
+
 async def proxy_check(c, session, node, let_in, m, user_token):
     """the panel's frame: /api/echo_local/ui/<session>/ hands the Echo's page and its API on, signatures intact"""
     import aiohttp
@@ -269,8 +363,14 @@ async def proxy_check(c, session, node, let_in, m, user_token):
     async with session.get(f"{hr.HA}{path}") as r:
         page = await r.text()
         check(r.status == 200 and '<script src="app.js">' in page, f"  the page through Home Assistant, no login needed in the frame ({r.status})")
-        check(r.headers.get("Content-Security-Policy") == "frame-ancestors 'self'" and r.headers.get("X-Content-Type-Options") == "nosniff",
-              "  framed by Home Assistant's own pages only")
+        csp = r.headers.get("Content-Security-Policy", "")
+        check(csp.startswith("frame-ancestors 'self'") and "sandbox allow-scripts" in csp and "allow-same-origin" not in csp
+              and r.headers.get("X-Content-Type-Options") == "nosniff", f"  framed by Home Assistant's own pages only, sandboxed ({csp})")
+    async with session.options(f"{hr.HA}{path}api/state", headers={"Origin": "null", "Access-Control-Request-Method": "GET",
+                                                                   "Access-Control-Request-Headers": "x-hm-pub, x-hm-ctr, x-hm-mac"}) as r:
+        allow = r.headers.get("Access-Control-Allow-Headers", "")
+        check(r.status == 204 and r.headers.get("Access-Control-Allow-Origin") == "*" and all(x in allow for x in ("X-HM-Pub", "X-HM-Ctr", "X-HM-Mac")),
+              f"  the sandboxed page's preflight answered there ({r.status}, {allow})")
     async with session.get(f"{hr.HA}{path}app.js", auto_decompress=False) as r:
         raw = await r.read()
         check(r.status == 200 and r.headers.get("Content-Encoding") == "gzip" and raw[:2] == b"\x1f\x8b", f"  its script, gzip'd as the Echo serves it ({r.status})")
@@ -281,6 +381,9 @@ async def proxy_check(c, session, node, let_in, m, user_token):
     p = Proxied(session, "127.0.0.1", 0, let_in.key)
     await p.get_hello()
     st = await p.state()                 # call(): the answer's X-HM-Mac checked against the Echo's key
+    async with session.get(f"{hr.HA}{path}api/hello", headers={"Origin": "null"}) as r:
+        check(r.headers.get("Access-Control-Allow-Origin") == "*" and r.headers.get("Access-Control-Allow-Credentials") is None,
+              "  answers readable by the sandboxed page (CORS *, no credentials)")
     check(st.get("device", {}).get("node") == node, "  a signed call through it: the Echo's own signature on the answer")
     try: await p.call("GET", "/api/artifact/read/sound/a%20b%2Fc/0/16"); enc = "answered"
     except m.EchoAuthError: enc = "signature refused"
