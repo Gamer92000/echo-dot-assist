@@ -258,6 +258,10 @@ def main():
     out, _, _ = run(w, "status")
     check(out == ["wpa_state=COMPLETED", "id=1", 'ssid="Café"', "ip_address=192.168.1.20", "freq=2437"],
           "status: wpa_cli's shape, address in dotted form")
+    keep = w.net(1).SSID; w.net(1).SSID = '"a\\b\tc"'
+    out, _, _ = run(w, "status")
+    check(out[2] == 'ssid="a\\\\b\\tc"', f"status: the name escaped as wpa_cli's, inside WifiInfo's quotes ({out[2]!r})")
+    w.net(1).SSID = keep
     w.state, w.ip = "FOUR_WAY_HANDSHAKE", 0
     out, _, _ = run(w, "status")
     check(out[0] == "wpa_state=4WAY_HANDSHAKE" and not any(x.startswith("ip_address") for x in out),

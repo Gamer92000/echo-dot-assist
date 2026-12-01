@@ -125,6 +125,14 @@ def main(android=False):
         check(w2["scan"]["id"] == sid2 and w2["scan"]["networks"] == w["scan"]["networks"],
               f"a country column (Dot 5): the same networks, the SSID the last field ({[n['ssid'] for n in w2['scan']['networks']]})")
         wd = W(); wd.pop("country"); json.dump(wd, open(world, "w"))
+        if android:     # wifi.sh's ssid_hex undoes wifictl.dex's escapes in WifiInfo's name: the record's bytes (issue #252)
+            src = open(f"{dev}/wifi.sh").read()
+            fns = re.search(r"^field\(\).*$", src, re.M).group(0) + "\n" + re.search(r"^ssid_hex\(\) \{.*?^\}$", src, re.M | re.S).group(0)
+            sys.path.insert(0, os.path.join(ROOT, "tests")); from fake_wifi_tools import dex_esc
+            names = [KITCHEN.encode(), EXOTIC, b"a\\tb", b"x\\", b"\\\\n\r", b"", "Ünï".encode()]
+            got = [subprocess.run(["sh", "-c", 'android() { :; }; A() { printf \'wpa_state=COMPLETED\\nssid="%s"\\n\' "$NAME"; }\n' + fns + "\nssid_hex"],
+                                  env=dict(renv, NAME=dex_esc(n)), capture_output=True, text=True).stdout for n in names]
+            check(got == [n.hex() for n in names], f"ssid_hex: wifictl's escapes undone, the name's own bytes ({got})")
 
         # ---- roaming (issue #234): root's record (scripts/device/roam.sh), the signal from /proc/net/wireless
         if not android:

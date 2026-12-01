@@ -9,9 +9,9 @@ What changed for people using the Echo, newest first. Details and measurements a
   network called "US" followed by a tab and the name, found none, and went back after 30 s. The name is now read as the last column,
   as the roaming already did; the guided setup's list of networks the Echo hears and its WPA3 check had the same fault on a Dot 5 and
   read it the same way now. Typing the name by hand had always worked. The other models print no country column.
-- **On the Echo Shows and the Echo Input, a network whose name has a backslash or a tab in it can be picked from the list.** Their
-  list of networks did not escape the names as the Dots' does, so a backslash was taken for an escape and the Echo looked for another
-  name.
+- **On the Echo Shows and the Echo Input, a network whose name has a backslash or a tab in it can be picked from the list, and the
+  page shows the name of the network the Echo is on as it is.** Their Wi-Fi tool did not escape names as the Dots' does, so a
+  backslash was taken for an escape: the Echo looked for another name, and the page showed the current one wrong.
 
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 

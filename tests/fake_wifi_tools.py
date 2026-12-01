@@ -11,7 +11,7 @@ network's IP configuration is stored at once and taken at the next association (
 device has (world "taken") answer a ping's ARP.  For tests/fake_web_wifi.py."""
 import fcntl, hashlib, json, os, sys
 
-WORLD = os.environ["FAKE_WIFI_WORLD"]
+WORLD = os.environ.get("FAKE_WIFI_WORLD")         # unset where a test imports dex_esc
 
 
 def esc(b):
@@ -26,6 +26,12 @@ def esc(b):
         elif 0x20 <= c < 0x7f: out += chr(c)
         else: out += "\\x%02x" % c
     return out
+
+
+def dex_esc(b):
+    """wifictl.dex's sesc: a name as WifiService hands it (text), only backslash, tab, LF and CR escaped"""
+    t = b.decode("utf-8", "replace")
+    return t.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
 def value(v):
@@ -193,11 +199,15 @@ def wifictl(w, args):
                     r.write("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
                             f"wlan0\t00000000\t{gwhex}\t0003\t0\t0\t0\t00000000\t0\t0\t0\n")
             if st != "COMPLETED": return "wpa_state=%s\nid=-1" % st
-            lines = ["wpa_state=COMPLETED", "id=%d" % n["id"], 'ssid="%s"' % esc(bytes.fromhex(n["ssid"]))]
+            lines = ["wpa_state=COMPLETED", "id=%d" % n["id"], 'ssid="%s"' % dex_esc(bytes.fromhex(n["ssid"]))]
             if (n.get("ipconf_on") or {}).get("ip"): lines.append("ip_address=%s" % n["ipconf_on"]["ip"])
             elif air.get("dhcp", True) and air["ip"] not in ("", "0"):
                 lines.append("ip_address=%s" % air["ip"])
             return "\n".join(lines)
+        if verb == "scan_results":                              # ScanResult.SSID through sesc, no country column
+            return "\n".join(["bssid / frequency / signal level / flags / ssid"] +
+                             [f"{b}\t{f}\t{g}\t{air['flags']}\t" + dex_esc(bytes.fromhex(air["hex"]))
+                              for air in w["air"] for b, f, g in air["bss"]])
         return wpa(w, args)
     if verb == "keys":                                          # getPrivilegedConfiguredNetworks: the stored keys
         return "\n".join("%d\t%s" % (n["id"], n.get("psk") or "-") for n in w["networks"])
@@ -336,4 +346,5 @@ def main():
     sys.exit(rc)
 
 
-main()
+if __name__ == "__main__":      # tests import dex_esc
+    main()
