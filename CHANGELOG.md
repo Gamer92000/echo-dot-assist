@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Ultrasound motion sensor
+
+- **Built-in ultrasonic motion detection in Home Assistant.** A new **Ultrasound motion** toggle (settings page,
+  Features, off by default on models with Amazon's ACE USPD virtual sensor, currently Echo 4th gen) exposes an
+  **Ultrasound motion** binary sensor along with **Ultrasound detection range** and **Ultrasound detection sensitivity**
+  selects (`Low`, `Medium`, `High`).
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
