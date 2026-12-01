@@ -501,7 +501,12 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   sentences go through the playback queue as replies (main.c `Q_SPEECH`/`Q_REPLY`, `speech_local`): failures said
   (`errsay.c`, setting `error_speech`), Home Assistant's replies from their text (`own_voice_replies`,
   `core_reply_local`), alarm answers, Bluetooth announcements; `wyoming_tts.c` serves it to Home Assistant as Wyoming
-  text to speech on 16710.
+  text to speech on 16710.  Open to the LAN as every Wyoming server, but a stream claims the reply the run waits for
+  (`core_reply_claim`) only on a link from one of Home Assistant's addresses (`core_ha_peers`: `proto->peers`); any
+  other is a render for its client (`S_RENDER`).  `LINKS_MAX` 4 links, 10 s a write, 64 sentences / 64 kB a stream,
+  2 MB unsent audio a render; the voice's queue `OWN_MAX` 32 places for the Echo's own sentences, `RENDERS_MAX` 16 for
+  renders (never the Echo's); the spoken text in the log through `log_private()`.  `make unit-wytts`,
+  `tests/fake_ha_own_voice.py`.
 - **Whisper detection (`whisper.h`)**: `whisper_pryon.c` (libpryon `WhisperApi_*`, one detector per request fed from the
   ring at the request's start as HA gets it (`main.c` `whisper_from`: the wake word's tail end; live with `-w remote`),
   end of utterance on HA's VAD end (`core_mic_off`), finished in a thread at once, cut-off 500, result into the ESPHome
