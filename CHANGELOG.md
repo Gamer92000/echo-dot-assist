@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Ambient temperature sensor
+
+- **Compensated room temperature in Home Assistant.** A new **Ambient temperature** toggle (settings page, Features, off
+  by default on models with Amazon's `ace_sensorsd` / `atsd` service, currently Echo 4th gen) reports the room
+  temperature in °C, compensated for the Echo's own warmth.
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
