@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — 3.5 mm line-out jack sensor
+
+- **Line-out cable detection in Home Assistant.** A new **Line-out jack** toggle (settings page, Features, on by default
+  on models with a jack insertion switch, currently Echo 4th gen) exposes a **Line out** binary sensor (`plug`) so
+  automations can react when a 3.5 mm cable is plugged in or removed.
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
