@@ -59,6 +59,7 @@ KIOSK_IN="INPUT -i $WLAN -p udp -m udp --dport 2330 -j ACCEPT"
 # once somebody saved it, so "not there" has to mean on (looking for "=on" kept a fresh install's Kiosk Satellite offline).
 # KSUID is empty when the setting is off or it is not installed; KSAPP says it is installed, which is what admits its ports.
 # KSTCP, KSSDP: what of its DLNA renderer is admitted (kiosk_dlna below).
+KIOSK_MARK=/data/local/hassmic/kiosk-app      # main.sh's kiosk_tick: "<uid> <APK folder>" of a signed install
 kiosk_state() {
     local l net=on dlna= cf=/data/local/hassmic/state/config
     KIOSK=; KSUID=; KSAPP=; KSTCP=; KSSDP=; KSSDP_BY=; THREAD=
@@ -73,6 +74,10 @@ kiosk_state() {
     u=$(while read -r p i _; do [ "$p" = "$KIOSK_PACKAGE" ] && { echo "$i"; break; }; done < /data/system/packages.list) 2>/dev/null
     case "$u" in *[!0-9]*) u=;; esac
     [ -n "$u" ] || return 0
+    # and only the install main.sh's kiosk_tick found signed by the app's developer (kiosk_signed: anyone may install an
+    # app by that name): its mark, root's, names this uid and a folder that is still there
+    m=; mk=; { read -r m mk < $KIOSK_MARK; } 2>/dev/null
+    [ "$m" = "$u" ] && [ -n "$mk" ] && [ -d "$mk" ] || return 0
     KSAPP=1
     [ $net = off ] || KSUID=$u
     [ -z "$dlna" ] || kiosk_dlna $u
@@ -193,6 +198,112 @@ update_uid() {
     for p in $UPDATE_PACKAGES; do sed -n "s/^$p \([0-9][0-9]*\) .*/\1/p" /data/system/packages.list 2>/dev/null; done | head -1
 }
 
+# Apps of the owner's that may reach the internet (the settings page: hassmic's src/hassmic/apps.c writes "net
+# <package>" lines into state/apps), as their uids, sorted: an app the screen app starts (a video client) fetches nothing
+# from behind the lock otherwise.  hassmic's file is only a wish: each name is checked here against PackageManager's own
+# record as apps.c does, and only an app installed into /data/app, no update of a system app (publicFlags bit 1), with
+# a uid of its own from 10000 to 19999 (not sharedUserId: system's 1000 is hassmic's and the daemons') is let out.
+# Amazon's apps live in /system, so the lock on them stands.  Read on every look (DNS's way): a reinstall changes a uid.
+# "lan <package>" lines (app_uids lan) are the apps the home network may reach (issue #109): see lan_ports.
+APPS_FILE=${LOCKDOWN_APPS:-/data/local/hassmic/state/apps}     # LOCKDOWN_*: tests/unit/lockdown_test.py's stand-ins
+PKGXML=${LOCKDOWN_PACKAGES_XML:-/data/system/packages.xml}
+PROCNET=${LOCKDOWN_PROC_NET:-/proc/net}
+# hassmic's file read as hassmic's user (runas, as main.sh home_tick reads state/screen_home), 16 kB, for at most 2 s, a
+# plain file only: root opening it itself would read through a link put there, and a FIFO swapped in would hold this
+# loop (and with it every rule) for good (issue #130).  Without runas, the daemon's user or timeout: nothing (no app let
+# out, no port admitted).  LOCKDOWN_APPS_READ: the tests' reader (empty: as whoever runs them)
+if [ -n "${LOCKDOWN_APPS_READ+x}" ]; then APPS_READ=$LOCKDOWN_APPS_READ
+elif [ -x "$HERE/runas" ] && [ -n "$DAEMON_USER" ]; then APPS_READ="$HERE/runas $DAEMON_USER $DAEMON_GROUPS"
+else APPS_READ=-; fi
+apps_text() {
+    [ -f $APPS_FILE ] && [ ! -L $APPS_FILE ] && { [ -f $PKGXML ] || [ -f ${PKGXML%.xml}-backup.xml ]; } && [ "$APPS_READ" != - ] || return 0   # (the Dots: no fork)
+    command -v timeout > /dev/null || return 0
+    timeout 2 $APPS_READ sh -c '[ -f "$0" ] && [ ! -L "$0" ] && exec head -c 16384 "$0"' $APPS_FILE 2>/dev/null
+}
+app_uids() {
+    kind=${1:-net}
+    n=0
+    # (PackageManager renames the last one to packages-backup.xml before it writes it anew; while that is there it is
+    # the record: main.sh kiosk_signed)
+    px=$PKGXML; [ -f ${PKGXML%.xml}-backup.xml ] && px=${PKGXML%.xml}-backup.xml
+    apps_text | while read -r k p; do
+        [ "$k" = "$kind" ] || continue
+        n=$((n + 1)); [ $n -le 32 ] || break
+        case "$p" in ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) continue;; esac
+        [ ${#p} -le 150 ] || continue
+        l=$(grep -m1 -F "<package name=\"$p\" " $px) || continue
+        case "$l" in *' codePath="/data/app/'*) ;; *) continue;; esac
+        case "$l" in *' sharedUserId='*) continue;; esac
+        f=${l#*' publicFlags="'}; f=${f%%'"'*}
+        case "$f" in ''|*[!0-9-]*) continue;; esac
+        [ $((f & 1)) = 0 ] || continue
+        u=${l#*' userId="'}; u=${u%%'"'*}
+        case "$u" in 1[0-9][0-9][0-9][0-9]) echo $u;; esac
+    done | sort -un
+}
+
+# Apps the home network may reach (issue #109: Kiosk Satellite's DLNA renderer, a cast receiver): the ports their uids
+# listen on now, "tcp <port>" / "udp <port>" lines.  INPUT cannot match a socket's owner (-m owner is OUTPUT's), so the
+# kernel's own tables say which ports are theirs: /proc/net/tcp* (state 0A, listening) and /proc/net/udp* (07, bound and
+# connected nowhere: remote 0.0.0.0:0 or ::0; a connected one is a client's, its port the kernel's), the uid in the 8th
+# column, the port in hex after the local address.  So a port that moves (the renderer takes the next free one after
+# the app's own, 2326 or 2327) is followed within the watcher's 5 s, UDP 1900 (SSDP) is open only while such an app holds
+# it, and nothing of Amazon's is ever admitted this way (their uids are never in the list).  A port only while that app
+# alone holds it: any row of that protocol and port of another uid (but a TIME_WAIT's, which the kernel shows as uid 0)
+# and it is not admitted, as kiosk_dlna does for 1900: INPUT cannot tell for whose socket a packet is.  Never below 1024
+# (apps cannot bind them), nor 5353 and 16384-32767 (admitted for everyone already), nor 32768-60999: the kernel's
+# ephemeral range (ip_local_port_range), where every client's outgoing socket gets its port.  At most 16 an app, the
+# lowest (a sort by number: never one cut by where its text sorts).  Sorted ("pr port"): wrong() compares the text.
+lan_rows() {        # "<pr> <port> <uid> <st> <remote>" of every row of the four tables
+    for f in $PROCNET/tcp $PROCNET/tcp6 $PROCNET/udp $PROCNET/udp6; do
+        [ -r $f ] || continue
+        pr=${f##*/}; pr=${pr%6}
+        while read -r sl loc rem st q tr rt uid rest; do
+            h=${loc##*:}
+            case "$h" in ''|*[!0-9A-Fa-f]*) continue;; esac
+            case "$uid" in ''|*[!0-9]*) continue;; esac
+            echo "$pr $((0x$h)) $uid $st $rem"   # (POSIX hex: 16# is bash's and mksh's, not dash's, CI's sh)
+        done < $f
+    done
+}
+lan_ports() {
+    [ -n "$LANS" ] || return 0
+    rows=$(lan_rows)
+    for u in $LANS; do
+        echo "$rows" | while read -r pr port uid st rem; do
+            [ "$uid" = "$u" ] || continue
+            case $pr in
+            tcp) [ "$st" = 0A ] || continue;;
+            udp) [ "$st" = 07 ] || continue; case "$rem" in *[!0:]*) continue;; esac;;
+            esac
+            [ $port -ge 1024 ] && [ $port -ne 5353 ] || continue
+            [ $port -ge 16384 ] && [ $port -le 60999 ] && continue
+            o=$(echo "$rows" | while read -r p2 n2 u2 s2 _; do
+                [ "$p2 $n2" = "$pr $port" ] && [ "$u2" != "$u" ] || continue
+                [ $p2 = tcp ] && [ "$s2" = 06 ] && continue
+                echo x; break
+            done)
+            [ -z "$o" ] && echo "$port $pr"
+        done | sort -u | sort -n | head -16
+    done | while read -r port pr; do echo "$pr $port"; done | sort -u
+}
+
+# INPUT's chain for them (hassmic_apps, jumped to for everything from wlan0; upstream's hassmic_in is the plugins'
+# UDP ports' own), for $1 = iptables or ip6tables, as rules() is for hassmic_out: from the private and link-local
+# ranges only (never from a multicast or broadcast address; a search sent to 239.255.255.250 comes from the
+# controller's own private one), to the ports lan_ports found
+rules_apps() {
+    [ -z "$OTA_ONLY" ] || return 0
+    if [ $1 = iptables ]; then loc=$LOCAL4; else loc=$LOCAL6; fi
+    echo "$LANP" | while read -r pr port; do
+        [ -n "$port" ] || continue
+        for d in $loc; do
+            case $d in 224.*|255.*|ff*) continue;; esac
+            echo "-A hassmic_apps -s $d -i $WLAN -p $pr -m $pr --dport $port -j ACCEPT"
+        done
+    done
+}
+
 # The chain as it has to be, for $1 = iptables or ip6tables: one rule per line, worded as "iptables -S" prints it (a
 # length on every address, "-m udp" after "-p udp", the updaters' user as a number), because the check compares that
 # text.  The chain is loaded from this list and checked against it.
@@ -224,6 +335,7 @@ rules() {
     done
     [ -n "$KSUID" ] && echo "-A hassmic_out -m owner --uid-owner $KSUID -j RETURN"
     echo "-A hassmic_out -m owner --gid-owner $NET_GID -j RETURN"
+    for u in $APPS; do echo "-A hassmic_out -m owner --uid-owner $u -j RETURN"; done
     echo "-A hassmic_out -j DROP"
 }
 
@@ -233,6 +345,11 @@ rules() {
 # The socket hassmic hands a plugin drops such senders itself as well (plugin.c private_only, a socket filter); this
 # is the wall that holds before a packet reaches the Echo's stack.  IPv4 only: a plugin's sockets are (3.7)
 IN_JUMP="INPUT -i $WLAN -p udp -m udp --dport $PLUGIN_PORTS -j hassmic_in"
+# Kiosk Satellite's own admin through hassmic (web.c "the app's admin, on an origin of its own": TCP 28939, the Shows
+# with the app) goes through the same chain: the home network's private and link-local sources only, as the app's own
+# 2324 is admitted.  Behind it a session the settings page handed out; this keeps the rest of the world from even
+# trying.  Third in INPUT, behind the two above
+ADMIN_JUMP="INPUT -i $WLAN -p tcp -m tcp --dport 28939 -j hassmic_in"
 rules_in() {
     for d in $KSRC; do echo "-A hassmic_in -s $d -j RETURN"; done
     echo "-A hassmic_in -j DROP"
@@ -273,6 +390,7 @@ keep() {
     echo "-A OUTPUT -o $WLAN -j ACCEPT"                 # the chain only hands on what may pass: this lets it out
     echo "-A OUTPUT -o lo -j ACCEPT"
     echo "-A INPUT -i lo -j ACCEPT"
+    echo "-A INPUT -i $WLAN -j hassmic_apps"           # the apps the home network may reach (rules_apps, lan_ports)
     for p in tcp udp; do echo "-A INPUT -i $WLAN -p $p -m state --state RELATED,ESTABLISHED -j ACCEPT"; done   # answers to us
     if [ $1 = iptables ]; then
         # every port hassmic listens on is in this range (ESPHome, Wyoming, Sendspin, push updates, arbitration)
@@ -399,14 +517,16 @@ adb_gate() {
 load_once() {
     all=$($1 -w -S 2>/dev/null)
     in=$(
-        echo "*filter"; echo ":INPUT DROP [0:0]"; echo ":hassmic_out - [0:0]"
+        echo "*filter"; echo ":INPUT DROP [0:0]"; echo ":hassmic_out - [0:0]"; echo ":hassmic_apps - [0:0]"
         [ $1 = iptables ] && echo ":hassmic_in - [0:0]" && echo ":hassmic_self - [0:0]"
         rules $1
+        rules_apps $1
         echo "$all" | while read -r r; do [ "$r" = "-A OUTPUT -j hassmic_out" ] && echo "-D OUTPUT -j hassmic_out"; done
         echo "-I OUTPUT 1 -j hassmic_out"
         if [ $1 = iptables ]; then
             rules_in; rules_self
-            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"; done
+            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"; [ "$r" = "-A $ADMIN_JUMP" ] && echo "-D $ADMIN_JUMP"; done
+            echo "-I INPUT 1 ${ADMIN_JUMP#INPUT }"
             echo "-I INPUT 1 ${IN_JUMP#INPUT }"
             echo "-I INPUT 1 ${SELF_JUMP#INPUT }"         # (first of all: then the plugins' ports' chain)
         fi
@@ -423,6 +543,9 @@ load_once() {
 load_each() {
     $1 -w -N hassmic_out 2>/dev/null
     $1 -w -F hassmic_out
+    $1 -w -N hassmic_apps 2>/dev/null
+    $1 -w -F hassmic_apps
+    rules_apps $1 | while read -r r; do $1 -w $r || echo "!! rule not loaded ($1): $r"; done
     rules $1 | while read -r r; do
         $1 -w $r || case "$r" in
             "-A hassmic_out -m owner --uid-owner $KSUID -j RETURN") echo "!! Kiosk Satellite limited to local addresses ($1)";;
@@ -438,6 +561,8 @@ load_each() {
         $1 -w -N hassmic_in 2>/dev/null
         $1 -w -F hassmic_in
         rules_in | while read -r r; do $1 -w $r || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"; done
+        while $1 -w -D $ADMIN_JUMP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${ADMIN_JUMP#INPUT } || echo "!! Kiosk Satellite's admin through hassmic reachable from anywhere ($1): its session alone holds it"
         while $1 -w -D $IN_JUMP 2>/dev/null; do :; done
         $1 -w -I INPUT 1 ${IN_JUMP#INPUT } || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"
         $1 -w -N hassmic_self 2>/dev/null
@@ -454,7 +579,7 @@ load_each() {
 }
 load() { load_once $1 2>/dev/null || load_once $1 || { echo "!! $1-restore failed twice: loading rule by rule"; load_each $1; }; }
 apply() {
-    DNS=$(resolvers); kiosk_state
+    DNS=$(resolvers); APPS=$(app_uids); LANS=$(app_uids lan); LANP=$(lan_ports); kiosk_state
     [ -z "$KSSDP_BY" ] || echo "Kiosk Satellite's DLNA renderer: UDP 1900 not admitted, uid$KSSDP_BY listens there too"
     load iptables
     if [ -n "$HAVE6" ]; then load ip6tables; else v6off; fi
@@ -468,19 +593,21 @@ apply() {
 
 # What is wrong with the rules, in words, and false; nothing and true when all is as it has to be.  Three listings per
 # table (five for IPv4) and hardly another process (this runs every 5 s): every rule of the chain and their order, the
-# jump to it first in OUTPUT, the chain for what a plugin's port sends the Echo itself and the plugins' ports' chain with their jumps first in INPUT, INPUT policy DROP, each of stock's rules we need, the adb port not admitted unless it is open, nor
+# jump to it first in OUTPUT, the chain for what a plugin's port sends the Echo itself and the plugins' ports' chain with their jumps (and the app's admin's) first in INPUT, INPUT policy DROP, each of stock's rules we need, the adb port not admitted unless it is open, nor
 # 2330 unless in Kiosk Satellite mode, nor a port of the app's that is not wanted now; without ip6tables, IPv6 off on every interface.
 wrong() {
     kiosk_state
     for t in iptables ${HAVE6:+ip6tables}; do
         [ "$($t -w -S hassmic_out 2>/dev/null)" = "-N hassmic_out$NL$(rules $t)" ] || { echo "$t: hassmic_out is not as loaded"; return 1; }
+        ri=$(rules_apps $t)
+        [ "$($t -w -S hassmic_apps 2>/dev/null)" = "-N hassmic_apps${ri:+$NL$ri}" ] || { echo "$t: hassmic_apps is not as loaded"; return 1; }
         o=$($t -w -S OUTPUT 2>/dev/null)                   # policy line, then its rules (cutting them out of the whole
         case "${o#*"$NL"}$NL" in "-A OUTPUT -j hassmic_out$NL"*) ;; *) echo "$t: hassmic_out is not first in OUTPUT"; return 1;; esac   # listing took mksh 0.9 s)
         if [ $t = iptables ]; then
             [ "$($t -w -S hassmic_in 2>/dev/null)" = "-N hassmic_in$NL$(rules_in)" ] || { echo "$t: hassmic_in is not as loaded"; return 1; }
             [ "$($t -w -S hassmic_self 2>/dev/null)" = "$(echo "-N hassmic_self"; rules_self)" ] || { echo "$t: hassmic_self is not as loaded (the Echo's address)"; return 1; }
             o=$($t -w -S INPUT 2>/dev/null)
-            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports)"; return 1;; esac
+            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL-A $ADMIN_JUMP$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports, the app's admin)"; return 1;; esac
         fi
         all=$($t -w -S 2>/dev/null)
         case "$NL$all" in *"$NL-P INPUT DROP$NL"*) ;; *) echo "$t: INPUT policy is not DROP"; return 1;; esac
@@ -497,7 +624,9 @@ wrong() {
 ota_off() { for s in $UPDATE_SERVICES $UPDATE_ONDEMAND; do stop $s 2>/dev/null; done; }
 
 OTA_ONLY=; [ "$1" = ota-only ] && { OTA_ONLY=1; shift; }
-[ "$1" = check ] && { DNS=$(resolvers); adb_state; wrong; exit; }
+[ "$1" = check ] && { DNS=$(resolvers); APPS=$(app_uids); LANS=$(app_uids lan); LANP=$(lan_ports); adb_state; wrong; exit; }
+# tests: the chains as they would be loaded, changing nothing (tests/unit/lockdown_test.py)
+[ "$1" = print ] && { DNS=; APPS=$(app_uids); LANS=$(app_uids lan); LANP=$(lan_ports); rules iptables; rules_apps iptables; keep iptables; exit 0; }
 # A request left from before a reboot is not one: the window would open at boot with nobody asking.
 [ "$1" = watch ] && rm -f $ADB_REQ
 
@@ -527,6 +656,9 @@ echo "egress limited to local addresses$([ -n "$HAVE6" ] || echo ", IPv6 off (no
     [ -n "$HAVE6" ] || v6off                        # an interface that comes up later starts with IPv6 on
     if adb_gate; then apply                         # says so itself
     elif [ "$(resolvers)" != "$DNS" ]; then apply; echo "lockdown re-applied, resolvers:" $DNS
+    elif [ "$(app_uids)" != "$APPS" ]; then apply; echo "lockdown re-applied, apps let out (uids):" ${APPS:-none}
+    elif [ "$(app_uids lan)" != "$LANS" ] || { [ -n "$LANS" ] && [ "$(lan_ports)" != "$LANP" ]; }; then
+        apply; echo "lockdown re-applied, apps the home network reaches (uids):" ${LANS:-none} "ports:" $(echo "$LANP" | tr '\n' ' ')
     elif ! w=$(wrong); then apply; echo "lockdown re-applied ($w)"; fi
 done
 exit 0

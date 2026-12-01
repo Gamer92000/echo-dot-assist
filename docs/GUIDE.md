@@ -172,6 +172,33 @@ certificate, but then anyone on your network could slip the Echo audio of their 
       has_value('sensor.kitchen_echo_next_timer') else 0 }}"
   ```
 
+### The Echo's own voice
+
+On an Echo Show 5, hassmic can speak with Fire OS's offline voice engine (Ivona), which the firmware carries without a
+voice: `tools/davs-fetch.py tts [voice|list]` fetches one from Amazon (public, no login: Nina, American English, is
+289 MB) and [docs/re-ivona.md](re-ivona.md) says where it goes on the Echo. Once one is there (the Voice settings show
+these only then):
+
+- **Say what went wrong** (on): a failed request is answered in words beside the red light, naming the part that
+  failed and, when Home Assistant names it, the service and how ("Sorry, I couldn't reach Oh lama.", "Sorry, Open A I
+  took too long to answer."); also when the wake word is heard while Home Assistant is not connected, or it does not
+  answer within 30 seconds. Quiet while muted or in Do not disturb.
+- **Replies in the Echo's own voice** (off): Home Assistant's replies spoken on the Echo from their text instead of
+  the audio of Home Assistant's text to speech, which is never downloaded: they start sooner (a fifth of a second
+  after Home Assistant has the answer) and need no text-to-speech engine. English voices read other languages with an
+  English accent. A long AI answer that Home Assistant streams: with the Echo as the voice assistant's text-to-speech,
+  each sentence is said the moment the AI has written it, so the answer starts while the rest is still being written;
+  with another text-to-speech (Piper, a cloud), the Echo says the whole answer once it is complete. The Echo learns
+  which it is after one such answer, and looks again every 20th, so after switching the text-to-speech to the Echo it
+  may take up to 20 long answers until they are spoken sentence by sentence. "Alexa, stop", the wake word and the
+  action button cut a streamed answer as any other; the rest of it is not said. Rarely, a `tts.speak` with the Echo's
+  voice for another speaker sent in the moment an answer starts streaming is said here instead, and that answer is
+  said whole at its end.
+- **The Echo's voice**: which installed voice speaks (about 5 s to switch). Alarm answers and Bluetooth
+  announcements use it too, and Home Assistant's Wyoming integration finds it (port 16710) as a text-to-speech
+  service, for the voice assistant and for `tts.speak` to any speaker; it takes text as it is written, each sentence
+  made as soon as it is complete.
+
 ## Wake word
 
 Three engines, picked under "Wake word" on the [settings page](#settings-page):
@@ -767,7 +794,55 @@ Until then those tabs say how to connect. A Music Assistant behind a proxy that 
 checked as for Home Assistant's media ("Check HTTPS certificates"). `http://` and `https://` of one host are two
 addresses: switching between them takes the token again.
 
+## Clock and alarms
+
+**Alarms** ring on the Echo itself, on its own clock (which Home Assistant sets; until it has, none rings), with or
+without Home Assistant. Home Assistant has no alarms of its own.
+
+- **By voice** ("Answer alarm requests on the Echo", off by default; switch it on on the settings page): "<wake word>, set an alarm for 7 AM", "wake me up
+  at 6:30 tomorrow", "set an alarm for quarter to 8", "set an alarm for 6:45 on weekdays", "wake me up every day at
+  7", "set an alarm every Monday and Friday at 5:30", "wake me up in 20 minutes", "what alarms do I have", "when is my
+  alarm", "change my alarm to 6:30" (the next one, its days kept), "cancel my alarm" (the next one), "cancel the 7 AM alarm",
+  "cancel all alarms". A time without AM or PM is
+  the next time it comes ("7" said at 2 PM is 7 PM today), with a day said the morning. The Echo answers these itself
+  and Home Assistant never sees them; the answer is spoken through `assist_satellite.announce`, which needs "Allow the
+  device to perform Home Assistant actions" ticked in the device's options in Home Assistant, and shows on an Echo
+  Show's screen. Without that permission the Echo would cancel the run and say nothing, which is why it is off by default.
+  English sentences; "snooze" and "stop" in any case. Requests about an alarm system ("disarm the alarm", "arm the
+  alarm system", "is the alarm on", "the smoke alarm") stay Home Assistant's.
+- **On the settings page** ("Clock & alarms"): the list, Add, Edit (time, the days it repeats on, a label), a switch to
+  turn one off, Delete; Snooze and Stop while one rings.
+- **From Home Assistant** ("Alarms" in Features is on by default): `esphome.<node>_set_alarm` (time "07:30", "7:30
+  pm" or "in 20 minutes"; days "weekdays", "weekends", "daily", "mon, fri" or empty for once; a label) and
+  `esphome.<node>_delete_alarm` (which: "next", "all", its id or its time), for automations and AI agents' tools.
+  Like Drop In, the actions are taken only from the Home Assistant that holds the Echo's encryption key.
+  Entities: "Next alarm" (a timestamp: a dashboard counts down to it, a trigger "10 minutes before" turns the lights
+  on), "Alarms" (the list), "Alarm ringing", the button "Snooze alarm", and the event entity "Alarm" with the types
+  `ringing`, `snoozed`, `stopped`, `rang_out`, `set`, `deleted`, `not_understood`. "Stop ringing" stops alarms too.
+
+A ringing alarm:
+
+| | Snooze | Stop |
+|---|---|---|
+| Voice | "<wake word>, snooze" | "<wake word>, stop", "cancel the alarm" |
+| Echo Dot | a volume key ("Volume keys while an alarm rings": Snooze) | the action button |
+| Echo Show | a volume key | both volume keys together, **Stop** on the screen |
+| Home Assistant | "Snooze alarm" | "Stop ringing", the media player's stop |
+
+Snooze snoozes the alarms only: a timer that rings along with one keeps ringing until it is stopped.
+
+It plays "Alarm sound" (Alexa's alarm tone; Alexa's timer tone, the beep, or the sound uploaded for timers), starts at
+a fifth of the timer volume and comes up to it over "Alarms start quietly" (30 s), and stays there. For heavy sleepers,
+"Unanswered alarms get louder" (off by default) adds that many points of volume a minute while nobody answers it, up
+to the loudest the Echo plays (music and replies keep their own volume meanwhile, and everything is as before once it
+is stopped or snoozed). It
+rings for "Alarms ring for" (10 min; all the way left: until stopped) and snoozes for "Snooze" (9 min). It rings in Do not disturb too. A once alarm
+that was stopped or rang out turns itself off; a repeating one goes on to its next day. One missed by a restart (an
+update) less than 5 minutes ago still rings after it. "Clock": 7:30 AM or 07:30, automatic by the time zone.
+
 ## Music
+
+While the Echo listens, its music is turned down to a sixth, gliding over 30 ms each way.
 
 One source at a time, the newest wins: a phone starting over Bluetooth pauses Music Assistant (the whole group), Music
 Assistant starting on the Echo pauses the phone. The voice assistant ducks both, from the wake word until the reply has

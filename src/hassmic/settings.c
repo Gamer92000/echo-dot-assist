@@ -27,6 +27,9 @@
 #include "buttons.h"
 #include "hfp.h"
 #include "radio.h"
+#include "ring.h"
+#include "alarms.h"
+#include "speech.h"
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -39,6 +42,9 @@ static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
 static const char *const arb_modes[2] = { "hassmic", "kiosk" };            /* ARB_HASSMIC, ARB_KIOSK */
 static const char *const dropin_answers[2] = { "auto", "ask" };          /* dropin_ask() 0, 1 */
 static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" };    /* TIMER_SOUND_* */
+static const char *const clock_formats[3] = { "auto", "12h", "24h" };      /* alarms_clock_format */
+static const char *const alarm_keys[2] = { "snooze", "volume" };             /* CORE_ALARM_KEYS */
+static int alarms_feature = 1;                          /* the alarms' entities in Home Assistant (they ring either way) */
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
  * which it leaves out (the zone's, else the word's own, as before they were listed; issue #176): the screen's date
@@ -117,10 +123,11 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, VOICE, OWN_VOICE, ERR_SPEECH, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
+          ALARMS, ALARM_VOICE, ALARM_SOUND, ALARM_RING, ALARM_SNOOZE, ALARM_RAMP, ALARM_LOUDER, ALARM_KEYS, CLOCK_FMT,
           VOL_EVEN, NSET };
 
 /* Features ("Features" group, feature = 1): Home Assistant lists their entities only while they are on (proto_esphome.c
@@ -164,6 +171,12 @@ static const struct setting table[NSET] = {
      * this Echo's own wake word began.  No entity in Home Assistant (the page, an import, a preset set it): Home
      * Assistant may not grant itself what it lets it do (SECURITY.md) */
     [ANSWER_VOICE] = { "answer_by_voice", "Answer calls by voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* speech_ivona.c: which of the installed voices the Echo speaks with; not exported (what is installed is this Echo's) */
+    [VOICE]       = { "voice", "The Echo's voice", "Voice", NULL, S_CHOICE, 0, 0, 0, 0 },
+    /* main.c core_reply_local: Home Assistant's replies in the Echo's own voice (speech.h), where one is installed */
+    [OWN_VOICE]   = { "own_voice_replies", "Replies in the Echo's own voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c core_error_say: what went wrong, said (errsay.h) */
+    [ERR_SPEECH]  = { "error_speech", "Say what went wrong", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* main.c: the request's audio from the wake word on (replay_whole); not with Home Assistant's wake word */
     [WAKE_IN_REQ] = { "wake_word_in_request", "Wake word in the request", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* micend.c, issue #66: ESPHome only (Wyoming has no end of audio here) */
@@ -315,6 +328,18 @@ static const struct setting table[NSET] = {
     [CALL_LINK]   = { "call_volume_linked", "Calls follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [CALL_LEVEL]  = { "call_volume", "Call volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [CALL_OFFSET] = { "call_volume_offset", "Calls above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
+    /* The Echo's own alarms (alarms.h, main.c core_alarm_*): they ring whatever "alarms" is; the switch lists their
+     * entities in Home Assistant (next alarm, the list, ringing, the event, snooze, the actions).  The alarms themselves
+     * are state/alarms', not an export's: they are this Echo's room's */
+    [ALARMS]      = { "alarms", "Alarms", "Alarms", NULL, S_BOOL, 0, 1, 1, 1 },
+    [ALARM_VOICE] = { "alarm_voice", "Answer alarm requests on the Echo", "Alarms", NULL, S_BOOL, 0, 1, 1, 0 },
+    [ALARM_SOUND] = { "alarm_sound", "Alarm sound", "Alarms", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [ALARM_RING]  = { "alarm_ring", "Alarms ring for", "Alarms", "min", S_INT, 0, 60, 1, 0 },        /* 0: until stopped */
+    [ALARM_SNOOZE] = { "alarm_snooze", "Snooze", "Alarms", "min", S_INT, 1, 30, 1, 0 },
+    [ALARM_RAMP]  = { "alarm_ramp", "Alarms start quietly", "Alarms", "s", S_INT, 0, 120, 1, 0 },
+    [ALARM_LOUDER] = { "alarm_louder", "Unanswered alarms get louder", "Alarms", "/min", S_INT, 0, 50, 1, 0 },
+    [ALARM_KEYS]  = { "alarm_keys", "Volume keys while an alarm rings", "Alarms", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [CLOCK_FMT]   = { "clock_format", "Clock", "Alarms", NULL, S_CHOICE, 0, 0, 1, 0 },
 };
 
 static int present(enum id i)
@@ -322,6 +347,7 @@ static int present(enum id i)
     switch (i) {
     case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
     case WHISPER: return core_whisper_model();
+    case OWN_VOICE: case ERR_SPEECH: case VOICE: return core_own_voice_present();
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
     case LED_AUTO: return core_led_has_auto();
@@ -401,6 +427,10 @@ int settings_choices(const struct setting *s, const char *const **names)
     case MUSIC_PAGE: *names = music_pages; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
     case END_REQ: *names = micend_names; return MICEND_MODES;
+    case ALARM_SOUND: *names = timer_sounds; return 4;
+    case ALARM_KEYS: *names = alarm_keys; return 2;
+    case CLOCK_FMT: *names = clock_formats; return 3;
+    case VOICE: return speech_voices(names);
     default: *names = NULL; return 0;
     }
 }
@@ -438,6 +468,9 @@ int settings_get(const struct setting *s)
     case STOP_ENDS: return core_stop_ends_listening(-1);
     case ANSWER_VOICE: return core_answer_by_voice(-1);
     case MULTI_PRESS: return buttons_multi_press(-1);
+    case VOICE: return speech_voice_index();
+    case OWN_VOICE: return core_own_voice(-1);
+    case ERR_SPEECH: return core_error_speech(-1);
     case WAKE_IN_REQ: return core_wake_in_request(-1);
     case END_REQ: return core_end_of_request(-1);
     case BT_ANNOUNCE: return core_bt_announce(-1);
@@ -507,6 +540,15 @@ int settings_get(const struct setting *s)
     case SCR_SLEEP: return screen_sleep_min(-1);
     case SCR_MOTION_KEEP: return screen_motion_keep(-1);
     case SCR_MOTION_WAKE: return screen_motion_wake(-1);
+    case ALARMS: return alarms_feature;
+    case ALARM_VOICE: return core_alarm_setting(CORE_ALARM_VOICE, INT_MIN);
+    case ALARM_SOUND: return core_alarm_setting(CORE_ALARM_SOUND, -1);
+    case ALARM_RING: return core_alarm_setting(CORE_ALARM_RING, INT_MIN);
+    case ALARM_SNOOZE: return core_alarm_setting(CORE_ALARM_SNOOZE, INT_MIN);
+    case ALARM_RAMP: return core_alarm_setting(CORE_ALARM_RAMP, INT_MIN);
+    case ALARM_KEYS: return core_alarm_setting(CORE_ALARM_KEYS, INT_MIN);
+    case ALARM_LOUDER: return core_alarm_setting(CORE_ALARM_LOUDER, INT_MIN);
+    case CLOCK_FMT: return alarms_clock_format(-1);
     default: return 0;
     }
 }
@@ -533,6 +575,9 @@ static void put(enum id i, int v)
     case STOP_ENDS: core_stop_ends_listening(v); break;
     case ANSWER_VOICE: core_answer_by_voice(v); break;
     case MULTI_PRESS: buttons_multi_press(v); break;
+    case VOICE: speech_voice_select(v); break;
+    case OWN_VOICE: core_own_voice(v); break;
+    case ERR_SPEECH: core_error_speech(v); break;
     case WAKE_IN_REQ: core_wake_in_request(v); break;
     case END_REQ: core_end_of_request(v); break;
     case BT_ANNOUNCE: core_bt_announce(v); break;
@@ -607,6 +652,15 @@ static void put(enum id i, int v)
     case SCR_SLEEP: screen_sleep_min(v); break;
     case SCR_MOTION_KEEP: screen_motion_keep(v); break;
     case SCR_MOTION_WAKE: screen_motion_wake(v); break;
+    case ALARMS: alarms_feature = v; break;
+    case ALARM_VOICE: core_alarm_setting(CORE_ALARM_VOICE, v); break;
+    case ALARM_SOUND: core_alarm_setting(CORE_ALARM_SOUND, v); break;       /* refused without its file: settings_set says so */
+    case ALARM_RING: core_alarm_setting(CORE_ALARM_RING, v); break;
+    case ALARM_SNOOZE: core_alarm_setting(CORE_ALARM_SNOOZE, v); break;
+    case ALARM_RAMP: core_alarm_setting(CORE_ALARM_RAMP, v); break;
+    case ALARM_KEYS: core_alarm_setting(CORE_ALARM_KEYS, v); break;
+    case ALARM_LOUDER: core_alarm_setting(CORE_ALARM_LOUDER, v); break;
+    case CLOCK_FMT: alarms_clock_format(v); core_alarms_changed(); break;
     default: break;
     }
 }
@@ -866,7 +920,7 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     int was = settings_get(s);
     put((enum id)(s - table), v);
     if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
-    if (s - table == TIMER_SOUND && settings_get(s) != v) {
+    if ((s - table == TIMER_SOUND || s - table == ALARM_SOUND) && settings_get(s) != v) {
         snprintf(err, errsz, "%s: %s", name, v == TIMER_SOUND_CUSTOM ? "no sound of its own on this Echo: upload one on its page first"
                                                                     : "this Echo's firmware has no such sound");
         return -1;

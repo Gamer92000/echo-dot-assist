@@ -1,0 +1,55 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add an Echo running hassmic",
+        "description": "Its address on your network (the settings page's, without the port). Home Assistant then asks the Echo to let it in.",
+        "data": {
+          "host": "Address",
+          "port": "Settings page port"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Let Home Assistant in again",
+        "description": "{name} no longer knows Home Assistant (a factory reset, or its login revoked on the settings page). Submit, then press the button on the Echo."
+      },
+      "confirm": {
+        "title": "{name}",
+        "description": "Add {name}? You press a button on it next. Echo Local then adds it to ESPHome (Music Assistant pairs by itself), sets up Drop In by voice and, on an Echo Show with Kiosk Satellite, connects the app to Home Assistant."
+      },
+      "approve": {
+        "title": "Press the button on {name}",
+        "description": "{name} now waits for Home Assistant to be let in, as a browser is let into its settings page: press {button} within a minute, then Submit."
+      }
+    },
+    "error": {
+      "cannot_connect": "The Echo did not answer at that address.",
+      "not_approved": "Not let in yet: press the button on the Echo, then Submit again.",
+      "refused": "The Echo turned the request down (another login at the same moment?). It asks again now: press the button, then Submit."
+    },
+    "abort": {
+      "already_configured": "This Echo is added already.",
+      "cannot_connect": "The Echo did not answer.",
+      "different_key": "A device at that address names an Echo that is added already, but it does not hold that Echo's key: the entry stays where it is. If the Echo was reset to factory settings (a new key), its entry asks to let Home Assistant in again: press its button there.",
+      "wrong_device": "That address is another Echo than this entry's.",
+      "not_hassmic": "Not an Echo running hassmic.",
+      "reauth_successful": "Home Assistant is let in again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Kiosk Satellite",
+        "description": "On an Echo Show with Kiosk Satellite (scripts/kiosk-install.sh), Echo Local switches on the app's remote admin, gives it Home Assistant's address and a login made for this Echo (local only, removed with this entry), and keeps its voice assistant off (the Echo is the satellite). Home Assistant's address as the Echo reaches it: {url}.",
+        "data": {
+          "kiosk_satellite": "Set up Kiosk Satellite from Home Assistant",
+          "kiosk_dashboard": "Dashboard it starts on (its path; empty: the default)",
+          "kiosk_admin": "Its login is an administrator (Home Assistant's settings on the Echo)",
+          "kiosk_ha_url": "Home Assistant's address for the Echo (empty: the one found)",
+          "call_anyone": "Anyone in Home Assistant may drop in on this Echo (off: administrators only)"
+        }
+      }
+    }
+  }
+}

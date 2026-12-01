@@ -42,6 +42,7 @@
 #endif
 #include "audio.h"
 #include "logread.h"
+#include "alarms.h"
 #include "a2dp.h"
 #include "arb.h"
 #include "ble.h"
@@ -83,6 +84,9 @@
 #include "sounds.h"
 #include "sound.h"
 #include "whisper.h"
+#include "speech.h"
+#include "wyoming_tts.h"
+#include "errsay.h"
 #include "settings.h"
 #include "sources.h"
 #include "update.h"
@@ -1047,6 +1051,8 @@ static void mic_out(const void *pcm, size_t len)    /* lock held: a request's au
     if (req_open) plugin_request_audio(pcm, len);
 }
 
+static void own_reset(void);                 /* the Echo's own voice saying a streamed reply: below, at the playback queue */
+static void playback_cut(void);
 static void lead_in(void)
 {
     static const int16_t zero[1024];
@@ -1096,6 +1102,7 @@ static void pipeline_start(uint64_t from, int source)
     run_wake = from != 0;
     run_source = source;
     whisper_run();
+    own_reset();
     proto->start();
     atomic_store(&streaming, 1);
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
@@ -1209,6 +1216,7 @@ int core_stop_ends_listening(int set) { if (set >= 0) stop_ends = set != 0; retu
 int core_answer_by_voice(int set) { if (set >= 0) answer_voice = set != 0; return answer_voice; }
 
 int core_bt_announce(int set) { if (set >= 0) use_bt_announce = set; return use_bt_announce; }
+static int speech_local(const char *text, const char *lang);
 
 /* Models whose controller does not answer to our bring-up yet (biscuit's MT8163 combo) run with -B: no A2DP sink, no
  * Bluetooth proxy; the stock stack may keep the radio. */
@@ -1222,7 +1230,13 @@ void core_bt_device(const char *name, int on)
 {
     pthread_mutex_lock(&core_lock);
     sound_request(on ? SND_BT_ON : SND_BT_OFF);
-    if (use_bt_announce && connected && proto->bt_device) proto->bt_device(name, on);
+    if (use_bt_announce) {
+        const struct bt_lang *l = settings_bt_lang(); char t[160];
+        if (*name) snprintf(t, sizeof t, on ? l->on : l->off, name);
+        else snprintf(t, sizeof t, "%s", on ? l->on_any : l->off_any);
+        if (speech_local(t, l->code)) ;              /* the Echo's own voice speaks the language: no Home Assistant needed */
+        else if (connected && proto->bt_device) proto->bt_device(name, on);
+    }
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -1652,6 +1666,7 @@ void core_restart_after(void)
 
 void core_pipeline_finish(void)
 {
+    own_reset();
     wake_fails = 0;
     if (atomic_exchange(&streaming, 0) && connected) {
         /* a run that only listened for the wake word is aborted, not ended: a stale error from it must not reach the next */
@@ -1800,6 +1815,7 @@ static void trigger(int touch, uint64_t from)
             fprintf(stderr, "%s: %s, nothing started\n", touch ? "button" : "wake word",
                     connected ? "a client is linked, no voice assistant running" : "no Home Assistant link");
             led("-s", "anim_start_error_short");
+            core_error_say(connected ? "no-assistant" : "no-link", NULL);
         }
     } else if (state == IDLE && !touch && stopped_now()) {
         fprintf(stderr, "stop: came during the round, nothing started\n");
@@ -1813,7 +1829,7 @@ static void trigger(int touch, uint64_t from)
          * cut as stop_word would have cut it, and no run follows */
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
-        atomic_store(&flush_playback, 1);
+        playback_cut();
     } else if (state == SPEAKING && core_duplex && !touch) {
         /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
          * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
@@ -1824,7 +1840,7 @@ static void trigger(int touch, uint64_t from)
         fprintf(stderr, "barge-in\n");
         wake_cut_ms = mono_ms();
         barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
-        atomic_store(&flush_playback, 1);   /* playback thread drops TTS up to audio-stop, then we restart */
+        playback_cut();   /* playback thread drops TTS up to audio-stop, then we restart */
     }
     pthread_mutex_unlock(&core_lock);
 }
@@ -1890,7 +1906,7 @@ static void stop_word(void)
         fprintf(stderr, "stop: reply cut\n");
         barge_in = 0;
         atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-        atomic_store(&flush_playback, 1);
+        playback_cut();
     } else if (state == LISTENING && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         fprintf(stderr, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */
@@ -2767,7 +2783,13 @@ static void on_pair(void)
 
 struct item { struct item *next; int kind, media; unsigned rate, ch; size_t len; unsigned char data[]; };   /* media: Q_START */
 enum { Q_START, Q_DATA, Q_STOP };
+#define Q_SPEECH 2                           /* media of the Echo's own voice (speech.h): a reply's volume, no pipeline */
+#define Q_REPLY 3                            /* the same voice saying Home Assistant's reply: ends the run as its audio does */
+#define Q_PART 4                             /* Q_STOP of one sentence of a streamed reply (rate: its generation) */
+static int speech_state;                     /* core_lock: the Echo's own voice set SPEAKING (it was IDLE) */
 static void tts_kind(int media);
+static int part_stop(unsigned gen, int flushed);
+static void part_done(unsigned gen, int flushed);
 
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
@@ -2789,9 +2811,10 @@ static void q_push(int kind, int media, unsigned rate, unsigned ch, const void *
 
 static void *playback_thread(void *arg)
 {
-    int open = 0, play_media = 0, play_ch = 1; unsigned play_rate = 0;
+    int open = 0, cont = 0, play_media = 0, play_ch = 1; unsigned play_rate = 0;
     long long play_t0 = 0, play_frames = 0;     /* the TTS stream's queue as the mixer's music queue is modelled
                                                  * (audio_mixer.c s_queued_us): written minus what real time played */
+    unsigned open_rate = 0, open_ch = 0;     /* cont: a streamed reply's next sentence goes on in the open stream */
     (void)arg;
     for (;;) {
         pthread_mutex_lock(&q_lock);
@@ -2803,13 +2826,20 @@ static void *playback_thread(void *arg)
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
             if (open) { play_close(0); open = 0; }
+            cont = 0;
+            if (it->media == Q_SPEECH || it->media == Q_REPLY) speech_cancel();   /* the rest of the Echo's own sentence too */
             free(it);
             continue;
         }
         switch (it->kind) {
         case Q_START:
+            /* The sentences of a streamed reply (Q_PART) follow each other in one stream: closed and opened again
+             * between them, the mixer's stream would drain and start again for every sentence */
+            if (cont && open && it->media == Q_REPLY && it->rate == open_rate && it->ch == open_ch) { cont = 0; break; }
+            cont = 0;
             if (open) play_close(1);        /* e.g. announcement chime followed by the message */
-            tts_kind(it->media);            /* the TTS stream's volume for what comes now */
+            open_rate = it->rate; open_ch = it->ch;
+            tts_kind(it->media >= Q_SPEECH ? 0 : it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
             if (open) { atomic_store(&tts_on, 1); playback_hint(); }
@@ -2835,13 +2865,32 @@ static void *playback_thread(void *arg)
             if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
             break;
         case Q_STOP:
+            if (it->media == Q_PART) {                    /* one sentence of a streamed reply: the run ends only after the last */
+                int flushed = atomic_exchange(&flush_playback, 0);
+                pthread_mutex_lock(&core_lock);
+                int more = part_stop(it->rate, flushed);     /* 1: the reply goes on, its next sentence is queued */
+                pthread_mutex_unlock(&core_lock);
+                if (more && open) { cont = 1; break; }
+                if (open) { play_close(1); open = 0; }
+                cont = 0;
+                atomic_store(&tts_on, 0); playback_hint();
+                pthread_mutex_lock(&core_lock);
+                part_done(it->rate, flushed);
+                pthread_mutex_unlock(&core_lock);
+                break;
+            }
             if (open) { play_close(1); open = 0; }
+            cont = 0;
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
-            if (proto->played) proto->played();      /* also without a client: modules reset their state here */
-            if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
-            else core_pipeline_finish();
+            if (it->media == Q_SPEECH) {             /* the Echo's own voice: nothing of Home Assistant's ended */
+                if (speech_state) { speech_state = 0; core_pipeline_finish(); }     /* a barge-in starts its run here */
+            } else {
+                if (proto->played) proto->played();  /* also without a client: modules reset their state here */
+                if (wake_cut) wake_cut = 0;          /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
+                else core_pipeline_finish();
+            }
             pthread_mutex_unlock(&core_lock);
             break;
         }
@@ -2868,7 +2917,204 @@ void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
  * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
 void core_tts_abandoned(void) { wake_cut = 0; }
 int  core_tts_flushing(void) { return atomic_load(&flush_playback); }
-void core_tts_flush(void) { atomic_store(&flush_playback, 1); }
+void core_tts_flush(void) { playback_cut(); }
+
+/* Setting own_voice_replies: Home Assistant's replies said by the Echo's own voice from their text, its audio left
+ * unfetched: no TTS engine in Home Assistant needed, and the reply starts ~0.2 s after the text instead of after Home
+ * Assistant's TTS and the download.  Two ways the text comes:
+ *   - whole, in the TTS start event (core_reply_local): replies Home Assistant does not stream (intents, an LLM's
+ *     under 60 characters, any TTS engine that takes no streamed text);
+ *   - sentence by sentence, when the pipeline's TTS is this Echo's own Wyoming server (wyoming_tts.c) and the agent
+ *     streams (an LLM's reply past 60 characters: assist_pipeline's STREAM_RESPONSE_CHARS, tts_start_streaming).  Home
+ *     Assistant then sends the reply's text to that server as the LLM writes it, and the server hands each sentence
+ *     here (core_reply_part) to be said at once: the first sentence plays while the LLM still writes the rest, where
+ *     the TTS start event comes only after the last word (a 129-character reply: first audio 855 ms after the text
+ *     through Home Assistant's MP3 and the download, 2026-11-04).  Home Assistant gets 100 ms of silence for it.
+ * Which synthesis is this run's reply (core_reply_claim): the one that comes to the Echo's own server while its run
+ * waits for a streamed reply (own_st OWN_STREAM, from Home Assistant's tts_start_streaming on).  Home Assistant opens
+ * it right after that event (default_pipeline.py: the event, then tts_stream.async_set_message_stream, whose
+ * background task connects), so it cannot be told apart from a tts.speak another automation sends to the same TTS
+ * entity in that moment: that one would be said here and its own speaker would get the silence, and this reply be
+ * rendered for Home Assistant and said whole at the TTS start.  Rare, and nothing is lost but the right speaker.
+ * Where the pipeline's TTS is not this Echo (Piper, a cloud) nothing comes, and the TTS start says the whole text
+ * (core_reply_streamed): the reply is never fetched once own voice is on, since Home Assistant runs its TTS from its
+ * own background task whether anyone fetches the URL or not (tts/__init__.py async_cache_message_stream_in_memory).
+ * That is learnt (own_elsewhere): after a streamed run whose synthesis never came, the next ones expect none and
+ * claim nothing, a tts.speak elsewhere is never taken for the reply; every OWN_RECHECK-th streamed run looks again, in
+ * case the pipeline's TTS was switched to this Echo.  Lock held where not said otherwise */
+static int own_voice_replies;
+int core_own_voice(int set) { if (set >= 0) own_voice_replies = set != 0; return own_voice_replies; }
+int core_own_voice_present(void) { return speech_installed(); }
+
+enum { OWN_NONE, OWN_STREAM, OWN_CLAIMED, OWN_SAID };
+#define OWN_RECHECK 20                      /* streamed runs between two looks for a synthesis while it comes elsewhere */
+static int own_st;                          /* this run's reply: OWN_* */
+static int own_streamed;                    /* this run's reply is streamed (tts_start_streaming came) */
+static unsigned own_gen;                    /* the claimed reply's number, in its sentences' tags (SPEECH_PART + n) */
+static int own_parts;                       /* its sentences handed to the voice whose end has not been played */
+static int own_final;                       /* its synthesis ended: no sentence comes after those handed over */
+static int own_done;                        /* its end is done: played() and the run's end called, or the reply dropped */
+static int own_elsewhere, own_skipped;      /* learnt: the pipeline's TTS is not this Echo; streamed runs since */
+
+static int part_current(unsigned gen) { return own_st == OWN_CLAIMED && gen == own_gen && !own_done; }
+
+/* the claimed reply is over: Home Assistant's run ends as after its own audio (played(), then the run's end) */
+static void own_end(void)
+{
+    own_done = 1;
+    if (proto->played) proto->played();
+    core_pipeline_finish();
+}
+
+/* the playback thread, at a streamed reply's sentence's end.  1: more of the reply is queued after it */
+static int part_stop(unsigned gen, int flushed)
+{
+    if (!part_current(gen)) return 0;
+    if (own_parts > 0) own_parts--;
+    return !flushed && own_parts > 0;
+}
+/* ...after its audio is out: the last sentence of a finished synthesis ends the run, a cut one (barge-in, "stop", Home
+ * Assistant's media stop) at once.  One whose reply is gone is the Echo's own sentence (Q_SPEECH) */
+static void part_done(unsigned gen, int flushed)
+{
+    if (part_current(gen)) { if (flushed || (own_final && !own_parts)) own_end(); }
+    else if (speech_state) { speech_state = 0; core_pipeline_finish(); }
+}
+
+/* A run starts or ends: a reply claimed and still going is dropped (its sentences already queued end as the Echo's own) */
+static void own_reset(void)
+{
+    if (own_st == OWN_CLAIMED && !own_done) { own_done = 1; if (own_parts) speech_cancel(); }
+    own_st = OWN_NONE; own_streamed = 0;
+}
+
+/* The playback is being cut (flush_playback set): with nothing of a claimed reply queued (the LLM still writing),
+ * no sentence's end would come to end it: one is queued for it */
+static void own_cut(void)
+{
+    if (own_st != OWN_CLAIMED || own_done) return;
+    if (own_parts) speech_cancel();
+    else q_push(Q_STOP, Q_PART, own_gen, 0, NULL, 0);
+}
+static void playback_cut(void) { atomic_store(&flush_playback, 1); own_cut(); }
+
+int core_reply_stream(void)
+{
+    if (!own_voice_replies || !speech_ready()) return 0;
+    own_streamed = 1;
+    if (own_st == OWN_NONE && (!own_elsewhere || ++own_skipped % OWN_RECHECK == 0)) own_st = OWN_STREAM;
+    fprintf(stderr, "reply: streamed, %s\n", own_st == OWN_STREAM ? "waiting for its sentences on the Echo's own voice"
+                                                                  : "said whole at its end (the pipeline's TTS is elsewhere)");
+    return 1;
+}
+
+int core_reply_streamed(const char *text)
+{
+    if (own_st == OWN_CLAIMED) {
+        if (own_done) return 0;
+        fprintf(stderr, "reply: said sentence by sentence (%d sentences still to play)\n", own_parts);
+        return 1;
+    }
+    if (own_st == OWN_STREAM) {              /* nothing came: the pipeline's TTS is elsewhere */
+        if (!own_elsewhere) fprintf(stderr, "reply: no streamed synthesis came to the Echo's voice, the pipeline's TTS is elsewhere\n");
+        own_elsewhere = 1; own_skipped = 0;
+    }
+    if (!text || !*text || speech_say(text, 1)) { own_st = OWN_NONE; return 0; }
+    own_st = OWN_SAID;
+    fprintf(stderr, "reply: said whole by the Echo's own voice (%s)\n", speech_voice());
+    return 1;
+}
+
+int core_reply_local(const char *text)
+{
+    if (!own_voice_replies || !speech_ready() || !text || !*text) return 0;
+    if (speech_say(text, 1)) return 0;
+    own_st = OWN_SAID;
+    fprintf(stderr, "reply: said by the Echo's own voice (%s)\n", speech_voice());
+    return 1;
+}
+
+int core_reply_claim(void)
+{
+    int r = 0;
+    pthread_mutex_lock(&core_lock);
+    if (!own_voice_replies) r = 0;
+    else if (own_st == OWN_STREAM) {
+        own_st = OWN_CLAIMED; own_gen++; own_parts = 0; own_final = 0; own_done = 0;
+        if (own_elsewhere) fprintf(stderr, "reply: the pipeline's TTS is this Echo again\n");
+        own_elsewhere = 0; own_skipped = 0;
+        r = 1;
+    } else if (own_st == OWN_SAID) r = own_streamed ? 2 : 0;    /* a streamed one, said whole: Home Assistant's copy is not cached */
+    else if (own_st == OWN_NONE && state == THINKING && speech_ready() && !own_streamed) r = -1;  /* its event may be behind it */
+    pthread_mutex_unlock(&core_lock);
+    return r;
+}
+
+int core_reply_part(const char *text)
+{
+    int r;
+    pthread_mutex_lock(&core_lock);
+    if (own_st != OWN_CLAIMED || own_done) r = -1;
+    else if (speech_say(text, SPEECH_PART + (int)own_gen)) r = 1;     /* the voice's queue is full: again in a moment */
+    else { own_parts++; r = 0; }
+    pthread_mutex_unlock(&core_lock);
+    return r;
+}
+
+void core_reply_final(void)
+{
+    pthread_mutex_lock(&core_lock);
+    if (own_st == OWN_CLAIMED && !own_done) {
+        own_final = 1;
+        if (!own_parts) own_end();          /* the last sentence played already, or none came */
+    }
+    pthread_mutex_unlock(&core_lock);
+}
+
+/* The Echo's own voice (speech.h): its sentences go through the same queue as Home Assistant's replies, behind what
+ * is queued, at the replies' volume; a wake word cuts them as it cuts a reply (barge-in), "stop" too.  It shows as
+ * SPEAKING only when nothing else ran: a sentence during a request leaves the request's state alone.  A sentence of a
+ * streamed reply that is gone (cut, a new run) is one of the Echo's own */
+static atomic_int speech_reply_on;                  /* the sentence being made is Home Assistant's reply */
+static void speech_begin(unsigned rate, int tag)
+{
+    pthread_mutex_lock(&core_lock);
+    if (tag >= SPEECH_PART && !part_current((unsigned)(tag - SPEECH_PART))) tag = 0;
+    if (tag) { atomic_store(&streaming, 0); mic_stopped(); core_set_state(SPEAKING); }   /* as core_tts_begin */
+    else if (state == IDLE) { speech_state = 1; core_set_state(SPEAKING); }
+    pthread_mutex_unlock(&core_lock);
+    atomic_store(&speech_reply_on, tag != 0);
+    q_push(Q_START, tag ? Q_REPLY : Q_SPEECH, rate, 1, NULL, 0);
+}
+static void speech_data(const void *pcm, unsigned len)
+{ if (!atomic_load(&flush_playback)) q_push(Q_DATA, atomic_load(&speech_reply_on) ? Q_REPLY : Q_SPEECH, 0, 0, pcm, len); }
+static void speech_end(int tag)                     /* a whole reply's: played(), the run ends; a part's: part_done */
+{
+    if (tag >= SPEECH_PART) q_push(Q_STOP, Q_PART, (unsigned)(tag - SPEECH_PART), 0, NULL, 0);
+    else q_push(Q_STOP, tag ? 0 : Q_SPEECH, 0, 0, NULL, 0);
+}
+
+/* Setting error_speech (on): a failure said in words by the Echo's own voice (errsay.h), as stock Alexa did ("Sorry,
+ * something went wrong."), beside the red ring.  Lock held or not */
+static int error_speech = 1;
+int core_error_speech(int set) { if (set >= 0) error_speech = set != 0; return error_speech; }
+void core_error_say(const char *code, const char *message)
+{
+    char s[300];
+    if (!error_speech || core_muted() || dnd) return;
+    errsay_sentence(code, message, s, sizeof s);
+    if (s[0] && speech_local(s, "en")) log_private("error said: %s", s);     /* it may carry Home Assistant's words */
+}
+
+static const struct speech_out speech_core = { speech_begin, speech_data, speech_end };
+
+/* Says TEXT with the Echo's own voice where it has one that speaks LANG ("en", "de"; NULL: any).  1 = it does */
+static int speech_local(const char *text, const char *lang)
+{
+    const char *l = speech_language();
+    if (!speech_ready() || (lang && strncmp(l, lang, strlen(lang)))) return 0;
+    return speech_say(text, 0) == 0;
+}
 
 size_t core_tts_queued(void)
 {
@@ -2886,7 +3132,8 @@ static long long mono_ms(void);
  * still runs, and must not silence the others.  One ring for all of them; each new one gives the ring its full time
  * again; one press stops them all (the Echo cannot ask which).  Home Assistant sees "Timer ringing" and their names. */
 #define RINGING_MAX 4
-static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
+static struct { char id[40], name[64]; int alarm; } ringing[RINGING_MAX];  /* lock held: in the order they finished;
+                                                                            * alarm: alarms.c's id, 0 for a timer */
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
 static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
@@ -2896,6 +3143,25 @@ static atomic_int timer_sound = TIMER_SOUND_BEEP, preview;
 static atomic_llong preview_until;
 #define PREVIEW_MS 10000
 static const enum sound timer_sounds[] = { [TIMER_SOUND_TIMER] = SND_TIMER, [TIMER_SOUND_ALARM] = SND_ALARM, [TIMER_SOUND_CUSTOM] = SND_CUSTOM };
+/* The Echo's own alarms (alarms.c) ring as timers do, with a sound, a ring time, a snooze of their own, and a start
+ * quieter than the timer volume that comes up over alarm_ramp_s (a wake-up alarm at full volume is a shock) */
+static atomic_int alarm_kind;                                   /* an alarm is among the ringing: its sound */
+static atomic_int alarm_sound = TIMER_SOUND_ALARM;
+static atomic_llong alarm_started;                              /* mono_ms the ring began (the ramp) */
+static int alarm_ring_min = 10, alarm_snooze_min = 9, alarm_ramp_s = 30, alarm_keys = 0, alarm_voice = 0;   /* lock held */
+/* alarm_voice off by default: the answer goes out through assist_satellite.announce, which Home Assistant runs only with
+ * "Allow the device to perform Home Assistant actions"; without it the run is cancelled and nothing is said.  English only */
+/* Past the ramp an alarm nobody answers may keep getting louder, alarm_louder points of volume a minute up to 100, as a
+ * heavy sleeper's alarm clock does: alarm_boost is that volume while it is above the timers' own (-1: none).  It is a
+ * volume like a kind's, so loudest() lifts the mixer for it and everything else keeps its own level */
+static int alarm_louder = 0, alarm_boost = -1;  /* off by default: */                 /* lock held */
+static atomic_int alarms_dirty;                                 /* alarms.c changed its list: told from volume_led_thread */
+/* "Alarm" in Home Assistant: what automations trigger on (lights up with the alarm, the blinds when it is stopped).
+ * Types stay as they are; a new one is a new type */
+const char *const core_alarm_events[] = { "ringing", "snoozed", "stopped", "rang_out", "set", "deleted", "not_understood" };
+const int core_alarm_nevents = sizeof core_alarm_events / sizeof core_alarm_events[0];
+void core_alarms_changed(void) { atomic_store(&alarms_dirty, 1); }      /* alarms.c, settings: any thread, any lock */
+static void alarm_event(const char *e) { if (connected && proto->alarm) proto->alarm(e); }   /* lock held */
 
 /* Timers that run (core_timer_running): Home Assistant tells a satellite of each of its timers as it starts and changes,
  * with the seconds left, and nobody else (an Assist timer is no entity), so the Echo is where they can be read.  The end
@@ -3003,6 +3269,8 @@ static void alarm_set(int on)          /* lock held */
     led(on ? "-s" : "-u", "ready-timer");
     playback_hint();
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
+    if (on) atomic_store(&alarm_started, mono_ms());
+    else atomic_store(&alarm_kind, 0);
 }
 
 void core_timer_finished(const char *id, const char *name, unsigned total)
@@ -3016,10 +3284,70 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
     timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
     atomic_store(&alarm_until, timer_ring_s ? mono_ms() + timer_ring_s * 1000LL : LLONG_MAX);
+    ringing[i].alarm = 0;
     log_private("alarm: %s rings (%d ringing)", ringing[i].name, nringing);       /* (a timer's name, as it was said) */
     alarm_set(1);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+}
+
+/* An alarm of the Echo's own is due (alarms.c's thread, no lock).  It rings as a finished timer does, in Do not disturb
+ * too (a wake-up alarm is the point of it), for alarm_ring_min, and goes in the list beside the timers */
+static void core_alarm_ring(int id, const char *what)
+{
+    pthread_mutex_lock(&core_lock);
+    char rid[40]; snprintf(rid, sizeof rid, "alarm-%d", id);
+    int i = 0;
+    while (i < nringing && strcmp(ringing[i].id, rid)) i++;
+    if (i == RINGING_MAX) { memmove(ringing, ringing + 1, sizeof ringing[0] * --i); nringing = i; }
+    if (i == nringing) nringing++;
+    snprintf(ringing[i].id, sizeof ringing[i].id, "%s", rid);
+    snprintf(ringing[i].name, sizeof ringing[i].name, "Alarm %s", what);
+    ringing[i].alarm = id;
+    long long until = alarm_ring_min ? mono_ms() + alarm_ring_min * 60000LL : LLONG_MAX, was = atomic_load(&alarm_until);
+    if (!atomic_load(&alarm_on) || until > was) atomic_store(&alarm_until, until);
+    atomic_store(&alarm_kind, 1);
+    fprintf(stderr, "alarm: alarm %d (%s) rings (%d ringing)\n", id, what, nringing);
+    alarm_set(1);
+    if (connected && proto->timers_changed) proto->timers_changed();
+    alarm_event("ringing");
+    pthread_mutex_unlock(&core_lock);
+}
+
+/* Lock held.  Snooze: every alarm ringing comes back in alarm_snooze_min, timers ringing with them ring on.  0: no
+ * alarm rang (nothing changed) */
+int core_alarm_ringing(void) { return atomic_load(&alarm_on) && atomic_load(&alarm_kind); }
+
+int core_alarm_snooze(const char *why)
+{
+    int any = 0;
+    for (int i = 0; i < nringing; i++) any |= ringing[i].alarm > 0;
+    if (!any || !atomic_load(&alarm_on)) return 0;
+    fprintf(stderr, "alarm: snoozed for %d min (%s)\n", alarm_snooze_min, why);
+    /* only the alarms: a timer ringing with them is not theirs to snooze, it rings on until stopped (or its ring time) */
+    int k = 0;
+    for (int i = 0; i < nringing; i++) {
+        if (ringing[i].alarm > 0) alarms_ended(ringing[i].alarm, alarm_snooze_min);
+        else ringing[k++] = ringing[i];
+    }
+    nringing = k;
+    if (!nringing) alarm_set(0);
+    else atomic_store(&alarm_kind, 0);              /* the timers' sound from the next loop on (alarm_go), no ramp */
+    if (connected && proto->timers_changed) proto->timers_changed();
+    alarm_event("snoozed");
+    return 1;
+}
+
+int core_alarm_setting(int which, int set)
+{
+    int *v[] = { &alarm_ring_min, &alarm_snooze_min, &alarm_ramp_s, &alarm_keys, &alarm_voice, NULL, &alarm_louder };
+    if (which == CORE_ALARM_SOUND) {
+        if (set >= 0 && set <= TIMER_SOUND_CUSTOM && (set == TIMER_SOUND_BEEP || sound_present(timer_sounds[set]))) atomic_store(&alarm_sound, set);
+        return atomic_load(&alarm_sound);
+    }
+    if (which < 0 || which >= (int)(sizeof v / sizeof *v) || !v[which]) return 0;
+    if (set != INT_MIN) *v[which] = set;
+    return *v[which];
 }
 
 void core_timer_cancelled(const char *id)
@@ -3043,10 +3371,13 @@ void core_alarm_stop(const char *why)
 {
     if (!atomic_load(&alarm_on)) return;
     fprintf(stderr, "alarm: off (%s)\n", why);
+    int alarms = 0;
+    for (int i = 0; i < nringing; i++) if (ringing[i].alarm > 0) { alarms_ended(ringing[i].alarm, 0); alarms++; }   /* once: off */
     nringing = 0;
     alarm_set(0);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    if (alarms) alarm_event(!strcmp(why, "rang out") ? "rang_out" : "stopped");
 }
 
 /* What core_transcript compares: lower case, without spaces, punctuation and hyphens ("drop-in"), and the letters of
@@ -3100,6 +3431,112 @@ static int said(const char *w, const char *const *list, size_t count)
  * went to Home Assistant, which answered "no timer is running" while it rang on (issue #21): with timer_stop_any any
  * recognised speech stops the ring, as EchoMuse does, whatever the language and however the ring garbled it; then a
  * question during a ring is not answered */
+/* Lock held.  The answer to an alarm request: on the screen, and spoken by Home Assistant (assist_satellite.announce,
+ * which needs "Allow the device to perform Home Assistant actions"; without it the screen and the "Alarm" event say it) */
+static void alarm_say(const char *text)
+{
+    fprintf(stderr, "alarms: \"%s\"\n", text);
+    if (speech_local(text, "en")) return;            /* the sentences are English (alarms_command) */
+    if (connected && proto->say) proto->say(text);
+}
+
+/* Lock held.  An alarm request heard by speech to text (alarms_command), answered here: Home Assistant has no alarms.
+ * 1: it was one (the run is cancelled by the caller), 0: Home Assistant's to answer */
+
+static int alarm_request(const char *text)
+{
+    struct alarm a, l[ALARMS_MAX]; int timed, h24 = alarms_h24(); char t[96], r[256];
+    time_t now = alarms_now();
+    enum alarm_cmd c = alarms_command(text, now, &a, &timed);
+    if (c == ALARM_CMD_NONE) return 0;
+    if (c == ALARM_CMD_SNOOZE) {
+        if (core_alarm_snooze("said snooze")) { snprintf(r, sizeof r, "Snoozing for %d minutes.", alarm_snooze_min); alarm_say(r); }
+        else if (atomic_load(&alarm_on)) core_alarm_stop("said snooze to a timer");      /* a timer has no snooze: it stops */
+        else alarm_say("No alarm is ringing.");
+        return 1;
+    }
+    /* "cancel the alarm", "turn off the alarm" while one rings: that ring, as "stop" */
+    if (atomic_load(&alarm_on) && atomic_load(&alarm_kind) && (c == ALARM_CMD_DELETE && !timed)) { core_alarm_stop("said cancel the alarm"); return 1; }
+    if (!alarm_voice) return 0;
+    int n = alarms_list(l, ALARMS_MAX), on = 0;
+    for (int i = 0; i < n; i++) on += l[i].enabled;
+    switch (c) {
+    case ALARM_CMD_SET:
+    set:
+        if (!timed) { alarm_say("Sorry, I didn't catch the time for the alarm."); alarm_event("not_understood"); return 1; }
+        for (int i = 0; i < n; i++)                                 /* the same one again: switched on, not twice */
+            if (l[i].hour == a.hour && l[i].min == a.min && l[i].days == a.days && (a.days || l[i].once == a.once)) {
+                l[i].enabled = 1; alarms_put(&l[i]); alarms_format(&l[i], now, h24, t, sizeof t);
+                snprintf(r, sizeof r, "You have an alarm for %s.", t); alarm_say(r); alarm_event("set"); return 1;
+            }
+        if (alarms_put(&a) < 0) { snprintf(r, sizeof r, "You have %d alarms already, the most this Echo keeps.", ALARMS_MAX); alarm_say(r); return 1; }
+        alarms_format(&a, now, h24, t, sizeof t);
+        snprintf(r, sizeof r, "Alarm set for %s.%s", t, alarms_clock_ok() ? "" : " The clock isn't set yet: it rings once Home Assistant sets it.");
+        alarm_say(r); alarm_event("set");
+        return 1;
+    case ALARM_CMD_CHANGE: {                                        /* the next to ring (or the only one) to that time */
+        int pick = -1; time_t best = 0;
+        for (int i = 0; i < n; i++) {
+            time_t w = alarms_next_at(&l[i], now);
+            if (l[i].enabled && w && (!best || w < best)) { best = w; pick = i; }
+        }
+        if (pick < 0 && n == 1) pick = 0;                           /* one, switched off: that one */
+        if (pick < 0) goto set;                                     /* none: as "set" */
+        struct alarm b = l[pick];
+        b.hour = a.hour; b.min = a.min; b.enabled = 1; b.snoozed = 0;
+        if (a.days) b.days = a.days;                                /* "... to 7 on weekdays" */
+        if (!b.days) b.once = a.once;                               /* a once alarm: the next time that time comes */
+        alarms_put(&b); alarms_format(&b, now, h24, t, sizeof t);
+        snprintf(r, sizeof r, "Your alarm is now set for %s.", t); alarm_say(r); alarm_event("set");
+        return 1; }
+    case ALARM_CMD_DELETE: {
+        int pick = -1; time_t best = 0;
+        for (int i = 0; i < n; i++) {
+            if (!l[i].enabled) continue;
+            /* one named by its time: as said, else the other half of the day ("cancel the 7 alarm" for 7 PM) */
+            if (timed && !(l[i].hour == a.hour && l[i].min == a.min)) continue;
+            time_t w = alarms_next_at(&l[i], now);
+            if (w && (!best || w < best)) { best = w; pick = i; }
+        }
+        if (timed && pick < 0) for (int i = 0; i < n; i++) if (l[i].enabled && l[i].hour == (a.hour + 12) % 24 && l[i].min == a.min) pick = i;
+        if (pick < 0) {
+            if (timed) { alarms_time_text(a.hour, a.min, h24, t, sizeof t); snprintf(r, sizeof r, "You have no alarm for %s.", t); }
+            else snprintf(r, sizeof r, "You have no alarms.");
+            alarm_say(r); return 1;
+        }
+        alarms_format(&l[pick], now, h24, t, sizeof t);
+        alarms_delete(l[pick].id);
+        snprintf(r, sizeof r, "Your alarm for %s is cancelled.", t); alarm_say(r); alarm_event("deleted");
+        return 1; }
+    case ALARM_CMD_DELETE_ALL: {
+        int k = alarms_delete_all();
+        if (!k) alarm_say("You have no alarms.");
+        else { snprintf(r, sizeof r, k == 1 ? "Your alarm is cancelled." : "All %d alarms are cancelled.", k); alarm_say(r); alarm_event("deleted"); }
+        return 1; }
+    case ALARM_CMD_LIST: {
+        struct alarm nx; time_t w = alarms_next(&nx);
+        if (!on || !w) { alarm_say("You have no alarms."); return 1; }
+        if (nx.snoozed == w) {
+            struct tm tm; localtime_r(&w, &tm); alarms_time_text(tm.tm_hour, tm.tm_min, h24, t, sizeof t);
+            snprintf(r, sizeof r, "Your alarm is snoozed until %s.", t); alarm_say(r); return 1;
+        }
+        alarms_format(&nx, now, h24, t, sizeof t);
+        if (on == 1) snprintf(r, sizeof r, "Your alarm is set for %s.", t);
+        else {
+            size_t k = (size_t)snprintf(r, sizeof r, "You have %d alarms: ", on); int said = 0;
+            for (int i = 0; i < n && k < sizeof r; i++) if (l[i].enabled) {
+                char one[96]; alarms_format(&l[i], now, h24, one, sizeof one);
+                said++;
+                k += (size_t)snprintf(r + k, sizeof r - k, "%s%s", said == 1 ? "" : said == on ? " and " : ", ", one);
+            }
+            if (k < sizeof r) snprintf(r + k, sizeof r - k, ".");
+        }
+        alarm_say(r);
+        return 1; }
+    default: return 0;
+    }
+}
+
 int core_transcript(const char *text)
 {
     /* as they are spelled: compared folded.  "stop" is Romanian's too; "oprește" what else it says */
@@ -3169,6 +3606,11 @@ int core_transcript(const char *text)
         }
     }
     int hit = said(w, stops, sizeof stops / sizeof *stops);
+    if (!hit && alarm_request(text)) {        /* the Echo's own alarms (alarms.h): answered here */
+        if (connected && proto->cancel) { barge_in = 0; atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
+        core_pipeline_finish();
+        return 1;
+    }
     if (atomic_load(&alarm_on)) {
         if (!hit && !(timer_stop_any && w[0])) return 0;
         core_alarm_stop(hit ? "said stop" : "a request during the ring");
@@ -3210,7 +3652,11 @@ int core_timer_sound(int set)
     return atomic_load(&timer_sound);
 }
 
-void core_timer_sound_default(void) { if (core_timer_sound(TIMER_SOUND_TIMER) != TIMER_SOUND_TIMER) core_timer_sound(TIMER_SOUND_BEEP); }
+void core_timer_sound_default(void)
+{
+    if (core_timer_sound(TIMER_SOUND_TIMER) != TIMER_SOUND_TIMER) core_timer_sound(TIMER_SOUND_BEEP);
+    if (core_alarm_setting(CORE_ALARM_SOUND, TIMER_SOUND_ALARM) != TIMER_SOUND_ALARM) core_alarm_setting(CORE_ALARM_SOUND, TIMER_SOUND_BEEP);
+}
 
 void core_timer_sound_preview(void) { atomic_store(&preview, 1); }
 
@@ -3365,9 +3811,10 @@ static int ring_sound;
 static int ring_go(void) { return atomic_load(&call_ring) == ring_sound && !atomic_load(&sounds_pending); }
 /* a timer's sound plays on until it is stopped or rings out, and gives way to a pipeline (speech to text must hear the
  * user, not the ring), our other sounds and a Drop In's ring; then it starts again from the top */
+static atomic_int ring_kind;                    /* alarm_kind when the loop playing began: a snooze that leaves a timer ends it */
 static int alarm_go(void)
 {
-    return atomic_load(&alarm_on) && mono_ms() <= atomic_load(&alarm_until) && !atomic_load(&busy) && !atomic_load(&sounds_pending)
+    return atomic_load(&alarm_on) && atomic_load(&alarm_kind) == atomic_load(&ring_kind) && mono_ms() <= atomic_load(&alarm_until) && !atomic_load(&busy) && !atomic_load(&sounds_pending)
            && atomic_load(&call_ring) < 0;
 }
 static int preview_go(void)
@@ -3443,10 +3890,16 @@ static void *earcon_thread(void *arg)
                 if (mono_ms() > atomic_load(&alarm_until)) core_alarm_stop("rang out");     /* not a timer that just came */
                 pthread_mutex_unlock(&core_lock);
             } else if (!atomic_load(&busy)) {
-                int ts = atomic_load(&timer_sound); const short *pcm = beep; size_t n = N; unsigned rate = RATE;
+                int al = !pv && atomic_load(&alarm_kind);
+                int ts = atomic_load(al ? &alarm_sound : &timer_sound); const short *pcm = beep; size_t n = N; unsigned rate = RATE;
                 if (ts != TIMER_SOUND_BEEP && !sound_get(timer_sounds[ts], &pcm, &n, &rate)) { pcm = beep; n = N; rate = RATE; }  /* gone: the blip */
-                short *quiet = scaled(pcm, n, atomic_load(&timers_q16));
+                /* an alarm starts at a fifth of the timer volume's gain and comes up to it over alarm_ramp_s, a loop of
+                 * its sound at a time */
+                int q = atomic_load(&timers_q16), ramp = alarm_ramp_s;
+                if (al && ramp > 0) { float k = (float)(mono_ms() - atomic_load(&alarm_started)) / (ramp * 1000.0f); q = (int)(q * (0.2f + 0.8f * (k < 1 ? k : 1))); }
+                short *quiet = scaled(pcm, n, q);
                 if (pv) { atomic_store(&preview_until, mono_ms() + PREVIEW_MS); atomic_store(&earcon_sounding, 1); sound_start(); }
+                atomic_store(&ring_kind, al);
                 if (pcm != beep) play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
                 else for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE);
                 free(quiet);
@@ -3694,7 +4147,7 @@ static float vol_db(int v) { return board_vol_db(v); }      /* the Echo's volume
 static float want_db(int v) { return !vol_even ? vol_db(v) : v <= 0 ? -INFINITY : EVEN_FLOOR_DB * (100 - v) / 99; }
 
 /* lock held: MainVolume (the Show's index) is the volume, as stock; else ours is kept in state/volume.music */
-static int stream_owns_volume(void) { return !vol_split && !vol_even; }
+static int stream_owns_volume(void) { return !vol_split && !vol_even && alarm_boost < 0; }
 
 /* lock held: what a kind (VOL_*) plays at now, its own volume or the music's moved by its offset */
 static int kind_volume(int k) { return kinds[k].linked ? clamp100(core_volume() + kinds[k].offset) : kinds[k].level; }
@@ -3706,7 +4159,7 @@ static int loudest(void)
     if (vol_split)
         for (int k = 0; k < VOL_KINDS; k++)   /* a call's volume only while one is on: no hidden loud one moves the rest */
             if ((k != VOL_CALLS || atomic_load(&in_call)) && kind_volume(k) > v) v = kind_volume(k);
-    return v;
+    return alarm_boost > v ? alarm_boost : v; /* an alarm getting louder */
 }
 
 /* lock held: what MainVolume and TTSVolume both are now: the loudest (with even steps the curve's point at least as
@@ -3720,7 +4173,8 @@ static int mix_target(void)
 /* lock held: a kind's volume, the volume itself while they are not separate */
 static int kind_now(int k)
 {
-    return vol_split ? kind_volume(k) : core_volume();
+    int v = vol_split ? kind_volume(k) : core_volume();
+    return k == VOL_TIMERS && alarm_boost > v ? alarm_boost : v;
 }
 
 /* lock held: what audio for volume v is multiplied by: 1 at the mixer's own, 0 at volume 0 */
@@ -3748,6 +4202,27 @@ static void mix_apply(void)                  /* lock held: the mixer's volumes a
     atomic_store(&timers_q16, (int)lroundf(mix_gain(kind_now(VOL_TIMERS)) * 65536));
     audio_call_gain(mix_gain(kind_now(VOL_CALLS)));
     hfp_call_volume(kind_now(VOL_CALLS));          /* a phone's call: its speaker gain follows (only stored here) */
+}
+
+/* volume_led_thread, every 200 ms: an alarm of the Echo's own that rings past its ramp gets alarm_louder points a minute
+ * louder than the timers' volume, up to 100; the ring over, the volumes are as before */
+static void alarm_escalate(void)
+{
+    pthread_mutex_lock(&core_lock);
+    int boost = -1, was = alarm_boost;
+    if (alarm_louder > 0 && core_alarm_ringing()) {
+        long long past = mono_ms() - atomic_load(&alarm_started) - alarm_ramp_s * 1000LL;
+        alarm_boost = -1; int base = kind_now(VOL_TIMERS); alarm_boost = was;      /* the timers' own volume */
+        if (past > 0) { long long up = (long long)alarm_louder * past / 60000; boost = base + up > 100 ? 100 : base + (int)up; }
+        if (boost <= base) boost = -1;
+    }
+    if (boost != was) {
+        if (boost >= 0 && (was < 0 || boost / 10 != was / 10)) fprintf(stderr, "alarm: louder, at %d\n", boost);
+        if (boost < 0 && was >= 0) fprintf(stderr, "alarm: volume back\n");
+        alarm_boost = boost;
+        mix_apply();
+    }
+    pthread_mutex_unlock(&core_lock);
 }
 
 static void tts_kind(int media)              /* the playback thread, at each start of the TTS stream */
@@ -4223,6 +4698,12 @@ static void on_volume(int dir)
 {
     if (!use_volume) return;
     pthread_mutex_lock(&core_lock);
+    /* an alarm of the Echo's own rings: a volume key snoozes it, the Echo Show's nearest to stock's touch "Snooze"
+     * (alarm_keys 0; 1 keeps them for the volume) */
+    if (!alarm_keys && atomic_load(&alarm_on) && atomic_load(&alarm_kind) && core_alarm_snooze("volume key")) {
+        pthread_mutex_unlock(&core_lock);
+        return;
+    }
     /* separate volumes: what plays now, a Drop In call, a reply (not Home Assistant's media) or a ringing timer, else
      * the music; one that follows the music moves with it */
     int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
@@ -4266,6 +4747,10 @@ static void *volume_led_thread(void *arg)
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
         if (tick % 5 == 2) live_names_check();
+        alarm_escalate();                           /* an unanswered alarm gets louder */
+        if (atomic_exchange(&alarms_dirty, 0)) {    /* alarms.c's list changed: Home Assistant's sensors, the screen */
+            pthread_mutex_lock(&core_lock); if (connected && proto->alarms_changed) proto->alarms_changed(); pthread_mutex_unlock(&core_lock);
+        }
         usleep(200000);
     }
     return NULL;
@@ -4581,6 +5066,7 @@ static void *capture_thread(void *arg)
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
             core_pipeline_finish();
+            core_error_say("timeout", NULL);
         }
         pthread_mutex_unlock(&core_lock);
     }
@@ -4821,6 +5307,10 @@ int main(int argc, char **argv)
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
+    static const struct alarms_hooks alarm_hooks = { core_alarm_ring, core_alarms_changed };
+    alarms_start(&alarm_hooks);                               /* the Echo's own alarms (alarms.h), whatever the protocol */
+    speech_start(&speech_core);                               /* the Echo's own voice (speech.h), where it has one */
+    wytts_start(WYTTS_PORT);                                  /* and Home Assistant's text to speech on it (wyoming_tts.h) */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */
     radio_start();                      /* Thread and Zigbee: what root runs forwarded to Home Assistant (radio.c) */
     static const struct web_hooks web_hooks = { web_attention, web_approved };

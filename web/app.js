@@ -12,7 +12,13 @@ const fitBytes = (v, max) => { while (enc.encode(v).length > max) v = [...v].sli
 const cat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 const $ = (id) => document.getElementById(id);
 
-function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+// Behind Echo Local's proxy the page runs in a sandboxed frame of its own opaque origin, where any touch of localStorage
+// throws: then kept in memory for this load (the browser key too: a new one each load, which the panel lets in)
+const memStore = new Map();
+function store(k, v) {
+  try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); }
+  catch (e) { if (v === undefined) return memStore.has(k) ? memStore.get(k) : null; memStore.set(k, v); }
+}
 
 // Light or dark: the system's unless picked here (the page's foot); index.html's tokens go by data-theme
 const setTheme = (v) => { if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v; };
@@ -25,6 +31,14 @@ function myKey() {
   return { sk: s, pub: x25519Public(s) };
 }
 const me = myKey();
+
+// Where this page was served from: '' straight from the Echo, or a proxy's prefix (Echo Local's panel in Home
+// Assistant: /api/echo_local/ui/<session>), under which the Echo's own paths are asked for.  Signatures stay over the
+// Echo's own path: the proxy hands the request on as it came
+const HERE = location.pathname.replace(/\/[^/]*$/, '');
+const PROXIED = HERE !== '';
+// this Echo's address as others reach it (behind the proxy, location is Home Assistant's)
+const selfHost = () => (PROXIED && typeof state !== 'undefined' && state && state.wifi && state.wifi.ip) || location.hostname;
 
 // An Echo the page talks to: base URL ('' = the one that served the page) and its key
 class Echo {
@@ -49,11 +63,12 @@ class Echo {
   // Returns { bytes, text(), json() } once the answer's signature checks out.  Errors: 'login' (not approved here), 'old'
   // (an Echo whose answers are not signed yet: update it), 'forged', or the Echo's own words.
   // signal: an AbortSignal that gives up on it (within())
+  url(path) { return (this.base || HERE) + path; }
   async call(method, path, body = '', signal = undefined) {
     const ctr = String(this.nextCtr()), raw = typeof body === 'function' ? body(ctr) : body;
     const b = typeof raw === 'string' ? enc.encode(raw) : raw;
     const mac = blake2b(16, this.k, cat(enc.encode(`${method}\n${path}\n${ctr}\n`), b));
-    const r = await fetch(this.base + path, { method, body: method === 'POST' ? b : undefined, signal,
+    const r = await fetch(this.url(path), { method, body: method === 'POST' ? b : undefined, signal,
       headers: { 'X-HM-Pub': hex(me.pub), 'X-HM-Ctr': ctr, 'X-HM-Mac': hex(mac) } });
     if (r.status === 401) throw new Error('login');
     const bytes = new Uint8Array(await r.arrayBuffer()), got = r.headers.get('X-HM-Mac');
@@ -64,15 +79,15 @@ class Echo {
   }
   // 'approved' | 'waiting' | 'refused'; this.asked has the answer whole (why a login was refused: web.c login_ask)
   async login() {
-    const r = await fetch(this.base + '/api/login', { method: 'POST', body: `${hex(me.pub)} ${browserLabel()}` });
+    const r = await fetch(this.url('/api/login'), { method: 'POST', body: `${hex(me.pub)} ${browserLabel()}` });
     this.asked = await r.json();
     return this.asked.login;
   }
   // Echos of one network trust each other: let in here because `via` (an Echo this browser is approved on) vouches
-  async nonce() { return (await (await fetch(this.base + '/api/vouch/nonce', { method: 'POST', body: hex(me.pub) })).json()).nonce; }
+  async nonce() { return (await (await fetch(this.url('/api/vouch/nonce'), { method: 'POST', body: hex(me.pub) })).json()).nonce; }
   async voucherLogin(nonce, v) {
     const body = `${hex(me.pub)} ${nonce} ${v.voucher} ${hex(enc.encode(v.via))} ${browserLabel()}`;
-    return (await (await fetch(this.base + '/api/vouch/login', { method: 'POST', body })).json()).login;
+    return (await (await fetch(this.url('/api/vouch/login'), { method: 'POST', body })).json()).login;
   }
   async through(via) {
     const n = await this.nonce();
@@ -142,6 +157,7 @@ const ICONS = {
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  alarm: '<circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 2M3.5 5.5l3-2.5M20.5 5.5l-3-2.5"/>',
 };
 const icon = (n) => h('span', { html: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`, style: 'display:inline-flex' });
 
@@ -203,8 +219,10 @@ const PAGES = [
   { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
   { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
+  { id: 'clock', title: 'Clock & alarms', icon: 'alarm', nav: 'This Echo', groups: ['Alarms'], intro: 'Alarms that ring on this Echo by themselves, set here, by voice or from Home Assistant, and on an Echo with a screen what it shows: the clock, what you said and the answer.' },
   { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring. It shows listening, thinking, speaking, errors and mute whatever you set here.' },
   { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
+  { id: 'kiosk', title: 'Kiosk Satellite', icon: 'screen', nav: 'This Echo', always: true, when: () => !!state.kiosk_app, intro: 'The Kiosk Satellite app on this Echo Show, with every setting it has: its own admin page, here and logged in.' },
   { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
   { id: 'radio', title: 'Thread & Zigbee', icon: 'net', nav: 'This Echo', groups: ['Radio'], intro: 'The Echo\'s Thread and Zigbee radio, for Home Assistant: a Thread border router or router of its own, or the radio itself for Zigbee2MQTT or a border router elsewhere. Amazon\'s own Thread border router and Zigbee hub are stopped.' },
@@ -226,9 +244,10 @@ const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 's
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
   voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute and wake sound removal', 'mute', 'do_not_disturb', 'wake_sound_removal'],
-          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
+          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Own voice', 'voice', 'own_voice_replies', 'error_speech'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
+  clock: [['Ringing', 'alarm_sound', 'alarm_ring', 'alarm_snooze', 'alarm_ramp', 'alarm_louder', 'alarm_keys'], ['Asking for them', 'alarm_voice', 'clock_format', 'alarms']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
@@ -254,6 +273,9 @@ const HELP = {
   wake_word_in_request: { help: 'Sends the wake word to Home Assistant too: speech-to-text hears "Alexa, turn on the light" instead of "turn on the light". Speech-to-text then gets the whole sentence: nothing of your first word can be cut off, and no stray end of the wake word turns up in front of the command. Meant for an AI (LLM) conversation agent, which takes the sentence either way. Home Assistant\'s built-in sentences may not recognise a command with the wake word in front; with "Prefer handling commands locally" such commands then go to the agent. "<wake word>, stop" still stops a ringing timer or music, and the wake word with nothing after it still ends quietly. No effect with Home Assistant\'s wake word engine. Off by default.' },
   end_of_request: { tag: 'Experimental', help: 'Lets the Echo end a request once the person who said the wake word stops talking, not when the room goes quiet. Home Assistant ends a request on silence, so with others talking in the room it stays open and speech-to-text writes down their words after your command. The Echo knows how loud you said the wake word: quieter voices (from about 17, 14 or 11 dB under yours) no longer keep the request open, and on the Echo Dots Amazon\'s own speech detector keeps the dishes or a kettle from doing so. Relaxed waits 1.25 s after you stop, Normal 0.7 s, Aggressive 0.45 s and lets in the least of the others. It cannot tell a voice as loud as yours, and if you turn away or drop your voice mid-sentence it may end too soon: start with Relaxed. Home Assistant\'s own end still applies, so a request never runs longer than before. ESPHome only. Off by default.' },
   multi_press: { help: 'Press the action button twice quickly to skip to the next track, three times to go back to the previous one, for Music Assistant and for a phone over Bluetooth. With nothing playing (or the assistant busy) it acts as a single press. The price: a single press waits about half a second to see whether another follows, so the assistant starts, and music pauses, a moment later than without. Home Assistant\'s "Button" event hears whatever acts as a single press, never a skip. Off by default.' },
+  voice: { help: 'Which of Amazon\'s offline voices the Echo speaks with, of those installed on it: its replies (with "Replies in the Echo\'s own voice"), what went wrong, alarm answers, Bluetooth announcements, and Home Assistant\'s text-to-speech through the Echo\'s Wyoming voice. They are Ivona\'s voices, the engine Fire OS speaks with offline, each recorded from one speaker: Nina (American English) now and then hiccups where a word starts, Evelyn (Canadian English) joins her words more smoothly. Changing it takes about 5 seconds, while which the Echo\'s voice is silent. Nina by default where she is installed.' },
+  own_voice_replies: { help: 'Home Assistant\'s replies are spoken on the Echo by its own voice, Amazon\'s offline voice (the one picked under "The Echo\'s voice"), from the text of the reply, instead of the audio of Home Assistant\'s text-to-speech. The reply starts sooner (a fifth of a second after Home Assistant has the answer, nothing to download) and needs no text-to-speech engine in Home Assistant, though the voice assistant still names one. The voice speaks English: replies in other languages come out with an English accent. Replies an AI agent streams while it is still writing them: when the voice assistant\'s text-to-speech is this Echo\'s own voice (its Wyoming server, "hassmic"), each sentence is spoken the moment it is complete, so a long answer starts while the AI still writes the rest. With another text-to-speech (Piper, a cloud) the Echo says the whole reply once the AI has finished it. The Echo learns which of the two it is: after a streamed reply that did not come to it, it takes what comes to its voice meanwhile for other speakers\' and says replies whole; every 20th streamed reply it looks again, so after you switch the text-to-speech to the Echo it may take up to 20 replies until they are spoken sentence by sentence. Only shown where a voice is installed. Off by default.' },
+  error_speech: { help: 'When a request fails, the Echo says why in its own voice, as stock Alexa did, beside the red light: which part failed (speech to text, the assistant, text to speech) and, when Home Assistant names it, which service and how ("Sorry, I couldn\'t reach Oh lama.", "Sorry, Open A I took too long to answer."). Also when the wake word is heard while Home Assistant is not connected ("I\'m having trouble connecting to Home Assistant. I\'ll keep trying.") or Home Assistant does not answer within 30 seconds. Quiet while muted or in do not disturb. Only shown where a voice is installed. On by default.' },
   stop_ends_listening: { help: 'Makes "<wake word>, stop" mean "be quiet". An Echo that woke up by mistake (the TV, someone talking in the room) listens for up to 15 seconds, and Home Assistant carries out whatever it heard. With this on, "<wake word>, stop" ends that at once: the Echo stops listening and nothing of it reaches Home Assistant, and when it hears both words together it does not start at all. A ringing timer, a reply, a Drop In call and music on this Echo stop as before. The cost: "<wake word>, stop the timer" no longer reaches Home Assistant (say "<wake word>, cancel the timer"), media Home Assistant plays elsewhere is paused with "<wake word>, pause" instead, and now and then the engine hears "stop" in a short command (about 2 in 350): that command is lost, say it again. Off by default.' },
   answer_by_voice: { help: 'Lets you answer a ringing call by saying "<wake word>, answer" (or "pick up"; "abnehmen", "décroche", "contesta", "rispondi", "opnemen", "răspunde") to this Echo, besides the action button and the screen. Phone calls over Bluetooth answer that way anyway; this is for Drop In with "After the action button" and for plugins\' calls, which otherwise connect only by a touch, so that nobody can listen into a room where nobody is. Only a request this Echo\'s own wake word began counts, never one Home Assistant opened (a question back, an announcement that listens, Home Assistant\'s own wake word). What it costs: Home Assistant turns speech into the words, so with this on a Home Assistant that put "answer" into such a request could answer the call, and so could a TV that says the wake word and "answer" while it rings. Say it to the Echo that rings: if another Echo takes the wake word, nothing is answered. Off by default; Home Assistant has no switch for it.' },
   timer_stop_any: { help: 'While a timer rings, whatever you say after the wake word stops it. That goes for any language and however you put it ("Alexa, stop the timer", "Alexa, Ruhe"). Without it only "stop" does, and "stop the timer" goes to Home Assistant, which has forgotten the finished timer and says none is running. The cost: a question during a ring ("how long is left on the pasta timer?") is not answered, it only stops the ring. Off by default.' },
@@ -261,6 +283,16 @@ const HELP = {
   music_duck: { help: 'How far the music is turned down from the moment the wake word is heard until the reply has ended, for Music Assistant and for a phone over Bluetooth. Raise it if the Echo has trouble understanding you over loud music or an audiobook (the music is quieter in your voice, so speech-to-text hears you better); 60 is silence. 0 turns ducking off. Default 16 dB.' },
   timer_stop_from_others: { help: 'While a timer rings on this Echo, "<wake word>, stop" said to any other Echo of the network stops it too. Without it, the ring stops only when this Echo heard you itself: from the next room, or over its own ring, it may not, and another Echo takes the "stop" instead (and pauses its music). The Echos tell each other over the arbitration network, without Home Assistant, so the Echos must be in one arbitration network (Echos page), and the other Echos need this version; set it on the Echos whose rings may be ended that way. It reaches every Echo of the network: a "stop" in the bedroom ends a timer ringing in the kitchen. A "stop" that has something to end where it was heard (a ring, a reply, a call there) ends only that. "Any request stops a ringing timer" stays with the Echo that heard you. Off by default.' },
   duck_for_others: { help: 'Turns this Echo\'s music down by its own "Music ducking" while another Echo answers a wake word this one heard too, and back up when that Echo is done. Echos that hear you are near you, so their music drowns out the reply and reaches the answering Echo\'s microphones; an Echo in another room never heard the wake word and plays on. The Echos tell each other over the arbitration network, without Home Assistant, so this needs arbitration on (Echos page), on both. Each Echo that heard the wake word also turns its music down from that moment, before they have agreed which one answers. Music Home Assistant plays on the answering Echo (a radio it was asked for) does not hold the others down. If the "done" goes missing, the music comes back after about 7 seconds. Off, the music here drops only once this Echo answers itself, as before. On by default.' },
+  alarms: { ha: true, help: 'Lists the alarms in Home Assistant: "Next alarm" (a time: a dashboard counts down to it, an automation can turn the lights on 10 minutes before), "Alarms" (all of them), "Alarm ringing", the button "Snooze alarm", the event entity "Alarm" (ringing, snoozed, stopped, rang out, set, deleted), and the actions esphome.<node>_set_alarm and _delete_alarm for automations and AI agents. The alarms ring on the Echo either way, without Home Assistant. On by default.' },
+  alarm_voice: { help: 'Requests about alarms are answered by the Echo itself: "<wake word>, set an alarm for 7 AM", "wake me up at 6:30 tomorrow", "set an alarm for 6:45 on weekdays", "wake me up in 20 minutes", "cancel my alarm", "cancel the 7 AM alarm", "cancel all alarms", "what alarms do I have". Home Assistant has no alarms, so without this its assistant would not understand them. The answer is spoken by Home Assistant (the device\'s "Allow the device to perform Home Assistant actions" must be ticked) and shows on the screen. Without that permission the run is cancelled and nothing is said. English sentences; "snooze" and "stop" work in any case. Off by default.' },
+  alarm_sound: { help: 'What an alarm plays. Alexa alarm (the default) and Alexa timer: Amazon\'s own tones from the Echo\'s firmware. Beep: a short triple beep. Your own: the sound uploaded for timers (Voice, Timers).',
+    unavailable: (c) => (c === 'custom' ? !((state.timer_sound || {}).custom_ms > 0) : c !== 'beep' && !((state.timer_sound || {}).present || []).includes(c)) },
+  alarm_ring: { help: 'How long an alarm rings when nobody stops or snoozes it. All the way left: until someone does. A once alarm that rang out is switched off, as one stopped. Default 10 min.' },
+  alarm_snooze: { help: 'How long a snooze lasts: "<wake word>, snooze", a volume key, a tap on the screen, or "Snooze alarm" in Home Assistant. Default 9 min, as on a stock Echo.' },
+  alarm_ramp: { step: 5, help: 'An alarm starts at a fifth of the timer volume and comes up to it over this time, a loop of its sound at a time. All the way left: at full volume from the start. Default 30 s.' },
+  alarm_louder: { step: 5, help: 'After it has come up to the timer volume, an alarm nobody answers keeps getting louder by this many points of volume a minute, up to the loudest the Echo plays: for heavy sleepers. Everything else (music, replies) keeps its own volume meanwhile, and the volume is back as it was once the alarm is stopped or snoozed. All the way left (the default): it stays at the timer volume.' },
+  alarm_keys: { help: 'While an alarm rings, a press of a volume key snoozes it (the Echo Show has no action button, and a press is the easiest thing to find half asleep), or changes the ring\'s volume as it does for timers. The action button (on an Echo Show: both volume keys together) always stops it.' },
+  clock_format: { help: 'How the Echo says and shows times: 7:30 AM or 07:30. Automatic: 12 hours in the Americas, Australia, New Zealand, India and a few others (by the time zone Home Assistant gave the Echo), 24 hours elsewhere.' },
   speaker_gain: { help: 'Makes the Echo\'s own speaker louder at every volume, for an Echo that is too quiet at full volume. It raises the amplifier stage in front of the speaker, which a stock Echo leaves at +0 dB (an Echo Dot 3\'s amplifier has only 2 dB more to give; an Echo Show 5 goes in steps of 1.5 dB, the nearest one to what you pick). Owners of an Echo Dot 2 heard +6 dB loud and clean at full volume; above that, loud music near full volume can distort, and a speaker that plays distorted for long can be damaged. Raise it a step at a time and turn it down at the first crackle. The 3.5 mm jack and Bluetooth speakers are not affected. An Echo Show 8 (1st gen) is loud already at +0 dB and goes down to −6 dB for that; a 2nd gen goes up to +9 dB, below where its amplifier distorts. Default +0 dB.' },
   even_volume: { help: 'Makes every step of the volume the same: each point is 0.5 dB, each press of the volume buttons 5 dB, from 1 (quiet, about 50 dB under full) to 100 (as loud as before). Without it the Echo plays a volume as a stock Echo does, where most of the change happens at one end: on an Echo Show the bottom half covers more than twice the range of the top half, and a step of one point often does nothing at all. The Echo keeps its own volume setting at the nearest step above, and turns the sound down the rest of the way itself. 0 is silent either way. A Bluetooth speaker that sets its own volume still does. Exported with the settings. On by default.' },
   led_auto_brightness: { ha: true, help: 'The ring dims and brightens with the room, from the Echo\'s light sensor and Amazon\'s own curve, as on a stock Echo.' },
@@ -478,6 +510,9 @@ const SUB = {
   stop_ends_listening: '"<wake word>, stop" cancels a false wake',
   answer_by_voice: '"<wake word>, answer" picks up a Drop In or a plugin\'s call',
   multi_press: 'Press twice for next, three times for previous',
+  voice: 'Which offline voice speaks',
+  own_voice_replies: 'Home Assistant\'s replies in the Echo\'s own voice',
+  error_speech: 'Says what went wrong instead of only a red light',
   timer_ring: 'How long a finished timer rings',
   timer_sound: 'What a finished timer plays',
   timer_stop_any: 'Anything said after the wake word stops the ring',
@@ -538,6 +573,15 @@ const SUB = {
   bluetooth_speaker_stay_connected: 'Switching it on again is quick',
   drop_in: 'Talk between two of your Echos',
   bluetooth_calls: 'The Echo as your phone\'s speakerphone',
+  alarms: 'Next alarm, the list and snooze as entities',
+  alarm_voice: '"Wake me up at 6:30", "cancel my alarm"',
+  alarm_sound: 'What a ringing alarm plays',
+  alarm_ring: 'How long an alarm rings',
+  alarm_snooze: 'How long a snooze lasts',
+  alarm_ramp: 'Gentle: starts quiet, comes up to full',
+  alarm_louder: 'Unanswered, it keeps getting louder',
+  alarm_keys: 'Snooze with a volume key, or change the volume',
+  clock_format: '7:30 AM or 07:30',
   drop_in_answer: 'How a call connects',
   radio: 'Thread, Zigbee or off',
   thread_role: 'What the Echo is on the Thread network',
@@ -561,6 +605,13 @@ const CHOICE_NAMES = {
   radio_program: { ours: 'Ours (Thread 1.4)', amazon: 'Amazon\'s' },
   music_on_screen: { off: 'Off', face: 'In place of the face', home: 'In place of the home app too' },
   timer_sound: { beep: 'Beep', timer: 'Alexa timer', alarm: 'Alexa alarm', custom: 'Your own' },
+  alarm_sound: { beep: 'Beep', timer: 'Alexa timer', alarm: 'Alexa alarm', custom: 'Your own (the timer\'s upload)' },
+  alarm_keys: { snooze: 'Snooze', volume: 'Volume' },
+  voice: { nina: 'Nina (US)', evelyn: 'Evelyn (Canada)', abbey: 'Abbey (UK)', ella: 'Ella (Australia)', ira: 'Ira (India)',
+           silke: 'Silke (German)', chloe: 'Chloé (French)', charlotte: 'Charlotte (French, Canada)', giulia: 'Giulia (Italian)',
+           alicia: 'Alicia (Spanish)', fernanda: 'Fernanda (Spanish, Mexico)', candela: 'Candela (Spanish, US)',
+           mariana: 'Mariana (Portuguese, Brazil)', yumiko: 'Yumiko (Japanese)', sara: 'Sara (Arabic)' },
+  clock_format: { auto: 'Automatic', '12h': '12 hours', '24h': '24 hours' },
   end_of_request: { off: 'Off', relaxed: 'Relaxed', normal: 'Normal', aggressive: 'Aggressive' },
   bluetooth_announcement_language: { en: 'English', de: 'Deutsch', fr: 'Français', es: 'Español', it: 'Italiano', pt: 'Português', nl: 'Nederlands',
     sv: 'Svenska', da: 'Dansk', nb: 'Norsk', fi: 'Suomi', pl: 'Polski', ro: 'Română' },
@@ -569,6 +620,10 @@ const settingValueIndex = (name) => { const s = state.settings.find((x) => x.nam
 const settingValue = (name) => { const s = state.settings.find((x) => x.name === name); return s ? (s.type === 'choice' ? s.choices[s.value] : s.value) : undefined; };
 const label = (s) => { const t = s.label.replace(/ \(experimental\)$/, '').replace(/^Equalizer /, '').replace(' with other Echos', ''); return t[0].toUpperCase() + t.slice(1); };
 const fmt = (s, v) => {
+  if (s.name === 'alarm_ring' && !v) return 'until stopped';
+  if (s.name === 'alarm_ramp' && !v) return 'off';
+  if (s.name === 'alarm_louder') return v ? `+${v} a minute` : 'off';
+  if (s.unit === 'h') return `${String(v).padStart(2, '0')}:00`;
   if (s.name === 'timer_ring') return !v ? 'until stopped' : v < 60 ? `${v} s` : `${Math.floor(v / 60)} min${v % 60 ? ` ${v % 60} s` : ''}`;
   if (s.unit === 'dB') return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} dB`;
   if (s.unit === 'dBFS') return `${v < 0 ? '−' : ''}${Math.abs(v)} dBFS`;
@@ -594,7 +649,7 @@ async function start() {
   let hello = null;
   for (let i = 0; !hello; i++) {
     try {
-      const r = await fetch('/api/hello'), j = r.ok ? await r.json() : null;
+      const r = await fetch(HERE + '/api/hello'), j = r.ok ? await r.json() : null;
       if (!j || !j.pub) throw new Error(`the Echo answered ${r.status}`);       // a proxy's error page, say
       hello = j;
     } catch (e) {
@@ -610,7 +665,7 @@ async function start() {
   // no answer at all, which fetch calls a TypeError ("Failed to fetch").  It answers again within seconds
   for (let i = 0; ; i++) {
     try { await load(); return; } catch (e) {
-      if (e.message === 'login') { showLogin(); return; }
+      if (e.message === 'login') { showLogin(); askFrame(hello); return; }
       if (state || !(e instanceof TypeError) || i >= 15) { toast('Error: ' + e.message); return; }   // state: it answered
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -637,11 +692,28 @@ function setTitle(d = echo && echo.hello) {
 
 function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); }
 
+// Framed by Echo Local's panel in Home Assistant (custom_components/echo_local/frontend/panel.js): this browser's key
+// for this Echo lives in the frame's own storage (browsers keep a framed page's apart from the page opened by itself),
+// so it would wait for the action button in every browser that opens the panel.  The panel asks Echo Local, which this
+// Echo let in with its button, to let the key in (web.c /api/clients/add), and says so; then the page loads.  Only the
+// key goes out, and only to the window framing this one; the answer only makes the page look again, so a frame of
+// anyone else's gets nothing from it.  The login page stays meanwhile: the button works as ever.
+function askFrame(hello) {
+  if (window.parent === window) return;
+  const onMsg = async (ev) => {
+    if (ev.source !== window.parent || !ev.data || ev.data.type !== 'hm-frame-approved') return;
+    try { await load(); window.removeEventListener('message', onMsg); $('login').classList.add('hidden'); } catch (e) { /* not yet: the button still does it */ }
+  };
+  window.addEventListener('message', onMsg);
+  window.parent.postMessage({ type: 'hm-frame-login', pub: hex(me.pub), node: hello.node }, '*');
+}
+
 // The login page: an Echo of this one's network that this browser is approved on can vouch for it.  Its page opens in a
 // small window, asks you, and sends the voucher back here (postMessage).
 function renderThrough(members) {
   const box = $('through'); box.innerHTML = '';
-  if (!members.length) return;
+  // (behind Echo Local's proxy the panel lets the page in itself; the other Echo's window could not answer this origin)
+  if (!members.length || PROXIED) return;
   box.append(h('p', { class: 'or' }, h('span', {}, 'or, if this browser is logged in on another of your Echos')));
   for (const m of members) box.append(h('button', { class: 'big', style: 'margin-top:8px', onclick: () => askThrough(m) }, `Log in through ${m.node}`));
 }
@@ -988,6 +1060,87 @@ function soundTile(snd) {
   return tile;
 }
 
+// ---------------------------------------------------------------- Clock & alarms: the Echo's own alarms (alarms.c)
+
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEK = [1, 2, 3, 4, 5, 6, 0];                          // Monday first, as the Echo says them
+let alarmBox = null, alarmHead = null, alarmData = null;
+
+function alarmsCard() {
+  alarmBox = h('div', { class: 'alarm-list' });
+  alarmHead = h('div', { class: 'ringd-headbtns' });
+  const card = h('div', { class: 'card', id: 'alarms' },
+    cardHead('Alarms', 'They ring on this Echo by themselves, with or without Home Assistant', 'alarm', alarmHead,
+      'Set them here, by voice ("<wake word>, wake me up at 6:30", "set an alarm for 7 on weekdays", "cancel my alarm", "what alarms do I have") or from Home Assistant (the action esphome.<node>_set_alarm). A ringing alarm stops with "<wake word>, stop", the action button (Echo Show: both volume keys), a long press on the screen or "Stop ringing" in Home Assistant; it snoozes with "<wake word>, snooze", a volume key, a tap on the screen or "Snooze alarm". They ring on the Echo\'s clock, which Home Assistant sets: until it has, none rings.'),
+    alarmBox);
+  loadAlarms().catch(() => {});
+  return card;
+}
+
+async function loadAlarms() {
+  try { alarmData = await (await echo.call('GET', '/api/alarms')).json(); renderAlarms(); }
+  catch (e) { alarmBox.replaceChildren(h('p', { class: 'help' }, errText(e))); }
+}
+
+const alarmDo = (fn) => fn().catch((e) => toast(errText(e))).finally(() => loadAlarms());
+const alarmTime = (a, h24) => h24 ? `${String(a.hour).padStart(2, '0')}:${String(a.min).padStart(2, '0')}`
+  : `${a.hour % 12 || 12}:${String(a.min).padStart(2, '0')}`;
+const alarmLine = (a) => `${a.id} ${a.hour} ${a.min} ${a.days} ${a.enabled ? 1 : 0} ${a.label || ''}`;
+
+function renderAlarms() {
+  const d = alarmData, h24 = d.h24;
+  const add = h('button', { class: 'small primary', disabled: d.alarms.length >= d.max ? '' : null, onclick: () => alarmEdit(null) }, icon('plus'), ' Add');
+  const ring = d.ringing ? [h('button', { class: 'small', onclick: () => alarmDo(() => echo.call('POST', '/api/alarms/snooze')) }, 'Snooze'),
+    h('button', { class: 'small danger', onclick: () => alarmDo(() => echo.call('POST', '/api/alarms/stop')) }, 'Stop')] : [];
+  alarmHead.replaceChildren(...ring, add);       // native: every argument a node
+  const rows = d.alarms.map((a) => {
+    const sw = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'On', onchange: () => alarmDo(() => echo.call('POST', '/api/alarms/put', alarmLine({ ...a, enabled: sw.checked }))) });
+    sw.checked = a.enabled;
+    const when = a.snoozed ? `snoozed until ${new Date(a.snoozed * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !h24 })}` : a.text;
+    return h('div', { class: 'alarm-row' + (a.enabled ? '' : ' off') },
+      h('div', { class: 'alarm-time' }, alarmTime(a, h24), h24 ? null : h('small', {}, a.hour < 12 ? ' AM' : ' PM')),
+      h('div', { class: 'grow' }, h('div', { class: 'alarm-what' }, a.label || (a.days ? 'Alarm' : 'Once')), h('p', { class: 'help' }, a.enabled ? when : 'Off')),
+      h('button', { class: 'icon-btn', title: 'Edit', 'aria-label': 'Edit', onclick: () => alarmEdit(a) }, icon('pen')),
+      h('button', { class: 'icon-btn', title: 'Delete', 'aria-label': 'Delete', onclick: () => alarmDo(() => echo.call('POST', `/api/alarms/${a.id}/delete`)) }, icon('trash')),
+      h('label', { class: 'switch' }, sw, h('span')));
+  });
+  alarmBox.replaceChildren(...[
+    d.clock_ok ? null : h('p', { class: 'row-warn' }, icon('warn'), ' The Echo\'s clock is not set yet: alarms ring once Home Assistant has set it.'),
+    ...(rows.length ? rows : [empty('alarm', act('No alarms yet. Add one here, or say "<wake word>, set an alarm for 7 AM".'))])].filter(Boolean));
+}
+
+// one alarm's dialog: its time, the days it repeats on (none: once, the next time it comes), a label
+function alarmEdit(a) {
+  const v = a || { id: 0, hour: 7, min: 0, days: 0, enabled: true, label: '' };
+  const time = h('input', { type: 'time', id: 'al-time', required: '', value: `${String(v.hour).padStart(2, '0')}:${String(v.min).padStart(2, '0')}` });
+  const days = WEEK.map((wd) => { const c = h('input', { type: 'checkbox', value: String(wd) }); c.checked = !!(v.days & 1 << wd); return h('label', { class: 'day-chip' }, c, h('span', {}, DAY_SHORT[wd])); });
+  const lab = h('input', { type: 'text', id: 'al-label', maxlength: '47', value: v.label || '', placeholder: 'Work, Gym, …' });
+  const preset = (mask) => days.forEach((l, i) => { l.firstChild.checked = !!(mask & 1 << WEEK[i]); });
+  const msg = h('p', { class: 'help ask-msg' });
+  const dlg = h('dialog', { class: 'modal ask', 'aria-labelledby': 'al-title' },
+    h('div', { class: 'modal-head' }, h('h2', { id: 'al-title' }, a ? 'Edit alarm' : 'New alarm'),
+      h('button', { type: 'button', class: 'icon-btn', title: 'Close', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
+    h('form', { method: 'dialog', class: 'ask-form', onsubmit: async (e) => {
+      e.preventDefault();
+      const [hh, mm] = time.value.split(':').map(Number);
+      if (!(hh >= 0 && hh < 24 && mm >= 0 && mm < 60)) { msg.textContent = 'Pick a time.'; return; }
+      const mask = days.reduce((m, l) => m | (l.firstChild.checked ? 1 << Number(l.firstChild.value) : 0), 0);
+      dlg.close();
+      alarmDo(() => echo.call('POST', '/api/alarms/put', alarmLine({ id: v.id, hour: hh, min: mm, days: mask, enabled: true, label: lab.value.replace(/[\r\n]/g, ' ').trim() })));
+    } },
+      h('div', { class: 'modal-body' },
+        h('div', { class: 'field' }, h('label', { for: 'al-time' }, 'Time'), time),
+        h('div', { class: 'field' }, h('label', {}, 'Repeat'), h('div', { class: 'day-chips' }, days),
+          h('div', { class: 'day-presets' }, [['Once', 0], ['Weekdays', 62], ['Weekends', 65], ['Every day', 127]].map(([t, m]) => h('button', { type: 'button', class: 'small', onclick: () => preset(m) }, t))),
+          h('p', { class: 'help' }, 'No day ticked: once, the next time it comes.')),
+        h('div', { class: 'field' }, h('label', { for: 'al-label' }, 'Label'), lab), msg),
+      h('div', { class: 'modal-foot' }, h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancel'), h('button', { type: 'submit', class: 'primary' }, 'Save'))));
+  dlg.onclose = () => dlg.remove();
+  document.body.append(dlg);
+  dlg.showModal();
+  time.focus();
+}
+
 function soundsCard() {
   sndCtl = { tiles: new Map(), all: h('button', { class: 'small', onclick: () => soundsAll(sndCtl.all.dataset.to) }) };
   const have = new Map((state.sounds || []).map((s) => [s.id, s]));
@@ -1328,8 +1481,9 @@ const PAGE_BUILD = {
     el.append(flow([titled(null, h('div', { id: 'home-app' }, homeRow()), list.filter((s) => !bright.includes(s) && !words.includes(s) && !idle.includes(s)).map(settingRow)),
       idle.length ? titled('When idle', idle.map(settingRow)) : null,
       bright.length ? titled(bright.some((s) => s.name === 'screen_adaptive_colour') ? 'Brightness and colour' : 'Brightness', bright.map(settingRow)) : null,
-      words.length ? titled('Words and timers', words.map(settingRow)) : null].filter(Boolean)));
+      words.length ? titled('Words and timers', words.map(settingRow)) : null, appsCard()].filter(Boolean)));   // the owner's apps last
   },
+  clock: (el, list) => { el.append(h('div', { class: 'alarms-wrap' }, alarmsCard())); el.append(flow(settingCards(list, 'clock'))); },
   media: (el, list) => {
     const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
     const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music');
@@ -1348,6 +1502,7 @@ const PAGE_BUILD = {
   models: (el) => buildModels(el),
   radio: (el, list) => buildRadio(el, list),              // radio.js
   plugins: (el, list) => buildPlugins(el, list),          // plugins.js
+  kiosk: (el) => buildKiosk(el),
   'plugins/browse': (el) => buildBrowse(el),
   system: (el, list) => buildSystem(el, list),
 };
@@ -1524,6 +1679,7 @@ const FINDABLE = [
   ['Network address', 'system', 'address', 'static fixed ip address dhcp subnet mask gateway router dns'],
   ['Music Assistant on the screen', 'media', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
   ['Home app', 'screen', 'home-app', 'kiosk satellite face launcher start screen'],
+  ['Apps', 'screen', 'apps', 'apps apk install uninstall internet network open ports newpipe'],
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
   ['Debug access', 'system', 'debug', 'adb root shell'],
@@ -1665,6 +1821,7 @@ function render() {
   for (const s of state.settings) { const c = controls.get(s.name); if (c) c.update(s); }
   for (const q of quick) { const s = state.settings.find((x) => x.name === q.name); if (s) q.update(s); }
   renderTop(); renderAttention(); renderNetwork(); renderDevices(); renderSystem(); renderWake(); renderSounds(); if (massCtl) massCtl.paint(); if (homeCtl) homeCtl.paint();
+  if (alarmBox && !fresh && curPage === 'clock') loadAlarms().catch(() => {});      // rung, snoozed, set by voice meanwhile
   if (fresh) route();                   // after the controls: cards are placed by their height, with what is hidden hidden
 }
 
@@ -1786,7 +1943,7 @@ function renderOverview() {
   keepFocus(ovTiles, () => ovTiles.replaceChildren(...[
     tile('ha', 'Home Assistant', state.ha ? 'Connected' : 'Not connected', state.ha ? 'Requests go through' : 'The Echo cannot answer requests', null, state.ha ? 'ok' : 'bad'),
     engine !== undefined ? tile('ear', 'Wake word engine', (CHOICE_NAMES.wake_engine || {})[engine] || engine, null, '#/wake') : null,
-    tile('wifi', 'Wi-Fi', w && w.ssid ? w.ssid : 'Not known yet', (w && w.ip) || location.hostname, '#/system/wifi'),
+    tile('wifi', 'Wi-Fi', w && w.ssid ? w.ssid : 'Not known yet', (w && w.ip) || selfHost(), '#/system/wifi'),
     tile('sliders', 'Firmware', state.device.version, up !== undefined ? `Online updates: ${(CHOICE_NAMES.online_updates || {})[up] || up}` : null, '#/system/online_updates'),
     d.soc_temp !== null || d.cpu !== null ? tile('wave', d.soc_temp !== null ? 'Chip temperature' : 'CPU', d.soc_temp !== null ? `${Math.round(d.soc_temp)} °C` : `${d.cpu} %`,
       d.soc_temp !== null && d.cpu !== null ? `CPU ${d.cpu} %` : null) : null].filter(Boolean)));
@@ -2337,7 +2494,9 @@ function knownIps() {
   if (a) for (const m of [...a.members, ...(a.others || [])]) if (m.ip) ips.add(m.ip);
   return ips;
 }
-const unseen = () => [...knownIps()].some((ip) => { const b = baseOf(ip); return b !== location.origin && !selfAt.has(b) && !others.has(b); });
+// this Echo's own address among the others' (behind the proxy location.origin is Home Assistant's: its address then)
+const isSelf = (b) => b === location.origin || selfAt.has(b) || (PROXIED && b === baseOf(selfHost()));
+const unseen = () => [...knownIps()].some((ip) => { const b = baseOf(ip); return !isSelf(b) && !others.has(b); });
 
 // One round at a time; a call during a round gets one more after it, so what a login or a copy changed shows
 function refreshDevices() {
@@ -2358,7 +2517,7 @@ async function scanDevices() {
   for (const [base, d] of others) if (!ips.has(d.ip)) others.delete(base);     // moved, or added by hand and removed
   for (const ip of ips) {
     const base = baseOf(ip);
-    if (base === location.origin || selfAt.has(base)) continue;
+    if (isSelf(base)) continue;
     if (!others.has(base)) others.set(base, { ip });
     jobs.push(probe(base).finally(() => { renderDevices(); renderAttention(); }));     // (the other Echos' notes of copied plugins: on every page that polls them)
   }
@@ -2445,7 +2604,7 @@ function drawDevices() {
   devBox.innerHTML = '';
   const a = state.arbitration;
   devBox.append(h('div', { class: 'echo me' }, h('span', { class: 'mini-puck on' }),
-    h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, echo.hello.name), echo.hello.note ? h('div', { class: 'echo-note' }, echo.hello.note) : null, h('div', { class: 'echo-addr' }, location.host)),
+    h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, echo.hello.name), echo.hello.note ? h('div', { class: 'echo-note' }, echo.hello.note) : null, h('div', { class: 'echo-addr' }, PROXIED ? `${selfHost()}:${echoPort()}` : location.host)),
       h('div', { class: 'echo-meta' }, h('span', { class: 'badge acc' }, 'This Echo'), a && !a.arbitrates ? h('span', { class: 'badge' }, 'Arbitration off')
         : a && a.mode === 'kiosk' ? h('span', { class: 'badge' }, 'Kiosk Satellite mode') : null,
         state.dropin && state.dropin.state !== 'idle' ? h('span', { class: 'badge ok' }, icon('talk'), `Drop In ${DROPIN_WORDS[state.dropin.state]} ${state.dropin.peer}`) : null),
@@ -3057,14 +3216,14 @@ async function sendArt(to, art, read, step) {
 // every 2 s and installs before it restarts, so for seconds the old process still answers: taken for the new one, the
 // page reloaded into its exit ("Failed to fetch", an Echo 2 on 2026-10-25).  A build without the id: 3 s, as before
 async function startOf(e) {                     // the start that answers now, before something restarts it
-  try { e.hello.start = (await (await fetch(e.base + '/api/hello', { signal: within(5000) })).json()).start; } catch (err) { /* the one known */ }
+  try { e.hello.start = (await (await fetch(e.url('/api/hello'), { signal: within(5000) })).json()).start; } catch (err) { /* the one known */ }
   return e.hello.start;
 }
 async function waitBack(e, was = e.hello.start) {
   await new Promise((r) => setTimeout(r, was ? 500 : 3000));
   for (let i = 0; i < (was ? 90 : 40); i++) {
     try {
-      const h = await (await fetch(e.base + '/api/hello', { signal: within(5000) })).json();
+      const h = await (await fetch(e.url('/api/hello'), { signal: within(5000) })).json();
       if (!was || (h.start && h.start !== was)) { e.hello.start = h.start; return true; }
     } catch (err) { /* still restarting */ }
     await new Promise((r) => setTimeout(r, 1000));
@@ -3310,6 +3469,171 @@ let massCtl = null, homeCtl = null;
 
 // What the screen shows when nothing else does (screen.c): Kiosk Satellite until another is picked, the face, or any app
 // installed (Android's own are left out: the firmware's Music, Downloads and Settings were never meant for this)
+// ---------------------------------------------------------------- Clock & screen: the owner's apps (apps.c)
+
+// Apps installed beside the screen app (a YouTube client): its Home and switcher list them by themselves, but the
+// Echo's firewall keeps everything except hassmic off the internet, so each is let out here (root's lockdown.sh reads
+// the list and checks every name again).  Added from an APK file here or from the Echo Local integration (the same API:
+// pieces, then install, which root's apps.sh does with Android's pm).  Only on an Echo with Android: elsewhere the
+// card stays hidden
+const APK_PIECE = 262144;                                    // apps.h APPS_CHUNK
+let appsBox = null, appsMsg = null, appsBusy = false;
+function appsCard() {
+  appsBox = h('div'); appsMsg = h('p', { class: 'help' });
+  const file = h('input', { type: 'file', accept: '.apk,application/vnd.android.package-archive', class: 'hidden' });
+  const card = h('div', { class: 'card hidden', id: 'apps' },
+    cardHead('Apps', 'Apps you installed beside the home app', 'box', h('div', { class: 'ringd-headbtns' },
+      h('button', { class: 'small', onclick: () => file.click() }, icon('up'), 'Add app…'), file),
+      'An app added here (an APK file: a 32-bit ARM build, armeabi-v7a, for Android 7.1) appears in the drawer\'s row of apps by itself: pull down from the middle of the top edge of the screen, over any app, and tap it. The Echo\'s firewall keeps everything but hassmic on your own network, so an app reaches the internet only once its Internet switch is on here, and nothing on your network can reach an app until its Network switch is on (then only the ports that app itself listens on, from your own network: a DLNA renderer, a cast receiver). Amazon\'s own apps can never be. The Echo Local integration in Home Assistant can add and remove apps too.'),
+    appsBox, appsMsg);
+  file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) apkAdd(f, card); };
+  loadApps(card).catch(() => {});
+  return card;
+}
+
+const apkState = (i) => i.state === 'ok' ? (i.package ? `Done: ${i.package}` : 'Done.') : i.state === 'failed' ? `Not done: ${i.error || 'Android refused it'}` : '';
+
+async function loadApps(card) {
+  const d = await (await echo.call('GET', '/api/apps')).json();
+  if (d.none) return d;
+  card.classList.remove('hidden');
+  const rows = d.apps.map((a) => {
+    // two switches: the internet (out) and the home network (in: issue #109, a DLNA renderer, a cast receiver)
+    const toggle = (kind, label, on) => {
+      const sw = h('input', { type: 'checkbox', role: 'switch', 'aria-label': `${label} for ${a.package}`, onchange: async () => {
+        try { await echo.call('POST', '/api/apps', `${kind} ${a.package} ${sw.checked ? 1 : 0}`); await loadApps(card); }
+        catch (e) { sw.checked = !sw.checked; toast(errText(e)); }
+      } });
+      sw.checked = on;
+      return h('label', { class: 'switch', title: label }, sw, h('span'));
+    };
+    const del = h('button', { class: 'icon-btn', title: 'Remove', 'aria-label': `Remove ${a.package}`, onclick: () => apkRemove(a.package, card) }, icon('trash'));
+    const what = [a.net ? 'may reach the internet' : 'kept off the internet', a.lan ? 'its ports open to your network' : 'its ports closed'].join(', ');
+    return infoRow(a.package, `${what[0].toUpperCase()}${what.slice(1)} · version ${a.version}`, null,
+      [del, h('span', { class: 'help' }, 'Internet'), toggle('net', 'Internet', a.net), h('span', { class: 'help' }, 'Open ports'), toggle('lan', 'Open ports: devices on your network may connect to this app', a.lan)]);
+  });
+  appsBox.replaceChildren(...(rows.length ? rows : [h('p', { class: 'help' }, 'No apps installed yet.')]));
+  if (!appsBusy) appsMsg.textContent = apkState(d.install || {});
+  return d;
+}
+
+// root installs or removes in the background (5 to 30 s): asked until it says
+async function apkWait(card) {
+  for (let i = 0; i < 90; i++) {
+    await sleep(1000);
+    const d = await loadApps(card);
+    const st = (d.install || {}).state;
+    if (st === 'ok' || st === 'failed') return d.install;
+  }
+  throw new Error('no answer from the Echo within 90 s');
+}
+
+async function apkAdd(f, card) {
+  if (appsBusy) return;
+  if (f.size > 200 * 1048576) { toast(`${f.name}: an APK of 200 MB at most`); return; }
+  appsBusy = true;
+  try {
+    appsMsg.textContent = `Reading ${f.name}…`;
+    const all = new Uint8Array(await f.arrayBuffer());
+    if (all[0] !== 0x50 || all[1] !== 0x4b) throw new Error(`${f.name} is not an APK (no zip)`);
+    appsMsg.textContent = 'Checking it…'; await sleep(30);
+    const digest = hex(blake2b(32, null, all));
+    for (let off = 0; off < all.length; off += APK_PIECE) {
+      appsMsg.textContent = `Sending ${f.name}: ${Math.floor(off * 100 / all.length)} %`;
+      await echo.call('POST', `/api/apps/apk/${off}`, all.subarray(off, off + APK_PIECE));
+    }
+    appsMsg.textContent = 'Installing… (up to half a minute)';
+    await echo.call('POST', '/api/apps/apk/install', `${all.length} ${digest}`);
+    const r = await apkWait(card);
+    appsMsg.textContent = apkState(r);
+    if (r.state === 'ok') toast(r.package ? `${r.package} installed: switch on its internet below if it needs it` : 'Installed');
+  } catch (e) { appsMsg.textContent = ''; toast(errText(e)); }
+  appsBusy = false;
+}
+
+async function apkRemove(pkg, card) {
+  if (appsBusy || !await ask({ title: `Remove ${pkg}?`, ok: 'Remove', danger: true, body: 'The app and everything it keeps on this Echo are deleted.' })) return;
+  appsBusy = true;
+  try {
+    appsMsg.textContent = `Removing ${pkg}…`;
+    await echo.call('POST', '/api/apps/uninstall', pkg);
+    appsMsg.textContent = apkState(await apkWait(card));
+  } catch (e) { appsMsg.textContent = ''; toast(errText(e)); }
+  appsBusy = false;
+}
+
+
+
+// ---------------------------------------------------------------- Kiosk Satellite's own admin (web.c ks_conn)
+
+// The app's remote admin is a page of its own, served by the app on port 2324.  The Echo hands it through on a port of
+// its own (28939: another origin, so that nothing the app serves shares this page's storage, where this browser's key
+// is), logged in: the Echo logs in with the password it keeps and answers a ticket (POST /api/kiosk/admin-ticket), the
+// frame opens the admin's port with it once, and the Echo's answer there puts the app's login where the admin looks for
+// it ("ks_token:/ks/", its static/core.js) and keeps a session for that browser.  The password is the one Echo Local set
+// (Home Assistant), or one typed here: sent sealed, kept on the Echo, never shown again.
+// Under Echo Local's proxy (HERE = <Home Assistant>/api/echo_local/ui/<session>) the admin comes through Home Assistant
+// too, on the same session's /ks/ path (proxy.py KsView): Home Assistant takes the ticket and keeps the session itself,
+// and gives the page the app's login in a storage of its own (an opaque origin has none); the browser holds no ticket
+// (and could not frame http://<echo>:28939 from an HTTPS page).  Its status says why not where it cannot log in.
+const ksProxy = () => { const m = /^(.*\/api\/echo_local\/)ui\/([0-9a-f]{64})$/.exec(HERE); return m ? `${m[1]}ks/${m[2]}/` : null; };
+async function ksUrl() {
+  const px = ksProxy();
+  if (!px) return ksTicketUrl();
+  const d = await (await fetch(px + 'status', { cache: 'no-store' })).json();
+  if (!d.ok) throw new Error(d.error || 'not logged in');
+  return new URL(px + 'ks/', location.href).href;
+}
+async function ksTicketUrl() {
+  const d = (await echo.call('POST', '/api/kiosk/admin-ticket', '')).json();
+  let host = location.hostname;
+  try { if (echo.base) host = new URL(echo.base).hostname; } catch (e) { /* this page's own */ }
+  return `http://${host}:${d.port}/ks/?ticket=${d.ticket}`;
+}
+function buildKiosk(el) {
+  const box = h('div', { class: 'ks-box' }), msg = h('p', { class: 'help' });
+  const frame = h('iframe', { class: 'ks-frame hidden', title: 'Kiosk Satellite' });
+  const pw = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Kiosk Satellite’s admin password' });
+  const form = h('div', { class: 'ks-pw hidden' },
+    h('p', { class: 'help' }, 'The Echo does not know the app’s admin password yet. Echo Local in Home Assistant sets it up by itself (Set up again); or type the one you gave the app, and the Echo keeps it, sealed.'),
+    h('div', { style: 'display:flex;gap:8px;align-items:center' }, pw, h('button', { class: 'small', onclick: () => save() }, 'Save')));
+  const open = h('button', { class: 'small', onclick: async () => {
+    const w = window.open('', '_blank');               // now, in the click: a window opened after the wait is blocked
+    try { const u = await ksUrl(); if (w) { w.opener = null; w.location = u; } }
+    catch (e) { if (w) w.close(); toast(errText(e)); }
+  } }, 'Open in a tab ↗');
+  el.append(h('div', { class: 'card ks-card' },
+    cardHead('Kiosk Satellite', 'Its own admin: every setting of the app', 'screen', open,
+      'The app’s remote admin, as on port 2324, through the Echo. Its dashboard, screensaver, kiosk mode, theme, camera, intercom and the rest are the app’s; what the Echo itself does about the app (its internet, microphone and camera, DLNA) is on the System page. Leave its voice assistant off: the Echo is the voice satellite.'),
+    msg, form, frame));
+  async function login() {
+    msg.textContent = 'Logging in to Kiosk Satellite…';
+    let url = null, why = '';
+    try { url = await ksUrl(); } catch (e) { why = e.message; }
+    if (!url) {
+      msg.textContent = why === 'no password' || why === 'refused' ? '' : 'Not logged in: ' + errText(new Error(why));
+      form.classList.toggle('hidden', !(why === 'no password' || why === 'refused'));
+      if (why === 'refused') form.querySelector('.help').textContent = 'Kiosk Satellite refused the password the Echo keeps (changed in the app since?). Type the app’s admin password, or press Set up again in Echo Local.';
+      return;
+    }
+    msg.textContent = ''; form.classList.add('hidden');
+    frame.classList.remove('hidden');
+    frame.src = url;
+  }
+  async function save() {
+    const v = pw.value.trim();
+    if (!/^[A-Za-z0-9]{6,63}$/.test(v)) { toast('6 to 63 letters and digits'); return; }
+    try {
+      await echo.call('POST', '/api/kiosk/password', (ctr) => {
+        const t = enc.encode(v), b = new Uint8Array(64); b.set(t);
+        return hex(seal(echo.k, ctr, b));
+      });
+      pw.value = ''; await login();
+    } catch (e) { toast(errText(e)); }
+  }
+  login();
+}
+
 function homeRow() {
   const sel = h('select', { id: 'home-sel', onchange: async () => {
     try { state.screen = (await echo.call('POST', '/api/screen', `home ${sel.value}`.trim())).json(); toast('Saved: the screen shows it now'); }

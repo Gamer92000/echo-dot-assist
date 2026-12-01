@@ -55,6 +55,7 @@ with a clock (36EBT3) is another model, and not supported. Every other Echo, and
 | Wake words                              | Alexa, Echo, Computer, …       | the same, or [any microWakeWord or openWakeWord model](docs/GUIDE.md#wake-word) |
 | Only the nearest Echo answers           | ✅ decided in the cloud        | ✅ decided on your network                            |
 | Timers, announcements, follow-ups       | ✅                             | ✅                                                    |
+| Alarms, snooze                          | ✅                             | ✅ [on the Echo itself](docs/GUIDE.md#clock-and-alarms), with or without Home Assistant |
 | Drop In between Echos                   | ✅ through Amazon              | ✅ [on your network](docs/GUIDE.md#drop-in)           |
 | Hands-free for your phone's calls       | –                              | ✅ [over Bluetooth](docs/GUIDE.md#phone-calls-over-bluetooth) |
 | Multiroom music                         | Amazon speaker groups          | [Music Assistant](docs/GUIDE.md#music) (Sendspin)     |
