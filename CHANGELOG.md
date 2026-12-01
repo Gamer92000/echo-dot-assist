@@ -2,6 +2,48 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Echo Local: tighter (a review)
+
+- **Drop In from a dashboard is for administrators** by default. Echo Local's options have "Anyone in Home Assistant
+  may drop in on this Echo" for a household that wants it.
+- **A Drop In from Home Assistant that rings** (drop_in_answer) now rings until the button, the card's end or 30 s;
+  it ended after 5 s.
+- **Echo Local remembers each Echo's own key** and talks to no other device in its name: a device that announces
+  itself as an Echo you added no longer takes its place. After a factory reset Home Assistant asks for the button again.
+- **automations.yaml is no longer written anew** when Echo Local adds Drop In by voice: its automation is added at the
+  end, and your comments and includes stay.
+- The login Echo Local makes for the Echo Show's apps is valid 90 days (it was 10 years) and renewed at every start.
+- **Echo Local's panel works in the Home Assistant app and over HTTPS**: each Echo's settings page comes through Home
+  Assistant now, for administrators, instead of from the Echo's own address (which an HTTPS page may not show).
+
+## 2026-11-29 — Echo Show: switch between apps from the drawer, pulled from the top over any app (this fork)
+
+- **The drawer has a row of your apps**: every app you installed on the Echo Show (not Android's own, not the home
+  app, which Home opens), along a row that scrolls sideways. Tap one: the drawer goes and the app comes, the app you
+  pulled the drawer over staying on the screen until the new one is in front.
+- **A swipe down from the top over an app opens the drawer without taking rows from the app**: a touch that starts in
+  the middle of the top edge is held back from the app until it shows what it is. A pull is the drawer's alone, a
+  tap or a sideways swipe reaches the app from its start, and a touch anywhere else goes to the app at once. The 16
+  black rows along the top that a pull needed before are gone where this works (it needs Android's uinput; elsewhere
+  they stay). The drawer opens from a third of the way down and shuts from a tenth up, or with a light flick.
+
+## 2026-11-29 — Echo Local: an Echo set up from Home Assistant in one go (this fork)
+
+- **Echo Local, a Home Assistant integration in `custom_components/echo_local`, adds an Echo with one click and one
+  press of its button**, and then sets up the rest by itself: the Echo in ESPHome (so Music Assistant pairs with it,
+  as it already does for an Echo added to ESPHome by hand), Drop In by voice (the blueprint and an automation of it,
+  once), and on an Echo Show with Kiosk Satellite the app connected to Home Assistant (its address and a login made
+  for that Echo, its own voice assistant off). Kiosk Satellite's own setup page is not needed for that: Echo Local
+  switches on the app's remote admin through the Echo, which only the Echo can do.
+- **The sidebar's "Echo Local" shows each Echo's own settings page**, with no button to press in each browser that
+  opens it: Echo Local, which the Echo let in, lets the panel's browser in too. With Home Assistant over HTTPS the
+  browser refuses a plain HTTP page inside it, and the panel opens the page in a tab instead.
+- **Drop In on an Echo from a dashboard**: the "Echo Drop In" card (`type: custom:echo-local-call-card`, `echo:` the
+  Echo's node) calls the Echo through Home Assistant and you talk with whoever is there. It rings or connects as a
+  Drop In from another Echo does (the "Drop In answers" setting), the Echo's button or "hang up" ends it, and your
+  microphone stays muted until you press Unmute. Sound only, and your microphone only where Home Assistant is opened
+  over HTTPS or in the app (browsers keep it from plain HTTP pages).
+
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
 - **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured

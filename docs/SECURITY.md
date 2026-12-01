@@ -958,6 +958,47 @@ state until then. Before adoption someone on the network could set a key first a
 from Home Assistant, which you would notice. The token is also in the Echo's log, read over adb, and at the end of
 `scripts/setup.sh`. The settings page never shows it, and its log viewer blanks it.
 
+## Echo Local
+
+Echo Local is a client of the settings page, let in once with the action button. It pins the Echo's own key at that
+moment (entries made before it pin it at their next start, trust on first use) and never talks to a host that answers
+with another: the page's hello is unsigned plain HTTP, and the shared key is derived from the key the host presents.
+An Echo announced on the network under the node of one added already moves that entry to its address only where it
+holds the pinned key and answers signed under the entry's key; else the entry stays where it was. After a factory
+reset (a new key) the entry asks for the button again.
+
+What Echo Local may do on the Echo is what any approved client may, with these bounds:
+
+- **Letting a browser in** (`/api/clients/add`, its panel's frame): never a key that is a client already (no
+  relabelling), at most 8 such keys at a time (the oldest of them goes), and a new one's place is never that of a
+  browser let in with the button nor the asking client's own; when only those are left it is refused. A browser let
+  in this way counts as let in on another's word: what only the button's browsers may do stays theirs.
+- **Kiosk Satellite's admin password** (`/api/kiosk/provision`, which root acts on): only a client let in with this
+  Echo's own button, and one request at a time.
+- **Drop In** (`GET /api/call`): a signed request whose counter is kept on the flash, so a recorded one does not start
+  a call again after a restart either.
+
+**The panel's frame goes through Home Assistant** (`/api/echo_local/ui/<session>/`, like an add-on's ingress): a
+session is made for an administrator over Home Assistant's websocket, bound to one Echo, 32 random bytes, ended after
+12 hours unused, at most 8 a user, in memory only; every request asks again that its user is an active administrator.
+The frame sends no Home Assistant login, so whoever learns a session's address reaches that Echo's page through Home
+Assistant while it lives (the page never sends it elsewhere: Referrer-Policy same-origin). Only the headers of the
+page's signed protocol go to the Echo, and only the page's own headers come back; the Echo's own login still applies:
+every call is signed with a browser key the Echo let in. The page's HTML and scripts come from the Echo over plain
+HTTP, unsigned (only the API's answers are signed), so they never run in Home Assistant's origin: the frame is
+sandboxed without `allow-same-origin` (and the proxy sends the same sandbox as the page's Content-Security-Policy,
+should it be opened by its address), so the page runs in an opaque origin of its own and reaches nothing of Home
+Assistant's: not its login or storage, not the panel's window. The proxy answers the page's own requests with CORS
+`*` and no credentials (the session is in the path; no cookie carries anything). What is left: whoever controls the
+Echo, or can change what passes between Home Assistant and the Echo on your network, controls that Echo's page, as
+before the proxy. The cost: no storage in an opaque origin, so the page makes a new browser key at every load, which
+the panel lets in; the 8 framed keys at a time bound that, the oldest going first, never a browser of the button's
+or Echo Local's own.
+
+The Home Assistant login Echo Local makes for the Echo Show's apps (Kiosk Satellite, the home app) is valid 90 days
+and renewed at every start of the entry; the one before it stays until the next renewal (an app that could not be
+reached keeps its login meanwhile).
+
 ## Arbitration between Echos
 
 An Echo takes the network key only from an Echo Home Assistant vouches for, from Home Assistant over its encrypted API
