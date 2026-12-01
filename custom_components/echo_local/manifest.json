@@ -1,0 +1,31 @@
+{
+  "domain": "echo_local",
+  "name": "Echo Local",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [
+    "ffmpeg",
+    "http",
+    "frontend",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/Nt-f/echo-dot-assist/blob/main/custom_components/echo_local/README.md",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Nt-f/echo-dot-assist/issues",
+  "requirements": [],
+  "version": "2026.11.29",
+  "zeroconf": [
+    {
+      "type": "_esphomelib._tcp.local.",
+      "properties": {
+        "platform": "hassmic"
+      }
+    }
+  ],
+  "after_dependencies": [
+    "esphome",
+    "automation"
+  ]
+}

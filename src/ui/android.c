@@ -74,6 +74,7 @@
  * (checkers, 2026-11-02).  16 rows: 2 mm on the Show 5 and the Show 8 (195 and 189 ppi); a finger's swipe from the
  * bezel lands in them.  Ours to draw: black, a short handle in the middle */
 #define GRIP       16
+static int grip = GRIP;                 /* the grip's rows: 0 while the touch gate holds a pull from the apps (touch.h) */
 #define ICON_PX    96
 #define ART_MAX    (4 << 20)
 
@@ -744,7 +745,7 @@ static void p_screenshot(void *ctx)
     if (px) {
         for (int y = 0; y < layer_h; y++)
             for (int x = 0; x < disp_w; x++) {
-                int ax, ay, ly = y + GRIP;                       /* the natural panel's pixel for (x, y) of the layer */
+                int ax, ay, ly = y + grip;                       /* the natural panel's pixel for (x, y) of the layer */
                 switch (disp_rot) {
                 case 1: ax = nw - 1 - ly; ay = x; break;
                 case 2: ax = nw - 1 - x; ay = nh - 1 - ly; break;
@@ -988,13 +989,21 @@ static void *ui_main(void *arg)
      * an app that turns it (Kiosk Satellite can, docs/kiosk-satellite.md) is turned back by root's kiosk_tick within
      * 10 s, meanwhile the grip, the band's Back and the drawer map as in landscape */
     int W = (*env)->GetIntField(env, di, f_di_w), H = (*env)->GetIntField(env, di, f_di_h), rot = (*env)->GetIntField(env, di, f_di_rot);
-    int h = H - band - GRIP;
+    /* the touch screen first: through the gate (touch.h), a pull from the top over an app is the drawer's alone with no
+     * rows taken from the apps for it; where the gate does not come up (no uinput, HMUI_TOUCHGATE=0), the grip */
+    const char *tg = getenv("HMUI_TOUCHGATE");
+    struct touch t = { .rot = rot, .W = W, .H = H, .gate = !tg || strcmp(tg, "0"), .screen_on = &screen_on_, .interactive = interactive, .wake = touch_wake };
+    char tn[160];
+    int topen = touch_open(&t, tn, sizeof tn);
+    if (topen >= 0 && t.gate) grip = 0;
+    t.grip = grip;
+    int h = H - band - grip;
     disp_w = W; disp_h = H; disp_rot = rot; layer_h = h;
-    if (W <= 0 || h <= 0 || layer_make(env, &screen_l, "hassmic-screen", W, h, GRIP, LAYER, 1)) { say("no layer"); exit(5); }
-    overscan(env, rot, band, GRIP);                             /* band 0: none along the bottom */
-    if (band > 0 && layer_make(env, &band_l, "hassmic-band", W, band, GRIP + h, BAND_LAYER, 1)) say("no band layer");
-    if (layer_make(env, &grip_l, "hassmic-grip", W, GRIP, 0, BAND_LAYER, 1)) say("no grip layer"); else grip_draw(env, 0);
-    if (layer_make(env, &words_l, "hassmic-words", W, h, GRIP, WORDS_LAYER, 0)) { say("no words layer"); words_l.win = NULL; }
+    if (W <= 0 || h <= 0 || layer_make(env, &screen_l, "hassmic-screen", W, h, grip, LAYER, 1)) { say("no layer"); exit(5); }
+    overscan(env, rot, band, grip);                             /* band 0: none along the bottom; grip 0: none at the top */
+    if (band > 0 && layer_make(env, &band_l, "hassmic-band", W, band, grip + h, BAND_LAYER, 1)) say("no band layer");
+    if (grip && layer_make(env, &grip_l, "hassmic-grip", W, grip, 0, BAND_LAYER, 1)) say("no grip layer"); else if (grip) grip_draw(env, 0);
+    if (layer_make(env, &words_l, "hassmic-words", W, h, grip, WORDS_LAYER, 0)) { say("no words layer"); words_l.win = NULL; }
     jobject tf = (*env)->GetStaticObjectField(env, c_typeface, f_tf_default);
     typeface[0] = (*env)->NewGlobalRef(env, tf);
     typeface[1] = (*env)->NewGlobalRef(env, (*env)->CallStaticObjectMethod(env, c_typeface, m_tf_create, tf, 1));   /* BOLD */
@@ -1003,10 +1012,8 @@ static void *ui_main(void *arg)
     if (pipe(wake_pipe)) exit(6);
     fcntl(wake_pipe[0], F_SETFL, O_NONBLOCK);
 
-    struct touch t = { .rot = rot, .W = W, .H = H, .grip = GRIP, .screen_on = &screen_on_, .interactive = interactive, .wake = touch_wake };
-    char tn[160];
-    if (touch_open(&t, tn, sizeof tn) >= 0) {
-        say("touch: %s, x %d..%d, y %d..%d", tn, t.xmin, t.xmax, t.ymin, t.ymax);
+    if (topen >= 0) {
+        say("touch: %s, x %d..%d, y %d..%d%s", tn, t.xmin, t.xmax, t.ymin, t.ymax, t.gate ? ", through the gate (a pull from the top is the drawer's)" : "");
         /* touch_map takes the ranges as the natural panel's, as InputReader does; a driver that turned them already
          * (MediaTek's TOUCHSCREEN_PHYSICAL_ROTATION_WITH_LCM, the Show 8 1st gen's LCM at 90) would land every tap
          * turned: said, for the log to tell (no model seen so yet) */
@@ -1022,7 +1029,7 @@ static void *ui_main(void *arg)
     __system_property_get("persist.sys.locale", loc);
     if (!strncmp(loc, "en-US", 5) || !strncmp(loc, "en-CA", 5) || !strncmp(loc, "en-AU", 5)) scene_msg(s, "h12 1", mono_ms());
     printf("ready %d %d\n", W, h); fflush(stdout);
-    say("screen: %dx%d between a grip of %d and a band of %d, rotation %d", W, h, GRIP, band, rot);
+    say("screen: %dx%d between a grip of %d and a band of %d, rotation %d", W, h, grip, band, rot);
     if (W < H)                                                  /* (taken for good, above: until the UI starts again) */
         say("screen: portrait at start: the layout is made for landscape and stays small until the UI starts again");
     p_apps(NULL);                                               /* the page's home app choice: the apps at once */
@@ -1035,6 +1042,7 @@ static void *ui_main(void *arg)
         /* the activity in front: often while one asked for is on its way (our last frame stands in for it till then) */
         if (now >= next_front) { poll_front(env, s, amgr); next_front = now + (scene_waiting(s) ? 150 : !screen_on_ && now < wake_watch ? 100 : shown == 1 ? 1000 : 500); }
         int vis = scene_visible(s);
+        touch_gate_hold(!vis && screen_on_ && !scene_drawer(s));   /* an app in front: its top's middle held for a pull */
         int next = -1;
         struct rect d = scene_prepare(s, now, &next);
         if (!rect_empty(d)) {

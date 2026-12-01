@@ -2959,6 +2959,63 @@ Run in this order. Each step says what it proves.
       fatal end waits in main()'s accept() until a client comes (before this work too).  Open: a talker's levels and the wake word during a
       call on a Show; radar, cronos, crown, athena, cupcake never run. (survey 2026-10-01): offline alarm clock and
       reminders (HA has timers only).
+- [ ] Other stock features without a Home Assistant counterpart yet (survey 2026-10-01): reminders (HA has timers
+      only).  The offline alarm clock: done (2026-11-02, below).
+- [x] Alarms of the Echo's own (2026-11-02).  `alarms.c`: state/alarms (statefile), a clock thread on local time
+      (localtime/mktime: bionic's persist.sys.timezone; DST by mktime's tm_isdst -1: 2:30 on the spring-forward day
+      rings at 3:30, checked in tests/unit/alarms_test.c), `fired` kept so a restart never rings one twice and one
+      missed by up to 5 min still rings, a clock step > 120 s is a clock set (no burst of alarms); none before
+      alarms_clock_ok.  English request parser (`alarms_command`: set/change/delete/delete all/list/snooze; digits,
+      "seven thirty", "half past", "quarter to", "in an hour and a half", weekdays, "every monday and friday"; an alarm
+      system's words excluded) answered in main.c `alarm_request` from `core_transcript` (run cancelled as a stop), the
+      answer through `proto->say` = assist_satellite.announce on the Bluetooth announcements' queue.  Ringing through
+      the timers' ring (`ringing[].alarm`), own sound/ring time/snooze, a volume ramp (a fifth of the timer gain up to
+      it over alarm_ramp_s), snooze by volume key (`alarm_keys`), "snooze", HA's button.  Escalation (`alarm_louder`,
+      points/min past the ramp up to 100: `alarm_boost`, a volume like a kind's, so `loudest()` lifts the mixer and
+      `mix_gain` keeps the rest where they were; `stream_owns_volume` off meanwhile; main.c `alarm_escalate` every
+      200 ms).  ESPHome: "Next alarm" (text sensor, device_class timestamp; missing_state for none), "Alarms", "Alarm
+      ringing", "Snooze alarm", event "Alarm", actions set_alarm/delete_alarm (keyed link only, as Drop In: review on #118).
+      tests/fake_ha_alarms.py moves the Echo's clock through HASSMIC_FAKE_CLOCK_OFFSET (a file).
+      Defaults after the review on #118: `alarm_louder` 0 (off), `alarm_voice` off (without "perform actions" a Dot
+      cancelled HA's run and said nothing); snooze leaves timers ringing with the alarm ringing; a question is about
+      the Echo's alarms only with "my", "alarms", "next" or "do I have".
+      Spoken media requests ("pause", "next" for what this Echo plays) left out: STT ambiguity on bare words; only as
+      a PR of their own, behind a setting, off, multilingual.
+      Open: reminders; alarm sentences in other languages.
+- [x] The home app contract, the drawer's app switcher and the touch gate (2026-11-03).  `kiosk.c`: the home app
+      (screen.c's choice) gets /kiosk/config (HA address, a token Echo Local made, its pages, its settings) and
+      /kiosk/state (words, ring, next alarm; long poll), /kiosk/ring/snooze|stop, only from 127.0.0.1 and its uid
+      (/proc/net/tcp6); what it draws itself ("claim" lines) and its pages' names ("screens") go to the UI.  Launched
+      by the SCREEN intent (android.c `launch_contract`: home:, screen:<name>, contract:).  A ring over an app that does
+      not claim it brings the face (scene.c `ring_over_app`), the app back after.  The touch gate (`touchgate.c`, a
+      thread of touch.c): the panel grabbed (EVIOCGRAB), every event written on to a uinput copy with the panel's name
+      and ids (its /dev/input node checked before the grab, so Android is never left without a touch screen); a touch
+      that starts within 10 % of the top edge in its middle 80 % held until it is a pull (5 % inward, more than twice
+      its sideways movement: the drawer's alone, told to the scene from y -1) or not (lift, 3 % sideways, a second
+      finger, 300 ms at rest, 600 ms at most: the app's from its start); the grip's 16 rows only without uinput
+      (HMUI_TOUCHGATE=0).  The drawer's row: the home app's pages, then the owner's apps.  Echo Local's Screen tab
+      and options flow (kiosk.py: a user and a long-lived token per Echo, sealed for it), tests/ha_real_kiosk.py,
+      tests/ha_real_panel.py (headless Chrome, laptop and phone widths).  Tried on an Echo Show 5: the drawer over an
+      app from the top's middle with no event reaching Android; taps there reach the app.
+- [x] The owner's apps on an Echo Show (2026-11-03; issue #109).  `apps.c`: the installed ones from packages.xml
+      (an app in /data/app, no shared uid, no update of a system app), `state/apps` lines "net <package>" (may reach the
+      internet) and "lan <package>" (may be reached from the home network); an APK sent in pieces (`/api/apps/apk/<off>`,
+      262144 bytes each) into state/apps-staged.apk, checked whole (size, BLAKE2b) and handed to root
+      (`state/apps-request`), whose `scripts/device/apps.sh` installs it with pm as the daemon's user reads it (runas),
+      or removes an app; never the home app (state/screen_home) nor one of Amazon's.  `lockdown.sh`: `app_uids` (each
+      package checked again against PackageManager's record) let out by uid in `hassmic_out`; `hassmic_in`, the
+      app's listening TCP and bound UDP sockets from /proc/net (followed when they move), from private and link-local
+      sources only, never below 1024.  The settings page's Screen page: the Apps card; Echo
+      Local: apps.py, the panel's Apps tab, the action install_apk.  tests/fake_web_apps.py, tests/unit/apps_test.c,
+      tests/unit/lockdown_test.py (the rules as they would load, against stand-in tables).
+- [x] The Echo's own voice (2026-11-02, checkers): Fire OS's Ivona engine driven through its app's JNI glue
+      (`libttsivona.so`) with a JNIEnv of our own (`speech_ivona.c`, dlopen'd; device.mk SPEECH, else speech_none.c),
+      voices from `/data/securedStorageLocation/com.amazon.providers.contentsupport/tts/ivona/` (docs/re-ivona.md:
+      DAVS refuses the Show 5's device type, the image's contentsupport.json names public S3 packs;
+      tools/davs-fetch.py tts).  Sentences go through the playback queue as replies do (Q_SPEECH, Q_REPLY: barge-in and
+      "stop" cut them).  `errsay.c`: Home Assistant's pipeline error codes and messages as sentences (setting
+      error_speech; tests/unit/errsay_test.c).  own_voice_replies: the reply's text at EV_TTS_START, Home Assistant's
+      audio not fetched.  `wyoming_tts.c`: a Wyoming TTS server on 16710 (mDNS-announced) for Home Assistant.
       Not worth mapping: Matter (`ace_chip_service`), Sidewalk/BLE mesh, calling outside the house (`commsd`), stereo pairs.
 - [~] Calls with Amazon's call microphone (2026-11-13, Echo Dot 3): a user's calls from a Dot 3 sounded dull and full of
       the room next to a phone's, and worse than stock's Drop In had. micAsr is the ASR path (no NR, no AGC) under our
@@ -6944,3 +7001,139 @@ Risks, in order: the public library and Amazon's driver differ in version (Phase
 timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel features NAT64 or the backbone router need
 (IPv6 multicast routing, NAT); Qorvo's EULA.
 
+- [~] Streamed replies in the Echo's own voice (2026-11-04; setting `own_voice_replies`).  `wyoming_tts.c` offers
+      `supports_synthesize_streaming`: Home Assistant (wyoming/tts.py of 2026.10) then sends every synthesis as
+      synthesize-start, -chunk (as the LLM writes), the whole text as "synthesize" (ignored inside a stream), -stop, and
+      reads until synthesize-stopped (one audio-start for its WAV header, audio-stop ignored).  The text is cut into
+      sentences (`wytts_sentence`: . ! ? before white space, line breaks; not after 1-2 digits, single letters, short
+      abbreviations; 400 bytes without an end cut at a space; `make unit-wytts`), each made as soon as complete.  While
+      this Echo's run waits for a streamed reply (`tts_start_streaming`, main.c `own_st` OWN_STREAM) the synthesis is
+      claimed (`core_reply_claim`): each sentence said at once (`core_reply_part`, tag `SPEECH_PART` + the reply's
+      number), Home Assistant gets 100 ms of silence (streamed results are not in its file cache: ulid key).  Only the
+      last sentence ends the run (`own_parts`, `own_final`: part_stop/part_done in the playback thread; consecutive
+      sentences stay in one open stream); a cut (barge-in, "stop", media stop: `playback_cut`) ends it at once, a new
+      run or an error drops it (`own_reset`).  Findings in HA 2026.10's source (build/ha-venv): the pipeline streams to
+      a TTS only when the engine says it takes streamed text (`tts_stream.supports_streaming_input`); its TTS runs from
+      a background task set off by `async_set_message[_stream]`, whether anyone fetches the URL or not, so the Echo
+      never fetches a reply with own voice on (no fetch-and-discard); a reply HA does not stream comes to the server
+      too (a one-chunk stream after the TTS start event) and is made as before (that one is file-cached by text).
+      Learning: a streamed run whose synthesis never came by the TTS start = the pipeline's TTS is elsewhere
+      (`own_elsewhere`): the TTS start says the whole text, later streamed runs claim nothing, every 20th
+      (`OWN_RECHECK`) looks again.  Measured before (Show 5): a 129-character reply's first byte 855 ms after the text
+      through HA's MP3.  `tests/fake_ha_own_voice.py` with a stand-in voice (`HASSMIC_FAKE_SPEECH`, speech_none.c).
+      Open: the first sentence's latency on the Show 5 with a real LLM; the clash with a tts.speak to the same TTS
+      entity during a streamed reply (taken for the reply: documented, not seen).
+      Review of #276 (2026-12-01): 16710 had no check on who claims the reply (anyone on the LAN at the right moment
+      had his text said as the answer): only Home Assistant's addresses (`core_ha_peers`) may claim now, a stranger's
+      stream is rendered for him (`fake_ha_own_voice.py`, a client from 127.0.0.2).  Bounds: 4 links, 10 s a write,
+      64 sentences / 64 kB a stream, 2 MB unsent audio a render, 16 of the voice's 48 places for renders.  Open: a
+      render queued ahead of the Echo's own sentences still delays them (the voice's queue is one FIFO); it no
+      longer refuses them.
+- [x] The Echo Show's camera in Home Assistant through Echo Local (2026-11-04, checkers; docs/camera.md has the why).
+      `src/cam/cam.c` = `libhmcam.so`, loaded by `screen.dex` in an app_process of its own, hassmic's child only while
+      a stream runs (`camera.c`).  Camera1 by hand (package-private `Camera()`, an `EventHandler` on a Looper of the
+      thread, `native_setup(..., -2, "android")`: `Camera.open()` takes the package from ActivityThread, null in
+      app_process, and native_setup's GetStringChars aborts on null; "android" is uid system's, which AppOps wants);
+      preview straight into MediaCodec's input surface (`setPreviewSurface`, hidden), 1280x720 Baseline, 15 fps asked,
+      1.5 Mbit/s, a key frame a second.  Measured on checkers: native_setup 0.1-0.4 s, startPreview 0.2-0.4 s, first
+      H.264 0.5 s after it; 1.9-2.0 s from the request to the first record with the VM; ~1.04 Mbit/s and 10 fps in a
+      dark room (the HAL's exposure: the (15000,15000) range did not hold it at 15); hassmic 26.5 -> 28 % of a core
+      while it streams (sealing, copying), the camera process 1 %, load average 8.9 unchanged.  The stream is web.c's
+      `GET /api/camera/stream` on the settings page's port (no new port, no firewall change): signed request, head
+      signed over a server nonce, records sealed ChaCha20-Poly1305 with a key of the stream's.  One viewer (a second:
+      409 busy).  The lens cover: `SW_CAMERA_LENS_COVER` on gpio-keys (`getevent -lp`), read by `EVIOCGSW` at start and
+      as events (buttons.c `lens_state`), stops a stream.  The red dot: a SurfaceFlinger layer of the camera process
+      over the band's (2000000001), there before the first frame and gone with the process (hassmic always
+      starts it with `HMCAM_DOT=1`).  Echo Local: `camera.py` (relay on 127.0.0.1, one upstream for every
+      viewer, 10 s linger), `tsmux.py` (MPEG-TS with the Echo's pts: raw Annex B played at 25 fps in HA's stream),
+      stills through HA's ffmpeg.  `tests/fake_web_camera.py` (stand-in camera `tests/fake_camera.py`,
+      `testdata/camera_testsrc.h264`), `tests/ha_real_camera.py` (HA 2026.10.1: entity, on/off, a JPEG still from the
+      Echo's H.264).
+      HLS through HA's stream (PyAV 19, in build/ha-venv now: `stream` among --setup's integrations): parts of 0.93 s.
+      The dot fails closed (a step of it that fails ends the camera process, status 6) and wakes the screen
+      (IPowerManager wakeUp, userActivity every 10 s): seen OFF -> ON with the dot on checkers.
+      Open: WebRTC through go2rtc (not run here); the lens cover moved by hand (only its open state read so far); the
+      other Shows (`board.camera` 0 until tried); wake word detection while it streams measured only as CPU.
+      Found meanwhile on the same Show: `/dev/null` had become a regular file (0 bytes, `u:object_r:device:s0`, by
+      05:18 UTC; not hassmic's doing as far as the code goes: nothing renames onto it), and zygote aborted every app
+      start ("Failed to open /dev/null", Echo-Wall "keeps stopping"); `mknod -m 666 /dev/null c 1 3` + `chcon
+      u:object_r:null_device:s0` fixed it.  Cause open.
+- [~] Drop In from Home Assistant (2026-11-04; docs/video-dropin.md).  The Echo: web.c `GET /api/call` is a Drop In's
+      far end (dropin.c `dropin_ha_*`, peer "home-assistant"): 16 kHz PCM 20 ms frames both ways instead of Opus/UDP,
+      records sealed with keys per call and direction, the camera's records ('V') while connected with the camera
+      setting on (one viewer, the dot).  Echo Local: `call.py` (a websocket view, signed path, kiosk users refused),
+      `frontend/echo-local-call-card.js` (WebCodecs H.264 onto a canvas, AudioWorklets at 16 kHz both ways, listen-only
+      without a secure page).  `tests/fake_web_call.py` (refusals, ringing, hang-ups, lost, the picture),
+      `tests/ha_real_camera.py` (the websocket in HA 2026.10.1, the card in headless Chrome: picture drawn, Chrome's
+      fake microphone at peak 20026 on the Echo's Voip stream, Hang up).  On the Show 5 with a person on each end
+      (2026-11-04): the card's jitter buffer, the mic muted at the start; the level gate let only speech into the Echo
+      through (a wake word there is -60..-70 dBFS over a room at -69: trace), so the gate and the gain go by RNNoise's
+      speech probability now (corpus at the Show's levels: 74-80 % of speech frames, ~1 % of noise, down to -66
+      dBFS), "already much better"; setting `drop_in_gate` (full/light/off).  Open: the latency measured.
+- [~] Video in Drop In (2026-11-04; docs/video-dropin.md).  The browser's camera on the Echo's screen: the card's
+      Camera button (WebCodecs H.264 640x360/15/500k, Annex B), 'V' records up (web.c `CALL_UP_MAX`), `video.c` ->
+      cam.c `HMCAM_MODE=play` (MediaCodec into a SurfaceFlinger layer at 1999995000, cropped to fill); on checkers both
+      config forms decode (first picture 60-75 ms), Chrome's encoder's output too (28 of 37 records shown, fed faster
+      than real time), the layer gone on stdin's end, 3 s idle and `kill -9`.  `tests/ha_real_camera.py`: Chrome's fake
+      camera -> 44 records at the Echo's stand-in player.  Between Echo Shows: caps byte on invite/accept, "HMV1"
+      fragments on the call's UDP (`CALL_KBPS` 1000, config inline per key frame), one frame put together at a time,
+      a key frame after any loss; `tests/fake_ha_dropin_video.py` (a Dot never sent one, every 7th fragment lost: 11
+      shown, 6 lost, from key frames).  `video_stop` kills the player itself (a decoder hung without dying would hold
+      the writer in write()).  Open: two Shows on one Wi-Fi (nobody has two here yet): the rate, the key frame
+      interval, three app_process VMs per Show in a two-way call (the camera's and two players': CPU, memory); the card's camera on the user's own Show.
+      Frosted start and self-view (2026-11-04): the player draws through GLES 2 (decoder -> SurfaceTexture -> a quad that
+      crops to fill, mirrors, frosts: 16 taps into a 1/24 texture, 9 taps up, mixed out over the last 1 s of
+      `FROST_MS` 4000); the caller's screen frosts an Echo that did not ring (`video_blur` from `go_live`: outgoing,
+      not `rang`), the card the same by its states.  Self-view: a second player (`HMCAM_SELF=1`, 240x134 bottom right,
+      layer 1999995001) fed the records that leave (`video_self`).  On checkers with the test clip (no camera): frosted
+      at 2.5 s, sharp at 7 s, two decoders at once (both first pictures 120-240 ms, 109 and 94 shown of 113 and 98),
+      `HMCAM_GL=0` keeps a frosted picture hidden for its 4 s.  Not tried: the camera's own stream into the self-view.
+      Review of #277 (2026-12-01): the frosted start is the sender's now, not only the viewer's: the Echo called sends
+      nothing for `FROST_MS` unless a person answered (`dropin_video_ok`), to Echos and to Home Assistant alike; its
+      camera runs meanwhile (held back, Home Assistant's still took the camera in those seconds in
+      `ha_real_camera.py`), the picture from a key frame with its config after.  First picture: the hold plus up to a
+      key frame interval (2.03 s for a 1.5 s hold, `fake_web_call.py`).  Also: call_api's buffers per connection, the
+      camera's stop waited for by a reaper thread (not under its lock, not on the settings' or buttons' threads), a
+      camera stream ends after 10 s without a record or once its viewer is gone, Echo Local tells every viewer of the
+      relay's end.
+
+## Review fixes of #275 (the Apps card, Kiosk Satellite's admin) — 2026-12-01
+
+- [x] Kiosk Satellite's admin on an origin of its own: web.c `ks_conn` on TCP 28939 (lockdown.sh `ADMIN_JUMP` into
+      `hassmic_in`: private and link-local sources), never on 28931, where the page's localStorage holds the browser's
+      key (`hm.sk`).  `POST /api/kiosk/admin-ticket` (signed: hassmic logs in to the app then) answers a one-time
+      ticket (60 s); `GET /ks/?ticket=` on 28939 answers the session's cookie (HttpOnly, SameSite=Strict, 8 sessions,
+      12 h idle) and a page that puts the app's token in that origin's localStorage; everything else 403 before a
+      byte reaches the app; `frame-ancestors http://<Host>:28931` in place of the app's X-Frame-Options;
+      X-Forwarded-For; 8 connections of its own (the listener waits for a place), a head in 10 s; 28931 back to 8.
+      Nothing goes to 2324 (the password neither) unless every listener on it is the app's uid (`procnet.c`,
+      `apps_uid`).  `tests/fake_web_kiosk_admin.py`.
+- [x] Kiosk Satellite's admin in Echo Local's panel (2026-12-01): through Home Assistant on the settings page's
+      session, `proxy.py` `KsView` at `/api/echo_local/ks/<session>/` (the panel is HTTPS-able, a frame of
+      http://<echo>:28939 was mixed content).  Home Assistant takes the ticket itself (the entry's client) and keeps
+      the cookie and the app's token per entry, a ticket again on web.c's 403; no cookie crosses; the admin's HTML gets
+      an in-memory localStorage/sessionStorage first in its `<head>` holding the token under `ks_token:/ks/` and the
+      served path's key (an opaque origin has no storage); the app's CSP dropped (it refused that script); its
+      websocket proxied.  No frame-ancestors or X-Frame-Options on it: measured in headless Chrome, a frame whose
+      parent is an opaque origin (the sandboxed settings page) is refused under every frame-ancestors source ('self',
+      the origin, `*`) and under X-Frame-Options SAMEORIGIN, which Home Assistant's middleware adds to every answer it
+      gets unprepared (so all of KsView's go out prepared).  web/app.js `ksUrl`: under the proxy the frame is
+      `<prefix>/ks/<session>/ks/` after its `status`, no ticket in the browser.  `tests/ha_real_echo_local.py`
+      (aiohttp and headless Chrome: the stand-in admin's page reads its token and asks the app's API from inside the
+      sandboxed settings page).  Not checked against the real app's admin (its core.js's storage key is from its
+      source, both keys are seeded).
+- [x] Root's grants to Kiosk Satellite by signer, not by name: main.sh `kiosk_signed` compares the `<cert key=...>`
+      PackageManager recorded for the package (or, where the key went with an earlier package of the same signer,
+      the one of its index) with `KIOSK_CERT_DER` byte for byte (the Echo has sha1sum only; the DER is 809 bytes,
+      SHA-256 = scripts/lib/kiosk.sh `KIOSK_CERT`, `kiosk_test.py` holds them together).  Mark `kiosk-app` "<uid>
+      <folder>", which lockdown.sh's `kiosk_state` asks before `KSUID` and the ports.  **To measure on an Echo**: the
+      checkers' and athena's `packages.xml` for Kiosk Satellite (`grep -A3 '<package name="me.jxl.kiosk_satellite"'`):
+      that its `<cert>` lines look as Android 7's and 9's `PackageSignatures.writeXml` write them (read from AOSP, not
+      seen on these Echos); until then a format that differs takes the app's grants, internet and ports away (fails
+      closed), said once in boot.log ("is not signed by the app's developer").
+- [x] lockdown.sh: `state/apps` read as the daemon's user with `timeout 2` (`apps_text`, a FIFO there held root's
+      loop); `lan_ports`: a port only while the app's uid alone holds it (a TIME_WAIT's uid 0 aside), TCP LISTEN, UDP
+      unconnected, never 32768-60999, 16 an app by number (the old `sort -u | head -64` cut by text).  apps.sh: the
+      staged APK read within `timeout 120`; an install pm took that is no app of the owner's removed again (only one
+      that was not there before).  main.sh: apps.sh's lock removed at the firewall's start.  apps.c: no piece of an APK
+      while root installs the staged one (409).

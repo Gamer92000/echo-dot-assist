@@ -14,7 +14,7 @@ const RADIO_ROLE = {
 };
 const THREAD_STATE = { disabled: 'Off', detached: 'Looking for its network', child: 'Joined (as a child)', router: 'Router', leader: 'Leader', unknown: '—' };
 
-function radioHost() { try { return new URL(echo.base || location.href).hostname || location.hostname; } catch (e) { return location.hostname; } }
+function radioHost() { try { return echo.base ? new URL(echo.base).hostname : selfHost(); } catch (e) { return selfHost(); } }
 
 // what to give whoever uses the radio, for the mode and role it is in
 function radioUse(r) {

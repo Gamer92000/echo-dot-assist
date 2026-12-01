@@ -74,6 +74,9 @@ struct proto {
     /* may be NULL: the IPv4 addresses (network order) of Home Assistant's links, at most max: the keyed ones where a
      * device key is set, else every subscribed one (radio.c lets these in) */
     int (*peers)(uint32_t *addr, int max);
+    void (*alarms_changed)(void);               /* may be NULL: the Echo's alarms (alarms.h) or the next one changed */
+    void (*alarm)(const char *event);           /* may be NULL: an alarm rang, was snoozed, stopped, set... (core_alarm_events) */
+    void (*say)(const char *text);              /* may be NULL: have the server speak this on the Echo (an alarm request's answer) */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 
@@ -130,6 +133,24 @@ int  core_wake_sound(int set);                   /* same convention: the wake so
 int  core_sound_on(int s, int set);              /* sounds.h's sound has its switch on: set 0/1, or -1 to only read */
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
+int  core_own_voice(int set);                    /* own_voice_replies (main.c core_reply_local), -1 reads */
+int  core_own_voice_present(void);               /* a voice of the Echo's own is installed (speech.h) */
+int  core_reply_local(const char *text);         /* lock held: 1 = the Echo's own voice says this whole reply, end and all */
+/* A reply Home Assistant streams (main.c, "Setting own_voice_replies").  Lock held: tts_start_streaming came; 1 = the
+ * core says the reply (do not fetch its URL), 0 = fetch and play it as before.  At its TTS start: 1 = said (sentence
+ * by sentence, or now whole: its end ends the run), 0 = nothing says it (end the run as without a reply) */
+int  core_reply_stream(void);
+int  core_reply_streamed(const char *text);
+/* The Echo's own Wyoming TTS server (wyoming_tts.c), lock not held.  A synthesis began: 1 = it is this run's streamed
+ * reply, hand its sentences to core_reply_part and give Home Assistant silence; 2 = this run's reply, said already:
+ * silence only; 0 = someone else's, render it; -1 = may be this run's reply whose event is still on its way: ask again
+ * shortly (and take 0 after a while).  core_reply_part: 0 queued, 1 the voice is busy (again shortly), -1 the reply is
+ * gone (cut, a new run): say nothing more.  core_reply_final: the synthesis ended (or its link did) */
+int  core_reply_claim(void);
+int  core_reply_part(const char *text);
+void core_reply_final(void);
+int  core_error_speech(int set);                 /* error_speech: failures said by the Echo's own voice, -1 reads */
+void core_error_say(const char *code, const char *message);   /* the failure in words (errsay.h), where it can speak */
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
 int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
                                                     core_transcript; a phone's always), -1 reads */
@@ -265,10 +286,22 @@ int    core_timer_next(char *name, size_t cap, unsigned *total, long long *left_
  * or what is left (paused).  The count */
 struct core_timer { char name[64]; unsigned total; int active; long long end_ms, left_ms; };
 int    core_timers_running(struct core_timer *t, int max);
-void   core_alarm_stop(const char *why);                    /* every ringing timer; why: for the log */
 /* Lock held.  A "stop" another Echo heard ends the ring here (ringstop.c): as stop_word would, a run this Echo's own wake
  * word opened over the ring is dropped (listening) or starts none (its round still runs) */
 void   core_alarm_stop_elsewhere(const char *why);
+void   core_alarm_stop(const char *why);                    /* every ringing timer and alarm; why: for the log */
+/* The Echo's own alarms (alarms.h) ring with the timers.  Snooze (lock held): the alarms ringing come back in their
+ * snooze time, timers ringing with them ring on; 0 if no alarm rang */
+int    core_alarm_snooze(const char *why);
+int    core_alarm_ringing(void);                            /* no lock needed: an alarm (not only timers) rings */
+/* their settings (lock held): CORE_ALARM_RING minutes a ring lasts (0 until stopped), _SNOOZE minutes, _RAMP seconds to
+ * full volume, _LOUDER points of volume a minute it gets louder after that (0, the default: never), _KEYS 0 the volume keys snooze / 1 they set the volume, _VOICE answer alarm requests here, _SOUND a
+ * TIMER_SOUND_* (refused without its file).  set INT_MIN (or < 0 for the sound) reads */
+enum { CORE_ALARM_RING, CORE_ALARM_SNOOZE, CORE_ALARM_RAMP, CORE_ALARM_KEYS, CORE_ALARM_VOICE, CORE_ALARM_SOUND, CORE_ALARM_LOUDER };
+int    core_alarm_setting(int which, int set);
+void   core_alarms_changed(void);                           /* any thread, any lock: the alarms' list or their wording changed */
+extern const char *const core_alarm_events[];               /* the "Alarm" event entity's types */
+extern const int core_alarm_nevents;
 int    core_transcript(const char *text);                   /* speech to text's result: 1 if it stopped a ring ("stop",
                                                                or anything with core_timer_stop_any), a Drop In or music
                                                                ("stop"); run cancelled: drop the rest of it */
