@@ -110,6 +110,9 @@
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD                 /* plain C: same code on the PC and on the armv7 build */
 #include "../third_party/minimp3.h"
+#define DR_FLAC_NO_STDIO
+#define DR_FLAC_NO_OGG
+#include "../third_party/dr_flac.h"                 /* (its implementation: sendspin.c) */
 
 enum {
     HELLO_REQ = 1, HELLO_RESP, CONNECT_REQ, CONNECT_RESP, DISCONNECT_REQ, DISCONNECT_RESP, PING_REQ, PING_RESP,
@@ -1285,12 +1288,103 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     return began ? 0 : -1;
 }
 
+/* FLAC: what Home Assistant's Voice PE decodes besides MP3, so integrations announce in it (Voice Alarms streams its
+ * alarm as FLAC paced in real time, wav is refused there).  dr_flac (sendspin.c has its implementation) reads the
+ * socket through these: a read waits for the bytes asked for or the end (a paced stream: one FLAC frame's worth), a
+ * seek is only ever forward (metadata blocks skipped by reading past them), the header's first bytes come from the
+ * sniff in play_url.
+ *
+ * The metadata blocks' headers are read here as they pass, before dr_flac sees them: a SEEKTABLE is handed on as
+ * PADDING (its type byte rewritten), since dr_flac allocates room for every seek point of one (a 16 MB block: ~22 MB)
+ * and loads it by seeking back, which a socket cannot do anyway; and a STREAMINFO of more than two channels ends the
+ * stream there (dr_flac would size its buffers for eight), as anything else we would not play. */
+struct flac_src {
+    int fd; const unsigned char *head; size_t have, used; long long pos;
+    long long next, ch_at; unsigned char hdr[4]; int refused, seektable;   /* next: the next block header's place */
+};
+static int flac_look(struct flac_src *f, unsigned char *b, long long at)    /* one byte at stream offset at; 0: refused */
+{
+    if (at == f->ch_at && ((b[0] >> 1) & 7) + 1 > 2) {           /* STREAMINFO's byte 12: channels - 1 in bits 1-3 */
+        fprintf(stderr, "media: FLAC of %d channels: not played\n", ((b[0] >> 1) & 7) + 1);
+        return 0;
+    }
+    if (at < f->next || at >= f->next + 4) return 1;
+    if (at == f->next && (b[0] & 0x7F) == 3) { b[0] = (unsigned char)((b[0] & 0x80) | 1); f->seektable = 1; }   /* SEEKTABLE -> PADDING */
+    f->hdr[at - f->next] = b[0];
+    if (at == f->next + 3) {
+        long long len = (long long)f->hdr[1] << 16 | f->hdr[2] << 8 | f->hdr[3];
+        if ((f->hdr[0] & 0x7F) == 0) f->ch_at = f->next + 4 + 12;
+        if (f->seektable) { fprintf(stderr, "media: FLAC's seek table (%lld bytes) passed over\n", len); f->seektable = 0; }
+        f->next = f->hdr[0] & 0x80 ? 1LL << 62 : f->next + 4 + len;   /* (after the last one: frames, no header) */
+    }
+    return 1;
+}
+static size_t flac_read(void *u, void *out, size_t n)
+{
+    struct flac_src *f = u; size_t got = 0;
+    if (f->refused) return 0;
+    while (got < n && f->used < f->have) ((unsigned char *)out)[got++] = f->head[f->used++];
+    while (got < n) { ssize_t r = read(f->fd, (unsigned char *)out + got, n - got); if (r <= 0) break; got += (size_t)r; }
+    for (size_t i = 0; i < got; i++)
+        if (!flac_look(f, (unsigned char *)out + i, f->pos + (long long)i)) { f->refused = 1; return 0; }
+    f->pos += (long long)got;
+    return got;
+}
+static drflac_bool32 flac_seek(void *u, int off, drflac_seek_origin origin)
+{
+    struct flac_src *f = u; long long to = origin == DRFLAC_SEEK_CUR ? f->pos + off : origin == DRFLAC_SEEK_SET ? off : -1;
+    unsigned char sink[1024];
+    if (to < f->pos) return DRFLAC_FALSE;                   /* a socket: never back, never from its end */
+    while (f->pos < to) { size_t k = (size_t)(to - f->pos < (long long)sizeof sink ? to - f->pos : (long long)sizeof sink); if (flac_read(f, sink, k) != k) return DRFLAC_FALSE; }
+    return DRFLAC_TRUE;
+}
+static drflac_bool32 flac_tell(void *u, drflac_int64 *at) { *at = ((struct flac_src *)u)->pos; return DRFLAC_TRUE; }
+
+static int play_flac(struct media_job *job, int fd, const unsigned char *head, size_t have)
+{
+    struct flac_src src = { fd, head, have, 0, 0, 4, -1, { 0 }, 0, 0 };
+    drflac *f = drflac_open(flac_read, flac_seek, flac_tell, &src, NULL);
+    if (!f) { if (!src.refused) fprintf(stderr, "media: not a FLAC stream it can read\n"); return -1; }
+    unsigned rate = f->sampleRate, ch = f->channels; int began = 0;
+    if (ch < 1 || ch > 2 || !rate) fprintf(stderr, "media: unsupported FLAC (%u Hz, %u ch)\n", rate, ch);
+    else if (tts_begin(job, rate, ch) == 0) {
+        fprintf(stderr, "media: FLAC %u Hz x%u, %u bit\n", rate, ch, f->bitsPerSample);
+        began = 1;
+        drflac_int16 pcm[4096 * 2];
+        for (drflac_uint64 n; !core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0; )
+            feed(job, pcm, (size_t)n * ch * 2);
+    }
+    drflac_close(f);
+    return began ? 0 : -1;
+}
+
+/* An ID3v2 tag in front (taggers put one before FLAC too): skipped by its size, so the sniff sees what follows */
+static int skip_id3(int fd, unsigned char h[12])
+{
+    if (memcmp(h, "ID3", 3) || h[3] == 0xFF || h[4] == 0xFF || ((h[6] | h[7] | h[8] | h[9]) & 0x80)) return 12;
+    long long total = 10 + ((long long)h[6] << 21 | h[7] << 14 | h[8] << 7 | h[9]) + (h[5] & 0x10 ? 10 : 0);
+    size_t keep = 0;
+    if (total < 12) { keep = (size_t)(12 - total); memmove(h, h + total, keep); }
+    else for (long long left = total - 12; left > 0; ) {
+        unsigned char sink[4096]; size_t k = left < (long long)sizeof sink ? (size_t)left : sizeof sink;
+        if (read_full(fd, sink, k) != (ssize_t)k) return 0;
+        left -= (long long)k;
+    }
+    ssize_t r = read_full(fd, h + keep, 12 - keep);
+    return r < 0 ? 0 : (int)keep + (int)r;
+}
+
 static int play_url(struct media_job *job, int fd)
 {
     unsigned char h[12];
     if (read_full(fd, h, 12) != 12) { fprintf(stderr, "media: empty response\n"); return -1; }
+    if (!memcmp(h, "ID3", 3)) {
+        int n = skip_id3(fd, h);
+        if (n < 12) { fprintf(stderr, "media: nothing after its ID3 tag\n"); return -1; }
+    }
     if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) return play_wav(job, fd, h, 12);
-    if (!memcmp(h, "fLaC", 4) || !memcmp(h, "OggS", 4)) { fprintf(stderr, "media: FLAC/Ogg is not supported, only WAV and MP3\n"); return -1; }
+    if (!memcmp(h, "fLaC", 4)) return play_flac(job, fd, h, 12);
+    if (!memcmp(h, "OggS", 4)) { fprintf(stderr, "media: Ogg is not supported, only WAV, MP3 and FLAC\n"); return -1; }
     return play_mp3(job, fd, h, 12);
 }
 
