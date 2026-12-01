@@ -44,13 +44,22 @@ def _crc16(b):
     return c
 
 
-def flac_frames(pcm, rate=48000, block=4096):
+def id3(size=300):
+    """An ID3v2.4 tag of size bytes after its header (its padding), as taggers put in front of MP3 and FLAC"""
+    return b"ID3\x04\x00\x00" + bytes([size >> 21 & 0x7F, size >> 14 & 0x7F, size >> 7 & 0x7F, size & 0x7F]) + b"\0" * size
+
+
+def flac_frames(pcm, rate=48000, block=4096, channels=1, seektable=0):
     """Uncompressed FLAC (VERBATIM subframes, 16-bit mono at 48 kHz) as Voice Alarms (hass_alarm's FlacWriter) streams
-    its alarm: the header with STREAMINFO (total samples 0: a stream of unknown length), then one frame per block"""
+    its alarm: the header with STREAMINFO (total samples 0: a stream of unknown length), then one frame per block.
+    channels: what STREAMINFO says (the frames stay mono); seektable: a SEEKTABLE of that many seek points after it"""
     n = len(pcm) // 2
     info = struct.pack(">HH", block, block) + b"\0" * 6               # block sizes, frame sizes unknown
-    info += ((rate << 44) | (0 << 41) | (15 << 36) | 0).to_bytes(8, "big") + b"\0" * 16   # 1 ch, 16 bit, 0 samples, MD5
-    head = b"fLaC" + bytes([0x80, 0, 0, 34]) + info                      # the last metadata block: STREAMINFO
+    info += ((rate << 44) | (channels - 1 << 41) | (15 << 36) | 0).to_bytes(8, "big") + b"\0" * 16   # 16 bit, 0 samples, MD5
+    if seektable:                                                       # placeholder points: first sample all ones
+        st = (b"\xff" * 8 + b"\0" * 10) * seektable
+        head = b"fLaC" + bytes([0x00, 0, 0, 34]) + info + bytes([0x83]) + len(st).to_bytes(3, "big") + st
+    else: head = b"fLaC" + bytes([0x80, 0, 0, 34]) + info                # the last metadata block: STREAMINFO
     frames = []
     for k, at in enumerate(range(0, n, block)):
         m = min(block, n - at)
@@ -77,7 +86,11 @@ class Handler(BaseHTTPRequestHandler):
         if "missing" in self.path:                      # and then none (a TTS engine that failed, a file gone)
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         if self.path.endswith(".flac"):                 # Voice Alarms' alarm: FLAC, each frame when it is due
-            head, frames, dt = flac_frames(tone(48000, 2.0))
+            # tagged: an ID3 tag in front and a SEEKTABLE of 10000 points (180 kB, ~240 kB in dr_flac had it kept
+            # it); ch6: STREAMINFO says six channels
+            head, frames, dt = flac_frames(tone(48000, 2.0), channels=6 if "ch6" in self.path else 1,
+                                           seektable=10000 if "tagged" in self.path else 0)
+            if "tagged" in self.path: head = id3() + head
             self.send_response(200); self.send_header("Content-Type", "audio/flac"); self.end_headers()
             try:
                 self.wfile.write(head); self.wfile.flush()
@@ -89,6 +102,7 @@ class Handler(BaseHTTPRequestHandler):
             # 1 s of 440 Hz, 24 kHz mono: ffmpeg -bitexact -f lavfi -i sine=frequency=440:duration=1 -ar 24000 -ac 1
             # -map_metadata -1 -f mp3 (kept as a file: ffmpeg was most of CI's package install)
             with open(os.path.join(ROOT, "testdata", "sine440_24k.mp3"), "rb") as f: body = f.read()
+            if "tagged" in self.path: body = id3(40000) + body          # (a tag with its cover: past minimp3's buffer)
         self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.end_headers()   # no length: like a transcoding proxy
         if "late" in self.path:                         # streamed TTS while the LLM still works: the audio comes later
             late_asked.set(); self.wfile.flush(); time.sleep(3)

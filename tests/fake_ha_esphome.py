@@ -297,6 +297,20 @@ async def main(e):
     g = sum(a * b for a, b in zip(p, t)) / max(1, sum(b * b for b in t)); rest = sum((a - g * b) ** 2 for a, b in zip(p, t)); energy = sum(a * a for a in p)
     check(res.success and got == 2 * 96000 and g > 0 and rest < 0.01 * energy and time.monotonic() - t0 >= 1.5,
           f"FLAC announcement streamed in real time decoded and played as sent: {got} bytes in {time.monotonic() - t0:.1f} s, gain {g:.2f}, rest {rest / max(energy, 1):.4f}")
+    # FLAC with an ID3 tag in front (skipped, not taken for MP3) and a 180 kB SEEKTABLE (passed over as padding: dr_flac
+    # would keep room for every point, and cannot seek on a socket anyway); a STREAMINFO of six channels refused at once
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.flac", 15, "flac")
+    got = os.path.getsize(play) - before
+    check(res.success and got == 2 * 96000, f"FLAC with an ID3 tag and a large seektable played: {got} bytes")
+    check(await until(lambda: "media: FLAC's seek table (180000 bytes) passed over" in e.log(), 2), "its seek table passed over as padding")
+    t0 = time.monotonic()
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/ch6.flac", 15, "flac")
+    check(not res.success and time.monotonic() - t0 < 1.5, f"FLAC of six channels refused at its header ({time.monotonic() - t0:.1f} s)")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.mp3", 15, "x")
+    got = os.path.getsize(play) - before
+    check(res.success and 44000 <= got <= 52000, f"MP3 with a 40 kB ID3 tag in front played: {got} bytes")
     res = await cli.send_voice_assistant_announcement_await_response("http://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success, "unreachable announcement URL reports failure")
 
@@ -383,4 +397,4 @@ async def main(e):
     # Debug access: on the settings page only, with a press of its own (tests/fake_web.py)
     check("debug_access_adb" not in by, "no debug access switch in Home Assistant")
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT))
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), log=True)

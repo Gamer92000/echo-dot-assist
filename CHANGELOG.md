@@ -7,6 +7,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Home Assistant's announcements in FLAC play** (they were refused: only WAV and MP3 did), as Voice PE plays them.
   Voice Alarms (hass_alarm) rings its alarms that way, streamed as they play, so its alarms and reminders now ring on
   the Echo too.
+- FLAC and MP3 with an ID3 tag in front play (the tag is skipped); a FLAC that says it has more than two channels is
+  refused at once, and a FLAC's seek table (of no use on a stream) no longer costs the Echo memory.
 
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
