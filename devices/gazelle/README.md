@@ -229,3 +229,26 @@ retains its upstream fallback: separate unprivileged users, the syscall filter,
 resource limits and the broker's CPU watchdog, but no dedicated SELinux wall or
 CPU-share guarantee. The page explains that limitation without recommending Echo
 flashing scripts. No firmware or SELinux policy is changed by this installer.
+
+The sandbox-enabled `9d64094` build was installed on Study with a complete backup.
+Its HA and paired Sendspin connections recovered, and saved keys, output levels,
+routing selection and receiver profile matched the backup. Plugins were enabled;
+the Amazon wake engine and community-plugin setting were left unchanged. A silent
+live adapter test drained the plugin queue from 88 ms to zero, kept a separate
+Sendspin stream usable after closing the plugin stream, and released both tracks.
+The normal official-plugin installation still needs the owner's action-button
+approval; no plugin acceptance is synthesized by the Cube installer.
+
+Host validation includes the upstream launcher/filter/musl probes, plugin lifecycle,
+wake-engine/watchdog tests, music-plugin tests, Cube HA API and independent audio
+streams, nine installer tests, seven supervisor tests and three tooling tests.
+The broad plugin test needs `/proc/sys/net/core/wmem_default`; on this WSL kernel
+it is absent inside an unprivileged network namespace, so that unchanged test was
+run alone in WSL's main network namespace, where it passed. Echo preprocessing
+isolation and both Echo/Cube page fixtures still pass.
+
+A normal Study reboot also restored the launcher, processed-microphone capture,
+HA's encrypted connection and paired Sendspin session automatically. All eleven
+checked key/routing/calibration files still matched the pre-update hashes; plugins
+remained enabled and global SELinux remained enforcing. A power-disconnected cold
+boot and listening confirmation of voice/music/bars remain untested on this build.
