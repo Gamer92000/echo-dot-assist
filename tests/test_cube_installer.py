@@ -59,7 +59,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_policy_bundle_is_all_or_nothing_and_hashed(self):
         def add(files,m):
-            for name in ['runas','plugrun','selinux.sh','sepolicy.rules']:
+            for name in ['runas','plugrun','selinux.sh','sepolicy.rules','sepolicy-mirror.sh']:
                 files[name]=b'\x7fELFtest' if name in setup.OPTIONAL_BINARIES else b'policy'
                 m['files'][name]=hashlib.sha256(files[name]).hexdigest()
         bundle(self.path,add);self.assertIn('sepolicy.rules',setup.validate_bundle(self.path)[1])
@@ -79,7 +79,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_policy_preflight_fails_before_stopping_existing_service(self):
         def add(files,m):
-            for n in ['runas','plugrun','selinux.sh','sepolicy.rules']:
+            for n in ['runas','plugrun','selinux.sh','sepolicy.rules','sepolicy-mirror.sh']:
                 files[n]=b'\x7fELFtest' if n in setup.OPTIONAL_BINARIES else b'policy';m['files'][n]=hashlib.sha256(files[n]).hexdigest()
         bundle(self.path,add);d=Fake(True)
         with patch.object(setup,'preflight',return_value={'original_wake_setting':'0'}):

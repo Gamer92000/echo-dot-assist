@@ -9,18 +9,20 @@ class PolicyLoader(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             d=Path(td)
             for n in ['plugrun','sepolicy.rules']:(d/n).write_text('fixture\n');(d/n).chmod(0o700)
+            (d/'sepolicy-mirror.sh').write_text('#!/bin/sh\n! grep -q hassmic "$1" || exit 1\necho mirror\n')
             def tool(n,s):
                 p=d/n;p.write_text('#!/bin/sh\n'+s);p.chmod(0o700)
             tool('getenforce','[ "$CASE" = permissive ] && echo Permissive || echo Enforcing\n')
             tool('runas','[ "$CASE" = transition ] && echo u:r:magisk:s0 || echo u:r:hassmic:s0\n')
             tool('magiskpolicy',r'''echo "$*" >> "$TEST_DIR/calls"
 case "$1" in
+ --print-rules) printf 'type magisk { domain }\nallow hassmic magisk fd use\n';;
  --apply)
   [ "$CASE" != compile ] || exit 1
   [ "$CASE" != dropped ] || echo 'type missing does not exist'
   [ "$CASE" != warning ] || echo 'unknown new diagnostic'
   [ "$CASE" != repeat ] || printf 'Type hassmic already exists\nType hassmic_plugin_type already exists\nType hassmic_plugin already exists\nType hassmic_plugin_file already exists\n'
-  echo compiled > "$4";;
+  echo compiled > "$6";;
  --load) [ "$CASE" != load ] || exit 1;;
 esac
 ''')

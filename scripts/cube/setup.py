@@ -11,7 +11,7 @@ HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 FILES={'hassmic','classes.dex','service.sh'}
 OPTIONAL_BINARIES={'plugrun','runas'}
-POLICY_FILES={'runas','selinux.sh','sepolicy.rules'}
+POLICY_FILES={'runas','selinux.sh','sepolicy.rules','sepolicy-mirror.sh'}
 TESTED_BUILDS=('PS7717.5741N','PS7718.5826N')
 
 def quoted(value):return shlex.quote(str(value))

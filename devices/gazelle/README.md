@@ -228,9 +228,11 @@ plugin or new-firmware validation.
 The Cube build derives its policy directly from
 `scripts/system/sepolicy-hassmic.rules`, replacing only the launcher's `su` domain
 with `magisk` and explicitly enforcing the two process domains. The shared policy,
-launcher, broker and filter are not forked. No Echo model policy or broad domain
-attribute mirror is applied: Cube audio is brokered by its existing privileged
-Android helper, rather than Echo mixer services. The native daemon still uses UID
+launcher, broker and filter are not forked. EDA's `sepolicy-mirror.sh` is likewise
+reused with `su` replaced by `magisk`, preserving Android services' access to the
+daemon (notably netd's use of its sockets). Earlier hassmic rules are excluded from
+the mirror input on restart. No Echo model policy is applied. Cube audio is brokered
+by its existing privileged Android helper. The native daemon still uses UID
 0, which that helper authenticates; this is not a claim that the whole Cube service
 runs unprivileged. Plugin UIDs, dropped capabilities and restrictions are upstream's.
 

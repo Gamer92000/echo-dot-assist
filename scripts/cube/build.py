@@ -95,11 +95,12 @@ def build(sdk,java,stock,ndk=None):
     shutil.copyfile(ROOT/'scripts/cube/service.sh',out/'service.sh')
     (out/'selinux.sh').write_text((ROOT/'scripts/cube/selinux.sh').read_text(),encoding='utf8',newline='\n')
     (out/'sepolicy.rules').write_text(selinux_policy(),encoding='utf8',newline='\n')
+    (out/'sepolicy-mirror.sh').write_text(re.sub(r'\bsu\b','magisk',(ROOT/'scripts/system/sepolicy-mirror.sh').read_text()),encoding='utf8',newline='\n')
     # Keep upstream alignment data beside the binary; do not package the speech corpus.
     align=sorted((ROOT/'wakealign').glob('*.wa'))+sorted((ROOT/'wakealign').glob('*.was'))
     for p in align: shutil.copyfile(p,out/p.name)
     shutil.copyfile(ROOT/'wakealign/README.md',out/'wakealign-LICENSE.txt')
-    for name in ['hassmic','plugrun','runas','selinux.sh','sepolicy.rules','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
+    for name in ['hassmic','plugrun','runas','selinux.sh','sepolicy.rules','sepolicy-mirror.sh','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
         manifest['files'][name]=hashlib.sha256((out/name).read_bytes()).hexdigest()
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
