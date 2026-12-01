@@ -213,7 +213,8 @@ const errText = (e) => e.message === 'login' ? 'Not logged in any more: reload t
 // group, which says their page (groups); the words are here.  Those MOVED live where people look for them, whatever
 // group the Echo has them in, and a parent's children go with it.  always: a page with no settings of its own.
 // sub: a page of another one's (its id "<parent>/<name>", its address #/<parent>/<name>): not in the list on the
-// left, which marks the parent while it shows
+// left, which marks the parent while it shows; where the parent is not built (Kiosk Satellite on a Show whose screen UI
+// gave up or is none of hassmic's) an entry of its own
 const PAGES = [
   { id: 'overview', title: 'Overview', icon: 'home', always: true, intro: 'How this Echo is doing, and what you reach for most.' },
   { id: 'voice', title: 'Listening & voice', icon: 'mic', nav: 'This Echo', groups: ['Voice', 'Wake word'], intro: 'How the Echo hears you and answers: the wake word engine, the microphone, what a request takes in, and the Echo\'s own voice. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
@@ -240,7 +241,9 @@ const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 's
   arbitration: 'echos', bluetooth_audio: 'sound', bluetooth_speaker: 'sound', wake_sound_removal: 'voice',
   timer_ring: 'clock', timer_sound: 'clock', timer_stop_any: 'clock', timer_stop_from_others: 'clock',
   drop_in: 'calls', bluetooth_calls: 'calls', answer_by_voice: 'calls',
-  ring_live: 'lights' };
+  ring_live: 'lights',
+  // the sounds' switches are on their tiles, Sound & music's Sounds card: settings.c has them in Voice
+  wake_sound: 'sound', sound_touch: 'sound', sound_mics_off: 'sound', sound_mics_on: 'sound', sound_volume: 'sound', sound_bluetooth_on: 'sound', sound_bluetooth_off: 'sound' };
 // The cards of a settings page: [title, settings...].  A setting not named here (a new one, or a model's own) comes
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
@@ -1536,14 +1539,15 @@ function build() {
   const by = new Map();
   for (const s of state.settings) { const id = pageOf(s); if (!by.has(id)) by.set(id, []); by.get(id).push(s); }
   let head = null;
+  const built = new Set();
   for (const pg of pages) {
     const list = by.get(pg.id) || [];
     if (!list.length && !pg.always && !(pg.when && pg.when())) continue;
     const el = pageShell(pg);
     if (PAGE_BUILD[pg.id]) PAGE_BUILD[pg.id](el, list);
     else el.append(flow(settingCards(list, pg.id)));
-    root.append(el);
-    if (pg.sub) continue;
+    root.append(el); built.add(pg.id);
+    if (pg.sub && built.has(pg.sub)) continue;          // parents come first in PAGES
     if (pg.nav && pg.nav !== head) nav.append(h('div', { class: 'nav-h' }, head = pg.nav));
     nav.append(h('a', { href: '#/' + pg.id, 'data-page': pg.id }, icon(pg.icon), h('span', { class: 'nav-t' }, pg.title), h('span', { class: 'nav-n hidden' })));
   }
@@ -1570,7 +1574,7 @@ function route() {
   // #/plugins/browse is a page of its own (a sub page); #/voice/mic_level a setting on a page
   const sub = !!m && !!m[2] && pageBuilt(`${part(m[1])}/${part(m[2])}`) ? `${part(m[1])}/${part(m[2])}` : '';
   const here = !!m && (!!sub || pageBuilt(part(m[1]))), id = sub || (here ? part(m[1]) : 'overview');   // a bookmark or a link from another model may name a page this Echo has not got
-  const changed = id !== curPage, inNav = (pages.find((p) => p.id === id) || {}).sub || id;
+  const parent = (pages.find((p) => p.id === id) || {}).sub, inNav = parent && pageBuilt(parent) ? parent : id, changed = id !== curPage;
   curPage = id;
   document.querySelectorAll('.page').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== id));
   $('nav').querySelectorAll('a').forEach((a) => { const on = a.dataset.page === inNav; a.classList.toggle('cur', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
