@@ -74,6 +74,7 @@
  * (checkers, 2026-11-02).  16 rows: 2 mm on the Show 5 and the Show 8 (195 and 189 ppi); a finger's swipe from the
  * bezel lands in them.  Ours to draw: black, a short handle in the middle */
 #define GRIP       16
+static int grip = GRIP;                 /* the grip's rows: 0 while the touch gate holds a pull from the apps (touch.h) */
 #define ICON_PX    96
 #define ART_MAX    (4 << 20)
 
@@ -86,12 +87,19 @@ static jclass c_rect, c_session, c_sc, c_surface, c_sm, c_pm_stub, c_amn, c_list
               c_bfactory, c_im, c_keyevent, c_clock, c_dmg, c_wm_stub, c_scb;
 static jmethodID m_below, m_rect, m_sleep, m_wake, m_bmp_copy, m_session, m_sc_init, m_open, m_close, m_layer, m_pos, m_show, m_hide, m_alpha, m_surface, m_copy,
                  m_service, m_pm_as, m_interactive, m_amn_default, m_tasks, m_start, m_size, m_get, m_cn_pkg,
-                 m_intent0, m_intent, m_cat, m_classname, m_package, m_flags, m_ipm_as, m_query, m_plist_get,
+                 m_intent0, m_intent, m_cat, m_classname, m_package, m_flags, m_extra_s, m_extra_b, m_ipm_as, m_query, m_plist_get,
                  m_tostring, m_am_init, m_am_add, m_am_close, m_res_system, m_res_dm, m_res_cfg, m_res_init,
                  m_res_text, m_res_draw, m_dr_bounds, m_dr_draw, m_bmp_create, m_bmp_crop, m_bmp_scale, m_bmp_recycle,
                  m_bmp_w, m_bmp_h, m_canvas, m_drawtext, m_tpaint, m_textsize, m_settf, m_measure, m_metrics,
                  m_tf_create, m_ellipsize, m_decode, m_im_get, m_inject, m_key, m_uptime, m_dmg_get, m_dinfo,
                  m_wm_as, m_overscan, m_scb_init, m_scb_name, m_scb_size, m_scb_format, m_scb_flags, m_scb_build, m_tasks1;
+static jclass c_bundle, c_um_stub, c_string, c_md;
+static jmethodID m_pkginfo, m_sig_bytes, m_md_get, m_md_update, m_md_digest;
+static jfieldID f_pkg_sigs;
+static jmethodID m_bb_getint, m_res_xml, m_res_texts, m_res_strs, m_res_bool, m_res_int, m_xp_next, m_xp_name, m_xp_depth,
+                 m_as_val, m_as_res, m_as_int, m_xr_close, m_bundle_init, m_bb_putbool, m_bb_putint, m_bb_putstr,
+                 m_bb_putstrs, m_um_as, m_um_setres;
+static jfieldID f_pi_meta;
 static jfieldID f_base, f_ri_ai, f_ri_label, f_ri_labelres, f_ri_icon, f_pi_pkg, f_pi_name, f_pi_label, f_pi_labelres,
                 f_pi_icon, f_ci_app, f_app_src, f_app_flags, f_fm_ascent, f_fm_descent, f_cfg_alpha8, f_cfg_argb, f_tf_default,
                 f_trunc_end, f_di_w, f_di_h, f_di_rot;
@@ -118,9 +126,38 @@ static const struct { jclass *v; const char *n; int from, to; } classes[] = {
     C(c_keyevent, "android/view/KeyEvent"), C(c_clock, "android/os/SystemClock"),
     C(c_dmg, "android/hardware/display/DisplayManagerGlobal"), C(c_wm_stub, "android/view/IWindowManager$Stub"),
     CV(c_scb, "android/view/SurfaceControl$Builder", 26, 0),
+    C(c_bundle, "android/os/Bundle"), C(c_um_stub, "android/os/IUserManager$Stub"), C(c_string, "java/lang/String"),
+    C(c_md, "java/security/MessageDigest"),
 };
 static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } methods[] = {
     J(m_session, "android/view/SurfaceSession", "<init>", "()V", 0),
+    /* an app's own settings: its managed configurations' list from its APK, the values as its restrictions */
+    J(m_bb_getint, "android/os/BaseBundle", "getInt", "(Ljava/lang/String;)I", 0),
+    J(m_res_xml, "android/content/res/Resources", "getXml", "(I)Landroid/content/res/XmlResourceParser;", 0),
+    J(m_res_texts, "android/content/res/Resources", "getTextArray", "(I)[Ljava/lang/CharSequence;", 0),
+    J(m_res_strs, "android/content/res/Resources", "getStringArray", "(I)[Ljava/lang/String;", 0),
+    J(m_res_bool, "android/content/res/Resources", "getBoolean", "(I)Z", 0),
+    J(m_res_int, "android/content/res/Resources", "getInteger", "(I)I", 0),
+    J(m_xp_next, "org/xmlpull/v1/XmlPullParser", "next", "()I", 0),
+    J(m_xp_name, "org/xmlpull/v1/XmlPullParser", "getName", "()Ljava/lang/String;", 0),
+    J(m_xp_depth, "org/xmlpull/v1/XmlPullParser", "getDepth", "()I", 0),
+    J(m_as_val, "android/util/AttributeSet", "getAttributeValue", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", 0),
+    J(m_as_res, "android/util/AttributeSet", "getAttributeResourceValue", "(Ljava/lang/String;Ljava/lang/String;I)I", 0),
+    J(m_as_int, "android/util/AttributeSet", "getAttributeIntValue", "(Ljava/lang/String;Ljava/lang/String;I)I", 0),
+    J(m_xr_close, "android/content/res/XmlResourceParser", "close", "()V", 0),
+    J(m_bundle_init, "android/os/Bundle", "<init>", "()V", 0),
+    J(m_bb_putbool, "android/os/BaseBundle", "putBoolean", "(Ljava/lang/String;Z)V", 0),
+    J(m_bb_putint, "android/os/BaseBundle", "putInt", "(Ljava/lang/String;I)V", 0),
+    J(m_bb_putstr, "android/os/BaseBundle", "putString", "(Ljava/lang/String;Ljava/lang/String;)V", 0),
+    J(m_bb_putstrs, "android/os/BaseBundle", "putStringArray", "(Ljava/lang/String;[Ljava/lang/String;)V", 0),
+    J(m_um_as, "android/os/IUserManager$Stub", "asInterface", "(Landroid/os/IBinder;)Landroid/os/IUserManager;", 1),
+    J(m_um_setres, "android/os/IUserManager", "setApplicationRestrictions", "(Ljava/lang/String;Landroid/os/Bundle;I)V", 0),
+    /* whose they are: the SHA-256 of the app's signing certificates (GET_SIGNATURES), kept with its values by hassmic */
+    J(m_pkginfo, "android/content/pm/IPackageManager", "getPackageInfo", "(Ljava/lang/String;II)Landroid/content/pm/PackageInfo;", 0),
+    J(m_sig_bytes, "android/content/pm/Signature", "toByteArray", "()[B", 0),
+    J(m_md_get, "java/security/MessageDigest", "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;", 1),
+    J(m_md_update, "java/security/MessageDigest", "update", "([B)V", 0),
+    J(m_md_digest, "java/security/MessageDigest", "digest", "()[B", 0),
     JV(m_sc_init, "android/view/SurfaceControl", "<init>", "(Landroid/view/SurfaceSession;Ljava/lang/String;IIII)V", 0, 0, 26),
     JV(m_scb_init, "android/view/SurfaceControl$Builder", "<init>", "(Landroid/view/SurfaceSession;)V", 0, 26, 0),
     JV(m_scb_name, "android/view/SurfaceControl$Builder", "setName", "(Ljava/lang/String;)Landroid/view/SurfaceControl$Builder;", 0, 26, 0),
@@ -153,6 +190,8 @@ static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } m
     J(m_classname, "android/content/Intent", "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 0),
     J(m_package, "android/content/Intent", "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 0),
     J(m_flags, "android/content/Intent", "addFlags", "(I)Landroid/content/Intent;", 0),
+    J(m_extra_s, "android/content/Intent", "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 0),
+    J(m_extra_b, "android/content/Intent", "putExtra", "(Ljava/lang/String;Z)Landroid/content/Intent;", 0),
     J(m_ipm_as, "android/content/pm/IPackageManager$Stub", "asInterface", "(Landroid/os/IBinder;)Landroid/content/pm/IPackageManager;", 1),
     J(m_query, "android/content/pm/IPackageManager", "queryIntentActivities", "(Landroid/content/Intent;Ljava/lang/String;II)Landroid/content/pm/ParceledListSlice;", 0),
     J(m_plist_get, "android/content/pm/ParceledListSlice", "getList", "()Ljava/util/List;", 0),
@@ -212,6 +251,8 @@ static const struct { jfieldID *v; const char *c, *n, *s; int st; } fields[] = {
     F(f_ci_app, "android/content/pm/ComponentInfo", "applicationInfo", "Landroid/content/pm/ApplicationInfo;", 0),
     F(f_app_src, "android/content/pm/ApplicationInfo", "sourceDir", "Ljava/lang/String;", 0),
     F(f_app_flags, "android/content/pm/ApplicationInfo", "flags", "I", 0),
+    F(f_pi_meta, "android/content/pm/PackageItemInfo", "metaData", "Landroid/os/Bundle;", 0),
+    F(f_pkg_sigs, "android/content/pm/PackageInfo", "signatures", "[Landroid/content/pm/Signature;", 0),
     F(f_fm_ascent, "android/graphics/Paint$FontMetrics", "ascent", "F", 0),
     F(f_fm_descent, "android/graphics/Paint$FontMetrics", "descent", "F", 0),
     F(f_cfg_alpha8, "android/graphics/Bitmap$Config", "ALPHA_8", "Landroid/graphics/Bitmap$Config;", 1),
@@ -406,13 +447,24 @@ static jobject package_manager(JNIEnv *env)
     return failed(env, "package manager") ? NULL : pm;
 }
 
+/* the activities for an action and category, of one package or all: a List of ResolveInfo */
+static jobject resolve_all(JNIEnv *env, jobject pm, const char *pkg, const char *action, const char *cat)
+{
+    jobject i = (*env)->NewObject(env, c_intent, m_intent, (*env)->NewStringUTF(env, action));
+    (*env)->CallObjectMethod(env, i, m_cat, (*env)->NewStringUTF(env, cat));
+    if (pkg) (*env)->CallObjectMethod(env, i, m_package, (*env)->NewStringUTF(env, pkg));
+    jobject sl = (*env)->CallObjectMethod(env, pm, m_query, i, NULL, 0, 0);
+    jobject l = sl ? (*env)->CallObjectMethod(env, sl, m_plist_get) : NULL;
+    return failed(env, "queryIntentActivities") ? NULL : l;
+}
+
 /* the launcher activities, of one package or all: a List of ResolveInfo */
 static jobject launchers(JNIEnv *env, jobject pm, const char *pkg)
 {
     jobject i = (*env)->NewObject(env, c_intent, m_intent, (*env)->NewStringUTF(env, "android.intent.action.MAIN"));
     (*env)->CallObjectMethod(env, i, m_cat, (*env)->NewStringUTF(env, "android.intent.category.LAUNCHER"));
     if (pkg) (*env)->CallObjectMethod(env, i, m_package, (*env)->NewStringUTF(env, pkg));
-    jobject sl = (*env)->CallObjectMethod(env, pm, m_query, i, NULL, 0, 0);
+    jobject sl = (*env)->CallObjectMethod(env, pm, m_query, i, NULL, 0x80, 0);   /* GET_META_DATA: app settings' list */
     jobject l = sl ? (*env)->CallObjectMethod(env, sl, m_plist_get) : NULL;
     return failed(env, "queryIntentActivities") ? NULL : l;
 }
@@ -420,11 +472,40 @@ static jobject launchers(JNIEnv *env, jobject pm, const char *pkg)
 static struct scene *the_scene;
 static int screen_on_ = 1;                                      /* poll_front's last look */
 
+/* The screen-app contract (docs/screen-apps.md): an app made for hassmic declares the action SCREEN and is started by
+ * it, with an extra that says what to show: "home" (the drawer's Home) or "screen" (one of its screens by name).
+ * cls "home:", "screen:<name>" or "contract:" (no extra: the home app back after it went) asks for that; an app
+ * without the action is started as launchers start it */
+#define SCREEN_ACTION "io.github.gamer92000.echodotassist.action.SCREEN"
+static int launch_contract(JNIEnv *env, jobject am, const char *pkg, const char *how)
+{
+    jobject pm = package_manager(env), l = pm ? resolve_all(env, pm, pkg, SCREEN_ACTION, "android.intent.category.DEFAULT") : NULL;
+    if (!l || (*env)->CallIntMethod(env, l, m_size) <= 0) return -1;
+    char c[200] = "";
+    jobject ri = (*env)->CallObjectMethod(env, l, m_get, 0), ai = (*env)->GetObjectField(env, ri, f_ri_ai);
+    cstr(env, (*env)->GetObjectField(env, ai, f_pi_name), c, sizeof c);
+    if (!c[0]) return -1;
+    jobject i = (*env)->NewObject(env, c_intent, m_intent, (*env)->NewStringUTF(env, SCREEN_ACTION));
+    (*env)->CallObjectMethod(env, i, m_classname, (*env)->NewStringUTF(env, pkg), (*env)->NewStringUTF(env, c));
+    if (!strcmp(how, "home:")) (*env)->CallObjectMethod(env, i, m_extra_b, (*env)->NewStringUTF(env, "home"), (jboolean)JNI_TRUE);
+    else if (!strncmp(how, "screen:", 7)) (*env)->CallObjectMethod(env, i, m_extra_s, (*env)->NewStringUTF(env, "screen"), (*env)->NewStringUTF(env, how + 7));
+    (*env)->CallObjectMethod(env, i, m_flags, (jint)0x10000000);   /* NEW_TASK; the app's singleTask keeps one copy */
+    jint r = (*env)->CallIntMethod(env, am, m_start, NULL, NULL, i, NULL, NULL, NULL, 0, 0, NULL, NULL, 0);
+    if (failed(env, "startActivityAsUser (SCREEN)") || r < 0) return -1;
+    return 0;
+}
+
 static void p_launch(void *ctx, const char *pkg, const char *cls)
 {
     (void)ctx; JNIEnv *env = ui_env;
     if ((*env)->PushLocalFrame(env, 32)) return;
     char c[200] = "";
+    if (pkg && cls && (!strcmp(cls, "home:") || !strcmp(cls, "contract:") || !strncmp(cls, "screen:", 7))) {
+        jobject am0 = activity_manager(env);
+        if (am0 && !launch_contract(env, am0, pkg, cls)) goto out;
+        (*env)->ExceptionClear(env);
+        cls = NULL;                                              /* not made for hassmic: as launchers start it */
+    }
     if (pkg && (!cls || !cls[0])) {                              /* the package's own launcher activity */
         jobject pm = package_manager(env), l = pm ? launchers(env, pm, pkg) : NULL;
         if (l && (*env)->CallIntMethod(env, l, m_size) > 0) {
@@ -496,6 +577,214 @@ out:
     return px;
 }
 
+/* ---------------------------------------------------------------- app settings (hassmic's appcfg.h)
+ *
+ * An app's managed configurations, as Android's RestrictionsManager.getManifestRestrictions reads them, without a
+ * Context: the application's meta-data android.content.APP_RESTRICTIONS names an XML of <restriction> elements under
+ * <restrictions> (key, restrictionType, title, description, defaultValue, entries, entryValues); words and arrays by
+ * reference resolved in the APK's own resources, in the Echo's language.  Bundles (restrictionType 7, 8) and hidden
+ * ones (0) are left out.  Lines for hassmic as appcfg.h says, each within its reader's 1024 bytes. */
+#define ANDROID_NS "http://schemas.android.com/apk/res/android"
+#define CFG_MAX 32
+
+static void cfg_clean(char *o, size_t n, const char *in)
+{
+    size_t k = 0;
+    for (; in && *in && k + 1 < n; in++) o[k++] = (unsigned char)*in < 0x20 || *in == 0x7F ? ' ' : *in;
+    o[k] = 0;
+}
+
+/* a key or a choice's value: what the app compares, so whole or not at all ("": none) */
+#define CFG_KEY 64                                      /* (appcfg.c's bound of both, with its NUL) */
+static void cfg_exact(char *o, size_t n, const char *in)
+{
+    size_t l = in ? strlen(in) : 0;
+    o[0] = 0;
+    if (!l || l >= n || l >= CFG_KEY) return;
+    for (size_t i = 0; i < l; i++) if ((unsigned char)in[i] < 0x20 || in[i] == 0x7F) return;
+    memcpy(o, in, l + 1);
+}
+
+/* an attribute's text: a reference into the APK's resources, or the literal; exact: cfg_exact's */
+static void cfg_attr(JNIEnv *env, jobject xp, jobject res, jstring ns, const char *name, char *out, size_t n, int exact)
+{
+    char raw[400] = "";
+    jstring a = (*env)->NewStringUTF(env, name);
+    int rid = (*env)->CallIntMethod(env, xp, m_as_res, ns, a, 0);
+    if (failed(env, name)) rid = 0;
+    if (rid) { jobject t = (*env)->CallObjectMethod(env, res, m_res_text, rid); if (!failed(env, name)) cstr(env, t, raw, sizeof raw); }
+    else { jobject t = (*env)->CallObjectMethod(env, xp, m_as_val, ns, a); if (!failed(env, name)) cstr(env, t, raw, sizeof raw); }
+    (*env)->DeleteLocalRef(env, a);
+    if (exact) cfg_exact(out, n, raw); else cfg_clean(out, n, raw);
+}
+
+/* an array resource: its items, each cleaned (exact: cfg_exact's, one that is not whole stays in its place as ""), max
+   at most */
+static int cfg_array(JNIEnv *env, jobject res, int rid, int texts, char items[][64], int max, int exact)
+{
+    if (!rid) return 0;
+    jobjectArray arr = (*env)->CallObjectMethod(env, res, texts ? m_res_texts : m_res_strs, rid);
+    if (failed(env, "array") || !arr) return 0;
+    int len = (*env)->GetArrayLength(env, arr), k = 0;
+    for (int i = 0; i < len && k < max; i++) {
+        jobject it = (*env)->GetObjectArrayElement(env, arr, i);
+        char raw[200] = ""; cstr(env, it, raw, sizeof raw); (*env)->DeleteLocalRef(env, it);
+        if (exact) cfg_exact(items[k++], 64, raw); else cfg_clean(items[k++], 64, raw);
+    }
+    (*env)->DeleteLocalRef(env, arr);
+    return k;
+}
+
+static void cfg_put(char **o, size_t *n, size_t *cap, const char *line)
+{
+    size_t l = strlen(line);
+    if (*n + l + 2 > *cap) { size_t c = (*n + l + 2) * 2; char *b = realloc(*o, c); if (!b) return; *o = b; *cap = c; }
+    memcpy(*o + *n, line, l); (*o)[*n + l] = '\n'; *n += l + 1; (*o)[*n] = 0;
+}
+
+/* the SHA-256 of a package's signing certificates, in hex ("": not read) */
+static void cfg_signer(JNIEnv *env, jobject pm, const char *pkg, char hex[65])
+{
+    hex[0] = 0;
+    if (!pm || (*env)->PushLocalFrame(env, 32)) return;
+    jobject pi = (*env)->CallObjectMethod(env, pm, m_pkginfo, (*env)->NewStringUTF(env, pkg), 0x40, 0);   /* GET_SIGNATURES, user 0 */
+    jobjectArray sigs = pi && !failed(env, "signer") ? (*env)->GetObjectField(env, pi, f_pkg_sigs) : NULL;
+    jobject md = sigs ? (*env)->CallStaticObjectMethod(env, c_md, m_md_get, (*env)->NewStringUTF(env, "SHA-256")) : NULL;
+    int n = md && !failed(env, "SHA-256") ? (*env)->GetArrayLength(env, sigs) : 0;
+    for (int i = 0; i < n; i++) {                              /* (several: all of them, in the order Android keeps) */
+        jobject b = (*env)->CallObjectMethod(env, (*env)->GetObjectArrayElement(env, sigs, i), m_sig_bytes);
+        if (failed(env, "signer") || !b) { n = 0; break; }
+        (*env)->CallVoidMethod(env, md, m_md_update, b);
+        if (failed(env, "signer")) { n = 0; break; }
+    }
+    jbyteArray d = n ? (*env)->CallObjectMethod(env, md, m_md_digest) : NULL;
+    if (d && !failed(env, "signer") && (*env)->GetArrayLength(env, d) == 32) {
+        jbyte v[32]; (*env)->GetByteArrayRegion(env, d, 0, 32, v);
+        for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", (unsigned char)v[i]);
+    }
+    (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+}
+
+static char *read_cfg(JNIEnv *env, jobject pm, jobject app, jobject res, const char *pkg)
+{
+    char *o = NULL; size_t n = 0, cap = 0; int entries = 0;
+    if ((*env)->PushLocalFrame(env, 32)) return NULL;
+    jobject md = (*env)->GetObjectField(env, app, f_pi_meta);
+    int id = md ? (*env)->CallIntMethod(env, md, m_bb_getint, (*env)->NewStringUTF(env, "android.content.APP_RESTRICTIONS")) : 0;
+    if (failed(env, "metaData")) id = 0;
+    jobject xp = id ? (*env)->CallObjectMethod(env, res, m_res_xml, id) : NULL;
+    if (failed(env, "app settings' list")) xp = NULL;
+    jstring ns = (*env)->NewStringUTF(env, ANDROID_NS);
+    for (int ev; xp && entries < CFG_MAX && (ev = (*env)->CallIntMethod(env, xp, m_xp_next)) != 1; ) {   /* END_DOCUMENT */
+        if (failed(env, "app settings' list")) break;
+        if (ev != 2) continue;                                   /* START_TAG */
+        if ((*env)->PushLocalFrame(env, 64)) break;
+        char tag[32] = ""; cstr(env, (*env)->CallObjectMethod(env, xp, m_xp_name), tag, sizeof tag);
+        int depth = (*env)->CallIntMethod(env, xp, m_xp_depth);
+        if (failed(env, "tag") || strcmp(tag, "restriction") || depth != 2) { (*env)->PopLocalFrame(env, NULL); continue; }
+        char key[CFG_KEY], title[96], about[300], def[256] = "", line[1000];
+        cfg_attr(env, xp, res, ns, "key", key, sizeof key, 1);          /* (longer than appcfg.c takes: left out) */
+        int kind = (*env)->CallIntMethod(env, xp, m_as_int, ns, (*env)->NewStringUTF(env, "restrictionType"), -1);
+        if (failed(env, "restrictionType")) kind = -1;
+        cfg_attr(env, xp, res, ns, "title", title, sizeof title, 0);
+        cfg_attr(env, xp, res, ns, "description", about, sizeof about, 0);
+        int drid = (*env)->CallIntMethod(env, xp, m_as_res, ns, (*env)->NewStringUTF(env, "defaultValue"), 0);
+        if (failed(env, "defaultValue")) drid = 0;
+        if (drid && kind == 1) snprintf(def, sizeof def, "%s", (*env)->CallBooleanMethod(env, res, m_res_bool, drid) ? "true" : "false");
+        else if (drid && kind == 5) snprintf(def, sizeof def, "%d", (*env)->CallIntMethod(env, res, m_res_int, drid));
+        else if (drid && kind == 4) {
+            char items[24][64]; int k = cfg_array(env, res, drid, 0, items, 24, 1); size_t at = 0;
+            for (int i = 0; i < k; i++) {                          /* whole values only: one that does not fit, left out */
+                if (!items[i][0] || at + (at ? 1 : 0) + strlen(items[i]) >= sizeof def) continue;
+                at += (size_t)snprintf(def + at, sizeof def - at, "%s%s", at ? "\x1f" : "", items[i]);
+            }
+        } else cfg_attr(env, xp, res, ns, "defaultValue", def, sizeof def, 0);
+        if (failed(env, "defaultValue")) def[0] = 0;
+        if (key[0] && (kind == 1 || kind == 2 || kind == 4 || kind == 5 || kind == 6)) {
+            snprintf(line, sizeof line, "cfg %s\t%s\t%d\t%s\t%s\t%s", pkg, key, kind, title, about, def);
+            cfg_put(&o, &n, &cap, line);
+            entries++;
+            if (kind == 2 || kind == 4) {
+                int lr = (*env)->CallIntMethod(env, xp, m_as_res, ns, (*env)->NewStringUTF(env, "entries"), 0);
+                int vr = (*env)->CallIntMethod(env, xp, m_as_res, ns, (*env)->NewStringUTF(env, "entryValues"), 0);
+                if (failed(env, "entries")) lr = vr = 0;
+                char labels[24][64], vals[24][64];
+                int nl = cfg_array(env, res, lr, 1, labels, 24, 0), nv = cfg_array(env, res, vr, 0, vals, 24, 1);
+                for (int i = 0; i < nv; i++) {                     /* (a value not whole: that choice left out, labels in step) */
+                    if (!vals[i][0]) continue;
+                    snprintf(line, sizeof line, "cfgc %s\t%s\t%s\t%s", pkg, key, vals[i], i < nl ? labels[i] : vals[i]);
+                    cfg_put(&o, &n, &cap, line);
+                }
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    }
+    if (xp) { (*env)->CallVoidMethod(env, xp, m_xr_close); failed(env, "close"); }
+    (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+    if (!entries || !o) return o;
+    char sig[65], first[200]; cfg_signer(env, pm, pkg, sig);        /* first: whose values these are (appcfg.h) */
+    say("app settings: %s declares %d%s", pkg, entries, sig[0] ? "" : ", its signer unread");
+    if (!sig[0]) return o;
+    int fl = snprintf(first, sizeof first, "cfgsig %s\t%s\n", pkg, sig);
+    char *w = malloc((size_t)fl + n + 1);
+    if (!w) { free(o); return NULL; }
+    memcpy(w, first, (size_t)fl); memcpy(w + fl, o, n + 1); free(o);
+    return w;
+}
+
+/* hassmic's values for one app ("cfgv <pkg>\t<key>\t<kind>\t<value>" lines, then "cfgset <pkg>"): one bundle, which
+ * Android puts in place of the app's restrictions and tells the app of (uid system may: checkSystemOrRoot) */
+static struct { char key[64], val[256]; int kind; } cfgv[CFG_MAX];
+static int ncfgv; static char cfgv_pkg[96];
+
+static void cfg_value(const char *l)
+{
+    char pkg[96] = "", key[64] = "";
+    const char *t1 = strchr(l, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL, *t3 = t2 ? strchr(t2 + 1, '\t') : NULL;
+    if (!t3 || (size_t)(t1 - l) >= sizeof pkg || (size_t)(t2 - t1 - 1) >= sizeof key) return;
+    memcpy(pkg, l, (size_t)(t1 - l)); memcpy(key, t1 + 1, (size_t)(t2 - t1 - 1));
+    if (strcmp(pkg, cfgv_pkg)) { ncfgv = 0; snprintf(cfgv_pkg, sizeof cfgv_pkg, "%s", pkg); }
+    if (ncfgv >= CFG_MAX) return;
+    snprintf(cfgv[ncfgv].key, sizeof cfgv[0].key, "%s", key); snprintf(cfgv[ncfgv].val, sizeof cfgv[0].val, "%s", t3 + 1);
+    cfgv[ncfgv++].kind = atoi(t2 + 1);
+}
+
+static void cfg_apply(JNIEnv *env, const char *pkg)
+{
+    if (strcmp(pkg, cfgv_pkg)) ncfgv = 0;                   /* (nothing came for it: an empty bundle, its defaults) */
+    if ((*env)->PushLocalFrame(env, 128)) return;
+    jobject b = (*env)->NewObject(env, c_bundle, m_bundle_init);
+    for (int i = 0; b && i < ncfgv; i++) {
+        jstring k = (*env)->NewStringUTF(env, cfgv[i].key);
+        if (cfgv[i].kind == 1) (*env)->CallVoidMethod(env, b, m_bb_putbool, k, (jboolean)!strcmp(cfgv[i].val, "true"));
+        else if (cfgv[i].kind == 5) (*env)->CallVoidMethod(env, b, m_bb_putint, k, (jint)atoi(cfgv[i].val));
+        else if (cfgv[i].kind == 4) {
+            char v[256]; snprintf(v, sizeof v, "%s", cfgv[i].val);
+            int cnt = v[0] ? 1 : 0; for (char *c = v; *c; c++) cnt += *c == 0x1f;
+            jobjectArray arr = (*env)->NewObjectArray(env, cnt, c_string, NULL);
+            char *p = v;
+            for (int j = 0; arr && j < cnt; j++) {
+                char *q = strchr(p, 0x1f); if (q) *q = 0;
+                (*env)->SetObjectArrayElement(env, arr, j, (*env)->NewStringUTF(env, p));
+                p = q ? q + 1 : p + strlen(p);
+            }
+            (*env)->CallVoidMethod(env, b, m_bb_putstrs, k, arr);
+        } else (*env)->CallVoidMethod(env, b, m_bb_putstr, k, (*env)->NewStringUTF(env, cfgv[i].val));
+        if (failed(env, "an app setting")) break;
+    }
+    jobject sb = (*env)->CallStaticObjectMethod(env, c_sm, m_service, (*env)->NewStringUTF(env, "user"));
+    jobject um = sb ? (*env)->CallStaticObjectMethod(env, c_um_stub, m_um_as, sb) : NULL;
+    if (!failed(env, "user manager") && um && b) {
+        (*env)->CallVoidMethod(env, um, m_um_setres, (*env)->NewStringUTF(env, pkg), b, 0);
+        if (!failed(env, "setApplicationRestrictions")) say("app settings: %s has its %d now", pkg, ncfgv);
+    }
+    (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+    ncfgv = 0; cfgv_pkg[0] = 0;
+}
+
 static void *apps_thread(void *arg)
 {
     (void)arg; JNIEnv *env; long long t0 = mono_ms();
@@ -537,11 +826,14 @@ static void *apps_thread(void *arg)
         else if (res && lres) { jobject t = (*env)->CallObjectMethod(env, res, m_res_text, lres); if (!failed(env, "label")) cstr(env, t, a->label, sizeof a->label); }
         if (!a->label[0]) snprintf(a->label, sizeof a->label, "%s", a->pkg);
         if (res) { a->icon.px = render_icon(env, res, ires); a->icon.w = a->icon.h = a->icon.px ? ICON_PX : 0; }
+        int again = 0;                                     /* an app with two launcher activities: its settings once */
+        for (int j = 0; j < n; j++) again |= !strcmp(apps[j].pkg, a->pkg);
+        if (res && !a->cfg && !again) a->cfg = read_cfg(env, pm, app, res, a->pkg);
         if (am) (*env)->CallVoidMethod(env, am, m_am_close);
         (*env)->ExceptionClear(env);
         (*env)->PopLocalFrame(env, NULL);
         if (a->pkg[0] && strcmp(a->pkg, UI_HOME_PKG)) n++;
-        else { free(a->icon.px); memset(a, 0, sizeof *a); }
+        else { free(a->icon.px); free(a->cfg); memset(a, 0, sizeof *a); }
     }
 pop:
     (*env)->ExceptionClear(env);
@@ -550,7 +842,7 @@ done:
     (*vm)->DetachCurrentThread(vm);
     say("apps: %d in %lld ms", n, mono_ms() - t0);
     pthread_mutex_lock(&apps_lock);
-    if (loaded_apps) { for (int i = 0; i < loaded_n; i++) free(loaded_apps[i].icon.px); free(loaded_apps); }
+    if (loaded_apps) { for (int i = 0; i < loaded_n; i++) { free(loaded_apps[i].icon.px); free(loaded_apps[i].cfg); } free(loaded_apps); }
     loaded_apps = apps; loaded_n = n; apps_busy = 0;
     pthread_mutex_unlock(&apps_lock);
     if (write(wake_pipe[1], "a", 1) < 0) {}
@@ -744,7 +1036,7 @@ static void p_screenshot(void *ctx)
     if (px) {
         for (int y = 0; y < layer_h; y++)
             for (int x = 0; x < disp_w; x++) {
-                int ax, ay, ly = y + GRIP;                       /* the natural panel's pixel for (x, y) of the layer */
+                int ax, ay, ly = y + grip;                       /* the natural panel's pixel for (x, y) of the layer */
                 switch (disp_rot) {
                 case 1: ax = nw - 1 - ly; ay = x; break;
                 case 2: ax = nw - 1 - x; ay = nh - 1 - ly; break;
@@ -988,13 +1280,21 @@ static void *ui_main(void *arg)
      * an app that turns it (Kiosk Satellite can, docs/kiosk-satellite.md) is turned back by root's kiosk_tick within
      * 10 s, meanwhile the grip, the band's Back and the drawer map as in landscape */
     int W = (*env)->GetIntField(env, di, f_di_w), H = (*env)->GetIntField(env, di, f_di_h), rot = (*env)->GetIntField(env, di, f_di_rot);
-    int h = H - band - GRIP;
+    /* the touch screen first: through the gate (touch.h), a pull from the top over an app is the drawer's alone with no
+     * rows taken from the apps for it; where the gate does not come up (no uinput, HMUI_TOUCHGATE=0), the grip */
+    const char *tg = getenv("HMUI_TOUCHGATE");
+    struct touch t = { .rot = rot, .W = W, .H = H, .gate = !tg || strcmp(tg, "0"), .screen_on = &screen_on_, .interactive = interactive, .wake = touch_wake };
+    char tn[160];
+    int topen = touch_open(&t, tn, sizeof tn);
+    if (topen >= 0 && t.gate) grip = 0;
+    t.grip = grip;
+    int h = H - band - grip;
     disp_w = W; disp_h = H; disp_rot = rot; layer_h = h;
-    if (W <= 0 || h <= 0 || layer_make(env, &screen_l, "hassmic-screen", W, h, GRIP, LAYER, 1)) { say("no layer"); exit(5); }
-    overscan(env, rot, band, GRIP);                             /* band 0: none along the bottom */
-    if (band > 0 && layer_make(env, &band_l, "hassmic-band", W, band, GRIP + h, BAND_LAYER, 1)) say("no band layer");
-    if (layer_make(env, &grip_l, "hassmic-grip", W, GRIP, 0, BAND_LAYER, 1)) say("no grip layer"); else grip_draw(env, 0);
-    if (layer_make(env, &words_l, "hassmic-words", W, h, GRIP, WORDS_LAYER, 0)) { say("no words layer"); words_l.win = NULL; }
+    if (W <= 0 || h <= 0 || layer_make(env, &screen_l, "hassmic-screen", W, h, grip, LAYER, 1)) { say("no layer"); exit(5); }
+    overscan(env, rot, band, grip);                             /* band 0: none along the bottom; grip 0: none at the top */
+    if (band > 0 && layer_make(env, &band_l, "hassmic-band", W, band, grip + h, BAND_LAYER, 1)) say("no band layer");
+    if (grip && layer_make(env, &grip_l, "hassmic-grip", W, grip, 0, BAND_LAYER, 1)) say("no grip layer"); else if (grip) grip_draw(env, 0);
+    if (layer_make(env, &words_l, "hassmic-words", W, h, grip, WORDS_LAYER, 0)) { say("no words layer"); words_l.win = NULL; }
     jobject tf = (*env)->GetStaticObjectField(env, c_typeface, f_tf_default);
     typeface[0] = (*env)->NewGlobalRef(env, tf);
     typeface[1] = (*env)->NewGlobalRef(env, (*env)->CallStaticObjectMethod(env, c_typeface, m_tf_create, tf, 1));   /* BOLD */
@@ -1003,10 +1303,8 @@ static void *ui_main(void *arg)
     if (pipe(wake_pipe)) exit(6);
     fcntl(wake_pipe[0], F_SETFL, O_NONBLOCK);
 
-    struct touch t = { .rot = rot, .W = W, .H = H, .grip = GRIP, .screen_on = &screen_on_, .interactive = interactive, .wake = touch_wake };
-    char tn[160];
-    if (touch_open(&t, tn, sizeof tn) >= 0) {
-        say("touch: %s, x %d..%d, y %d..%d", tn, t.xmin, t.xmax, t.ymin, t.ymax);
+    if (topen >= 0) {
+        say("touch: %s, x %d..%d, y %d..%d%s", tn, t.xmin, t.xmax, t.ymin, t.ymax, t.gate ? ", through the gate (a pull from the top is the drawer's)" : "");
         /* touch_map takes the ranges as the natural panel's, as InputReader does; a driver that turned them already
          * (MediaTek's TOUCHSCREEN_PHYSICAL_ROTATION_WITH_LCM, the Show 8 1st gen's LCM at 90) would land every tap
          * turned: said, for the log to tell (no model seen so yet) */
@@ -1022,7 +1320,7 @@ static void *ui_main(void *arg)
     __system_property_get("persist.sys.locale", loc);
     if (!strncmp(loc, "en-US", 5) || !strncmp(loc, "en-CA", 5) || !strncmp(loc, "en-AU", 5)) scene_msg(s, "h12 1", mono_ms());
     printf("ready %d %d\n", W, h); fflush(stdout);
-    say("screen: %dx%d between a grip of %d and a band of %d, rotation %d", W, h, GRIP, band, rot);
+    say("screen: %dx%d between a grip of %d and a band of %d, rotation %d", W, h, grip, band, rot);
     if (W < H)                                                  /* (taken for good, above: until the UI starts again) */
         say("screen: portrait at start: the layout is made for landscape and stays small until the UI starts again");
     p_apps(NULL);                                               /* the page's home app choice: the apps at once */
@@ -1035,6 +1333,7 @@ static void *ui_main(void *arg)
         /* the activity in front: often while one asked for is on its way (our last frame stands in for it till then) */
         if (now >= next_front) { poll_front(env, s, amgr); next_front = now + (scene_waiting(s) ? 150 : !screen_on_ && now < wake_watch ? 100 : shown == 1 ? 1000 : 500); }
         int vis = scene_visible(s);
+        touch_gate_hold(!vis && screen_on_ && !scene_drawer(s));   /* an app in front: its top's middle held for a pull */
         int next = -1;
         struct rect d = scene_prepare(s, now, &next);
         if (!rect_empty(d)) {
@@ -1144,7 +1443,9 @@ static void *ui_main(void *arg)
                     long n = -1; img_size = 0;
                     if (sscanf(l + 4, "%39s %ld %d", img_key, &n, &img_size) >= 2 && n > 0 && n <= ART_MAX) img_need = (size_t)n;
                     else if (n == 0) image_came(img_key, img_size, NULL, 0);
-                } else {
+                } else if (!strncmp(l, "cfgv ", 5)) cfg_value(l + 5);
+                else if (!strncmp(l, "cfgset ", 7)) cfg_apply(env, l + 7);
+                else {
                     scene_msg(s, l, mono_ms());
                     /* a pattern with the screen off: hassmic's band wakes it (ring_band.c), without a word to us; looked at
                      * soon and often for a while, not the last frame from before it slept up for a second */

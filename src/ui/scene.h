@@ -95,7 +95,8 @@
 struct ui_text { uint8_t *m; int w, h, stride; };               /* a coverage mask, malloc'd */
 struct ui_image { uint32_t *px; int w, h; unsigned ver; };      /* opaque, the buffer's byte order, malloc'd */
 struct ui_icon { uint32_t *px; int w, h; };                     /* premultiplied, the buffer's byte order */
-struct ui_app { char pkg[96], cls[160], label[64]; struct ui_icon icon; int system; };   /* system: on the firmware's partition */
+/* system: on the firmware's partition; cfg: its own settings' lines for hassmic (appcfg.h; malloc'd, NULL: none) */
+struct ui_app { char pkg[96], cls[160], label[64]; struct ui_icon icon; int system; char *cfg; };
 
 struct ui_platform {
     /* text in the system font, px tall (the line's height), bold or not, cut to maxw with an ellipsis: 0 ok */

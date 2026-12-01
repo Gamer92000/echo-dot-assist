@@ -35,6 +35,7 @@
 #define _GNU_SOURCE                     /* pipe2 on glibc */
 #endif
 #include "screen.h"
+#include "appcfg.h"
 #include "board.h"
 #include "core.h"
 #include "call.h"
@@ -88,6 +89,8 @@ static int cvol, cmuted, cshuffle = -1; static char cmds[256], crepeat[8]; stati
 static uint8_t *art; static size_t artn; static unsigned art_gen, art_sent;
 static int music; static unsigned gone_gen, gone_sent;
 static char home[128]; static int home_set, home_told; static unsigned home_gen, home_sent;   /* told: this UI has it */
+/* the home app's claims (kiosk.c: what it draws itself while in front) and its screens' names (the drawer's row) */
+static char claim_pkg[128], scr_names[400]; static int claim_mask; static unsigned claim_gen, claim_sent, scr_gen, scr_sent;
 static int started;
 static atomic_uint ui_gen, ui_dead;
 static atomic_int ui_width;
@@ -359,6 +362,31 @@ static int pkg_ok(const char *pkg)
 
 /* the home app from the page: a package, "" the face, NULL none chosen (Kiosk Satellite where installed); the UI
  * applies it at once */
+/* the home app in effect: the one chosen, else Kiosk Satellite where installed; 0 and its package, -1 none (the face) */
+int screen_home(char *out, size_t cap)
+{
+    pthread_mutex_lock(&lock);
+    const char *h = home_set ? home : kiosk_installed() ? KIOSK_PKG : "";
+    snprintf(out, cap, "%s", h);
+    pthread_mutex_unlock(&lock);
+    return out[0] ? 0 : -1;
+}
+
+void screen_claim(const char *pkg, int mask)
+{
+    if (!pkg || !pkg_ok(pkg)) return;
+    pthread_mutex_lock(&lock);
+    snprintf(claim_pkg, sizeof claim_pkg, "%s", pkg); claim_mask = mask; claim_gen++; kick();
+    pthread_mutex_unlock(&lock);
+}
+
+void screen_screens(const char *names)
+{
+    pthread_mutex_lock(&lock);
+    snprintf(scr_names, sizeof scr_names, "%s", names ? names : ""); scr_gen++; kick();
+    pthread_mutex_unlock(&lock);
+}
+
 int screen_set_home(const char *pkg)
 {
     if (pkg && !pkg_ok(pkg)) return -1;
@@ -553,7 +581,7 @@ static void *commands(void *arg)
 }
 
 /* what the UI says: one line each (scene.h) */
-static void on_line(char *l)
+static void on_line(char *l, unsigned gen)
 {
     if (!strncmp(l, "log ", 4)) fprintf(stderr, "screen: %s\n", l + 4);
     else if (!strncmp(l, "app ", 4)) {                          /* <pkg>\t<label>\t<system> */
@@ -565,6 +593,8 @@ static void on_line(char *l)
             a->sys = atoi(t2 + 1);
             if (pkg_ok(a->pkg) && a->pkg[0]) napps_new++;
         }
+    } else if (!strncmp(l, "cfg ", 4) || !strncmp(l, "cfgc ", 5) || !strncmp(l, "cfgsig ", 7)) {   /* an app's own settings */
+        appcfg_ui_line(l, gen);                                                                  /* (appcfg.h) */
     } else if (!strncmp(l, "front ", 6)) {                     /* the UI's face in front (no app, music page, */
         atomic_store(&ui_front, atoi(l + 6) == 1);              /* drawer, setup): the screen saver's (ring_band.c) */
     } else if (!strncmp(l, "slept ", 6)) {                     /* the drawer's Screen off, until the screen is on */
@@ -573,6 +603,7 @@ static void on_line(char *l)
     } else if (!strcmp(l, "apps.")) {
         pthread_mutex_lock(&lock); memcpy(apps, apps_new, sizeof apps); napps = napps_new; pthread_mutex_unlock(&lock);
         napps_new = 0;
+        appcfg_ui_done(gen);
     } else {
         struct cmdq *q = &cq[l[0] == 'm' || l[0] == 'i' || !strncmp(l, "cmd ", 4)];   /* (ml, mplay, mq, mg, mv, mgv, mhere,
                                                                    img: Music Assistant's; cmd: Sendspin's) */
@@ -603,7 +634,7 @@ static void *reader(void *arg)
                 if (mine && s[0] == 'p') atomic_store(&pong_n, (unsigned)strtoul(s + 5, NULL, 10));
                 pthread_mutex_unlock(&lock);
                 if (mine && s[0] == 'r') fprintf(stderr, "screen: up, %s\n", s + 6);
-            } else if (!skip && gen == atomic_load(&ui_gen)) on_line(s);
+            } else if (!skip && gen == atomic_load(&ui_gen)) on_line(s, gen);
             skip = 0; s = nl + 1;
         }
         have = strlen(s); memmove(buf, s, have);
@@ -782,7 +813,7 @@ static void *writer(void *arg)
             band = want; up_at = mono_ms(); fails++; again++;
             pthread_mutex_lock(&lock);                          /* all of it again */
             for (int i = 0; i < npats; i++) { pats[i].told = pats[i].came = 0; pats[i].sent = pats[i].on ? pats[i].gen - 1 : pats[i].gen; }
-            tz_sent = lang_sent = meta_sent = prog_sent = ctl_sent = art_sent = gone_sent = band_sent = 0; home_told = 0;
+            tz_sent = lang_sent = meta_sent = prog_sent = ctl_sent = art_sent = gone_sent = band_sent = 0; home_told = 0; claim_sent = claim_gen - 1; scr_sent = scr_gen - 1;
             words_sent = words_gen - 1; wo_sent = wo_gen - 1; mo_sent = mo_gen - 1;
             atomic_store(&hide_req, 0); nhidden = -1;             /* (a new UI shows them) */
             atomic_store(&slept, 0);                              /* (the UI that said so is gone: it cannot unsay it) */
@@ -814,6 +845,8 @@ static void *writer(void *arg)
         pthread_mutex_lock(&lock);
         dirty = 0;                                               /* (what changes from here on: looked at again at once) */
         if (home_sent != home_gen || !home_told) { put(&o, "home %s", home_set ? home : "-"); home_sent = home_gen; home_told = 1; }
+        if (claim_sent != claim_gen) { if (claim_pkg[0]) put(&o, "claim %s %d", claim_pkg, claim_mask); claim_sent = claim_gen; }
+        if (scr_sent != scr_gen) { put(&o, "screens %s", scr_names); scr_sent = scr_gen; }
         if (tz_sent != tz_gen) { if (tz[0]) put(&o, "tz %s", tz); tz_sent = tz_gen; }
         if (lang_sent != lang_gen) { char l[16]; core_speech_language(l, sizeof l); put(&o, "lg %s", l[0] ? l : "-"); lang_sent = lang_gen; }
         /* with how long ago it came on: a new UI ends the timed ones (an error's flash, which nothing unsets) by

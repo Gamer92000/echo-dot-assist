@@ -10,7 +10,7 @@
 #include <strings.h>
 #include <time.h>
 
-#define EDGE_TOP   22                   /* the top edge's grip, in units: a pull from there is the drawer's */
+#define EDGE_TOP   48                   /* the top edge's grip, in units: a pull from there is the drawer's (a fingertip below the edge, not only its very top) */
 #define BACK_PX    140                  /* along the band: Back */
 #define FLING_TAU  325.0f               /* a fling slows as Android's scrollers do: e^(-t/325 ms) */
 
@@ -410,7 +410,7 @@ void go_home(struct scene *s, int view)
         if (s->p->launch) s->p->launch(s->ctx, NULL, NULL);    /* grace, and an app that comes takes the screen (first: */
     }                                                           /* a launch that fails at once ends it) */
     s->leaving_until = 0;
-    s->view = view;
+    s->view = view; s->face_after = 0;
 }
 
 void launch(struct scene *s, const char *pkg, const char *cls)
@@ -429,7 +429,7 @@ void ask_own(struct scene *s) { s->own_asked = 1; home_new = 0; }
 void scene_launch_failed(struct scene *s, const char *pkg, long long now)
 {
     s->now = now;
-    if (eq(s->leaving_pkg, pkg ? pkg : UI_HOME_PKG)) s->leaving_until = 0;
+    if (eq(s->leaving_pkg, pkg ? pkg : UI_HOME_PKG)) { s->leaving_until = 0; s->face_after = 0; }
     if (!pkg && s->want_home_until) {                           /* our own did not start: the app keeps the screen, */
         s->want_home_until = 0;                                 /* and a drawer pulled over it goes */
         if (s->dr.from_app && drawer_open(s)) { drawer_close_now(s); s->edge = 0; s->pressed = 0; scene_backdrop(s, NULL, 0, 0); }
@@ -462,6 +462,21 @@ static void front_tell(struct scene *s)
 
 /* The activity in front.  An app gone while one is the home app (it ended, crashed, or Back left it): it comes back,
  * three times a minute at most, unless our own screen was asked for. */
+/* Kiosk Satellite in front by itself while another home app is chosen: root's kiosk helper wakes the app's content
+ * provider at every satellite start, and the app then opens its own screen (Show 5, 2026-11-30: ActivityManager START
+ * from its own uid, over Echo-Wall).  Nobody asked for it (no launch of ours named it: the drawer's row would), so the
+ * home app comes back, within the home relaunch's budget (not where the home app does not start: then any screen will
+ * do).  Looked at when the front changes, and when the home choice comes (a UI started with it in front already) */
+static int kiosk_over_home(struct scene *s, long long now)
+{
+    if (!kiosk[0] || !eq(s->top, kiosk) || !home_chosen || !s->home[0] || eq(s->home, kiosk) || s->home_broken
+        || eq(s->leaving_pkg, kiosk) || drawer_open(s) || now - s->relaunch[2] <= 60000) return 0;
+    send(s, "log %s came up by itself over the home app %s: the home app back", kiosk, s->home);
+    s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
+    launch(s, s->home, "contract:");
+    return 1;
+}
+
 void scene_top(struct scene *s, const char *pkg, long long now)
 {
     s->now = now;
@@ -471,7 +486,9 @@ void scene_top(struct scene *s, const char *pkg, long long now)
     if (!is_home(pkg)) scene_active(s, "%s in front", pkg);     /* (here: scene_prepare draws nothing behind an app, and
                                                                    the log would not say what ended the clock) */
     front_tell(s);
+    if (kiosk_over_home(s, now)) return;
     if (!is_home(pkg)) {                                        /* the app is in front: what held its place goes */
+        if (s->face_after) { s->view = V_FACE; s->face_after = 0; }
         s->leaving_until = 0;
         if (s->mp_gave) { s->mp_gave = 0; s->view = V_FACE; }   /* (the music page given back: the face under the app) */
         if (eq(pkg, home_app(s))) s->own_asked = 0;             /* (the home app back: it comes back again after this) */
@@ -489,7 +506,7 @@ void scene_top(struct scene *s, const char *pkg, long long now)
     if (!was_home && h[0] && !s->home_broken && !s->own_asked && now >= s->want_home_until && now >= s->leaving_until && !drawer_open(s)) {   /* (not over an app on its way) */
         if (now - s->relaunch[2] > 60000) {
             s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
-            launch(s, h, NULL);
+            launch(s, h, "contract:");
         } else {                                                /* the face meanwhile; again once a minute is past */
             send(s, "log %s keeps leaving: the face stays a while", h);
             if (!s->home_retry_at) s->home_retry_at = s->relaunch[2] + 60001;
@@ -502,7 +519,7 @@ static int by_label(const void *a, const void *b) { return strcasecmp(((const st
 
 void scene_apps(struct scene *s, struct ui_app *apps, int n)
 {
-    for (int i = 0; i < s->napps; i++) free(s->apps[i].icon.px);
+    for (int i = 0; i < s->napps; i++) { free(s->apps[i].icon.px); free(s->apps[i].cfg); }
     free(s->apps);
     if (n > 0) qsort(apps, (size_t)n, sizeof *apps, by_label);
     s->apps = apps; s->napps = n;
@@ -512,6 +529,10 @@ void scene_apps(struct scene *s, struct ui_app *apps, int n)
         for (char *c = l; *c; c++) if ((unsigned char)*c < 0x20 || *c == 0x7F) *c = ' ';
         if (strpbrk(apps[i].pkg, "\t\n\r ")) continue;
         send(s, "app %s\t%s\t%d", apps[i].pkg, l, apps[i].system);
+        for (char *c = apps[i].cfg, *e; c && *c; c = e + 1) {  /* its own settings (android.c read_cfg): whole lines, past send's 600 */
+            if (!(e = strchr(c, '\n'))) break;
+            *e = 0; if (s->p->send) s->p->send(s->ctx, c); *e = '\n';
+        }
     }
     send(s, "apps.");
 }
@@ -626,8 +647,9 @@ void scene_touch(struct scene *s, int ev, int x, int y, long long now)
             return;
         }
         if (s->dragging) { act(s, s->pact, s->parg, EV_DRAG); return; }
-        /* up on the open drawer, not along its apps: it goes with the finger */
-        if (drawer_open(s) && !s->sc_drag && dy < -TAP_PX && abs(dy) > abs(dx) && (!s->sc || s->sc->axis)) {
+        /* up on the open drawer, from anywhere on it or under it (its apps row too: along it the row scrolls, up it
+         * shuts): it goes with the finger */
+        if (drawer_open(s) && !s->sc_drag && dy < -TAP_PX && abs(dy) > abs(dx) && (!s->sc || !s->sc->axis)) {
             s->edge = 1; s->pressed = 0; drawer_pull(s, s->y0, TOUCH_DOWN); drawer_pull(s, y, TOUCH_MOVE);
             return;
         }
@@ -796,7 +818,7 @@ struct rect scene_prepare(struct scene *s, long long now, int *next_ms)
         if (h[0] && is_home(s->top) && !s->own_asked) {
             if (!drawer_open(s) && !on_its_way(s) && now >= s->want_home_until) {
                 s->relaunch[2] = s->relaunch[1]; s->relaunch[1] = s->relaunch[0]; s->relaunch[0] = now;
-                launch(s, h, NULL);
+                launch(s, h, "contract:");
             } else s->home_retry_at = now + 1000;               /* (not now: the drawer out, an app on its way: soon) */
         }
         if (s->home_broken && !s->home_retry_at) {             /* (not set again by a launch that failed at once) */
@@ -907,7 +929,7 @@ static void home_apply(struct scene *s)
     const char *h = home_app(s);
     home_new = 0; s->own_asked = 0;                             /* (a new choice: its app, and back when it leaves) */
     s->mp_app[0] = 0;                                           /* (the music page over the old one: no giving that back) */
-    if (h[0] && !eq(s->top, h)) launch(s, h, NULL);
+    if (h[0] && !eq(s->top, h)) launch(s, h, "contract:");
     else if (!h[0] && !is_home(s->top)) go_home(s, V_FACE);
 }
 
@@ -915,7 +937,7 @@ static void start_home(struct scene *s)
 {
     const char *h = home_app(s);
     if (h[0] && is_home(s->top) && !drawer_open(s) && s->view == V_FACE) {   /* at start: the home app first */
-        s->relaunch[0] = s->now; launch(s, h, NULL);
+        s->relaunch[0] = s->now; launch(s, h, "contract:");
     }
 }
 
@@ -948,6 +970,7 @@ void scene_msg(struct scene *s, const char *line, long long now)
     else if (eq(cmd, "mute")) { if (atoi(a) != s->mute) scene_active(s, "mic %s", atoi(a) ? "off" : "on"); s->mute = atoi(a); }
     else if (eq(cmd, "dnd")) { if (atoi(a) != s->dnd) scene_active(s, "Do not disturb %s", atoi(a) ? "on" : "off"); s->dnd = atoi(a); }
     else if (eq(cmd, "oobe")) s->oobe = atoi(a);
+    else if (eq(cmd, "relist")) { if (s->p->apps) s->p->apps(s->ctx); }   /* an app installed or removed: scene_apps follows */
     else if (eq(cmd, "mpage")) { int v = atoi(a); s->mpage = v == MP_FACE || v == MP_HOME ? v : MP_OFF; }
     else if (eq(cmd, "h12")) s->h12 = atoi(a);
     else if (eq(cmd, "ck")) {                                   /* the screen saver: on, the timeout (min, 0 never) */
@@ -971,8 +994,14 @@ void scene_msg(struct scene *s, const char *line, long long now)
         snprintf(kiosk, sizeof kiosk, "%s", a);
         if (!eq(was, home_app(s))) { s->home_broken = 0; s->home_retry_at = 0; s->home_retry_ms = 0; }
         if (home_known && !home_chosen && !eq(was, home_app(s))) { home_new = 1; home_apply(s); }
+        kiosk_over_home(s, now);                                /* (told after the home choice: in front already) */
     }
     else if (eq(cmd, "timers")) snprintf(s->timers, sizeof s->timers, "%s", a);
+    else if (eq(cmd, "claim")) {                               /* the home app: what it draws itself while in front */
+        char pkg[96] = ""; int m = 0;
+        if (sscanf(a, "%95s %d", pkg, &m) == 2) { snprintf(s->claim_pkg, sizeof s->claim_pkg, "%s", pkg); s->claim_mask = m; }
+    }
+    else if (eq(cmd, "screens")) snprintf(s->screens, sizeof s->screens, "%s", a);   /* its screens' names, tab-separated */
     else if (eq(cmd, "peer")) snprintf(s->peer, sizeof s->peer, "%s", a);
     else if (eq(cmd, "lg")) snprintf(s->lang, sizeof s->lang, "%s", eq(a, "-") ? "" : a);
     else if (eq(cmd, "tz")) { if (a[0]) setenv("TZ", a, 1); else unsetenv("TZ"); tzset(); }
@@ -1012,6 +1041,7 @@ void scene_msg(struct scene *s, const char *line, long long now)
         if (!home_known) { home_known = 1; start_home(s); }
         else if (!eq(was, h)) { home_new = 1; home_apply(s); }  /* picked on the page: it applies now */
         else if (s->home_broken) { s->home_broken = 0; s->home_retry_at = 0; s->home_retry_ms = 0; home_new = 1; home_apply(s); }   /* the same again: tried again */
+        kiosk_over_home(s, now);                                /* (Kiosk Satellite in front at the UI's start) */
     } else if (!words_msg(s, cmd, a)) music_msg(s, cmd, a);
 }
 

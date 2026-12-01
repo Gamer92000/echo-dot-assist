@@ -12,7 +12,9 @@
  *   accept   callee -> caller   its audio port and ephemeral key: both sides derive the call's key, audio flows
  *   refuse   callee -> caller   with a reason (busy, Drop In off, do not disturb, muted, not answered)
  *   bye      either             sent three times
- * payload: kind call_id[8] port[2] epk[32] len reason[len]
+ * payload: kind call_id[8] port[2] epk[32] len reason[len] [caps]
+ * caps (invite, accept; older builds send none and ignore it): CAP_SHOWS this Echo puts the other side's picture on its
+ * screen (video.c), CAP_SENDS it has a camera.  A picture goes only to an Echo that said CAP_SHOWS.
  * The call's key: BLAKE2b keyed with a key every member derives from K, over the X25519 of the two ephemeral keys, the
  * call id and both ids.  Recorded calls stay closed to whoever gets K later.
  *
@@ -34,6 +36,8 @@
 #include "call.h"
 #include "core.h"
 #include "ws.h"
+#include "video.h"
+#include "camera.h"
 #include "../third_party/monocypher.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -66,6 +70,32 @@ const char *const dropin_results[DROPIN_NRESULTS] = { "connected", "ringing", "b
 static pthread_mutex_t dl = PTHREAD_MUTEX_INITIALIZER;   /* everything below; taken after core_lock, before arb's */
 static atomic_int notify;                                 /* the loop tells the core (core_dropin): callers may hold core_lock */
 static int sock = -1, running, enabled = 1, ask;
+/* Video (Echo Shows, docs/video-dropin.md): the camera's H.264 (camera.c's stream, the red dot on while it sends) to an
+ * Echo that shows it, over the same UDP port and key, while the setting "camera" is on and the lens open:
+ *   "HMV1" call_id[8] dir vseq[4] enc(frame u32, frag u8, nfrag u8, type u8, pts u64 LE, data) mac[16]
+ * nonce = call_id dir vseq 'V' (byte 13: audio's nonces have it 0).  A frame in up to VFRAG_MAX fragments of VFRAG;
+ * the codec config goes inline ahead of every key frame, so a lost one costs at most a second (the encoder's key
+ * frame interval).  The receiver puts together one frame at a time: a newer frame's fragment drops the one unfinished,
+ * and after a loss only a key frame starts the picture again (no broken pictures). */
+enum { CAP_SHOWS = 1, CAP_SENDS = 2 };
+#define VFRAG     1150                  /* a fragment's data: 1150 + 15 + 17 + 16 + UDP/IP stays under 1280 */
+#define VFRAG_MAX 255
+#define VFRAME_MAX (VFRAG * VFRAG_MAX)
+/* The frosted start, as stock's Drop In: whoever is dropped in on has a moment before they are seen.  Kept by the
+ * Echo called, whose camera it is: a call nobody here answered (drop_in_answer "at once", from another Echo or from
+ * Home Assistant) sends no picture for FROST_MS from the moment it went live; one a person answered (the button, the
+ * screen, "answer") sends at once, and so does the caller, who asked.  The camera starts with the call all the same
+ * (its red dot on: whoever is here sees that pictures are about to leave) and what it makes meanwhile is dropped
+ * here: so the call has the camera before anyone else asks for it (Home Assistant's still of the same camera took
+ * it in those seconds, and the call had none), and its first picture is there at the moment, not a camera's start
+ * (some 3 s on a Show) after it.  After the hold the picture starts at a key frame, its codec config with it.  The viewer adds its own blur on top where it is an Echo
+ * (video.c, cam.c's HMCAM_BLUR_MS: 3 s frosted, the last second clearing).  The sender's hold is what counts: a
+ * viewer of another build, or Home Assistant's card, may show what comes as it comes */
+#define FROST_MS  4000
+static int frost_ms = FROST_MS;         /* HASSMIC_DROPIN_FROST_MS (tests) */
+#define CALL_KBPS 1000                  /* the camera in a call between Echos (the integration's stream: 1500): unmeasured
+                                         * on two Shows at once; every fragment of a key frame must arrive */
+static pthread_cond_t live_cond = PTHREAD_COND_INITIALIZER;     /* (dl) a call went live: video_sender looks */
 static uint16_t my_port;
 static uint8_t self_id[8];
 static struct {
@@ -76,10 +106,19 @@ static struct {
     uint32_t ip; uint16_t port;                         /* the other Echo's audio address (network byte order ip) */
     uint8_t esk[32], epk[32], key[32];
     long long since, sig_at, rx_at, live_at;
+    long long seen_at;                                  /* from when this side's picture may leave (the frosted start) */
     int media;                                          /* call.c's generation while connected, -1 before */
+    int ha;                                             /* the far end is Home Assistant (web.c GET /api/call): no
+                                                         * messages, PCM frames through ha_out and dropin_ha_in */
+    uint32_t ha_seq;                                    /* the next frame's number from Home Assistant */
+    int peer_caps;                                      /* what the other Echo said it can (CAP_*), 0 an older build */
+    uint32_t vtx_seq; unsigned vframes_in, vframes_out, vbroken;
     /* the frames taken (on_audio): the newest number, and a bit per number RX_WIN back from it (bit 0 the newest) */
     uint32_t rx_hi, rx_seen; int rx_any;
 } c = { .media = -1 };
+/* Home Assistant's call (dropin_ha_*): this side's frames for web.c to take, 1 s; behind that, the oldest go (dl) */
+#define HAQ 50
+static uint8_t ha_out[HAQ][CALL_PCM_BYTES]; static unsigned ha_out_in, ha_out_out;
 /* call.c's jitter buffer is 32 frames: a frame further back is dropped there all the same */
 #define RX_WIN 32
 static struct { int left; long long at; uint8_t to[8]; uint8_t p[ARB_MSG_MAX]; size_t n; } bye;
@@ -160,11 +199,13 @@ static size_t msg(uint8_t *p, int kind, const char *reason)
     memcpy(p + n, c.epk, 32); n += 32;
     p[n++] = (uint8_t)l;
     if (l) { memcpy(p + n, reason, l); n += l; }
+    if (kind == M_INVITE || kind == M_ACCEPT) p[n++] = (uint8_t)((video_present() ? CAP_SHOWS : 0) | (camera_present() ? CAP_SENDS : 0));
     return n;
 }
 
 static void send_msg(int kind, const char *reason)
 {
+    if (c.ha) return;                                   /* Home Assistant's call has no Echo to tell */
     uint8_t p[ARB_MSG_MAX]; size_t n = msg(p, kind, reason);
     if (arb_tell(c.peer, p, n)) fprintf(stderr, "drop in: cannot send (no network)\n");
 }
@@ -194,12 +235,18 @@ static int derive(const uint8_t peer_epk[32])
 }
 
 static void send_audio(const uint8_t *frame, size_t len, uint32_t seq, void *arg);
+static void send_ha(const uint8_t *frame, size_t len, uint32_t seq, void *arg);
 
-static void go_live(long long now)
+/* SEEN: the picture may go at once (the caller, or a callee a person answered); else frost_ms on */
+static void go_live(long long now, int seen)
 {
     ev_push(DROPIN_LIVE, c.node, c.outgoing, c.outgoing ? DROPIN_R_CONNECTED : -1, 0);
     c.state = DROPIN_LIVE; c.live_at = c.rx_at = now; c.rx_any = 0; c.rx_seen = 0;
-    c.media = call_begin(CALL_DROPIN, CALL_CODEC_OPUS, send_audio, NULL);
+    c.seen_at = now + (seen || c.outgoing ? 0 : frost_ms);
+    c.media = c.ha ? call_begin(CALL_DROPIN, CALL_CODEC_PCM, send_ha, NULL)
+                   : call_begin(CALL_DROPIN, CALL_CODEC_OPUS, send_audio, NULL);
+    if (c.outgoing && !c.rang && !c.ha) video_blur(c.gen, frost_ms);
+    pthread_cond_broadcast(&live_cond);
     fprintf(stderr, "drop in: connected with %s\n", c.node);
 }
 
@@ -207,6 +254,9 @@ static void go_live(long long now)
 static void end_call(const char *why, int tell, int result)
 {
     if (c.state == DROPIN_IDLE) return;
+    video_stop(c.gen);                                  /* the other side's picture goes with the call, every way it ends */
+    if (c.state == DROPIN_LIVE && !c.ha && (c.vframes_in || c.vframes_out))
+        fprintf(stderr, "drop in: pictures: %u sent, %u shown, %u lost on the way\n", c.vframes_out, c.vframes_in, c.vbroken);
     ev_push(DROPIN_IDLE, "", c.outgoing, c.state == DROPIN_CALLING && c.outgoing ? result : -1, 0);
     if (c.state == DROPIN_LIVE) {
         struct call_stats st; call_stats(&st); call_end(c.media); c.media = -1;
@@ -215,12 +265,12 @@ static void end_call(const char *why, int tell, int result)
                 st.lost, st.late, st.gap_max);
     }
     else fprintf(stderr, "drop in: %s %s: %s\n", c.outgoing ? "call to" : "call from", c.node, why);
-    if (tell) {
+    if (tell && !c.ha) {
         bye.n = msg(bye.p, M_BYE, why); memcpy(bye.to, c.peer, 8);
         arb_tell(bye.to, bye.p, bye.n); bye.left = 2; bye.at = now_ms();
     }
     memcpy(ended[ended_n++ % 4], c.id, 8);
-    c.state = DROPIN_IDLE; c.gen++; c.keyed = 0; c.rang = 0;
+    c.state = DROPIN_IDLE; c.gen++; c.keyed = 0; c.rang = 0; c.ha = 0;
     /* The claim (call.h) stays Drop In's until the core has heard "idle" (tell_core): let go here, a plugin's call
      * could begin in the 20 ms before the loop tells the core, and this call's "idle" then took the ring, the sounds,
      * the screen and the music's pause away from it while it rang or heard the room (C1 of a review of fc43c40) */
@@ -231,7 +281,9 @@ static void end_call(const char *why, int tell, int result)
 static void fresh_call(const uint8_t peer[8], const char *node, uint32_t ip, int outgoing)
 {
     memset(&c.id, 0, sizeof c.id);
-    c.outgoing = outgoing; c.gen++; c.keyed = 0; c.rang = 0; c.invited = 0;
+    c.outgoing = outgoing; c.gen++; c.keyed = 0; c.rang = 0; c.invited = 0; c.ha = 0; c.ha_seq = 0;
+    ha_out_in = ha_out_out = 0;
+    c.peer_caps = 0; c.vtx_seq = 0; c.vframes_in = c.vframes_out = c.vbroken = 0;
     memcpy(c.peer, peer, 8); snprintf(c.node, sizeof c.node, "%s", node); c.ip = ip; c.port = 0;
     ws_random(c.esk, 32); crypto_x25519_public_key(c.epk, c.esk);
     c.since = c.sig_at = now_ms();
@@ -347,17 +399,26 @@ void dropin_hangup(const char *why)
     pthread_mutex_unlock(&dl);
 }
 
-static void answer(void)              /* dl held: the callee takes a ringing call */
+static void answer(int person)        /* dl held: the callee takes a ringing call; PERSON: someone here answered it */
 {
     send_msg(M_ACCEPT, NULL);
-    go_live(now_ms());
+    go_live(now_ms(), person);
+    if (!person && frost_ms > 0) fprintf(stderr, "drop in: no picture from here for %d ms: nobody answered\n", frost_ms);
+}
+
+int dropin_video_ok(int gen)
+{
+    pthread_mutex_lock(&dl);
+    int ok = c.state == DROPIN_LIVE && c.gen == gen && now_ms() >= c.seen_at;
+    pthread_mutex_unlock(&dl);
+    return ok;
 }
 
 int dropin_answer(void)
 {
     pthread_mutex_lock(&dl);
     int st = c.state;
-    if (st == DROPIN_RINGING) answer();
+    if (st == DROPIN_RINGING) answer(1);
     pthread_mutex_unlock(&dl);
     return st == DROPIN_RINGING;
 }
@@ -366,7 +427,7 @@ int dropin_button(void)
 {
     pthread_mutex_lock(&dl);
     int st = c.state;
-    if (st == DROPIN_RINGING) answer();
+    if (st == DROPIN_RINGING) answer(1);
     else if (st) end_call("action button", 1, DROPIN_R_CANCELLED);
     pthread_mutex_unlock(&dl);
     return st != DROPIN_IDLE;
@@ -378,6 +439,7 @@ void dropin_message(const unsigned char from[8], const char *node, unsigned ip, 
     if (n < 44 || n < (size_t)44 + p[43]) return;
     kind = p[0]; memcpy(id, p + 1, 8); port = p[9] | p[10] << 8; memcpy(epk, p + 11, 32);
     snprintf(reason, sizeof reason, "%.*s", p[43], (const char *)p + 44);
+    int caps = n > (size_t)44 + p[43] ? p[44 + p[43]] : 0;
     for (char *q = reason; *q; q++) if ((unsigned char)*q < 0x20) *q = ' ';
     /* before dl: core_lock comes first */
     const char *no = kind == M_INVITE ? core_call_refusal(1) : NULL;
@@ -404,13 +466,13 @@ void dropin_message(const unsigned char from[8], const char *node, unsigned ip, 
             break;
         } }
         fresh_call(from, node, ip, 0);
-        memcpy(c.id, id, 8); c.port = htons((uint16_t)port);
+        memcpy(c.id, id, 8); c.port = htons((uint16_t)port); c.peer_caps = caps;
         if (derive(epk)) { send_to(from, id, M_REFUSE, "no key"); c.state = DROPIN_IDLE; break; }
         /* (taken between the look above and here: refused as busy, as above) */
         if (call_claim(CALL_DROPIN)) { c.keyed = 0; crypto_wipe(c.key, sizeof c.key); send_to(from, id, M_REFUSE, "busy in another Drop In"); break; }
         if (ask) { c.state = DROPIN_RINGING; ev_push(DROPIN_RINGING, c.node, 0, -1, 0);
                    fprintf(stderr, "drop in: %s calls, ringing until the action button\n", node); send_msg(M_RINGING, NULL); }
-        else { fprintf(stderr, "drop in: %s drops in\n", node); answer(); }
+        else { fprintf(stderr, "drop in: %s drops in\n", node); answer(0); }
         break;
     case M_RINGING:
         if (same && c.outgoing && c.state == DROPIN_CALLING) {
@@ -420,9 +482,9 @@ void dropin_message(const unsigned char from[8], const char *node, unsigned ip, 
         break;
     case M_ACCEPT:
         if (!same || !c.outgoing || c.state != DROPIN_CALLING) break;
-        c.port = htons((uint16_t)port); c.ip = ip;
+        c.port = htons((uint16_t)port); c.ip = ip; c.peer_caps = caps;
         if (!port || derive(epk)) { end_call("no key", 1, DROPIN_R_FAILED); break; }
-        go_live(now);
+        go_live(now, 1);
         break;
     case M_REFUSE:
         if (same && c.outgoing && c.state == DROPIN_CALLING) {
@@ -486,6 +548,88 @@ static void on_audio(const uint8_t *p, size_t n, const struct sockaddr_in *from)
     call_rx(media, seq, frame, n - 17 - 16);
 }
 
+/* ---------------------------------------------------------------- Home Assistant as the far end (web.c /api/call) */
+
+/* A call from Home Assistant (Echo Local's call card, docs/video-dropin.md in the fork that had it first): web.c's
+ * connection is the far end.  It rings or connects as a call from an Echo does (ask), the core shows it the same
+ * (core_call, peer "home-assistant"), and call.c carries its audio as for a plugin's call: PCM frames after the
+ * gate and the gain (CALL_CODEC_PCM), which web.c seals onto the connection, and the frames from it into call.c's
+ * jitter buffer.  The connection's frames, silence too, are its keepalive (LOST_MS) */
+
+/* call.c's sending side for Home Assistant's call: tx_mu held, takes dl, never calls into call.c */
+static void send_ha(const uint8_t *frame, size_t len, uint32_t seq, void *arg)
+{
+    (void)seq; (void)arg;
+    if (len != CALL_PCM_BYTES) return;
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.state == DROPIN_LIVE) {
+        if (ha_out_in - ha_out_out >= HAQ) ha_out_out++;
+        memcpy(ha_out[ha_out_in++ % HAQ], frame, CALL_PCM_BYTES);
+    }
+    pthread_mutex_unlock(&dl);
+}
+
+int dropin_ha_begin(char *err, size_t errsz)
+{
+    if (!running) { snprintf(err, errsz, "Drop In is not running on this Echo"); return -1; }
+    const char *no = core_call_refusal(1);                  /* before dl: core_lock comes first */
+    uint8_t none[8] = { 0 }; int gen = -1;
+    pthread_mutex_lock(&dl);
+    int other = call_claimed() != CALL_NOBODY && call_claimed() != CALL_DROPIN;
+    if (!enabled) snprintf(err, errsz, "Drop In is off there");
+    else if (no) snprintf(err, errsz, "%s", no);
+    else if (c.state || other) snprintf(err, errsz, "busy in another call");
+    else if (call_claim(CALL_DROPIN)) snprintf(err, errsz, "busy in another call");
+    else {
+        fresh_call(none, "home-assistant", 0, 0);
+        c.ha = 1; c.keyed = 1; ws_random(c.id, 8);
+        gen = c.gen;
+        c.rx_at = now_ms();
+        if (ask) { c.state = DROPIN_RINGING; ev_push(DROPIN_RINGING, c.node, 0, -1, 0);
+                   fprintf(stderr, "drop in: Home Assistant calls, ringing until the action button\n"); }
+        else { fprintf(stderr, "drop in: Home Assistant drops in\n"); answer(0); }
+    }
+    if (gen < 0) fprintf(stderr, "drop in: call from Home Assistant refused: %s\n", err);
+    pthread_mutex_unlock(&dl);
+    return gen;
+}
+
+int dropin_ha_state(int gen)
+{
+    pthread_mutex_lock(&dl);
+    int st = c.ha && c.gen == gen ? c.state : DROPIN_IDLE;
+    pthread_mutex_unlock(&dl);
+    return st;
+}
+
+int dropin_ha_out(int gen, int16_t pcm[CALL_FRAME])
+{
+    int r = 0;
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.gen == gen && ha_out_out != ha_out_in) { memcpy(pcm, ha_out[ha_out_out++ % HAQ], CALL_PCM_BYTES); r = 1; }
+    pthread_mutex_unlock(&dl);
+    return r;
+}
+
+void dropin_ha_in(int gen, const int16_t pcm[CALL_FRAME])
+{
+    int media = -1; uint32_t seq = 0;
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.gen == gen) {
+        c.rx_at = now_ms();                             /* ringing too: it is still there */
+        if (c.state == DROPIN_LIVE) { media = c.media; seq = c.ha_seq++; }
+    }
+    pthread_mutex_unlock(&dl);
+    if (media >= 0) call_rx(media, seq, (const uint8_t *)pcm, CALL_PCM_BYTES);
+}
+
+void dropin_ha_end(int gen, const char *why)
+{
+    pthread_mutex_lock(&dl);
+    if (c.ha && c.gen == gen) end_call(why, 0, -1);
+    pthread_mutex_unlock(&dl);
+}
+
 /* ---------------------------------------------------------------- the loop: audio in, retries, timeouts */
 
 static void tick(void)
@@ -501,7 +645,8 @@ static void tick(void)
         break;
     case DROPIN_RINGING:
         if (now - c.since > RING_MS) { send_msg(M_REFUSE, "not answered"); end_call("not answered", 0, -1); }
-        else if (now - c.sig_at > CALLER_MS) end_call("the caller gave up", 0, -1);
+        /* (Home Assistant sends no invites: its call ends by dropin_ha_end, the card's websocket closed, or RING_MS) */
+        else if (!c.ha && now - c.sig_at > CALLER_MS) end_call("the caller gave up", 0, -1);
         break;
     case DROPIN_LIVE:
         if (now - c.rx_at > lost_ms) {
@@ -514,6 +659,127 @@ static void tick(void)
     pthread_mutex_unlock(&dl);
 }
 
+/* ---------------------------------------------------------------- video between Echo Shows */
+
+/* The call's picture in: one frame put together at a time (the loop thread's own state) */
+static struct { uint32_t id; int n, got, type, any, need_key; long long pts; size_t len; uint8_t have[VFRAG_MAX]; } vin;
+static uint8_t vbuf[VFRAME_MAX];
+
+static void on_video(const uint8_t *p, size_t n)
+{
+    uint8_t nonce[24] = { 0 }, pt[15 + VFRAG];
+    if (n < 17 + 15 + 1 + 16 || n > 17 + 15 + VFRAG + 16) return;
+    /* HASSMIC_DROPIN_VIDEO_LOSS=<n>: every n-th fragment dropped here, for the PC's test of the picture's recovery */
+    { static int every = -1, k; if (every < 0) every = getenv("HASSMIC_DROPIN_VIDEO_LOSS") ? atoi(getenv("HASSMIC_DROPIN_VIDEO_LOSS")) : 0;
+      if (every > 0 && ++k % every == 0) return; }
+    pthread_mutex_lock(&dl);
+    if (c.state != DROPIN_LIVE || !c.keyed || c.ha || memcmp(p + 4, c.id, 8) || p[12] != (uint8_t)c.outgoing) { pthread_mutex_unlock(&dl); return; }
+    memcpy(nonce, p + 4, 13); nonce[13] = 'V';
+    if (crypto_aead_unlock(pt, p + n - 16, c.key, nonce, p, 17, p + 17, n - 17 - 16)) { pthread_mutex_unlock(&dl); return; }
+    int gen = c.gen;
+    pthread_mutex_unlock(&dl);
+    static int vin_gen = -1;
+    if (gen != vin_gen) { memset(&vin, 0, sizeof vin); vin.need_key = 1; vin_gen = gen; }   /* a new call: from a key frame */
+    size_t dl_ = n - 17 - 16 - 15;
+    uint32_t id = (uint32_t)pt[0] | (uint32_t)pt[1] << 8 | (uint32_t)pt[2] << 16 | (uint32_t)pt[3] << 24;
+    int frag = pt[4], nf = pt[5], type = pt[6];
+    long long pts = 0; for (int i = 0; i < 8; i++) pts |= (long long)pt[7 + i] << (8 * i);
+    if (!nf || frag >= nf || (type != CAM_KEY && type != CAM_FRAME)) return;
+    if (!vin.any || id != vin.id) {
+        if (vin.any && (int32_t)(id - vin.id) < 0) return;                 /* a late fragment of an older frame */
+        if (vin.any && vin.got < vin.n) { vin.need_key = 1; pthread_mutex_lock(&dl); c.vbroken++; pthread_mutex_unlock(&dl); }
+        if (vin.any && (uint32_t)(id - vin.id) > 1 && !vin.need_key) { vin.need_key = 1; pthread_mutex_lock(&dl); c.vbroken++; pthread_mutex_unlock(&dl); }
+        vin.id = id; vin.n = nf; vin.got = 0; vin.type = type; vin.pts = pts; vin.len = 0; vin.any = 1;
+        memset(vin.have, 0, sizeof vin.have);
+    }
+    if (nf != vin.n || vin.have[frag]) return;
+    vin.have[frag] = 1; vin.got++;
+    memcpy(vbuf + (size_t)frag * VFRAG, pt + 15, dl_);
+    if (frag == nf - 1) vin.len = (size_t)frag * VFRAG + dl_;          /* the last fragment's size gives the frame's */
+    if (vin.got < vin.n) return;
+    if (vin.type == CAM_KEY) vin.need_key = 0;
+    if (vin.need_key) return;                                           /* a delta after a loss: wait for a key frame */
+    video_show(gen, vin.type, vin.pts, vbuf, vin.len);
+    pthread_mutex_lock(&dl); if (c.gen == gen) c.vframes_in++; pthread_mutex_unlock(&dl);
+}
+
+/* The call's picture out: the camera's stream while the call is live, the other Echo shows pictures, the setting is
+ * on and the lens open; tried again every 2 s (the setting switched on, the lens opened, a stream that had the camera) */
+static void *video_sender(void *arg)
+{
+    (void)arg;
+    static uint8_t config[4096]; size_t config_n = 0;
+    for (;;) {
+        pthread_mutex_lock(&dl);
+        while (c.state != DROPIN_LIVE || c.ha || !(c.peer_caps & CAP_SHOWS)) pthread_cond_wait(&live_cond, &dl);
+        int gen = c.gen;
+        pthread_mutex_unlock(&dl);
+        const char *why = "";
+        int cam = camera_present() ? camera_begin_call(&why, CALL_KBPS) : -1;
+        if (cam < 0) {
+            if (strcmp(why, "off") && strcmp(why, "covered") && strcmp(why, "absent") && why[0]) fprintf(stderr, "drop in: no picture in the call: %s\n", why);
+            for (int i = 0; i < 20; i++) {                               /* 2 s, or the call's end */
+                usleep(100000);
+                pthread_mutex_lock(&dl); int same = c.state == DROPIN_LIVE && c.gen == gen; pthread_mutex_unlock(&dl);
+                if (!same) break;
+            }
+            continue;
+        }
+        fprintf(stderr, "drop in: the camera's picture to the other Echo\n");
+        uint32_t fid = 0; config_n = 0; int held = 1;    /* held: the frosted start not over (from a key frame after it) */
+        for (;;) {
+            int t; long long pts; uint8_t *d = NULL; size_t len;
+            int g = camera_next(cam, &t, &pts, &d, &len, 200);
+            pthread_mutex_lock(&dl);
+            int same = c.state == DROPIN_LIVE && c.gen == gen && c.keyed;
+            uint8_t key[32], hdr[17]; struct sockaddr_in to;
+            if (same) {
+                memcpy(key, c.key, 32);
+                memcpy(hdr, "HMV1", 4); memcpy(hdr + 4, c.id, 8); hdr[12] = (uint8_t)!c.outgoing;
+                memset(&to, 0, sizeof to); to.sin_family = AF_INET; to.sin_addr.s_addr = c.ip; to.sin_port = c.port;
+            }
+            pthread_mutex_unlock(&dl);
+            if (!same || g < 0) { free(d); if (same) crypto_wipe(key, sizeof key); break; }
+            if (g == 0) { crypto_wipe(key, sizeof key); continue; }
+            if (t == CAM_CONFIG && len <= sizeof config) { memcpy(config, d, len); config_n = len; }
+            /* the frosted start: nothing leaves (nor shows in the corner as leaving) until it is over, then from a
+             * key frame, the config ahead of it as every key frame has it */
+            if (held) {
+                if (t != CAM_KEY || !dropin_video_ok(gen)) { free(d); crypto_wipe(key, sizeof key); continue; }
+                held = 0;
+                if (config_n) video_self(gen, CAM_CONFIG, pts, config, config_n);
+            }
+            video_self(gen, t, pts, d, len);                             /* what leaves, in this screen's corner */
+            if (t == CAM_CONFIG) { free(d); crypto_wipe(key, sizeof key); continue; }
+            /* the config ahead of every key frame: the receiver's decoder needs nothing else to start */
+            size_t total = len + (t == CAM_KEY ? config_n : 0);
+            if (total > VFRAME_MAX) { free(d); crypto_wipe(key, sizeof key); continue; }
+            uint8_t *f = d;
+            if (t == CAM_KEY && config_n) { f = malloc(total); if (!f) { free(d); crypto_wipe(key, sizeof key); continue; } memcpy(f, config, config_n); memcpy(f + config_n, d, len); }
+            int nf = (int)((total + VFRAG - 1) / VFRAG); fid++;
+            for (int i = 0; i < nf; i++) {
+                uint8_t pkt[17 + 15 + VFRAG + 16], pt[15 + VFRAG], nonce[24] = { 0 };
+                size_t off = (size_t)i * VFRAG, k = total - off < VFRAG ? total - off : VFRAG;
+                pthread_mutex_lock(&dl); uint32_t vs = c.vtx_seq++; pthread_mutex_unlock(&dl);
+                memcpy(pkt, hdr, 13); for (int b = 0; b < 4; b++) pkt[13 + b] = (uint8_t)(vs >> 8 * b);
+                for (int b = 0; b < 4; b++) pt[b] = (uint8_t)(fid >> 8 * b);
+                pt[4] = (uint8_t)i; pt[5] = (uint8_t)nf; pt[6] = (uint8_t)t;
+                for (int b = 0; b < 8; b++) pt[7 + b] = (uint8_t)((unsigned long long)pts >> 8 * b);
+                memcpy(pt + 15, f + off, k);
+                memcpy(nonce, pkt + 4, 13); nonce[13] = 'V';
+                crypto_aead_lock(pkt + 17, pkt + 17 + 15 + k, key, nonce, pkt, 17, pt, 15 + k);
+                if (sendto(sock, pkt, 17 + 15 + k + 16, 0, (struct sockaddr *)&to, sizeof to) < 0 && errno != EAGAIN) break;
+            }
+            pthread_mutex_lock(&dl); if (c.gen == gen) c.vframes_out++; pthread_mutex_unlock(&dl);
+            if (f != d) free(f);
+            free(d); crypto_wipe(key, sizeof key);
+        }
+        camera_end(cam);
+        video_self_stop(gen);                                            /* (the call's end stops it too) */
+    }
+    return NULL;
+}
+
 static void *loop(void *arg)
 {
     uint8_t buf[1500];
@@ -521,7 +787,7 @@ static void *loop(void *arg)
     for (;;) {
         struct pollfd pf = { sock, POLLIN, 0 }; struct sockaddr_in from; socklen_t fl = sizeof from; ssize_t n;
         if (poll(&pf, 1, 20) > 0 && (pf.revents & POLLIN) && (n = recvfrom(sock, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl)) > 0)
-            on_audio(buf, (size_t)n, &from);
+            { if (n >= 4 && !memcmp(buf, "HMV1", 4)) on_video(buf, (size_t)n); else on_audio(buf, (size_t)n, &from); }
         if (atomic_exchange(&notify, 0)) tell_core();
         tick();
     }
@@ -534,6 +800,7 @@ int dropin_start(int port)
     const char *times = getenv("HASSMIC_DROPIN_TIMES");
     if (!arb_running()) return -1;
     if (times) sscanf(times, "%d %d", &answer_ms, &lost_ms);
+    if (getenv("HASSMIC_DROPIN_FROST_MS")) frost_ms = atoi(getenv("HASSMIC_DROPIN_FROST_MS"));
     late_idle = getenv("HASSMIC_DROPIN_LATE_IDLE");
     arb_self(self_id);
     if ((sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0)) < 0) { perror("drop in: socket"); return -1; }
@@ -544,6 +811,7 @@ int dropin_start(int port)
     running = 1;
     if (pthread_create(&t, NULL, loop, NULL)) { running = 0; return -1; }
     pthread_detach(t);
+    if (camera_present() && !pthread_create(&t, NULL, video_sender, NULL)) pthread_detach(t);
     if (call_start()) fprintf(stderr, "drop in: no playout thread\n");
     fprintf(stderr, "drop in: port %d\n", port);
     return 0;

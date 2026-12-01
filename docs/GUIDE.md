@@ -172,6 +172,33 @@ certificate, but then anyone on your network could slip the Echo audio of their 
       has_value('sensor.kitchen_echo_next_timer') else 0 }}"
   ```
 
+### The Echo's own voice
+
+On an Echo Show 5, hassmic can speak with Fire OS's offline voice engine (Ivona), which the firmware carries without a
+voice: `tools/davs-fetch.py tts [voice|list]` fetches one from Amazon (public, no login: Nina, American English, is
+289 MB) and [docs/re-ivona.md](re-ivona.md) says where it goes on the Echo. Once one is there (the Voice settings show
+these only then):
+
+- **Say what went wrong** (on): a failed request is answered in words beside the red light, naming the part that
+  failed and, when Home Assistant names it, the service and how ("Sorry, I couldn't reach Oh lama.", "Sorry, Open A I
+  took too long to answer."); also when the wake word is heard while Home Assistant is not connected, or it does not
+  answer within 30 seconds. Quiet while muted or in Do not disturb.
+- **Replies in the Echo's own voice** (off): Home Assistant's replies spoken on the Echo from their text instead of
+  the audio of Home Assistant's text to speech, which is never downloaded: they start sooner (a fifth of a second
+  after Home Assistant has the answer) and need no text-to-speech engine. English voices read other languages with an
+  English accent. A long AI answer that Home Assistant streams: with the Echo as the voice assistant's text-to-speech,
+  each sentence is said the moment the AI has written it, so the answer starts while the rest is still being written;
+  with another text-to-speech (Piper, a cloud), the Echo says the whole answer once it is complete. The Echo learns
+  which it is after one such answer, and looks again every 20th, so after switching the text-to-speech to the Echo it
+  may take up to 20 long answers until they are spoken sentence by sentence. "Alexa, stop", the wake word and the
+  action button cut a streamed answer as any other; the rest of it is not said. Rarely, a `tts.speak` with the Echo's
+  voice for another speaker sent in the moment an answer starts streaming is said here instead, and that answer is
+  said whole at its end.
+- **The Echo's voice**: which installed voice speaks (about 5 s to switch). Alarm answers and Bluetooth
+  announcements use it too, and Home Assistant's Wyoming integration finds it (port 16710) as a text-to-speech
+  service, for the voice assistant and for `tts.speak` to any speaker; it takes text as it is written, each sentence
+  made as soon as it is complete.
+
 ## Wake word
 
 Three engines, picked under "Wake word" on the [settings page](#settings-page):
@@ -196,10 +223,10 @@ Amazon's English (US) "Computer", "Amazon" and "Ziggy" are one model that also k
 
 **The microWakeWord built into hassmic is deprecated.** The [microWakeWord plugin](#plugins) is the same engine in a
 sandbox of its own (a model file it reads can break the wake word and nothing else), and a later release takes the
-built-in one out. While the built-in engine listens, the Wake word page says so and Home Assistant's problem sensor
+built-in one out. While the built-in engine listens, the Listening & voice page says so and Home Assistant's problem sensor
 "Built-in microWakeWord is deprecated: move to its plugin" is on.
 
-**Move to the plugin** (the card on the Wake word page, wherever the built-in engine has models or listens): one
+**Move to the plugin** (the card on the Listening & voice page, wherever the built-in engine has models or listens): one
 button, and each step is shown as it is done. Plugins are switched on if they are off (the dialog says so first,
 and names the other plugins you have switched on, which start with them; Home Assistant reconnects once; if
 nothing gets installed, plugins are switched off again). The Echo fetches the **official** microWakeWord plugin
@@ -389,7 +416,7 @@ call: the action button, "<wake word>, stop", "<wake word>, hang up" (or "aufleg
 Music on the Echo pauses when a call connects (it does not resume by itself). The volume buttons work during a call; the wake word too, but not while the other side talks (its "Alexa" for its own
 Echo would wake this one).
 
-**Answering by voice.** "Answer calls by voice" (Voice page, Calls; off by default) lets "<wake word>, answer" pick
+**Answering by voice.** "Answer calls by voice" (Calls & Drop In page; off by default) lets "<wake word>, answer" pick
 up a call that rings on this Echo: a Drop In and a plugin's call (a phone's call over Bluetooth answers by voice
 anyway). The words, each alone after the wake word: "answer", "answer the call", "pick up", "accept"; "abnehmen",
 "annehmen", "rangehen"; "décroche", "réponds"; "contesta", "responde", "atiende"; "rispondi"; "opnemen", "neem op";
@@ -415,6 +442,18 @@ takes over at once. Measured on the Echo Dot 2, 3 and 5; run on the Echo Show 5;
 Echo Show 8 and Echo Input from their firmware, not tried yet. At the end of every call the log says what went to the
 other side (`call: sent ...`: which microphone, how much of the call this side talked, at what level in and out, the
 gain, and how much went out without being turned down).
+**Video between Echo Shows.** A call between two Echo Shows carries each one's camera to the other's screen, full
+screen, while that Show's **Camera: Home Assistant and video calls** setting is on and its lens open (its red dot
+shows while it sends). The camera serves one at a time: while a call has it, Home Assistant's live view of that Echo
+waits, and a call started while someone watches the live view gets its picture once they stop. An Echo without a screen is never sent a picture, and nothing changes for calls with a Dot. A lost bit of
+the picture on the way freezes it until the next whole picture comes (at most a second). The picture goes when the
+call ends, however it ends.
+- **Frosted at first**: a Show dropped in on that did not ring sends no picture for its first 4 seconds (its red dot
+  on meanwhile), and the Show that drops in then sees it blurred for 3 seconds more, clearing over the next, unless
+  that Show rang and someone answered it with its button. Whoever is dropped in on has a moment before they are
+  seen, as with Amazon's Drop In.
+- **Your own picture** is small in the bottom right corner while your Show sends its camera, mirrored as a mirror is:
+  it is what the other side gets.
 
 **Echo.** The Echo puts Amazon's audio front end into its call mode, whose echo canceller works on the other side's
 voice. What it leaves would still come back to the other Echo, so an Echo sends its room only while someone there
@@ -465,6 +504,37 @@ Bluetooth speaker) as read from their firmware, not tried on them yet ([docs/re-
 - **Sound**: wideband (HD voice, mSBC, 16 kHz) where the phone offers it, which most phones do; narrowband (CVSD,
   8 kHz) otherwise. Measured on the Echo Dot 2, Dot 3, Dot 5 and Echo Show 5; on the Echo 2nd gen, Echo Input, Echo
   Show 5 2nd gen and Echo Show 8 by the same chips, not tried there yet ([docs/re-hfp.md](re-hfp.md)).
+Whether someone here talks is decided by a speech detector (RNNoise), not by loudness: the Echo Show's microphone puts
+speech from across the room at its room's own noise level. **Quiet between words in calls** (settings page, under Drop
+In) sets how far the microphone goes down between them: Full (25 dB, the default), Light (10 dB: a little of the room's
+hiss in the pauses), or Off (the room all along, and the other side may hear itself faintly). It takes effect at once,
+in a running call too.
+
+### Drop In from Home Assistant (Echo Show)
+
+From a dashboard, with the Echo Local integration: the Echo Show's picture and sound in the browser, your
+microphone on the Echo. Add the card **Echo Drop In** (`type: custom:echo-local-call-card`, `entity:` the Echo's camera
+entity) and press **Drop In**.
+
+- **The Echo takes it like a Drop In from another Echo**: at once, or ringing until someone presses its button
+  ("Drop In answers"); Do not disturb, the microphone button and Drop In off refuse it. Its button, "stop" or "hang
+  up" ends it, as does **Hang up** in the card.
+- **The picture** comes while "Camera: Home Assistant and video calls" is on and the lens is open, with the red dot on the Echo's
+  screen; without it the call has sound only. A few hundred ms behind (the browser decodes the Echo's video itself),
+  where the camera entity's live view runs seconds behind. Unless the Echo rang and was answered with its button, it
+  sends no picture for its first 4 seconds and the card shows it frosted for 3 more, as between Shows; the Echo shows your picture as it comes (you called), and its own
+  small in its corner while it sends.
+- **Your microphone starts muted** in every call: the button over the picture (bottom left) turns it on and off, so
+  nothing of your room reaches the Echo until you press it.
+- **Your camera on the Echo's screen**: the **Camera** button beside it (Echo Shows that show a call's picture: the
+  Show 5 so far) sends this device's camera to the Echo, full screen there, your own picture small in the card's
+  corner. Off at the start of every call. Needs a browser that encodes H.264 with WebCodecs (Chrome, Edge, Safari,
+  the Companion app); the card says so where it cannot.
+- **Your microphone** needs Home Assistant opened over https (Nabu Casa, a proxy with a certificate) or in the
+  Companion app; otherwise the call is listen-only and the card says so. The picture needs a browser with WebCodecs
+  (Chrome, Edge, Safari 16.4 and later, the Companion app).
+- **Who may call**: anyone logged in to Home Assistant who sees the dashboard; not the Echos' own screens (the kiosk
+  users Echo Local makes). The call goes encrypted between Home Assistant and the Echo.
 
 ## Buttons and light ring
 
@@ -702,18 +772,18 @@ satellite of its own has to run without its microphone (as a display) while hass
   touch wakes it), what plays (tap it for the music) and the Echo's volume. Over an app, start the pull on the thin
   black strip along the top of the screen: the app never gets that touch, so it does not scroll or refresh. Pulled over
   an app, the drawer shows on a picture of it; close it (tap below it, or push it up) and the app is back as it was.
-- **The home app**: the settings page's **Screen** page picks what the Echo shows at start and brings back when it
+- **The home app**: the settings page's **Screen & apps** page picks what the Echo shows at start and brings back when it
   ends or crashes (three times a minute at most), but not while you have the face or the music open: Kiosk Satellite
   until you pick another (if it is installed), the face, or any app you installed. A new choice applies at once.
 - **Back**: over an app, swipe along the bottom edge (the light band), left or right.
-- **Brightness**: the settings page's **Screen** page and Home Assistant set it as a stock Echo Show's Display
+- **Brightness**: the settings page's **Screen & apps** page and Home Assistant set it as a stock Echo Show's Display
   settings do. **Screen brightness** holds one level, 47 % by default (what the Echo ran at before). **Adaptive
   brightness** follows the room's light on Amazon's own curve, which is dark: under about 5 lux the screen is barely lit,
   and it is near full brightness only from about 100 lux. **Adaptive brightness adjustment** moves that curve brighter (up
   to +100) or dimmer (down to −100), as the stock slider does with adaptive on. With Kiosk Satellite installed, the Echo
   switches off the app's own adaptive brightness (stopping the app for a moment), so these settings set the screen; switched
   on again in the app, it goes off again within seconds.
-- **Adaptive colour** (Echo Show 8 2nd gen): under **Screen**, **Brightness and colour** also has Amazon's
+- **Adaptive colour** (Echo Show 8 2nd gen): under **Screen & apps**, **Brightness and colour** also has Amazon's
   **Adaptive Color** setting. It warms the screen's white with the room's light, which can turn a dashboard yellow
   at night. It is **off by default**. Switch it on to follow the room's light again; your choice survives a restart.
   The switch shows the device's confirmed state, so a change can take a few seconds to appear. It is hidden while
@@ -767,11 +837,59 @@ Until then those tabs say how to connect. A Music Assistant behind a proxy that 
 checked as for Home Assistant's media ("Check HTTPS certificates"). `http://` and `https://` of one host are two
 addresses: switching between them takes the token again.
 
+## Clock and alarms
+
+**Alarms** ring on the Echo itself, on its own clock (which Home Assistant sets; until it has, none rings), with or
+without Home Assistant. Home Assistant has no alarms of its own.
+
+- **By voice** ("Answer alarm requests on the Echo", off by default; switch it on on the settings page): "<wake word>, set an alarm for 7 AM", "wake me up
+  at 6:30 tomorrow", "set an alarm for quarter to 8", "set an alarm for 6:45 on weekdays", "wake me up every day at
+  7", "set an alarm every Monday and Friday at 5:30", "wake me up in 20 minutes", "what alarms do I have", "when is my
+  alarm", "change my alarm to 6:30" (the next one, its days kept), "cancel my alarm" (the next one), "cancel the 7 AM alarm",
+  "cancel all alarms". A time without AM or PM is
+  the next time it comes ("7" said at 2 PM is 7 PM today), with a day said the morning. The Echo answers these itself
+  and Home Assistant never sees them; the answer is spoken through `assist_satellite.announce`, which needs "Allow the
+  device to perform Home Assistant actions" ticked in the device's options in Home Assistant, and shows on an Echo
+  Show's screen. Without that permission the Echo would cancel the run and say nothing, which is why it is off by default.
+  English sentences; "snooze" and "stop" in any case. Requests about an alarm system ("disarm the alarm", "arm the
+  alarm system", "is the alarm on", "the smoke alarm") stay Home Assistant's.
+- **On the settings page** ("Alarms & timers"): the list, Add, Edit (time, the days it repeats on, a label), a switch to
+  turn one off, Delete; Snooze and Stop while one rings.
+- **From Home Assistant** ("Alarms" in Features is on by default): `esphome.<node>_set_alarm` (time "07:30", "7:30
+  pm" or "in 20 minutes"; days "weekdays", "weekends", "daily", "mon, fri" or empty for once; a label) and
+  `esphome.<node>_delete_alarm` (which: "next", "all", its id or its time), for automations and AI agents' tools.
+  Like Drop In, the actions are taken only from the Home Assistant that holds the Echo's encryption key.
+  Entities: "Next alarm" (a timestamp: a dashboard counts down to it, a trigger "10 minutes before" turns the lights
+  on), "Alarms" (the list), "Alarm ringing", the button "Snooze alarm", and the event entity "Alarm" with the types
+  `ringing`, `snoozed`, `stopped`, `rang_out`, `set`, `deleted`, `not_understood`. "Stop ringing" stops alarms too.
+
+A ringing alarm:
+
+| | Snooze | Stop |
+|---|---|---|
+| Voice | "<wake word>, snooze" | "<wake word>, stop", "cancel the alarm" |
+| Echo Dot | a volume key ("Volume keys while an alarm rings": Snooze) | the action button |
+| Echo Show | a volume key | both volume keys together, **Stop** on the screen |
+| Home Assistant | "Snooze alarm" | "Stop ringing", the media player's stop |
+
+Snooze snoozes the alarms only: a timer that rings along with one keeps ringing until it is stopped.
+
+It plays "Alarm sound" (Alexa's alarm tone; Alexa's timer tone, the beep, or the sound uploaded for timers), starts at
+a fifth of the timer volume and comes up to it over "Alarms start quietly" (30 s), and stays there. For heavy sleepers,
+"Unanswered alarms get louder" (off by default) adds that many points of volume a minute while nobody answers it, up
+to the loudest the Echo plays (music and replies keep their own volume meanwhile, and everything is as before once it
+is stopped or snoozed). It
+rings for "Alarms ring for" (10 min; all the way left: until stopped) and snoozes for "Snooze" (9 min). It rings in Do not disturb too. A once alarm
+that was stopped or rang out turns itself off; a repeating one goes on to its next day. One missed by a restart (an
+update) less than 5 minutes ago still rings after it. "Clock": 7:30 AM or 07:30, automatic by the time zone.
+
 ## Music
+
+While the Echo listens, its music is turned down to a sixth, gliding over 30 ms each way.
 
 One source at a time, the newest wins: a phone starting over Bluetooth pauses Music Assistant (the whole group), Music
 Assistant starting on the Echo pauses the phone. The voice assistant ducks both, from the wake word until the reply has
-ended, by 16 dB unless "Music ducking" (Sound page, 0 to 60 dB) says otherwise: raise it if commands over loud music or
+ended, by 16 dB unless "Music ducking" (Sound & music page, 0 to 60 dB) says otherwise: raise it if commands over loud music or
 an audiobook are not understood. "<wake word>, stop" pauses either, and the action button pauses and resumes.
 
 With several Echos (wake word arbitration on), every Echo that heard the wake word turns its music down too, by its
@@ -780,7 +898,7 @@ both go quiet for your command and the reply. An Echo that did not hear you, in 
 Echo tells the others over the Echos' own network that it is busy (every 2 s) and when it is done; without Home
 Assistant, without touching the volume. A follow-up question keeps the others down for your answer too; music Home
 Assistant then plays on the answering Echo (a radio you asked for) does not. If the "done" is lost, the music comes
-back about 7 seconds after the last "busy". "Duck for other Echos" (Sound page, on by default) switches it off for
+back about 7 seconds after the last "busy". "Duck for other Echos" (Sound & music page, on by default) switches it off for
 one Echo. The log says
 `duck: echo-living-room answers what we heard too, music down until it is done` and `duck: ... is done, music back`.
 
@@ -813,7 +931,7 @@ Dot 2 gains 1 dB from 60 to 70 and 10 from 90 to 100. The Echo sets its own volu
 measured curve, and turns the sound down the rest of the way itself; on these Echos, whose speakers play 16-bit
 audio, that loses nothing. Low volumes are louder than on a stock Echo (an Echo Show 5's 10 is 45.5 dB under full
 instead of 51) and middle ones somewhat quieter (50 is 25 dB under full instead of 20 to 22). "Even
-volume steps" (Sound page, Speaker card; exported) switched off brings the Echo's own steps back. A Bluetooth
+volume steps" (Sound & music page, Speaker card; exported) switched off brings the Echo's own steps back. A Bluetooth
 speaker that sets its own volume is set to the number as before. On by default.
 
 ### Separate volumes
@@ -1166,6 +1284,35 @@ change counts. Tried in one flat for a few minutes and one night, where it mostl
 - On an Echo Show it can also keep the screen on and wake it: **Motion keeps the screen on** and **Motion wakes the
   screen** on the Screen page ([The screen](#the-screen-echo-show)).
 
+## Camera (Echo Show)
+
+Off by default. The Echo Show 5's camera as a camera in Home Assistant: live on dashboards, recordings, stills. Live
+view comes as HLS from Home Assistant's own stream integration (tested); WebRTC through its built-in go2rtc should
+work the same way, but nobody has tried it yet. It comes through the **Echo Local** integration (the same that brings the
+alarms and the screen's setup), not the ESPHome one, and only to it.
+
+- **Switch it on** under **Features** on the settings page ("Camera: Home Assistant and video calls"), or with the camera entity's
+  own on/off in Home Assistant. Echo Local adds the entity once its Echo has a camera; it is "idle" until someone looks.
+- **It runs only while someone looks**: a dashboard showing it live, a recording, a still. The Echo starts the camera
+  for them (about 2 s to the first picture) and stops it 10 s after the last one went.
+- **A red dot in the top right corner of the screen** shows while the camera sends pictures, over any app. The camera
+  cannot send without it: the dot belongs to the process that drives the camera.
+- **The lens cover** stops it at once, whatever is switched on; the entity says "lens covered" meanwhile. The
+  microphone button does **not** turn the camera off.
+- **Encrypted to Home Assistant alone**: the video is sealed with the key Echo Local shares with this Echo (the one the
+  action button approved). Nothing else on your network can watch, nor start the camera. Inside Home Assistant it is
+  handed on as plain video on 127.0.0.1 only; a go2rtc of your own on another machine cannot reach that.
+- **What it costs**: 1280x720 at 15 frames a second (fewer in a dark room), about 1 Mbit/s of Wi-Fi while it runs.
+  The Echo's hardware encodes it: 1 % of the processor for the camera and 1.5 % for hassmic sending it, measured on an
+  Echo Show 5.
+- A dashboard card that shows the camera's picture asks for a still every 10 s, which keeps the camera on as long as
+  the dashboard is open.
+- **One app at a time has the camera**: while another one holds it (Kiosk Satellite with "Kiosk Satellite camera" on,
+  say), a stream ends at once; the camera entity's `last_error` and the Echo's log say so.
+- Not in an export, so "make like this Echo" never switches a camera on elsewhere.
+
+Why Echo Local and not ESPHome's camera entity, which would have needed no integration: [docs/camera.md](camera.md).
+
 ## Settings page
 
 Works in Wyoming mode too; the "Web UI address" entity shows the address.
@@ -1215,8 +1362,14 @@ still takes that Echo's own button.
 The page is a set of pages with a menu down the side (on a phone, behind the button at the top left), each with an
 address of its own, so the browser's back button and bookmarks work: `#/voice`, and `#/voice/mic_level` for one
 setting. **Search settings** (or the `/` key) finds any setting, and things that are none (Log, Wi-Fi, Factory reset),
-in any page and takes you there. Each setting shows its name, one line on what it is for, and its control; the ⓘ
-beside its name has the full explanation. Colours follow the system's, or Light or Dark at the foot of the menu.
+in any page and takes you there. Each setting shows its name and its control, nothing more; the ⓘ beside its name
+says what it is for and the rest of it (a card's and a page's words likewise, by their titles). Colours follow the
+system's, or Light or Dark at the foot of the menu.
+
+The pages go by what you came to do: **Listening & voice** (the wake word engine, the microphone, requests, the Echo's
+own voice), **Sound & music** (volume, equalizer, Music Assistant, Bluetooth, the Echo's sounds), **Alarms & timers**,
+**Calls & Drop In**, **Lights**, **Screen & apps** (on an Echo Show), **Features**, **Plugins**, then your Echos and
+**System & updates**.  The addresses of before (`#/wake`, `#/media`, `#/kiosk`) still lead to where those settings went.
 
 **Overview** says how the Echo is doing and what does not work and why (models missing, for instance; that Home
 Assistant is not connected shows on every page), with volume, mute, do not disturb and the wake sound at hand, your
@@ -1765,7 +1918,7 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
 - **Its settings and files** are on its card: rows as the page's own, but in a frame that says whose words they are.
   A wake word plugin's models are uploaded there ("Add files"), or fetched by your browser from the list the plugin
   names; the plugin looks at each upload and refuses what it cannot use, with its reason.
-- **As the wake word engine**: choose it on the Wake word page ("Plugin: …"). Home Assistant's "Wake word" selects
+- **As the wake word engine**: choose it on the Listening & voice page ("Plugin: …"). Home Assistant's "Wake word" selects
   then list its wake words. When it does not listen, every page says so and Home Assistant's problem sensor "Wake
   word engine" is on:
   - *the plugin is missing* (removed, plugins switched off): Amazon's wake word listens until it is back;

@@ -12,6 +12,7 @@ struct board {
                                        root's main.sh backlight applies the screen brightness settings */
     int adaptive_colour;            /* Fire OS's "Adaptive Color" (binder service ambientdisplayinfo, the picture quality HAL):
                                        athena; root's main.sh backlight applies the setting (device.conf ADAPTIVE_COLOUR) */
+    int camera;                     /* a camera hassmic streams (camera.h; device.mk CAMERA builds libhmcam.so) */
     /* identity towards Home Assistant and Music Assistant */
     const char *model;              /* ESPHome device info "model", Wyoming description */
     const char *project;            /* ESPHome "project_name" */

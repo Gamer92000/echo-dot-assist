@@ -258,7 +258,7 @@ button.primary:hover:not(:disabled), .btn.primary:hover { background: color-mix(
 button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line-2)); }
 button.small { padding: 4px 10px; font-size: 13px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input[type=text], input[type=search], input[type=password] { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px;
+input[type=text], input[type=search], input[type=password], input[type=number], input[type=url] { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px;
                    padding: 7px 12px; min-width: 0; }
 select { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px; padding: 7px 10px; }
 
@@ -555,6 +555,14 @@ button.mx-skip svg.i { width: 12px; height: 12px; stroke-width: 2.5; }
 .models { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 .models-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .models .card { margin-bottom: 0; min-width: 0; }
+/* Kiosk Satellite's admin (app.js buildKiosk): the app's own page, as tall as the window leaves */
+.ks-card { padding-bottom: 0; overflow: hidden; }
+.ks-frame { display: block; width: 100%; height: calc(100vh - 210px); min-height: 480px; border: 0; border-top: 1px solid var(--line); background: #fff; }
+.ks-pw { padding: 0 16px 16px; }
+/* the Apps card's rows (app.js loadApps): each app's two switches under its name, the name its own line */
+.app-sw { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding-top: 6px; }
+.app-sw label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+#apps .row-label span { overflow-wrap: anywhere; } .ks-pw input { flex: 1; min-width: 0; }
 @media (min-width: 1240px) { .models { grid-template-columns: minmax(380px, 450px) minmax(0, 1fr); } }
 dialog.modal.file-pick { width: min(620px, calc(100% - 24px)); }
 .file-tools { display: flex; align-items: center; gap: 12px; padding-bottom: 8px; }
@@ -575,6 +583,23 @@ dialog.modal.file-pick { width: min(620px, calc(100% - 24px)); }
 .stepper li.done { color: var(--muted); }
 .stepper li.done::before { content: "✓"; background: var(--ok-soft); border-color: transparent; color: var(--ok); }
 .field { display: grid; gap: 6px; justify-items: start; }
+.alarms-wrap { margin-bottom: 16px; }
+.alarm-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.alarm-row:first-child { border-top: 0; }
+.alarm-row .grow { flex: 1; min-width: 0; }
+.alarm-row .help { margin: 2px 0 0; }
+.alarm-time { font-size: 28px; font-weight: 300; font-variant-numeric: tabular-nums; min-width: 4.6em; }
+.alarm-time small { font-size: 13px; color: var(--muted); font-weight: 600; }
+.alarm-what { font-weight: 600; }
+.alarm-row.off .alarm-time, .alarm-row.off .alarm-what { opacity: .45; }
+.day-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.day-chip { position: relative; }
+.day-chip input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.day-chip span { display: inline-block; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 13px; }
+.day-chip input:checked + span { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.day-chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.day-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.field input[type=time] { font-size: 20px; padding: 6px 10px; }
 .field label { font-size: 13px; font-weight: 600; }
 .field select { min-width: 220px; }
 .field .help { margin: 0; }
@@ -1111,6 +1136,13 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
          box-shadow: 0 6px 24px rgba(0,0,0,.2); z-index: 10; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
+
+/* Screen & apps (screen.js): an app's own settings */
+.appcfg-from { padding: 0 16px 6px; }
+.appcfg-text { display: flex; gap: 8px; width: 100%; }
+.appcfg-text input { flex: 1; min-width: 0; }
+.appcfg-multi { display: flex; flex-direction: column; gap: 6px; }
+.appcfg-opt { display: flex; align-items: center; gap: 8px; }
 </style>
 </head>
 <body>
@@ -1164,13 +1196,14 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="/crypto.js"></script>
-<script src="/tar.js"></script>
-<script src="/loudness.js"></script>
-<script src="/matrix.js"></script>
-<script src="/app.js"></script>
-<script src="/ring.js"></script>
-<script src="/plugins.js"></script>
-<script src="/radio.js"></script>
+<script src="crypto.js"></script>
+<script src="tar.js"></script>
+<script src="loudness.js"></script>
+<script src="matrix.js"></script>
+<script src="app.js"></script>
+<script src="ring.js"></script>
+<script src="plugins.js"></script>
+<script src="radio.js"></script>
+<script src="screen.js"></script>
 </body>
 </html>
