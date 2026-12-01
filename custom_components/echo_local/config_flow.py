@@ -7,15 +7,15 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
+from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.core import callback
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .api import DEFAULT_PORT, Echo, EchoError, new_key
-from . import ks as k
-from .const import CONF_KEY, CONF_MAC, CONF_NODE, DOMAIN
+from . import call as c, ks as k
+from .const import CONF_KEY, CONF_MAC, CONF_NODE, CONF_PUB, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +43,36 @@ class EchoLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         self.hello = await self._echo().get_hello()
         await self.async_set_unique_id(self.hello["node"])
 
+    async def _known(self) -> ConfigFlowResult | None:
+        """an Echo added already (its node): its entry moves to this address only where the Echo there is the one let
+        in (the pinned key, and an answer signed under the entry's approved key); else nothing changes.  Anyone on the
+        LAN can announce a node, and the hello is unsigned: an entry that moved on its word would talk to that host"""
+        entry = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, self.unique_id) if self.unique_id else None
+        if entry is None or (entry.source == SOURCE_IGNORE and self.source == SOURCE_USER):
+            return None                     # (one ignored when found: added by hand all the same, as Home Assistant lets)
+        pinned = (entry.data.get(CONF_PUB) or "").lower()
+        if (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT, DEFAULT_PORT)) == (self.host, self.port):
+            return self.async_abort(reason="already_configured")
+        if not pinned:
+            # an entry of a build that kept no key (pinned at its next setup): nothing here could prove the host is
+            # the Echo, so it moves only where a person typed the address; never on an announcement
+            if self.source == SOURCE_USER:
+                self._abort_if_unique_id_configured(updates={CONF_HOST: self.host, CONF_PORT: self.port})
+            return self.async_abort(reason="already_configured")
+        if (self.hello.get("pub") or "").lower() != pinned:
+            _LOGGER.warning("%s: %s:%s announces it with another key: the entry stays at %s", entry.title, self.host,
+                            self.port, entry.data.get(CONF_HOST))
+            return self.async_abort(reason="different_key")
+        echo = Echo(async_get_clientsession(self.hass), self.host, self.port, entry.data[CONF_KEY], pinned)
+        try:
+            await echo.state()              # signed: only the Echo itself holds the key that makes it
+        except EchoError as e:
+            _LOGGER.warning("%s: %s:%s did not answer as the Echo (%s): the entry stays at %s", entry.title, self.host,
+                            self.port, e, entry.data.get(CONF_HOST))
+            return self.async_abort(reason="different_key")
+        self._abort_if_unique_id_configured(updates={CONF_HOST: self.host, CONF_PORT: self.port})
+        return self.async_abort(reason="already_configured")
+
     def _button(self) -> str:
         return "both volume keys together" if self.hello.get("action") == "volume_keys" else "the action button (the dot)"
 
@@ -55,7 +85,8 @@ class EchoLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             except EchoError:
                 errors["base"] = "cannot_connect"
             else:
-                self._abort_if_unique_id_configured(updates={CONF_HOST: self.host, CONF_PORT: self.port})
+                if known := await self._known():
+                    return known
                 return await self.async_step_approve()
         return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema({
             vol.Required(CONF_HOST, default=self.host or ""): str,
@@ -69,7 +100,8 @@ class EchoLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._identify()
         except EchoError:
             return self.async_abort(reason="cannot_connect")
-        self._abort_if_unique_id_configured(updates={CONF_HOST: self.host})
+        if known := await self._known():
+            return known
         self.context["title_placeholders"] = {"name": self.hello.get("name", self.host)}
         return await self.async_step_confirm()
 
@@ -92,10 +124,12 @@ class EchoLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             self.key = new_key(); echo = self._echo(); await echo.get_hello(); state = await echo.login("Home Assistant")
             errors["base"] = "refused"
         if state == "approved":
-            data = {CONF_HOST: self.host, "port": self.port, CONF_KEY: self.key, CONF_NODE: self.hello["node"],
-                    CONF_MAC: self.hello.get("mac", ""), "name": self.hello.get("name", self.host)}
+            # the key the login was made under, pinned: the Echo's from now on (api.py Echo.pin)
+            data = {CONF_HOST: self.host, "port": self.port, CONF_KEY: echo.key, CONF_NODE: echo.hello["node"],
+                    CONF_PUB: echo.hello["pub"].lower(), CONF_MAC: echo.hello.get("mac", ""), "name": echo.hello.get("name", self.host)}
             if self.source == "reauth":
-                return self.async_update_reload_and_abort(self._get_reauth_entry(), data=data)
+                # (the rest of the entry's data kept: the kiosk's user and password, what was set up once)
+                return self.async_update_reload_and_abort(self._get_reauth_entry(), data_updates=data)
             return self.async_create_entry(title=self.hello.get("name", self.host), data=data)
         if user_input is not None and not errors:
             errors["base"] = "not_approved"
@@ -116,6 +150,7 @@ class EchoLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._identify()
         except EchoError:
             return self.async_abort(reason="cannot_connect")
+        self._abort_if_unique_id_mismatch(reason="wrong_device")
         return await self.async_step_approve()
 
 
@@ -132,6 +167,8 @@ class EchoLocalOptionsFlow(OptionsFlowWithReload):
             vol.Optional(k.OPT_DASHBOARD, default=o.get(k.OPT_DASHBOARD, "")): str,
             vol.Required(k.OPT_ADMIN, default=o.get(k.OPT_ADMIN, False)): bool,
             vol.Optional(k.OPT_URL, default=o.get(k.OPT_URL, "")): str,
+            # Drop In from a dashboard (call.py): administrators only, unless this
+            vol.Required(c.OPT_CALL_ANYONE, default=o.get(c.OPT_CALL_ANYONE, False)): bool,
         })
         return self.async_show_form(step_id="init", data_schema=schema,
                                     description_placeholders={"url": k.ha_url(self.hass, self.config_entry)})

@@ -28,7 +28,12 @@ first time).
 **Drop In from a dashboard.** The card "Echo Drop In" (`type: custom:echo-local-call-card`, `echo: echo-show-5-5695c4`,
 the Echo's node as the panel lists it) calls the Echo through Home Assistant: its sound here, your microphone there,
 muted until you press Unmute (which needs Home Assistant over HTTPS or the app). It rings or connects as the Echo's
-"Drop In answers" setting says, and ends from either side. The users Echo Local makes for Echo screens get no call.
+"Drop In answers" setting says, and ends from either side. Administrators only, unless the Echo's options have
+"Anyone in Home Assistant may drop in on this Echo" on; the users Echo Local makes for Echo screens get no call.
+
+**The Echo's key.** Echo Local keeps the Echo's own key from the moment its button let Home Assistant in, and talks to
+no device that answers with another: a device announcing itself as that Echo does not move the entry. After a factory
+reset (a new key) the entry asks for the button again.
 
 **What travels how.** Echo Local talks to the Echo's settings page API as an approved browser does: every request and
 answer signed, Kiosk Satellite's password sealed, a call's sound sealed both ways under keys of that call's. Kiosk Satellite's own API is plain HTTP (its "Use HTTPS" is off by

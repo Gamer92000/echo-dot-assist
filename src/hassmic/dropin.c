@@ -593,7 +593,8 @@ static void tick(void)
         break;
     case DROPIN_RINGING:
         if (now - c.since > RING_MS) { send_msg(M_REFUSE, "not answered"); end_call("not answered", 0, -1); }
-        else if (now - c.sig_at > CALLER_MS) end_call("the caller gave up", 0, -1);
+        /* (Home Assistant sends no invites: its call ends by dropin_ha_end, the card's websocket closed, or RING_MS) */
+        else if (!c.ha && now - c.sig_at > CALLER_MS) end_call("the caller gave up", 0, -1);
         break;
     case DROPIN_LIVE:
         if (now - c.rx_at > lost_ms) {

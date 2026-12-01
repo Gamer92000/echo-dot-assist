@@ -65,10 +65,20 @@ static int gate_write(void *ctx, const struct input_event *ev, int n)
     return write(u, ev, (size_t)n * sizeof *ev) == (ssize_t)((size_t)n * sizeof *ev) ? 0 : -1;
 }
 
+/* The UI's copy: its socket is non-blocking, and a full one drops the copy (Android's, written before it, never waits
+ * on a UI that stalls on a frame); an event is one skb on a unix stream socket, so all of it or none goes.  -1: the
+ * UI's end gone */
 static int pass(int out, const struct input_event *e, int n)
 {
+    static unsigned long dropped;
     /* sendto, not send: android.c has a send() of its own (its lines to hassmic), which the library would call */
-    return sendto(out, e, (size_t)n * sizeof *e, MSG_NOSIGNAL, NULL, 0) == (ssize_t)((size_t)n * sizeof *e) ? 0 : -1;
+    ssize_t w = sendto(out, e, (size_t)n * sizeof *e, MSG_NOSIGNAL | MSG_DONTWAIT, NULL, 0);
+    if (w == (ssize_t)((size_t)n * sizeof *e)) return 0;
+    if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        if (!(dropped++ & 1023)) fprintf(stderr, "touch: the UI is behind: its copy of %lu event(s) dropped\n", dropped);
+        return 0;
+    }
+    return -1;
 }
 
 static void mark(int out, int state, int pulled)
@@ -137,7 +147,7 @@ static int gate_start(struct touch *t, int dev)
     if ((g->u = tg_mirror(dev)) < 0) goto fail;
     if (ioctl(dev, EVIOCGRAB, 1)) goto fail;
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) goto fail;
-    fcntl(sv[0], F_SETFL, O_NONBLOCK);
+    fcntl(sv[0], F_SETFL, O_NONBLOCK); fcntl(sv[1], F_SETFL, O_NONBLOCK);
     int fl = fcntl(dev, F_GETFL); fcntl(dev, F_SETFL, fl | O_NONBLOCK);
     g->out = sv[1];
     pthread_t th;

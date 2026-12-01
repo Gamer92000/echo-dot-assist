@@ -14,12 +14,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.util.yaml import dump, load_yaml
+from homeassistant.util.yaml import dump
 
 from .const import DOMAIN
 
@@ -73,35 +74,55 @@ async def drop_in(hass: HomeAssistant) -> str:
     async with hass.data.setdefault(_LOCK, asyncio.Lock()):
         bp = hass.config.path("blueprints", "automation", *BLUEPRINT_PATH.split("/"))
         path = hass.config.path("automations.yaml")
-
-        def work() -> str:
-            if not os.path.exists(bp):
-                os.makedirs(os.path.dirname(bp), exist_ok=True)
-                shutil.copyfile(BLUEPRINT, bp)
-            # automations.yaml is where the UI's automations go (configuration.yaml's default include); one of ours, or
-            # any made from this blueprint, counts as there
-            if not os.path.exists(path):
-                return "no automations.yaml (automations not set up from the UI)"
-            items = load_yaml(path) or []
-            if not isinstance(items, list):
-                return "automations.yaml is not a list"
-            for a in items:
-                if isinstance(a, dict) and (a.get("id") == AUTOMATION_ID
-                                            or (a.get("use_blueprint") or {}).get("path") == BLUEPRINT_PATH):
-                    return "there"
-            items.append({"id": AUTOMATION_ID, "alias": "Echo Drop In by voice",
-                          "description": "Made by Echo Local from hassmic's Drop In blueprint: \"Drop In on the kitchen\".",
-                          "use_blueprint": {"path": BLUEPRINT_PATH, "input": {}}})
-            tmp = path + ".echo_local"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(dump(items))
-            os.replace(tmp, path)
-            return "added"
-
-        out = await hass.async_add_executor_job(work)
+        out = await hass.async_add_executor_job(_drop_in_files, bp, path)
         if out == "added" and hass.services.has_service("automation", "reload"):
             await hass.services.async_call("automation", "reload", blocking=True)
         return out
+
+
+_ID_LINE = re.compile(r"^\s*(?:-\s+)?id:\s*['\"]?" + re.escape(AUTOMATION_ID) + r"['\"]?\s*(?:#.*)?$", re.M)
+
+
+def _drop_in_files(bp: str, path: str) -> str:
+    """automations.yaml is where the UI's automations go (configuration.yaml's default include), and it is a person's
+    file too: never read in and written back whole (that loses comments, !include, !secret and the order), only the
+    one automation's text appended where none of its id (or any made from this blueprint) is there.  The file's own
+    text is the test: a block list (the UI's form), or an empty one ("[]", what Home Assistant starts with)"""
+    if not os.path.exists(bp):
+        os.makedirs(os.path.dirname(bp), exist_ok=True)
+        shutil.copyfile(BLUEPRINT, bp)
+    if not os.path.exists(path):
+        return "no automations.yaml (automations not set up from the UI)"
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    body = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    if _ID_LINE.search(text) or any(BLUEPRINT_PATH in l for l in body):
+        return "there"
+    item = dump([{"id": AUTOMATION_ID, "alias": "Echo Drop In by voice",
+                  "description": "Made by Echo Local from hassmic's Drop In blueprint: \"Drop In on the kitchen\".",
+                  "use_blueprint": {"path": BLUEPRINT_PATH, "input": {}}}])
+    if not body:
+        new = text + ("" if not text or text.endswith("\n") else "\n") + item
+    elif len(body) == 1 and body[0].strip() == "[]":
+        # the empty list's line goes (a list cannot be both "[]" and a block); every other line stays where it is
+        lines = text.splitlines(keepends=True)
+        i = next(n for n, l in enumerate(lines) if l.strip() == "[]")
+        rest = "".join(lines[:i] + lines[i + 1:])
+        new = rest + ("" if not rest or rest.endswith("\n") else "\n") + item
+    elif body[0].lstrip().startswith("-") and not body[0].startswith((" ", "\t")):
+        new = text + ("" if text.endswith("\n") else "\n") + item
+    else:
+        return "automations.yaml is not a list of automations in the UI's form: not changed (add it from the blueprint)"
+    tmp = path + ".echo_local"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(new)
+        f.flush(); os.fsync(f.fileno())
+    try:
+        shutil.copymode(path, tmp)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return "added"
 
 
 async def run(hass: HomeAssistant, entry: ConfigEntry, host: str, mac: str, port: int = 0) -> dict:

@@ -27,13 +27,22 @@ class EchoAuthError(EchoError):
     """not (or no longer) approved: a factory reset, the login revoked on the page"""
 
 
+class EchoKeyError(EchoAuthError):
+    """the host answers with another key than the Echo's pinned one: another device (or the Echo after a factory
+    reset, which makes it a new key): never talked to as the Echo, only let in again with its button"""
+
+
 def new_key() -> str:
     return X25519PrivateKey.generate().private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()).hex()
 
 
 class Echo:
-    def __init__(self, session: aiohttp.ClientSession, host: str, port: int = DEFAULT_PORT, key: str | None = None):
+    def __init__(self, session: aiohttp.ClientSession, host: str, port: int = DEFAULT_PORT, key: str | None = None,
+                 pin: str | None = None):
         self.session, self.host, self.port = session, host, port
+        # the Echo's key as it was when its button let us in (the entry's CONF_PUB): the hello is unsigned plain HTTP,
+        # and a K derived from whatever key a host presents would have anyone on the LAN pass for the Echo
+        self.pin = pin.lower() if pin else None
         self.sk = X25519PrivateKey.from_private_bytes(bytes.fromhex(key or new_key()))
         self.pub = self.sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         self.key = self.sk.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()).hex()
@@ -59,10 +68,16 @@ class Echo:
         if st != 200:
             raise EchoError(f"{self.host}: /api/hello answered {st}")
         try:
-            self.hello = json.loads(data)
-            dev = bytes.fromhex(self.hello["pub"])
-        except (ValueError, KeyError) as e:
+            hello = json.loads(data)
+            dev = bytes.fromhex(hello["pub"])
+            if len(dev) != 32:
+                raise ValueError("pub")
+        except (ValueError, KeyError, TypeError) as e:
             raise EchoError(f"{self.host}: not an Echo running hassmic") from e
+        if self.pin and dev.hex() != self.pin:
+            raise EchoKeyError(f"{self.host} presents another key than the Echo's ({dev.hex()[:16]}..., "
+                               f"pinned {self.pin[:16]}...): not talked to")
+        self.hello = hello
         shared = self.sk.exchange(X25519PublicKey.from_public_bytes(dev))
         self.k = hashlib.blake2b(b"hassmic web 1" + dev + self.pub, key=shared, digest_size=32).digest()
         return self.hello

@@ -25,6 +25,7 @@ from ha_real_dropin import check
 ROOT = hr.ROOT
 SHOW = os.path.join(ROOT, "build", "hassmic-host-checkers")
 WEB = 26200
+COMMENT = "# a person's line: Echo Local appends its automation, never writes the file anew"
 
 
 def api_module():
@@ -103,7 +104,7 @@ def write_config(conf):
         "  country: DE\n  internal_url: http://127.0.0.1:%d\napi:\nconfig:\nonboarding:\nconversation:\nfrontend:\n"
         "automation: !include automations.yaml\nlogger:\n  default: warning\n  logs:\n    custom_components.echo_local: debug\n"
         "    homeassistant.components.esphome: info\n" % hr.HA_PORT)
-    open(os.path.join(conf, "automations.yaml"), "w").write("[]\n")
+    open(os.path.join(conf, "automations.yaml"), "w").write(COMMENT + "\n[]\n")
     json.dump({"version": 2, "minor_version": 2, "key": "http", "data": {
         "stable": {"server_port": hr.HA_PORT, "server_host": ["127.0.0.1"], "cors_allowed_origins": [], "login_attempts_threshold": -1,
                    "ip_ban_enabled": False, "ssl_profile": "modern", "use_x_frame_options": True,
@@ -173,6 +174,7 @@ async def run(tmp):
                   "  the repository's, word for word (custom_components/echo_local/blueprints is a copy of it)")
             async def auto(): return await c.state("automation.echo_drop_in_by_voice") == "on"
             check(await hr.until(auto, 20), "  and an automation of it, on")
+            check(COMMENT in open(os.path.join(conf, "automations.yaml")).read(), "  automations.yaml's own comment still there")
 
             # Kiosk Satellite
             if show:
@@ -207,6 +209,25 @@ async def run(tmp):
             try: await c.ws(type="echo_local/let_in", echo=el["echo"], pub="zz" * 32); bad = "taken"
             except RuntimeError: bad = "refused"
             check(bad == "refused", "  a key that is no key refused")
+            try: await c.ws(type="echo_local/let_in", echo=el["echo"], pub=b.pub.hex()); again = "taken"
+            except RuntimeError: again = "refused"
+            check(again == "refused", "  a key let in already is not let in (relabelled) again")
+            try: await b.kiosk_provision("A" * 20); prov = "taken"
+            except m.EchoError as x: prov = str(x)
+            check("button" in prov, f"  a framed browser cannot ask root for Kiosk Satellite's admin ({prov})")
+            # eight framed keys at a time: the ninth pushes out the oldest of them, never Echo Local's own
+            more = [m.Echo(session, "127.0.0.1", e.port + 10) for _ in range(8)]
+            for x in more:
+                await x.get_hello(); await c.ws(type="echo_local/let_in", echo=el["echo"], pub=x.pub.hex())
+            try: await b.state(); first = "in"
+            except m.EchoAuthError: first = "out"
+            st = await more[-1].state()
+            check(first == "out" and st.get("device", {}).get("node") == el["echo"], f"  the ninth framed key pushes out the first ({first})")
+            r = await c.ws(type="echo_local/list")
+            check(r["echos"] and r["echos"][0].get("loaded"), "  and Echo Local is still let in")
+            try: await m.Echo(session, "127.0.0.1", e.port + 10, pin="00" * 32).get_hello(); pin = "taken"
+            except m.EchoKeyError: pin = "refused"
+            check(pin == "refused", "Echo Local's client refuses an Echo whose key is not the pinned one")
 
             # Drop In from a dashboard: the card's websocket (call.py) through to the Echo (web.c /api/call)
             async with session.get(f"{hr.HA}/echo_local/echo-local-call-card.js") as r:

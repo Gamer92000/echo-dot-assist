@@ -115,6 +115,7 @@ extern const int web_nassets;
 
 #define MAX_CONN    8
 #define MAX_CLIENTS 32               /* a browser has a key per Echo page it opened, and each Echo may know all of them */
+#define FRAMED_MAX 8                 /* keys let in by another client (/api/clients/add) at a time */
 #define MAX_BODY    16384
 /* HASSMIC_LOGIN_MS=<wait>[:<quiet>] for the tests (one number: the quiet time half of it) */
 static int LOGIN_MS = 60000;        /* a wait for the button lasts this long: a person reads the page, walks to the Echo, presses */
@@ -144,7 +145,9 @@ static uint8_t sk[32], pk[32];
  * (vouch_api), counts as let in on a voucher.  It was the other way round (state/web_vouched listed the vouched
  * ones), and each of those cases made a member's forged login a browser of the button's.  The cost: after the
  * update every browser counts as vouched until it is let in here with the button once (log out, log in) */
-static struct client { uint8_t pub[32]; unsigned long long ctr, floor, seen[CTR_WINDOW]; int nseen, button; char label[64]; } clients[MAX_CLIENTS];
+/* framed: let in by another client's word (/api/clients/add: Echo Local's panel, a key per browser that opens it),
+ * kept in state/web_framed (a key a line, hex) so that FRAMED_MAX holds over restarts; a file lost only lifts the cap */
+static struct client { uint8_t pub[32]; unsigned long long ctr, floor, seen[CTR_WINDOW]; int nseen, button, framed; char label[64]; } clients[MAX_CLIENTS];
 static int nclients;
 /* What waits for the button (the login section below has the rule): a login, or for an approved browser adb, a
  * plugin's install or a note's dismissal.  state: 0 none, 1 armed (the press is its), 2 approved, 3 ended without
@@ -248,13 +251,23 @@ static int load_key(void)
     return 0;
 }
 
+static void save_framed(void)
+{
+    char p[300], t[MAX_CLIENTS * 65 + 1]; size_t n = 0;
+    snprintf(p, sizeof p, "%s/web_framed", state_dir());
+    for (int i = 0; i < nclients; i++) if (clients[i].framed) { hex(t + n, clients[i].pub, 32); n += 64; t[n++] = '\n'; }
+    if (n ? statefile_write(p, 0600, t, n) : unlink(p) && errno != ENOENT) fprintf(stderr, "web: cannot write %s\n", p);
+}
+
 static void save_clients(void)
 {
-    char p[300], h[65]; struct statefile s;
+    char p[300], h[65]; struct statefile s; static int framed_n = -1; int nf = 0;
     snprintf(p, sizeof p, "%s/web_clients", state_dir());
     if (statefile_open(&s, p, 0600)) { fprintf(stderr, "web: cannot write %s.tmp\n", p); return; }
-    for (int i = 0; i < nclients; i++) { hex(h, clients[i].pub, 32); fprintf(s.f, "%s %llu %s\n", h, clients[i].ctr, clients[i].label); }
+    for (int i = 0; i < nclients; i++) { hex(h, clients[i].pub, 32); fprintf(s.f, "%s %llu %s\n", h, clients[i].ctr, clients[i].label); nf += clients[i].framed; }
     if (statefile_commit(&s)) fprintf(stderr, "web: cannot write %s\n", p);
+    /* (written only when the framed ones changed in number: every signed write comes here for its counter) */
+    if (nf != framed_n) { save_framed(); framed_n = nf; }
 }
 
 static void load_clients(void)
@@ -266,7 +279,20 @@ static void load_clients(void)
         struct client *k = &clients[nclients];
         line[strcspn(line, "\r\n")] = 0;
         if (sscanf(line, "%79s %llu %n", h, &c, &n) < 2 || unhex(k->pub, h, 32)) continue;
-        k->ctr = k->floor = c; k->nseen = 0; snprintf(k->label, sizeof k->label, "%s", line + n); nclients++;
+        k->ctr = k->floor = c; k->nseen = 0; k->button = k->framed = 0; snprintf(k->label, sizeof k->label, "%s", line + n); nclients++;
+    }
+    fclose(f);
+}
+
+static struct client *client_of(const uint8_t pub[32]);
+static void load_framed(void)
+{
+    char p[300], line[100]; uint8_t pub[32]; struct client *c; FILE *f; int n;
+    snprintf(p, sizeof p, "%s/web_framed", state_dir());
+    if (!(f = ps_fopen(p))) return;
+    while (fgets(line, sizeof line, f)) {
+        n = (int)strcspn(line, "\r\n"); line[n] = 0;
+        if (n == 64 && !unhex(pub, line, 32) && (c = client_of(pub))) c->framed = 1;
     }
     fclose(f);
 }
@@ -338,7 +364,7 @@ static void add_client(const uint8_t pub[32], const char *label, int button)
             if (clients[0].button) button_stale = 1;
             memmove(clients, clients + 1, sizeof clients[0] * (MAX_CLIENTS - 1)); nclients--;
         }
-        k = &clients[nclients++]; memcpy(k->pub, pub, 32); k->ctr = k->floor = 0; k->nseen = 0; k->button = 0;
+        k = &clients[nclients++]; memcpy(k->pub, pub, 32); k->ctr = k->floor = 0; k->nseen = 0; k->button = k->framed = 0;
     }
     if (button_stale && !save_button()) button_stale = 0;
     if (button && !k->button) { k->button = 1; if (save_button()) k->button = 0; }
@@ -4022,7 +4048,8 @@ static void call_api(int fd, const struct req *r)
 {
     uint8_t pub[32], k[32], down[32], up[32], nonce[16], mac[16]; char nh[33], mh[33], h[600], why[96] = "";
     crypto_blake2b_ctx ctx; int bad;
-    if (!signed_ok(r, 0) || unhex(pub, r->pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    /* the counter kept on the flash: a captured request is a whole call, taken again after a restart otherwise */
+    if (!signed_ok(r, 1) || unhex(pub, r->pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
     pthread_mutex_lock(&lk); bad = session_key(k, pub); pthread_mutex_unlock(&lk);
     if (bad) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
     int gen = dropin_ha_begin(why, sizeof why);
@@ -4197,17 +4224,39 @@ static void handle(int fd)
          * voucher for another Echo (/api/vouch/issue): it reads and changes every setting already, so this lets in no
          * one it could not act for.  (The button's own was asked first; an Echo Local let in before the button's
          * browsers were recorded, 2026-11-20, never was one, and its panel waited for the button in every browser) */
-        uint8_t who[32]; char lab[64] = "", h[65], kh[65] = ""; struct client *c; int ok = 0;
+        uint8_t who[32]; char lab[64] = "", h[65], kh[65] = ""; int st = 401, nf = 0, oldf = -1, out = -1;
         if (!signed_ok(&r, 1) || unhex(pub, r.pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
         if (r.body && r.blen >= 64) { memcpy(kh, r.body, 64); kh[64] = 0; }         /* (unhex: the key alone, the label after it) */
         if (!r.body || r.blen < 64 || (r.blen > 64 && r.body[64] != ' ') || unhex(who, kh, 32)) { respond_sjson(fd, &r, 400, "{\"error\":\"key\"}"); free(r.body); return; }
         if (r.blen > 65) snprintf(lab, sizeof lab, "%.*s", (int)(r.blen - 65 < sizeof lab - 1 ? r.blen - 65 : sizeof lab - 1), r.body + 65);
         for (char *p = lab; *p; p++) if ((unsigned char)*p < 0x20 || *p == '"' || *p == '\\') *p = ' ';
+        /* What one client may do to the others here, each bounded (a review of #274): a key that is a client already
+         * is not touched (relabelled, it would pass for the panel's in the list a person reads to revoke); the place
+         * of a new one is never a browser of the button's nor the caller's own (the oldest client went, whoever it
+         * was: a client could push out every other by adding keys); and the keys added this way are FRAMED_MAX at
+         * most, the oldest of them going first (a panel's key per browser that opens it: the rest stay) */
         pthread_mutex_lock(&lk);
-        if ((c = client_of(pub))) { add_client(who, lab[0] ? lab : "Home Assistant panel", 0); ok = 1; }
+        if (!client_of(pub)) st = 401;
+        else if (client_of(who)) st = 409;
+        else {
+            for (int i = 0; i < nclients; i++)          /* (a framed caller counts, but is never the one that goes) */
+                if (clients[i].framed && !clients[i].button) { nf++; if (oldf < 0 && memcmp(clients[i].pub, pub, 32)) oldf = i; }
+            if (nf >= FRAMED_MAX) out = oldf;
+            else if (nclients == MAX_CLIENTS)
+                for (int i = 0; i < nclients && out < 0; i++) if (!clients[i].button && memcmp(clients[i].pub, pub, 32)) out = i;
+            if (nf < FRAMED_MAX && nclients == MAX_CLIENTS && out < 0) st = 507;
+            else {
+                if (out >= 0) { memmove(clients + out, clients + out + 1, sizeof clients[0] * (size_t)(nclients - out - 1)); nclients--; }
+                add_client(who, lab[0] ? lab : "Home Assistant panel", 0);        /* (writes web_clients and web_framed) */
+                if (client_of(who)) { client_of(who)->framed = 1; save_clients(); }
+                st = 200;
+            }
+        }
         pthread_mutex_unlock(&lk);
         hex(h, who, 32);
-        if (!ok) respond_json(fd, 401, "{\"error\":\"not logged in\"}");
+        if (st == 401) respond_json(fd, 401, "{\"error\":\"not logged in\"}");
+        else if (st == 409) respond_sjson(fd, &r, 409, "{\"error\":\"that key is let in already\"}");
+        else if (st == 507) respond_sjson(fd, &r, 507, "{\"error\":\"full: every place is a browser let in with the button\"}");
         else { fprintf(stderr, "web: browser %.8s let in by an approved client (%s)\n", h, lab[0] ? lab : "Home Assistant panel"); respond_sjson(fd, &r, 200, "{\"login\":\"approved\"}"); }
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/kiosk/provision")) {
@@ -4216,8 +4265,14 @@ static void handle(int fd)
          * outside the app (its ProvisionActivity refuses other apps).  So root does it: state/kiosk-provision, taken by
          * main.sh kiosk_tick, which builds the app's JSON itself from the letters and digits it reads, nothing else.
          * Echo Local then logs in to the app and sets the rest (ha.url, ha.token) through the app's own API */
-        char hx[200]; uint8_t sealed[96], pw[97]; int n = -1, bad = 0; size_t pl = 0;
-        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        char hx[200], pp[300]; uint8_t sealed[96], pw[97]; int n = -1, bad = 0, btn = 0; size_t pl = 0; struct client *c; struct stat sb;
+        if (!signed_ok(&r, 1) || unhex(pub, r.pub, 32)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        /* root acts on it (the app's admin set by the adb shell): only a client let in with this Echo's button (Echo
+         * Local is one), never one in on another's word, and one request at a time (root takes it within ~10 s) */
+        pthread_mutex_lock(&lk); btn = (c = client_of(pub)) && c->button; pthread_mutex_unlock(&lk);
+        if (!btn) { respond_sjson(fd, &r, 403, "{\"error\":\"only a client let in with this Echo's button\"}"); free(r.body); return; }
+        snprintf(pp, sizeof pp, "%s/kiosk-provision", state_dir());
+        if (!lstat(pp, &sb)) { respond_sjson(fd, &r, 409, "{\"error\":\"a request is under way\"}"); free(r.body); return; }
         snprintf(hx, sizeof hx, "%.*s", (int)(r.blen < sizeof hx - 1 ? r.blen : sizeof hx - 1), r.body ? r.body : "");
         hx[strcspn(hx, " \r\n")] = 0;
         memset(pw, 0, sizeof pw);
@@ -4386,7 +4441,7 @@ int web_start(int p, const struct web_hooks *h)
     { pthread_condattr_t ca; pthread_condattr_init(&ca); pthread_condattr_setclock(&ca, CLOCK_MONOTONIC); pthread_cond_init(&hold_cv, &ca); pthread_condattr_destroy(&ca); }
     pthread_mutex_lock(&lk);
     int r = load_key();
-    if (!r) { load_clients(); load_button(); hold_load(); }
+    if (!r) { load_clients(); load_button(); load_framed(); hold_load(); }
     pthread_mutex_unlock(&lk);
     hold_flush(0);
     note_load();

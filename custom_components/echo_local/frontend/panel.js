@@ -114,6 +114,8 @@ class EchoLocalPanel extends HTMLElement {
   async message(ev) {
     const d = ev.data, e = this.cur();
     if (!d || d.type !== 'hm-frame-login' || !this.frame || ev.source !== this.frame.contentWindow || !e) return;
+    // the frame's window may have been navigated elsewhere since: its origin must still be the Echo's page
+    try { if (ev.origin !== new URL(e.page).origin) return; } catch (_) { return; }
     if (d.node !== e.echo || !/^[0-9a-f]{64}$/.test(d.pub || '')) return;
     try {
       await this.ws({ type: 'echo_local/let_in', echo: e.echo, pub: d.pub });

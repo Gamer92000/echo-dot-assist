@@ -31,6 +31,8 @@
     "abort": {
       "already_configured": "This Echo is added already.",
       "cannot_connect": "The Echo did not answer.",
+      "different_key": "A device at that address names an Echo that is added already, but it does not hold that Echo's key: the entry stays where it is. If the Echo was reset to factory settings (a new key), its entry asks to let Home Assistant in again: press its button there.",
+      "wrong_device": "That address is another Echo than this entry's.",
       "not_hassmic": "Not an Echo running hassmic.",
       "reauth_successful": "Home Assistant is let in again."
     }
@@ -44,7 +46,8 @@
           "kiosk_satellite": "Set up Kiosk Satellite from Home Assistant",
           "kiosk_dashboard": "Dashboard it starts on (its path; empty: the default)",
           "kiosk_admin": "Its login is an administrator (Home Assistant's settings on the Echo)",
-          "kiosk_ha_url": "Home Assistant's address for the Echo (empty: the one found)"
+          "kiosk_ha_url": "Home Assistant's address for the Echo (empty: the one found)",
+          "call_anyone": "Anyone in Home Assistant may drop in on this Echo (off: administrators only)"
         }
       }
     }

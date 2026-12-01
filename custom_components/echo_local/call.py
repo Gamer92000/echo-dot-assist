@@ -2,8 +2,10 @@
 (frontend/echo-local-call-card.js), relayed to the Echo's call channel (api.py Echo.drop_in, web.c /api/call).
 
     GET /api/echo_local/call/<the Echo's node>      websocket; opened with a signed path (auth/sign_path), so only a
-                                                     logged-in user of Home Assistant gets here, never the users Echo
-                                                     Local makes for the Echos' screens (ks.py)
+                                                     logged-in user of Home Assistant gets here: an administrator, or
+                                                     any person where the Echo's option OPT_CALL_ANYONE says so; never
+                                                     the users Echo Local makes for the Echos' screens (ks.py) nor
+                                                     system users
 
 To the card:   text {"state": "ringing" | "connected" | "idle"} and {"error": "<the Echo's refusal>"}
                binary b"A" + 640 bytes (20 ms of 16 kHz s16le: the Echo's microphone, through the call's gate and gain)
@@ -28,6 +30,8 @@ from .ks import DATA_USER
 
 _LOGGER = logging.getLogger(__name__)
 CALL_PATH = "/api/echo_local/call/{echo}"
+# a call opens the Echo's microphone (and camera) into the room: an administrator's by default, as its settings page
+OPT_CALL_ANYONE = "call_anyone"
 
 
 class CallView(HomeAssistantView):
@@ -44,6 +48,8 @@ class CallView(HomeAssistantView):
         entry = next((e for e in entries if e.unique_id == echo), None)
         if not entry or not getattr(entry, "runtime_data", None):
             raise web.HTTPNotFound()
+        if not user.is_admin and not entry.options.get(OPT_CALL_ANYONE):
+            raise web.HTTPForbidden()
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 16)
         await ws.prepare(request)
         try:

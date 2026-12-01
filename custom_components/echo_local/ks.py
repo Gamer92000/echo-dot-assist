@@ -39,6 +39,8 @@ OPT_ADMIN = "kiosk_admin"               # its Home Assistant user an administrat
 OPT_URL = "kiosk_ha_url"                # Home Assistant's address as the Echo reaches it; empty: get_url's
 DATA_PASSWORD, DATA_USER, DATA_TOKEN, DATA_SENT = "ks_password", "kiosk_user", "kiosk_token", "ks_sent"
 STATUS = "echo_local_ks_status"
+RENEWED = "echo_local_ks_renewed"       # entries whose login was renewed in this setup (setup_begins clears it)
+TOKEN_DAYS = 90                         # a stolen token's use runs out; each setup makes a new one, long before
 
 
 def ha_url(hass: HomeAssistant, entry: ConfigEntry) -> str:
@@ -61,8 +63,16 @@ def _say(hass: HomeAssistant, entry: ConfigEntry, ok: bool, step: str, error: st
     hass.data.setdefault(STATUS, {})[entry.entry_id] = {"at": time.time(), "ok": ok, "step": step, "error": error}
 
 
+def setup_begins(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """the entry is set up (Home Assistant's start, a reload, the options changed): login() makes a new token once"""
+    hass.data.setdefault(RENEWED, set()).discard(entry.entry_id)
+
+
 async def login(hass: HomeAssistant, entry: ConfigEntry) -> str:
-    """the app's Home Assistant user and token: made once, kept in the entry's data; a new token if the old one is gone"""
+    """the apps' Home Assistant user and token (one login for Kiosk Satellite and the home app): the user made once,
+    kept in the entry's data; the token valid TOKEN_DAYS, a new one at the first call of every setup (setup_begins),
+    so it never runs out while Echo Local runs.  The token before it stays until the next renewal: an app the new one
+    could not reach now (the Echo asleep, the app closed) keeps its login until it gets the new one; older ones go"""
     groups = [GROUP_ID_ADMIN if entry.options.get(OPT_ADMIN) else GROUP_ID_USER]
     user = None
     if uid := entry.data.get(DATA_USER):
@@ -73,14 +83,19 @@ async def login(hass: HomeAssistant, entry: ConfigEntry) -> str:
     elif [g.id for g in user.groups] != groups:
         await hass.auth.async_update_user(user, group_ids=groups)
     token = entry.data.get(DATA_TOKEN) or ""
-    if token and hass.auth.async_validate_access_token(token) is not None:
+    renewed = hass.data.setdefault(RENEWED, set())
+    current = hass.auth.async_validate_access_token(token) if token else None
+    if current is not None and entry.entry_id in renewed:
         return token
-    for rt in list(user.refresh_tokens.values()):        # a token of an earlier setup: one at a time
-        hass.auth.async_remove_refresh_token(rt)
-    rt = await hass.auth.async_create_refresh_token(user, client_name=f"Echo Local kiosk ({entry.unique_id})",
+    for rt in list(user.refresh_tokens.values()):        # every token but the current one goes (it goes next time)
+        if current is None or rt.id != current.id:
+            hass.auth.async_remove_refresh_token(rt)
+    # (client names are unique per user: one of its own each)
+    rt = await hass.auth.async_create_refresh_token(user, client_name=f"Echo Local kiosk ({entry.unique_id}, {secrets.token_hex(4)})",
                                                     token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
-                                                    access_token_expiration=timedelta(days=3650))
+                                                    access_token_expiration=timedelta(days=TOKEN_DAYS))
     token = hass.auth.async_create_access_token(rt)
+    renewed.add(entry.entry_id)
     hass.config_entries.async_update_entry(entry, data={**entry.data, DATA_TOKEN: token})
     return token
 
@@ -144,7 +159,12 @@ async def setup(hass: HomeAssistant, entry: ConfigEntry, echo: Echo, state: dict
         if not await app._login():
             # not provisioned yet (or the app's data was cleared): root sets the password; its kiosk_tick runs every 10 s
             _say(hass, entry, False, "provisioning")
-            await echo.kiosk_provision(pw)
+            try:
+                await echo.kiosk_provision(pw)
+            except EchoError as e:
+                # one request at a time (web.c): an earlier setup's is still with root, and it carries this password
+                if "under way" not in str(e):
+                    raise
             for _ in range(30):
                 await asyncio.sleep(2)
                 if await app._login():

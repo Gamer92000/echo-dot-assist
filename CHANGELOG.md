@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-01 — Echo Local: tighter (a review)
+
+- **Drop In from a dashboard is for administrators** by default. Echo Local's options have "Anyone in Home Assistant
+  may drop in on this Echo" for a household that wants it.
+- **A Drop In from Home Assistant that rings** (drop_in_answer) now rings until the button, the card's end or 30 s;
+  it ended after 5 s.
+- **Echo Local remembers each Echo's own key** and talks to no other device in its name: a device that announces
+  itself as an Echo you added no longer takes its place. After a factory reset Home Assistant asks for the button again.
+- **automations.yaml is no longer written anew** when Echo Local adds Drop In by voice: its automation is added at the
+  end, and your comments and includes stay.
+- The login Echo Local makes for the Echo Show's apps is valid 90 days (it was 10 years) and renewed at every start.
+
 ## 2026-11-29 — Echo Show: switch between apps from the drawer, pulled from the top over any app (this fork)
 
 - **The drawer has a row of your apps**: every app you installed on the Echo Show (not Android's own, not the home
