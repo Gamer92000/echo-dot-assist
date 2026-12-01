@@ -4549,6 +4549,19 @@ Run in this order. Each step says what it proves.
       dex looked through too).  cronos, crown, cupcake: setting and both broadcasts; athena's receiver has no
       SET_ENABLENETBOUNCE (mEnableNetBounce only from its config): setting and SET_ENABLEWIFIDIAGS.  **Open:** a day's
       run on each of them.
+- [x] Echo Input: Amazon's memory guardrail killed system_server every ~32 min (2026-12-02, issue #251, found by a
+      user from logcat on two Echo Inputs).  `perfrecoveryd`'s `perfrecoveryd_memory_guardrail.json`: system_server
+      soft limit 75000 kB (hard 128000); their system_server at 79600-81900 kB PSS (am_pss and the daemon's own
+      readings, ~4 h) from ~5 min after its start, level within a cycle.  The guardrail check (1800 s) queues it "to
+      kill on device idle"; Perfrecoveryd Helper then logs "No user activity for at least 15 mins" (Last User Activity
+      Elapsed Time ~1920000 ms, the time since system_server started: without Alexa nothing is user activity) and
+      SIGTERM follows within a second.  WifiService is in system_server: ~13 s from the kill to Wi-Fi connected, every
+      cycle.  `stop perfrecoveryd` by hand: no drops since (theirs).  Fix: device.conf `MEMGUARD_SERVICES=perfrecoveryd`
+      on cupcake, stopped by `lockdown.sh` with the cloud daemons (init's `class main`, never restarted after a
+      `stop`).  Lost: its reboot on critical memory pressure (>= 7 days up, 15 min idle); lmkd stays.  The Dots' lists
+      name only Alexa's daemons and wifisvc, which we stop.  **Open:** the Shows' system_server against their limits,
+      115000 kB on checkers and cronos, 200000 kB on crown and athena (`dumpsys meminfo system_server` after an hour,
+      logcat for perfrecoveryd's kills); add `MEMGUARD_SERVICES` where it is over.
 - [x] Android models: captive portal DNS lookups (2026-11-17, issue #189).  A Show's owner saw DNS queries for
       mmechocaptiveportal.com and fireoscaptiveportal.com reach 8.8.8.8 (a resolver DHCP named, so the lock admits port
       53 to it) over and over, with no TCP after them.  Source from the firmware: boot-fosframework's
