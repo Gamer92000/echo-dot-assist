@@ -52,6 +52,7 @@ TESTS = [
     ("wifi-join", [PY, "tests/fake_wifi_join.py"]),
     ("wifi-roam", [PY, "tests/fake_wifi_roam.py"]),
     ("volumes", [PY, "tests/fake_ha_volumes.py"]),
+    ("btout-volume", [PY, "tests/fake_btout_volume.py"]),
     ("timer-sound", [PY, "tests/fake_ha_timer_sound.py"]),
     ("sounds", [PY, "tests/fake_web_sounds.py"]),
     ("improv", [PY, "tests/fake_improv.py"]),

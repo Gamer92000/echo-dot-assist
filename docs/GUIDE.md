@@ -878,6 +878,15 @@ name and state.
   the ring shows it; the speaker's own buttons move it too. Back on the Echo, its own volume returns. With Bluetooth
   absolute volume (most speakers) the Echo sends full level and the speaker turns it down, which sounds best; without,
   the Echo turns it down itself, as stock does. [Separate volumes](#separate-volumes) apply on the speaker too.
+- **The slider moves but loudness does not**: some speakers acknowledge Bluetooth absolute-volume commands without
+  changing their output. Check "Software volume control" under "Play on a Bluetooth speaker" on the settings page.
+  The Echo scales the outgoing PCM audio instead: 30% means 0.30 amplitude, 0% mutes and 100% is unchanged. This
+  bypasses the internal-speaker and "Even volume steps" curves, which can make low percentages too quiet on an
+  external speaker. Start at a low Echo volume when enabling it. Set the speaker's own volume to a comfortable maximum;
+  its buttons remain independent and the Echo can only attenuate that level. The checkbox defaults off, takes effect
+  without re-pairing, survives a restart on this Echo, and is not included when copying settings to another Echo.
+  The Bluetooth software level is remembered separately across reconnects and restarts, without changing the internal
+  speaker's saved level. Uncheck it to return to automatic absolute-volume negotiation.
 - **In time with other players**: a Bluetooth speaker plays late, by its buffer. "Bluetooth speaker delay" (default
   250 ms) is what the Echo allows for; set it by ear, in Home Assistant or on the settings page.
 - **First word cut off**: some speakers switch their amplifier off while the Echo is silent and switch it on only

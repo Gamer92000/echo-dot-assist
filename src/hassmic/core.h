@@ -151,11 +151,11 @@ void core_set_kind_offset(int kind, int offset);    /* -VOL_OFFSET_MAX..VOL_OFFS
 /* Not the lock: a call's volume as a phone sets it (hfp.c, +VGS): the volume, the music's moved so that a linked Call
  * volume lands there, or Call volume itself; -1 only reads.  Returns what a call plays at now */
 int  core_call_volume(int set);
-enum { SPEAKER_NONE, SPEAKER_MIXER, SPEAKER_ABSOLUTE };
+enum { SPEAKER_NONE, SPEAKER_MIXER, SPEAKER_ABSOLUTE, SPEAKER_SOFTWARE };
 void core_speaker_volume(int pct);              /* lock held: a speaker with absolute volume set by its own buttons */
-void core_speaker(int mode, int pct);            /* not the lock: playing on the Echo's speaker, a Bluetooth speaker with a
-                                                    volume of its own through the mixer, or one with absolute volume (pct:
-                                                    its own; the mixer at full scale).  The Echo's own volume comes back */
+void core_speaker(int mode, int pct);            /* not the lock: the Echo's own speaker; a Bluetooth speaker through
+                                                     the mixer, with absolute volume (pct: its own), or with software
+                                                     amplitude control. The Echo's own volume comes back afterwards */
 /* Wake word models: with Amazon's engine the stock "Alexa" plus model sets in the models directory (README, "Another wake
  * word"), with microWakeWord its models (mww.h).  Listed anew when the engine or the models change; Home Assistant
  * picks the active one, and a second one to listen beside it if it likes (its "Wake word 2").  Lock held. */

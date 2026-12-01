@@ -1026,7 +1026,7 @@ static struct {
 } out;
 static pthread_mutex_t out_lock = PTHREAD_MUTEX_INITIALIZER;          /* out.name for other threads */
 static atomic_int out_on_req = -1, out_search_req = -1, out_searching, out_enabled, out_delay = OUT_DELAY_MS, out_save_req,
-                  out_state, out_live, out_stay;
+                  out_state, out_live, out_stay, out_software_volume;
 static long long search_until; static int inquiring;
 static struct { uint64_t addr; int rssi, psrm, clock; char name[80]; } cand;
 
@@ -1300,6 +1300,8 @@ static void out_set_volume(int pct) { unsigned char v = out.sent_v = (pct * 127 
 
 static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *par, size_t n)
 {
+    /* Replies already in flight must not put the mixer back at full scale after the checkbox is switched on. */
+    if (atomic_load(&out_software_volume)) return;
     if (pdu == PDU_REGISTER) {
         if (code == AVC_INTERIM && n >= 2 && par[0] == EVENT_VOLUME && out.absvol == A_ASKED) {
             unsigned v = par[1] & 0x7f; int pct = (v * 100 + 63) / 127, want = out_volume_now();     /* the loudest kind (separate volumes) */
@@ -1338,6 +1340,21 @@ static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *p
 
 static void out_volume_upkeep(long long now)
 {
+    /* Controller thread owns the AVRCP state. Settings only publish an atomic request, so no core/mixer calls
+     * happen while settings hold core_lock. Reapply after reconnect; turning off starts normal negotiation again. */
+    static int software_applied;
+    if (atomic_load(&out_software_volume)) {
+        if (!software_applied || out.absvol != A_NO) {
+            out.absvol = A_NO; btout_absvol(0, 0);
+            fprintf(stderr, "a2dp: software volume control: the Echo scales the audio\n");
+        }
+        software_applied = 1;
+        return;
+    }
+    if (software_applied) {
+        software_applied = 0; out.absvol = A_UNKNOWN; btout_absvol(0, 0);
+        fprintf(stderr, "a2dp: software volume control off: checking the speaker's absolute volume\n");
+    }
     if (!out.l || !out.l->avctp || out.phase < O_READY) return;
     if (out.absvol == A_UNKNOWN) { out.absvol = A_ASKED; out.avol_at = now + 3000; out_register_volume(); }
     else if ((out.absvol == A_ASKED || out.absvol == A_PENDING) && now > out.avol_at) { out.absvol = A_NO; fprintf(stderr, "a2dp: speaker does not answer about its volume: the mixer sets it\n"); }
@@ -1829,6 +1846,7 @@ void a2dp_out_search(int on) { atomic_store(&out_search_req, on != 0); hci_poke(
 int  a2dp_out_searching(void) { return atomic_load(&out_searching); }
 void a2dp_out_enable(int on) { atomic_store(&out_enabled, on != 0); atomic_store(&out_on_req, on != 0); hci_poke(); }
 int  a2dp_out_enabled(void) { return atomic_load(&out_enabled); }
+int  a2dp_out_software_volume(int set) { if (set >= 0) { atomic_store(&out_software_volume, set != 0); hci_poke(); } return atomic_load(&out_software_volume); }
 int  a2dp_out_stay(int set) { if (set >= 0) { atomic_store(&out_stay, set != 0); hci_poke(); } return atomic_load(&out_stay); }
 
 int a2dp_out_delay(int set)

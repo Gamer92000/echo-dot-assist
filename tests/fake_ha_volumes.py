@@ -78,6 +78,7 @@ class Echo:
                    HASSMIC_FAKE_ADDRS=os.path.join(self.tmp, "addrs"), HASSMIC_ARB_ADDR="127.255.255.255",
                    HASSMIC_MODELS=os.path.join(self.tmp, "models"), HASSMIC_LED_ROOT=os.path.join(self.tmp, "etc"),
                    HASSMIC_FAKE_SPEAKER=self.speaker, HASSMIC_EARCONS=os.path.join(self.tmp, "earcons") + "/")
+        if 'bluetooth_speaker_software_volume' in self.config(): env['HASSMIC_BT_DEV'] = '/dev/null'
         with open(env["HASSMIC_FAKE_ADDRS"], "w") as f: f.write("127.0.0.1\n")
         os.makedirs(env["HASSMIC_EARCONS"], exist_ok=True)       # the volume keys' tone only (the rest: the built-in blip)
         with wave.open(env["HASSMIC_EARCONS"] + "state_volume_adjust_tone.wav", "wb") as w:
@@ -295,7 +296,8 @@ async def part_linked(url, full):
               "replies at music + 20 = 60 the loudest: the mixer there, the music under it")
         mp = next(e for e in echo.ents if isinstance(e, MediaPlayerInfo))
         c.media_player_command(mp.key, volume=0.5)
-        await until(lambda: echo.prop("MainVolume") == 70 and near(gain("music"), g(50, 70)))
+        # The music and call gains are published in sequence; seeing the first does not mean the latter is ready.
+        await until(lambda: echo.prop("MainVolume") == 70 and near(gain("music"), g(50, 70)) and near(gain("call"), g(50, 70)))
         check(echo.prop("MainVolume") == 70 and echo.prop("TTSVolume") == 70 and near(gain("music"), g(50, 70)),
               "the media player moves the linked replies with the music (50 + 20 = 70)")
         check(near(gain("call"), g(50, 70)), f"calls follow the music by default, as before they had a volume ({gain('call'):.3f})")
@@ -529,6 +531,72 @@ async def part_even(url, full):
         echo.stop()
 
 
+async def part_software_speaker(url, full):
+    """External speakers need a percentage gain, not the Dot's steep internal-speaker curve."""
+    echo = Echo(7, "bluetooth_speaker_software_volume=on\n")
+    def gain(what):
+        values = re.findall(rf"audio: {what} gain ([0-9.]+)", echo.text())
+        return float(values[-1]) if values else 1.0
+    def logical(browser):
+        state = browser.state()
+        assert state is not None, "settings read failed"
+        return state["volume"]
+    def saved():
+        try: return open(os.path.join(echo.state, "volume.bluetooth")).read().strip()
+        except OSError: return None
+    try:
+        c = await echo.connect(); b = echo.page(); browser_key = b.sk
+        with open(echo.speaker, "w") as f: f.write("software\n")
+        assert await until(lambda: "a Bluetooth speaker, software volume" in echo.text()), "software output mode was not applied"
+        seen = {}
+        for v in (5, 30, 50, 100, 0, 30):
+            b.set(volume=v)
+            ok = await until(lambda: echo.prop("MainVolume") == 100 and abs(gain("music") - v / 100) < 0.001)
+            seen[v] = (gain("music"), ok)
+        check(all(ok for _, ok in seen.values()), f"software Bluetooth volume uses linear PCM amplitude, including mute and unity: {seen}")
+        b.set(even_volume="on")
+        await until(lambda: abs(gain("music") - .3) < .001)
+        check(abs(gain("music") - .3) < .001, "the internal-speaker even-steps curve does not change Bluetooth software gain")
+        b.set(separate_volumes="on", assistant_volume_linked="off", assistant_volume=80)
+        await until(lambda: abs(gain("tts") - .8) < .001)
+        check(abs(gain("tts") - .8) < .001 and abs(gain("music") - .3) < .001,
+              "separate replies use the same external-speaker amplitude scale")
+        b.set(separate_volumes="off", even_volume="off")
+        echo.prop("MainVolume", 8)
+        await until(lambda: echo.prop("MainVolume") == 100)
+        check(echo.prop("MainVolume") == 100 and logical(b) == 30,
+              "a stray hardware mixer level cannot replace the software slider value")
+        assert await until(lambda: saved() == "30"), "Bluetooth software volume was not saved"
+        await c.disconnect()
+    finally:
+        echo.stop()
+    echo = Echo(7, None, again=echo)
+    try:
+        c = await echo.connect(); b = Browser(echo.web, browser_key)
+        assert await until(lambda: logical(b) == 30 and abs(gain("music") - .3) < .001)
+        check(echo.prop("MainVolume") == 100, "restart restores Bluetooth software volume 30, not saved internal 40 or mixer full-scale 100")
+        with open(echo.speaker, "w") as f: f.write("none\n")
+        assert await until(lambda: logical(b) == 40 and echo.prop("MainVolume") == 40)
+        check(True, "leaving Bluetooth restores the untouched internal-speaker volume")
+        b.set(volume=60)
+        with open(echo.speaker, "w") as f: f.write("software\n")
+        assert await until(lambda: logical(b) == 30)
+        check(True, "reconnecting restores the Bluetooth volume independently of the internal speaker")
+        b.set(volume=0)
+        assert await until(lambda: saved() == "0")
+        await c.disconnect()
+    finally:
+        echo.stop()
+    echo = Echo(7, None, again=echo)
+    try:
+        c = await echo.connect(); b = Browser(echo.web, browser_key)
+        assert await until(lambda: logical(b) == 0 and gain("music") == 0)
+        check(True, "muted Bluetooth software volume remains muted after restart")
+        await c.disconnect()
+    finally:
+        echo.stop()
+
+
 async def main():
     httpd = ThreadingHTTPServer(("127.0.0.1", HTTP_PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -545,6 +613,8 @@ async def main():
         return lines
     for lines in await asyncio.gather(*(part(f) for f in (part_off, part_separate, part_linked, part_imported, part_restart, part_speaker, part_even))):
         print("\n".join(lines))
+    # Keep this extra radio/settings fixture out of the timing-sensitive audio parts' existing parallel budget.
+    print("\n".join(await part(part_software_speaker)))
 
     httpd.shutdown()
     print("FAIL" if check.failed else "PASS")

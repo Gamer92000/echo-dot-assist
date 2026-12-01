@@ -3713,7 +3713,7 @@ static int loudest(void)
  * loud as it should sound), or full scale for a speaker that sets the volume */
 static int mix_target(void)
 {
-    if (speaker_mode == SPEAKER_ABSOLUTE) return 100;
+    if (speaker_mode == SPEAKER_ABSOLUTE || speaker_mode == SPEAKER_SOFTWARE) return 100;
     return vol_even ? board_vol_at(want_db(loudest())) : loudest();
 }
 
@@ -3726,6 +3726,9 @@ static int kind_now(int k)
 /* lock held: what audio for volume v is multiplied by: 1 at the mixer's own, 0 at volume 0 */
 static float mix_gain(int v)
 {
+    /* External speakers must not inherit the Dot's steep internal-speaker curve: 30 means 0.30 amplitude,
+     * with mute at zero and unity at 100. The mixer stays full scale; each kind is scaled before it. */
+    if (speaker_mode == SPEAKER_SOFTWARE) return clamp100(v) / 100.0f;
     if (stream_owns_volume()) return 1;
     if (v <= 0) return 0;
     if (vol_even && speaker_mode != SPEAKER_ABSOLUTE) return powf(10.0f, (want_db(v) - vol_db(mix_target())) / 20.0f);
@@ -3885,6 +3888,43 @@ static const char *own_volume_path(void)
     return p;
 }
 
+/* The external speaker's software level is separate from both the Echo's saved own volume and the HAL's
+ * full-scale transport level. Written by the existing volume worker, not on a slider's core_lock path. */
+static int bluetooth_volume = -1, bluetooth_volume_dirty;
+static const char *bluetooth_volume_path(void)
+{
+    static char p[256]; const char *d = getenv("HASSMIC_STATE");
+    snprintf(p, sizeof p, "%s/volume.bluetooth", d ? d : "/data/local/hassmic/state");
+    return p;
+}
+static int bluetooth_volume_load(void)                 /* core_lock held */
+{
+    if (bluetooth_volume < 0) {
+        FILE *f = fopen(bluetooth_volume_path(), "r"); int v;
+        if (f) {
+            if (fscanf(f, "%d", &v) == 1 && v >= 0 && v <= 100) bluetooth_volume = v;
+            fclose(f);
+        }
+    }
+    return bluetooth_volume;
+}
+static void bluetooth_volume_keep(void)                 /* core_lock held */
+{
+    bluetooth_volume = volume; bluetooth_volume_dirty = 1;
+}
+static void bluetooth_volume_write(void)
+{
+    pthread_mutex_lock(&core_lock);
+    int v = bluetooth_volume, go = bluetooth_volume_dirty; bluetooth_volume_dirty = 0;
+    pthread_mutex_unlock(&core_lock);
+    if (!go) return;
+    char t[8]; snprintf(t, sizeof t, "%d\n", v);
+    if (statefile_write(bluetooth_volume_path(), 0644, t, strlen(t))) {
+        pthread_mutex_lock(&core_lock); bluetooth_volume_dirty = 1; pthread_mutex_unlock(&core_lock);
+        fprintf(stderr, "volume: cannot save Bluetooth software volume, will retry\n");
+    }
+}
+
 int core_volume(void)
 {
     if (volume < 0) {                        /* whatever it was left at: in line now */
@@ -3918,18 +3958,25 @@ void core_speaker(int mode, int pct)
     pthread_mutex_lock(&core_lock);
     int was = core_volume();
     if (mode == speaker_mode) { pthread_mutex_unlock(&core_lock); return; }
+    int previous = speaker_mode;
+    if (previous == SPEAKER_SOFTWARE) bluetooth_volume_keep();
     if (!speaker_mode) {
         echo_own_volume = was;
         FILE *f = fopen(own_volume_path(), "w"); if (f) { fprintf(f, "%d\n", was); fclose(f); }
     }
     if (mode == SPEAKER_NONE) { volume = echo_own_volume; if (!stream_owns_volume()) music_volume_keep(); }
     else if (mode == SPEAKER_ABSOLUTE) volume = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    else if (mode == SPEAKER_SOFTWARE && previous == SPEAKER_NONE) {
+        int saved = bluetooth_volume_load();
+        if (saved >= 0) volume = saved;
+    }
     speaker_mode = mode;
+    if (mode == SPEAKER_SOFTWARE) bluetooth_volume_keep();
     mix_apply();
     int mix = mix_target();
     if (mode == SPEAKER_NONE) unlink(own_volume_path());
     fprintf(stderr, "volume: %d, mixer at %d (%s)\n", volume, mix, mode == SPEAKER_NONE ? "the Echo's speaker" :
-            mode == SPEAKER_ABSOLUTE ? "a Bluetooth speaker sets the volume" : "a Bluetooth speaker, the mixer sets the volume");
+            mode == SPEAKER_ABSOLUTE ? "a Bluetooth speaker sets the volume" : mode == SPEAKER_SOFTWARE ? "a Bluetooth speaker, software volume" : "a Bluetooth speaker, the mixer sets the volume");
     if (volume != was) {
         if (connected && proto->volume_changed) proto->volume_changed(volume);
         music_volume_changed(volume);
@@ -3953,6 +4000,7 @@ static void volume_led(int v, int assistant)
 void core_set_volume(int v)
 {
     volume = clamp100(v);
+    if (speaker_mode == SPEAKER_SOFTWARE) bluetooth_volume_keep();
     if (!stream_owns_volume() && speaker_mode == SPEAKER_NONE) music_volume_keep();
     mix_apply();
     volume_led(volume, 0);
@@ -4181,7 +4229,12 @@ static void volume_sync(void)
     main_v = vol_read(VOL_MAIN, want);
     tts_v = vol_read(VOL_TTS, want);
     pthread_mutex_lock(&core_lock);
-    if (speaker_mode == SPEAKER_ABSOLUTE) {                         /* 100 is ours: only a stray TTSVolume to mend */
+    if (speaker_mode == SPEAKER_SOFTWARE) {
+        /* These are transport levels, never the user's software slider. Repair a stray HAL write. */
+        if (main_v != 100) main_written = -1;
+        if (tts_v != 100) tts_written = -1;
+        mix_apply();
+    } else if (speaker_mode == SPEAKER_ABSOLUTE) {                         /* 100 is ours: only a stray TTSVolume to mend */
         if (main_v == 100 && tts_v != 100) { tts_written = -1; mix_apply(); }
     } else if (volume == cur && mix_target() == want) {           /* nobody set it meanwhile */
         if (main_v != want && stream_owns_volume()) {               /* MainVolume is the volume: the user's wish */
@@ -4208,7 +4261,7 @@ static void fake_speaker(void)
     if (!path || !(f = fopen(path, "r"))) return;
     if (fgets(t, sizeof t, f)) {
         static int last = -1;
-        int mode = !strncmp(t, "mixer", 5) ? SPEAKER_MIXER : sscanf(t, "absolute %d", &pct) == 1 ? SPEAKER_ABSOLUTE : SPEAKER_NONE;
+        int mode = !strncmp(t, "software", 8) ? SPEAKER_SOFTWARE : !strncmp(t, "mixer", 5) ? SPEAKER_MIXER : sscanf(t, "absolute %d", &pct) == 1 ? SPEAKER_ABSOLUTE : SPEAKER_NONE;
         pthread_mutex_lock(&core_lock);
         int same = mode == speaker_mode;
         if (same && mode == SPEAKER_ABSOLUTE && pct != last) core_speaker_volume(pct);     /* its own buttons */
@@ -4243,6 +4296,7 @@ static void *volume_led_thread(void *arg)
     (void)arg;
     while (!atomic_load(&quit)) {
         if (++tick % 10 == 0) { volume_sync(); music_volume_write(); }
+        if (tick % 5 == 0) bluetooth_volume_write();       /* 200 ms loop: coalesce slider writes to once a second */
         fake_speaker();                                 /* tests only: at once, as btout.c tells it on the Echo */
         long long at = atomic_load(&vol_clear_at);
         if (at && mono_ms() >= at) {
