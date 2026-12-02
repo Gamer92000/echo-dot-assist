@@ -1133,6 +1133,11 @@ satellite)
         # Android models: with the screen off Android lets the SoC suspend once no wake lock is held (autosleep), and the
         # satellite must keep listening: a kernel wake lock of root's, for as long as the satellite runs
         [ -n "$WAKE_LOCK" ] && echo "$WAKE_LOCK" > /sys/power/wake_lock
+        # KSM: the satellite leaves one long-lived daemon beside Amazon's audio front end, and there is nothing for
+        # Kernel Samepage Merging to share: a Dot 2 shared 373 pages (1.5 MB) in a week of scanning, which cost 2.2%
+        # of a core for ksmd and 0.1% more for ksmd_seeker (13572 + 557 CPU-s over 607087 s of uptime, 13073 full
+        # scans). Merging stops at satellite start; run=0 stops the scanning and leaves merged pages as they are.
+        [ -f /sys/kernel/mm/ksm/run ] && echo 0 > /sys/kernel/mm/ksm/run
     } 2>&1 | stamped >> $LOG
     # hassmic offers Wi-Fi motion where the module can be loaded (wifimotion.c), the loop below loads it when needed
     [ -n "$KMOD" ] && [ -f $D/$KMOD ] && export HASSMIC_WIFI_KMOD=/proc/${KMOD%.ko}
