@@ -517,7 +517,7 @@ fi
 # Everything that phones home.  mixer, shmd, ledcontroller, acebuttond, netmgrd, wifisvc stay.
 # perfmonitord stays too: every new micAsr stream makes the mixer connect to it over AIPC and wait up to 20 s for it
 # before opening the mic, so without it each hassmic (re)start was 20 s deaf.  Anything it sends out is dropped by the egress lock.
-# MEMGUARD_SERVICES: Amazon's memory guardrail where it kills what we need (device.conf; cupcake's system_server).
+# MEMGUARD_SERVICES: Amazon's memory guardrail where it kills what we need (device.conf: the Android models' system_server).
 for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND $CLOUD_SERVICES $MEMGUARD_SERVICES; do stop $s 2>/dev/null; done
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 0
 [ "$1" = services ] && exit 0

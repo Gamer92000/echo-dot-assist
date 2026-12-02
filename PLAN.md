@@ -4557,11 +4557,13 @@ Run in this order. Each step says what it proves.
       Elapsed Time ~1920000 ms, the time since system_server started: without Alexa nothing is user activity) and
       SIGTERM follows within a second.  WifiService is in system_server: ~13 s from the kill to Wi-Fi connected, every
       cycle.  `stop perfrecoveryd` by hand: no drops since (theirs).  Fix: device.conf `MEMGUARD_SERVICES=perfrecoveryd`
-      on cupcake, stopped by `lockdown.sh` with the cloud daemons (init's `class main`, never restarted after a
-      `stop`).  Lost: its reboot on critical memory pressure (>= 7 days up, 15 min idle); lmkd stays.  The Dots' lists
-      name only Alexa's daemons and wifisvc, which we stop.  **Open:** the Shows' system_server against their limits,
-      115000 kB on checkers and cronos, 200000 kB on crown and athena (`dumpsys meminfo system_server` after an hour,
-      logcat for perfrecoveryd's kills); add `MEMGUARD_SERVICES` where it is over.
+      on every Android model, stopped by `lockdown.sh` with the cloud daemons (init's `class main`, never restarted
+      after a `stop`).  The Shows' lists (from their firmware) hold system_server too, 115000 kB on checkers and
+      cronos, 200000 kB on crown and athena, and `ndroid.systemui` (40000-54000), checkers' and cronos' `keystore`
+      (22000): what is left of each list once Alexa's apps are gone is what a satellite needs, and always idle, so
+      whether a Show is over today (not read on one) only decides when.  Lost: its reboot on critical memory pressure
+      (>= 7 days up, 15 min idle); lmkd stays.  The Dots' lists name only Alexa's daemons and wifisvc, which we
+      stop: they keep it.  **Open:** a day's run on a Show and an Echo Input with it stopped.
 - [x] Android models: captive portal DNS lookups (2026-11-17, issue #189).  A Show's owner saw DNS queries for
       mmechocaptiveportal.com and fireoscaptiveportal.com reach 8.8.8.8 (a resolver DHCP named, so the lock admits port
       53 to it) over and over, with no TCP after them.  Source from the firmware: boot-fosframework's

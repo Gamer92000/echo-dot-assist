@@ -7,7 +7,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **The Echo Input no longer loses Wi-Fi for about 13 seconds every half hour** (issue #251). Amazon's memory watchdog
   (`perfrecoveryd`) allows Android's core process less memory than it uses on an Echo running hassmic, and with Alexa gone it
   always found the Echo idle, so it restarted that process every ~32 minutes, and Android's Wi-Fi with it. hassmic now stops the
-  watchdog on the Echo Input, as it stops Amazon's cloud daemons. Thanks to the user who tracked it down in the logs.
+  watchdog on the Echo Input and the Echo Shows (whose watchdog watches the same process, with more room), as it stops Amazon's
+  cloud daemons. Thanks to the user who tracked it down in the logs.
   Its reboot when memory runs critically low after a week up goes with it; Android's own low-memory killer stays.
 
 ## 2026-12-02 — A move to a stronger access point that fails no longer costs a minute off Wi-Fi
