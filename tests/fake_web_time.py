@@ -59,6 +59,11 @@ def clock_set_test():
     src = open(f"{ROOT}/scripts/system/main.sh").read()
     body = re.search(r"\nclock_set\(\) \{\n.*?\n\}\n", src, re.S).group(0)
     tmp = tempfile.mkdtemp()
+    # The uptime fixed: CI's machines are minutes old, so "long ago in this boot" (over 600 s) may not exist there.
+    assert body.count("/proc/uptime") == 1
+    body = body.replace("/proc/uptime", f"{tmp}/uptime")
+    up = "5000.00"
+    open(os.path.join(tmp, "uptime"), "w").write(f"{up} 9000.00\n")
     stubs = f"""
 P={tmp}
 take() {{ [ -f $P/clock ] && {{ mv $P/clock $P/taken; echo $P/taken; }}; }}
@@ -77,7 +82,6 @@ date() {{ case "$1" in -u) case "$2" in @*) echo ${{2#@}} > $P/now;; esac;; +%s)
         prop = lambda n: open(os.path.join(tmp, f"prop.hassmic.clock.{n}")).read().strip() if os.path.exists(os.path.join(tmp, f"prop.hassmic.clock.{n}")) else ""
         now = open(os.path.join(tmp, "now")).read().strip() if os.path.exists(os.path.join(tmp, "now")) else ""
         return o.strip(), prop("from"), prop("synced"), now
-    up = open("/proc/uptime").read().split()[0]
     o, fr, sy, now = run(f"{T0} {up}\n")
     check("set from Home Assistant" in o and fr == "ha" and sy == "1" and abs(int(now or 0) - T0) <= 1, f"Home Assistant's line: set, from=ha ({o!r} {fr} {now})")
     o, fr, sy, now = run(f"{T0} {up} ntp\n")
@@ -90,6 +94,8 @@ date() {{ case "$1" in -u) case "$2" in @*) echo ${{2#@}} > $P/now;; esac;; +%s)
     check("not understood" in o and not now, f"a third word that is none of ours: ignored ({o!r})")
     o, fr, sy, now = run(f"{T0} 1.00 ntp\n")
     check("stale" in o and not now, f"an NTP time from long ago in this boot: stale ({o!r})")
+    o, fr, sy, now = run(f"{T0} 6000.00 ntp\n")
+    check("stale" in o and not now, f"a time from later in this boot than now: stale ({o!r})")
 
 
 def main():
