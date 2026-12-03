@@ -84,6 +84,10 @@ Rough order. Each step is safe to stop at.
      `volume_curve`: see [Volume curve](#volume-curve); until it is measured, `board_vol_dot2` with the comment the
      other models have.  `cold_lead_ms` (Android models): `tools/cold-lead.py` with a microphone on the PC beside the
      Echo measures what a sound loses when the output was closed; -1 where nothing, unset (350 ms) until measured.
+     `music_latency_ms`: Sendspin's output latency, measured with the latency station (docs/sendspin-latency.md: a Pi, an
+     I2S microphone, the page `tools/latency-station/webapp.py`); on a mixer model counted from the mixer's own count,
+     which every mixer model's music follows: the page's suggestion (what the Echo counts + how late it played) is the
+     value.  Unset: 70 ms stands in, and the model plays a fixed amount off until measured (an entry in `PLAN.md`).
      `call_mic`: 1 where the model has Amazon's call path, which every call then sends (no setting).  Mixer models:
      micHfp, measured as PLAN.md "Calls with Amazon's call microphone" has it (read beside micRaw while speech plays on a
      Voip stream, the echo well under micRaw's), or from the firmware where stock's own calls record it (radar);

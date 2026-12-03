@@ -8,7 +8,41 @@ What changed for people using the Echo, newest first. Details and measurements a
   (`scripts/install-boot.sh`) left `plugrun` off `/system/hassmic`, which the Echo Dots' install (`install-system.sh`) puts
   there. hassmic then started without it: switching the wake word engine to the microWakeWord plugin failed with "hassmic
   was started without the plugins' launcher", and the Echo stayed on the built-in engine the settings page calls
-  deprecated. An Echo Show installed before this gets the launcher when `scripts/install-boot.sh` runs again.
+  deprecated. An Echo Show installed before this gets the launcher with its next update (online or pushed: an update
+  brings `plugrun` and runs from its own folder, and puts it on `/system/hassmic` once its self test passed), or when
+  `scripts/install-boot.sh` runs again.
+
+## 2026-12-03 — Echo Dots, Echo 2, Echo 4: an address after every boot
+
+- **An Echo that joins its Wi-Fi at boot but gets no IPv4 address now asks for one itself after 30 s.** Now and then
+  Amazon's Wi-Fi service joins the network and never starts asking for an address, and nothing woke it again: the
+  Echo was on the network but out of Home Assistant's reach until it was restarted (seen once in about six boots on
+  one Echo Dot 5). The Echo Shows and the Echo Input are not affected: Android gets their address.
+- **Echo Dot 5**: the install guide says a Dot whose buttons no longer work installs all the same.
+
+## 2026-12-03 — Echo 2, Echo 4, Echo Dot 2 and Echo Dot 3: music from Music Assistant in time with other speakers
+
+- **The Echo 2 now plays Music Assistant's music when it is due**, measured with a microphone against the server's clock.
+  It played about 52 ms late before: its sound takes longer to get through the Echo 2 than hassmic assumed. Six streams
+  measured lay within 2 ms of each other, so only that fixed delay was missing; it is now built in.
+- **The Echo Dot 2 the same**: it played about 25 ms late; its six streams now lie within 1.1 ms of each other (before
+  the fix of 2026-12-02, 11 ms apart), and its delay is built in.
+- **The Echo Dot 3 the same**: it played about 10 ms early; its six streams lie within 1.2 ms of each other, and its
+  delay is built in.
+- **The Echo 4 the same**: it played about 20 ms late; its streams lie within 0.6 ms of each other, and its delay is
+  built in. With this every Echo with Amazon's mixer (Echo Dot 2, 3, 5, Echo 2, Echo 4) is measured.
+
+## 2026-12-03 — Echo Show 5: music from Music Assistant in time with other speakers
+
+- **On the Android models (Echo Show 5 and its 2nd gen, Echo Show 8 and its 2nd gen, Echo Input), hassmic now times Music
+  Assistant's music by when Android says the sound leaves the speaker**, not by counting what it handed over. That count
+  missed what Android itself held, an amount that changed from one stream to the next: on the Show 5 the same setting
+  played up to 8 ms earlier or later each time a song or stream started.
+- **The Echo Show 5 now plays when it is due**, measured with a microphone against the server's clock: six streams
+  within 0.7 ms of each other (before: 7.7 ms apart), and its delay after Android's clock built in (it played about
+  133 ms late before).
+- The other Android models are not measured yet; they use the new timing, or fall back to the old way and say so in
+  the log where Android's clock is not found.
 
 ## 2026-12-03 — The device page names the ESPHome protocol hassmic speaks
 
@@ -17,6 +51,26 @@ What changed for people using the Echo, newest first. Details and measurements a
   (API 1.15). hassmic has no ESPHome code in it: the number says which ESPHome release's protocol it matches, and now
   follows ESPHome's releases as long as their protocol stays the same. Nothing else changes; see the
   [guide](docs/GUIDE.md#esphome-or-wyoming).
+
+## 2026-12-02 — Echo Dots, Echo 2, Echo 4: music no longer starts at a different moment each time
+
+- **On every Echo with Amazon's mixer (Echo Dot 2, 3, 5, Echo 2, Echo 4), Music Assistant's music now keeps the same
+  timing from one song or stream to the next.** Before, each stream started up to 10 ms earlier or later than the one
+  before, at random (measured on the Dot 2: six streams 11 ms apart). The fix below for the Dot 5 now applies to all of
+  them.
+- Until a model is measured the way the Dot 5 was, it may still play a fixed amount early or late next to other
+  speakers; the Music Assistant player's delay setting evens that out, and now stays right once set.
+
+## 2026-12-02 — Echo Dot 5: music from Music Assistant in time with other speakers
+
+- **The Echo Dot 5 now plays Music Assistant's music when it is due**, measured with a microphone against the server's clock
+  (docs/sendspin-latency.md). Before, it played about 40 ms early, and how early changed by up to 10 ms each time a song or
+  stream started: next to another speaker of the same group that is an audible echo. Two things were wrong: hassmic took the
+  Dot 5's output to be as slow as the Dot 3's (70 ms; it is about 46), and it kept whatever offset the Dot 5's mixer happened to
+  start a stream with. Now it follows the mixer's own count, and the Dot 5's measured delay is built in.
+- In the first minute of each stream it glides into place (a pitch change far too small to hear); after that it stays.
+  Measured with the fix: six streams within 1.1 ms of each other (five within 0.3), at 10 and 20 cm alike; before, 16 ms
+  apart.
 
 ## 2026-12-02 — Echo Input: no more Wi-Fi drop every half hour
 

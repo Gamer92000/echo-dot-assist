@@ -15,7 +15,7 @@ Docs: `README.md` (short user-facing overview with figures; every feature in det
 `scripts/setup.sh`; every Echo on Fire OS or Vega OS and its status in `devices/MODELS.md`), `DEVELOPMENT.md` (architecture, layout, tests, contributing), `PLAN.md` (phases, open issues, every measurement), `CHANGELOG.md`
 (user-visible changes by date), `docs/` (reverse-engineering findings: `FINDINGS.md`, `re-platform.md`, `re-pryon.md`, `re-aed.md`, `re-whisper.md`, `re-vad.md`, `re-a2dp-source.md`, `re-hfp.md` (phone calls over Bluetooth: where each chip puts a call's audio), `re-davs-login.md`, `re-thread.md` (the Echo 4's Thread and Zigbee radio), `zigbee.md` (zigbeed, our Zigbee stack), `wake-word-end.md` (where the request starts after the wake word: measurements on the speech
 corpus, tables generated into `wake-word-end/`), `re-checkers.md`, `re-athena.md`,
-`sendspin-digest.md`, `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows).
+`sendspin-digest.md`, `sendspin-latency.md` (Sendspin's output latency per model: the results, and the latency station that measures it), `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows).
 
 ## Build and test
 
@@ -571,10 +571,13 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
 - **Music**: `sendspin.c` (Music Assistant Sendspin player over `ws.c`/`noise.c`/`net.c`/`hash.c`, decodes via
   `dr_flac`/`minimp3`/libopus; in sync by a rate of its own, `resample.c`: a PI servo on the error steering a cubic
   resampler, never frames skipped or repeated, which ticked on the Show 5's clock 350 ppm off; snap past 20 ms; on the
-  mixer the queue is a model at the nominal rate steered by `MixerGetNumBytes`, `mixsteer.h`, issue #225; a drift
+  mixer the queue is a model at the nominal rate steered onto `MixerGetNumBytes`' count itself, `mixsteer.h`, issue
+  #225 (the start's difference to it changed by ~10 ms a stream and the sound with it, Dot 5 and Dot 2), the output
+  latency after it `board.music_latency_ms`, measured with the latency station (`tools/latency-station/`,
+  docs/sendspin-latency.md), else 70 ms standing in; a drift
   learnt per route, the Echo's speaker or a Bluetooth one, kept in `state/sendspin.drift`, held 5 s after a snap; a
   fresh output primed with silence first, `music_prime_us()`: Android's AudioTrack takes its buffer at once as it
-  starts, ~137 ms on the Show 5, which the queue leaves out; the A2DP sink resamples through resample.c too). `a2dp.c` + `a2dp_codecs.c` + `sbc.c` = Bluetooth A2DP sink (SBC, AAC via firmware FFmpeg
+  starts, ~137 ms on the Show 5, which the queue leaves out; on Android the timing (`music_ahead_us`) is AudioTrack's own timestamp of the OpenSL player's track (audio_android.c `track_of`, `t_queued_us`; the pacing stays `music_queued_us`'s slots; `src/tools/sltime.c` measured why); the A2DP sink resamples through resample.c too). `a2dp.c` + `a2dp_codecs.c` + `sbc.c` = Bluetooth A2DP sink (SBC, AAC via firmware FFmpeg
   loaded with dlopen, aptX/aptX HD via `freeaptx`) with AVRCP. Only one music source plays at a time (newest wins). "<wake word>, stop" pauses it when nothing else was
   stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.
   Ducked (`duck.c` `duck_active()`, issue #165): our own run, our own round from the wake word on, or another member

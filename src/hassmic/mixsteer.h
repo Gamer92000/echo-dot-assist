@@ -12,7 +12,18 @@
  * MS_TAU_US: the steps average out (the reference within 0.6 ms of the truth, a constant), a drift of 25 ppm lags by
  * 0.5 ms, a stall is followed at most MS_GAP_MAX / MS_TAU_US fast (10 ms a second; past 20 ms of error sendspin.c
  * resyncs).  Where the mixer is exact, as on the Dot 2, it moves nothing; where its count never moves, nothing is
- * steered.  Pure: tests/unit/mixsteer_test.c. */
+ * steered.
+ *
+ * The reference is no constant of the mixer, though: on the Dot 5 (cannoli, 2026-12-02, the latency station,
+ * docs/sendspin-latency.md) it came out -6.8 to -21.9 ms in six streams, and the sound against its schedule moved with
+ * it one for one (each run's result minus its reference -24.95 +- 0.55 ms): where the mixer picks a new stream up
+ * changes, and holding the start's difference keeps that stream's error for as long as it plays (the Dot 2 the same
+ * day: six streams 11 ms apart).  absolute (ms_reset; audio_mixer.c on every model since 2026-12-02, the maintainer's
+ * decision: one meaning for every measurement, the latency after the count, board.h music_latency_ms): the model is
+ * steered onto the count itself, the same follower from the same reading on, so the start's difference glides out
+ * over ~MS_TAU_US (a few ppm for the rate servo, at most MS_GAP_MAX / MS_TAU_US); the mean is still taken, for the
+ * log.  absolute 0, the start's difference held, is the unit test's comparison only.  Pure:
+ * tests/unit/mixsteer_test.c. */
 #ifndef MIXSTEER_H
 #define MIXSTEER_H
 
@@ -28,7 +39,9 @@
 struct mixsteer {
     long long start, last;            /* the stream's first write; the last reading */
     double sum, base, acc;            /* the reference's sum, the reference; what is not moved yet (< 1 us) */
+    double target;                    /* the difference steered to: base, or 0 where absolute */
     int n, locked;                    /* locked: 1 steering, -1 never (the count did not move while the reference was taken) */
+    int absolute;                     /* steer onto the count itself (board.music_latency_ms measured from it) */
     long long lo, hi;                 /* the count's range meanwhile */
     long long shift;                  /* moved in all since the reference */
     long long next;                   /* the next reading's time */
@@ -45,10 +58,10 @@ static inline void ms_next(struct mixsteer *m, long long now)
     m->next = now + MS_EVERY_US / 2 + (long long)((m->lcg >> 8) % (unsigned)MS_EVERY_US);
 }
 
-static inline void ms_reset(struct mixsteer *m, long long now)
+static inline void ms_reset(struct mixsteer *m, long long now, int absolute)
 {
     unsigned seed = m->lcg + (unsigned)now;
-    memset(m, 0, sizeof *m); m->start = now; m->last = now; m->lcg = seed; ms_next(m, now + MS_SKIP_US);
+    memset(m, 0, sizeof *m); m->start = now; m->last = now; m->lcg = seed; m->absolute = absolute; ms_next(m, now + MS_SKIP_US);
 }
 
 /* whether a reading is wanted now (MixerGetNumBytes is asked only then) */
@@ -66,10 +79,12 @@ static inline long long ms_update(struct mixsteer *m, long long count, long long
         if (!m->n || count < m->lo) m->lo = count;
         if (!m->n || count > m->hi) m->hi = count;
         m->sum += (double)gap; m->n++;
-        if (now - m->start >= MS_SKIP_US + MS_LEARN_US && m->n >= MS_MIN_N) { m->base = m->sum / m->n; m->locked = m->hi > m->lo ? 1 : -1; }
+        if (now - m->start >= MS_SKIP_US + MS_LEARN_US && m->n >= MS_MIN_N) {
+            m->base = m->sum / m->n; m->target = m->absolute ? 0 : m->base; m->locked = m->hi > m->lo ? 1 : -1;
+        }
         return 0;
     }
-    double err = (double)gap - m->base;
+    double err = (double)gap - m->target;
     if (err > MS_GAP_MAX) err = MS_GAP_MAX;
     if (err < -MS_GAP_MAX) err = -MS_GAP_MAX;
     if (dt > 100000) dt = 100000;                                  /* a pause in the readings is no longer weight */
