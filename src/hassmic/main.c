@@ -3579,8 +3579,8 @@ static void on_action(void)
 }
 
 /* Action button pressed twice (next) or three times (previous), setting multi_press: skips on what plays (a phone over
- * Bluetooth first, then Sendspin, as the single press pauses); with nothing to skip, the assistant busy, a Drop In call
- * or a login waiting for the button, it is a single press, as without the setting.  Home Assistant's "Button" event
+ * Bluetooth first, then Sendspin, as the single press pauses); with nothing to skip, the assistant busy, a Drop In call,
+ * a ringing timer or a login waiting for the button, it is a single press, as without the setting.  Home Assistant's "Button" event
  * hears whatever acts as a single press, never a skip */
 static void on_multi(int n)
 {
