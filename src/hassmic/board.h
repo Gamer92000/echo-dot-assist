@@ -76,6 +76,14 @@ struct board {
      * yet, 350 ms, what the Echo Show 8 needed for its 120 ms wake blip (2026-10-14); -1: measured, nothing lost, and
      * the HAL's cold open short enough for earsup.c without it (open + 85 ms under D_MAX, 400 ms; logcat) */
     int cold_lead_ms;
+    /* sendspin.c (and plugin.c's music position): the music output's latency, from what the backend counts as queued
+     * to the sound at the grille, measured with the latency station (docs/sendspin-latency.md).  On the mixer models it
+     * is counted from the mixer's own count (MixerGetNumBytes), which the queue's model is steered onto on every model
+     * (mixsteer.h): the model's start against the count changed by ~10 ms from one stream to the next (where the mixer
+     * picks a new stream up; the Dot 5 and the Dot 2) and the sound moved with it, one for one.  0: not measured yet:
+     * 70 ms stands in (the Dot 3's, 2026-09-21, from the model before it followed the count), so such a model plays a
+     * fixed amount off (its own count's share: on the Dot 5 25 ms) until someone measures it; PLAN.md lists them */
+    int music_latency_ms;
     /* audio_mixer.c: the mixer's micHfp carries the front end's call path ("Voice" in AFE.cfg: echo canceller, residual
      * echo suppressor, noise reduction, AGC) while a Voip stream is open, measured on this model; a call then sends it
      * (call.c), always: no setting (2026-11-26, the maintainer: no reason ever to send the assistant's instead).
