@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."; Q=$(mktemp -d); trap 'rm -rf "$Q"' EXIT; fail=0
 ok_() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 . scripts/lib/setup.sh > /dev/null 2>&1
 SYSTEM_DEV=/dev/block/platform/mtk-msdc.0/11230000.MSDC0/by-name/system
-LOG=/dev/null FW=x OUT=$Q FIRMWARE_BUILD=good FIRMWARE_ID=FW SYSTEM_IMG_SHA256=abc DRY=
+LOG=/dev/null FW=x OUT=$Q FIRMWARE_BUILD=good FIRMWARE_ID=FW SYSTEM_IMG_SHA256=abc SYSTEM_IMG_BYTES=4096 DRY=
 eval "$(grep -E '^(done_ids|mark_done)\(\)' scripts/setup.sh)"
 eval "$(sed -n '/^firmware_ok() {/,/^}/p' scripts/lib/device.sh)"
 firmware_same() { [ "$SAME" = 1 ]; }      # the probe's verdict on the Echo's stock libraries (tests/unit/firmware_test.sh)
@@ -35,13 +35,13 @@ check "USB restart ends adb shell, the wipe went on" 0 255 '' 'com.amazon.spotli
 check "twrp fails, the apps stay" 1 1 'com.amazon.spotlight-2\nend\n'
 
 # --- step_system of each model: wipes, writes and whether the wipe is marked
-for model in crown checkers cronos; do (
+for model in crown checkers cronos rook; do (
     eval "$(sed -n '/^step_system() {/,/^}/p' devices/$model/setup.sh)"
     ok() { :; }; info() { :; }; warn() { :; }; fail() { :; }; twrp_screen() { :; }; system_img() { :; }
     wait_adb() { :; }; adb_is() { [ "$1" = "$AT" ]; }; todo() { :; }; rm() { :; }; stat() { echo 7; }
     twrp_system_build() { echo "$SYS"; }
     done_ids() { DONE_IDS="$DONE_IDS $1"; }
-    ashell() { case "$1" in getprop) echo "$SYS";; blockdev) echo 7;; esac; }
+    ashell() { case "$1" in getprop) echo "$SYS";; blockdev) [ "$model" = rook ] && echo 8 || echo 7;; esac; }
     task() {
         local label=$1; shift
         case "$label" in "Checking the system partition"*) return $DIGEST;; esac
@@ -78,7 +78,7 @@ menu_block=$(sed -n '/^# --- an Echo rooted already/,/^# no udev rules/p' script
 header() { :; }; say() { :; }; ok() { :; }; info() { :; }
 warn() { echo "$*" >> $Q/warned; }
 adb_is() { [ "$1" = device ]; }
-ashell() { case "$1" in id) echo 0;; getprop) echo "$FWID";; esac; }
+ashell() { case "$1" in id) echo "uid=0(root) gid=0(root)";; getprop) echo "$FWID";; esac; }
 menu() { shift; echo "$*" > $Q/menu; printf -v a %s "$CHOICE"; }
 prompt() { printf -v a %s "$TYPED"; }
 rooted() {     # CHOICE TYPED ECHO-FIRMWARE MODEL-HAS-FIRMWARE-STEP [SAME-LIBRARIES [INSTALL]]
