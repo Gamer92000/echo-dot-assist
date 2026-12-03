@@ -139,7 +139,7 @@ step_system() {
         # passed on that, and Fire OS found half its /system missing).  Only the whole partition's digest counts.
         b=$(twrp_system_build)
         if [ "$b" = "$FIRMWARE_BUILD" ]; then
-            task "Checking the system partition (1.7 GB, 2 min)" sh -c "[ \"\$(adb shell sha256sum $SYSTEM_DEV | tr -d '\r' | cut -c1-64)\" = $SYSTEM_IMG_SHA256 ]" &&
+            task "Checking the system partition (1.7 GB, 2 min)" sh -c "[ \"\$(adb shell 'toybox dd if=$SYSTEM_DEV bs=4096 count=$((SYSTEM_IMG_BYTES / 4096)) 2>/dev/null | sha256sum' | tr -d '\r' | cut -c1-64)\" = $SYSTEM_IMG_SHA256 ]" &&
                 { ok "the system is $FIRMWARE_ID already"; ! wipe_asked || wipe_data; return; }
             info "its build.prop says $FIRMWARE_BUILD, but the partition is not all $FIRMWARE_ID's (a write cut short): it is completed"
         else info "the Echo's system is build ${b:-unknown}, not $FIRMWARE_ID's $FIRMWARE_BUILD: it is replaced"; fi
@@ -150,14 +150,14 @@ step_system() {
     if [ -z "$DRY" ]; then
         local have want
         have=$(ashell blockdev --getsize64 $SYSTEM_DEV) want=$(stat -c %s $FW/images/system.img)
-        [ "$have" = "$want" ] || { fail "the system partition holds $have bytes, the image $want: nothing written"; return 1; }
+        [ "$have" -ge "$want" ] || { fail "the system partition holds $have bytes, the image $want: nothing written"; return 1; }
     fi
     wipe_data || return 1           # before the write: a run cut off after it finds the right system and stops above
     warn "Keep the Echo on power and USB until the boot image is in (next step): until then it would not boot."
     rm -f $OUT/system.progress
     TASK_NOTE="cat $OUT/system.progress" task "Writing the system partition (1.7 GB, a few minutes)" write_system || return 1
     task "Reading it back" sh -c "adb shell 'sync; echo 3 > /proc/sys/vm/drop_caches' &&
-        [ \"\$(adb shell sha256sum $SYSTEM_DEV | tr -d '\r' | cut -c1-64)\" = $SYSTEM_IMG_SHA256 ]" ||
+        [ \"\$(adb shell 'toybox dd if=$SYSTEM_DEV bs=4096 count=$((SYSTEM_IMG_BYTES / 4096)) 2>/dev/null | sha256sum' | tr -d '\r' | cut -c1-64)\" = $SYSTEM_IMG_SHA256 ]" ||
         { fail "the system partition does not read back as written: run this step again"; return 1; }
 }
 
@@ -168,19 +168,26 @@ step_system() {
 # TWRP's own /sbin/dd refuses conv ("conv option disabled") and, given seek, truncates where it stopped writing.
 PIECE_MB=64
 write_system() {
-    local img=$FW/images/system.img tmp=$OUT/system.piece size n i want have
+    local img=$FW/images/system.img tmp=$OUT/system.piece size n i psize want have
     size=$(stat -c %s $img); n=$(( (size + PIECE_MB * 1048576 - 1) / (PIECE_MB * 1048576) ))
     adb shell 'umount /system_root /system /mnt/hm_sys 2>/dev/null; true'
-    piece() { adb shell "toybox dd if=$SYSTEM_DEV bs=1048576 skip=$(( $1 * PIECE_MB )) count=$PIECE_MB 2>/dev/null | sha256sum" | tr -d '\r' | cut -c1-64; }
+    piece() {
+        if [ $(( $2 % 1048576 )) = 0 ]; then
+            adb shell "toybox dd if=$SYSTEM_DEV bs=1048576 skip=$(( $1 * PIECE_MB )) count=$(( $2 / 1048576 )) 2>/dev/null | sha256sum"
+        else
+            adb shell "toybox dd if=$SYSTEM_DEV bs=4096 skip=$(( $1 * PIECE_MB * 256 )) count=$(( $2 / 4096 )) 2>/dev/null | sha256sum"
+        fi | tr -d '\r' | cut -c1-64
+    }
     for ((i = 0; i < n; i++)); do
         echo "$((i + 1))/$n" > $OUT/system.progress
         dd if=$img of=$tmp bs=1048576 skip=$((i * PIECE_MB)) count=$PIECE_MB 2>/dev/null || return 1
+        psize=$(stat -c %s $tmp)
         want=$(sha256sum < $tmp | cut -c1-64)
-        [ "$(piece $i)" = "$want" ] && { echo "piece $i: as it should be"; continue; }
+        [ "$(piece $i $psize)" = "$want" ] && { echo "piece $i: as it should be"; continue; }
         adb push $tmp /tmp/hm-piece > /dev/null || return 1
         [ "$(adb shell sha256sum /tmp/hm-piece | tr -d '\r' | cut -c1-64)" = "$want" ] || { echo "piece $i: arrived damaged"; return 1; }
         adb shell "toybox dd if=/tmp/hm-piece of=$SYSTEM_DEV bs=1048576 seek=$((i * PIECE_MB)) conv=notrunc 2>/dev/null; r=\$?; rm -f /tmp/hm-piece; sync; echo 3 > /proc/sys/vm/drop_caches; exit \$r" || return 1
-        have=$(piece $i)
+        have=$(piece $i $psize)
         [ "$have" = "$want" ] || { echo "piece $i: reads back as $have, not $want"; return 1; }
         echo "piece $i: written"
     done
@@ -188,7 +195,7 @@ write_system() {
 }
 
 step_root() {
-    [ -z "$DRY" ] && adb_is device && [ "$(ashell id -u)" = 0 ] && { ok "root adb already"; return 0; }
+    [ -z "$DRY" ] && root_adb && { ok "root adb already"; return 0; }
     rootfs && magiskpolicy_get && adbd_get || return 1
     # booted, adb as shell: an older boot image of ours (NS6570's own adbd never stays root) or stock with adb on;
     # install-boot.sh takes it from the running OS as well as from TWRP
@@ -234,7 +241,7 @@ step_network() {
     # setup is done; the install's satellite start runs it again and finds nothing left to do.
     task "Switching off Alexa's apps and Amazon's setup screen" sh -c 'adb shell sh /data/local/hassmic/alexa-off.sh;
         [ "$(adb shell settings get global device_provisioned | tr -d "\r")" = 1 ] &&
-        ! adb shell pm list packages -e | tr -d "\r" | grep -qx package:com.amazon.ds2.oobe.efd' || return 1
+        ! adb shell pm list packages -e | tr -d "\r" | grep -qx package:com.amazon.kindle.otter.oobe' || return 1
     if [ ! -f secrets/wifi.conf ]; then
         prompt ssid "Wi-Fi name (WPA2, same network as Home Assistant)"
         prompt pass "Wi-Fi password" "" -s

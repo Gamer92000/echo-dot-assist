@@ -50,8 +50,9 @@ allow su hassmic_plugin dir { search getattr }
 allow su hassmic_plugin file { read open getattr }
 #   its own program, the one file of that type: hassmic labels it so before each start (plugin.c program_label,
 #   through the descriptor it hands the launcher), and the exec goes by /proc/self/fd/4 (2.3 step 9): the path's
-#   directories, the magic link, the file opened for the exec and mapped
-allow hassmic_plugin hassmic_plugin_file file { read open getattr map execute execute_no_trans }
+#   directories, the magic link, the file opened for the exec and mapped (map is added by sepolicy-mirror.sh when the
+#   model's policy defines it: Android 5.1 / kernel 3.18 does not)
+allow hassmic_plugin hassmic_plugin_file file { read open getattr execute execute_no_trans }
 allow hassmic_plugin { rootfs proc } dir search
 allow hassmic_plugin proc lnk_file read
 allow hassmic_plugin hassmic_plugin dir search

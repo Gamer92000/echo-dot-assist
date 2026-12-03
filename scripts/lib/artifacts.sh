@@ -189,7 +189,7 @@ _artifacts_run() {
         "Nothing? Connect it by USB, or open adb over Wi-Fi (scripts/adb-wifi.sh <echo-ip>) and give its address: scripts/artifacts.sh <echo-ip>. Orange ring? A run stopped halfway left it a stock Echo waiting for the Alexa app: set it up there (Devices → + → Add device → Amazon Echo), then scripts/artifacts.sh <its address> goes on." 15 || return 1
     device_load adb
     MODEL_NAME="Artifacts · $MODEL_NAME"
-    [ "$(ashell id -u)" = 0 ] || { fail "adb shell is not root: is this Echo set up with scripts/setup.sh?"; return 1; }
+    case "$(ashell id)" in uid=0\(*) ;; *) fail "adb shell is not root: is this Echo set up with scripts/setup.sh?"; return 1;; esac
     [ -n "$(ashell "ls $D/hassmic.conf 2>/dev/null")" ] ||
         { fail "no hassmic installed on this Echo: scripts/setup.sh first"; return 1; }
     PT=
@@ -347,7 +347,7 @@ _artifacts_run() {
             "Only now: it runs as a satellite again, out of Amazon's reach. Deregistered while it ran as a stock Echo, it would reset itself to factory settings."
     elif [ ${#INSTALLED[@]} -gt 0 ]; then
         # main.sh starts a hassmic that exits again; the new one scans $D/models
-        task "Restarting hassmic" adb shell 'kill $(pidof hassmic)' && sleep 3 && satellite_up || return 1
+        task "Restarting hassmic" adb shell 'P=$(command -v pidof 2>/dev/null || echo "/system/hassmic/toybox pidof"); kill $($P hassmic 2>/dev/null)' && sleep 3 && satellite_up || return 1
     fi
 
     m_stage done

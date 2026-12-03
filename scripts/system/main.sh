@@ -132,11 +132,13 @@ fwcheck() {
 # itself (Wi-Fi, the address) is counted like any other that cuts the Echo off; three excused boots in a row at most
 # (ROLLBACK/excused, back to 0 when reached), so one that was reached once and loses the network later still steps
 # back; and only this script excuses, so a main.sh that is broken never does.
+# toybox/Linux ifconfig: "inet addr:1.2.3.4"; Android 5.1 toolbox (rook): "wlan0: ip 1.2.3.4 mask ..." (0.0.0.0 when down)
+ifip() { ifconfig "${1:-${WLAN:-wlan0}}" 2>/dev/null | sed -n -e 's/.*inet addr:\([0-9.]*\).*/\1/p' -e '/^[^:]*: ip 0\.0\.0\.0 /d' -e 's/^[^:]*: ip \([0-9.]*\) .*/\1/p'; }
 reached= excused= had_addr= reach_from=
 reach_check() {
     [ -n "$ROLLBACK" ] && [ -z "$reached" ] && [ -d "$ROLLBACK" ] && [ ! -L "$ROLLBACK" ] || return 0
     up=$(cut -d. -f1 /proc/uptime); reach_from=${reach_from:-$up}
-    ifconfig ${WLAN:-wlan0} 2>/dev/null | grep -q "inet addr:" && had_addr=1
+    [ -n "$(ifip)" ] && had_addr=1
     v=$(cat $D/VERSION 2>/dev/null)
     if [ -z "$excused" ] && [ -n "$v" ] && grep -qxF "$v" $ROLLBACK/reached 2>/dev/null; then
         why=
@@ -780,7 +782,7 @@ netwatch() {
             why=$(dd if=$f bs=60 count=1 2>/dev/null | tr -cd 'a-zA-Z0-9 '); rm -f $f
             [ -f $AVAHI_SVC ] && { echo "mDNS: announcing again (${why:-asked for}), avahi restarted"; avahi_start; }
         fi
-        if a=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'); [ -n "$a" ]; then
+        if a=$(ifip $WLAN); [ -n "$a" ]; then
             miss=0 nodhcp=0
             [ "$a" = "$addr" ] || { addr=$a; [ -f $D/wifi.sh ] && sh $D/wifi.sh status; }
             kmod

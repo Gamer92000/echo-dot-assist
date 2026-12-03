@@ -27,7 +27,7 @@ echo "Simple Keyboard ..."
 keyboard_get || echo "the keyboard was not installed; the app's setup can still be done from a PC" >&2
 echo "Kiosk Satellite, newest release ..."
 kiosk_get || die "Kiosk Satellite was not installed"
-ip=${HOST:-$(adb shell ifconfig ${WLAN:-wlan0} | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')}
+ip=${HOST:-$(adb shell ifconfig ${WLAN:-wlan0} | tr -d '\r' | sed -n -e 's/.*inet addr:\([0-9.]*\).*/\1/p' -e '/^[^:]*: ip 0\.0\.0\.0 /d' -e 's/^[^:]*: ip \([0-9.]*\) .*/\1/p')}
 echo
 echo "Installed. The Echo opens it by itself within a minute."
 echo "Do its setup from this PC, where you can paste the Home Assistant token: http://${ip:-<echo-ip>}:2324"

@@ -118,6 +118,12 @@ def main():
     rc, out, w = run(tempfile.mkdtemp(), f"{HOME}\nhome password\n", {"next_id": 1}, nets=old)
     check(rc == 1 and "did not add the network" in out, "the same without runas on the Echo: gives up, says what it got")
 
+    # Android 5.1 toolbox ifconfig (rook): "wlan0: ip 192.168.1.20 mask ..." and "ip 0.0.0.0" before a lease arrives
+    rc, out, w = run(tempfile.mkdtemp(), f"{HOME}\nhome password\n", {"toolbox_ifconfig": True})
+    check(rc == 0 and "ip_address=192.168.1.20" in out, f"Android 5.1 toolbox ifconfig: joins ({out.strip()!r})")
+    rc, out, w = run(tempfile.mkdtemp(), f"{HOME}\nwrong password\n", {"toolbox_ifconfig": True})
+    check(rc == 1 and "no address after 10 s" in out, f"Android 5.1 toolbox ifconfig: ignores ip 0.0.0.0 ({out.strip()!r})")
+
     dot_main()
     if failed:
         print(f"FAILED: {len(failed)}"); sys.exit(1)

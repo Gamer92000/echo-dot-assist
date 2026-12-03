@@ -722,7 +722,8 @@ twrp_or_unlocked() {
 # Root adb then is the result already; Fire OS without it is restarted into TWRP (HINT: how to start TWRP by hand, for
 # the waits).  Enter when done, then up to 10 min for root adb: the first start after a firmware flash and a wipe takes
 # minutes (the old step waited without a limit); none: where to go on, then the model's LINEs.  Returns 0 with root adb.
-root_adb() { adb_is device && [ "$(ashell id -u)" = 0 ]; }
+# whole "id", not "id -u": Android 5.1's toolbox (rook) has no -u flag
+root_adb() { adb_is device && case "$(ashell id)" in uid=0\(*) true;; *) false;; esac; }
 root_thread() {
     # without HINT: stock Fire OS has no adb, and a replug alone starts it again, so TWRP the way the thread starts it
     local thread=$1 hint=$2 replug="Nothing on adb yet? Fire OS has no adb before boot-root: start TWRP as the thread says."
@@ -771,8 +772,9 @@ ashell() { adb shell "$@" | tr -d '\r'; }
 # takes long: radar was up at boot + 129 s, and the "stays up" check had seen -G, then nothing (issue #224).  The
 # daemon is the one started with -P (main.sh's loop, always) and without -S; its log reader is a fork of it.  Command
 # lines read on the PC: the Echo's shells differ in what they have, cat they all have.  A pid gone is an empty line.
+# Android 5.1's toolbox (rook) has no pidof on PATH; fall back to our bundled toybox
 satellite_running() {
-    adb shell 'for p in $(pidof hassmic); do cat /proc/$p/cmdline; echo; done' 2>/dev/null | tr '\0\r' '  ' |
+    adb shell 'P=$(command -v pidof 2>/dev/null || { [ -x /system/hassmic/toybox ] && echo "/system/hassmic/toybox pidof"; } || { [ -x /data/local/hassmic/toybox ] && echo "/data/local/hassmic/toybox pidof"; }); for p in $($P hassmic 2>/dev/null); do cat /proc/$p/cmdline; echo; done' 2>/dev/null | tr '\0\r' '  ' |
         grep ' -P ' | grep -v -q -E ' -S( |$)'
 }
 stays_up() { sleep 10; satellite_running; }
@@ -844,8 +846,8 @@ fixed_ask() {
     local cur mask gw d1 d2 ip m g n1 n2 why
     FIXED=
     if [ -z "$DRY" ]; then
-        cur=$(ashell ifconfig $WLAN | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
-        mask=$(ashell ifconfig $WLAN | sed -n 's/.*Mask:\([0-9.]*\).*/\1/p')
+        cur=$(ashell ifconfig $WLAN | sed -n -e 's/.*inet addr:\([0-9.]*\).*/\1/p' -e '/^[^:]*: ip 0\.0\.0\.0 /d' -e 's/^[^:]*: ip \([0-9.]*\) .*/\1/p')
+        mask=$(ashell ifconfig $WLAN | sed -n -e 's/.*Mask:\([0-9.]*\).*/\1/p' -e '/ mask 0\.0\.0\.0 /d' -e 's/^[^:]*: ip [0-9.]* mask \([0-9.]*\) .*/\1/p')
         gw=$(ashell getprop dhcp.$WLAN.gateway)
         [ -n "$gw" ] && [ "$gw" != 0.0.0.0 ] || gw=$(ashell "ip route show table all 2>/dev/null" | sed -n "s/^default via \([0-9.]*\) dev $WLAN .*/\1/p" | head -n 1)
         d1=$(ashell getprop dhcp.$WLAN.dns1) d2=$(ashell getprop dhcp.$WLAN.dns2)
@@ -921,7 +923,7 @@ push_preset() {
     local f=$1
     [ -z "$WINDOWS" ] || f=$(cygpath -m "$f")     # adb.exe takes C:/...; Git Bash leaves paths alone (MSYS_NO_PATHCONV)
     adb shell rm -f $PRESET_ON_ECHO.applied && adb push "$f" $PRESET_ON_ECHO &&
-        adb shell "chown $DAEMON_USER $PRESET_ON_ECHO; chmod 600 $PRESET_ON_ECHO; kill \$(pidof hassmic)"
+        adb shell "chown $DAEMON_USER $PRESET_ON_ECHO; chmod 600 $PRESET_ON_ECHO; P=\$(command -v pidof 2>/dev/null || echo '/system/hassmic/toybox pidof'); kill \$(\$P hassmic 2>/dev/null)"
 }
 
 # firmware_accept: before hassmic goes onto a model installed from the running OS (INSTALL=running: no firmware step
@@ -973,7 +975,7 @@ install_satellite() {
     # boot installs the light ring's set before hassmic starts (radar: up at boot + 129 s), hence 240 s
     waitfor "Waiting for the satellite to start|Satellite started" satellite_running "" 60 240 &&
         task "Checking it stays up" stays_up ||
-        { [ -n "$DRY" ] || { info "end of its log:"; ashell tail -8 /data/local/hassmic/boot.log | sed 's/^/    /'; }; return 1; }
+        { [ -n "$DRY" ] || { info "end of its log:"; ashell cat /data/local/hassmic/boot.log 2>/dev/null | tail -8 | sed 's/^/    /'; }; return 1; }
     if [ -n "$PRESET" ]; then
         if task "Handing over the settings from $(basename "$PRESET")" push_preset "$PRESET" &&
            waitfor "Waiting for the satellite to take them|Settings taken" \
@@ -986,7 +988,7 @@ install_satellite() {
     fixed_set || warn "the fixed address was not set; set it on the settings page (System, Network address)"
     [ -n "$DRY" ] && return 0
     name=$(ashell "grep -o 'name: .* (node' /data/local/hassmic/boot.log" | tail -1 | sed 's/^name: //; s/ (node$//')
-    ip=$(ashell ifconfig $WLAN | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')     # toybox ifconfig; no ip on the Echo
+    ip=$(ashell ifconfig $WLAN | sed -n -e 's/.*inet addr:\([0-9.]*\).*/\1/p' -e '/^[^:]*: ip 0\.0\.0\.0 /d' -e 's/^[^:]*: ip \([0-9.]*\) .*/\1/p')     # toybox or Android 5.1 toolbox ifconfig
     # hassmic logs its Sendspin pairing token at every start
     tok=$(ashell "grep -o 'SP:0[A-Z0-9]*' /data/local/hassmic/boot.log" | tail -1)
     printf 'SAT_NAME=%q\nSAT_IP=%q\nSAT_TOKEN=%q\n' "$name" "$ip" "$tok" > $OUT/setup.env

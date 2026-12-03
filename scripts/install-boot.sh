@@ -113,7 +113,12 @@ flash_boot() {
         # in TWRP, where a write of the system partition may have been cut short: its build.prop is in the first part
         if [ "$b" = "$FIRMWARE_BUILD" ] && [ "$st" = recovery ] && [ -n "$SYSTEM_IMG_SHA256" ]; then
             echo "checking the system partition (2 min) ..."
-            [ "$(t sha256sum $SYSTEM_DEV | cut -c1-64)" = "$SYSTEM_IMG_SHA256" ] || b="$FIRMWARE_BUILD, but not all of it (a write cut short)"
+            if [ -n "$SYSTEM_IMG_BYTES" ]; then
+                sum=$(t "toybox dd if=$SYSTEM_DEV bs=4096 count=$((SYSTEM_IMG_BYTES / 4096)) 2>/dev/null | sha256sum" | cut -c1-64)
+            else
+                sum=$(t sha256sum $SYSTEM_DEV | cut -c1-64)
+            fi
+            [ "$sum" = "$SYSTEM_IMG_SHA256" ] || b="$FIRMWARE_BUILD, but not all of it (a write cut short)"
         fi
         [ "$b" = "$FIRMWARE_BUILD" ] || die "the Echo's system is build '${b:-unknown}', the boot image is $FIRMWARE_BUILD's: write $FIRMWARE_ID's
   system partition first (scripts/setup.sh $DEVICE does it in its step \"System partition\"; by hand, in TWRP:

@@ -43,6 +43,13 @@ PLUGIN_PORTS=28940:28999                # plugins' own UDP ports (net.udp, net.d
 # Service names and the updaters' user: device.conf of this model, next to this script.  Without it the egress lock
 # still goes up (it needs none of that); only stopping services and the stock-online guard have nothing to work with.
 case $0 in */*) HERE=${0%/*};; *) HERE=.;; esac          # run by a bare name: this folder
+# Models without toybox (rook, Android 5.1): ensure bundled applets are on PATH even when invoked outside main.sh.
+case ":$PATH:" in *:/data/local/hassmic/tb:*) ;; *)
+    if [ -x "$HERE/toybox" ]; then
+        _tb=/data/local/hassmic/tb; mkdir -p "$_tb"
+        for _a in $("$HERE/toybox"); do [ -e /system/bin/$_a ] || [ -e /system/xbin/$_a ] || ln -sf "$HERE/toybox" "$_tb/$_a"; done
+        PATH=$PATH:$_tb
+    fi;; esac
 CONF="$HERE/device.conf"
 if [ -f "$CONF" ]; then . "$CONF"; else echo "!! $CONF missing: services not stopped, stock-online guard unavailable"; fi
 WLAN=${WLAN:-wlan0}

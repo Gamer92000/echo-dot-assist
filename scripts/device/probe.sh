@@ -3,10 +3,15 @@
 # Arguments: stock files (relative to /system) to checksum.
 D=/data/local/hassmic
 # A model whose Android has no toybox (rook, Android 5.1) ships ours (tools/toybox.sh): the applets the system lacks go on
-# PATH, after the system's own, so nothing that exists changes
-if [ -x $D/toybox ]; then
-    TB=/data/local/hassmic/tb; mkdir -p $TB
-    for a in $($D/toybox); do [ -e /system/bin/$a ] || [ -e /system/xbin/$a ] || ln -sf $D/toybox $TB/$a; done
+# PATH, after the system's own, so nothing that exists changes.  scripts/probe.sh pushes build/<dev>/toybox to /data/local/tmp
+# when run before deploy.sh (step_build).
+TB_BIN=
+for _t in /data/local/tmp/toybox $D/toybox /system/hassmic/toybox; do
+    [ -x "$_t" ] && { TB_BIN=$_t; break; }
+done
+if [ -n "$TB_BIN" ]; then
+    TB=/data/local/tmp/tb; mkdir -p $TB
+    for a in $($TB_BIN); do [ -e /system/bin/$a ] || [ -e /system/xbin/$a ] || ln -sf $TB_BIN $TB/$a; done
     PATH=$PATH:$TB
 fi
 md5sum() { if [ -x /system/bin/md5 ] && ! type md5sum >/dev/null 2>&1; then md5 "$@"; else command md5sum "$@"; fi; }
