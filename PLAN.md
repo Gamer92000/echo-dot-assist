@@ -1567,6 +1567,16 @@ Run in this order. Each step says what it proves.
       old BSS pinned at once (`rm_go ... back`: `roam`, or `reassociate` when there is no current network to roam from),
       within 10 s or left to wpa_supplicant; holds per target.  The fake's `hang`.
       [ ] the way back on a device (radar), and why the repeater never answers the Echo 2 (dmesg, `wpa_cli bss` asked).
+- [~] No IPv4 address after a boot: wifisvc never started DHCP (issue #289, 2026-12-01, a user's second-hand Dot 5,
+      once in about six power cycles, one unit of four).  wpa_supplicant COMPLETED at boot+31 s, `init.svc.dhcpcd-wlan0`
+      never set, wifisvc `running` for 5+ minutes, only SLAAC's IPv6 on wlan0; logd's chatty throttling dropped
+      wifisvc's lines, so why it skipped DHCP is unknown.  `setprop ctl.start dhcpcd-wlan0` by hand: a lease within a
+      second, netwatch stopped wifisvc, Home Assistant connected.  netwatch started wifisvc only when it was not
+      running, so a running but stuck one was never helped.  Fix (main.sh `dhcp_nudge`, the reporter's patch reworked):
+      the fourth look in a row on the network with no address and neither of init's dhcpcd services running starts
+      `dhcpcd-wlan0`, as wifisvc does at every boot (every Dot's firmware has the service); a fixed address then goes
+      the usual way (keep, once the address stopped wifisvc).  `tests/fake_web_wifi.py`.  Not yet seen fire on an Echo
+      (the reporter's four Dots run the patch: every boot since got its lease the normal way).
 - [~] Wi-Fi switch on the settings page (2026-10-07, asked: scan plus a name typed by hand, password before or after
       picking, back to the old network if the new one fails, warn about the new address). hassmic (puffin) may not talk
       to wpa_supplicant: `state/wifi-request` for root (`main.sh` ota_watch, every 2 s) -> `scripts/device/wifi.sh` in the

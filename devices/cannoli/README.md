@@ -161,6 +161,12 @@ What you do, and what it does, in order:
 The Dot then runs this port on rooted stock Fire OS with TWRP in slot B. `--force` skips the
 questions.
 
+No button is pressed at any point: firebreak catches the boot loader in the second after
+power-on. So a Dot whose buttons no longer work installs the same way (a heat-damaged one did,
+2026-12-01, [issue #289](https://github.com/Gamer92000/echo-dot-assist/issues/289)). Once it runs,
+its settings page still asks for the action button to let a browser in; another Echo of the same
+home can vouch for a browser instead (the page does that by itself when it is open on one).
+
 A run that stops is resumed by running the same command again; it carries on from wherever the Dot
 is, and rewrites what it was writing. If it says the Dot showed nothing for ten minutes, run it
 again too: that starts the Dot in its boot loader and puts TWRP back.

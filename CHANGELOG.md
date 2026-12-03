@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-03 — Echo Dots, Echo 2, Echo 4: an address after every boot
+
+- **An Echo that joins its Wi-Fi at boot but gets no IPv4 address now asks for one itself after 30 s.** Now and then
+  Amazon's Wi-Fi service joins the network and never starts asking for an address, and nothing woke it again: the
+  Echo was on the network but out of Home Assistant's reach until it was restarted (seen once in about six boots on
+  one Echo Dot 5). The Echo Shows and the Echo Input are not affected: Android gets their address.
+- **Echo Dot 5**: the install guide says a Dot whose buttons no longer work installs all the same.
+
 ## 2026-12-03 — Echo 2, Echo 4, Echo Dot 2 and Echo Dot 3: music from Music Assistant in time with other speakers
 
 - **The Echo 2 now plays Music Assistant's music when it is due**, measured with a microphone against the server's clock.

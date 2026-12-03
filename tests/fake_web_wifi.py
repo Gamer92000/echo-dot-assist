@@ -469,6 +469,42 @@ def main(android=False):
             check("cut back" in looks(socks=sockets) and all(" -i wlan0 -p " in c for c in W()["calls"] if c.startswith("wpa_cli")), "with the interface's socket: through that")
             s.close()
 
+            # ---- issue #289: on the network, no address, no DHCP client (wifisvc never started dhcpcd-wlan0): netwatch's
+            # dhcp_nudge starts it after the fourth look in a row
+            nw = re.search(r"^netwatch\(\) \{.*?^\}$", main_sh, re.M | re.S).group(0)
+            check(re.search(r"^            dhcp_nudge$", nw, re.M), "netwatch nudges DHCP in its no-address branch")
+            check(re.search(r"miss=0 nodhcp=0$", nw, re.M) and re.search(r"miss=0 addr= nodhcp=0$", nw, re.M),
+                  "the count starts again with an address and while wifi.sh has the link")
+            nudge = re.search(r"^dhcp_nudge\(\) \{.*?^\}$", main_sh, re.M | re.S).group(0)
+            wpa_fn = re.search(r"^wpa\(\) \{.*?\}$", main_sh, re.M).group(0)
+            def nudges(n=4, service="wifisvc"):
+                """dhcp_nudge n times, one per look; prints the count after"""
+                sh = f"WLAN=wlan0 WPA_SOCKETS=/none WIFI={out} WIFI_SERVICE={service} nodhcp=0\n{wpa_fn}\n{nudge}\n" + "dhcp_nudge\n" * n + 'echo "nodhcp=$nodhcp"\n'
+                return subprocess.run(["sh", "-c", sh], env=renv, capture_output=True, text=True, timeout=30).stdout
+            def stuck(**svc):
+                wd = W(); wd.update(current=0, target=None, svc={"dhcpcd-wlan0": "", "dhcpcd-static": "", **svc}, addrs=[], calls=[])
+                wd["lease"] = {"ip": "", "gw": ""}; wd["props"].update(result="", reason="", ipaddress="")
+                with open(world, "w") as f: json.dump(wd, f)
+            starts = lambda: [c for c in W()["calls"] if c.startswith("start ")]
+            stuck()
+            check(nudges(n=3) == "nodhcp=3\n" and starts() == [], "on the network for less than 30 s without DHCP: left alone")
+            stuck()
+            o = nudges()
+            check("dhcpcd-wlan0 started" in o and starts() == ["start dhcpcd-wlan0"] and W()["svc"]["dhcpcd-wlan0"] == "running",
+                  f"the fourth look: dhcpcd-wlan0 started ({o.strip()!r})")
+            ip = subprocess.run(["ifconfig", "wlan0"], env=renv, capture_output=True, text=True).stdout
+            check("inet addr:10.6.6.6 " in ip, f"and the lease comes ({ip.strip()!r})")
+            check(nudges(n=6) == "nodhcp=0\n" and starts() == ["start dhcpcd-wlan0"], "dhcpcd-wlan0 running: nothing more, the count at 0")
+            stuck(**{"dhcpcd-static": "running"})
+            check(nudges(n=6) == "nodhcp=0\n" and starts() == [], "dhcpcd-static running (a fixed address): left alone")
+            stuck(); world_set(current=None, networks=[dict(W()["networks"][0], disabled=1)])
+            check(nudges(n=6) == "nodhcp=0\n" and starts() == [], "not on the network: left alone (wifisvc's business, psk_only's)")
+            world_set(networks=[dict(W()["networks"][0], disabled=0)]); stuck()
+            check(nudges(service="") == "nodhcp=0\n" and starts() == [], "no wifisvc (Android's framework runs its DHCP): left alone")
+            stuck(); os.makedirs(os.path.join(out, "lock"))
+            check(nudges() == "nodhcp=0\n" and starts() == [], "while wifi.sh switches: left alone")
+            os.rmdir(os.path.join(out, "lock"))
+
             with open(os.path.join(fake, "iptables"), "w") as f: f.write("#!/bin/sh\necho '-A OUTPUT -j hassmic_out'\n")
             os.chmod(os.path.join(fake, "iptables"), 0o755)
             join = lambda ssid, pw: subprocess.run(["sh", f"{ROOT}/scripts/device/wifi-join.sh", ssid, pw], env=dict(renv, WIFI_JOIN_SECS="1"),
