@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-03 — The device page names the ESPHome protocol hassmic speaks
+
+- **Home Assistant's device page now shows "ESPHome 2026.8.2" beside hassmic's version** (issue #294). It said 2025.5.0, a
+  number left from hassmic's first ESPHome build, although hassmic has long spoken a newer version of ESPHome's protocol
+  (API 1.15). hassmic has no ESPHome code in it: the number says which ESPHome release's protocol it matches, and now
+  follows ESPHome's releases as long as their protocol stays the same. Nothing else changes; see the
+  [guide](docs/GUIDE.md#esphome-or-wyoming).
+
 ## 2026-12-02 — Echo Input: no more Wi-Fi drop every half hour
 
 - **The Echo Input no longer loses Wi-Fi for about 13 seconds every half hour** (issue #251). Amazon's memory watchdog

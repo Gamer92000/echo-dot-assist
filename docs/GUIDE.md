@@ -1939,6 +1939,13 @@ for 30 minutes:
 | Online updates | ✅ | ❌ pushed from your PC only |
 | Settings page, setup from a phone, factory reset | ✅ | ✅ |
 
+**The ESPHome version on the device page.** Home Assistant shows the Echo's firmware as, for example, "2026.12.03.091530
+(ESPHome 2026.8.2)". The first number is hassmic's. hassmic has no ESPHome code in it: it speaks ESPHome's protocol,
+written anew for the Echo, and the second number is the newest ESPHome release whose protocol hassmic speaks in full
+(API 1.15 at the moment). It moves with ESPHome's releases for as long as their protocol stays the same, and past a change
+once hassmic has caught up with it. What ESPHome improves in its own firmware (the ESP32's Bluetooth stack, its media
+components) is for ESP32 boards; none of it would reach an Echo, whatever the number says.
+
 ## Echo Dot 5 (Cannoli) development
 
 For Cannoli NS6575/build 8349, follow the [device instructions](../devices/cannoli/README.md). This port requires the separate NAND/UBI installation workflow and isn't part of the upstream guided setup or release matrix yet. The remaining work is tracked in [PLAN.md](../PLAN.md).

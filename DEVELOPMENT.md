@@ -413,6 +413,30 @@ What act 0.2.89 gets wrong (2026-10):
   An image on top of `catthehacker/ubuntu:act-latest` with `RUN rm /var/run && mkdir /var/run && for f in /run/*; do
   ln -s "$f" /var/run/; done`, given with `-P ubuntu-latest=<image> --pull=false`, works.
 
+### ESPHome version
+
+hassmic speaks ESPHome's native API, written anew in `src/hassmic/proto_esphome.c`, and names an ESPHome release in
+`DeviceInfoResponse` (and the mDNS record), which Home Assistant shows on the device page as "<hassmic version> (ESPHome
+<release>)". `src/hassmic/esphome_api.h` holds the API version we speak (`ESPHOME_API_MINOR`), the release we name
+(`ESPHOME_VERSION`) and the newest one looked at (`ESPHOME_LOOKED`). The release named is the newest that speaks our API
+version with an `api.proto` whose every change since was looked at; never one ahead of what hassmic does.
+
+`tools/esphome-version.py` walks ESPHome's releases after it: one with our API version and the same `api.proto` byte for
+byte follows on; the walk stops at another API version or a changed `api.proto`.
+
+```sh
+tools/esphome-version.py            # what there is (exit 3: something to do or look at)
+tools/esphome-version.py --write    # name the newest release the walk reached: no review needed
+tools/esphome-version.py --diff     # api.proto from the release named to where the walk stopped
+tools/esphome-version.py --to TAG   # name TAG after reading its diff (our API version only)
+tools/esphome-version.py --looked   # stay: quiet until a release after the newest now
+```
+
+`.github/workflows/esphome-version.yml` runs it on the 4th of each month and keeps one issue labelled `tracking` ("ESPHome
+protocol: a newer release to look at") with its words while it exits 3; it commits nothing. A new API version is code
+first (what each step changes for what hassmic offers), then `ESPHOME_API_MINOR`, then `--to`. `make unit-esphome_version`
+holds the walk to a stand-in GitHub.
+
 ## Debugging on the device
 
 - Log: `/data/local/hassmic/boot.log`. State (API key, Bluetooth keys, Sendspin, settings): `/data/local/hassmic/state/`.
