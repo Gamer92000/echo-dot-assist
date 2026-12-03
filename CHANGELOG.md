@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-03 — Echo Shows: plugins start, the microWakeWord plugin too
+
+- **On the Echo Shows, hassmic now starts with the plugins' launcher, so plugins run.** The Shows' install
+  (`scripts/install-boot.sh`) left `plugrun` off `/system/hassmic`, which the Echo Dots' install (`install-system.sh`) puts
+  there. hassmic then started without it: switching the wake word engine to the microWakeWord plugin failed with "hassmic
+  was started without the plugins' launcher", and the Echo stayed on the built-in engine the settings page calls
+  deprecated. An Echo Show installed before this gets the launcher with its next update (online or pushed: an update
+  brings `plugrun` and runs from its own folder, and puts it on `/system/hassmic` once its self test passed), or when
+  `scripts/install-boot.sh` runs again.
+
 ## 2026-12-03 — Echo Dots, Echo 2, Echo 4: an address after every boot
 
 - **An Echo that joins its Wi-Fi at boot but gets no IPv4 address now asks for one itself after 30 s.** Now and then
