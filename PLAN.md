@@ -120,9 +120,10 @@ dozen daemons phone home within seconds.
       posting to `api.amazon.com`, plus DHCP hands out 8.8.8.8 as second DNS. Not covered: the boot window before `lockdown.sh`
       (router-side only)
 - [x] **(device)** Persistent: rules in `/system/bin/debug_firewall.sh` (stock `firewall.sh` runs it after its own flush) plus init service for `lockdown.sh watch` — solved differently: init service `hassmic_fw` runs `lockdown.sh watch` from `on boot`
-- [ ] Clock: no NTP once locked down. Nothing in hassmic needs wall-clock time (timers are Home Assistant's, hassmic only rings;
-      "Next timer" takes HA's time, not the Echo's clock;
-      the log carries no timestamps). Only if timestamps in `boot.log` are ever wanted: point `sntp` at the router
+- [x] Clock: no NTP once locked down; Home Assistant sets it (below, 2026-10-06).  Over Wyoming or without a link it stayed
+      at 1970 after every power cut (a Dot has no battery for it) and every certificate looked "not yet valid" (discussion
+      #268): setting `internet_time` (2026-12-02, off by default) asks an NTP server, hassmic's own SNTP client
+      (`sntp.c`), not stock's sntpd (one of the cloud services, stopped).  Below.
 
 ## Phase 3 — First contact **(device)**
 
@@ -832,7 +833,7 @@ Run in this order. Each step says what it proves.
       (always sent); 1.16 (proxy acks) not taken. aioesphomeapi 46.4.1 -> 46.25.0 (HA 2026.11's) for the tests.
       Not implemented: PIN pairing (CPace: SHA-512 + Elligator2) → refused with `pair/abort method_not_supported`;
       metadata/artwork roles (no display). Installed and in daily use. Missing: listening test against another synced player in the
-      same room (trim with MA's static delay)
+      same room (trim with MA's static delay); an absolute measurement per model in place of the one 70 ms: the station and the results in `docs/sendspin-latency.md`; the station built (Pi 4 + INMP441, `tools/latency-station/`), its clock tie -0.03 ppm against CLOCK_MONOTONIC_RAW; first runs 2026-12-02: the Dot 5 plays 40.4 ms early at 20 cm (std 0.42 ms; the INMP441's group delay 17.2/fs = 358 µs from its datasheet taken off), its own latency ~30 ms against the 70 ms assumed (a 10 cm run's -18 ms was a peak inside a search window that began 20 ms early, after the direct sound); three more at 10 cm: -44.5, -46.4, -37.1 ms, each run's result minus its mixsteer reference -24.95 ± 0.55 ms at both distances: the reference moves by ~10 ms per stream and the sound with it, so the Dots' music queue should be the mixer's count (the reference a correction), and the Dot 5's output latency after that count is ~45 ms.  Built 2026-12-02: `board.music_latency_ms` (cannoli 45), mixsteer.h's `absolute` (the model steered onto the count from the reading that takes the mean, the same 20 s follower; held as before where unmeasured); `make unit-mixsteer` with the mixer's pickup 0/10/22 ms: held 0/10.3/22.1 ms off, onto the count 65.0/65.1/65.0 (K + half a block, whatever the pickup).  Checked on the Dot 5 with the station's page (2026-12-02, 6 runs x 30 chirps at 10 and 20 cm, 70 s of stream first): +0.88 ms, run medians +0.63..+0.90 and one +1.72 (before: -35.25 and -50.98 in one session), the distances +0.85/+0.90; cannoli's music_latency_ms 45 -> 46.  Pushed to the Dot 5 and the Dot 2 (unchanged there: not measured).  The Dot 2 the same day with the station (6 runs, 70 counted, the old mode): runs -28.43..-39.56 ms, 11 ms apart, each run's std 0.03-0.69: the same per-stream offset.  Then, the maintainer's decision: steered onto the count on every mixer model (audio_mixer.c ms_reset absolute 1), measured or not: one meaning for every measurement.  Not measured then, 70 standing in: biscuit, donut, radar, laser (the mixer; measured 2026-12-02/03, below); the Android models (checkers, cronos, crown, athena, cupcake) count from their AudioTrack model, also 70 standing in.  The Show 5 with the station (2026-12-02): 133 ms late with 70 counted, runs 7.7 ms apart, each steady: the slots' count against AudioFlinger's 24 ms cycle (a ±8 ms sawtooth, the phase each stream's own) plus whatever AudioTrack and the HAL hold.  `src/tools/sltime.c` (AudioTrack::getTimestamp of the OpenSL player's track, found by its vtable inside libwilhelm's CAudioPlayer and the player as its callback's user data): six streams 162.1 ms behind the slots, each within 0.14 ms of the others' means, std 4.7 (the sawtooth).  Built 2026-12-03: `music_ahead_us` (audio.h), audio_android.c `t_queued_us`: timing from the timestamp, pacing still by the slots (paced by the timestamp the writer starved AudioTrack, whose first timestamp comes 5-200 ms after the start and only while fed); until it comes the slots + what the last stream was behind them + what its first timestamp added (within ±8 ms of the first timestamp on the Show 5); none in 1 s: the slots alone, logged.  Tried: waiting for the first timestamp with silence (80 ms more queued and still a drop), dropped.  hassmic streams on the Show 5: 153-165 ms behind the slots per stream, now followed; each stream still resyncs ~100 ms at its start (the pipeline deeper than the server's first lead).  athena: libaudioclient.so's AudioTrack, TrackPlayerBase's mAudioTrack at +52, a scan one level deeper; cronos: checkers' libwilhelm; crown, cupcake: their own builds, the symbols there: untried.  Measured with the timestamp (2026-12-03, the station, 70 counted, 6 runs x 30 chirps at 10 and 20 cm): -32.50 ms, run medians -32.32..-33.04 (five within 0.21 ms; before: 7.7 ms apart), the timestamp 160.2-163.2 ms behind the slots per stream; only the first stream after the restart resynced (-28.8 ms), none of the five after it; checkers' music_latency_ms 38.  The Echo 2 with the station (2026-12-03, the count followed, 70 counted, 6 runs x 30 chirps at 10 and 20 cm, 22 C): +51.68 ms late, run medians +50.65..+52.58 (10 cm +50.65/+51.53/+52.28, 20 cm +52.05/+51.50/+52.58), std 0.18-0.42 a run, the first run gliding +1.25 ms over its 30 s; radar's music_latency_ms 122.  The Dot 2 the same way (2026-12-03, 23 C): +24.58 ms late, run medians +24.09..+25.13 (10 cm +25.13/+24.40/+24.99, 20 cm +24.29/+25.08/+24.09; before the count was followed 11 ms apart), std 0.18-0.42 a run; biscuit's music_latency_ms 95.  The Dot 3 the same way (2026-12-03, the test Dot, 23 C): -9.75 ms early, run medians -9.05..-10.24 (10 cm -9.42/-9.52/-10.24, 20 cm -9.05/-9.92/-9.88), std 0.07-0.25 a run; donut's music_latency_ms 60.  The Echo 4 with the station (2026-12-02, on the build that followed the count, 22 C): +20.02 ms late, run medians +20.09/+20.33/+20.21 at 10 cm, +19.78/+19.76 at 20 cm (a sixth run's chirps outside its recording), std 0.11-0.20 a run; laser's music_latency_ms 90: every mixer model measured.  Not yet: the first stream after a start (nothing learnt: up to ~150 ms dropped at its start); cronos, crown, athena, cupcake untried, 70 standing in
       **Sendspin 1.0 beside the 9.1.1 dialect (2026-10-26, GitHub issue #64).** MA 2.10.8 pins aiosendspin 10.2.1 (2.10.4 and
       2.10.6: 9.1.1), which implements spec 1.0 and tolerates the old wire with a warning per difference ("non-compliant
       client ...: client/hello declared player supported_commands, superseded by client/state", list-shaped
@@ -1454,6 +1455,22 @@ Run in this order. Each step says what it proves.
       Dot 2: clock set 83082 s, RTC follows, stamps UTC from then on, viewer shows local time. Tests: fake_ha_esphome
       (state/clock only from the keyed link), fake_web (boot+ stamps), fake_ha_arbitration (UTC stamps); clock_set's
       branches run under the Echo's mksh with stubs
+- [x] Time from the internet (2026-12-02, discussion #268; setting `internet_time`, off).  `sntp.c`: SNTP (RFC 4330) to
+      pool.ntp.org or the owner's server (`state/ntp_server`, page `POST /api/time`; exported after the switch as
+      `internet_time_server=`, settings.c's one line that is no row of the table), each of up to 4 addresses 2 s, on a
+      connected `net_socket` (the egress lock: hassmic's real group; the answer by the firewall's RELATED,ESTABLISHED);
+      taken only to our 64 random bits as the originate time, mode 4, version 3-4, stratum 1-15, LI not 3 (Kiss-o'-Death:
+      its code on the page), from 2026 on and below 2^31 (mksh); the time at receipt is the transmit time plus half the
+      delay less the server's own time, handed as "<epoch> <boot clock less the fraction> ntp" (`clock_from_ntp`, never
+      within 30 s of Home Assistant's handoff nor once the clock is Home Assistant's).  Root's `clock_set` takes the third
+      word, ignores "ntp" while `hassmic.clock.from` is `ha`, sets that property before `hassmic.clock.synced` (an older
+      main.sh reads "<at> ntp" as not understood: the page says root did not take it after 30 s).  Again every 6 h,
+      after a failure 15 s doubling to 30 min.  `clock_ha()` (Home Assistant's since boot) for the plugin index's
+      serials (`pi_clock`); `clock_synced()` (anyone's) for certificates and log stamps.  Page: `/api/state` `clock`
+      (`warn`: not set past 2 min after start, `HASSMIC_CLOCK_GRACE_MS`), a red callout on every page linking to
+      `#/system/internet_time`, the System page's card Time (Clock, the switch, Time server).  Tests:
+      `tests/fake_web_time.py` (a stand-in server on loopback, `HASSMIC_NTP_PORT`, root played through
+      `HASSMIC_CLOCK_FROM`; clock_set cut out of main.sh with stubs).  Not run on an Echo yet.
 - [x] Log viewer on the settings page (2026-10-06): `GET /api/log/0|1`, signed, tail of 2 MB of `boot.log` / `.1`,
       Sendspin pairing token blanked (signed is not encrypted: a sniffer reads the answer); filter, older part, download.
       Kiosk claims logged once a second at most (unauthenticated, and `boot.log` is on flash: /data, mmcblk0p16 ext4).
@@ -1524,7 +1541,9 @@ Run in this order. Each step says what it proves.
       request itself); then a scan, every channel first and at most every 10 min, the network's own channels (learnt
       from every scan: the stand-in for a neighbor report) in between, one a minute, then 2, 4 and every 5 min while none
       is found (one router far away has nothing to move to; a level of -9999 or 0 counts as none); a candidate 8 dB stronger
-      and at least -67 dBm, pinned, roamed, unpinned; a target that does not take within 5 s left alone 10 min; 60 s of
+      and at least -67 dBm, pinned, roamed, unpinned; a target that does not take within 5 s: pinned back to the old AP
+      and roamed there at once (issue #282, below), then unpinned, the target left alone 10 min (doubling to 1 h, a hold
+      per target, 8 kept); 60 s of
       quiet after any change.  A pin a killed netwatch left (`wifi/roam-pin`) goes at the next round; a network the
       owner pinned is left alone; the setting `wifi_roaming` (System page, on, exported) off: nothing but the record.
       Every change of AP said in boot.log (ours, the AP's, the supplicant's own after a lost link) and kept for the
@@ -1539,6 +1558,25 @@ Run in this order. Each step says what it proves.
       [ ] the BTM query against an access point that offers it: none here takes it on the IoT SSID (UniFi's "BSS
       Transition" off), so only its decision and the fake were run; the radar not tried (same driver family as biscuit).
       [ ] 802.11r on cannoli, whose driver takes an FT association: needs an FT network whose key we have.
+      Issue #282 (2026-12-01, radar, FRITZ!Box 7590 + 6490 Cable + FRITZ!Repeater 1200 AX, one SSID, WPA2-PSK only): every
+      authentication to the repeater (both bands, -63..-65 dBm, the Echo on the 6490 at -73..-79) timed out, by roam.sh and
+      by a manual `wpa_cli roam` alike.  roam.sh unpinned after its 5 s; wpa_supplicant went on to its own 10 s, then
+      Amazon's picker tried every BSS of the SSID strongest first, ASSOC-REJECT status 16 after 9-10 s each, until one
+      took: 43-65 s off the network, 44 % of pings lost, every 2.5 min (one hold for all: the repeater's other band was
+      the next target).  The boot's 74 s to Wi-Fi looks the same (the picker starts at the repeater).  Now: back to the
+      old BSS pinned at once (`rm_go ... back`: `roam`, or `reassociate` when there is no current network to roam from),
+      within 10 s or left to wpa_supplicant; holds per target.  The fake's `hang`.
+      [ ] the way back on a device (radar), and why the repeater never answers the Echo 2 (dmesg, `wpa_cli bss` asked).
+- [~] No IPv4 address after a boot: wifisvc never started DHCP (issue #289, 2026-12-01, a user's second-hand Dot 5,
+      once in about six power cycles, one unit of four).  wpa_supplicant COMPLETED at boot+31 s, `init.svc.dhcpcd-wlan0`
+      never set, wifisvc `running` for 5+ minutes, only SLAAC's IPv6 on wlan0; logd's chatty throttling dropped
+      wifisvc's lines, so why it skipped DHCP is unknown.  `setprop ctl.start dhcpcd-wlan0` by hand: a lease within a
+      second, netwatch stopped wifisvc, Home Assistant connected.  netwatch started wifisvc only when it was not
+      running, so a running but stuck one was never helped.  Fix (main.sh `dhcp_nudge`, the reporter's patch reworked):
+      the fourth look in a row on the network with no address and neither of init's dhcpcd services running starts
+      `dhcpcd-wlan0`, as wifisvc does at every boot (every Dot's firmware has the service); a fixed address then goes
+      the usual way (keep, once the address stopped wifisvc).  `tests/fake_web_wifi.py`.  Not yet seen fire on an Echo
+      (the reporter's four Dots run the patch: every boot since got its lease the normal way).
 - [~] Wi-Fi switch on the settings page (2026-10-07, asked: scan plus a name typed by hand, password before or after
       picking, back to the old network if the new one fails, warn about the new address). hassmic (puffin) may not talk
       to wpa_supplicant: `state/wifi-request` for root (`main.sh` ota_watch, every 2 s) -> `scripts/device/wifi.sh` in the
@@ -3984,6 +4022,17 @@ Run in this order. Each step says what it proves.
       only at the next getTasks poll), so the last frame now stays until the app is in front.  Not yet on the device:
       the rest of this round (the drawer over an app, the screenshot's orientation, a fling with a real finger, image decoding
       off the UI thread, goToSleep/wakeUp, a real MA token).
+      Party tab (2026-11-29, PC only): Music Assistant's Party plugin (stable's `providers/party`, read: `party/url`
+      registered with scope providers read, null while guest access is off; `party/config` its party_name, qr_text,
+      anti_burn_in; the join URL `<external url|base url>/?join=<code>`, or app.music-assistant.io's with remote access;
+      no event for either, so asked: at login, as the music pages open and once a minute there, every 10 s on the tab,
+      at once on `providers_updated`, at most every 10 min where the command is unknown).  A sixth rail tab only while
+      there is an address; the code by Nayuki's qrcodegen 1.8.0 (MIT, vendored unchanged; NOTICE's part for the Shows),
+      low error correction boosted, whole pixels a module (the Show 5, 470 rows: 11 px, version 3 for a 40-byte address); "keep 1"
+      holds the screen on as timers do (ring_band.c's HOLD_MS).  ui_test.c: the image module for module against
+      qrcodegen and in the frame; fake_ma_api.py: the lines, nothing logged of the code, no plugin, too long;
+      uishot's music_party decoded by zxing-cpp.  Not yet: a real Music Assistant with the plugin, a phone scanning
+      the Show's screen.
       Open items, one list: docs/re-checkers.md "What a port needs".
 - [~] Echo Show 8 1st gen (`crown`, 2026-10-13; `docs/re-crown.md`). Same platform as checkers: MT8163, Android 7.1.2,
       kernel 4.9.77, RT5616, gating latch, MT7668; Fire OS 6.5.7.0 NS6570 (6074). `libpryon.so` 2.41 (newer than the
@@ -4510,6 +4559,21 @@ Run in this order. Each step says what it proves.
       dex looked through too).  cronos, crown, cupcake: setting and both broadcasts; athena's receiver has no
       SET_ENABLENETBOUNCE (mEnableNetBounce only from its config): setting and SET_ENABLEWIFIDIAGS.  **Open:** a day's
       run on each of them.
+- [x] Echo Input: Amazon's memory guardrail killed system_server every ~32 min (2026-12-02, issue #251, found by a
+      user from logcat on two Echo Inputs).  `perfrecoveryd`'s `perfrecoveryd_memory_guardrail.json`: system_server
+      soft limit 75000 kB (hard 128000); their system_server at 79600-81900 kB PSS (am_pss and the daemon's own
+      readings, ~4 h) from ~5 min after its start, level within a cycle.  The guardrail check (1800 s) queues it "to
+      kill on device idle"; Perfrecoveryd Helper then logs "No user activity for at least 15 mins" (Last User Activity
+      Elapsed Time ~1920000 ms, the time since system_server started: without Alexa nothing is user activity) and
+      SIGTERM follows within a second.  WifiService is in system_server: ~13 s from the kill to Wi-Fi connected, every
+      cycle.  `stop perfrecoveryd` by hand: no drops since (theirs).  Fix: device.conf `MEMGUARD_SERVICES=perfrecoveryd`
+      on every Android model, stopped by `lockdown.sh` with the cloud daemons (init's `class main`, never restarted
+      after a `stop`).  The Shows' lists (from their firmware) hold system_server too, 115000 kB on checkers and
+      cronos, 200000 kB on crown and athena, and `ndroid.systemui` (40000-54000), checkers' and cronos' `keystore`
+      (22000): what is left of each list once Alexa's apps are gone is what a satellite needs, and always idle, so
+      whether a Show is over today (not read on one) only decides when.  Lost: its reboot on critical memory pressure
+      (>= 7 days up, 15 min idle); lmkd stays.  The Dots' lists name only Alexa's daemons and wifisvc, which we
+      stop: they keep it.  **Open:** a day's run on a Show and an Echo Input with it stopped.
 - [x] Android models: captive portal DNS lookups (2026-11-17, issue #189).  A Show's owner saw DNS queries for
       mmechocaptiveportal.com and fireoscaptiveportal.com reach 8.8.8.8 (a resolver DHCP named, so the lock admits port
       53 to it) over and over, with no TCP after them.  Source from the firmware: boot-fosframework's
@@ -4889,6 +4953,166 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       announcements off for silence now chimes until its two sounds are off too (CHANGELOG says so; no migration:
       the switches already say "on").  Test: `tests/fake_ha_bt_chime.py` (`HASSMIC_FAKE_PHONE` plays a2dp.c's report:
       both on, announcements off, a sound off, the words alone).
+- [ ] **No USB serial at the install, 2026-11-30** (asked of the firebreak fork upstream, bboe/firebreak#202: no bundle built
+      for one unit, no serial typed at the install).  Only one line of one image ever carried a serial, the recovery's USB gadget
+      in `init.recovery.usb.rc`; it reports `ro.serialno` now.  `cannoli_twrp.pack`, `cannoli_os.build` and `laser_os.build` take
+      no `--serial` and their manifests carry none; firebreak reads the serial from the loader it starts in RAM (on Laser it also
+      finds the Echo by it over adb after the boot, as the one serial given on 2026-11-26 served both), records it in the Cannoli
+      backup and takes a bundle made for any serial.  Both device READMEs lose their "find the USB serial" step.  Tests and lint
+      pass in the four repositories (firebreak: 1758 on Python 3.12 and 3.14); nothing pushed.  Open: none of it has run on an
+      Echo — that the recovery's `ro.serialno` holds the Dot's serial is to be read at the next recovery build, and an install
+      with no serial given on each model.
+- [ ] **Firebreak builds nothing from the user, 2026-11-30** (the rest of bboe/firebreak#202: nothing to build, the pieces downloaded and
+      pinned as boot-root.zip is).  Measured, all on this machine: the TWRP tree builds end to end on Arch from an empty `work/` (26 GB
+      synced, recovery compiled in 1 min 43 s); the publishable recovery is its ramdisk and headless graphics library, which contain
+      nothing of Amazon's, as `cannoli_twrp.prebuilt` packs them (`twrp-cannoli-3.7.0_9-0-2026-11-30.zip`, 11,723,559 bytes,
+      `124f8820…579c`, the same from a second run); `boot_b.img` keeps Amazon's kernel and is never published.  Firebreak now makes the
+      five loaders and packs the recovery itself (`firebreak/cannoli_build.py`) and, given the 2026-11-20 bundle's own inputs, makes all
+      eight of its images byte for byte; `cannoli-upgrade` downloads the pinned 8349 OTA and reads the nine images out of it with
+      firebreak's own reader, the same bytes `payload_dump.py` writes.  `ubivol` rebuilt from its source with NDK r21e is the bundle's,
+      byte for byte.  The ramdisk differs from the 2026-11-14 build only in the build's date and the account and machine it names
+      (`ro.build.user`, `ro.build.host`); it has not run on a Dot.  Decided the same day (Julian): today's ramdisk is taken as working,
+      since nothing else differs; a published one names neither an account nor a machine; keyless adb stays.  So the TWRP tree's
+      `build.sh` tells the make a fixed pair, `firebreak` on `buildhost` (upstream's published recovery names `bboe` on `github`), and
+      the staged archive is that clean rebuild: `41316623…d55f`, 11,723,898 bytes, neither name anywhere in the ramdisk.  A rerun of
+      the build after a new commit in the tree had failed in `repo sync` (the shallow manifest checkout); `build.sh` takes that one
+      checkout whole now.  Open: where the keyless `adbd` comes from when no bundle is built, and `system_a`, which is to be repacked
+      on the Dot in TWRP from `/data` with a static `mksquashfs` and `magiskpolicy` and has not been tried.  The remaining route work
+      (the recovery and `ubivol` pins in Firebreak, the repack, the device plugin with its Unlock plan, the upgrade state, the
+      `brhgptlk` step) waits on those.
+- [ ] **The keyless `adbd` is ours to publish, 2026-11-30** (asked: may Google's emulator daemon be published, and if not, build it).  Google's SDK
+      terms pass a component under an open-source licence on under that licence, and Google's own notices name the daemon Apache-2.0.  Built here from
+      the public tag (`android-7.1.1_r58`, 29 commit-pinned projects, 3.6 GB), it differs from Google's in 32 bytes (the build ID and the commit hash in
+      its version string), so Google's is the public tag's code.  But Android 7.1.1's `adbd` statically links `external/fec`, Phil Karn's Reed-Solomon
+      code under the LGPL, through its verity services, and of Google's build there are neither the objects to relink nor the exact sources.  So
+      `cannoli-os-builder`'s `adbd/build.sh` builds it without the remount and verity services, and so without that library: 679,524 bytes,
+      `8c38b2eb…47e4`, the same from a clean rebuild and from a tree the committed script built from empty; the binary names no account or machine.
+      `cannoli_os.adbd_prebuilt` packs it with the notice file of every project linked in (`adbd-8c38b2eb.zip`, 423,866 bytes, `d1cf42b1…`, staged
+      beside the other two).  Found on the way: a rerun of the TWRP build in place left `{themeversion}` in the recovery's theme (TWRP finishes it in
+      the install step of a module a rerun does not reinstall), which the recovery reads as theme version 0; `build.sh` makes that step run again now,
+      pack and prebuilt refuse such a ramdisk, and the rerun then packs to the staged archive byte for byte.  The recovery archive carries GPL and
+      LGPL code of the TWRP tree's own build (bash, nano, e2fsprogs, the same Reed-Solomon library in its `adbd`); its release notes are to name the
+      tag as the source.  Tests and lint pass (OS builder 78, TWRP tree 53); nothing pushed, nothing published.  Open: this `adbd` has not run on a
+      Dot (what has is Google's, the same code with two services fewer); then the `system_a` repack and the rest of the route.
+- [ ] **The route without a bundle is written, 2026-11-30** (`system_a` and the rest; nothing pushed, nothing published).  The tools the Dot
+      repacks with are squashfs-tools 4.7.5 and zstd 1.6.0, cross-built static for ARM32 with NDK r21e (`cannoli-os-builder`,
+      `repack-tools/`), with a stand-in for `pthread_cancel`, which static bionic lacks (it returns ESRCH; mksquashfs cancels its writer
+      thread after the last block and never joins it); `unsquashfs -mem 32M` and `mksquashfs -mem 64M` change no byte of the output.  The
+      repack, proved without a Dot: TWRP extracts the stock image as root, so owners, modes and `security.selinux` labels survive (as a
+      user, unsquashfs applies the umask); the seven edited files are rewritten in place, which keeps each inode's attributes, and equal
+      `cannoli_os.system`'s byte for byte; `magiskpolicy` under qemu gives the builder's `sepolicy` byte for byte; the ARM `mksquashfs`
+      and the PC's build the same 119,918,592 bytes.  mksquashfs's append mode is no use (it leaves duplicate directory entries, the old
+      file first), so the image is built whole.  Firebreak: Cannoli is a device plugin now (`firebreak/devices/cannoli.py`) with a declared
+      plan (loader, TWRP to slot B, loader, reboot, the upgrade, the backup, the repack, three writes to slot A, loader, reboot), and
+      `unlock --device cannoli` and `stock --device cannoli` are its two targets; `--bundle`, `--serial`, `--check`, `--backup` and
+      `cannoli-upgrade` are gone for it (Laser keeps its options).  Found on the way: `brhgptlk_0..3` are raw MTD partitions, not UBI
+      volumes, so they are written with recovery's `flash_image` and read with `dump_image`, and only those that differ from 8349's.
+      Tests and lint pass (firebreak 1800 on Python 3.12 and 3.14, OS builder 86).  Open: none of it has run on a Dot (the published
+      recovery archive, the daemon built for publishing, the recovery without a serial, the repack on the Dot, the upgrade and the
+      bootloader step inside the install, `stock`), and the four releases firebreak's pins name are staged, not published.  And the port:
+      nothing puts it on a Dot rooted this way.  It went on only baked into the OS builder's bundle, `scripts/install-system.sh` refuses
+      `cannoli-ubi`, and bboe/firebreak#202 asks for nothing of this port in `/system`.  Two ways, not decided (Julian's call): a
+      separate, optional firebreak step that repacks this port's update bundle in as the builder did, which needs this checkout for its
+      policy rules; or a small hook in the rooted stock that starts the port from `/data` after boot, its policy rules baked in.  The
+      device page says so up front and keeps the old route's steps folded away.
+      Run afterwards against the real cached inputs, with no Dot: firebreak's own check stopped on `brhgptlk_0`, whose image starts with
+      MediaTek's `NANDCFG!` header and not with Android's boot image magic, as the check assumed (the test fixtures carried the same wrong
+      guess).  Every image the route writes is pinned by size and SHA-256 now (`STOCK` in `firebreak/cannoli.py`); the bootloader's is
+      `86e7da89…`, the one written by hand, and the others equal what `payload_dump.py` read out of the OTA.  From the published recovery's
+      ramdisk: it carries `flash_image`, `dump_image`, `sha256sum`, `stat`, `chcon`, `df` and `awk`, its own linker and Android 9's bionic,
+      which define all 75 symbols `magiskpolicy` imports; run under qemu against those libraries, the published `magiskpolicy` gives the
+      builder's `sepolicy` (`314d75e5…`) byte for byte.  The stock image's labels, read from its xattrs: the root files, `/sbin/adbd` and
+      `/sepolicy` included, `u:object_r:rootfs:s0`; `/system/etc/hosts` `u:object_r:system_file:s0`.  The repack insists on both now, so a
+      `/data` mounted with one label for all cannot pass; it drops the stock image once its tree is out (253 MB unpacked, so `/data` holds
+      about 385 MB at the peak); and `unsquashfs` and `mksquashfs` get half an hour where other recovery commands get three minutes, and
+      say what failed when they do.  The four staged files sit in firebreak's cache under their pinned names, hashes checked, so a Dot can
+      be tested before anything is published.  Then the data partition: recovery mounts none, since its mount table names
+      `/dev/storage/by-name/userdata`, a link only Amazon's own `init.nand.ubi.rc` makes (`ubi0_12`, per that script: `uboot_a` 0,
+      `uboot_b` 1, `tee1` 2, `tee2` 3, `idme_nand` 4, `persist` 5, `misc` 6, `boot_a` 7, `boot_b` 8, `system_a` 9, `system_b` 10,
+      `cache` 11, `userdata` 12, `mcupm_a` 13, `mcupm_b` 14, `scp_a` 15, `scp_b` 16).  Firebreak mounts it now, `ubifs` with stock's
+      `noatime,nosuid,nodev`, and asks for room from the stock image's own numbers: 131 MB beside the 253 MB tree unpacked from it, then
+      the tree beside the 120 MB image, a tenth for UBIFS: 415 MiB, where 800 MB was asked for before, which no Dot has.  That no volume
+      is larger than 512 MiB follows from the inventory firebreak ran on the unit on 2026-11-20 (`backups/cannoli-keyless-20261120`,
+      made through `Recovery.volumes()`), which refuses any volume above that and passed.  The check runs before the upgrade asks about
+      the eFuse.  **Read on the unit over adb (2026-11-30, `scripts/adb-wifi.sh`; the Echo Show's `/api/hello` lists the household's
+      Echos, the Dot at `192.168.103.82`; `secrets/ota.host` is the Show's): `/data` is `/dev/ubi0_12`, `ubifs
+      rw,seclabel,nosuid,nodev,noatime`, 183,688 KiB, 126,104 used, 57,584 free — 179 MiB as a filesystem.**  The volume is 791 erase
+      blocks of 252 KiB (194.7 MiB raw); the NAND is 2024 erase blocks, under 500 MB; 467 MiB of RAM.  The table is Amazon's own
+      (`ubi0_12` is `userdata`, as `init.nand.ubi.rc` says; `cache` and `persist` 20 blocks each, `system_a` and `system_b` 508,
+      `boot_a` and `boot_b` 53, `uboot_*` 4), and on this unit `system_b` is the 2022 launch image (2,834 inodes, made 2022-11-03),
+      not 8349's.  The data partition holds 83 MB of this port (`/data/local` 64 MB, `/data/hassmic-system` 19 MB) and 69 MB of `davs`.
+      So the repack on the Echo, as designed, cannot run on any Dot: the tree alone (253 MB) is larger than the data partition, and a
+      fresh Dot has no more of it.  Firebreak stops there before anything one-way and says so.  The ask of bboe/firebreak#202 (nothing
+      to build, no builder) still stands, so the image is to be made another way, not decided (Julian's call): on the PC, by firebreak
+      itself, in Python — the stock image's blocks copied as they are, only the metadata and the nine changed files written anew, the
+      one policy patch still run by `magiskpolicy` in recovery's RAM, the result pushed to `/tmp` and written as the old route wrote
+      its image — which needs no tool, no privilege and no room on the Dot, and runs on Windows too; or on the Echo, by a new static
+      binary that does the same from a stream of the stock image, which keeps to the letter of the ask at the price of a component
+      to publish.
+- [ ] **The image is built on the computer, and the port goes on as a layer, 2026-12-01** (decided, Julian's call: the best answer for firebreak and
+      for this port alike, complexity no object; nothing pushed, nothing published).  Firebreak reads the stock SquashFS image and writes the
+      rooted one in Python, on the PC (`firebreak/squashfs.py`: the layout of `mksquashfs`, checked against the reference tools on Amazon's
+      image and on one they made, `unsquashfs -pf` descriptions alike), with the seven edits the OS builder made; the one policy patch is still
+      `magiskpolicy`'s, run in recovery's RAM on the stock policy and then each step's rules; and before a byte goes to flash, recovery
+      loop-mounts the image it holds and the Dot's kernel reads the changed files back.  A port is an optional layer
+      (`unlock --overlay LAYER.zip`): a ZIP with `overlay.json` naming files (each taking the owner and label of a node the image holds), init
+      files to import and policy steps — rules for `magiskpolicy`, or a mirror script that is given the printed rules and runs on the computer
+      firebreak runs on.  This port ships one made from its own release bundle (`scripts/overlay.py pack`): `hassmic-cannoli-overlay.zip`
+      beside the bundle in every release, packed in CI's build job and held by the release job to that one's bytes; it holds what the OS
+      builder baked in — the bundle's files under `/system/hassmic`, `update.pub`, the key the bundle is signed with (the
+      release key's public half for a released one, which CI names; an owner's `secrets/update.pub` for one of their own, taken by
+      itself when it verifies the bundle's signature), `VERSION`, `/init.hassmic.rc`, and install-system.sh's chain for the Dot with the mirror script
+      after each rule file.  `scripts/content-id.sh` hashes that layer for cannoli, so a rule changed publishes too.  Without a layer the
+      Dot is plain rooted stock, as bboe/firebreak#202 asks.  Checked without a Dot (2026-12-01): the real stock image, the published `adbd`
+      and `magiskpolicy` under qemu-arm, and the layer of `build/cannoli/hassmic.bundle` (2026.11.26.115857) give 125,034,496 bytes in
+      7 s, under the 131,088,384 of the volume; with the rule files the OS builder's image of 2026-11-20 was built from, the chain gives
+      that image's policy rule for rule (27,881 printed lines alike once sorted; the binary differs in 1,158 bytes, the order of
+      entries: another build of `magiskpolicy`, NDK r29 against r21e); the port's files have the builder's modes and labels and
+      `system/bin`'s owner, root:shell, as `sysinstall.sh` writes them (the builder wrote root:root), and `/system/hassmic` carries
+      `system_file`'s label, which the builder's directory lacked; firebreak's `init.firebreak.rc` is imported before `/init.hassmic.rc`
+      and the builder's after it (both set the same three properties on boot).  Tests and lint pass on both sides (`tests/overlay_test.py`
+      here; firebreak's on 3.12 and 3.14).
+      Corrected the same day, on Julian's word: no personal key of his in git or in a public layer.  `keys/update.pub` is out of the
+      tree; a layer's `update.pub` is the key its bundle was signed with — the release key's public half in a released layer (CI names
+      `RELEASE_PUB`), the owner's `secrets/update.pub` in one packed from a bundle of their own, which `scripts/overlay.py` takes by
+      itself when it verifies the bundle's signature.  And the Dot runs nothing of the SquashFS tools now: they left the tools archive
+      with their build (`cannoli-os-builder`, `repack-tools/` gone), which holds `magiskpolicy` alone, the same bytes as before:
+      `cannoli-tools-0ff82b74.zip`, 163,912 bytes, `7a637662…`, staged and pinned in firebreak (`tools-0ff82b74`, unpublished).
+      Then, on Julian's word that only firebreak, this port and the TWRP tree's prebuilt archive are left: cannoli-os-builder is
+      retired.  Its three publishable artifacts moved to `twrp_device_amazon_cannoli` with their scripts — `adbd/`, the daemon's
+      manifest, patch and build, and `cannoli_twrp.adbd_prebuilt`; `cannoli_twrp.tools_prebuilt`, with the Magisk download it lacked
+      (`--fetch`); `ubivol/`, whose `build.sh` gives the staged `ubivol.img` byte for byte with echo-dot-assist's NDK — and firebreak's
+      pins name that tree's releases for all four files.  The hook's assembly (`uboot_buttons.S`) went to firebreak's assets, beside
+      the patch tables it explains.  The daemon's archive was not rebuilt: its notice still names cannoli-os-builder, whose script
+      built it, and the packer keeps that text so a rebuild gives the same bytes.  Open: none of it has run on a Dot — the image
+      built here, read back by recovery's kernel, the layer with it — and the four staged releases are still unpublished, now from
+      the TWRP tree's repository.  `stock` writes both slots from the OTA since the same day, slot A first: TWRP and the rooted
+      bootloaders gone, userdata kept, as the other devices' `stock` means it (Julian's ask).
+
+- [ ] **First run on a Dot, 2026-12-01.** Julian's Dot, in recovery over the soldered wires; nothing pushed, nothing published.  `stock` wrote
+      Amazon's 8349 to slot A, and slot A held the OTA's system, boot image and bootloader afterwards, by hash; the Dot came up in stock
+      Fire OS with adb off.  `unlock --device cannoli --overlay` then took firebreak's own loaders through the bootloader's USB loader
+      (the prompt had been hidden under a progress line, and `--device cannoli` had not named the route: both fixed that day), booted the
+      published recovery, which names no builder, backed up slot A, slot B and `misc`, patched the policy in recovery's memory with the
+      published `magiskpolicy`, built the image on the computer and pushed it — and stopped at the readback, twice, on things only a Dot
+      could show.  (1) The writer padded nothing: an image of 125,032,367 bytes is cut to 125,031,936 by a block device, which holds
+      whole 512-byte sectors, and the kernel refuses a filesystem whose `bytes_used` lies beyond its device.  `unsquashfs` reads files,
+      not block devices, so every check without a Dot had passed.  The writer pads to 4 KiB now, as mksquashfs does; the image is
+      125,034,496 bytes, and four small images by the reference tool and firebreak's, mounted through a loop device on the Dot, showed
+      which was which.  (2) This recovery's toybox 0.7.6 gives a loop device only to `losetup -fs` with the file in the same call; `-f`
+      alone fails on every free device, and says so on stderr, which the shell never brought back: it does now, with its last line.
+      With both fixed, firebreak's own readback read every changed file of the real image back through the Dot's kernel, alike, in 5 s.
+      The run again: slot A got the rooted image, the stock boot image and the rooted bootloader, read back and compared; select-a, and
+      the reboot; the new system started (logd's file of that boot is on /data, 14 s after the reboot).  Then the route, seeing
+      nothing on USB and the RAM loader's fastboot for a moment, went straight back into the bootloader stage 20 s into that first
+      boot, asked for a power cycle, and wrote TWRP to slot B again; in recovery it then had nothing left to do in that run and
+      waited its ten minutes in silence.  Slot A still holds the written image (the system and the bootloader not the OTA's, the
+      boot image its).  The route waits for the new system's adb now, for up to ten minutes, before it says so and stops.  Not yet:
+      the first boot seen through to its adb, and this port started from the new image.
+      Fourth run, 16:07: through.  Root adb over USB with no key, SELinux enforcing, slot A, `/system/hassmic` at
+      2026.11.26.115857 with 75 files, `init.rc` importing `/init.firebreak.rc` and `/init.hassmic.rc`, and the port answering a
+      voice request ten minutes after the boot.  The route has run on one Dot from end to end; the other Dots, an older unit's
+      firmware upgrade and bootloader step, and `stock`'s slot B have not been seen.
 
 ## Plugins — 2026-11-18
 

@@ -8,8 +8,11 @@
  * CAP_SYS_TIME as the daemon's user), so the answer goes to root the way update and adb requests do: state/clock holds
  * "<epoch> <CLOCK_BOOTTIME when it was right>", the latter as /proc/uptime words it (seconds.centiseconds: the same clock, and main.sh's mksh only counts to 2^31, which
  * milliseconds pass after 25 days).  main.sh's netwatch (every 10 s) adds what has passed since, sets the time and the RTC,
- * and sets the property hassmic.clock.synced, which a reboot clears.  Only Home Assistant over the keyed link counts:
- * anyone on the network could otherwise move the clock, and with it the validity of the certificates tls.c checks.
+ * and sets the property hassmic.clock.synced, which a reboot clears.  Home Assistant over the keyed link counts, anyone
+ * else on the network could move the clock, and with it the validity of the certificates tls.c checks.  The one
+ * exception is the owner's: setting "internet_time" (sntp.c, off by default) hands an NTP server's time to root the
+ * same way, marked "ntp", only while Home Assistant's has not come since boot (root's property hassmic.clock.from
+ * says whose it is); Home Assistant's takes its place whenever it comes.
  *
  * Time zone: Home Assistant's comes with its time, as the rule of its zone (tz.c turns it into a zone name).  It goes to
  * root the same way (state/timezone, one line), and main.sh sets persist.sys.timezone, plus Android's alarm service
@@ -49,6 +52,7 @@
 #include <pthread.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,29 +68,99 @@
 
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 
-int clock_synced(void)
+/* who set the clock since boot: 0 nobody, 1 Home Assistant, 2 an NTP server (sntp.c).  Root's main.sh sets the
+ * properties: hassmic.clock.synced 1, hassmic.clock.from "ha" or "ntp" (an older main.sh set no "from": it took Home
+ * Assistant's time alone) */
+static int clock_source(void)
 {
 #ifdef __ANDROID__
-    char v[PROP_VALUE_MAX] = "";
+    char v[PROP_VALUE_MAX] = "", f[PROP_VALUE_MAX] = "";
     __system_property_get("hassmic.clock.synced", v);
-    return !strcmp(v, "1");
+    if (strcmp(v, "1")) return 0;
+    __system_property_get("hassmic.clock.from", f);
+    return !strcmp(f, "ntp") ? 2 : 1;
 #else
-    const char *e = getenv("HASSMIC_CLOCK_SYNCED");     /* tests: 0 plays an Echo whose clock nobody set */
-    return !e || strcmp(e, "0");                        /* a PC keeps its own time */
+    /* tests: HASSMIC_CLOCK_FROM names a file the test writes as root would ("ha", "ntp", nothing: not set);
+     * HASSMIC_CLOCK_SYNCED=0 plays an Echo whose clock nobody set; a PC keeps its own time */
+    const char *p = getenv("HASSMIC_CLOCK_FROM");
+    if (p) {
+        char v[8] = ""; FILE *f = fopen(p, "r");
+        if (f) { if (!fgets(v, sizeof v, f)) v[0] = 0; fclose(f); }
+        return !strncmp(v, "ha", 2) ? 1 : !strncmp(v, "ntp", 3) ? 2 : 0;
+    }
+    const char *e = getenv("HASSMIC_CLOCK_SYNCED");
+    return !e || strcmp(e, "0") ? 1 : 0;
 #endif
+}
+
+int clock_synced(void) { return clock_source() != 0; }
+int clock_ha(void) { return clock_source() == 1; }
+
+/* when Home Assistant's time was last handed to root (monotonic ms): an NTP time does not take its place in
+ * state/clock before root has taken it (root's netwatch looks every 10 s) */
+static atomic_llong ha_handed;
+static long long mono_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+
+/* state/clock for root: "<epoch> <CLOCK_BOOTTIME as /proc/uptime words it>[ ntp]" */
+static int clock_hand(uint32_t epoch, long long boot_cs, const char *from)
+{
+    char p[300], t[80];
+    snprintf(p, sizeof p, "%s/clock", state_dir());
+    snprintf(t, sizeof t, "%u %lld.%02lld%s%s\n", epoch, boot_cs / 100, boot_cs % 100, from ? " " : "", from ? from : "");
+    if (statefile_write(p, 0666, t, strlen(t))) { fprintf(stderr, "clock: cannot write %s\n", p); return -1; }
+    return 0;
+}
+
+/* the two writers of state/clock: Home Assistant's (any thread, any lock held: this one is a leaf) and sntp.c's */
+static pthread_mutex_t hand_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* state/clock holds Home Assistant's time root has not taken yet (root renames it away when it does) */
+static int ha_waiting(void)
+{
+    char p[300], l[80] = ""; FILE *f;
+    snprintf(p, sizeof p, "%s/clock", state_dir());
+    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    if (!(f = fdopen(fd, "r"))) { close(fd); return 1; }
+    if (!fgets(l, sizeof l, f)) l[0] = 0;
+    fclose(f);
+    l[strcspn(l, "\r\n")] = 0;
+    size_t n = strlen(l);
+    return !(n >= 4 && !strcmp(l + n - 4, " ntp"));
 }
 
 void clock_from_ha(uint32_t epoch)
 {
-    char p[300], t[64]; struct timespec bt;
+    struct timespec bt;
     long long off = (long long)epoch - (long long)time(NULL);
     if (epoch < EPOCH_MIN) { fprintf(stderr, "clock: Home Assistant says %u, earlier than this build: ignored\n", epoch); return; }
-    if (clock_synced() && off >= -2 && off <= 2) return;
+    /* a clock an NTP server set is handed Home Assistant's time all the same: from then on it is Home Assistant's */
+    if (clock_ha() && off >= -2 && off <= 2) return;
+    pthread_mutex_lock(&hand_mu);
     clock_gettime(CLOCK_BOOTTIME, &bt);
-    snprintf(p, sizeof p, "%s/clock", state_dir());
-    snprintf(t, sizeof t, "%u %lld.%02ld\n", epoch, (long long)bt.tv_sec, bt.tv_nsec / 10000000);
-    if (statefile_write(p, 0666, t, strlen(t))) { fprintf(stderr, "clock: cannot write %s\n", p); return; }
+    int r = clock_hand(epoch, (long long)bt.tv_sec * 100 + bt.tv_nsec / 10000000, NULL);
+    if (!r) atomic_store(&ha_handed, mono_now());
+    pthread_mutex_unlock(&hand_mu);
+    if (r) return;
     fprintf(stderr, "clock: Home Assistant's time handed to root, this Echo's clock is %lld s %s\n", off < 0 ? -off : off, off < 0 ? "ahead" : "behind");
+}
+
+int clock_from_ntp(uint32_t epoch, long long boot_cs)
+{
+    char p[300], tmp[310], t[80];
+    if (epoch < EPOCH_MIN) return -1;
+    if (clock_ha()) return 1;
+    /* written and synced beside it first, without the lock: clock_from_ha takes it with core_lock held, and must not
+     * wait on this flash write.  Under it only the look and the rename */
+    snprintf(p, sizeof p, "%s/clock", state_dir()); snprintf(tmp, sizeof tmp, "%s.ntp", p);
+    snprintf(t, sizeof t, "%u %lld.%02lld ntp\n", epoch, boot_cs / 100, boot_cs % 100);
+    if (statefile_write(tmp, 0666, t, strlen(t))) { fprintf(stderr, "clock: cannot write %s\n", tmp); return -1; }
+    pthread_mutex_lock(&hand_mu);
+    long long h = atomic_load(&ha_handed);
+    int r = clock_ha() ? 1 : (h && mono_now() - h < 30000) || ha_waiting() ? 2 : rename(tmp, p) ? -1 : 0;
+    pthread_mutex_unlock(&hand_mu);
+    if (r) unlink(tmp);
+    return r;
 }
 
 /* bionic's time zone data: an update's (N and later, then M), else the system's */

@@ -23,7 +23,7 @@ void screen_music_gone(void);                            /* no Music Assistant a
  * the UI's restart drops what it had not read (mass_replay sends the state again) */
 void screen_line(const char *line);
 size_t screen_status_json(char *o, size_t cap);         /* the settings page's Screen page: {"apps","home","kiosk"} */
-int  screen_set_home(const char *pkg);                   /* a package, "" the face, NULL none chosen: 0 set */
+int  screen_set_home(const char *pkg);                   /* a package, "" the face, "@music" the music page, NULL none chosen: 0 set */
 int  screen_music_page(int set);                         /* setting music_on_screen: the music page while a track plays, 0 off, 1 in place of the face, 2 of the home app too; -1 reads */
 void screen_bin(const char *line, const void *data, size_t n);
 /* The light band (ring_band.c) drawn by the UI process as one more layer: whether that process can run here (no more
@@ -41,8 +41,8 @@ int  screen_band(const void *argb, int w);
  * screen_words_on, _hold, screen_timers_on: the settings "Speech on screen", "Speech stays for" (s, 0 until the next
  * request), "Timers on screen"; -1 where there is no screen; set < 0 reads.
  * screen_timers_changed (lock held): the core's running or ringing timers changed (core_timers_running); told now, not
- * at the next once-a-second look.  screen_keep_on: a timer runs (not paused) or rings and timers show: the screen
- * stays on (ring_band.c's timeout) */
+ * at the next once-a-second look.  screen_keep_on: a timer runs (not paused) or rings and timers show, or the UI
+ * shows Music Assistant's party QR code (its "keep 1"): the screen stays on (ring_band.c's timeout) */
 enum { SCREEN_WORDS_RUN, SCREEN_WORDS_HEARD, SCREEN_WORDS_REPLY, SCREEN_WORDS_IDLE };
 void screen_words(int what, const char *text);
 int  screen_words_on(int set);

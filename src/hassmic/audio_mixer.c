@@ -129,7 +129,8 @@ static long long s_queued_us(struct stream *s)
         long long d = ms_update(&s->ms, (long long)MixerGetNumBytes(s->h) * 1000000 / s->bps, q, now);
         s->t0 += d; q += d;
         if (s->ms.locked > 0 && !was)
-            fprintf(stderr, "audio: %s stream: the mixer counts %+.1f ms against the model, its reference\n", s->name, s->ms.base / 1000);
+            fprintf(stderr, "audio: %s stream: the mixer counts %+.1f ms against the model, the model steered onto the count\n",
+                    s->name, s->ms.base / 1000);
         else if (s->ms.locked < 0 && !was)
             fprintf(stderr, "audio: %s stream: the mixer's count never moved, the model alone\n", s->name);
         if (q < 0) { s->t0 = 0; s->written = 0; return 0; }
@@ -142,7 +143,7 @@ static int s_write(struct stream *s, const void *data, size_t len)
     const char *p = data;
     if (!s->h) return -1;
     s_queued_us(s);
-    if (!s->t0) { s->t0 = raw_us(); ms_reset(&s->ms, s->t0); }
+    if (!s->t0) { s->t0 = raw_us(); ms_reset(&s->ms, s->t0, 1); }        /* onto the mixer's count, every model (mixsteer.h) */
     while (len) {
         int status = 0; unsigned capb = 0;
         char *buf = MixerGetBufPlay(s->h, &status, &capb);
@@ -169,6 +170,7 @@ int       music_write(const void *data, size_t len) { return s_write(&music, dat
 void      music_close(void) { s_close(&music); }
 long long music_prime_us(void) { return 0; }                /* the queue is a model at playback speed: no burst */
 long long music_steered_us(void) { return music.h && music.ms.locked > 0 ? music.ms.shift : MUSIC_UNSTEERED; }
+long long music_ahead_us(void) { return music_queued_us(); }
 int       bt_open(unsigned rate, unsigned channels) { return s_open(&bt, rate, channels, MIXER_PLAY_MUSIC); }
 /* a music plugin's (plugin.c): a third stream of the music type, as the phone's beside Sendspin's.  Untried on a Dot */
 int       plug_open(unsigned rate, unsigned channels) { return s_open(&plug, rate, channels, MIXER_PLAY_MUSIC); }

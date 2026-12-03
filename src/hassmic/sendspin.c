@@ -79,9 +79,10 @@ void opus_decoder_destroy(OpusDecoder *st);
 
 static int port; static const char *state_dir = "/data/local/hassmic/state";
 static uint8_t id_priv[32], id_pub[32]; static char client_id[48];
-/* Mixer + DAC + amp after our write.  Measured with src/tools/latency.c on the device: 83..88 ms from write to the click
- * arriving in micRaw, which includes the capture path (32 ms blocks, stamped on delivery).  Taking ~15 ms for that leaves
- * ~70 ms; the rest is trimmed by ear with the server's static delay.  Override: HASSMIC_OUTPUT_LATENCY_MS. */
+/* Mixer + DAC + amp after what music_queued_us() counts: board.music_latency_ms where measured with the latency
+ * station (docs/sendspin-latency.md; the mixer models then count from the mixer's own count, mixsteer.h).  Else 70 ms:
+ * src/tools/latency.c on a Dot 3, 83..88 ms from write to the click arriving in micRaw, which includes the capture path
+ * (32 ms blocks, stamped on delivery), less a guessed ~15 ms for that.  Override: HASSMIC_OUTPUT_LATENCY_MS. */
 static long long output_latency_us = 70000;
 /* Playing to a Bluetooth speaker: its own buffer on top (the "Bluetooth speaker delay" setting, btout.c).  The step when
  * the route changes is caught up like any other: one snap. */
@@ -296,7 +297,7 @@ static void *player_thread(void *arg)
             routed = route; servo.drift = drift_of[route];
         }
         const uint8_t *pcm = c->pcm; size_t len = c->len;
-        long long due = tf_client_time(c->ts) - atomic_load(&static_delay_ms) * 1000LL, at = raw_us() + music_queued_us() + out_latency_us();
+        long long due = tf_client_time(c->ts) - atomic_load(&static_delay_ms) * 1000LL, at = raw_us() + music_ahead_us() + out_latency_us();
         /* > 0: we are early.  The next frame out is still one of the chunk before's (what the resampler looks ahead) */
         long long err = due + llround(rs_lag(&rs) * 1e6 / RATE) - at;
         int fresh = atomic_exchange(&snap_next, 0);
@@ -310,7 +311,7 @@ static void *player_thread(void *arg)
                  * to run dry while it waited (it used to, down to the last 200 ms), the Shows' AudioTrack emptied and
                  * took its buffer's worth at once again from the next writes, after the chunk was timed (prime_output) */
                 for (long long q; atomic_load(&stream_on); ) {
-                    q = music_queued_us(); err = due - (raw_us() + q + out_latency_us());
+                    q = music_queued_us(); err = due - (raw_us() + music_ahead_us() + out_latency_us());
                     long long f = err * RATE / 1000000;
                     if (f <= 0) break;
                     if (q > MIXER_TARGET_US) { usleep(5000); continue; }
@@ -333,7 +334,7 @@ static void *player_thread(void *arg)
         n = rs_run(&rs, (const int16_t *)pcm, frames, step, out);
         if (atomic_load(&player_muted)) memset(out, 0, n * FRAME);
         else music_duck(out, n, RATE, &duck_g, duck_active() ? settings_duck_gain() : 1);          /* under the voice assistant, ours or another Echo's (duck.c) */
-        musiclight_feed(out, n, CHANNELS, RATE, music_queued_us());   /* the ring's music effects (ringlive.c), as heard */
+        musiclight_feed(out, n, CHANNELS, RATE, music_ahead_us());   /* the ring's music effects (ringlive.c), as heard */
         music_write(out, n * FRAME); wrote_at = raw_us();
         rate_sum += step - 1; rate_n++;
         if (raw_us() - stat_t > 10000000) {
@@ -1360,6 +1361,7 @@ static void load_identity(void)
 {
     static const char LABEL[] = "sendspin-sentinel-psk-v1"; const char *e; char buf[64];
     if ((e = getenv("HASSMIC_STATE"))) state_dir = e;
+    if (board.music_latency_ms > 0) output_latency_us = board.music_latency_ms * 1000LL;
     if ((e = getenv("HASSMIC_OUTPUT_LATENCY_MS"))) output_latency_us = atoll(e) * 1000;
     sha256(LABEL, sizeof LABEL - 1, sentinel_psk);
     /* the server pins client_id per address, and the pairing token contains both: keep them for ever */
