@@ -387,6 +387,51 @@ with tempfile.TemporaryDirectory() as tmp:
     o = firewall(tmp, f"kiosk_state; x=$(kiosk_stale '{listing}'); kiosk_stale '{listing}' > /dev/null; echo {tmp}/dev*.conf; echo \"[$IFS]\"")
     check("stale: globbing and IFS as they were after it", f"{tmp}/device.conf" in o and "[ \t\n]" in o, o)
 
+
+# ------------------------------------------------------------------ other ports of the app's own (device.conf KIOSK_PORTS)
+# An app in Kiosk Satellite's place that serves more (TECHO5 Panel: 8181, 8928): the listed ports it listens on itself.
+def extra(o, port): return sorted(r for r in o.splitlines() if f"--dport {port} " in r)
+CONFX = CONF + 'KIOSK_PORTS="8181 8928"\n'
+PRIV = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
+with tempfile.TemporaryDirectory() as tmp:
+    proc(tmp, tcp=[(ANY6, 8181, 10042), (ANY6, 8928, 10042), (ANY6, 6053, 10042), (ANY6, 9000, 10042)])
+    o = lockdown(tmp, CONFX, "", LIST)
+    check("KIOSK_PORTS: listed and the app's own: TCP from private addresses only",
+          extra(o, 8181) == sorted(f"-A INPUT -s {d} -i wlan0 -p tcp -m tcp --dport 8181 -j ACCEPT" for d in PRIV) and len(extra(o, 8928)) == 4, o)
+    check("KIOSK_PORTS: a port the app listens on but the list does not name: not admitted", "--dport 9000" not in o, o)
+    check("KIOSK_PORTS: its fixed ports as before, once each", o.count("--dport 2324 ") == 4 and o.count("--dport 6053 ") == 4, o)
+    check("KIOSK_PORTS: empty (the default): nothing more", extra(lockdown(tmp, CONF, "", LIST), 8181) == [])
+    proc(tmp, tcp=[(ANY6, 8181, 10001), (ANY6, 8928, 10042)])
+    o = lockdown(tmp, CONFX, "", LIST)
+    check("KIOSK_PORTS: listed but another uid's: not admitted, the app's own still", extra(o, 8181) == [] and len(extra(o, 8928)) == 4, o)
+    proc(tmp, tcp=[("0100007F", 8181, 10042), ("0000000000000000FFFF00000100007F", 8928, 10042)])
+    check("KIOSK_PORTS: on loopback only: not admitted", "--dport 81" not in lockdown(tmp, CONFX, "", LIST))
+    proc(tmp, tcp=[(ANY6, 8181, 10042)])
+    check("KIOSK_PORTS: not installed: nothing, whatever listens", extra(lockdown(tmp, CONFX, "", "com.other 10001 0 /x default 3003\n"), 8181) == [])
+    proc(tmp, tcp=[("00000000", 80, 10042), (ANY6, 8181, 10042)])
+    o = lockdown(tmp, CONF + 'KIOSK_PORTS="80 8181"\n', "", LIST)
+    check("KIOSK_PORTS: below 1024 never", "--dport 80 " not in o and len(extra(o, 8181)) == 4, o)
+    proc(tmp, tcp=[(ANY6, 2324, 10042)])
+    o = lockdown(tmp, CONF + 'KIOSK_PORTS="2324"\n', "", LIST)
+    check("KIOSK_PORTS: a fixed port named again: once", o.count("--dport 2324 ") == 4, o)
+
+    # through load and check: the app stops listening on one: the next look takes its rules out
+    os.makedirs(tmp + "/hassmic/state", exist_ok=True)
+    with open(tmp + "/device.conf", "w") as f: f.write(CONFX)
+    with open(tmp + "/system/packages.list", "w") as f: f.write(LIST)
+    with open(tmp + "/hassmic/state/config", "w") as f: f.write("")
+    proc(tmp, tcp=[(ANY6, 8181, 10042), (ANY6, 8928, 10042)])
+    o = firewall(tmp, "kiosk_state; load_once iptables; load_once ip6tables; wrong && echo RIGHT")
+    r = json.load(open(tmp + "/iptables.json"))["rules"]
+    check("KIOSK_PORTS: loaded, and the check agrees", "RIGHT" in o and len([x for x in r if "--dport 8181 " in x]) == 4, o + str(r))
+    proc(tmp, tcp=[(ANY6, 8928, 10042)])
+    o = firewall(tmp, "kiosk_state; wrong || echo NOTICED")
+    check("KIOSK_PORTS: one no longer listened on: noticed as not wanted", "NOTICED" in o and "8181" in o, o)
+    o = firewall(tmp, "kiosk_state; load_once iptables; load_once ip6tables; wrong && echo RIGHT")
+    r = json.load(open(tmp + "/iptables.json"))["rules"]
+    check("KIOSK_PORTS: loaded again: its rules out, the other's kept", "RIGHT" in o and not any("--dport 8181 " in x for x in r)
+          and len([x for x in r if "--dport 8928 " in x]) == 4, o + str(r))
+
 # ------------------------------------------------------------------ main.sh's block
 
 

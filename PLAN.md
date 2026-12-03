@@ -4340,6 +4340,12 @@ Run in this order. Each step says what it proves.
       Multicast discovery not tried there (no controller on that subnet).  Independent review (2026-11-11) fixed: a prefs port the app does not listen on falls back to 2325-2328, at most
       5 digits read, fork-free `kiosk_stale`, locals; documented: the 5 s window for 1900, no login, the app's choice of
       port.
+- [x] Other ports of the kiosk app's own (2026-12-03): `device.conf` `KIOSK_PORTS` (empty on every model), for an app in
+      Kiosk Satellite's place that serves more than 2324 and 6053 (TECHO5 Panel on a Show 5 with the satellite off:
+      8181 setup page and its devices' announcements and calls, 8928 Sendspin).  `lockdown.sh` `kiosk_extra`, as the
+      renderer's: a listed port only while the app's uid listens on it (`/proc/net/tcp*`, loopback left out), never
+      below 1024, from KSRC only; `kiosk_stale` takes a rule out once the port is not listened on.  Tests:
+      `tests/unit/kiosk_test.py` (12 checks).  Open: device.conf is replaced by updates, as for `KIOSK_PACKAGE`.
 - [~] WPA2/WPA3 mixed Wi-Fi (issue #90, 2026-11-01; reported and tried on an Echo 2 by its reporter; this form on the PC,
       and on a Dot 2 with its writes stubbed).  wifisvc's `libacehal_network_all.so` (biscuit, radar, donut) rewrites entries to `WPA-PSK
       WPA-PSK-SHA256` at each start; on an AP with `[WPA2-PSK+SAE+PSK-SHA256-CCMP]` radar's driver refuses that AKM

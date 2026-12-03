@@ -135,7 +135,10 @@ URL, for its updates (GitHub) and for the pages a dashboard shows. Setting **`ki
 System; screen models only; default on; not exported): `kiosk_state` reads it from `state/config` and `hassmic_out`
 gets `-m owner --uid-owner <uid of KIOSK_PACKAGE, from /data/system/packages.list> -j RETURN` before the group rule:
 that one uid, nothing else. Off removes the rule.  Also admitted: INPUT TCP 2324 (KS's web page and API) and 6053 (its ESPHome API, the one Home Assistant's ESPHome integration connects to; hassmic's own is 26053), both outside
-16384-32767) from private addresses only (`keep`), and UDP 2330 in `arbitration_mode=kiosk`.
+16384-32767) from private addresses only (`keep`), and UDP 2330 in `arbitration_mode=kiosk`.  An app in KS's place that
+serves more lists its other TCP ports in `device.conf` `KIOSK_PORTS` (empty by default; TECHO5 Panel: 8181 and 8928):
+`kiosk_extra` admits those of them the app's own uid listens on (`/proc/net/tcp*`, not loopback, none below 1024), from
+private addresses only, and `kiosk_stale` takes them out again once it does not.
 
 **DLNA renderer** (issue #109). The app has one of its own, off in the app by default. rmaffeo, athena with KS
 2026.10.45: device description (`/device.xml`), SOAP control and event subscriptions on TCP 2326; discovery is SSDP, a

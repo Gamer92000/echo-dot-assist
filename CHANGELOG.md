@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-03 — Another app in Kiosk Satellite's place can be reached on its own ports
+
+- **An app chosen as the kiosk app (`KIOSK_PACKAGE`) can have more of its ports reached from your network**: list them in
+  `device.conf` as `KIOSK_PORTS` (empty by default; Kiosk Satellite needs none). For TECHO5 Panel on an Echo Show that is
+  `KIOSK_PORTS="8181 8928"`: its setup page, where TECHO5 devices also send each other announcements and calls, and its
+  Sendspin player, which Music Assistant connects to. As with the DLNA renderer's port, a listed port is admitted only
+  from private addresses and only while the app itself listens on it, so nothing else on the Echo is ever opened by it;
+  ports below 1024 never. Like `KIOSK_PACKAGE`, the line is set again after an update replaces `device.conf`.
+
 ## 2026-12-03 — The device page names the ESPHome protocol hassmic speaks
 
 - **Home Assistant's device page now shows "ESPHome 2026.8.2" beside hassmic's version** (issue #294). It said 2025.5.0, a

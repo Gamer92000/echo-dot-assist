@@ -58,10 +58,11 @@ KIOSK_IN="INPUT -i $WLAN -p udp -m udp --dport 2330 -j ACCEPT"
 # by it (Amazon's daemons have other users and stay local).  Default on: hassmic writes the setting to state/config only
 # once somebody saved it, so "not there" has to mean on (looking for "=on" kept a fresh install's Kiosk Satellite offline).
 # KSUID is empty when the setting is off or it is not installed; KSAPP says it is installed, which is what admits its ports.
-# KSTCP, KSSDP: what of its DLNA renderer is admitted (kiosk_dlna below).
+# KSTCP, KSSDP: what of its DLNA renderer is admitted (kiosk_dlna below); KSEXTRA: which of device.conf's KIOSK_PORTS
+# (kiosk_extra below).
 kiosk_state() {
     local l net=on dlna= cf=/data/local/hassmic/state/config
-    KIOSK=; KSUID=; KSAPP=; KSTCP=; KSSDP=; KSSDP_BY=; THREAD=
+    KIOSK=; KSUID=; KSAPP=; KSTCP=; KSSDP=; KSSDP_BY=; KSEXTRA=; THREAD=
     [ -z "$OTA_ONLY" ] || return 0
     # whole lines, as grep -x would (a last one without its newline too); read by the shell: no fork every 5 s.  The
     # error's redirection first: one for a missing file every 5 s would fill the log
@@ -76,6 +77,7 @@ kiosk_state() {
     KSAPP=1
     [ $net = off ] || KSUID=$u
     [ -z "$dlna" ] || kiosk_dlna $u
+    [ -z "$KIOSK_PORTS" ] || kiosk_extra $u
     return 0
 }
 # The app's DLNA renderer (issue #109), off in the app by default; no login (DLNA has none: anyone on a private address
@@ -133,6 +135,27 @@ kiosk_dlna_port() {
         sed -n "s|^ *<string name=\"flutter.ks.dlna.port\">\([0-9]\{1,5\}\)</string> *$|\1|p" "$p"' "$KIOSK_PACKAGE" 2>/dev/null |
         while read -r p; do [ "$p" -ge 1024 ] && [ "$p" -le 65535 ] && echo $p; break; done 2>/dev/null
 }
+# Other TCP ports of the app's own (device.conf KIOSK_PORTS, a list, empty by default: Kiosk Satellite needs none).  For an
+# app chosen in its place that serves more than a page and an ESPHome API: TECHO5 Panel on an Echo Show (its setup page
+# on 8181, which is also where its devices send each other house announcements and calls; its Sendspin player on 8928,
+# which Music Assistant dials).  As the renderer's: from private addresses only, and only the ports of the list the app
+# itself listens on now (its uid in /proc/net/tcp*, loopback left out), so a port of the list that another program
+# holds is never admitted; below 1024 never.  Read every look, two /proc files, and only while KIOSK_PORTS names any.
+kiosk_extra() {
+    local f la st uid p
+    for f in /proc/net/tcp /proc/net/tcp6; do
+        while read -r _ la _ st _ _ _ uid _; do
+            [ "$st" = 0A ] && [ "$uid" = "$1" ] || continue
+            case ${la%:*} in ??????7F|0000000000000000FFFF0000??????7F|00000000000000000000000001000000) continue;; esac  # 127/8, ::1
+            p=$((0x${la##*:}))
+            case " $KIOSK_PORTS " in *" $p "*) ;; *) continue;; esac
+            case " 2324 6053 $KSTCP $KSEXTRA " in *" $p "*) continue;; esac
+            [ $p -ge 1024 ] && KSEXTRA="$KSEXTRA $p"
+        done < $f
+    done 2>/dev/null
+    KSEXTRA=${KSEXTRA# }
+    return 0
+}
 # INPUT rules for the app: TCP to the ports $2..., and with $1 = 1 SSDP's multicast to 1900; from private addresses only.
 kiosk_rules() {
     local s d p
@@ -145,8 +168,8 @@ kiosk_rules() {
 # Those wanted now.  Its remote administration (its web page and API, TCP 2324) and its ESPHome API (TCP 6053: Home
 # Assistant's ESPHome integration connects to it; hassmic's own is 26053), both outside 16384-32767, from private
 # addresses only, and only with the app installed: what might listen there otherwise is not for the network.  Its DLNA
-# renderer's as kiosk_dlna found them.
-kiosk_ports() { [ -z "$KSAPP" ] || kiosk_rules "$KSSDP" 2324 6053 $KSTCP; }
+# renderer's as kiosk_dlna found them, and the owner's KIOSK_PORTS as kiosk_extra found them.
+kiosk_ports() { [ -z "$KSAPP" ] || kiosk_rules "$KSSDP" 2324 6053 $KSTCP $KSEXTRA; }
 # Those rules of the listing $1 ("iptables -S") that kiosk_rules could have made (from a source of KSRC, TCP to a port of
 # 1024-65535: the renderer's setting may name any; or SSDP's) and that are not wanted now: to take out.  Every 5 s
 # (wrong), so no fork per rule: the shape is read with the shell's own patterns.  On the screen models no rule of
