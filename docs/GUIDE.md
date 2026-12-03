@@ -473,7 +473,7 @@ Beyond the README's two figures:
 - **Action**, with "Double and triple press of the action button" on (Voice page; off by default; the Echo Shows have
   no action button): twice skips to the next track, three times back to the previous one, of Music Assistant or a phone
   over Bluetooth. Two or three presses act as one single press when nothing plays, during a Drop In call (ringing
-  included) and while a login waits for the button. A single press then waits 450 ms. Home Assistant's "Button" event
+  included), while a timer rings and while a login waits for the button. A single press then waits 450 ms. Home Assistant's "Button" event
   fires for whatever acts as a single press, never for a skip.
 - **Action**: cancelling works while Home Assistant still listens or thinks, as on a Voice PE; the wake word then
   cancels too and listens again (ESPHome only).

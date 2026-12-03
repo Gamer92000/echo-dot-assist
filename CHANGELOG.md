@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-03 — The action button stops a ringing timer while music plays
+
+- **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music
+  Assistant (Sendspin) or a phone over Bluetooth, the press paused the music and the timer rang on, although the button
+  is one of the ways to stop a ring. Now the ring goes first, as it already did for "<wake word>, stop", and the music
+  plays on; the next press pauses it as before. Two or three presses ("Double and triple press of the action button")
+  act as one press while a timer rings, so they stop it too instead of skipping a track.
+
 ## 2026-12-03 — Echo Shows: plugins start, the microWakeWord plugin too
 
 - **On the Echo Shows, hassmic now starts with the plugins' launcher, so plugins run.** The Shows' install
