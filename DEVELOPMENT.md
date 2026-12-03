@@ -515,3 +515,22 @@ labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`),
 Views: `label:"waiting: maintainer" sort:updated-asc` (the queue, oldest first), `is:open label:"waiting: reporter"`,
 `is:pr is:open label:"waiting: review"`. `python3 .github/triage.py migrate [--apply]` sets the status on open items
 without one, from who spoke last. `make unit-triage` runs the logic against a stand-in GitHub.
+
+Since 2026-12-02 GitHub blocks `pull_request_target` on public repositories unless an Actions policy allows it (the
+run ends in "Startup failure" before any job; issue, comment and schedule runs go on, so pull requests were only
+triaged by the sweep). The repository's policy "triage: pull_request_target" (Settings → Actions → Policies; `gh api
+repos/<owner>/<repo>/actions/policies`) targets `.github/workflows/triage.yml` alone and allows exactly its events:
+`issue_comment`, `issues`, `pull_request_target`, `schedule`, `workflow_dispatch`. An event added to the workflow goes
+into the policy too, or that trigger is refused. A fork that wants triage makes the same policy:
+
+```sh
+gh api -X POST repos/<owner>/<repo>/actions/policies --input - <<'EOF'
+{"name": "triage: pull_request_target", "enforcement": "active",
+ "conditions": {"workflow_path": {"include": [".github/workflows/triage.yml"], "exclude": []}},
+ "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events":
+   ["issue_comment", "issues", "pull_request_target", "schedule", "workflow_dispatch"]}}]}
+EOF
+```
+
+It is safe to allow because the workflow never runs a pull request's code: it checks out the default branch's
+`.github` alone, without credentials, and the script reads texts from the event's file.
