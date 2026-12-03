@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-03 — Echo Shows: plugins start, the microWakeWord plugin too
+
+- **On the Echo Shows, hassmic now starts with the plugins' launcher, so plugins run.** The Shows' install
+  (`scripts/install-boot.sh`) left `plugrun` off `/system/hassmic`, which the Echo Dots' install (`install-system.sh`) puts
+  there. hassmic then started without it: switching the wake word engine to the microWakeWord plugin failed with "hassmic
+  was started without the plugins' launcher", and the Echo stayed on the built-in engine the settings page calls
+  deprecated. An Echo Show installed before this gets the launcher when `scripts/install-boot.sh` runs again.
+
 ## 2026-12-03 — The device page names the ESPHome protocol hassmic speaks
 
 - **Home Assistant's device page now shows "ESPHome 2026.8.2" beside hassmic's version** (issue #294). It said 2025.5.0, a
