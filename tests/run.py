@@ -49,6 +49,7 @@ TESTS = [
     ("sendspin", [PY, "tests/fake_ma_sendspin.py"]),
     ("sendspin-9", [PY, "tests/fake_ma_sendspin.py", "--legacy"]),
     ("wifi", [PY, "tests/fake_web_wifi.py"]),
+    ("time", [PY, "tests/fake_web_time.py"]),
     ("wifi-join", [PY, "tests/fake_wifi_join.py"]),
     ("wifi-roam", [PY, "tests/fake_wifi_roam.py"]),
     ("volumes", [PY, "tests/fake_ha_volumes.py"]),
@@ -97,6 +98,7 @@ TESTS = [
     ("screen-words", [PY, "tests/fake_screen_words.py"]),
     ("ma-api", [PY, "tests/fake_ma_api.py"]),
     ("otatool", ["sh", "tests/otatool_test.sh"]),
+    ("overlay", [PY, "tests/overlay_test.py"]),
 ]
 # what a test needs from the network, made here before the namespaces (each a no-op once done); a test whose setup
 # failed says so itself

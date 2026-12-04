@@ -36,7 +36,7 @@ rules. `DEVICE` picks one (default `donut`). The adb scripts check it against th
 | `src/include/` | C headers for the reversed `libmixerAPI.so` and `libpryon.so` |
 | `wakealign/` | the wake word aligners (`src/hassmic/wakealign.c`), cut out of the Montreal Forced Aligner's models: CC BY 4.0, credited in its README |
 | `geo/` | the countries' borders (`src/hassmic/geo.c`: Home Assistant's home location to a country, for the time zone's name), from Natural Earth (public domain): `tools/geo/build.py` |
-| `src/third_party/` | monocypher 4.0.2, `dr_flac.h`, `minimp3.h`, libfreeaptx 0.2.2, RNNoise 0.1.1, mbedTLS 3.6.8 (`mbedtls/`: the parts `hassmic_config.h` builds, put there by `tools/mbedtls-vendor.sh` from the release's tarball, unchanged; a static library per target) (own licences, see README) |
+| `src/third_party/` | monocypher 4.0.2, `dr_flac.h`, `minimp3.h`, libfreeaptx 0.2.2, RNNoise 0.1.1, mbedTLS 3.6.8 (`mbedtls/`: the parts `hassmic_config.h` builds, put there by `tools/mbedtls-vendor.sh` from the release's tarball, unchanged; a static library per target), Nayuki's QR Code generator 1.8.0 (`qrcodegen/`, the C version's two files unchanged: the screen UI's party code) (own licences, see README) |
  `scripts/` | PC side: `setup.sh` (guided install), `artifacts.sh` (Amazon artifacts for an installed Echo: more wake words, the whisper detection model, the newest sound detection model; the old way through the Alexa app, a fallback to the settings page's "Download from Amazon"), `deploy.sh`, `probe.sh`, `capture-test.sh`, `mic-compare.sh` (micRaw against micAsr on a running Echo), `wifi-join.sh`, `install-system.sh`, `ota-push.sh`, `bundle.sh` (packs and signs an update; also CI's), `otatool.py` (bundles on the PC: keys, signing, checking, pushing; the Echo's own is `src/tools/otatool.c`), `mkbootroot.py` (a root `boot.img` from the model's stock one: checkers'), `adb-wifi.sh` (adb over Wi-Fi with the update key), `kiosk-install.sh` (Kiosk Satellite on an installed Show); `lib/device.sh` picks the model, `lib/build.sh` builds the Echo's binaries or takes the commit's release build, `lib/setup.sh` has the guided setup's helpers, `lib/twrp.sh` the Echo Shows' wipe in TWRP (setup's and `install-boot.sh --uninstall`'s), `lib/artifacts.sh` the logic of `artifacts.sh`, `lib/kiosk.sh` and `lib/apkcert.py` fetch and check Kiosk Satellite |)
 | `scripts/device/`, `scripts/system/` | run on the Echo, reading the model's `device.conf` next to them; boot integration (`boot.sh`, `main.sh`) |
 | `tools/` | `mkstubs.sh` (stand-ins for the stock libraries, for building without the firmware), `geo/` (`build.py`: Natural Earth's borders -> `geo/borders.bin`; `geo.py` its format and lookup in Python), `wakealign/` (the wake word aligners from the Montreal Forced Aligner's models: `build.sh` -> `wakealign/<word>-<locale>.wa` and a `<model>.was` per acoustic model, needs MFA's env), `speechcorpus/` (a speech corpus of designed voices: "Speech corpus" below), OTA payload dumper, Thumb disassembly helpers, `qrun.sh` (device binaries under qemu-arm; a `toolchain/qemu-arm` serves too), `dexasm.py` (a Dalvik assembler, writer, reader and type check, and a check against the firmware's own framework, for our hand-made dex files: no javac or d8 here), `mkwifictl.py` (assembles `scripts/device/wifictl.dex`, checkers' way into WifiService), `mkringbar.py` (`scripts/device/ringbar.dex`, checkers' light band on the screen), `davs-fetch.py` |
@@ -265,7 +265,8 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes.
+to `release` always publishes. On the Echo Dot 5 the ID is that of its firebreak layer (below), the bundle's files with
+the policy files: a rule or the mirror script changed publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -280,6 +281,16 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
+
+The Echo Dot 5 (`cannoli`) has a third file, `hassmic-cannoli-overlay.zip`: its layer for firebreak
+(`scripts/overlay.py`, [its page](devices/cannoli/README.md)), the bundle's files with the update key and the SELinux
+chain, packed again by the release job and held to the build job's as the bundle is (`cannoli.overlay-sha256`). It is
+not signed: firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
+on, so it is code from this release like the bundle, and is to come from a release that is trusted. Its `update.pub`
+is the key the bundle is signed with, so a Dot takes what its builder signs afterwards: for a released bundle the
+release key's public half (`RELEASE_PUB`, which CI names), for a bundle of an owner's own, signed with their
+`secrets/update.key`, their `secrets/update.pub`, which `scripts/overlay.py` takes by itself when it verifies the
+bundle's signature.
 
 Plugins are not in hassmic's releases, official ones neither: each plugin's own repository releases its package,
 and the plugin index (`hassmic-plugins`) lists it and publishes it with its listing, signed by the index key
@@ -401,6 +412,30 @@ What act 0.2.89 gets wrong (2026-10):
   copying actions into `/var/run/act` fails (`path escapes from parent`: the image's `/var/run` is a link to `/run`).
   An image on top of `catthehacker/ubuntu:act-latest` with `RUN rm /var/run && mkdir /var/run && for f in /run/*; do
   ln -s "$f" /var/run/; done`, given with `-P ubuntu-latest=<image> --pull=false`, works.
+
+### ESPHome version
+
+hassmic speaks ESPHome's native API, written anew in `src/hassmic/proto_esphome.c`, and names an ESPHome release in
+`DeviceInfoResponse` (and the mDNS record), which Home Assistant shows on the device page as "<hassmic version> (ESPHome
+<release>)". `src/hassmic/esphome_api.h` holds the API version we speak (`ESPHOME_API_MINOR`), the release we name
+(`ESPHOME_VERSION`) and the newest one looked at (`ESPHOME_LOOKED`). The release named is the newest that speaks our API
+version with an `api.proto` whose every change since was looked at; never one ahead of what hassmic does.
+
+`tools/esphome-version.py` walks ESPHome's releases after it: one with our API version and the same `api.proto` byte for
+byte follows on; the walk stops at another API version or a changed `api.proto`.
+
+```sh
+tools/esphome-version.py            # what there is (exit 3: something to do or look at)
+tools/esphome-version.py --write    # name the newest release the walk reached: no review needed
+tools/esphome-version.py --diff     # api.proto from the release named to where the walk stopped
+tools/esphome-version.py --to TAG   # name TAG after reading its diff (our API version only)
+tools/esphome-version.py --looked   # stay: quiet until a release after the newest now
+```
+
+`.github/workflows/esphome-version.yml` runs it on the 4th of each month and keeps one issue labelled `tracking` ("ESPHome
+protocol: a newer release to look at") with its words while it exits 3; it commits nothing. A new API version is code
+first (what each step changes for what hassmic offers), then `ESPHOME_API_MINOR`, then `--to`. `make unit-esphome_version`
+holds the walk to a stand-in GitHub.
 
 ## Debugging on the device
 

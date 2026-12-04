@@ -116,6 +116,9 @@ void callmic_close(void) {}
 
 /* Direct AudioTrack playback-head accounting; no OpenSL prefill offset. */
 long long music_prime_us(void) { return 0; }
+/* The helper reports AudioTrack's playback head, not a presentation timestamp.
+ * Keep that queue estimate until Cube/HDMI latency is independently measured. */
+long long music_ahead_us(void) { return music_queued_us(); }
 long long music_steered_us(void) { return MUSIC_UNSTEERED; }
 void (*audio_earcon_started)(unsigned lead_ms);
 static int always(void){return 1;}

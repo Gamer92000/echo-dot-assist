@@ -18,9 +18,10 @@ function run(codename,platform){
   assert.equal((text.match(/cube-bar-preview/g)||[]).length,8);assert.ok(!text.includes('original-echo-ring'));
  }else {assert.ok(text.includes('original-echo-ring'));assert.ok(!text.includes('cube-bar-preview'));assert.ok(text.includes('The equalizer is Amazon'));}
  c.titled=(...x)=>node('card',{},...x);c.nameRow=()=>node('name');c.noteRow=()=>node('note');c.wifiRow=()=>node('wifi-control');c.addressRow=()=>node('address-control');c.settingRow=x=>x;c.logRow=()=>node('logs');c.infoRow=(...x)=>node('row',{},...x);c.exportFile=()=>{};c.restartEcho=()=>{};c.factoryReset=()=>{};c.HELP={restart:{help:'Echo restart'}};c.act=x=>x;c.el=node('section');
+ c.timePaints=[];c.clockRow=()=>node('echo-clock');c.timeServerRow=()=>node('echo-time-server');
  vm.runInContext(fn(app,'buildSystem')+'\nbuildSystem(el,[]);',c);const sys=JSON.stringify(c.el);
- if(platform==='fire_tv'){assert.ok(!sys.includes('wifi-control'));assert.ok(!sys.includes('root shell over Wi-Fi'));assert.ok(sys.includes('Reset Cube Assist'));assert.ok(sys.includes('Fire TV apps, settings and Wi-Fi are unchanged'));}
- else {assert.ok(sys.includes('wifi-control'));assert.ok(sys.includes('root shell over Wi-Fi'));assert.ok(sys.includes('Factory reset'));}
+ if(platform==='fire_tv'){assert.ok(!sys.includes('wifi-control'));assert.ok(!sys.includes('root shell over Wi-Fi'));assert.ok(sys.includes('Reset Cube Assist'));assert.ok(sys.includes('Managed by Fire TV'));assert.ok(!sys.includes('echo-time-server'));assert.ok(sys.includes('Fire TV apps, settings and Wi-Fi are unchanged'));}
+ else {assert.ok(sys.includes('wifi-control'));assert.ok(sys.includes('root shell over Wi-Fi'));assert.ok(sys.includes('Factory reset'));assert.ok(sys.includes('echo-clock'));assert.ok(sys.includes('echo-time-server'));}
 }
 for(const name of ['donut','biscuit','radar','checkers','crown','cronos','athena','cupcake','cannoli','laser','gazelle'])run(name,undefined);
 run('gazelle','fire_tv');

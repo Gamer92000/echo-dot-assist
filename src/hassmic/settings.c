@@ -9,6 +9,7 @@
 #include "audio.h"
 #include "duck.h"
 #include "https.h"
+#include "sntp.h"
 #include "ble.h"
 #include "btout.h"
 #include "micend.h"
@@ -121,7 +122,7 @@ static int colour_actual(void)
 /* ---------------------------------------------------------------- the table */
 
 enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
-          WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
+          WIFI_SENS, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
           VOL_EVEN,
@@ -267,6 +268,11 @@ static const struct setting table[NSET] = {
     [UPDATES]     = { "online_updates", "Online updates", "System", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* https.c keeps it: media from a Home Assistant that serves HTTPS itself (issue #30) */
     [HTTPS_VERIFY] = { "https_verify", "Check HTTPS certificates", "System", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* sntp.c keeps it: an NTP server's time while Home Assistant gives none (Wyoming, no link; discussion #268).  Off
+     * by default: NTP is unauthenticated.  Exported: a choice about the network, which the Echos share, and with it its
+     * server (state/ntp_server, the page's /api/time): a name, not a row of the table, so settings_text and
+     * settings_apply_text carry it as the line SNTP_SERVER_KEY */
+    [NTP_ON]      = { "internet_time", "Time from the internet", "System", NULL, S_BOOL, 0, 1, 1, 0 },
     /* stored on/off: root's scripts/device/roam.sh moves the Echo to a stronger access point of its network unless
      * state/config says off (issue #234; where wifisvc is stopped, device.conf WIFI_SERVICE: Android's framework roams
      * on the others).  Exported: a choice about the network, which the Echos share */
@@ -337,7 +343,7 @@ static int present(enum id i)
 {
 #ifdef CUBE
     /* These Echo-specific paths are not implemented by the Cube audio adapter. */
-    if(i==DUCK||i==DUCK_OTHERS||i==VOL_EVEN||i==UPDATES||i==LED_AUTO||i==LED_LEVEL||i==RING_ROT||i==EQ_BASS||i==EQ_MID||i==EQ_TREBLE)return 0;
+    if(i==DUCK||i==DUCK_OTHERS||i==VOL_EVEN||i==UPDATES||i==LED_AUTO||i==LED_LEVEL||i==RING_ROT||i==EQ_BASS||i==EQ_MID||i==EQ_TREBLE||i==NTP_ON)return 0;
 #endif
     switch (i) {
     case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
@@ -477,6 +483,7 @@ int settings_get(const struct setting *s)
     case WIFI_SENS: return wifimotion_sensitivity(-1);
     case UPDATES: return update_channel(-1);
     case HTTPS_VERIFY: return https_verify(-1);
+    case NTP_ON: return sntp_enabled(-1);
     case ARB: return arb_arbitrate(-1);
     case ARB_MODE: return arb_mode(-1);
     case ARB_AUTO: return arb_window_auto(-1);
@@ -576,6 +583,7 @@ static void put(enum id i, int v)
     case WIFI_SENS: wifimotion_sensitivity(v); break;
     case UPDATES: update_channel(v); break;
     case HTTPS_VERIFY: https_verify(v); break;
+    case NTP_ON: sntp_enabled(v); break;
     case ARB: arb_arbitrate(v); break;                          /* arb.c keeps it */
     case ARB_MODE: arb_mode(v); break;
     case ARB_AUTO: arb_window_auto(v); break;
@@ -927,6 +935,9 @@ size_t settings_text(char *out, size_t cap, int export_only)
         if (export_only && ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         else format(s, v, sizeof v);
         n += (size_t)snprintf(out + n, cap - n, "%s=%s\n", s->name, v);
+        /* the switch's server right after it: not a row of the table (a name, not a value of a kind), exported with it
+         * (sntp.c; empty: the default) */
+        if (ids[i] == NTP_ON && n < cap) { char sv[260]; sntp_server_get(sv, sizeof sv); n += (size_t)snprintf(out + n, cap - n, SNTP_SERVER_KEY "=%s\n", sv); }
     }
     return n < cap ? n : cap;
 }
@@ -986,6 +997,13 @@ int settings_apply_text(const char *text, char *err, size_t errsz)
         *eq = 0; v = eq + 1;
         const struct setting *s = settings_find(k);
         if (!s && retired_name(k)) continue;
+        if (!s && !strcmp(k, SNTP_SERVER_KEY)) {        /* the switch's server (settings_text): with the rest, last pass */
+            char e[160], ee[200];
+            if (pass != RANKS - 1) continue;
+            if (!sntp_server_set(v, e, sizeof e)) applied++;
+            else if (en < errsz) { snprintf(ee, sizeof ee, "%s: %s", SNTP_SERVER_KEY, e); en += (size_t)snprintf(err + en, errsz - en, "%s\n", ee); }
+            continue;
+        }
         if ((s ? rank((int)(s - table)) : RANKS - 1) != pass) continue;   /* plugins, the switches, then the rest */
         char e[160];
         if (!settings_set(k, v, e, sizeof e)) applied++;

@@ -2,13 +2,17 @@
 
 Model C2N6L4, MediaTek MT8519BAAV (the AZ2), Fire OS 6.5.7.5 (`NS6575`/8349, 2026-10-27),
 `ro.product.device` = `cannoli`. The port is hardware-tested on two units, this one included:
-unlocked from stock, set up from a phone, adopted by Home Assistant (2026-11-14/15;
+unlocked from stock by the bundle route, set up from a phone, adopted by Home Assistant
+(2026-11-14/15;
 [PLAN.md](../../PLAN.md)).
 
-This is the one model with no guided setup yet: you solder three wires, build the image bundle
-yourself and run the installer. The recovery build alone downloads a 26 GB source tree. What makes
-it all tick sits at the end of this page: [the boot chain and the
-unlock](#reference-the-boot-chain-and-the-unlock).
+This is the one model with no guided setup yet: you solder three wires and run firebreak, which
+builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a
+file of about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS
+with TWRP and this port on it**: firebreak makes the rooted system image on your computer from
+Amazon's stock one and bakes the layer in, as the OS builder used to bake the port in. Without
+`--overlay` the Dot is plain rooted stock. What makes it all tick sits at the end of this page:
+[the boot chain and the unlock](#reference-the-boot-chain-and-the-unlock).
 
 - **Storage**: NAND (Micron NW942) with UBI volumes `boot_a`/`boot_b`, `uboot_a`/`uboot_b`,
   `system_a`/`system_b`, `tee1`/`tee2`, `scp`, `mcupm`, `brhgptlk_0..3`. No GPT, no eMMC;
@@ -17,7 +21,7 @@ unlock](#reference-the-boot-chain-and-the-unlock).
 - **Audio**: 3 mics through a TI TLV320ADC5140 on the switch PCB, Maxim MAX98396 mono amp (no jack
   this gen), 12 RGB LEDs (W4970 driver), temperature and light sensors.
 - **USB**: no connector. It comes out on the 3×3 matrix of gold test pads in a recess behind the
-  base's rubber foot — wired up in [the second step](#2-open-the-dot-and-wire-usb) below.
+  base's rubber foot — wired up in [the first step](#1-open-the-dot-and-wire-usb) below.
 
 ## Read this first
 
@@ -30,12 +34,20 @@ unlock](#reference-the-boot-chain-and-the-unlock).
   wires carry data and ground only.
 - **Do not use TWRP's generic wipe, format or ZIP-install menus** on this Dot's NAND — only the
   commands this route uses.
-- **Keep the wires soldered, the OS bundle (`work/bundle`) and the install backup
-  (`backups/cannoli-original`) safe.** They are the only way back if both system slots are ever
-  broken ([why](#reference-the-boot-chain-and-the-unlock)).
+- **Keep the wires soldered.** They are the only way back if both system slots are ever broken
+  ([why](#reference-the-boot-chain-and-the-unlock)). firebreak also keeps a backup of slot A, slot
+  B and the boot metadata on the PC, under `~/.local/share/firebreak-backups/` on Linux.
 - A Dot on any build older than 8349 — every factory-fresh one, and not only those — needs one
-  **one-way step** in the troubleshooting below (an anti-rollback fuse, the same one an Amazon
-  update would burn) — [details](#troubleshooting).
+  **one-way step**, which firebreak now does by itself during the install after asking (an
+  anti-rollback fuse, the same one an Amazon update would burn) —
+  [details](#troubleshooting).
+- **The route has run on one Dot from end to end (2026-12-01)**, with this port started from the
+  new image and answering ([what has and what has not][firebreak-guide]): back to stock, the
+  bootloader handshake, the published recovery, the backup, the policy patched in recovery, the
+  image built on the computer, read back by the Dot's kernel and written, then booted with root
+  adb. Three runs that day stopped first, on things only a Dot could show, all fixed. What has
+  run for longer is the older route with a bundle built by the OS builder. Keep the wires on,
+  and expect to run the command again rather than lose the Dot.
 
 ## What you need
 
@@ -43,24 +55,16 @@ Besides the [general requirements](../../README.md#requirements) of the project:
 
 - A T8 Torx screwdriver, a fine-tip soldering iron, flux, thin wire (26–30 AWG), and a USB cable to
   sacrifice or a USB breakout board — only its data and ground wires are used
-- An x86-64 Linux host with ~35 GB free — the TWRP source tree alone is 26 GB, the builder's
-  verified inputs 6 GB — plus `adb`/`fastboot` (platform-tools), `uv`, Python 3.10+,
-  `squashfs-tools`, and `qemu-user` (or a static `qemu-arm` to hand the builder)
-- Four checkouts as sibling folders — every `../<repo>` path below assumes exactly that. Each
-  command block below starts with the `cd` into the checkout it runs in; the paths in it count
-  from there.
+- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, or Windows with firebreak
+  run natively ([firebreak's guide][firebreak-guide])
+
+### firebreak
+
+firebreak runs from its checkout: the `firebreak` on PyPI has no cannoli yet, whatever its
+"outdated" notice says. Set it up once:
 
 ```sh
-git clone https://github.com/Gamer92000/echo-dot-assist
 git clone https://github.com/Gamer92000/firebreak
-git clone https://github.com/Gamer92000/cannoli-os-builder
-git clone https://github.com/Gamer92000/twrp_device_amazon_cannoli
-```
-
-Once, in the firebreak checkout (always run it from there as `uv run firebreak`: the `firebreak`
-on PyPI has no cannoli yet, whatever its "outdated" notice says):
-
-```sh
 cd firebreak
 uv sync
 sudo install -m 644 contrib/73-cannoli.rules /etc/udev/rules.d/
@@ -68,24 +72,31 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 sudo usermod -aG plugdev,dialout "$USER"
 ```
 
-and log out and back in.
+Log out and back in if your account was added to either group.
+
+### The layer
+
+This port's **layer** is the file `hassmic-cannoli-overlay.zip`, in every release of this
+repository beside `hassmic-cannoli.bundle`: about 7 MB. It is this port as firebreak installs it:
+everything an update of this port would put on the Dot, in the form firebreak bakes into the
+system image while it makes it. Without it the Dot comes up as rooted stock with nothing of this
+port on it. Take it from the newest release, beta or not:
+
+```sh
+curl -fsS "https://api.github.com/repos/Gamer92000/echo-dot-assist/releases?per_page=1" |
+python3 -c 'import json, sys; a = [a for a in json.load(sys.stdin)[0]["assets"] if a["name"] == "hassmic-cannoli-overlay.zip"]
+sys.exit("the newest release carries no layer yet: see the releases page") if not a else print(a[0]["browser_download_url"])' |
+xargs curl -LO
+```
+
+GitHub lists the newest release first, betas included; by hand, it is the top one on the
+[releases page][releases]. Download it anywhere and note where: [step 3 of the install](#3-unlock-and-install)
+takes its path. Leave the file as it is. firebreak reads it the moment the command starts, and
+stops before the Echo is touched if it is missing or is not a layer.
 
 ## Install
 
-### 1. Prepare the OS-builder inputs
-
-In the cannoli-os-builder checkout (from its README — it downloads the pinned stock firmware
-through FTVDB and verifies every hash; the package list is its Debian/Ubuntu one):
-
-```sh
-cd ../cannoli-os-builder
-python3 -m cannoli_os.prepare "$PWD/work/inputs"
-```
-
-Everything later reuses this folder: the NDK for this port's build, the stock images for the
-recovery packaging, the inputs for the OS bundle.
-
-### 2. Open the Dot and wire USB
+### 1. Open the Dot and wire USB
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/img/cannoli-pads-dark.svg">
@@ -107,208 +118,192 @@ Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints
 out through the recess, put the screws back in, stick the foot loosely back on, and plug the USB
 end into the PC.
 
-### 3. Find the USB serial
+### 2. Connect the Dot
 
-Hold the **action button** (the circle) while powering on → fastboot; `fastboot devices` shows the
-**USB serial**. Write it down — it names the recovery packaging, the OS bundle and the install.
+Plug the USB cable into the PC. The Dot's own power cable can stay out: the first power cycle in
+the next step starts with unplugging it anyway. If another device is on adb — a phone counts —
+unplug it for the install, or set `ANDROID_SERIAL` to the Dot's.
 
-### 4. Build the recovery
+### 3. Unlock and install
 
-In the TWRP checkout, build the pinned recovery (its README has the packages and the WSL notes)
-from the verified stock images of step 1 instead of its own download, then package it for your
-serial. The source sync is 26 GB and the build can take several hours on a typical PC (about 8
-minutes on 32 cores; `JOBS` is how many jobs run at once, 4 unless set: lower it if the build
-runs out of memory):
+The Dot keeps two system slots: A runs Fire OS, B holds the recovery this install puts there. In
+the firebreak checkout, with the path of the layer from [The layer](#the-layer):
 
 ```sh
-cd ../twrp_device_amazon_cannoli
-export STOCK_IMAGES="$(realpath ../cannoli-os-builder/work/inputs/images)"
-JOBS=$(nproc) bash build.sh
-python3 -m cannoli_twrp.pack --images "$STOCK_IMAGES" \
-  --ramdisk work/twrp/out/target/product/cannoli/ramdisk-recovery.img \
-  --graphics work/twrp/out/target/product/cannoli/system/lib/libminuitwrp.so \
-  --serial <serial> --output work/recovery
+cd firebreak
+uv run firebreak unlock --device cannoli --overlay ~/Downloads/hassmic-cannoli-overlay.zip
 ```
 
-### 5. Build this port's update bundle
+What you do, and what it does, in order:
 
-In this checkout (echo-dot-assist) — right before the OS bundle in the next step, so it cannot go
-stale: a stale `build/cannoli/hassmic.bundle` bakes a stale port, and the builder cannot tell.
-`STUBS=1` links against stand-ins for Amazon's libraries (the binaries come out byte-identical; CI
-builds this way, no firmware unpacking needed), and `NDK=` reuses the toolchain step 1 downloaded:
+1. **"Type yes to continue"**: firebreak has checked the layer and Amazon's pinned 8349 update,
+   and asks before the first write. Answer `yes`.
+2. **The first power cycle.** It says *Disconnect the Echo's power, wait 5 s, then press Enter*:
+   unplug the Dot's power cable, wait 5 s, press Enter. It listens, and at *connect the Echo's
+   power now* plug the power back in. The Dot's boot loader answers on USB for under a second
+   after power-on, so it only works in that order; if it says *did not answer*, cut the power and
+   connect it again — it listens four times before it gives up. Then it writes TWRP to slot B.
+3. **The second power cycle**, the same way: it selects slot B, and the Dot restarts into TWRP.
+   On firmware older than 8349 it asks one question more here, the one-way upgrade of nine
+   volumes ([details](#a-dot-on-firmware-older-than-8349)).
+4. **The backup and the image.** It backs up slot A, slot B and the boot metadata to the PC, under
+   `~/.local/share/firebreak-backups/` on Linux. It patches the SELinux policy in the recovery's
+   memory and builds the rooted system image **on the computer**, in about a minute: Amazon's stock
+   image with firebreak's edits and this port's files and policy rules from the layer baked in.
+   The Dot's own kernel reads every file it changed back before anything is written.
+5. **The writes.** The image, the stock boot image and the rooted boot loader go to slot A, each
+   read back and compared: about four minutes, most of it the 131 MB image.
+6. **The third power cycle**, the same way: it selects slot A, and the Dot reboots into the new
+   system. firebreak waits for its adb, for up to ten minutes; a first boot after a new image is
+   slow, and after a minute of nothing it suggests a power cycle, which does no harm. When adb
+   answers it checks the Dot and says it is rooted.
+
+The Dot then runs this port on rooted stock Fire OS with TWRP in slot B. `--force` skips the
+questions.
+
+No button is pressed at any point: firebreak catches the boot loader in the second after
+power-on. So a Dot whose buttons no longer work installs the same way (a heat-damaged one did,
+2026-12-01, [issue #289](https://github.com/Gamer92000/echo-dot-assist/issues/289)). Once it runs,
+its settings page still asks for the action button to let a browser in; another Echo of the same
+home can vouch for a browser instead (the page does that by itself when it is open on one).
+
+A run that stops is resumed by running the same command again; it carries on from wherever the Dot
+is, and rewrites what it was writing. If it says the Dot showed nothing for ten minutes, run it
+again too: that starts the Dot in its boot loader and puts TWRP back.
+
+## How the layer works
+
+`/system` is a read-only SquashFS image and `scripts/install-system.sh`, the installer the other
+models use, refuses this device (`INSTALL=cannoli-ubi`), so the port goes into the image while it
+is made. Before, only the OS builder did that, baked into a bundle it built from a 26 GB source
+tree; firebreak takes no bundle for cannoli now. A **layer** is the same thing without the builder:
+a ZIP with a manifest, `overlay.json`, that names what goes into the image and how — where each
+file takes its owner and its SELinux label from a node the stock image already holds, which init
+files `init.rc` imports, and which policy rules follow firebreak's root rules. The layer is the
+port's own update bundle: every file of it under `/system/hassmic` as an update installs it, plus
+`update.pub`, `VERSION`, and `hassmic.rc` as `/init.hassmic.rc`; and the SELinux chain
+`install-system.sh` applies on the Dot, the model's rules and hassmic's own with the mirror
+script's after each. So the factory copy a boot falls back to is the set an update installs, and
+[How the port runs](#how-the-port-runs) below is unchanged by it.
+
+**The update key.** A layer carries `update.pub`: the Dot asks for that file before it installs
+any update, and checks a pushed bundle against it. It is the key the bundle was signed with, so
+a Dot takes what whoever built the bundle signs afterwards. The released layer has the project's
+release key's public half, the key `hassmic-cannoli.bundle` is signed with: updates from a channel
+work on every Dot, and a pushed bundle has to be signed with the release key. A bundle of your
+own, built and signed here as `scripts/port-bundle.sh` does with your `secrets/update.key`, gives
+a layer with your `secrets/update.pub` in it, with nothing to name:
 
 ```sh
 cd ../echo-dot-assist
-make kernel-tools DEVICE=cannoli    # optional: the Wi-Fi motion kernel module
-NDK=../cannoli-os-builder/work/inputs/android-ndk-r21e DEVICE=cannoli STUBS=1 make all
-mkdir -p secrets
-[ -f secrets/update.key ] || python3 scripts/otatool.py keygen secrets/update.key secrets/update.pub
-DEVICE=cannoli scripts/bundle.sh secrets/update.key "$(DEVICE=cannoli make -s version)"
+[ -f secrets/update.pub ] || python3 scripts/otatool.py keygen secrets/update.key secrets/update.pub
+scripts/overlay.py pack build/cannoli/hassmic.bundle hassmic-cannoli-mine.zip
 ```
 
-Back `secrets/update.key` up somewhere safe: it signs every future update and opens adb over Wi-Fi.
+`secrets/update.pub` is taken when it verifies the bundle's signature; otherwise the release key
+is, and a key named last is taken as named.
 
-### 6. Build the OS bundle
+`build/cannoli/hassmic.bundle` comes from `make` as before (`DEVICE=cannoli STUBS=1 make all`,
+`DEVICE=cannoli scripts/bundle.sh secrets/update.key "$(DEVICE=cannoli make -s version)"`), or is
+`hassmic-cannoli.bundle` from a release. Nothing is compiled for a layer: it takes a bundle and
+three files of this checkout, the two rule files and the mirror script.
 
-In the OS-builder checkout, with the port baked in:
-
-```sh
-cd ../cannoli-os-builder
-sudo python3 -m cannoli_os.build \
-  --images work/inputs/images --recovery ../twrp_device_amazon_cannoli/work/recovery \
-  --adbd work/inputs/adbd --policy work/inputs/magiskpolicy32 \
-  --ndk work/inputs/android-ndk-r21e \
-  --serial <serial> --port "$(realpath ../echo-dot-assist)" \
-  --output work/bundle
-```
-
-`--port` is what makes the image boot as a satellite instead of plain rooted stock. Sudo preserves
-ownership and SELinux labels inside the image (it will ask for the password). Add
-`--qemu /path/to/qemu-arm` when the host's qemu-user is not visible to sudo. Both this step and
-the previous one refuse an output folder that already exists: use a new `--output` (or remove the
-old one) when you rebuild.
-
-### 7. Unlock and install
-
-The Dot keeps two system slots: A runs Fire OS, B holds the recovery this install puts there. From
-the firebreak checkout:
-
-```sh
-cd ../firebreak
-uv run firebreak unlock --device cannoli \
-  --bundle ../cannoli-os-builder/work/bundle --serial <serial> \
-  --backup backups/cannoli-original
-```
-
-Follow the power prompts. Each time you power the Dot on, its boot loader answers on USB for only
-about 45 seconds — firebreak starts listening before each prompt so it catches that window.
-(A first install has nothing to check; later, `--check` reruns the same command as a no-write pass
-that only examines the installed recovery.) A failed slot-A write resumes by rerunning with the
-**same bundle and backup directory** — never delete the only completed backup to work around an
-error.
-
-When the install finishes, firebreak checks the booted system itself: slot A booted, keyless root
-adb, SELinux enforcing, no ADB network listener.
+**What a layer may do.** firebreak bakes what the manifest names into the image and runs a mirror
+script on the computer it runs on. Take a layer from a release you trust, as you take the bundle.
 
 ## After the install
 
-The Echo boots straight into the port. Set it up from your phone
-([Improv](../../docs/GUIDE.md#setting-up-from-a-phone)) and adopt it in Home Assistant, as the
-other models do. The guided setup does not cover cannoli yet — `scripts/setup.sh` stops with a
-pointer to this README.
+The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over
+USB, no updates, and `/system/hassmic` holding the port. The guided setup does not cover cannoli —
+`scripts/setup.sh` stops with a pointer to this README. Set the Dot up from your phone as the other
+models' pages say.
 
-[Updates](../../README.md#updating) arrive over Wi-Fi, signed with your key: `git pull`, then
-`DEVICE=cannoli scripts/ota-push.sh <echo-ip>` — the DEVICE matters, the default is another model.
-On a commit GitHub has built, nothing compiles; on your own unpublished commits it builds locally
-and needs the same help as step 5 (`NDK=../cannoli-os-builder/work/inputs/android-ndk-r21e
-STUBS=1 DEVICE=cannoli scripts/ota-push.sh <echo-ip>`). Or pick a channel on the settings page.
-Volume Up at power-on enters the recovery in slot B.
+[Updates](../../README.md#updating) arrive over Wi-Fi: pick a channel on the settings page and
+Home Assistant offers what that channel has, signed with the release key. A pushed update has to
+verify against `update.pub` ([above](#how-the-layer-works)): with the released layer
+that is the project's key, so pushing your own builds needs a layer of your own.
 
-If you installed rooted stock with firebreak and no `--port`: rebuild the OS bundle with `--port`
-and rerun the install.
+```sh
+DEVICE=cannoli scripts/ota-push.sh <echo-ip>
+```
+
+The DEVICE matters; the default is another model. On a commit GitHub has built, nothing compiles;
+on your own unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as any
+build here. Volume Up at power-on enters the recovery in slot B.
 
 ## Going back to stock
 
 ```sh
 cd ../firebreak
-uv run firebreak restore backups/cannoli-original --device cannoli \
-  --bundle ../cannoli-os-builder/work/bundle --serial <serial>
+uv run firebreak stock --device cannoli
 ```
 
-This restores slot A from the backup the install took. It does not bring back the original slot-B
-images or boot selection — a stock slot-A bootloader also lacks the Volume-Up recovery entry —
-which is why the wires and the bundle stay the real safety net.
+This puts the stock 8349 system, boot image and bootloader back on both slots from the OTA, with
+readback verification, and selects slot A. It works from TWRP, from rooted Fire OS and from a Dot
+that shows nothing on USB. TWRP and the rooted bootloaders go with it: afterwards the Dot is
+Amazon's own, and the only way back in is the bootloader's USB loader over the wires — which is
+why they stay the real safety net. The Dot's data is not touched, so this port's files under
+`/data` stay with nothing to start them. A Dot on firmware older than 8349 is asked for the one-way
+upgrade first, as in the install. It ran on one Dot on 2026-12-01: slot A held
+Amazon's images again, compared with the OTA's, and the Dot came up in stock Fire OS.
 
 ## Troubleshooting
 
-Two separate problems, each with its own fix; skip both if the install above ran clean and the ring
-behaves. The first comes with any firmware older than 8349: the 2022 launch firmware, but later
-builds too (a Dot on NS6573/7577N from June 2026 needed it, [#216][i216]). The second comes with
-the 2022 launch boot loader only, and a Dot that needed the first need not need it (that one's ring
-worked without): look at the ring after the install.
+Two things that used to be separate fixes are now part of the install. Each has run on a Dot only
+in its older, manual form; in the install they have not run yet.
 
-### The install stops at `Unsupported firmware prerequisite:`
+### A Dot on firmware older than 8349
 
-Your Dot runs a build older than 8349, and a protected volume (`tee1`, `tee2`, `scp_a`, `mcupm_a`;
-the message names the first that differs) is not the 8349 one everything here is pinned against.
-The installer has already put the recovery in slot B at that point, so the fix is to upgrade the
-stock volumes from that recovery and then rerun the install.
+A Dot on any build older than 8349 cannot boot the rooted system: its TEE, SCP and MCUPM predate
+it. firebreak sees this from the recovery it just installed, asks once — the upgrade is one-way,
+the same commitment an Amazon update to 8349 makes — writes the nine volumes from the pinned OTA
+with readback verification, and goes on with the install. A Dot already on 8349 is asked nothing
+([#216][i216] has the history).
 
-First unpack the pinned 8349 OTA into its parts. Step 1 left it in the builder's inputs as
-`stock.zip` (or use the file you gave the preparer's `--ota`); `payload_dump.py` reads the
-`payload.bin` inside it in place:
-
-```sh
-cd ../echo-dot-assist
-python3 tools/payload_dump.py ../cannoli-os-builder/work/inputs/stock.zip firmware/cannoli/unpack/parts
-```
-
-That writes one image per partition (`tee1.img`, `scp.img`, `mcupm.img`, `boot.img`, `uboot.img`,
-`system.img`, `brhgptlk_0.img`, …). Then, with the Dot in the recovery (where the stopped install
-leaves it, else hold Volume Up at power-on; `adb devices` lists it as `recovery`):
-
-```sh
-cd ../firebreak
-uv run firebreak cannoli-upgrade --device cannoli \
-  --bundle ../cannoli-os-builder/work/bundle --serial <serial> \
-  --ota-parts "$(realpath ../echo-dot-assist/firmware/cannoli/unpack/parts)"
-```
-
-It verifies every part against the installer's pins, refuses a Dot already on 8349, and writes
-with readback verification ([firebreak's guide][firebreak-guide] has the section); with `--check`
-it only says which volumes differ and writes nothing. Then rerun step 7's command unchanged (same
-bundle, same backup directory).
-
-The first boot of the 8349 TEE raises the anti-rollback eFuse — a one-way step, but the same one
-any Amazon update to 8349 would make.
-
-### The light ring stays dark (or swirls forever on rooted stock)
+### The light ring stays dark
 
 The 2022 launch boot loader (BL2) never starts the 8349 LED co-processor, so nothing ever owns the
-ring: dark on the satellite port, an endless boot swirl on rooted stock. The fix flashes the four
-`brhgptlk_0..3` partitions with the 8349 image — unlike everything above they are **raw MTD
-partitions, not UBI**. It takes the OTA's parts from the step above (unpack them as it says if you
-skipped it) and the Dot in the recovery: hold Volume Up at power-on, `adb devices` lists it as
-`recovery`. Before rerunning the install or any time after, both work.
+ring: dark, or an endless boot swirl. firebreak compares the four `brhgptlk_0..3` partitions — raw
+MTD, not UBI — with 8349's and writes only those that differ, asking first: after that upgrade,
+and during the install that follows it, so a Dot brought to 8349 by an earlier route, whose ring
+was dark, gets them there. The step runs only in an install: on a Dot that is rooted already,
+`unlock` stops with "is rooted" and writes nothing.
 
-Per partition, 0 to 3: back the launch copy up to the PC first, flash, and verify before moving to
-the next. Run the block with `N=0`, compare the two hashes, then again with `N=1`, `N=2`, `N=3`;
-stop where they differ (the launch copy you pulled is the way back):
+### The layer is refused
 
-```sh
-cd ../echo-dot-assist
-mkdir -p firmware/cannoli/lk-launch-backup
-N=0
-adb push firmware/cannoli/unpack/parts/brhgptlk_$N.img /tmp/
-adb shell dump_image brhgptlk_$N /tmp/before
-adb pull /tmp/before firmware/cannoli/lk-launch-backup/brhgptlk_$N-launch.bin
-adb shell flash_image brhgptlk_$N /tmp/brhgptlk_$N.img
-adb shell dump_image brhgptlk_$N /tmp/after
-adb shell 'head -c 249856 /tmp/after | sha256sum'    # must equal the next line
-sha256sum firmware/cannoli/unpack/parts/brhgptlk_$N.img   # 86e7da8927151fd5…
-```
+firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
+not finish or is not the layer), *no overlay.json*, or *the layer is not one firebreak can read*.
+Download it again from [the releases][releases]. A layer that is read but does not fit the image
+— *the image already has …* for a file of the stock image it would replace — is one made for
+another image or another firebreak: use the layer of the release you took the rest from.
 
-Hash only the image's 249856 bytes: `flash_image` zero-fills the rest of the last erase block of
-the 0x40000 partition, so hashing the whole dump never matches. Skip the fix only if a permanently
-dark ring is acceptable — the port keeps the ring off on its own either way.
+### The image does not fit its volume
+
+The stock `system_a` volume holds 131,088,384 bytes; the rooted image with this port is about
+125 MB, read without a Dot on 2026-12-01. Should a later port outgrow it, firebreak stops with
+*Repacked system image exceeds its UBI volume* before anything is written, and no layer is to be
+had for that port until it is smaller.
 
 ## How the port runs
 
 The port keeps the stock kernel (5.4.86), Amazon's mixer, Pryon wake word engine and DSP firmware
-(source identity `cannoli8349-037875a37199e1c67784b51b`). It installs as `INSTALL=cannoli-ubi`: the
-offline builder patches the files and the SELinux policy straight into the SquashFS image — the
-ext4 installer the other models use refuses this device — and `/system` gets a writable OverlayFS
-on `/data`, mounted early in boot by `prepare.sh`. The satellite starts from storage and mixer
-readiness instead of Alexa's launch flag, which lockdown clears; rooted stock keeps upstream
-automatic updates disabled.
+(source identity `cannoli8349-037875a37199e1c67784b51c`). It installs as `INSTALL=cannoli-ubi`: the
+files and the SELinux policy have to go straight into the SquashFS image — the ext4 installer the
+other models use refuses this device — and `/system` gets a writable OverlayFS on `/data`, mounted
+early in boot by `prepare.sh`. firebreak puts them there when it makes the image, from the layer;
+nothing is written to the image afterwards. The satellite starts from storage and mixer readiness
+instead of Alexa's launch flag, which lockdown clears; rooted stock keeps upstream automatic updates
+disabled.
 
-Tested on the two units: cold-boot persistence, enforcing microphone capture, Wi-Fi (with a DHCP
-`INFORM6` fix) kept out of power save, phone setup, Home Assistant adoption, push updates, adb
-over Wi-Fi, Music Assistant, announcements, the buttons, the light sensor, Wi-Fi motion, the wake
-word and echo cancellation in a room, and the ring — the stock ring after the BL2 step above,
-Home Assistant's light, settings-page designs and the ring live, frame by frame
-([PLAN.md](../../PLAN.md) has the log). Open: Bluetooth audio, the volume curve (the Dot 2's
-stands in), guided setup.
+Tested on the two units, with the port baked in by the OS builder: cold-boot persistence, enforcing
+microphone capture, Wi-Fi (with a DHCP `INFORM6` fix) kept out of power save, phone setup, Home
+Assistant adoption, push updates, adb over Wi-Fi, Music Assistant, announcements, the buttons, the
+light sensor, Wi-Fi motion, the wake word and echo cancellation in a room, and the ring — the
+stock ring after the BL2 step above, Home Assistant's light, settings-page designs and the ring
+live, frame by frame ([PLAN.md](../../PLAN.md) has the log). The image firebreak makes from the
+same stock with a layer holds the same files with the same modes and labels, and the same policy
+rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Open: Bluetooth
+audio, the volume curve (the Dot 2's stands in), guided setup.
 
 Updates never touch the read-only system image, so a broken update cannot brick the Echo. If a
 new version works but cuts the Echo off the network, the Echo steps back by itself: after two
@@ -318,7 +313,8 @@ is never installed again. Home Assistant simply being down counts too: after a p
 outlives two boots, the Echo steps back, so expect that after an outage. A broken update means
 pulling the plug a few times, not opening the Echo ([the design](../../PLAN.md)). The system image
 itself rarely needs reflashing again — only when a release says so in
-[CHANGELOG.md](../../CHANGELOG.md); ours carries the 2026-11-15 one.
+[CHANGELOG.md](../../CHANGELOG.md); one made from a layer carries the version the layer was packed
+from.
 
 ## Reference: the boot chain and the unlock
 
@@ -333,23 +329,25 @@ CVE-2026-46728 lives here: U-Boot's `fit_config_check_sig()` reads the `hashed-n
 the FIT being verified (attacker-controlled, itself unsigned) — confirmed in the disassembly at
 0x44E2FB90 (`fdt_getprop(fit, noffset, "hashed-nodes", …)`), strings `Can't get hashed-nodes
 property` / `hashed-nodes property must be null-terminated`. The BL2→uboot check falls to the same
-flaw. `cannoli-os-builder`'s `shadow()` weaponizes it: the stock `kernel-1` node moves into an
+flaw. Firebreak's `shadow()` (`firebreak/cannoli_build.py`) weaponizes it: the stock `kernel-1` node moves into an
 `archive/` subnode, the signature's `hashed-nodes` is repointed at the archive copy, and the
 patched payload replaces the real node — the signed byte stream is unchanged, so **Amazon's stock
 signature verifies over a fully patched U-Boot** (proved offline against the real key).
 
 This is also the recovery story: the preloader's USB route needs no working system at all, so even
 a Dot with both slots broken answers on the pads again — keep the wires on. The route is tested
-end-to-end (rooted slot A, recovery slot B, Volume-Up entry) and lives in the three repositories
-beside this one: [firebreak] installs, and its [cannoli guide][firebreak-guide] tells this same
-story at full length; [cannoli-os-builder] builds the bundle; [twrp_device_amazon_cannoli] builds
-the recovery. The pinned OTA is the one [FTVDB's 8349 record][firmware] names
+end-to-end in its earlier form, with a bundle built on a PC (rooted slot A, recovery slot B,
+Volume-Up entry), and lives in [firebreak], whose [cannoli guide][firebreak-guide] tells this same
+story at full length; [twrp_device_amazon_cannoli] builds and publishes the four files firebreak
+downloads besides the OTA: the recovery, the adb daemon, the policy tool and the volume helper.
+The bundle builder of the earlier route, cannoli-os-builder, is retired: firebreak needs no
+bundle. The pinned OTA is the one [FTVDB's 8349 record][firmware] names
 (sha256 `a55e7223…f5996d9`); if you keep a copy, it and its unpacked parts sit under
 `firmware/cannoli/` (git-ignored, never in the repository).
 
 [firebreak]: https://github.com/Gamer92000/firebreak
 [firebreak-guide]: https://github.com/Gamer92000/firebreak/blob/main/docs/cannoli.md
+[releases]: https://github.com/Gamer92000/echo-dot-assist/releases
 [i216]: https://github.com/Gamer92000/echo-dot-assist/issues/216
 [firmware]: https://ftvdb.com/echo/firmware/com.amazon.cannoli.android.os/0bf96b3cd8fca30fdd12f61208e44d76-13323246980-fire-os-6-5-7-5-ns6575-8349-2026-10-27/
-[cannoli-os-builder]: https://github.com/Gamer92000/cannoli-os-builder
 [twrp_device_amazon_cannoli]: https://github.com/Gamer92000/twrp_device_amazon_cannoli

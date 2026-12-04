@@ -51,12 +51,14 @@ static void *helper(void *unused) {
         int fd=streams[i];assert(get(fd)==1 && get(fd)==sizeof pcm);
         int16_t received[5];exact(fd,received,sizeof received,0);assert(!memcmp(received,pcm,sizeof pcm));put(fd,sizeof pcm);
         assert(get(fd)==2);put(fd,0);put(fd,i?700:1100);
+        if(i){assert(get(fd)==2);put(fd,0);put(fd,900);}
         assert(get(fd)==3 && get(fd)==0);put(fd,0);close(fd);
     }
     return NULL;
 }
 int main(void) {
     assert(music_prime_us() == 0);
+    assert(music_ahead_us() == 0);
     alarm(15); /* Bound any failed IPC assertion or handshake. */
     assert(vol_read(VOL_MAIN, 99) == 40 && vol_read(VOL_TTS, 99) == 40);
     vol_write(VOL_MAIN, 53); vol_write(VOL_TTS, 44); vol_write(VOL_MAIN, 101);
@@ -82,7 +84,8 @@ int main(void) {
     assert(earcons == 1);
     assert(!music_open(48000,1) && !plug_open(16000,1));
     assert(!plug_write(pcm,sizeof pcm) && plug_queued_us()==1100);plug_close();
-    assert(!music_write(pcm,sizeof pcm) && music_queued_us()==700);music_close();
+    assert(!music_write(pcm,sizeof pcm) && music_queued_us()==700);
+    assert(music_ahead_us()==900);music_close();assert(music_ahead_us()==0);
     pthread_join(thread, NULL); close(listener);
     puts("PASS: Cube volume, AFE listening IPC, unmodified capture earcon callback and independent plugin/Sendspin streams");
 }

@@ -94,6 +94,7 @@
 #include "screen.h"
 #include "board.h"
 #include "core.h"
+#include "esphome_api.h"
 #include "micgain.h"
 #include "hash.h"
 #include "https.h"
@@ -131,12 +132,7 @@ enum {
     LIST_LIGHT = 15, LIGHT_STATE = 24, LIGHT_COMMAND = 32,
     DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP, SENDSPIN_TOKEN_REQ = 159, SENDSPIN_TOKEN_RESP,
 };
-/* The API version we speak: 1.15 is the first with DeviceCapabilitiesRequest, which Home Assistant asks on every
- * connect from then on (aioesphomeapi device_capabilities_compat; below it the capabilities are made up from
- * DeviceInfoResponse, with no Sendspin in them).  What else changes from 1.10: 1.11 takes the media player's feature
- * flags from its ListEntities (MP_FEATURES, the set aioesphomeapi assumed before), 1.13 climate's, 1.14 lets object_id
- * be left out (we always send it).  1.16 would want acks for proxy subscriptions: stay below it. */
-enum { API_MINOR = 15 };
+/* The API version we speak and the ESPHome release we name: esphome_api.h */
 /* Media player features, given since 1.11: the ones aioesphomeapi's feature_flags_compat assumed for 1.10, unchanged:
  * play media, browse, stop, volume set, mute, announce.  No pause: MediaPlayerCommand only stops here. */
 enum { MP_FEATURES = 512 | 131072 | 4096 | 4 | 8 | 1048576 };
@@ -324,7 +320,7 @@ static void print_mdns_to(FILE *f)
     if (core_sendspin_port) sendspin_mdns(core_sendspin_port, ss, sizeof ss);
     fprintf(f, "<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
             "<service-group>\n  <name>%s</name>\n  <service><type>_esphomelib._tcp</type><port>%d</port>\n"
-            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=2025.5.0</txt-record>\n"
+            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=" ESPHOME_VERSION "</txt-record>\n"
             "    <txt-record>platform=hassmic</txt-record><txt-record>network=wifi</txt-record>\n"
             /* with a key Home Assistant asks for it when the device is added; without, it adds the device and sets one */
             "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s%s</service-group>\n",
@@ -1894,7 +1890,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
 static void send_device_info(void)
 {
     PB(b, 512);
-    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, "2025.5.0"); pb_str(&b, 5, BUILD_TIME);
+    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, ESPHOME_VERSION); pb_str(&b, 5, BUILD_TIME);
     /* With a project name (8) Home Assistant ignores model (6) and manufacturer (12): it shows the project name's two
      * halves ("hassmic", "echo-dot-2") and project version (9) as firmware.  Match hassmic Echos by entities, not these */
     pb_str(&b, 6, board.model); pb_str(&b, 8, board.project); pb_str(&b, 9, VERSION);
@@ -2054,7 +2050,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         return 0;
     }
     switch (type) {
-    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
+    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, ESPHOME_API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
     case CONNECT_REQ:      send_msg(CONNECT_RESP, NULL); break;                 /* no password */
     case DISCONNECT_REQ:   send_msg(DISCONNECT_RESP, NULL); keep = 0; break;
     case PING_REQ:         send_msg(PING_RESP, NULL); ask_time(c, 0); break;

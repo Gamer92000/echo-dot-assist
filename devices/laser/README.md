@@ -153,22 +153,10 @@ Leave the cable's +5 V (red) wire unconnected and insulated: the Echo runs on it
 adapter. Insulate the joints, route the wires out, and plug the USB end into the PC.
 Leave them on after the install: the preloader's window is the way back when nothing
 else boots. `TM10` and `TM11` are the LED chips' I2C, not a console: this board has no
-UART.
+UART. Leave the Echo's power unplugged from here on: the install says when to connect
+it.
 
-### 3. Find the USB serial
-
-Power the Echo on while holding the **action button**: it starts its fastboot, and
-`fastboot devices` shows the **USB serial**. Keep it in a variable for the steps below,
-in the same terminal (or set it again in a new one):
-
-```sh
-fastboot devices
-export LASER_SERIAL=REPLACE_WITH_USB_SERIAL
-```
-
-Unplug the power again afterwards: the install asks for it.
-
-### 4. Build this port's update bundle
+### 3. Build this port's update bundle
 
 In this checkout (echo-dot-assist), right before the OS bundle in the next step, so it
 cannot go stale: a stale `build/laser/hassmic.bundle` bakes a stale port, and the
@@ -188,7 +176,7 @@ needs unpacking: [DEVELOPMENT.md](../../DEVELOPMENT.md)). It signs the bundle wi
 builder bakes in) when there is none. Back `secrets/update.key` up somewhere safe: it
 signs every future update and opens adb over Wi-Fi.
 
-### 5. Build the OS bundle
+### 4. Build the OS bundle
 
 In the laser-os-builder checkout. `--port` bakes this port into the system image, with
 its SELinux rules, so the Echo boots hassmic instead of Alexa. The build's system step
@@ -200,7 +188,6 @@ sudo python3 -m laser_os.build \
   --images "$PWD/work/inputs/images" \
   --adbd "$PWD/work/inputs/adbd" \
   --policy "$PWD/work/inputs/magiskpolicy32" \
-  --serial "$LASER_SERIAL" \
   --port "$(realpath ../echo-dot-assist)" \
   --output "$PWD/work/bundle"
 ```
@@ -208,7 +195,7 @@ sudo python3 -m laser_os.build \
 The build refuses an output folder that already exists: use a new `--output` (or remove
 the old one) when you rebuild.
 
-### 6. Unlock and install
+### 5. Unlock and install
 
 From the firebreak checkout. Read-only first: it loads the loader into RAM through the
 preloader's window, checks what answered, and practises the rescue move with nothing
@@ -218,7 +205,6 @@ written.
 cd ../firebreak
 uv run firebreak unlock --device laser \
   --bundle ../laser-os-builder/work/bundle \
-  --serial "$LASER_SERIAL" \
   --check
 ```
 
@@ -226,8 +212,7 @@ Then the install itself, following the power prompts:
 
 ```sh
 uv run firebreak unlock --device laser \
-  --bundle ../laser-os-builder/work/bundle \
-  --serial "$LASER_SERIAL"
+  --bundle ../laser-os-builder/work/bundle
 ```
 
 It writes the rooted system, the stock boot image and the verity-gated loader to slot
@@ -236,6 +221,11 @@ and it checks the booted system itself before it says it is done: slot B booted,
 root adb, SELinux enforcing, and no adb network listener (USB only). If slot B does not
 come up, `firebreak unlock --device laser --select-a` (the [Going back to
 stock](#going-back-to-stock) command) selects slot A again.
+
+No step needs the Echo's USB serial: one bundle serves every Echo, and firebreak reads
+the serial from the loader it starts in the Echo and finds the Echo by it over adb
+afterwards. `--serial` only names the Echo beforehand, for when other devices are on
+USB.
 
 Done on one unit on 2026-11-26, end to end: the check (the window, the loader's
 identity, the rescue rehearsal) and the install. The first boot takes four and a half
@@ -257,7 +247,7 @@ pointer to this README.
 `secrets/update.key` the install bundle was signed with: `git pull`, then
 `DEVICE=laser scripts/ota-push.sh <echo-ip>` — the `DEVICE` matters, the default is
 another model. On a commit GitHub has built, nothing compiles; on your own unpublished
-commits it builds here and needs the toolchain [step 4](#4-build-this-ports-update-bundle)
+commits it builds here and needs the toolchain [step 3](#3-build-this-ports-update-bundle)
 names. Or pick an update channel on the settings page, which fetches the same signed
 bundles from GitHub. An update only replaces the port on slot B; it never touches slot
 A, the loader or the TEE, so it cannot move the Echo off build 8349.
@@ -270,7 +260,6 @@ Slot A is never written. This selects it again, through the preloader's window:
 cd ../firebreak
 uv run firebreak unlock --device laser \
   --bundle ../laser-os-builder/work/bundle \
-  --serial "$LASER_SERIAL" \
   --select-a
 ```
 

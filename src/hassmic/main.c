@@ -92,6 +92,7 @@
 #include "web.h"
 #include "board.h"
 #include "clock.h"
+#include "sntp.h"
 #include "statefile.h"
 #include "radio.h"
 
@@ -3578,9 +3579,11 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
     plugin_button(key, hold);
 }
 
-/* Action button: cancel a running pipeline; else pause what plays (Bluetooth device first, then Sendspin), or resume
- * what the button paused; else talk.  Home Assistant hears of it, but not of a press that approved a login or a phone:
- * an automation on the button must not run whenever someone lets in a browser.
+/* Action button: stop a ringing timer; else cancel a running pipeline; else pause what plays (Bluetooth device first,
+ * then Sendspin), or resume what the button paused; else talk.  A ring goes before the music, as for "<wake word>,
+ * stop" (stop_word): with music playing the press used to pause it and leave the timer ringing.  Home Assistant hears
+ * of it, but not of a press that approved a login or a phone: an automation on the button must not run whenever
+ * someone lets in a browser.
  * The press is offered to the page's one wait first (a login, adb, a plugin's install), then to a phone's setup, which
  * takes it only while a phone is connected and the ring shows its wait (improv.c improv_authorize), never from the
  * music or the assistant otherwise.  web.c "what waits for the action button" has the rule for the two together: no
@@ -3599,13 +3602,13 @@ static void on_action(void)
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);
-    if (!busy && music_button()) return;
+    if (!busy && !atomic_load(&alarm_on) && music_button()) return;   /* a ring is trigger's to stop */
     atomic_store(&trigger_pending, 2);                  /* 2: touch */
 }
 
 /* Action button pressed twice (next) or three times (previous), setting multi_press: skips on what plays (a phone over
- * Bluetooth first, then Sendspin, as the single press pauses); with nothing to skip, the assistant busy, a Drop In call
- * or a login waiting for the button, it is a single press, as without the setting.  Home Assistant's "Button" event
+ * Bluetooth first, then Sendspin, as the single press pauses); with nothing to skip, the assistant busy, a Drop In call,
+ * a ringing timer or a login waiting for the button, it is a single press, as without the setting.  Home Assistant's "Button" event
  * hears whatever acts as a single press, never a skip */
 static void on_multi(int n)
 {
@@ -3614,9 +3617,10 @@ static void on_multi(int n)
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);
-    /* a call in any state (one ringing here included) is the single press's to answer or end, never a skip */
+    /* a call in any state (one ringing here included) is the single press's to answer or end, never a skip; so is a
+     * ringing timer, to stop */
     int call = call_claimed() != CALL_NOBODY;
-    if (!busy && !call && music_skip(dir)) return;
+    if (!busy && !call && !atomic_load(&alarm_on) && music_skip(dir)) return;
     on_action();
 }
 
@@ -4733,7 +4737,8 @@ int main(int argc, char **argv)
       if (core_local_wake && !settings_peek("wake_engine", eng, sizeof eng) && !strcmp(eng, "homeassistant")) core_local_wake = 0; }
     if (print_mdns) { proto->print_mdns(); return 0; }
     clock_log_start();                              /* before any thread: it forks */
-    pi_clock(clock_synced);                         /* the plugin index's serials against the clock Home Assistant set */
+    pi_clock(clock_ha);                             /* the plugin index's serials against the clock Home Assistant set (never
+                                                     * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
     if (access("/system/bin/ledctrl", X_OK)) use_led = 0;
@@ -4854,6 +4859,7 @@ int main(int argc, char **argv)
     static const struct improv_hooks improv_hooks = { improv_attention, improv_authorized };
     if (use_bt) improv_start(&improv_hooks);                 /* setup over Bluetooth, when there is no network (improv.c) */
     if (ota_port) ota_start(ota_port);
+    sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
