@@ -138,6 +138,14 @@ int main(void)
     { unsigned char big[300]; memset(big, 'b', sizeof big); nwire = 0; rfc_send(&s, big, sizeof big); }
     CHECK(nwire == 2 && parse(0, &f, 0) && f.len == 256 && !f.pf && parse(1, &f, 0) && f.len == 44, "no CFC: data flows without credits, cut to 256");
     CHECK(parse(0, &f, 0) && f.cr == 0 && wire[0][2] == 0 && wire[0][3] == 2, "a length over 127 in two bytes");
+    /* no CFC: the peer's FCOFF holds our data (answered at once), its FCON lets it go */
+    nwire = 0; peer_mcc(&s, 1, 0x18, 1, NULL, 0, 3150);
+    CHECK(nwire == 1 && parse(0, &f, 0) && f.dlci == 0 && f.info[0] == 0x61 && s.fcoff, "FCOFF answered");
+    { unsigned char d[10]; memset(d, 'c', sizeof d); nwire = 0; rfc_send(&s, d, sizeof d); }
+    CHECK(nwire == 0, "no CFC, after FCOFF: our data waits");
+    nwire = 0; peer_mcc(&s, 1, 0x28, 1, NULL, 0, 3160);
+    CHECK(nwire == 2 && parse(0, &f, 0) && f.dlci == 0 && f.info[0] == 0xa1 && parse(1, &f, 0) && f.dlci == 9 && f.len == 10 && !s.fcoff,
+          "FCON answered, then the data that waited");
 
     /* ---- we serve no channel: the peer's SABM for one gets DM, its data on one is dropped */
     nwire = 0;
@@ -148,6 +156,17 @@ int main(void)
     CHECK(ngot == before, "data on a channel not ours is dropped");
     { unsigned char t[3] = { 1, 2, 3 }; nwire = 0; peer_mcc(&s, 1, 0x08, 1, t, 3, 3230); }
     CHECK(nwire == 1 && parse(0, &f, 0) && f.info[0] == 0x21 && f.len == 5 && !memcmp(f.info + 2, "\x01\x02\x03", 3), "TEST echoed back");
+    /* TESTs past 125 bytes echoed whole (they were cut to 125): 126 still takes one length byte, 200 two */
+    { unsigned char t[3 + 126]; t[0] = 0x08 << 2 | 2 | 1; t[1] = (126 & 0x7f) << 1; t[2] = 126 >> 7;   /* (its length in two) */
+      for (int i = 0; i < 126; i++) t[3 + i] = (unsigned char)i;
+      nwire = 0; peer(&s, 0, 1, 0xef, -1, t, sizeof t, 3240); }
+    CHECK(nwire == 1 && parse(0, &f, 0) && f.len == 128 && f.info[0] == 0x21 && f.info[1] == (126 << 1 | 1)
+          && f.info[2] == 0 && f.info[2 + 125] == 125, "a TEST of 126 bytes echoed whole");
+    { unsigned char t[3 + 200]; t[0] = 0x08 << 2 | 2 | 1; t[1] = (200 & 0x7f) << 1; t[2] = 200 >> 7;
+      for (int i = 0; i < 200; i++) t[3 + i] = (unsigned char)i;
+      nwire = 0; peer(&s, 0, 1, 0xef, -1, t, sizeof t, 3250); }
+    CHECK(nwire == 1 && parse(0, &f, 0) && f.len == 203 && f.info[0] == 0x21 && f.info[1] == (200 & 0x7f) << 1
+          && f.info[2] == 200 >> 7 && f.info[3] == 0 && f.info[3 + 199] == 199, "a TEST of 200 bytes echoed whole, its length in two bytes");
     nwire = 0; peer(&s, 6, 1, 0x53, -1, NULL, 0, 3235);
     CHECK(nwire == 1 && parse(0, &f, 0) && f.dlci == 6 && f.ctrl == 0x0f, "DISC for a channel not open: DM");
     { nwire = 0; peer_mcc(&s, 1, 0x3e, 1, NULL, 0, 3240); }
