@@ -502,7 +502,7 @@ UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
-	zb_crypto notice triage esphome_version cube_audio cube_routing cube_identity
+	zb_crypto notice triage esphome_version cube_audio cube_routing cube_identity cube_net
 unit: $(addprefix unit-,$(UNIT_TESTS))
 # zigbeed's cryptography (src/zigbee/crypto.c) against Python's AES-CCM and an MMO hash of its own, and the install
 # code example of Zigbee's spec
@@ -878,3 +878,7 @@ unit-cube_routing:
 unit-cube_identity:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -DCUBE_NET_ROOT='"."' -Isrc/hassmic tests/unit/cube_identity_test.c src/hassmic/audio_cube.c src/hassmic/statefile.c -lpthread -lm -o build/cube_identity_test && build/cube_identity_test
+
+unit-cube_net:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/cube_net_test.c -o build/cube_net_test && build/cube_net_test

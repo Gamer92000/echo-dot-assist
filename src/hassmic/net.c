@@ -18,6 +18,9 @@
 #include <unistd.h>
 #include "logread.h"
 #include "net.h"
+#ifdef CUBE
+#include "cube_net.h"
+#endif
 
 /* An IPv4 address on an interface with a link (IFF_RUNNING: carrier), other than loopback.  The address alone says
  * nothing: dhcpcd runs with -K and keeps it on wlan0 when the network is gone (Dot 2 after a reset, 2026-10-07: no
@@ -176,6 +179,12 @@ int net_connect(const char *host, const char *port, int timeout_s)
     for (struct addrinfo *p = list; p && fd < 0; p = p->ai_next) {
         struct timeval tv = { timeout_s, 0 };           /* connect() obeys the send timeout */
         if ((fd = net_socket(p->ai_family, SOCK_STREAM, 0)) < 0) continue;
+#ifdef CUBE
+        if (cube_net_bind(fd, p->ai_addr)) {
+            log_private("net: cannot bind local connection: %s", strerror(errno));
+            close(fd); fd = -1; continue;
+        }
+#endif
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         if (connect(fd, p->ai_addr, p->ai_addrlen)) { close(fd); fd = -1; }
     }

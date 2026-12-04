@@ -329,3 +329,18 @@ control is absent on Cube, whose supervisor does not implement EDA's root-side
 clock-setting script; Echo's new Time page and NTP behaviour remain unchanged.
 This candidate is built for testing only. Neither Study nor Lounge was updated
 during this refresh; December 1 hardware results above concern the older build.
+
+### Local Home Assistant access with a VPN
+
+An Android VPN can capture the native Assist service's outgoing speech downloads
+even when HA's incoming connection and Sendspin music still work. Excluding the
+Magisk Android app does not exclude this separate service.
+
+On Cube, outgoing HTTP/HTTPS and voice-media TCP connections to addresses on the
+current, directly attached `eth0` or `wlan0` subnet bind that individual socket to
+the matching interface. IPv4 and IPv6 prefixes are checked on each connection;
+internet addresses and other private subnets retain Android's normal routing.
+This does not change VPN preferences, firewall rules, other apps, or Echo code.
+If a matched local connection cannot bind, it fails rather than silently using
+the VPN. HA on another VLAN or reachable only through the VPN needs its normal
+network route; this is not a bypass for every private address or a DNS override.
