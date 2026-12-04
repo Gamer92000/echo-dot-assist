@@ -98,16 +98,28 @@ function plgCapList(caps, widens) {
 // How the system install writes this model's SELinux policy (web.c /api/plugins "install_method": device.conf INSTALL), and so how the gap
 // in the sandbox closes (docs/plugins.md 2.7's table, word for word where it has the words)
 function plgFix(install, model) {
+  if (model === 'gazelle') return ['update with the Cube installer, which loads EDA\'s SELinux policy through Magisk; the Echo system-install scripts do not apply to Fire TV'];
   if (install === 'boot') return ['run ', h('code', {}, 'scripts/install-system.sh'), ' again; it flashes the boot image again, which needs the Echo in fastboot as at the first install (', h('code', {}, `devices/${model}/README.md`), ')'];
   if (install === 'cannoli-ubi') return ['build and flash the firmware ZIP again (', h('code', {}, `devices/${model}/README.md`), ')'];
   if (install === 'laser-emmc') return ['build the firmware bundle again with laser-os-builder (', h('code', {}, '--port'), ') and flash it with ', h('code', {}, 'firebreak unlock --device laser'), ' (', h('code', {}, `devices/${model}/README.md`), ')'];
   return ['run the system install again: ', h('code', {}, 'scripts/install-system.sh'), ' (or ', h('code', {}, `scripts/setup.sh ${model} --from install`), ')'];
+}
+function plgSandboxInfo(sandbox) {
+  if (typeof isCube === 'function' && isCube()) {
+    if (sandbox === 'su' || sandbox === 'hassmic') return ['Sandbox: without a dedicated SELinux wall', 'Separate plugin users, system call filtering and resource limits are active, but the plugin SELinux policy is missing. Update with the Cube installer. Fire OS SELinux is not disabled.'];
+    if (sandbox === 'none') return ['No sandbox on this Cube', 'The kernel could not enforce the plugin sandbox; no plugin runs.'];
+  }
+  return SANDBOX[sandbox] || SANDBOX.none;
 }
 const SANDBOX_LEVEL = { complete: 'complete (the plugins\' own SELinux domain)', hassmic: 'without its SELinux wall (hassmic\'s domain)', su: 'without SELinux at all' };
 // The warning where the plugins' own SELinux domain is missing (docs/plugins.md 2.7), before community plugins go on
 // from the switch and in the install dialog of each plugin that is not official (plgWallFor): in full, never behind
 // an ⓘ, worded by what is missing there and by how that model's policy is written
 function plgWallWarning(sandbox, install, model) {
+  if (model === 'gazelle') return callout('warn',
+    h('p', {}, h('b', {}, "This Cube's plugin sandbox has no dedicated SELinux wall.")),
+    h('p', {}, 'Plugins still run as separate unprivileged users with a system call filter, resource limits and only the capabilities you approve. Fire OS SELinux remains enforcing, but the plugins inherit the launcher domain, which is not a separate plugin security boundary.'),
+    h('p', {}, 'Community plugins are unreviewed code. Update with the Cube installer to load the plugin SELinux policy; running Echo flashing or system-install scripts is not a remedy. Use trusted plugins only.'));
   return callout('warn', h('p', {}, h('b', {}, 'This Echo\'s sandbox is missing one of its walls.')),
     h('p', {}, 'Community plugins are programs by people this project does not know, and nobody has reviewed them.'),
     h('p', {}, h('b', {}, 'Missing here: '), 'the SELinux wall. ', sandbox === 'hassmic' ? 'If a plugin gets past the system call filter, SELinux would stop little of what it tries.'
@@ -788,7 +800,7 @@ function renderPlugins(force) {
   if (!force && sig === plgSig) return;
   if (!force && plgBox.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;      // not under someone's typing
   plgSig = sig;
-  const [sb, sbHelp] = SANDBOX[plg.sandbox] || SANDBOX.none, pick = h('input', { type: 'file', class: 'hidden', accept: '.hmp', onchange: () => { plgInstall(pick.files[0]); pick.value = ''; } });
+  const [sb, sbHelp] = plgSandboxInfo(plg.sandbox), pick = h('input', { type: 'file', class: 'hidden', accept: '.hmp', onchange: () => { plgInstall(pick.files[0]); pick.value = ''; } });
   const more = moreOf('plg-sandbox', h('p', {}, sbHelp)), updates = plg.plugins.filter(plgNewer).length;
   plgTop.replaceChildren(...[plgSwitch, plgCommunityRow(),
     plg.falls_off ? callout('warn', h('p', {}, 'hassmic itself crashed three times while plugins were started. Since then no plugin starts but the one that is this Echo\'s wake word engine. If you have removed or updated the plugin you suspect, switch them on again. '),
@@ -803,7 +815,7 @@ function renderPlugins(force) {
     plg.revoked ? plgRevokedRow(plg.revoked) : null,
     // an Echo whose system install is older than hassmic's own domain (2.7's third kind): hassmic itself gains from the
     // system install being run again, plugins or not
-    plg.launcher && plg.sandbox === 'su' ? callout('info', h('p', {}, 'This Echo\'s system install is older than hassmic\'s own SELinux domain: hassmic itself runs without that protection too, plugins or not. To close the gap, connect the Echo to your PC (USB, or adb over Wi-Fi from this page) and ', ...plgFix(plg.install_method, echo.hello.codename), '.')) : null,
+    plg.launcher && plg.sandbox === 'su' ? (isCube() ? plgWallWarning(plg.sandbox, plg.install_method, echo.hello.codename) : callout('info', h('p', {}, 'This Echo\'s system install is older than hassmic\'s own SELinux domain: hassmic itself runs without that protection too, plugins or not. To close the gap, connect the Echo to your PC (USB, or adb over Wi-Fi from this page) and ', ...plgFix(plg.install_method, echo.hello.codename), '.'))) : null,
     h('div', { class: 'card-foot' }, pick,
       h('button', { class: 'small primary', onclick: () => { location.hash = '#/plugins/browse'; } }, 'Browse plugins'),
       h('button', { class: 'small', disabled: !!plgBusy, onclick: () => pick.click() }, 'Install from file…'),
