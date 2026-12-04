@@ -37,6 +37,7 @@ int  settings_bt_proxy(void);           /* "bluetooth_proxy", whether or not the
 const struct bt_lang *settings_bt_lang(void);
 int  settings_bt_lang_index(int set);   /* -1 reads */
 float settings_duck_gain(void);         /* linear gain music gets while the assistant is not idle (setting music_duck); any thread */
+int  settings_wake_min_snr(void);       /* dB a wake word must stand out of the room by, 0: any (setting wake_min_snr); any thread */
 
 /* The table: settings this Echo has (no Wi-Fi motion setting without the module, ...), in display order */
 int  settings_count(void);
