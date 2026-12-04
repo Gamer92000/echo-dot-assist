@@ -22,6 +22,10 @@ function run(codename,platform){
  vm.runInContext(fn(app,'buildSystem')+'\nbuildSystem(el,[]);',c);const sys=JSON.stringify(c.el);
  if(platform==='fire_tv'){assert.ok(!sys.includes('wifi-control'));assert.ok(!sys.includes('root shell over Wi-Fi'));assert.ok(sys.includes('Reset Cube Assist'));assert.ok(sys.includes('Managed by Fire TV'));assert.ok(!sys.includes('echo-time-server'));assert.ok(sys.includes('Fire TV apps, settings and Wi-Fi are unchanged'));}
  else {assert.ok(sys.includes('wifi-control'));assert.ok(sys.includes('root shell over Wi-Fi'));assert.ok(sys.includes('Factory reset'));assert.ok(sys.includes('echo-clock'));assert.ok(sys.includes('echo-time-server'));}
+ const attention=node('div');elements.set('attention',attention);elements.get('nav').querySelector=()=>null;
+ c.state.clock={warn:true};c.clockCallout=()=>node('echo-clock-warning');c.othersShown=()=>false;c.synWaits=new Map();
+ vm.runInContext(fn(app,'renderAttention')+'\nrenderAttention();',c);
+ assert.equal(JSON.stringify(attention).includes('echo-clock-warning'),platform!=='fire_tv');
 }
 for(const name of ['donut','biscuit','radar','checkers','crown','cronos','athena','cupcake','cannoli','laser','gazelle'])run(name,undefined);
 run('gazelle','fire_tv');

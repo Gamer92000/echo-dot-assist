@@ -315,3 +315,17 @@ through normal physical approval, fresh audible voice/music/bar checks, and a
 power-disconnected cold boot remain pending; PS7718 has not been tested here with
 this policy. The installer and documentation follow-up does not change the
 installed `7344559` executable payload.
+
+### Upstream refresh (4 December 2026)
+
+The test candidate integrates main `17b6380` (`v2026.12.03.223434-beta`). Cube
+implements the new `music_ahead_us()` interface using its existing AudioTrack
+playback-head queue measurement. No Echo latency calibration is copied to Cube;
+speaker and HDMI presentation latency still need separate measurements. Upstream
+Sendspin, ESPHome version tracking and timer/action-button changes are retained.
+
+Fire OS continues to manage the Cube's clock. The Echo-specific optional NTP
+control is absent on Cube, whose supervisor does not implement EDA's root-side
+clock-setting script; Echo's new Time page and NTP behaviour remain unchanged.
+This candidate is built for testing only. Neither Study nor Lounge was updated
+during this refresh; December 1 hardware results above concern the older build.

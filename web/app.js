@@ -1730,7 +1730,7 @@ function renderAttention() {
   if (state && state.sources && state.sources.level) box.append(sourcesCallout(state.sources));
   // The clock (sntp.c, discussion #268): nobody set it since the Echo started, past a grace time: on every page, as
   // certificates fail everywhere without it
-  if (state && state.clock && state.clock.warn) box.append(clockCallout(state.clock));
+  if (!isCube() && state && state.clock && state.clock.warn) box.append(clockCallout(state.clock));
   for (const text of all) {
     const ha = /Home Assistant is not connected/.test(text);
     // (a wake word engine that does not listen: on every page, as Home Assistant missing is)
