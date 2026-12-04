@@ -219,7 +219,7 @@ const BRIGHTNESS = ['screen_brightness_auto', 'screen_brightness', 'screen_brigh
 const WORDS = ['screen_text', 'screen_text_seconds', 'screen_timers', 'screen_cards'];   // the screen UI's words.c (and card.c, on its layer)
 const IDLE = ['screen_sleep_minutes', 'screen_clock', 'screen_motion_keep', 'screen_motion_wake'];   // the screen's timeout, the clock in place of dark, Wi-Fi motion
 const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 'screen', music_on_screen: 'screen', screen_brightness_auto: 'screen', screen_brightness: 'screen', screen_brightness_adjust: 'screen', screen_adaptive_colour: 'screen',
-  screen_text: 'screen', screen_text_seconds: 'screen', screen_timers: 'screen', screen_clock: 'screen', screen_sleep_minutes: 'screen', screen_motion_keep: 'screen', screen_motion_wake: 'screen',
+  screen_text: 'screen', screen_text_seconds: 'screen', screen_timers: 'screen', screen_clock: 'screen', screen_sleep_minutes: 'screen', screen_motion_keep: 'screen', screen_motion_wake: 'screen', screen_cards: 'screen',
   arbitration: 'echos', bluetooth_audio: 'media', bluetooth_speaker: 'media', wake_sound_removal: 'voice',
   ring_live: 'lights' };
 // The cards of a settings page: [title, settings...].  A setting not named here (a new one, or a model's own) comes
