@@ -17,6 +17,7 @@ struct rfc {
     int mux;                            /* 0 down, 1 our SABM sent, 2 up */
     int chan, dlci, dlc;                /* the peer's server channel we open, its DLCI; 0 none, 1 PN sent, 2 SABM sent, 3 open */
     int cfc, tx_credits, rx_credits;    /* credit based flow control (both sides agreed in PN); what each side may still send */
+    int fcoff;                          /* the peer's FCOFF (aggregate flow control) until its FCON: without CFC, data waits */
     unsigned mtu;                       /* agreed frame size of the data channel */
     int msc_sent;                       /* our modem status went out on the open channel */
     long long cmd_at;                   /* when our command awaiting its answer went (0: none) */

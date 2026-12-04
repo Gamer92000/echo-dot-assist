@@ -73,11 +73,13 @@ static void response(struct rfc *s, int dlci, int type) { frame(s, dlci, !cr_cmd
 /* a multiplexer control message on DLCI 0: type, C/R (1 command), value */
 static void mcc(struct rfc *s, int type, int c, const unsigned char *v, size_t n)
 {
-    unsigned char b[2 + 125];                           /* a TEST echoed whole (one length byte: up to 127) */
-    if (n > sizeof b - 2) n = sizeof b - 2;
-    b[0] = type << 2 | c << 1 | 1; b[1] = n << 1 | 1;
-    if (n) memcpy(b + 2, v, n);
-    frame(s, 0, cr_cmd(s), UIH, -1, b, 2 + n);
+    unsigned char b[3 + 1000];                          /* a TEST echoed whole, as long as a frame (mtu_max) */
+    if (n > sizeof b - 3) n = sizeof b - 3;
+    size_t h = n < 128 ? 2 : 3;                         /* the length in two bytes past 127, as frame()'s */
+    b[0] = type << 2 | c << 1 | 1;
+    if (h == 2) b[1] = n << 1 | 1; else { b[1] = (n & 0x7f) << 1; b[2] = n >> 7; }
+    if (n) memcpy(b + h, v, n);
+    frame(s, 0, cr_cmd(s), UIH, -1, b, h + n);
 }
 
 static void pn(struct rfc *s, int c, int dlci, int flow, int credits, unsigned mtu)
@@ -114,7 +116,7 @@ static void grant(struct rfc *s)        /* credits back to the peer, in a frame 
 
 static void flush(struct rfc *s)
 {
-    while (s->txn && s->ntx && s->dlc == 3 && s->msc_sent > 1 && (!s->cfc || s->tx_credits > 0)) {
+    while (s->txn && s->ntx && s->dlc == 3 && s->msc_sent > 1 && (s->cfc ? s->tx_credits > 0 : !s->fcoff)) {
         size_t k = s->txlen[0] < s->mtu ? s->txlen[0] : s->mtu;
         int give = s->cfc && s->rx_credits < CREDITS ? CREDITS - s->rx_credits : -1;      /* credits ride along, as an Echo's */
         frame(s, s->dlci, cr_cmd(s), give > 0 ? UIH | PF : UIH, give > 0 ? give : -1, s->txq, k);
@@ -137,7 +139,7 @@ static void ready(struct rfc *s)
 void rfc_init(struct rfc *s)
 {
     if (!crc[1]) crc_init();
-    s->initiator = -1; s->mux = 0; s->chan = s->dlci = s->dlc = 0; s->cfc = s->tx_credits = s->rx_credits = 0;
+    s->initiator = -1; s->mux = 0; s->chan = s->dlci = s->dlc = 0; s->cfc = s->tx_credits = s->rx_credits = 0; s->fcoff = 0;
     s->mtu = 127; s->msc_sent = 0; s->cmd_at = 0; s->txn = 0; s->ntx = 0;
 }
 
@@ -192,8 +194,12 @@ static void mcc_rx(struct rfc *s, const unsigned char *p, size_t n, long long no
         case M_RLS: case M_TEST:
             if (c) mcc(s, type, 0, v, len);
             break;
-        case M_FCON: case M_FCOFF:                          /* aggregate flow control: CFC makes it moot, but answer */
-            if (c) mcc(s, type, 0, NULL, 0);
+        case M_FCON: case M_FCOFF:                          /* aggregate flow control: answered; without CFC our data */
+            if (c) {                                        /* waits from FCOFF to FCON (with CFC the credits rule) */
+                s->fcoff = type == M_FCOFF;
+                mcc(s, type, 0, NULL, 0);
+                if (!s->fcoff) flush(s);
+            }
             break;
         case M_NSC:
             break;

@@ -439,7 +439,7 @@ static size_t de(const unsigned char *p, size_t n, unsigned *type, size_t *len)
     size_t h = s == 5 ? 2 : s == 6 ? 3 : 5;
     if (n < h) return 0;
     *len = s == 5 ? p[1] : s == 6 ? (size_t)(p[1] << 8 | p[2]) : (size_t)p[1] << 24 | p[2] << 16 | p[3] << 8 | p[4];
-    return h + *len <= n ? h : 0;
+    return *len <= n - h ? h : 0;                       /* (not h + *len: a length of 0xffffffff wraps on 32 bits) */
 }
 
 /* a UUID element as a 16-bit value; -1 if it is not one of the Bluetooth base UUIDs */

@@ -1216,7 +1216,7 @@ function settingRow(s) {
       SUB[s.name] ? h('p', { class: 'help' }, act(SUB[s.name])) : info.help ? h('p', { class: 'help' }, act(info.help)) : null),
     h('div', { class: 'ctl' }, c.el), more ? more.panel : null, status);
   const paint = () => {
-    if (status) status.replaceChildren(...[info.status()].filter(Boolean));
+    if (status) keepFocus(status, () => status.replaceChildren(...[info.status()].filter(Boolean)));
     if (warns) warns.replaceChildren(...info.warnings().map((t) => h('li', {}, icon('warn'), h('span', {}, t))));
   };
   // (a feature's own: its card does it).  Changed while its page is hidden (Wi-Fi motion is switched on the Features
@@ -1251,7 +1251,7 @@ function featureCard(s, children) {
   controls.set(s.name, { saved, root: card, update: (x) => {
     c.update(x); card.classList.toggle('on', !!x.value);
     kids.forEach((k, i) => { const w = (HELP[children[i].name] || {}).when; k.classList.toggle('hidden', !x.value || !!(w && !w())); });
-    if (info.status) status.replaceChildren(...[info.status()].filter(Boolean));
+    if (info.status) keepFocus(status, () => status.replaceChildren(...[info.status()].filter(Boolean)));
   } });
   return card;
 }
@@ -3330,14 +3330,16 @@ function wallClockBox() {
   if (!w || !w.present || !settingValue('wall_clock')) return null;
   if (!wcBox) wcBox = h('div', { class: 'wc' });
   const busy = w.searching;
-  wcBox.replaceChildren(...[                         // replaceChildren writes a null out as "null": filtered
+  // redrawn every 2 s while it looks, 15 s otherwise: keepFocus (here and in the card's status), or a keyboard's place
+  // on its buttons went at every redraw
+  keepFocus(wcBox, () => wcBox.replaceChildren(...[  // replaceChildren writes a null out as "null": filtered
     h('p', { class: 'f-model' }, w.paired || busy ? w.status : 'No clock paired yet.'),
     busy ? h('div', { class: 'callout info' }, icon('timer'), h('p', {}, 'Hold the button on the back of the clock until its light pulses orange (about 6 seconds). The Echo looks for a minute and pairs with the nearest one.')) : null,
     h('div', { class: 'btns' },
-      h('button', { onclick: () => wallClock(busy ? 'stop' : 'search') }, icon(busy ? 'x' : 'plus'), busy ? 'Stop looking' : w.paired ? 'Pair another clock' : 'Pair a clock'),
-      w.paired && !busy ? h('button', { onclick: async () => {
+      h('button', { 'data-k': 'wc-search', onclick: () => wallClock(busy ? 'stop' : 'search') }, icon(busy ? 'x' : 'plus'), busy ? 'Stop looking' : w.paired ? 'Pair another clock' : 'Pair a clock'),
+      w.paired && !busy ? h('button', { 'data-k': 'wc-forget', onclick: async () => {
         if (await ask({ title: 'Forget the clock?', body: 'The Echo unpairs it and stops showing the time and timers on it. To use it again, pair it here or with another Echo.', ok: 'Forget', danger: true })) wallClock('forget');
-      } }, 'Forget…') : null)].filter(Boolean));
+      } }, 'Forget…') : null)].filter(Boolean)));
   return wcBox;
 }
 
