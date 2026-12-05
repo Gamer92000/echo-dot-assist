@@ -35,6 +35,7 @@
 #include "plugin.h"
 #include "board.h"
 #include "clock.h"
+#include "compat.h"
 #include "core.h"
 #include "json.h"
 #include "logread.h"

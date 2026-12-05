@@ -31,6 +31,7 @@
  * the server's went to this Echo itself, whatever the route said. */
 #define _GNU_SOURCE
 #include "plugin_net.h"
+#include "compat.h"
 #include "logread.h"
 #include "net.h"
 #include "plugin_store.h"

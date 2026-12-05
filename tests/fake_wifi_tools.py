@@ -297,8 +297,11 @@ def main():
                 ip = air["ip"] if n and air and air.get("dhcp", True) and air["ip"] not in ("", "0") else ""
                 fx = (n or {}).get("ipconf_on")
                 if fx: ip = fx["ip"]; mask = ".".join(str((0xffffffff << (32 - fx["prefix"]) & 0xffffffff) >> k & 255) for k in (24, 16, 8, 0))
-            out = "wlan0     Link encap:Ethernet  HWaddr 02:00:00:00:00:01" if len(args) <= 1 else ""   # setting prints nothing
-            if ip and out: out += f"\n          inet addr:{ip}  Bcast:{ip.rsplit('.', 1)[0]}.255  Mask:{mask}"
+            if w.get("toolbox_ifconfig"):           # Android 5.1 toolbox (rook): "wlan0: ip X mask Y flags [...]", 0.0.0.0 when down
+                out = f"wlan0: ip {ip or '0.0.0.0'} mask {mask if ip else '0.0.0.0'} flags [up broadcast {'running ' if ip else ''}multicast]" if len(args) <= 1 else ""
+            else:
+                out = "wlan0     Link encap:Ethernet  HWaddr 02:00:00:00:00:01" if len(args) <= 1 else ""   # setting prints nothing
+                if ip and out: out += f"\n          inet addr:{ip}  Bcast:{ip.rsplit('.', 1)[0]}.255  Mask:{mask}"
         elif tool == "getprop":
             k = args[0] if args else ""
             if k.startswith("dhcp.wlan0."):

@@ -24,7 +24,17 @@ NL='
 CMD=$1 S=${2:-/data/local/hassmic/state} O=${3:-/data/local/hassmic/wifi}
 CONF="${0%/*}/device.conf"
 [ -f "$CONF" ] && . "$CONF"
+# Models without toybox (rook, Android 5.1): ensure bundled applets are on PATH even when invoked outside main.sh.
+case ":$PATH:" in *:/data/local/hassmic/tb:*) ;; *)
+    if [ -x "${0%/*}/toybox" ]; then
+        _tb=/data/local/hassmic/tb; mkdir -p "$_tb"
+        for _a in $("${0%/*}/toybox"); do [ -e /system/bin/$_a ] || [ -e /system/xbin/$_a ] || ln -sf "${0%/*}/toybox" "$_tb/$_a"; done
+        PATH=$PATH:$_tb
+    fi;; esac
 WLAN=${WLAN:-wlan0}
+# toybox/Linux ifconfig: "inet addr:1.2.3.4 ... Mask:255.255.255.0"; Android 5.1 toolbox (rook): "wlan0: ip 1.2.3.4 mask 255.255.255.0 ..."
+ifip() { ifconfig $WLAN 2>/dev/null | sed -n -e 's/.*inet addr:\([0-9.]*\).*/\1/p' -e '/^[^:]*: ip 0\.0\.0\.0 /d' -e 's/^[^:]*: ip \([0-9.]*\) .*/\1/p'; }
+ifmask() { ifconfig $WLAN 2>/dev/null | sed -n -e 's/.*Mask:\([0-9.]*\).*/\1/p' -e '/ mask 0\.0\.0\.0 /d' -e 's/^[^:]*: ip [0-9.]* mask \([0-9.]*\) .*/\1/p'; }
 WPA_SOCKETS=${WPA_SOCKETS:-/data/misc/wifi/sockets}
 ARP=${WIFI_ARP:-/proc/net/arp}
 ROUTE=${WIFI_ROUTE:-/proc/net/route}
@@ -72,7 +82,7 @@ field() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
 # else what Android's framework set (net.dns1, net.dns2)
 status() {
     local m g d
-    m=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*Mask:\([0-9.]*\).*/\1/p')
+    m=$(ifmask)
     g=$(getprop dhcp.$WLAN.gateway 2>/dev/null); case $g in ''|0.0.0.0) g=;; esac
     [ -n "$g" ] || g=$(route_gw)
     [ -n "$g" ] || g=$(ip route show table all 2>/dev/null | sed -n "s/^default via \([0-9.]*\) dev $WLAN .*/\1/p" | head -n 1)
@@ -126,7 +136,7 @@ lease() {
 # On the network for real: a fresh lease (above) on the interface, and its router answers ARP on this link.  ARP rather
 # than the ping's answer: a router may drop pings, never ARP.  Without dhcpcd's properties: the interface's address.
 online() {
-    ip=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p') gw=
+    ip=$(ifip) gw=
     [ -n "$ip" ] || return 1
     [ -n "$PROPS" ] || return 0
     [ "$(getprop dhcp.$WLAN.result)" = ok ] && [ "$(getprop dhcp.$WLAN.ipaddress)" = "$ip" ] &&
@@ -151,7 +161,7 @@ dhcp_off() {
         k=0; while [ $k -lt 5 ] && [ "$(getprop init.svc.$sv)" != stopped ]; do sleep $STEP; k=$((k + 1)); done
     done
     [ -n "$was" ] || return 0
-    k=0; while [ $k -lt 4 ] && ifconfig $WLAN 2>/dev/null | grep -q 'inet addr:'; do ifconfig $WLAN 0.0.0.0; k=$((k + 1)); done
+    k=0; while [ $k -lt 4 ] && [ -n "$(ifip)" ]; do ifconfig $WLAN 0.0.0.0; k=$((k + 1)); done
 }
 
 # ---- a fixed address (issue #191).  The setting is root's, in OUT/address: "fixed <ip> <prefix> <gateway> <dns>
@@ -225,7 +235,7 @@ static_on() {   # ip prefix gateway dns dns2|-
 }
 # on it: the address on the interface, dhcpcd-static's hook through (the Dots), and the router answers
 static_up() {   # ip gateway
-    ip=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p') gw=$2
+    ip=$(ifip) gw=$2
     [ "$ip" = "$1" ] || return 1
     android || { [ "$(getprop dhcp.$WLAN.result)" = ok ] && [ "$(getprop dhcp.$WLAN.reason)" = STATIC ]; } || return 1
     answers $2
@@ -272,7 +282,7 @@ address() {
     local cur nid here now snap nm why=
     echo "$id applying ${aip:--}" | put address-result
     if android; then cur=$(A status); else cur=$(W status); fi
-    nid=$(field "$cur" id) now=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
+    nid=$(field "$cur" id) now=$(ifip)
     here=$(ssid_hex) nm=$(field "$cur" ssid | sed 's/^"//;s/"$//')
     # the record names the network it is for: no network (or none to name) is nothing to set it on
     if [ "$(field "$cur" wpa_state)" != COMPLETED ] || [ -z "$here" ]; then say "address: not on a network"; echo "$id failed offline ${now:--}" | put address-result; return; fi
@@ -335,7 +345,7 @@ keep() {
     here=$(ssid_hex); [ -n "$here" ] || return 0
     if fixed_read && [ "$here" = "$fssid" ]; then
         [ "$run" = running ] && [ "$(getprop dhcp.$WLAN.ipaddress)" = "$fip" ] &&
-            ifconfig $WLAN 2>/dev/null | grep -q "inet addr:$fip " && return 0
+            case "$NL$(ifip)$NL" in *"$NL$fip$NL"*) return 0;; esac
         lock || return 0
         say "the fixed address $fip set again"
         static_on $fip $fpre $fgw $fd1 $fd2
@@ -448,7 +458,7 @@ agateway() {
     answers $gw
 }
 aonline() {
-    ip=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
+    ip=$(ifip)
     [ -n "$ip" ] || return 1
     agateway
 }
@@ -539,7 +549,7 @@ take)
     # that holds the run), and only a plain file with one name (/data has no protected_hardlinks: a hard link to a
     # file of root's would be a plain file too); what it says goes into the log and to wpa_supplicant
     rm -rf $T; mv -f $R $T 2>/dev/null || exit 0
-    if ! { [ -f $T ] && [ ! -L $T ] && set -- $(ls -ld $T 2>/dev/null) && [ "$2" = 1 ]; }; then
+    if ! { [ -f $T ] && [ ! -L $T ] && [ "$(stat -c %h $T 2>/dev/null || { set -- $(ls -ld $T 2>/dev/null); echo $2; })" = 1 ]; }; then
         rm -rf $T; say "request not a plain file, dropped"; exit 0
     fi
     read -r what id a1 a2 a3 a4 a5 a6 a7 < $T; rm -f $T

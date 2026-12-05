@@ -42,7 +42,8 @@ print(hashlib.pbkdf2_hmac("sha1", p.encode(), s.encode(), 4096, 32).hex())') || 
     echo "joining $ssid ..."
     t=0 ip= secs=${WIFI_JOIN_SECS:-60}
     while [ $t -lt $secs ]; do
-        ip=$(adb shell ifconfig $WLAN | tr -d '\r' | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
+        # toybox/Linux ifconfig: "inet addr:1.2.3.4"; Android 5.1 toolbox (rook): "wlan0: ip 1.2.3.4 mask ..." (0.0.0.0 when down)
+        ip=$(adb shell ifconfig $WLAN | tr -d '\r' | sed -n -e 's/.*inet addr:\([0-9.]*\).*/\1/p' -e '/^[^:]*: ip 0\.0\.0\.0 /d' -e 's/^[^:]*: ip \([0-9.]*\) .*/\1/p')
         [ -n "$ip" ] && break
         sleep 2; t=$((t + 2))
     done

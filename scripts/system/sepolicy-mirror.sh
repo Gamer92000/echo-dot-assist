@@ -16,3 +16,6 @@ sed -n 's/^type_transition su \([^ ]*\) process \([^ ]*\)$/\1 \2/p' "$r" | while
     echo "type_transition hassmic $x process $d"
     echo "allow hassmic $d process { transition siginh rlimitinh noatsecure }"
 done
+# SELinux's file:map permission was added after Android 5.1 (kernel 3.18, rook): grant it to plugins only where the
+# policy defines it, or magiskpolicy drops the rule and logs "does not exist".
+grep -qE '^allow [^ ]+ [^ ]+ file (map$|\{(.* )?map[ }])' "$r" && echo 'allow hassmic_plugin hassmic_plugin_file file map' || true

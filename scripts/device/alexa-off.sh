@@ -2,6 +2,13 @@
 # Stop the Alexa client and OTA until next reboot.  Leaves mixer, shmd, ledcontroller, Wi-Fi untouched.
 # Which services that are: device.conf of this model, next to this script.
 . "${0%/*}/device.conf" || exit 1
+# Models without toybox (rook, Android 5.1): ensure bundled applets are on PATH even when invoked outside main.sh.
+case ":$PATH:" in *:/data/local/hassmic/tb:*) ;; *)
+    if [ -x "${0%/*}/toybox" ]; then
+        _tb=/data/local/hassmic/tb; mkdir -p "$_tb"
+        for _a in $("${0%/*}/toybox"); do [ -e /system/bin/$_a ] || [ -e /system/xbin/$_a ] || ln -sf "${0%/*}/toybox" "$_tb/$_a"; done
+        PATH=$PATH:$_tb
+    fi;; esac
 # ledcontroller sets ALEXA_PROP=1 after the boot animation, which starts the Alexa services.
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 0
 for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND; do stop $s; done

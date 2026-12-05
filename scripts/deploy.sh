@@ -12,7 +12,7 @@ adb shell "mkdir -p $D"
 # (Fire OS 5) answers 0 whatever the command's exit status was.  The mark before the binary: a start in between
 # must not find the new binary beside an old mark
 inst=$(adb shell "v=\$(cat /data/local/hassmic/ota/current/VERSION 2>/dev/null); echo \"\${v:--}\" > $D/hassmic.over; [ -f /system/hassmic/boot.sh ] && echo installed" | tr -d '\r')
-adb push $(ls $OUT/plugrun $OUT/rcpbridge $OUT/otbr-agent $OUT/otbr-agent-csl $OUT/ot-ctl $OUT/zigbeed $OUT/gprcp $OUT/mixcap $OUT/mixplay $OUT/pryon_test 2>/dev/null) $OUT/hassmic $OUT/runas $OUT/NOTICE $DDIR/device.conf scripts/device/*.sh testdata/alexa_espeak.raw $D/ >/dev/null
+adb push $(ls $OUT/plugrun $OUT/rcpbridge $OUT/otbr-agent $OUT/otbr-agent-csl $OUT/ot-ctl $OUT/zigbeed $OUT/gprcp $OUT/mixcap $OUT/mixplay $OUT/pryon_test $OUT/toybox 2>/dev/null) $OUT/hassmic $OUT/runas $OUT/NOTICE $DDIR/device.conf scripts/device/*.sh testdata/alexa_espeak.raw $D/ >/dev/null
 # the wake word aligners (src/hassmic/wakealign.h)
 adb push wakealign/*.wa wakealign/*.was $D/ >/dev/null
 [ -n "$ANDROID" ] && adb push scripts/device/wifictl.dex ${SCREEN_BAND:+scripts/device/ringbar.dex} $D/ >/dev/null

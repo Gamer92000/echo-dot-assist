@@ -147,7 +147,7 @@ fi
 # and the firmware step wipe it, so offer to go straight on.  Only with a firmware hassmic may go onto (firmware_ok: the
 # pinned one, or the same stock libraries where nothing build-bound is flashed); anything else needs the firmware step
 # anyway, or, where there is none (athena), the person's answer before the install (firmware_accept).
-if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>/dev/null && [ "$(ashell id -u)" = 0 ]; then
+if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && root_adb 2>/dev/null; then
     fwid=$(ashell getprop ro.build.display.id)
     # athena's setup has no firmware step: its zip patches the system in place, and nothing there wipes
     if declare -F step_flash step_system | grep -q .; then

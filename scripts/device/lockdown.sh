@@ -43,6 +43,13 @@ PLUGIN_PORTS=28940:28999                # plugins' own UDP ports (net.udp, net.d
 # Service names and the updaters' user: device.conf of this model, next to this script.  Without it the egress lock
 # still goes up (it needs none of that); only stopping services and the stock-online guard have nothing to work with.
 case $0 in */*) HERE=${0%/*};; *) HERE=.;; esac          # run by a bare name: this folder
+# Models without toybox (rook, Android 5.1): ensure bundled applets are on PATH even when invoked outside main.sh.
+case ":$PATH:" in *:/data/local/hassmic/tb:*) ;; *)
+    if [ -x "$HERE/toybox" ]; then
+        _tb=/data/local/hassmic/tb; mkdir -p "$_tb"
+        for _a in $("$HERE/toybox"); do [ -e /system/bin/$_a ] || [ -e /system/xbin/$_a ] || ln -sf "$HERE/toybox" "$_tb/$_a"; done
+        PATH=$PATH:$_tb
+    fi;; esac
 CONF="$HERE/device.conf"
 if [ -f "$CONF" ]; then . "$CONF"; else echo "!! $CONF missing: services not stopped, stock-online guard unavailable"; fi
 WLAN=${WLAN:-wlan0}
@@ -360,7 +367,7 @@ adb_gate() {
     # only a plain file with one name, as main.sh's take()
     rm -rf $ADB_REQ_TAKEN 2>/dev/null
     if { [ -e $ADB_REQ ] || [ -L $ADB_REQ ]; } && mv -f $ADB_REQ $ADB_REQ_TAKEN 2>/dev/null &&
-            [ -f $ADB_REQ_TAKEN ] && [ ! -L $ADB_REQ_TAKEN ] && set -- $(ls -ld $ADB_REQ_TAKEN 2>/dev/null) && [ "$2" = 1 ]; then
+            [ -f $ADB_REQ_TAKEN ] && [ ! -L $ADB_REQ_TAKEN ] && [ "$(stat -c %h $ADB_REQ_TAKEN 2>/dev/null || { set -- $(ls -ld $ADB_REQ_TAKEN 2>/dev/null); echo $2; })" = 1 ]; then
         got=1; read -r req < $ADB_REQ_TAKEN
         if [ "$req" = 1 ]; then setprop hassmic.adb.until $(($(up) + ADB_SECS)); else setprop hassmic.adb.until 0; fi
     fi

@@ -84,6 +84,8 @@ struct board {
      * 70 ms stands in (the Dot 3's, 2026-09-21, from the model before it followed the count), so such a model plays a
      * fixed amount off (its own count's share: on the Dot 5 25 ms) until someone measures it; PLAN.md lists them */
     int music_latency_ms;
+    int round_px;           /* a round display of this diameter (px, w = h): the light band follows its lower edge as an arc (ring_band.c); 0: rectangular */
+    int cold_slack_ms;      /* extra wait for the first sound after a long idle: the HAL opens its output lazily (rook: 2500); 0 none */
     /* audio_mixer.c: the mixer's micHfp carries the front end's call path ("Voice" in AFE.cfg: echo canceller, residual
      * echo suppressor, noise reduction, AGC) while a Voip stream is open, measured on this model; a call then sends it
      * (call.c), always: no setting (2026-11-26, the maintainer: no reason ever to send the assistant's instead).
