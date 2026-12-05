@@ -28,3 +28,7 @@ tools/gp712/seq_hooks.txt
 /devices/l09g/target-libs/
 /devices/l09g/toolchain/
 /devices/l09g/state/
+# MDZ25: extracted firmware libraries, local toolchains and device state
+/devices/mdz25/target-libs/
+/devices/mdz25/toolchain/
+/devices/mdz25/state/

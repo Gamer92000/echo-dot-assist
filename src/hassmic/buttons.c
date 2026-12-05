@@ -135,6 +135,9 @@ static void *reader(void *arg)
     const struct input *in = arg; int rfd = in->fd;
     const char *action_key_env = getenv("HASSMIC_ACTION_KEY");
     const int action_key = action_key_env ? atoi(action_key_env) : 0;
+#ifdef MDZ25_PORT
+    int wheel_down = 0, wheel_pos = -1, wheel_delta = 0;
+#endif
     struct input_event ev; long long action_down = 0, vol_down[2] = { 0, 0 }; int combo_done = 0, held = 0;
     int action_told = 0, vol_told[2] = { 0, 0 };   /* this press went to handler.event already, or must not (a pair) */
     grab(in);
@@ -167,7 +170,37 @@ static void *reader(void *arg)
             if (r == 0 || (r < 0 && errno == EINTR)) continue;             /* woke for a stage: looked at above */
         }
         if (read(rfd, &ev, sizeof ev) != sizeof ev) break;
+#ifdef MDZ25_PORT
+        /* CYTTSP reports a 0..240 circular position while BTN_TOUCH is down.
+         * A measured clockwise half turn produces increasing positions. */
+        if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
+            wheel_down = ev.value != 0; wheel_pos = -1; wheel_delta = 0;
+            continue;
+        }
+        if (wheel_down && ev.type == EV_ABS && ev.code == ABS_X) {
+            int p = ev.value;
+            if (p < 0 || p > 240) continue;
+            if (wheel_pos >= 0) {
+                int delta = p - wheel_pos;
+                if (delta > 120) delta -= 241;
+                if (delta < -120) delta += 241;
+                if (delta >= -60 && delta <= 60) wheel_delta += delta;
+                while (wheel_delta >= 12) { if (handler.volume) handler.volume(1); wheel_delta -= 12; }
+                while (wheel_delta <= -12) { if (handler.volume) handler.volume(-1); wheel_delta += 12; }
+            }
+            wheel_pos = p;
+            continue;
+        }
+#endif
         if (ev.type != EV_KEY) continue;
+#ifdef MDZ25_PORT
+        if ((ev.code == KEY_UP || ev.code == KEY_DOWN) && ev.value == 1) {
+            if (handler.skip) handler.skip(ev.code == KEY_DOWN ? 1 : -1);
+            continue;
+        }
+        /* On this board the dedicated microphone key reports KEY_RIGHT. */
+        if (ev.code == KEY_RIGHT) ev.code = KEY_MUTE;
+#endif
         if (action_key > 0 && ev.code == action_key) ev.code = KEY_HELP;
         now = now_ms();
         switch (ev.code) {

@@ -288,7 +288,22 @@ static void *player_thread(void *arg)
         if (!tf_synced(NULL)) { free(c); continue; }
         if (!open) { if (music_open(RATE, CHANNELS)) { free(c); usleep(200000); continue; } open = 1; atomic_store(&snap_next, 1); prime_output(); }
 
+#ifdef MDZ25_PORT
+        long long queue_wait_start = raw_us();
+        int output_failed = 0;
+        while (music_queued_us() > MIXER_TARGET_US && atomic_load(&stream_on)) {
+            static long long diag;
+            if (raw_us() - diag > 5000000) { diag = raw_us(); fprintf(stderr, "mdz25 sendspin: mixer waiting %lld us\n", music_queued_us()); }
+            if (raw_us() - queue_wait_start > 2000000) { output_failed = 1; break; }
+            usleep(5000);
+        }
+        if (output_failed) {
+            fprintf(stderr, "sendspin: output queue stalled, reopening\n");
+            music_close(); open = 0; free(c); atomic_store(&snap_next, 1); continue;
+        }
+#else
         while (music_queued_us() > MIXER_TARGET_US && atomic_load(&stream_on)) usleep(5000);
+#endif
 
         /* On a Bluetooth speaker the output's clock is the speaker's: a drift learnt per route, the Echo's back after it */
         int route = btout_routed() != 0;
@@ -312,11 +327,25 @@ static void *player_thread(void *arg)
                  * took its buffer's worth at once again from the next writes, after the chunk was timed (prime_output) */
                 for (long long q; atomic_load(&stream_on); ) {
                     q = music_queued_us(); err = due - (raw_us() + music_ahead_us() + out_latency_us());
+#ifdef MDZ25_PORT
+                    static long long diag;
+                    if (raw_us() - diag > 5000000) { diag = raw_us(); fprintf(stderr, "mdz25 sendspin: silence wait due=%lld us queued=%lld us\n", err, q); }
+#endif
                     long long f = err * RATE / 1000000;
                     if (f <= 0) break;
                     if (q > MIXER_TARGET_US) { usleep(5000); continue; }
+#ifdef MDZ25_PORT
+                    if (music_write(silence, (size_t)(f > RATE / 50 ? RATE / 50 : f) * FRAME)) { output_failed = 1; break; }
+#else
                     music_write(silence, (size_t)(f > RATE / 50 ? RATE / 50 : f) * FRAME);
+#endif
                 }
+#ifdef MDZ25_PORT
+                if (output_failed) {
+                    fprintf(stderr, "sendspin: silence output failed, reopening\n");
+                    music_close(); open = 0; free(c); atomic_store(&snap_next, 1); continue;
+                }
+#endif
             } else {
                 size_t drop = (size_t)(-err * RATE / 1000000) * FRAME;
                 if (drop >= len) { free(c); atomic_store(&snap_next, 1); continue; }             /* whole chunk is late */
@@ -334,8 +363,16 @@ static void *player_thread(void *arg)
         n = rs_run(&rs, (const int16_t *)pcm, frames, step, out);
         if (atomic_load(&player_muted)) memset(out, 0, n * FRAME);
         else music_duck(out, n, RATE, &duck_g, duck_active() ? settings_duck_gain() : 1);          /* under the voice assistant, ours or another Echo's (duck.c) */
-        musiclight_feed(out, n, CHANNELS, RATE, music_ahead_us());   /* the ring's music effects (ringlive.c), as heard */
-        music_write(out, n * FRAME); wrote_at = raw_us();
+        musiclight_feed(out, n, CHANNELS, RATE, music_ahead_us());
+#ifdef MDZ25_PORT
+        if (music_write(out, n * FRAME)) {
+            fprintf(stderr, "sendspin: audio output failed, reopening\n");
+            music_close(); open = 0; free(c); atomic_store(&snap_next, 1); continue;
+        }
+#else
+        music_write(out, n * FRAME);
+#endif
+        wrote_at = raw_us();
         rate_sum += step - 1; rate_n++;
         if (raw_us() - stat_t > 10000000) {
             double e; tf_synced(&e); stat_t = raw_us();

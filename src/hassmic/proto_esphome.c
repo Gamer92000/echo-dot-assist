@@ -108,6 +108,9 @@
 #include "plugin.h"
 #include "plugin_store.h"
 #include "plugmsg.h"
+#ifdef MDZ25_PORT
+#include "bt_pair.h"
+#endif
 #ifdef L09G_PORT
 #include "led_l09g.h"
 extern int l09g_bt_power(int set);
@@ -431,13 +434,21 @@ static void send_setting(int key)       /* lock held */
     case KEY_MUTE:  pb_uint(&b, 2, core_muted()); send_state(SWITCH_STATE, &b); break;
     case KEY_WAKE_SOUND: pb_uint(&b, 2, core_wake_sound(-1)); send_state(SWITCH_STATE, &b); break;
 #ifdef L09G_PORT
+#ifndef MDZ25_PORT
     case KEY_L09G_BLUETOOTH: pb_uint(&b, 2, l09g_bt_power(-1)); send_state(SWITCH_STATE, &b); break;
+#endif
     case KEY_L09G_LIGHT: { struct l09g_light l; l09g_light_get(&l); PB(t, 96);
         pb_fixed32(&t, 1, key); pb_uint(&t, 2, l.on); pb_float(&t, 3, l.brightness);
         pb_float(&t, 4, l.r); pb_float(&t, 5, l.g); pb_float(&t, 6, l.b);
         pb_float(&t, 10, l.color_brightness); pb_uint(&t, 11, COLOR_MODE_RGB); send_state(LIGHT_STATE, &t); } break;
 #endif
-    case KEY_BT_PAIRING: if (ble_present()) { pb_uint(&b, 2, a2dp_pairing()); send_state(SWITCH_STATE, &b); } break;
+    case KEY_BT_PAIRING:
+#ifdef MDZ25_PORT
+        pb_uint(&b, 2, mdz_bt_pairing()); send_state(SWITCH_STATE, &b);
+#else
+        if (ble_present()) { pb_uint(&b, 2, a2dp_pairing()); send_state(SWITCH_STATE, &b); }
+#endif
+        break;
     case KEY_BT_ANNOUNCE: if (ble_present()) { pb_uint(&b, 2, core_bt_announce(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_DND:   pb_uint(&b, 2, core_dnd(-1)); send_state(SWITCH_STATE, &b); break;
     case KEY_DENOISE: pb_str(&b, 2, denoise_names[core_mic_denoise(-1)]); send_state(SELECT_STATE, &b); break;
@@ -614,7 +625,13 @@ static void send_light_states(void)     /* lock held */
 static void send_light_entities(void)
 {
 #ifdef L09G_PORT
-    { PB(b, 160); pb_str(&b, 1, "l09g_light_ring"); pb_fixed32(&b, 2, KEY_L09G_LIGHT); pb_str(&b, 3, "Light ring");
+    { PB(b, 160);
+#ifdef MDZ25_PORT
+      pb_str(&b, 1, "mdz25_light_ring");
+#else
+      pb_str(&b, 1, "l09g_light_ring");
+#endif
+      pb_fixed32(&b, 2, KEY_L09G_LIGHT); pb_str(&b, 3, "Light ring");
       pb_uint(&b, 12, COLOR_MODE_RGB); pb_uint(&b, 5, 1); pb_uint(&b, 6, 1); pb_str(&b, 14, "mdi:circle-slice-8"); send_msg(LIST_LIGHT, &b); }
 #endif
     /* Home Assistant's light on the ring (ring.h): a palette made beforehand, so the colour shows as the nearest of
@@ -717,7 +734,12 @@ static int listed(int key)
     case KEY_WAKE: return settings_on("wake_events");
     case KEY_PLUGIN: return settings_on("plugins");
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: return settings_on("request_text");
-    case KEY_BT_PAIRING: return ble_present() && settings_on("bluetooth_audio");
+    case KEY_BT_PAIRING:
+#ifdef MDZ25_PORT
+        return 1;
+#else
+        return ble_present() && settings_on("bluetooth_audio");
+#endif
     case KEY_BT_OUT_SEARCH: case KEY_BT_OUT: case KEY_BT_OUT_STATUS: case KEY_BT_OUT_DELAY: return ble_present() && settings_on("bluetooth_speaker");
     case KEY_ARB_PEERS: return arb_running() && settings_on("arbitration");
     case KEY_ARB_SERVICE: return arb_running();     /* the network, which runs either way */
@@ -840,7 +862,7 @@ static void send_setting_entities(void)
         pb_float(&b, 6, -6); pb_float(&b, 7, 6); pb_float(&b, 8, 1); pb_str(&b, 11, "dB"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b);
     }
     { PB(b, 128); pb_str(&b, 1, "mute"); pb_fixed32(&b, 2, KEY_MUTE); pb_str(&b, 3, "Mute"); pb_str(&b, 5, "mdi:microphone-off"); send_msg(LIST_SWITCH, &b); }
-#ifdef L09G_PORT
+#if defined(L09G_PORT) && !defined(MDZ25_PORT)
     { PB(b, 128); pb_str(&b, 1, "l09g_bluetooth"); pb_fixed32(&b, 2, KEY_L09G_BLUETOOTH); pb_str(&b, 3, "Bluetooth pairing"); pb_str(&b, 5, "mdi:bluetooth"); send_msg(LIST_SWITCH, &b); }
 #endif
     { PB(b, 128); pb_str(&b, 1, "do_not_disturb"); pb_fixed32(&b, 2, KEY_DND); pb_str(&b, 3, "Do not disturb"); pb_str(&b, 5, "mdi:minus-circle");
@@ -1045,12 +1067,20 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == SWITCH_COMMAND && key == KEY_MUTE) { core_soft_mute(on); settings_save(); send_setting(KEY_MUTE); return; }
     else if (type == SWITCH_COMMAND && key == KEY_WAKE_SOUND) core_wake_sound(on);
-#ifdef L09G_PORT
+#if defined(L09G_PORT) && !defined(MDZ25_PORT)
     else if (type == SWITCH_COMMAND && key == KEY_L09G_BLUETOOTH) { l09g_bt_power(on); send_setting(key); return; }
 #endif
     else if (type == SWITCH_COMMAND && key == KEY_BT_ANNOUNCE) core_bt_announce(on);
     else if (type == SWITCH_COMMAND && key == KEY_DND) core_dnd(on);
-    else if (type == SWITCH_COMMAND && key == KEY_BT_PAIRING) { a2dp_pair(on); return; }     /* its state follows through bt_changed */
+    else if (type == SWITCH_COMMAND && key == KEY_BT_PAIRING) {
+#ifdef MDZ25_PORT
+        if (mdz_bt_pair_set(on)) fprintf(stderr, "mdz25 bluetooth: cannot open pairing window\n");
+        send_setting(key);
+#else
+        a2dp_pair(on);                              /* state follows through bt_changed */
+#endif
+        return;
+    }
     else if (type == SWITCH_COMMAND && key == KEY_BT_OUT_SEARCH && ble_present()) { a2dp_out_search(on); return; }   /* a2dp.c keeps them */
     else if (type == SWITCH_COMMAND && key == KEY_BT_OUT && ble_present()) { a2dp_out_enable(on); send_setting(key); return; }
     else if (type == NUMBER_COMMAND && key == KEY_BT_OUT_DELAY && ble_present()) { a2dp_out_delay(num < 0 ? 0 : (int)lroundf(num)); send_setting(key); return; }
@@ -1955,7 +1985,7 @@ static void on_va_set_config(const unsigned char *p, const unsigned char *end)
 static void send_all_settings(void)
 {
     send_setting(KEY_MIC_LEVEL); send_setting(KEY_DENOISE); send_setting(KEY_MUTE); send_setting(KEY_WAKE_SOUND); send_setting(KEY_BT_PAIRING); send_setting(KEY_BT_ANNOUNCE); send_setting(KEY_DND); send_setting(KEY_SOUND_DETECTION);
-#ifdef L09G_PORT
+#if defined(L09G_PORT) && !defined(MDZ25_PORT)
     send_setting(KEY_L09G_BLUETOOTH);
 #endif
         send_setting(KEY_BT_LANG);
@@ -2258,7 +2288,11 @@ static void serve(int fd)
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
                                        adbwifi_start(adb_changed); wifimotion_start(wifi_changed); update_start(update_changed);
-                                       if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
+                                       if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); }
+#ifdef MDZ25_PORT
+                                       mdz_bt_pair_start(bt_changed);
+#endif
+                                       } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
     if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }
     int keyed = have_key;

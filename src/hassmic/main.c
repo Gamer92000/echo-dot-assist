@@ -3608,6 +3608,16 @@ static void on_multi(int n)
  * went down; a wait armed after that is not served (web_hold).  The hold going on is on_hold's all the same (the
  * warning at 5 s, the reset at 10 s) */
 static int on_held(long long down_ms) { return web_hold(down_ms); }
+#ifdef MDZ25_PORT
+static void on_skip(int dir)
+{
+    pthread_mutex_lock(&core_lock);
+    int busy = state == LISTENING || state == THINKING;
+    pthread_mutex_unlock(&core_lock);
+    int call = call_claimed() != CALL_NOBODY;
+    if (!busy && !call && core_sendspin_port) sendspin_skip(dir);
+}
+#endif
 
 /* Action button held: at 5 s the ring warns, at 10 s everything is forgotten (core_reset).  acebuttond still sees the
  * button: its 5 s hold starts Amazon's setup, whose services are stopped (nothing happens, checked: PLAN.md), and its
@@ -4825,7 +4835,13 @@ int main(int argc, char **argv)
     pthread_create(&ear_t, NULL, earcon_thread, NULL);
     { pthread_t vol_t; pthread_create(&vol_t, NULL, volume_led_thread, NULL); pthread_detach(vol_t); }
 
-    static const struct button_handler buttons = { on_action, on_mute, on_volume, on_pair, on_hold, button_event, on_multi, on_held };
+    static const struct button_handler buttons = { on_action, on_mute, on_volume, on_pair, on_hold, button_event, on_multi, on_held,
+#ifdef MDZ25_PORT
+        on_skip
+#else
+        NULL
+#endif
+    };
     if (buttons_start(input, &buttons) < 0) fprintf(stderr, "buttons: %s not available\n", input);
     /* The latch is no press at start: on the Echo Show 8 it comes up on (the mics are cut, stock's system server plays
      * its privacy sound) and it lets go by itself 20-80 s after power on (nothing in userspace writes it).  hassmic,
