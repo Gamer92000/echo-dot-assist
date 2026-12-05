@@ -78,6 +78,7 @@ struct proto {
 };
 extern const struct proto proto_wyoming, proto_esphome;
 int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */
+int wyoming_reply_active(void);                 /* lock held: a reply is streaming or playing to completion */
 int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 
@@ -103,7 +104,7 @@ extern int core_local_wake, core_port, core_sendspin_port, core_web_port;
 enum state core_state(void);
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
-void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
+void core_link_pause(void);                     /* standalone Wyoming's HA mute switch pauses capture and lets playback finish */
 int core_voice_is(const struct proto *owner);
 int core_voice_ready(const struct proto *owner);
 void core_wyoming_link(int ready);              /* second listener only */

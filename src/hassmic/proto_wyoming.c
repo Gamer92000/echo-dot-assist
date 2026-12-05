@@ -69,6 +69,8 @@ static void played(void)
     if (completed) send_event("played", NULL, NULL, 0);
 }
 
+int wyoming_reply_active(void) { return reply == REPLY_STREAMING || reply == REPLY_ENDING; }
+
 int wyoming_discard_reply(void)
 {
     if (reply == REPLY_IDLE) return 0;

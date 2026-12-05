@@ -261,6 +261,9 @@ async def paused_playback(secondary):
             await receive(client, "pong")
 
             await reply(client)
+            if not secondary:
+                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "announcement did not play"
+                await client.write_event(PauseSatellite().event())   # already paused when the announcement began
             await client.write_event(AudioStop().event())
             if secondary:
                 assert await mic_chunks_during(client, 0.3) == (0, False, 0), "the paused -Y stream stayed active"
@@ -269,6 +272,44 @@ async def paused_playback(secondary):
                 await receive(client, "played", reject="error")
                 assert os.path.getsize(play) == 2 * (RATE // 5), "the paused speaker did not play the full clip"
     print(f"ok   {'-Y ignores audio' if secondary else 'Wyoming plays announcements'} while paused")
+
+
+async def pause_standalone_reply(duplex):
+    with echo(*wyoming_args(duplex, secondary=False), "-w", "remote" if duplex else "local") as (_, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            if duplex:
+                await receive(client, "run-pipeline")
+                await receive(client, "audio-chunk")
+
+            rate = 16000
+            pcm = b"\1\0" * (rate // 2)
+            chunk = AudioChunk(rate=rate, width=2, channels=1, audio=pcm).event()
+            await client.write_event(AudioStart(rate=rate, width=2, channels=1).event())
+            await client.write_event(chunk)
+            if duplex:
+                await client.write_event(Detection(name="alexa").event())
+                assert await until(lambda: logged(log, "state: speaking -> listening", secs=0)), "detection did not take effect"
+                await receive(client, "audio-chunk")
+            else:
+                await client.write_event(AudioStop().event())
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "reply did not play"
+
+            await client.write_event(PauseSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="played")
+            if duplex:
+                assert await mic_chunks_during(client, 0.2) == (0, False, 0), "capture continued while paused"
+                await client.write_event(chunk)
+                await client.write_event(AudioStop().event())
+
+            await receive(client, "played", reject="error")
+            assert os.path.getsize(play) == len(pcm) * (2 if duplex else 1), "pause truncated the reply"
+            if duplex: assert logged(log, "state: listening -> speaking"), "pause did not restore the playback state"
+            assert logged(log, "state: speaking -> idle"), "the completed reply kept the speaker state"
+            assert await mic_chunks_during(client, 0.2) == (0, False, 0), "capture resumed after the reply while paused"
+    when = "during duplex streaming" if duplex else "after audio-stop"
+    print(f"ok   Wyoming: pause {when} stops capture and lets playback finish")
 
 
 async def reply_error(remote, secondary=False):
@@ -622,6 +663,8 @@ async def main():
     await consecutive_replies()
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
+    await pause_standalone_reply(duplex=False)
+    await pause_standalone_reply(duplex=True)
     await reply_error(remote=False)
     await reply_error(remote=True, secondary=True)
     await pause_reply()

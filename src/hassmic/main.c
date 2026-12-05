@@ -1733,12 +1733,23 @@ void core_link(int up, int ready)
     else if (!was && !core_local_wake && state == IDLE && !core_muted()) pipeline_start(0, 0);
 }
 
-/* Wyoming's pause-satellite: what Home Assistant's mute switch sends, and the link stays open.  Linked and not running
- * as before run-satellite, but asked for: trigger shows no error */
+/* Home Assistant's standalone Wyoming mute switch pauses the microphone. The link stays open and any reply owns the
+ * speaker through Q_STOP, which reports played and finishes the turn. */
 void core_link_pause(void)
 {
-    core_link(1, 0);
-    link_paused = 1;
+    if (!wyoming_reply_active()) {
+        core_link(1, 0);
+        link_paused = 1;
+        return;
+    }
+    connected = 1; primary_ready = 0; satellite_running = 0; link_paused = 1;
+    barge_in = 0; barge_from = 0; barge_src = 0;
+    wake_wait = 0; wake_cut = 0;
+    if (atomic_load(&streaming)) {
+        req_ending(PLUGIN_REQEND_LINK_LOST);
+        core_mic_off();
+    }
+    if (state == LISTENING || state == THINKING) core_set_state(SPEAKING);
 }
 
 void core_wyoming_link(int ready)
