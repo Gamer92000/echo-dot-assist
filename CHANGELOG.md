@@ -2,7 +2,7 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-05 — ESPHome with a duplex Wyoming client
+## 2026-12-05 — ESPHome with a Wyoming voice client
 
 - **A Wyoming client can use the Echo while Home Assistant manages it over ESPHome.** Keep `PROTO=esphome` and set
   `ARGS="-Y <client-ip>"` in `hassmic.conf`. Add `-D` for a realtime client that needs the microphone through its

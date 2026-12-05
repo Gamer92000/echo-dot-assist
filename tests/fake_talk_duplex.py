@@ -331,7 +331,9 @@ async def dual_esphome_media():
             media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
             announcement = asyncio.create_task(ha.send_voice_assistant_announcement_await_response(
                 base + "/slow.wav?s=3", 15, "question", start_conversation=True))
-            assert await until(lambda: logged(log, "media: announce " + base + "/slow.wav?s=3", secs=0)), +                "the announcement was not reserved"
+            assert await until(
+                lambda: logged(log, "media: announce " + base + "/slow.wav?s=3", secs=0)
+            ), "the announcement was not reserved"
 
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await client.write_event(RunSatellite().event())
