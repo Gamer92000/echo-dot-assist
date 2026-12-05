@@ -1891,7 +1891,7 @@ ARGS=""                     # extra options, below
 | `-w remote` | wake word in Home Assistant; the page then cannot change it |
 | `-E` | no sound on wake |
 | `-D` | the microphone keeps streaming while a reply plays (Wyoming, for a realtime agent such as hermes-talk's Echo surface; the echo canceller keeps the reply out); a wake word during the reply, the Echo's or Home Assistant's (`-w remote`), leaves the reply to the client |
-| `-Y <peer-ip>` | with ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) take voice in duplex |
+| `-Y <peer-ip>` | with ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) take voice on port 16700 |
 | `-L` | leave the LED ring alone |
 | `-V` | leave the volume buttons alone |
 | `-z 0` | no Sendspin player |
@@ -1906,23 +1906,25 @@ Put the **client's** IPv4 address in `hassmic.conf`, then restart the Echo.
 
 ```sh
 PROTO=esphome
-ARGS="-Y 192.168.1.40"
+ARGS="-Y 192.168.1.40 -D"
 ```
 
 Home Assistant stays on ESPHome. The Wyoming client connects to the Echo on TCP 16700 and sends `run-satellite` when
 ready. Once the current Assist turn or announcement finishes, the wake word and action button start Wyoming turns.
 With remote wake, the Echo streams to the client for wake-word detection as soon as it owns voice.
 
-The Echo sends 16 kHz mono PCM while it plays the client's response. Send the response as Wyoming `audio-start`,
-`audio-chunk` and `audio-stop` events. Use 16-bit PCM, 8–48 kHz, and one or two channels. As with Wyoming's `-D`,
-`played` marks the end of playback and the turn ends unless another request already started.
+With `-D`, the Echo keeps sending 16 kHz mono PCM while it plays the client's response. Leave out `-D` for
+turn-based Wyoming. Send the response as `audio-start`, `audio-chunk` and `audio-stop` events, using 16-bit PCM
+at 8–48 kHz with one or two channels. `played` marks the end of playback and the turn ends unless another request
+already started.
 
 Home Assistant can still use the Echo's settings, mute, and other ESPHome entities. The Echo declines announcements
 and direct URL playback through the ESPHome media player while Wyoming owns voice. The Wyoming client can send
 `pause-satellite` or close the connection to return the voice and playback path to ESPHome.
 
 Wyoming carries audio in plaintext. The Echo accepts the configured source address only and advertises ESPHome
-for discovery. Use the Wyoming link on a network you trust. See [Security](SECURITY.md#links).
+for discovery. Use the Wyoming link on a network you trust. See [Security](SECURITY.md#links). An invalid
+`-Y` setting leaves the primary service running and logs why it was ignored.
 
 ## adb over Wi-Fi
 

@@ -4679,15 +4679,15 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
-- [x] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <peer-ip>` keeps ESPHome as the management protocol and
+- [~] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <peer-ip>` keeps ESPHome as the management protocol and
       serves Wyoming on 16700 only to the named IPv4 peer. After `run-satellite`, voice moves between turns, with the
-      usual wake word and action button. A pending
-      ESPHome reply or follow-up still has the speaker. Only the voice owner can drive a pipeline and its playback.
-      Wyoming uses the same capture, TTS stream and gain hold as `-D`. Pause or link loss stops its capture and clears
-      any reply before ESPHome takes over. The ESPHome link still manages mute while Wyoming owns voice.
+      usual wake word and action button. A pending ESPHome announcement or follow-up still has the speaker. Only
+      the voice owner can drive a pipeline and its playback. With `-D`, the microphone stays on through a Wyoming
+      reply and the gain holds while the speaker plays. Pause, link loss or a failed turn discards its reply before
+      another turn or owner can use the speaker. The ESPHome link still manages mute while Wyoming owns voice.
       `tests/fake_talk_duplex.py` checks the source address, deferred handover, concurrent audio, ESPHome management
-      and mute, disconnect during playback, and fallback for remote wake. It checks delivery of the first Wyoming
-      error after cancelling an ESPHome run. The Cannoli daemon cross-builds with `STUBS=1`.
+      and mute, reply failure and recovery, busy port retry, and remote wake across handovers. It runs both Wyoming
+      modes with and without `-D` and checks PCM validation.
       **(device)** Measure barge-in and residual echo on the Dot 5 with both clients connected.
 - [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
       arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before

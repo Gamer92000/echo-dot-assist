@@ -3,11 +3,12 @@
 ends at audio-stop as before.  Without -D the same reply stops the microphone, which is checked too.  The action
 button still cuts a reply with -D (barge-in, a new run), and -D under ESPHome is ignored. With -Y, an allowed Wyoming
 peer takes voice between turns while ESPHome keeps its management connection, and gives it back after pause or loss."""
-import asyncio, contextlib, os, shutil, signal, socket, subprocess, sys, tempfile, time
+import asyncio, contextlib, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
-from esphome_common import sync, until
+from aioesphomeapi import APIClient, MediaPlayerInfo, VoiceAssistantEventType as Ev
+from esphome_common import Handler, sync, until
 from webclient import wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
@@ -24,7 +25,7 @@ RATE = 24000
 
 
 @contextlib.contextmanager
-def echo(*args):
+def echo(*args, wait_secondary=True):
     """build/hassmic-host with args, in a folder of its own (state, playback, LEDs, stderr) removed afterwards"""
     tmp = tempfile.mkdtemp()
     state = os.path.join(tmp, "state"); os.mkdir(state)
@@ -36,6 +37,8 @@ def echo(*args):
                                 start_new_session=True, stderr=err)
     try:
         wait_port(PORT, secs=20)
+        if "-Y" in args and wait_secondary:
+            wait_port(WYOMING_PORT, secs=20)
         assert proc.poll() is None, f"hassmic did not start ({proc.returncode})"
         yield proc, play, log
     finally:
@@ -46,11 +49,12 @@ def echo(*args):
         finally: shutil.rmtree(tmp, ignore_errors=True)
 
 
-def logged(log, text, secs=10):
+def logged(log, text, secs=10, after=0):
     """Whether text reaches the log within secs: a reader process of hassmic's own writes it (clock.c), later"""
     end = time.monotonic() + secs
     while True:
         with open(log) as f:
+            f.seek(after)
             if text in f.read(): return True
         if time.monotonic() > end: return False
         time.sleep(0.05)
@@ -72,21 +76,35 @@ async def mic_chunks_during(client, seconds):
     return n, played, runs
 
 
-async def one(duplex):
-    with echo("-P", "wyoming", "-n", 'Test "Dot"', *(["-D"] if duplex else [])) as (proc, play, log):
-        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+def wyoming_args(duplex, secondary):
+    proto_args = ("-Y", "127.0.0.1") if secondary else ("-P", "wyoming")
+    return (*proto_args, "-D") if duplex else proto_args
+
+
+async def one(duplex, secondary=False):
+    port = WYOMING_PORT if secondary else PORT
+    with echo(*wyoming_args(duplex, secondary), "-n", 'Test "Dot"') as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", port) as client:
             await client.write_event(Event("describe"))
             info = (await receive(client, "info")).data["satellite"]
             assert info["name"] == 'Test "Dot"' and info["active_wake_words"] == ["Alexa"], info
             await client.write_event(RunSatellite().event())
-            await asyncio.sleep(0.2)
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
             proc.send_signal(signal.SIGUSR1)                    # the wake word
             while not RunPipeline.is_type((ev := await asyncio.wait_for(client.read_event(), 5)).type): pass
             assert ev.data["wake_word_name"] == "Alexa"
             before, *_ = await mic_chunks_during(client, 0.5)
             assert before > 0, "no microphone after the wake word"
 
-            await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+            for rate, width, channels in ((0, 2, 1), (RATE, 1, 1), (RATE, 2, 3)):
+                await client.write_event(AudioStart(rate=rate, width=width, channels=channels).event())
+                assert (await receive(client, "error")).data["code"] == "invalid-audio"
+            start = AudioStart(rate=RATE, width=2, channels=1).event()
+            await client.write_event(start)
+            await client.write_event(start)
+            assert (await receive(client, "error")).data["code"] == "invalid-audio"
+            await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1").event())
             for _ in range(10):                                  # one second of reply, sent as it plays
                 await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\0\0" * (RATE // 10)).event())
                 await asyncio.sleep(0.1)
@@ -107,20 +125,29 @@ async def one(duplex):
                 assert logged(log, "left to the client (-D)"), "duplex: the wake word mid-reply not left to the client"
                 assert os.path.getsize(play) > played_before, "duplex: the wake word mid-reply cut playback"
 
+            if secondary and not duplex:
+                proc.send_signal(signal.SIGUSR1)
+                assert logged(log, "barge-in"), "turn-based -Y ignored the wake word in a reply"
             await client.write_event(AudioStop().event())
-            _, played, _ = await mic_chunks_during(client, 2)
+            _, played, runs = await mic_chunks_during(client, 2)
             assert played, "no played after audio-stop"
-            after, *_ = await mic_chunks_during(client, 0.5)
-            assert after == 0, "the microphone still streams after the run ended"
-            print(f"ok   {'-D' if duplex else 'no -D'}: microphone chunks before {before}, while speaking {during}, after the run 0")
+            assert os.path.getsize(play) % 2 == 0, "an unaligned PCM frame reached the speaker"
+            if secondary and not duplex:
+                assert runs == 1, "there was no new turn after the wake word cut the reply"
+            else:
+                after, *_ = await mic_chunks_during(client, 0.5)
+                assert after == 0, "the microphone still streams after the run ended"
+            print(f"ok   {'-Y' if secondary else 'Wyoming'} {'duplex' if duplex else 'turn-based'}: "
+                  f"microphone chunks before {before}, while speaking {during}, new turns {runs}")
 
 
-async def button():
+async def button(secondary=False):
     """-D: the action button (SIGUSR2) during a reply cuts it, as without -D: played long before the reply's 4 s, a new run"""
-    with echo("-P", "wyoming", "-D") as (proc, play, log):
-        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+    with echo(*wyoming_args(duplex=True, secondary=secondary)) as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
             await client.write_event(RunSatellite().event())
-            await asyncio.sleep(0.2)
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
             proc.send_signal(signal.SIGUSR1)
             while not RunPipeline.is_type((await asyncio.wait_for(client.read_event(), 5)).type): pass
             await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
@@ -142,7 +169,8 @@ async def button():
             except asyncio.TimeoutError: pass
             assert played, "-D: the button did not cut the reply"
             assert run, "-D: no new run after the button cut the reply"
-            print(f"ok   -D: the button cut the reply and a new run began after {asyncio.get_running_loop().time() - t0:.2f}s")
+            print(f"ok   {'-Y -D' if secondary else '-D'}: the button cut the reply and a new turn began "
+                  f"after {asyncio.get_running_loop().time() - t0:.2f}s")
 
 
 def esphome_ignored():
@@ -155,9 +183,24 @@ def esphome_ignored():
     print("ok   -D under ESPHome: ignored, no Wyoming listener")
 
 
-async def receive(client, event_type):
+def misconfigured_listener():
+    cases = (
+        (("-P", "wyoming", "-Y", "127.0.0.1"), "_wyoming"),
+        (("-p", str(WYOMING_PORT), "-Y", "127.0.0.1"), "_esphomelib"),
+        (("-Y", "bad-ip"), "_esphomelib"),
+    )
+    for args, service in cases:
+        result = subprocess.run([f"{ROOT}/build/hassmic-host", "-S", "-n", "Test Dot", *args],
+                                capture_output=True, text=True, check=True, timeout=5)
+        assert service + "._tcp" in result.stdout, (args, result.stdout)
+        assert "-Y:" in result.stderr and "ignored" in result.stderr, (args, result.stderr)
+    print("ok   misconfigured -Y preserves primary mDNS")
+
+
+async def receive(client, event_type, *, reject=None):
     async def read():
         while (ev := await client.read_event()) is not None:
+            assert ev.type != reject, f"unexpected {ev.type} while waiting for {event_type}"
             if ev.type == event_type: return ev
         raise AssertionError(f"connection closed while waiting for {event_type}")
     return await asyncio.wait_for(read(), 5)
@@ -190,9 +233,9 @@ async def reply(client):
     await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 5)).event())
 
 
-async def reply_error(remote):
-    with echo("-P", "wyoming", "-D", "-w", "remote" if remote else "local") as (proc, play, log):
-        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+async def reply_error(remote, secondary=False):
+    with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote" if remote else "local") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
             await client.write_event(RunSatellite().event())
             if not remote:
                 await client.write_event(Event("ping"))
@@ -201,12 +244,28 @@ async def reply_error(remote):
             await receive(client, "run-pipeline")
             await reply(client)
             assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
-            if remote:
-                await client.write_event(Detection(name="alexa").event())
+            if not remote:
+                # Cut a reply with the button, then cancel its follow-up. A later reply still owns its own errors.
+                proc.send_signal(signal.SIGUSR2)
+                assert logged(log, "barge-in")
+                await client.write_event(AudioStop().event())
+                await receive(client, "played")
+                await receive(client, "run-pipeline")
+                proc.send_signal(signal.SIGHUP)
+                assert logged(log, "stop: pipeline dropped")
+                before = os.path.getsize(play)
+                await reply(client)
+                assert await until(lambda: os.path.getsize(play) > before)
+            await client.write_event(Detection(name="alexa").event())
+            if not remote:
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert not logged(log, "state: speaking -> listening", secs=0), "local detection interrupted playback"
+            after = os.path.getsize(log)
             await client.write_event(Event("error", {"code": "talk-session-failed"}))
 
             if not remote:
-                assert logged(log, "state: speaking -> idle")
+                assert logged(log, "state: speaking -> idle", after=after)
                 proc.send_signal(signal.SIGUSR2)
             await receive(client, "run-pipeline")
             before = os.path.getsize(play)
@@ -218,6 +277,95 @@ async def reply_error(remote):
     print(f"ok   Wyoming reply recovers from an error without audio-stop ({'remote detection' if remote else 'speaking'})")
 
 
+async def pause_reply():
+    with echo("-Y", "127.0.0.1", "-D", "-w", "remote") as (_, play, _):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+
+            before = os.path.getsize(play)
+            await client.write_event(PauseSatellite().event())
+            await client.write_event(RunSatellite().event())
+            await reply(client)                          # send before the discarded reply finishes on the speaker
+            await client.write_event(AudioStop().event())
+            await receive(client, "run-pipeline", reject="played")
+            await receive(client, "played", reject="error")
+            assert os.path.getsize(play) > before, "the paused reply kept the speaker"
+    print("ok   -Y: immediate run-satellite waits for paused playback to close")
+
+
+async def listener_retry():
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", WYOMING_PORT))
+        occupied.listen()
+        with echo("-Y", "127.0.0.1", wait_secondary=False) as (_, _, log):
+            async with esphome_voice() as (ha, _, _):
+                assert (await ha.device_info()).name == "test-dot"
+                assert logged(log, "cannot listen yet, trying every second")
+                occupied.close()
+                wait_port(WYOMING_PORT, secs=5)
+                async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+    print("ok   -Y: primary service starts while 16700 is busy and Wyoming retries")
+
+
+@contextlib.contextmanager
+def media_server():
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+async def dual_esphome_media():
+    with echo("-Y", "127.0.0.1") as (_, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, _):
+            entities, _ = await ha.list_entities_services()
+            media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
+            announcement = asyncio.create_task(ha.send_voice_assistant_announcement_await_response(
+                base + "/slow.wav?s=3", 15, "question", start_conversation=True))
+            assert await until(lambda: logged(log, "media: announce " + base + "/slow.wav?s=3", secs=0)), +                "the announcement was not reserved"
+
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert not logged(log, "voice: wyoming", secs=0), "Wyoming took over a pending announcement"
+                assert (await announcement).success, "the announcement was interrupted"
+                assert await asyncio.wait_for(starts.get(), 5) == 1, "the announcement lost its follow-up"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 5) == 1, "Wyoming took over a queued continue_conversation"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert logged(log, "voice: wyoming"), "Wyoming did not take voice after the last follow-up"
+
+                before = os.path.getsize(play)
+                result = await ha.send_voice_assistant_announcement_await_response(base + "/blocked.wav", 5, "blocked")
+                assert not result.success, "ESPHome accepted an announcement while Wyoming owned voice"
+                ha.media_player_command(media.key, media_url=base + "/blocked-player.wav")
+                await sync(ha)
+                assert logged(log, "media: busy, dropped " + base + "/blocked-player.wav")
+                assert os.path.getsize(play) == before
+
+                await client.write_event(PauseSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                result = await ha.send_voice_assistant_announcement_await_response(base + "/resumed.wav", 5, "resumed")
+                assert result.success and os.path.getsize(play) > before, "announcements did not return after pause"
+    print("ok   -Y: handover waits for announcements and follow-ups, then rejects ESPHome speaker requests")
+
+
 async def dual():
     with echo("-Y", "127.0.0.1", "-D") as (proc, play, log):
         reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.2", 0))
@@ -226,6 +374,7 @@ async def dual():
         finally:
             writer.close()
             await writer.wait_closed()
+        assert logged(log, "rejected 127.0.0.2"), "the rejected peer was not logged"
 
         async with esphome_voice() as (ha, starts, ha_audio):
             entities, _ = await ha.list_entities_services()
@@ -261,8 +410,14 @@ async def dual():
                 assert (await mic_chunks_during(client, 0.3))[0] == 0, "ESPHome mute did not stop Wyoming capture"
                 ha.switch_command(mute.key, False)
                 await sync(ha)
+                proc.send_signal(signal.SIGUSR1)
+                assert logged(log, "barge-in"), "a duplex reply with the mic off swallowed the wake word"
                 await client.write_event(AudioStop().event())
                 await receive(client, "played")
+                await receive(client, "run-pipeline")
+                await client.write_event(Event("error", {"code": "stt-no-text-recognized"}))
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
 
                 # Leave while the next reply is open, with no audio-stop from the client.
                 proc.send_signal(signal.SIGUSR2)
@@ -330,10 +485,17 @@ async def dual_remote_wake():
 async def main():
     await one(duplex=False)
     await one(duplex=True)
+    await one(duplex=False, secondary=True)
+    await one(duplex=True, secondary=True)
     await button()
+    await button(secondary=True)
     esphome_ignored()
+    misconfigured_listener()
     await reply_error(remote=False)
-    await reply_error(remote=True)
+    await reply_error(remote=True, secondary=True)
+    await pause_reply()
+    await listener_retry()
+    await dual_esphome_media()
     await dual()
     await dual_remote_wake()
 

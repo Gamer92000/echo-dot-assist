@@ -4,10 +4,10 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 ## 2026-12-05 — ESPHome with a duplex Wyoming client
 
-- **A realtime Wyoming client can use the Echo while Home Assistant manages it over ESPHome.** Set
-  `ARGS="-Y <client-ip>"` in `hassmic.conf` and keep `PROTO=esphome`. Start a turn with the wake word or the
-  action button. The client gets the microphone through its replies.
-  Home Assistant gets voice back when the client pauses or disconnects. See [the guide](docs/GUIDE.md#esphome-with-a-wyoming-voice-client).
+- **A Wyoming client can use the Echo while Home Assistant manages it over ESPHome.** Keep `PROTO=esphome` and set
+  `ARGS="-Y <client-ip>"` in `hassmic.conf`. Add `-D` for a realtime client that needs the microphone through its
+  replies. The wake word and action button start turns. Home Assistant gets voice back when the client pauses or
+  disconnects. See [the guide](docs/GUIDE.md#esphome-with-a-wyoming-voice-client).
 
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 

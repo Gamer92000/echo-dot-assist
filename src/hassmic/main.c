@@ -2920,6 +2920,7 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
     /* wake_wait: a chime and then the message.  -D: the stream stays open, and with it the front end's listening flag
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
+    if (voice == &proto_wyoming) quiet_abort = 0;     /* errors now belong to this reply */
     if (!wake_wait && !voice_duplex()) { atomic_store(&streaming, 0); mic_stopped(); }
     if (state != SPEAKING) speak_media = media;
     core_set_state(SPEAKING);
