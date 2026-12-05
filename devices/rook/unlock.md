@@ -16,6 +16,11 @@ Never write lk, preloader, tee1/tee2 or any other bootloader partition.
 
 ## Root
 
-The guided setup builds its own root boot image from the firmware's `boot.img` (`scripts/install-boot.sh --boot-only`),
+You do not need the XDA thread's `boot-root` step for this project: stop once TWRP shows on the screen, and the guided
+setup builds and flashes its own root boot image from the firmware's `boot.img` (`scripts/install-boot.sh --boot-only`),
 with a userdebug `adbd` from Google's Android 7.1.1 emulator image (README.md's table). Nothing of the thread's files is
-used. An Echo that should only be rooted, without the install: as the thread says.
+used.
+
+An Echo that should only be rooted, without the install: as the thread says. If a rooted boot image fails to boot or take
+root after `amonet-rook`, running `fastboot oem flags 61` in hacked fastboot before `fastboot flash boot boot.img` (as
+on `checkers`) has been reported to fix it.

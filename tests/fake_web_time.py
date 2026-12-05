@@ -96,6 +96,25 @@ date() {{ case "$1" in -u) case "$2" in @*) echo ${{2#@}} > $P/now;; esac;; +%s)
     check("stale" in o and not now, f"an NTP time from long ago in this boot: stale ({o!r})")
     o, fr, sy, now = run(f"{T0} 6000.00 ntp\n")
     check("stale" in o and not now, f"a time from later in this boot than now: stale ({o!r})")
+    # Android 5.1 toolbox date (rook): takes a bare epoch; with "@epoch" strtoumax() sets 0 (1970) and exits 0
+    tb_stubs = stubs + 'readlink() { echo toolbox; }\ndate() { case "$1" in -u) case "$2" in @*) echo 0 > $P/now;; *) echo "$2" > $P/now;; esac;; +%s) cat $P/now 2>/dev/null || echo 0;; esac; }\n'
+    for f in ("prop.hassmic.clock.from", "prop.hassmic.clock.synced", "now"):
+        try: os.unlink(os.path.join(tmp, f))
+        except FileNotFoundError: pass
+    open(os.path.join(tmp, "clock"), "w").write(f"{T0} {up}\n")
+    o = subprocess.run(["sh", "-c", tb_stubs + body + "clock_set"], capture_output=True, text=True).stdout.strip()
+    sy = open(os.path.join(tmp, "prop.hassmic.clock.synced")).read().strip() if os.path.exists(os.path.join(tmp, "prop.hassmic.clock.synced")) else ""
+    now = open(os.path.join(tmp, "now")).read().strip() if os.path.exists(os.path.join(tmp, "now")) else ""
+    check("set from Home Assistant" in o and sy == "1" and abs(int(now or 0) - T0) <= 1, f"Android 5.1 toolbox date: bare epoch set ({o!r} {sy} {now})")
+    # A date command that exits 0 while leaving the clock at 1970 (negative delta) must be caught as a failure
+    bad_stubs = stubs + 'date() { case "$1" in -u) echo 0 > $P/now;; +%s) cat $P/now 2>/dev/null || echo 0;; esac; }\n'
+    for f in ("prop.hassmic.clock.from", "prop.hassmic.clock.synced", "now"):
+        try: os.unlink(os.path.join(tmp, f))
+        except FileNotFoundError: pass
+    open(os.path.join(tmp, "clock"), "w").write(f"{T0} {up}\n")
+    o = subprocess.run(["sh", "-c", bad_stubs + body + "clock_set"], capture_output=True, text=True).stdout.strip()
+    sy = open(os.path.join(tmp, "prop.hassmic.clock.synced")).read().strip() if os.path.exists(os.path.join(tmp, "prop.hassmic.clock.synced")) else ""
+    check("could not be set" in o and not sy, f"date stuck at 1970 while exiting 0: refused ({o!r} synced={sy!r})")
 
 
 def main():

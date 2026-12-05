@@ -4,8 +4,30 @@
 #include "board.h"
 #include <stddef.h>
 
-/* Sounds: stock's, where the apps keep them, are looked for once hassmic runs here (verify: none listed, the built-in
- * tones play meanwhile). */
+/* No earcon folder in this firmware: stock's sounds are resources of its apps, all stored uncompressed (sounds.c reads
+ * them out of the APKs, falling back to /system/hassmic-removed for SystemUI moved by STOCK_APPS_OUT).  No wake sound
+ * listed: as on crown, SpeechInteractionManager here has no ful_ui_wakesound_hybrid, and its ban_ui_wakesound
+ * (res/eb.wav) and ban_ui_endpointing (res/ie.wav) are 0-byte files, so the built-in tone plays for wake and Identify. */
+#define SUI  "/system/priv-app/SystemUI/SystemUI.apk"
+#define KSET "/system/priv-app/KnightSettings/KnightSettings.apk"
+#define COMM "/system/priv-app/com.amazon.comms.multimodaltachyonarm/com.amazon.comms.multimodaltachyonarm.apk"
+#define ALRM "/system/priv-app/com.amazon.alarms/com.amazon.alarms.apk"
+static const struct board_sound sounds[] = {
+    { "state_privacy_mode_on", SUI, "res/raw/kni_controls_privacy_mode_on.mp3" },
+    { "state_privacy_mode_off", SUI, "res/raw/kni_controls_privacy_mode_off.mp3" },
+    { "state_volume_adjust_tone", SUI, "res/raw/kni_controls_volume_adjust.mp3" },
+    { "state_bluetooth_connected", KSET, "res/raw/kni_system_bluetooth_bt_connected.mp3" },
+    { "state_bluetooth_disconnected", KSET, "res/raw/kni_system_bluetooth_bt_disconnected.mp3" },
+    { "comms_drop_in_incoming", COMM, "res/raw/ful_comms_drop_in_incoming.mp3" },
+    { "comms_call_connected", COMM, "res/raw/ful_comms_call_connected.mp3" },
+    { "comms_call_disconnected", COMM, "res/raw/ful_comms_call_disconnected.mp3" },
+    { "comms_call_incoming_ringtone", COMM, "res/raw/ful_comms_call_incoming_ringtone.mp3" },
+    { "comms_outbound_ringtone", COMM, "res/raw/ful_comms_outbound_ringtone.mp3" },
+    { "system_alerts_melodic_02", ALRM, "res/raw/system_alerts_melodic_02.mp3" },
+    { "system_alerts_melodic_01", ALRM, "res/raw/system_alerts_melodic_01.mp3" },
+    { NULL, NULL, NULL },
+};
+
 const struct board board = {
     .model = "Echo Spot (rook)",
     .project = "hassmic.echo-spot",
@@ -39,7 +61,7 @@ const struct board board = {
     .wake_id = "alexa",
     .wake_manifest = "/system/local/models/keyword/en-US/ALEXA/pryon.manifest",   /* verify: loads in pryon_test */
     .earcon_dir = "/data/local/hassmic/earcon/",
-    .earcon_zip = NULL,
+    .earcon_zip = sounds,
     .thermal_type = "mtktscpu",
     /* IIO light sensor on MediaTek's alsps (soc:als_ps@0): in_illuminance_input, 2.07 in a lit room (2026-11-20; lux, or
      * raw? verify against a lamp) */

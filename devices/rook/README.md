@@ -60,8 +60,9 @@ back on and takes hassmic off `/system`.
 ## What works and what is open
 
 Works on the Echo Spot (2026-11-20): boot into hassmic (40-50 s), Wi-Fi, Home Assistant (ESPHome, encrypted), wake word
-"alexa", replies, volume keys, mic mute, the light band. The wake sound is the built-in blip (Amazon's is not a plain
-resource in this firmware). Android 5.1 is old: its toolbox lacks `sed`, `tr`, `cut`, `head`, `tail`, `wc`, `pkill`,
+"alexa", replies, volume keys, mic mute, the light band. Mute, volume, Bluetooth, Drop In, timer and alarm sounds come
+from the stock APKs (`board.earcon_zip`); the wake sound is the built-in blip (as on `crown`, `SpeechInteractionManager`
+has only an empty `ban_ui_wakesound`, unless a custom WAV is uploaded on the settings page). Android 5.1 is old: its toolbox lacks `sed`, `tr`, `cut`, `head`, `tail`, `wc`, `pkill`,
 `pidof`, `timeout`, `awk`, so the build ships a toybox (`tools/toybox.sh`, `TOYBOX := 1` in `device.mk`) that `main.sh`
 puts on the PATH.
 

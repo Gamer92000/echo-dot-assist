@@ -232,7 +232,7 @@ take() {
     rm -rf $t; return 1
 }
 clock_set() {
-    local t= at= src= up now was d a first ds c who
+    local t= at= src= up now was d a first ds c who arg
     c=$(take clock) || return 0
     read -r t at src < $c; rm -f $c
     read -r up _ < /proc/uptime
@@ -245,7 +245,10 @@ clock_set() {
     ds=$(( ${up%.*} - ${at%.*} ))                   # whole seconds since hassmic had the time
     if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: the time from $who is stale, ignored"; return; fi
     now=$(( t + (ds * 100 + 1${up#*.} - 1${at#*.} + 50) / 100 )) was=$(date +%s)     # 1xx: centiseconds without octal
-    if ! date -u @$now > /dev/null 2>&1 || [ $(( $(date +%s) - now )) -gt 2 ]; then echo "clock: could not be set"; return; fi
+    # Android 5.1's toolbox date takes a bare epoch ("date -u 1767225600"), not "@epoch": with "@" its strtoumax()
+    # parses 0 and sets the clock to 1970-01-01 while exiting 0 (rook, PR #210).  toybox date (Android 6+) takes "@epoch".
+    arg=@$now; case "$(readlink /system/bin/date 2>/dev/null)" in *toolbox*) arg=$now;; esac
+    if ! date -u $arg > /dev/null 2>&1 || { d=$(( $(date +%s) - now )); [ $d -lt -2 ] || [ $d -gt 2 ]; }; then echo "clock: could not be set"; return; fi
     hwclock -w -u 2>/dev/null
     first=; [ "$(getprop hassmic.clock.synced)" = 1 ] || first=1
     setprop hassmic.clock.from $src                 # before .synced: hassmic reads "synced" first, then whose
