@@ -1686,11 +1686,14 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!strcmp(key, "url")) snprintf(tts_url, sizeof tts_url, "%s", val);
         }
     }
-    /* A run can be refused before RUN_START. After a handover, a late abort error can also arrive right after
-     * voice comes back. Wait for RUN_START in that case; an explicit VA_RESPONSE refusal still reaches the core. */
+    /* A run can be refused before RUN_START. After a handover, discard the cancelled run's remaining events
+     * through its RUN_END, or until a new RUN_START. An explicit VA_RESPONSE refusal still reaches the core. */
+    if (cancelled == CANCEL_RESUMING && type != EV_RUN_START) {
+        if (type == EV_RUN_END) cancelled = CANCEL_NONE;
+        return;
+    }
     if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED ||
-        (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR) ||
-        (cancelled == CANCEL_RESUMING && type != EV_RUN_START)) return;
+        (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = CANCEL_NONE;
     if (type == EV_RUN_START) error_ended = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
@@ -2138,7 +2141,14 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (core_voice_is(&proto_esphome))
             while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) core_tts_data(f.data, f.len);
         break;
-    case VA_EVENT:         if (core_voice_is(&proto_esphome)) on_event(p, end); break;
+    case VA_EVENT:
+        if (core_voice_is(&proto_esphome)) on_event(p, end);
+        else if (cancelled == CANCEL_YIELDED && reply_fd == va_fd) {
+            /* Keep track of the cancelled run's end even while Wyoming owns voice. */
+            while (pb_next(&p, end, &f))
+                if (f.field == 1 && f.wire == 0 && f.v == EV_RUN_END) { cancelled = CANCEL_NONE; break; }
+        }
+        break;
     case VA_TIMER_EVENT:   on_timer(p, end); break;
     case VA_ANNOUNCE:      on_announce(p, end); break;
     case VA_CONFIG_REQ:    send_va_config(); break;

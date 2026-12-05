@@ -1703,7 +1703,7 @@ void core_pipeline_finish(void)
     /* Only microWakeWord and a wake word plugin (WAKE_RESET) have a reset now: wake_pryon.c has none.  The 3 s came
      * from Pryon's reset, which lost the "stop" of "<wake word>, stop": kept, so that those two behave as before */
     if (mono_ms() - last_wake_ms > 3000) wake_reset();
-    if (!voice_linked()) barge_in = 0;
+    if (!satellite_running) { barge_in = 0; barge_from = 0; barge_src = 0; }
     choose_voice();
     /* (muted: -w remote's stream too waits for the microphones, mute_update's mics_on) */
     if ((barge_in || !core_local_wake) && satellite_running && !core_muted()) {
