@@ -4,11 +4,11 @@ Base: `laser` (Echo 4th gen, 2020), the same MediaTek MT8512, the same Fire OS `
 build, the same kernel `4.9.77+` and the same ARM32 bionic userland. `cannoli` (Echo Dot 5,
 NAND/UBI/squashfs) is the reference for storage and install class.
 
-Everything below was read on one rooted research unit over adb, **read-only**, on 2026-12-04.
-The commands and their raw output are in `evidence/`; the right-hand column names the file that
-shows each difference. Nothing has been run with `hassmic` on a brownie: this is a prepared
-port, not a tested one. Values that could not be justified from evidence are marked
-**PENDIENTE** rather than guessed.
+Everything below was read on one rooted research unit over adb on 2026-12-04; the commands and
+their raw output are in `evidence/`, and the right-hand column names the file that shows each
+difference. Since then `hassmic` has been built, flashed to that unit's `system_b` and run there:
+"What the unit showed" is what was seen on it, "Still open" is what has not, and the values that
+could not be justified from evidence are marked **PENDIENTE** rather than guessed.
 
 ## `device.conf`, value by value
 
@@ -57,7 +57,7 @@ port, not a tested one. Values that could not be justified from evidence are mar
 | `privacy_input` / `state` / `latch` | same names/path | same | `input_caps.txt`, `misc1.txt` |
 | privacy toggle duration | 2 ms | **50 ms** (`enable-gpio-toggle-duration = 0x32`) | `extra_props.txt`, `users_dt.txt` |
 | `bt_dev` | `/dev/stpbt` 240,0 | `/dev/stpbt` **241,0** | `bt.txt`, `misc1.txt` |
-| `bt_mac` | `/proc/idme/bt_mac_addr` | same | `bt.txt` (`2C71FF6F093B`) |
+| `bt_mac` | `/proc/idme/bt_mac_addr` | same | `bt.txt` (the unit's MAC, redacted there) |
 | `wake_manifest`, `earcon_dir` | same paths | same | `fs.txt` (70 earcon files) |
 | `thermal_type` | `mtktscpu` | same | `thermal.txt` (zone9) |
 | `light_sensor` | TSL2572 `2-0039/iio:device1/calibrated_lux` | same | `thermal.txt` (reads 367) |
@@ -82,9 +82,10 @@ port, not a tested one. Values that could not be justified from evidence are mar
   label instead of relying on generic tmpfs.
 - **LED topology.** 12 single-chip LEDs instead of 24 on two chips; no `ledhven`; stock's
   animations are 12 pixels a frame (`fs.txt`: 206 LED resource files, 30 volume steps).
-  `ring.c` therefore draws 12-pixel frames, and the live ring can only write colour files.
-  Brightness is the PWM `pwmchip0/pwm6` (`led_hal.txt`, `ledhven.txt`), not a chip supply
-  switch.
+  `ring.c` therefore draws 12-pixel frames, and the live ring writes colour files of its own
+  (`/system/etc/hassmic-led-table.json`, the reduced table): on the unit that is enough for the
+  ring to follow Home Assistant's RGB `light` entity. Brightness is the PWM `pwmchip0/pwm6`
+  (`led_hal.txt`, `ledhven.txt`), not a chip supply switch.
 - **LED init evidence conflict.** `led_hal.txt` contains a capture of a ledcontroller init
   file that chowns `is31fl3246:ledmod_*` and `aw21036:ledmod_*` nodes; the file actually
   imported at boot, `/init.ledcontroller.rc` (`ledhven.txt`), chowns the present
@@ -108,90 +109,99 @@ port, not a tested one. Values that could not be justified from evidence are mar
   (`/data` = `ubi0_12`, squashfs `/system`), with a `brownie-initialized` marker. It has not
   run on the unit.
 
-## Build attempt (2026-12-04, this checkout)
+## Build (this checkout)
 
-Commands run from `/home/zarq00/hassmic-brownie`:
+2026-12-04, no NDK yet — the first attempts and their exact errors are kept in the git history of
+this file. What is there now:
 
-1. `make DEVICE=brownie STUBS=1` — failed, no cross toolchain:
+- `toolchain/android-ndk-r21e`, `toolchain/arm-eabi-4.8` and `toolchain/linux-4.9.77` are in
+  place, and `make DEVICE=brownie STUBS=1 all` builds:
 
-   ```text
-   make: /home/zarq00/hassmic-brownie/toolchain/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang: No such file or directory
-   make: *** [Makefile:409: build/brownie/mbedtls/aes.o] Error 127
-   ```
+  ```text
+  build/brownie/hassmic            3235740 B
+  build/brownie/hassmic_rcpi4m.ko   129656 B   vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8
+  ```
 
-   Exit 2. `toolchain/` is empty: the Android NDK r21e is not installed.
+  The module's vermagic is the unit's own (`Linux version 4.9.77+ … #1 SMP PREEMPT`), which is
+  what lets it load at all; `kconfig` turns `CC_STACKPROTECTOR_STRONG` off for it because
+  arm-eabi-gcc 4.8 has no such option, and that is the only deviation.
+- `firmware/brownie/rootfs/system/lib` is still absent, so the non-stub link
+  (`make DEVICE=brownie`) cannot be tried here; `STUBS=1` is what was built and flashed.
+- No `ninja`/`zig` needed: brownie has no Thread radio (`THREAD`/`KMOD_RADIO` unset), so
+  `scripts/otbr-build.sh`/`gprcp-build.sh` are not on its path.
 
-2. `DEVICE=brownie scripts/port-bundle.sh` — failed for the same reason:
+The image that went to the unit was assembled outside this repository (four UBI pieces, each
+with its sha256 declared, `system_b` only); no `system.img` or partition is published or
+reproducible from here, per `docs/07-publishing-policy.md`.
 
-   ```text
-   new update signing key: secrets/update.key (keep it, back it up)
-   no release build of this commit on GitHub, and no Android NDK to build with: devices/brownie/README.md
-   make: /home/zarq00/hassmic-brownie/toolchain/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang: No such file or directory
-   make: *** [Makefile:409: build/brownie/mbedtls/aes.o] Error 127
-   ```
+## What the unit showed (2026-12-05)
 
-   Exit 2. The key pair the script generated (`secrets/update.key`, `secrets/update.pub`) was
-   removed afterwards; it did not exist before this attempt.
+One brownie — serial `G091AA0810620CFJ`, IP `10.0.0.232`, Fire OS NS6575/8349 — rooted through
+Firebreak's preloader window (CVE-2026-46728) and flashed `system_b` from a UBI image whose four
+pieces were checked against pinned sha256 (image `173893a6…bd5c1`, written to `system_b` only).
+It boots `hassmic` from `system_b` with SELinux enforcing and reports, in Home Assistant:
 
-3. `make build/hassmic-host DEVICE=brownie` — **succeeded** (exit 0): `board.c` compiles and
-   links into `build/hassmic-host`. `make host DEVICE=brownie` builds the host binaries but
-   then still requests the ARM object above and exits 2.
+- the wake word (Pryon) and the microphones: the satellite answers voice commands;
+- the speaker, and the light ring as an RGB `light` entity, driven through stock's
+  `ledcontroller` and the reduced table `/system/etc/hassmic-led-table.json` (`ringlive.c`'s
+  64 KiB is why it is reduced: the stock animations do not fit);
+- the settings page on `:28931`, `media_player`, `select` for assistant/stop-words/wake word,
+  and the `sensor` with the page's address;
+- Bluetooth (`bluetooth: scanning (active)` and the passive scan in `boot.log`);
+- Sendspin (`player role active (paired)`, one clock exchange at −5.1 ms round trip 23 ms);
+- Wi-Fi motion: `hassmic_rcpi4m.ko` loaded by `boot.sh`'s loop (`kmod: hassmic_rcpi4m.ko
+  loaded`), hook `nicRxProcessDataPacket+0x6c` in `wlan_mt76x3_sdio`, `/proc/hassmic_rcpi4m`
+  readable with `HOOKED = 1`, and `binary_sensor.…_wi_fi_motion_experimental` in Home
+  Assistant. Survives a reboot; `wifi_motion=on` in `state/config` is what makes main.sh load
+  the module, and it exports `HASSMIC_WIFI_KMOD` before hassmic starts (without that export the
+  daemon says "not available on this Wi-Fi driver" even with the module loaded — this cost us a
+  reboot to notice, since a daemon started by hand from a shell does not have it).
+- the signed OTA push path: `boot.sh` prefers `/data/local/hassmic/ota/`, `ota/tries` 1 → 0
+  once the daemon stays up a minute.
 
-What is missing to build the device bundle:
+Two deviations from "the same as laser", both written down where they belong:
 
-- `toolchain/android-ndk-r21e` (the Makefile's default `NDK`), or a `PREBUILT=1` release of a
-  commit that already contains brownie (none exists);
-- `firmware/brownie/rootfs/system/lib` for a non-stub link (not needed with `STUBS=1`, but the
-  NDK is still required);
-- no `ninja`/`zig` here, but brownie needs neither: it has no Thread radio (`THREAD`/`KMOD_RADIO`
-  unset), so `scripts/otbr-build.sh`/`gprcp-build.sh` are not on its path. `docker` is present
-  but not used by this build.
+- **kconfig**: the unit's config enables `CC_STACKPROTECTOR_STRONG`, which the module toolchain
+  (arm-eabi-gcc 4.8) cannot compile (`unrecognized command line option`). Off for the module;
+  vermagic and the symbol CRCs do not change (the non-module build is unaffected).
+- **factory copy**: `sysinstall factory` refuses with "The boot integration changed: flash a
+  matching firmware image first" because the flashed image's `/init.hassmic.rc` is the
+  hand-patched one (it keeps adb over TCP 5555) while the bundle's is the repository's.
+  Expect this until the image and the bundle come from the same commit; it is not damage.
+  `devices/brownie/README.md` ("Updates") has the detail.
 
-Build command that will work once the NDK is in place: `make DEVICE=brownie` (or
-`make DEVICE=brownie STUBS=1` without firmware), then `DEVICE=brownie scripts/port-bundle.sh`.
+## Still open
 
-## Pending (nothing below may be treated as working)
-
-1. **Firmware file and checksum** for brownie (`FIRMWARE_FILE`, `FIRMWARE_SHA256`): no record
-   found. Needed for any offline builder and for `probe.sh` documentation.
-2. **Cross build**: install NDK r21e at `toolchain/android-ndk-r21e` (and unpack the stock
-   system when the firmware is available), then build the stub and firmware links.
-3. **Install route**: no brownie OS builder, no unlock/root procedure. `INSTALL=cannoli-ubi` is
-   the closest existing class only. `firebreak` has no brownie device; the research unit was
-   rooted beforehand (`su`, `/init.firebreak.rc`), and that route is not documented here.
-4. **First on-device run**: mixer/Pryon, capture/playback, wake word, buttons, mute latch,
-   Bluetooth, calls, settings page, overlay/rollback — all untested.
-5. **Light ring live**: with no `ledhven` and the brightness PWM held at duty 0 by
-   ledcontroller, it is unknown whether colour writes are visible; `board.c` leaves
-   `ring_led_power = NULL`. Test with `scripts/led-probe.sh` on a unit.
-6. **LED permissions**: resolve the `led_hal.txt` vs `/init.ledcontroller.rc` discrepancy
-   (`is31fl3246`/`aw21036` vs `lp5036`); confirm the colour files are ledcontroller's at boot.
-7. **Volume curve**: `board_vol_dot2` stands in; the Dot 4's driver/enclosure differs from the
-   Dot 2's and from laser's. Measure it (`volcurve.c`, `board_vol_brownie`) before shipping.
-8. **Sendspin latency**: 0 → the 70 ms default stands in; measure on the unit.
-9. **Speaker gain**: unset, as laser's: no `tinymix` on the unit and `/system/bin/mixer` aborts
-   without arguments, so the TAS5805M controls were not listed.
-10. **SCO/phone calls**: routes copied from `mixer_paths.xml` (`O00 I07`/`O01 I08`,
-    `O13 I00`/`O14 I01`/`O11 I10`), channels assumed as laser's (play 1, capture 2). Not run;
-    the MT7663 PCM link is the same family but unproven on this board.
-11. **Privacy latch timing**: 50 ms toggle duration is in the device tree; whether a press
-    needs an early notice from `gpio-privacy-button` is unmeasured (`privacy_button` left
-    NULL).
-12. **`prepare.sh`/rollback**: the overlay on squashfs and the two-boot rollback have not run
-    on brownie.
-13. **SELinux**: `sepolicy.rules` was written against the unit's `/sepolicy` (503414 bytes,
-    every type checked in `sepolicy_types.txt`), but `tools/sepolicy-check.sh` has not been run
-    against a brownie policy/firmware pair.
-14. **Alexa service set**: `cmbd` was absent at the sample; confirm on a booted, registered
-    unit whether it ever runs (then add it to `ALEXA_SERVICES`).
-15. **`FIRMWARE_FILE` naming**: Amazon's file names are not derivable from the build id; do not
-    copy laser's pattern (`laser_mt8512`) or cannoli's (no suffix) without a record.
+1. **Firmware file and checksum** for brownie (`FIRMWARE_FILE`, `FIRMWARE_SHA256`): still no
+   record — the unit's incremental is `0013323246980`, but Amazon's file name is not derivable
+   from it. Needed for an offline builder and for `probe.sh` to document a firmware.
+2. **Guided setup**: there is no `devices/brownie/setup.sh`, so `scripts/setup.sh` cannot walk
+   anybody through this model; installation is the README's manual route. This is the line
+   between "runs on my unit" and "supported".
+3. **Rollback to slot A**: `misc_image("a")` + the preloader window is written down (after
+   `bboe/firebreak#211`) but has not been run on this unit; `prepare.sh`'s overlay and the
+   two-boot step-back have not run either.
+4. **Volume curve**: `board_vol_dot2` still stands in. `volcurve.c`/`board_vol_brownie` want a
+   second Echo with `mixcap` beside this one (`tools/vol-curve.py`); not done.
+5. **Whisper**: no model on the unit (`no model, no whisper detection`). It comes from the
+   settings page's "Download from Amazon", which needs the Echo registered to an Amazon account
+   (code-pair login); not tried on brownie.
+6. **Speaker gain** and **SCO/phone calls**: unmeasured, not run (the routes are copied from
+   `mixer_paths.xml`; no `tinymix` on this build).
+7. **Privacy latch timing** (50 ms toggle duration) and the **mute latch**: not measured.
+8. **Alexa service set**: `cmbd` was absent at the sample; confirm on a booted unit.
+9. **SELinux**: the policy loads and the daemon runs enforcing, but `tools/sepolicy-check.sh`
+   has not been run against a brownie policy/firmware pair, and the rules were written against
+   the unit's `/sepolicy` rather than a rebuilt one.
+10. **Plugins**: `PLUGINS=1` and `plugrun` are up with nothing installed; the key material we
+    tried was unreadable, so that route is unproven on brownie.
 
 ## Risks
 
-- **Flashing is one-way.** NAND/UBI A/B with no documented recovery and no brownie loader
-  route: a wrong `system_b` or `boot_b` can leave the unit unbootable. Nothing here authorizes
-  a flash.
+- **Flashing is one-way.** NAND/UBI A/B with no documented recovery: a wrong `system_b` or
+  `boot_b` can leave the unit unbootable. What was done once — four UBI pieces with their
+  sha256 pinned, written to `system_b` only, slot A untouched — worked, and the return to slot A
+  is still untried, so a second unit is not a repeat of a proven procedure.
 - **The mixer is a different build.** The reverse-engineered `libmixerAPI.so` is identical, but
   the daemon's internals (ashmem ring, routes) may differ from laser's; the extra SELinux label
   only covers the known ring. Audio failures would show at the first run, not at build time.
