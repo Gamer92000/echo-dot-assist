@@ -1,0 +1,25 @@
+$ head -c 600 /system/etc/led-resources/volume_step-10.animation; echo; ls /system/etc/led-resources | head -20; cat /proc/idme/ledparams | head -c 300; cat /proc/idme/led_dt_prop|head -c 200
+head: not integer: c
+
+OTA_B_1.animation
+OTA_B_2.animation
+OTA_B_3.animation
+OTA_B_4.animation
+OTA_alert.animation
+active-end.animation
+active-start.animation
+active-talking.animation
+active-talking_listening.animation
+active-thinking.animation
+active_end.animation
+active_start.animation
+active_thinking.animation
+aed_detected.animation
+aed_enabled.animation
+anim_OOBE_start_error.animation
+anim_start_error_looping.animation
+anim_start_error_short.animation
+anim_start_phase1.animation
+anim_start_phase2.animation
+head: not integer: c
+head: not integer: c

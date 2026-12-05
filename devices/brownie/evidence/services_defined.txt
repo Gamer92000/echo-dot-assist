@@ -1,0 +1,38 @@
+cmbd: /init.mt851x_amazon.rc
+otad: /init.mt851x_amazon.rc
+gadgetsd: /init.mt851x_amazon.rc
+oobed_on_press: /system/etc/init/init.oobe.puffin.rc
+oobed_on_no_nw: /system/etc/init/init.oobe.puffin.rc
+oobed_on_boot: /system/etc/init/init.oobe.puffin.rc
+update_engine: /system/etc/init/on_demand_update_engine.rc
+otservice: NOT DEFINED
+connthreadsvc: NOT DEFINED
+zigbeeservice: NOT DEFINED
+btmanagerd: /init.ace.rc
+uxeventd: /system/etc/init/init.uxeventd.rc
+wifisvc: /init.mt851x_amazon.rc
+dacd: /system/etc/init/init.dacd.rc
+ace_otad: /system/etc/init/init.ace.otad.rc
+puffinmrmd: /init.mt851x_amazon.rc
+smarthomed: /system/etc/init/init.smarthomed.rc
+assetmgrd: /init.mt851x_amazon.rc
+trackerd: /system/etc/init/init.trackerd.rc
+neo-coordinator: /system/etc/init/init.neo-service-coordinator.rc
+neo-init: /system/etc/init/init.neo-init.rc
+usagestat_protod: /system/etc/init/ace_usagestat_protod.rc
+provisionerd: /system/etc/init/init.provisionerd.rc
+adepd: /system/etc/init/init.adepd.rc
+sntpd: /init.mt851x_amazon.rc
+time_update: /system/etc/init/sntp_timeupdate.rc
+UdssCampSvc: /system/etc/init/init.udsscamp.rc
+ace_messaging: /init.mt851x_amazon.rc
+ahe: /system/etc/init/ahe_noart.rc
+shs: /system/etc/init/shs.rc
+PowerDaemon: /system/etc/init/PowerDaemon.rc
+logmgr: /system/etc/init/logmgr.rc
+fmonitor: /system/etc/init/init.fmonitor.rc
+aceusagestatd: /system/etc/init/aceusagestatd.rc
+ace_metricd: /system/etc/init/ace_metricd.rc
+177:on property:com.amazon.puffin.PUFFIN_START=1 && property:audio_mixer.init=true
+462:on property:com.amazon.puffin.PUFFIN_START=1
+463:    write /proc/bootprof "INIT: on com.amazon.puffin.PUFFIN_START=1"

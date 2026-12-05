@@ -1,0 +1,57 @@
+$ cat /proc/mtd; ls /sys/class/ubi; for v in /sys/class/ubi/ubi0_*; do echo $v $(cat $v/name); done; ls -l /dev/storage/by-name/; ls -ld /system /system/hassmic /data/local /data
+dev:    size   erasesize  name
+mtd0: 00040000 00040000 "brhgptlk_0"
+mtd1: 000c0000 00040000 "reserve_0"
+mtd2: 00040000 00040000 "brhgptlk_1"
+mtd3: 000c0000 00040000 "reserve_1"
+mtd4: 00040000 00040000 "brhgptlk_2"
+mtd5: 000c0000 00040000 "reserve_2"
+mtd6: 00040000 00040000 "brhgptlk_3"
+mtd7: 1fac0000 00040000 "ubi0"
+ubi0
+ubi0_0
+ubi0_1
+ubi0_10
+ubi0_11
+ubi0_12
+ubi0_2
+ubi0_3
+ubi0_4
+ubi0_5
+ubi0_6
+ubi0_7
+ubi0_8
+ubi0_9
+version
+/sys/class/ubi/ubi0_0 uboot_a
+/sys/class/ubi/ubi0_1 uboot_b
+/sys/class/ubi/ubi0_10 system_b
+/sys/class/ubi/ubi0_11 cache
+/sys/class/ubi/ubi0_12 userdata
+/sys/class/ubi/ubi0_2 tee1
+/sys/class/ubi/ubi0_3 tee2
+/sys/class/ubi/ubi0_4 idme_nand
+/sys/class/ubi/ubi0_5 persist
+/sys/class/ubi/ubi0_6 misc
+/sys/class/ubi/ubi0_7 boot_a
+/sys/class/ubi/ubi0_8 boot_b
+/sys/class/ubi/ubi0_9 system_a
+total 0
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 boot_a -> /dev/ubi0_7
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 boot_b -> /dev/ubi0_8
+lrwxrwxrwx 1 root root 12 1970-01-01 00:00 cache -> /dev/ubi0_11
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 idme_nand -> /dev/ubi0_4
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 misc -> /dev/ubi0_6
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 persist -> /dev/ubi0_5
+lrwxrwxrwx 1 root root 29 2026-12-04 22:21 system -> /dev/storage/by-name/system_b
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 system_a -> /dev/ubi0_9
+lrwxrwxrwx 1 root root 12 1970-01-01 00:00 system_b -> /dev/ubi0_10
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 tee1 -> /dev/ubi0_2
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 tee2 -> /dev/ubi0_3
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 uboot_a -> /dev/ubi0_0
+lrwxrwxrwx 1 root root 11 1970-01-01 00:00 uboot_b -> /dev/ubi0_1
+lrwxrwxrwx 1 root root 12 1970-01-01 00:00 userdata -> /dev/ubi0_12
+ls: /system/hassmic: No such file or directory
+drwxrwx--x 83 system system 5648 1970-01-01 00:00 /data
+drwxr-x--x  3 root   root    224 1970-01-01 00:00 /data/local
+drwxr-xr-x 10 root   root    156 2009-01-01 00:00 /system

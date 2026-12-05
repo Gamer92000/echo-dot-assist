@@ -1,0 +1,18 @@
+$ getprop | grep -i "adb\|usb.config\|tcp"; cat /sys/class/net/wlan0/address; grep -c . /proc/modules; ls /system/vendor/lib/modules 2>&1 | head; ls /system/lib/modules 2>&1|head; getprop ro.secure; getprop ro.debuggable
+2c:71:ff:0a:83:61
+11
+acs_audio_client.ko
+acs_audio_module.symvers
+thermal_module.ko
+voice_dsp_card.ko
+btmtksdio.ko
+dsp_hal.ko
+gspca_main.ko
+mac80211.ko
+mt8512-dsp-hal-pcm.ko
+perf_cpu_info.ko
+perfinfo.ko
+wlan_mt76x3_sdio.ko
+wlan_mt76x3_sdio_prealloc.ko
+0
+1

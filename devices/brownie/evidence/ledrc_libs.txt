@@ -1,0 +1,5 @@
+72
+79:    chown ledcontroller ledcontroller /sys/class/leds/lp5036:ledmod_11/trigger
+/system/lib/libmixerAPI.so
+/system/lib/libopus.so
+/system/lib/libz.so

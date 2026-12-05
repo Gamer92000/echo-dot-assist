@@ -1,0 +1,21 @@
+568:CONFIG_BUILD_ARM_DTB_OVERLAY_IMAGE=y
+569:CONFIG_BUILD_ARM_DTB_OVERLAY_IMAGE_NAMES="laser-mt8512-proto laser-proto laser-hvt laser-hvt1 laser-evt laser-evt1 laser-dvt laser-dvt1 laser-mp-prq brownie-mt8512-nand-proto brownie-mt8518-nand-proto brownie-mt8518-emmc-proto brownie-mt8518-emmc-hvt brownie-mt8512-emmc-proto brownie-mt8512-emmc-hvt brownie-mt8512-emmc-hvt-doe brownie-mt8512-nand-hvt brownie-mt8512-nand-hvt-doe brownie-mt8512-nand-evt brownie-mt8512-nand-evt-delay brownie-mt8512-nand-dvt brownie-mt8512-nand-dvt-no-delay ganache-mt8512-nand-hvt ganache-mt8512-emmc-hvt ganache-mt8512-nand-evt ganache-mt8512-nand-evt-delay ganache-mt8512-nand-dvt ganache-mt8512-nand-dvt-no-delay brownie-mt8512-nand-mp ganache-mt8512-nand-mp"
+1321:# CONFIG_OF_OVERLAY is not set
+1503:# CONFIG_MTK_OVERLAY_ENGINE_SUPPORT is not set
+4476:CONFIG_EXT4_FS_SECURITY=y
+4512:CONFIG_OVERLAY_FS=y
+4549:# CONFIG_TMPFS_XATTR is not set
+4564:CONFIG_UBIFS_FS=y
+4565:CONFIG_UBIFS_FS_ADVANCED_COMPR=y
+4566:CONFIG_UBIFS_FS_LZO=y
+4567:CONFIG_UBIFS_FS_ZLIB=y
+4568:CONFIG_UBIFS_FS_ZSTD=y
+4569:# CONFIG_UBIFS_ATIME_SUPPORT is not set
+4884:CONFIG_SECURITY_SELINUX=y
+4885:CONFIG_SECURITY_SELINUX_BOOTPARAM=y
+4886:CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=1
+4887:# CONFIG_SECURITY_SELINUX_DISABLE is not set
+4888:CONFIG_SECURITY_SELINUX_DEVELOP=y
+4889:CONFIG_SECURITY_SELINUX_AVC_STATS=y
+4890:CONFIG_SECURITY_SELINUX_CHECKREQPROT_VALUE=0
+4909:CONFIG_DEFAULT_SECURITY_SELINUX=y

@@ -1,0 +1,17 @@
+$ grep -E "^(puffin|openthread|ace_otad|ledcontroller|aipc|ace_kvstore|ace_group|davs|ace_maplite|net_bt_stack|vpn|fifteen_four)" /system/etc/passwd /system/etc/group 2>&1 | head; id puffin; grep -rn "service puffin" -A12 /init.project.rc /init.puffin.rc /init.mt8512.puffin.rc 2>&1 | head -30
+grep: /system/etc/passwd: No such file or directory
+grep: /system/etc/group: No such file or directory
+uid=5100(puffin) gid=5100(puffin) groups=5100(puffin), context=u:r:su:s0
+/init.project.rc:9:service puffin /system/bin/PuffinApp /system/etc/AlexaClientSDKConfig.json /system/etc/OverlayAlexaClientSDKConfig.json
+/init.project.rc-10-   class main
+/init.project.rc-11-   user puffin
+/init.project.rc-12-   group aipc davs dbus inet ace_kvstore ace_group drmrpc system audio keystore cache shell ace_maplite
+/init.project.rc-13-   disabled
+/init.project.rc-14-
+/init.project.rc-15-on boot
+/init.project.rc-16-# set usb pid for Brownie (0x2Bx)
+/init.project.rc-17-   setprop ro.vendor.usb.pid.mtp 0x02B1
+/init.project.rc-18-   setprop ro.vendor.usb.pid.mtp.adb 0x02B2
+/init.project.rc-19-   setprop ro.vendor.usb.pid.ptp 0x02B3
+/init.project.rc-20-   setprop ro.vendor.usb.pid.ptp.adb 0x02B4
+/init.project.rc-21-   setprop ro.vendor.usb.pid.adb 0x02B8

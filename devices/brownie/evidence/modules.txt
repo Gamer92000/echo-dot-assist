@@ -1,0 +1,40 @@
+/system/lib/modules/btmtksdio.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/dsp_hal.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/gspca_main.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/mac80211.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/mt8512-dsp-hal-pcm.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/perf_cpu_info.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/perfinfo.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/wlan_mt76x3_sdio.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules/wlan_mt76x3_sdio_prealloc.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/vendor/lib/modules/acs_audio_client.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/vendor/lib/modules/thermal_module.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/vendor/lib/modules/voice_dsp_card.ko vermagic=4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8 
+/system/lib/modules:
+btmtksdio.ko
+dsp_hal.ko
+gspca_main.ko
+mac80211.ko
+mt8512-dsp-hal-pcm.ko
+perf_cpu_info.ko
+perfinfo.ko
+wlan_mt76x3_sdio.ko
+wlan_mt76x3_sdio_prealloc.ko
+
+/system/vendor/lib/modules:
+acs_audio_client.ko
+acs_audio_module.symvers
+thermal_module.ko
+voice_dsp_card.ko
+/system/lib/modules/btmtksdio.ko
+/system/lib/modules/dsp_hal.ko
+/system/lib/modules/gspca_main.ko
+/system/lib/modules/mac80211.ko
+/system/lib/modules/mt8512-dsp-hal-pcm.ko
+/system/lib/modules/perf_cpu_info.ko
+/system/lib/modules/perfinfo.ko
+/system/lib/modules/wlan_mt76x3_sdio.ko
+/system/lib/modules/wlan_mt76x3_sdio_prealloc.ko
+/system/vendor/lib/modules/acs_audio_client.ko
+/system/vendor/lib/modules/thermal_module.ko
+/system/vendor/lib/modules/voice_dsp_card.ko

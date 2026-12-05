@@ -1,0 +1,65 @@
+$ for s in puffin puffinmrmd cmbd dacd smarthomed otad ace_otad update_engine assetmgrd gadgetsd logmgr ace_metricd neo-coordinator neo-init usagestat_protod aceusagestatd trackerd provisionerd adepd sntpd time_update UdssCampSvc fmonitor ace_messaging ahe shs PowerDaemon btmanagerd uxeventd oobed_on_boot oobed_on_press oobed_on_no_nw wifisvc otservice connthreadsvc zigbeeservice ledcontroller mixer; do if getprop | grep -q "init.svc.$s\]"; then echo "$s: $(getprop init.svc.$s)"; else echo "$s: ABSENT"; fi; done; grep -h "^service " /init*.rc /system/etc/init/*.rc | awk "{print \$2}" | sort | tr "\n" " "
+getprop: write: Broken pipe
+puffin: running
+getprop: write: Broken pipe
+puffinmrmd: running
+cmbd: ABSENT
+getprop: write: Broken pipe
+dacd: running
+getprop: write: Broken pipe
+smarthomed: running
+otad: ABSENT
+getprop: write: Broken pipe
+ace_otad: running
+update_engine: ABSENT
+getprop: write: Broken pipe
+assetmgrd: running
+gadgetsd: ABSENT
+getprop: write: Broken pipe
+logmgr: running
+getprop: write: Broken pipe
+ace_metricd: running
+getprop: write: Broken pipe
+neo-coordinator: running
+getprop: write: Broken pipe
+neo-init: running
+getprop: write: Broken pipe
+usagestat_protod: running
+getprop: write: Broken pipe
+aceusagestatd: running
+getprop: write: Broken pipe
+trackerd: running
+getprop: write: Broken pipe
+provisionerd: running
+adepd: stopped
+sntpd: running
+getprop: write: Broken pipe
+time_update: stopped
+getprop: write: Broken pipe
+UdssCampSvc: running
+getprop: write: Broken pipe
+fmonitor: running
+getprop: write: Broken pipe
+ace_messaging: running
+getprop: write: Broken pipe
+ahe: running
+shs: running
+getprop: write: Broken pipe
+PowerDaemon: running
+btmanagerd: running
+getprop: write: Broken pipe
+uxeventd: running
+getprop: write: Broken pipe
+oobed_on_boot: running
+oobed_on_press: ABSENT
+oobed_on_no_nw: ABSENT
+getprop: write: Broken pipe
+wifisvc: running
+otservice: ABSENT
+connthreadsvc: ABSENT
+zigbeeservice: ABSENT
+getprop: write: Broken pipe
+ledcontroller: running
+getprop: write: Broken pipe
+mixer: running
+AcdApiDaemon BTSinkPlayer DMAgent GoogleOtaAgent LocalAutoSvc MPED MtkCodecService NvRAMAgent OperaMaxSystem PowerDaemon UdssCampSvc XoSetCap aal ace_coex_metric ace_eventmgr ace_messaging ace_messaging ace_metricd ace_otad ace_sensorsd acebuttond acedropboxd aceinputmanager acepowerd acethermald aceusagestatd adbd adepd agpsd ahe ahe_firewall aicfd akmd09911 akmd8963 akmd8975 amakit_server ami304d amzn_xo_tool assetmgrd atci_service atci_service atcid-daemon-e atcid-daemon-e atcid-daemon-u atcid-daemon-u audio-daemon audio-daemon avahi-daemon backup_whitelist blemesh_service bluetoothd bmm050d bmm056d boot2_anim_start boot2_anim_stop bootlogoupdater boottrace btmanagerd bugreport bugreportelefony bugreportminimal bugreportplus bugreportremote bugreportwear cmbd cmmb commsd console credmgrsvc dacd davsCheckAsDavs davsCheckAsRoot dbus debuggerd def_firewall demo_d3 devicetype dha_self_test dha_service dhcp6cDNS_wlan0 dhcp6c_PD dhcp6c_wlan0 dhcp_inform dhcpcd-br0 dhcpcd-eth0 dhcpcd-static dhcpcd-wlan0 dhcpcd_bt-pan dhcpcd_p2p dhcpcd_wlan0 dhcpv6_inform dis_p2p_firewall dis_p2p_nat dis_port_frwd disable_rf dnsmasq dumpstate dumpstatez eeroinsided emdlogger1 emdlogger2 emdlogger5 emdlogger6 emsvr emsvr_user en_p2p_firewall en_p2p_nat en_port_frwd enableswap extmdlogger factory-reset featured fetchtoken_reg flash_recovery fmonitor fosflags fr_service fuse_usbotg gadgetsd ged_srv geomagneticd guiext-server healthcheck healthd hotknot_native inloc_service ipod iprenew_p2p iprenew_wlan0 keystore kisd kpoc_charger kvs_util ledcontroller load_seed logd logd-reinit logd-reinitLUI logmgr lpm_on luma_svc mc6420d mc64xxd md_minilog_util mediacodec memsicd memsicd3416x mesh_hostapd mesh_supplicant mindumpstate mixer mnld mobile_log_d mpud6050 mtpd neo-coordinator neo-init netdiag netmgrd nvram_daemon oobe_setup oobed_on_boot oobed_on_no_nw oobed_on_press orientationd otad p2p_supplicant perfhald perfmonitord perfrecoveryd poad post-recovery pppd_btdun pppoe_wlan0 pq program_binary provisionee_svc provisionerd puffin puffinmrmd pwrsvcd qmc5983d quantum racoon rbfota renewdhcp-wlan0 ril-3gddaemon rw_system_check s62xd servicemanager set_memtotal shmd shs shutdown slpd smarthomed sntpd socks5stream start_modem stop_modem store_seed stp_dump system_rollback thermal thermal_manager time_update tokend trackerd ueventd update_engine usagestat_protod uxeventd vold watchdogd wifi2agps wifisvc wipe_fos_flags wmt_launcher wmt_loader wpa_supplicant 

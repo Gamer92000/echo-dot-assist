@@ -1,0 +1,53 @@
+$ ls /proc/asound/card0 /proc/asound/card1; cat /proc/asound/card0/pcm*/info 2>/dev/null | head -5; /system/bin/mixer --help 2>&1 | head -5; ls /system/bin | grep -i "tinymix\|mixer\|alsa"; ls /system/etc | grep -i "audio\|AFE\|asp"; ls /system/vendor/etc/audio-algorithms /system/vendor/etc/audio_param | head -20; find /system /vendor -name "AFE*.cfg" 2>/dev/null | head
+/proc/asound/card0:
+id
+pcm0p
+pcm10c
+pcm11c
+pcm12c
+pcm13p
+pcm1p
+pcm2p
+pcm3p
+pcm4c
+pcm5c
+pcm6c
+pcm7c
+pcm8c
+pcm9c
+
+/proc/asound/card1:
+id
+pcm0c
+pcm1c
+pcm2c
+pcm3c
+pcm4c
+pcm5c
+card: 0
+device: 0
+subdevice: 0
+stream: PLAYBACK
+id: DLM Playback (*)
+Aborted 
+/system/vendor/etc/audio-algorithms:
+AFE.cfg
+DEQ.cfg
+GGEC_Singleton_DEQ.cfg
+GGEC_Tuple_DEQ.cfg
+GTK_Singleton_DEQ.cfg
+GTK_Tuple_DEQ.cfg
+LCHSE_Singleton_DEQ.cfg
+LCHSE_Tuple_DEQ.cfg
+LCH_Singleton_DEQ.cfg
+LCH_Tuple_DEQ.cfg
+MBCL.cfg
+MBCL_throttling_100mW.cfg
+MBCL_throttling_200mW.cfg
+MBCL_throttling_400mW.cfg
+RoomEQ_Corner.cfg
+RoomEQ_Freespace.cfg
+RoomEQ_Wall.cfg
+Singleton_DEQ.cfg
+StandAloneAAModules.cfg
+/system/vendor/etc/audio-algorithms/AFE.cfg

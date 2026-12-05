@@ -1,0 +1,17 @@
+u:object_r:ledcontroller_data_file:s0 /data/ledcontroller
+u:object_r:shell_data_file:s0         /data/local/tmp
+u:object_r:wifi_data_file:s0          /data/misc/wifi
+u:object_r:wpa_socket:s0              /data/misc/wifi/sockets
+u:object_r:system_data_file:s0        /data/system
+u:object_r:system_data_file:s0         @btmtk
+u:object_r:system_data_file:s0         account
+u:object_r:system_data_file:s0         acdapi
+u:object_r:system_data_file:s0         ace
+u:object_r:acedropbox_data_file:s0     acedropbox
+u:object_r:adb_data_file:s0            adb
+u:object_r:adepd_data_file:s0          adepd
+u:object_r:adf_dsp_log:s0              adf_dsp_log
+nodev	overlay
+nodev	ubifs
+0
+ls: /sys/fs/ubifs: No such file or directory

@@ -1,0 +1,46 @@
+$ cat /system/etc/mixer_paths.xml 2>&1 | head -5; ls /system/vendor/etc | head -50; ls /system/etc/AFE.cfg /system/vendor/etc/AFE.cfg; grep -n "TAS5805\|bt-sco" -r /system/vendor/etc/mixer_paths.xml | head -20; ls /sys/class/net; getprop wlan.driver.status; lsmod | head -30
+/system/bin/sh: cat: /system/etc/mixer_paths.xml: No such file or directory
+audio-algorithms
+audio_device.xml
+audio_em.xml
+audio_param
+audio_policy.conf
+custom.conf
+halo
+halo_config
+init
+mixer_paths.xml
+mixer_paths_prq.xml
+mtk_omx_core.cfg
+mtklog-config.prop
+partition_permission.sh
+quantum
+radvd
+recovery.fstab
+slp_conf
+throttle.sh
+ls: /system/etc/AFE.cfg: No such file or directory
+ls: /system/vendor/etc/AFE.cfg: No such file or directory
+ap0
+csi0
+ifb0
+ifb1
+lo
+p2p-p2p0-0
+p2p0
+sit0
+tunl0
+wlan0
+ok
+Module                  Size  Used by
+wlan_mt76x3_sdio     1835990  0 
+voice_dsp_card         98621  3 
+acs_audio_client       40855  1 voice_dsp_card
+mt8512_dsp_hal_pcm     19969  0 
+dsp_hal                22354  1 mt8512_dsp_hal_pcm
+thermal_module         16731  0 
+btmtksdio             231444  1 
+mac80211              673506  1 wlan_mt76x3_sdio
+wlan_mt76x3_sdio_prealloc     2003  1 wlan_mt76x3_sdio
+perf_cpu_info           9166  0 
+perfinfo                3535  0 

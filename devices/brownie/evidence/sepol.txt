@@ -1,0 +1,7 @@
+$ cat /sys/fs/selinux/enforce; ls -l /sepolicy /sepolicy.* /plat_sepolicy* /system/etc/selinux 2>&1|head; ls -ldZ /system/etc/led-resources; grep -c . /sys/fs/selinux/policy 2>&1 | head -1; ps -AZ | grep -E "mixer|ledcontroller|PuffinApp|smarthomed|shmd" | head
+1ls: /sepolicy.*: No such file or directory
+ls: /plat_sepolicy*: No such file or directory
+ls: /system/etc/selinux: No such file or directory
+-rw-r--r-- 1 root root 503414 2009-01-01 00:00 /sepolicy
+drwxr-xr-x 2 root root u:object_r:system_file:s0 6944 2009-01-01 00:00 /system/etc/led-resources
+2014

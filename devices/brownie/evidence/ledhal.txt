@@ -1,0 +1,21 @@
+/system/lib/libacehal_led.so
+driver
+ledcalibenable
+ledpwmmaxlimit
+ledpwmscaling
+leds
+modalias
+name
+of_node
+power
+subsystem
+uevent
+daffef255
+-rw-r--r-- 1 ledcontroller ledcontroller 4096 1970-01-01 00:00 /sys/class/leds/lp5036:ledmod_0/color
+168
+-rw-r--r-- 1 root root 183 2009-01-01 00:00 /system/etc/led-resources/volume_step-10.animation
+led-resources
+led_mute_ring_config.json
+led_mute_ring_config_1.json
+led_mute_ring_config_2.json
+ledlipcconfig.json

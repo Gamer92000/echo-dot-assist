@@ -1,0 +1,43 @@
+$ for z in /sys/class/thermal/thermal_zone*; do echo $z $(cat $z/type); done; ls -d /sys/bus/i2c/devices/2-0039/iio*; ls /sys/bus/i2c/devices/2-0039/iio:device*/ ; cat /sys/bus/i2c/devices/2-0039/iio:device*/calibrated_lux
+/sys/class/thermal/thermal_zone0 therm0_s
+/sys/class/thermal/thermal_zone1 therm1_s
+/sys/class/thermal/thermal_zone10 mtktsAP
+/sys/class/thermal/thermal_zone2 therm2_s
+/sys/class/thermal/thermal_zone3 skin_virtual
+/sys/class/thermal/thermal_zone4 case_virtual
+/sys/class/thermal/thermal_zone5 back_virtual
+/sys/class/thermal/thermal_zone6 cpu_virtual
+/sys/class/thermal/thermal_zone7 cpufilter_virtual
+/sys/class/thermal/thermal_zone8 wifi_temp
+/sys/class/thermal/thermal_zone9 mtktscpu
+/sys/bus/i2c/devices/2-0039/iio:device1
+als_auto_gain_enable
+als_cap_color
+als_gain_index
+calibrated_lux
+calibrated_lux_at_400
+ch0_data
+ch1_data
+dev
+events
+in_illuminance0_calibrate
+in_illuminance0_calibscale_available
+in_illuminance0_input
+in_illuminance0_integration_time
+in_illuminance0_integration_time_available
+in_illuminance0_lux_table
+in_illuminance0_target_input
+in_intensity0_raw
+in_intensity1_raw
+in_intensity_calibbias
+in_intensity_calibscale
+in_intensity_integration_time
+in_intensity_wait_time
+in_intensity_wait_time_enable
+name
+of_node
+power
+power_state
+subsystem
+uevent
+367

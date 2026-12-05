@@ -1,0 +1,36 @@
+== event0
+add device 1: /dev/input/event0
+  name:     "ACCDET"
+  events:
+    SW  (0005): 0007  000d 
+  input props:
+    <none>
+== event1
+add device 1: /dev/input/event1
+  name:     "gpio-privacy-state"
+  events:
+    SW  (0005): 000e 
+  input props:
+    <none>
+== event2
+add device 1: /dev/input/event2
+  name:     "gpio-privacy-button"
+  events:
+    KEY (0001): 0071 
+  input props:
+    <none>
+== event3
+add device 1: /dev/input/event3
+  name:     "gpio-keys"
+  events:
+    KEY (0001): 0072  0073  008a 
+  input props:
+    <none>
+/sys/class/input/input0 ACCDET 13:64
+/sys/class/input/input0/event0
+/sys/class/input/input1 gpio-privacy-state 13:65
+/sys/class/input/input1/event1
+/sys/class/input/input2 gpio-privacy-button 13:66
+/sys/class/input/input2/event2
+/sys/class/input/input3 gpio-keys 13:67
+/sys/class/input/input3/event3
