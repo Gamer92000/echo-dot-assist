@@ -74,7 +74,7 @@ struct proto {
     /* may be NULL: the IPv4 addresses (network order) of Home Assistant's links, at most max: the keyed ones where a
      * device key is set, else every subscribed one (radio.c lets these in) */
     int (*peers)(uint32_t *addr, int max);
-    int (*media_busy)(void);                   /* may be NULL: playback reserved before its first sample */
+    int (*voice_busy)(void);                   /* may be NULL: open turn or reserved playback, lock held */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */

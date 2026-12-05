@@ -1664,8 +1664,8 @@ void core_restart_after(void)
     barge_in = 1; barge_from = 0; barge_src = PLUGIN_REQ_FOLLOW_UP;
 }
 
-/* Only at a pipeline boundary: a pending ESPHome fetch or follow-up still belongs to ESPHome. */
-static int primary_voice_busy(void) { return barge_in || (proto->media_busy && proto->media_busy()); }
+/* Only at a pipeline boundary: an open Assist turn, its follow-up or pending audio still belongs to ESPHome. */
+static int primary_voice_busy(void) { return barge_in || (proto->voice_busy && proto->voice_busy()); }
 
 static void choose_voice(void)
 {
@@ -2907,19 +2907,23 @@ static void *playback_thread(void *arg)
             }
             if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
             break;
-        case Q_STOP:
+        case Q_STOP: {
             if (open) { play_close(!atomic_load(&wyoming_draining)); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
-            atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
+            int cut = atomic_exchange(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
             if (voice->played) voice->played();      /* also without a client: modules reset their state here */
             if (atomic_exchange(&wyoming_draining, 0)) {
                 wake_cut = 0;
                 core_pipeline_finish();
             } else if (wake_cut) wake_cut = 0;       /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
-            else core_pipeline_finish();
+            else if (!cut && voice->voice_busy && voice->voice_busy()) {
+                /* The streamed reply can finish before Assist sends its follow-up and RUN_END. Keep the timeout active. */
+                core_set_state(THINKING);
+            } else core_pipeline_finish();
             pthread_mutex_unlock(&core_lock);
             break;
+        }
         }
         free(it);
     }
@@ -4667,7 +4671,7 @@ static void *capture_thread(void *arg)
             time(NULL) - state_since > PIPELINE_TIMEOUT) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
-            core_pipeline_finish();
+            if (voice_linked() && voice->cancel) quiet_cancel(); else core_pipeline_finish();
         }
         pthread_mutex_unlock(&core_lock);
     }

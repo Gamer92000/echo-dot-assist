@@ -468,6 +468,37 @@ async def dual_esphome_media():
     print("ok   -Y: handover waits for announcements and follow-ups, then rejects ESPHome speaker requests")
 
 
+async def dual_streamed_follow_up():
+    with echo("-Y", "127.0.0.1") as (proc, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, audio):
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/stream.wav"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            assert await until(lambda: logged(log, " -> speaking", secs=0)), "streamed reply did not begin"
+
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                assert await until(lambda: logged(log, "state: speaking -> ", secs=0)), "streamed reply did not finish"
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert not logged(log, "voice: wyoming", secs=0), "Wyoming took voice before the streamed turn ended"
+                assert os.path.getsize(play) == 48000, "the streamed reply did not play in full"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/stream.wav"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                before = len(audio)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 5) == 1, "the streamed turn lost its follow-up"
+                assert await until(lambda: len(audio) > before), "the follow-up did not open the microphone"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert logged(log, "voice: wyoming"), "Wyoming did not take voice after the follow-up"
+                assert os.path.getsize(play) == 48000, "TTS_END replayed the streamed reply"
+    print("ok   -Y: a streamed reply keeps ESPHome voice through RUN_END and its follow-up")
+
+
 async def dual():
     with echo("-Y", "127.0.0.1", "-D") as (proc, play, log):
         reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.2", 0))
@@ -611,6 +642,46 @@ async def dual_lost_follow_up():
     print("ok   -Y: losing the voice subscription drops its follow-up while other ESPHome clients stay connected")
 
 
+async def expect_remote_wake_retry(ha, starts, audio, log):
+    before = len(audio)
+    assert await until(lambda: len(audio) > before), "the resumed run did not start streaming"
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-provider-unavailable"})
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(ha)
+    assert await until(
+        lambda: logged(log, "pipeline: the run failed before any wake word, the next in 1000 ms", secs=0),
+        timeout=0.5,
+    ), "the resumed run's error did not trigger backoff"
+    after_failure = len(audio)
+    await asyncio.sleep(0.25)
+    assert len(audio) == after_failure, "capture continued into the failed resumed run"
+    assert starts.empty(), "the retry skipped backoff"
+    assert await asyncio.wait_for(starts.get(), 5) == 3, "the failed run did not retry"
+
+
+async def dual_completed_wake_turn():
+    with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log):
+        async with esphome_voice() as (ha, starts, audio):
+            assert await asyncio.wait_for(starts.get(), 5) == 3
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+            await sync(ha)
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert not logged(log, "voice: wyoming", secs=0), "Wyoming took over a live ESPHome turn"
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "ESPHome stopped capture before RUN_END"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await receive(client, "run-pipeline")
+                await client.write_event(PauseSatellite().event())
+                assert await asyncio.wait_for(starts.get(), 5) == 3
+                await expect_remote_wake_retry(ha, starts, audio, log)
+    print("ok   -Y: RUN_END hands over without cancelling a completed ESPHome turn")
+
+
 async def dual_resumed_wake_failure(end_while_yielded):
     with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log):
         async with esphome_voice() as (ha, starts, audio):
@@ -634,19 +705,7 @@ async def dual_resumed_wake_failure(end_while_yielded):
                     fail_run("wake-word-timeout")
                     await sync(ha)
 
-                before = len(audio)
-                assert await until(lambda: len(audio) > before), "the resumed run did not start streaming"
-                fail_run("wake-provider-unavailable")
-                await sync(ha)
-                assert await until(
-                    lambda: logged(log, "pipeline: the run failed before any wake word, the next in 1000 ms", secs=0),
-                    timeout=0.5,
-                ), "the resumed run's error did not trigger backoff"
-                after_failure = len(audio)
-                await asyncio.sleep(0.25)
-                assert len(audio) == after_failure, "capture continued into the failed resumed run"
-                assert starts.empty(), "the retry skipped backoff"
-                assert await asyncio.wait_for(starts.get(), 5) == 3, "the failed run did not retry"
+                await expect_remote_wake_retry(ha, starts, audio, log)
     when = "during Wyoming voice" if end_while_yielded else "after handback"
     print(f"ok   -Y: old ESPHome run ends {when}, then failure before RUN_START backs off and retries")
 
@@ -671,9 +730,11 @@ async def main():
     await large_chunk_handback()
     await listener_retry()
     await dual_esphome_media()
+    await dual_streamed_follow_up()
     await dual()
     await dual_remote_wake()
     await dual_lost_follow_up()
+    await dual_completed_wake_turn()
     await dual_resumed_wake_failure(end_while_yielded=True)
     await dual_resumed_wake_failure(end_while_yielded=False)
 

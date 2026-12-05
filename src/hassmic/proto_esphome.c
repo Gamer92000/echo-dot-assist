@@ -188,7 +188,9 @@ static int va_fd = -1;                  /* lock held: voice assistant subscriber
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 /* Lock held. Once a new run is requested, RUN_START separates its events from the cancelled run's. */
 static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED, CANCEL_RESUMING } cancelled;
-static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+static int run_active;                  /* lock held: Home Assistant still owes an end for this run */
+static int turn_open;                   /* lock held: an Assist request, including the time after a streamed reply plays */
+static int tts_expected;                /* lock held: this run already requested its reply audio */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
                                          * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
                                          * PR #195 it was: the new run was stopped and asked for again, two starts each time */
@@ -201,7 +203,7 @@ static void home_subscribe(int c);                   /* zone.home: Home Assistan
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
-static int playback_busy(void) { return atomic_load(&media_busy); }
+static int voice_busy(void) { return turn_open || atomic_load(&media_busy); }
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1597,6 +1599,7 @@ static void start(void)
     else if (cancelled == CANCEL_WAITING) cancelled = CANCEL_RESTARTING;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
+    run_active = 1; turn_open = stt_run;
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
     /* audio settings: neutral.  Home Assistant ignores them today; the gain is applied here (micgain.h), and absent they
      * would read as volume multiplier 0 should it ever start using them */
@@ -1629,8 +1632,11 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 
 static void cancel(void)
 {
-    send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
-    cancelled = CANCEL_WAITING;
+    if (run_active) {
+        send_va(VA_REQUEST, NULL);                             /* start = false: abort */
+        cancelled = CANCEL_WAITING;
+    }
+    run_active = 0; turn_open = 0;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
      * Home Assistant: cut its socket, and let go of it here, or the job would hold media_busy until it notices and
      * refuse the next run's reply (the gap is enough when that comes at once: seen in CI) */
@@ -1661,7 +1667,7 @@ static void played(void)
     if (announcing) { PB(b, 8); pb_uint(&b, 1, 1); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
-    tts_expected = 0;
+    if (!turn_open) tts_expected = 0;           /* a late TTS_END for an open turn must not fetch the same reply again */
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
@@ -1695,7 +1701,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED ||
         (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = CANCEL_NONE;
-    if (type == EV_RUN_START) error_ended = 0;
+    if (type == EV_RUN_START) { error_ended = 0; run_active = 1; turn_open = stt_run; }
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -1706,7 +1712,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }
     }
     switch (type) {
-    case EV_WAKE_END:   core_remote_wake(); break;          /* the wake word was heard in Home Assistant (-w remote) */
+    case EV_WAKE_END:   turn_open = 1; core_remote_wake(); break;    /* the wake word was heard in Home Assistant (-w remote) */
     case EV_STT_START:  core_set_state(LISTENING); break;
     case EV_VAD_END:    core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
     case EV_STT_END:    log_private("transcript: %s", text);
@@ -1724,8 +1730,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
-        if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
-        else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+        run_active = 0; turn_open = 0;
+        if (!atomic_load(&media_busy) && core_state() != SPEAKING) {
+            tts_expected = 0;
+            core_pipeline_finish();
+        } else { core_wake_run_ended(1); core_run_over(); }     /* the reply's run, or one beside it that only listened */
         break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
@@ -1736,7 +1745,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
             cancelled = CANCEL_WAITING; core_run_over(); break;
         }
-        tts_expected = 0;
+        run_active = 0; turn_open = 0; tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
          * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
@@ -2130,12 +2139,18 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (sub && va_fd != reply_fd) cancelled = CANCEL_NONE;
         va_fd = sub ? reply_fd : -1;
-        if (!sub) tts_expected = 0;
+        if (!sub) { run_active = 0; turn_open = 0; tts_expected = 0; }
         core_link(1, sub);
     } break;
     case VA_RESPONSE:
-        if (core_voice_is(&proto_esphome))
-            while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) { fprintf(stderr, "pipeline refused\n"); core_error(); }
+        if (core_voice_is(&proto_esphome)) {
+            while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) {
+                fprintf(stderr, "pipeline refused\n");
+                run_active = 0; turn_open = 0;
+                core_error();
+                break;
+            }
+        }
         break;
     case VA_AUDIO:
         if (core_voice_is(&proto_esphome))
@@ -2143,10 +2158,13 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         break;
     case VA_EVENT:
         if (core_voice_is(&proto_esphome)) on_event(p, end);
-        else if (cancelled == CANCEL_YIELDED && reply_fd == va_fd) {
-            /* Keep track of the cancelled run's end even while Wyoming owns voice. */
-            while (pb_next(&p, end, &f))
-                if (f.field == 1 && f.wire == 0 && f.v == EV_RUN_END) { cancelled = CANCEL_NONE; break; }
+        else if (reply_fd == va_fd) {
+            /* Keep track of the previous run's end even while Wyoming owns voice. */
+            while (pb_next(&p, end, &f)) if (f.field == 1 && f.wire == 0 && f.v == EV_RUN_END) {
+                if (cancelled == CANCEL_YIELDED) cancelled = CANCEL_NONE;
+                error_ended = 0;
+                break;
+            }
         }
         break;
     case VA_TIMER_EVENT:   on_timer(p, end); break;
@@ -2292,8 +2310,10 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
-    else if (!n) core_link(0, 0);
+    if (va_fd == fd) {                 /* the voice assistant's client left: pipelines end */
+        va_fd = -1; run_active = 0; turn_open = 0; tts_expected = 0;
+        core_link(n > 0, 0);
+    } else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     free(buf); free(pt);
     fprintf(stderr, "client disconnected (%d left)\n", n);
@@ -2435,4 +2455,4 @@ static int peers(uint32_t *addr, int max)
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed, peers, .media_busy = playback_busy };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers, .voice_busy = voice_busy };
