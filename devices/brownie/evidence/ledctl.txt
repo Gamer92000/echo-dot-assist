@@ -1,0 +1,14 @@
+$ ps -A | grep -i "led\|mixer\|puffin\|alexa" ; cat /proc/version; ls /sys/class/leds/lp5036:ledmod_0; cat /sys/class/leds/lp5036:ledmod_0/color
+Linux version 4.9.77+ (build@a092fc348fc8) (gcc version 4.9.4 (Linaro GCC 4.9-2017.01) ) #1 SMP PREEMPT Tue Oct 27 01:30:45 UTC 2026
+blue
+brightness
+color
+device
+green
+max_brightness
+power
+red
+subsystem
+trigger
+uevent
+88 24 0

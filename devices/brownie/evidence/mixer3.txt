@@ -1,0 +1,80 @@
+	<!-- route DL3 to GASRC3 -->
+	<ctl name="O48 I20 Switch" value="1" />
+	<ctl name="O49 I21 Switch" value="1" />
+	<!-- default disconnect DL3 to DL SRC -->
+	<ctl name="O20 I20 Switch" value="0" />
+	<ctl name="O21 I21 Switch" value="0" />
+	<!-- LineOut (HPA_GAIN) off -->
+	<ctl name="LineOut_Gain_Enable" value="0" />
+	<!-- DL2 Playback  -->
+	<ctl name="PCM_DL2_IO Switch" value="1" />
+	<ctl name="BE_DL2_IO Switch" value="1" />
+
+	<!-- These are actual sound device specific mixer settings -->
+	<path name="normal-playback speaker">
+		<ctl name="O04 I22 Switch" value="1" />
+		<ctl name="O05 I23 Switch" value="1" />
+	</path>
+
+	<path name="normal-playback headphone">
+		<ctl name="LineOut_Enable" value="1" />
+		<ctl name="O20 I20 Switch" value="1" />
+		<ctl name="O21 I21 Switch" value="1" />
+		<ctl name="LineOut_Mute" value="0" />
+	</path>
+
+	<path name="normal-playback bt-echo-reference">
+		<ctl name="LineOut_Enable" value="0" />
+	</path>
+
+	<path name="normal-playback receiver">
+	</path>
+
+	<path name="normal-playback speaker-and-headphone">
+	</path>
+
+	<path name="normal-playback bt-sco">
+		<ctl name="O00 I07 Switch" value="1" />
+		<ctl name="O01 I08 Switch" value="1" />
+	</path>
+
+	<path name="low-latency-playback speaker">
+	</path>
+
+	<path name="low-latency-playback headphone">
+	</path>
+
+	<path name="low-latency-playback receiver">
+	</path>
+
+	<path name="low-latency-playback speaker-and-headphone">
+	</path>
+
+	<path name="normal-capture builtin-mic">
+	</path>
+
+	<path name="normal-capture headset-mic">
+	</path>
+
+	<path name="normal-capture bt-sco">
+		<ctl name="O13 I00 Switch" value="1" />
+		<ctl name="O14 I01 Switch" value="1" />
+		<ctl name="O11 I10 Switch" value="1" />
+	</path>
+
+	<path name="speaker">
+	</path>
+
+	<path name="headphone">
+	</path>
+
+	<path name="receiver">
+	</path>
+
+	<path name="speaker-and-headphone">
+		<path name="speaker" />
+		<path name="headphone" />
+	</path>
+
+	<path name="digital-mic">
+	</path>

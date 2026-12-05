@@ -1,0 +1,20 @@
+$ getprop ro.product.device; getprop ro.product.model; getprop ro.build.display.id; getprop ro.build.version.release; getprop ro.board.platform; getprop ro.build.fingerprint; getprop ro.product.name; getprop ro.product.manufacturer; id; uname -a; getenforce
+brownie
+AEOBN
+NS6575
+7.1.2
+mt8512
+Amazon/brownie_mt8512_nand/brownie:6.0/NS6575/8349N:user/amz-p,release-keys
+brownie_mt8512_nand
+Amazon
+uid=0(root) gid=0(root) groups=0(root),1004(input),1007(log),1011(adb),1015(sdcard_rw),1028(sdcard_r),3001(net_bt_admin),3002(net_bt),3003(inet),3006(net_bw_stats),3009(readproc) context=u:r:su:s0
+Linux localhost 4.9.77+ #1 SMP PREEMPT Tue Oct 27 01:30:45 UTC 2026 armv7l
+Enforcing
+AEOBN
+brownie_mt8512_nand
+25
+/proc/config.gz
+ls: /system/hassmic: No such file or directory
+ls: /data/local/hassmic: No such file or directory
+total 0
+drwxrwx--x 2 shell shell 232 1970-01-01 00:02 tmp

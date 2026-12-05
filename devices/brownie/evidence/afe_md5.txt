@@ -1,0 +1,2 @@
+1c0006fa4a8fcd2d5338e3e0c35b96c3  /system/vendor/etc/audio-algorithms/AFE.cfg
+b146485673de2a2e47153c821e120c46  /system/vendor/etc/mixer_paths.xml

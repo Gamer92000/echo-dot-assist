@@ -1,0 +1,58 @@
+$ ls /*.rc; tail -5 /init.rc; cat /init.firebreak.rc; ls /system/etc/init 2>&1| head; grep -l PUFFIN_START /*.rc
+/init.ace.rc
+/init.aosp.rc
+/init.build.rc
+/init.common_svc.rc
+/init.connectivity.rc
+/init.environ.rc
+/init.firebreak.rc
+/init.fireos-post.rc
+/init.fireos-pre.rc
+/init.ledcontroller.rc
+/init.modem.rc
+/init.mt8512.puffin.rc
+/init.mt8512.rc
+/init.mt851x.nand.ubi.rc
+/init.mt851x.usb.rc
+/init.mt851x_amazon.rc
+/init.mt851x_storage.rc
+/init.nand.ubi.rc
+/init.perfhald.rc
+/init.perfmonitord.rc
+/init.perfrecoveryd.rc
+/init.project.rc
+/init.puffin.rc
+/init.randomseed.rc
+/init.rc
+/init.recovery.mt8512.rc
+/init.usb.configfs.rc
+/init.usb.rc
+/init.whad_cc.rc
+/meta_init.project.rc
+/ueventd.mt8512.rc
+/ueventd.rc
+import /init.fireos-pre.rc
+# The unmodified stock AOSP init.rc is renamed to init.aosp.rc during
+# compilation for FireOS product configurations. Most target-specific init
+# scripts are recursively imported from this file.
+import /init.aosp.rc
+# Event hooks in this file run after everything else, including base and
+# device-specific init scripts.
+import /init.fireos-post.rc
+
+import /init.firebreak.rc
+on boot
+    setprop service.adb.tcp.port 5555
+    setprop persist.sys.usb.config adb
+    setprop sys.usb.config adb
+PowerDaemon.rc
+ace_metricd.rc
+ace_usagestat_protod.rc
+acedropboxd.rc
+aceusagestatd.rc
+ahe_noart.rc
+aicfd.rc
+aicfmessenger.rc
+amzn_xo_tool.rc
+atrace.rc
+/init.mt851x_amazon.rc

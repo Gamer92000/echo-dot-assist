@@ -1,0 +1,19 @@
+wlan0     driver:
+ enforce power mode 0
+ system power mode: 0
+ls: /dev/trustzone: No such file or directory
+/persist/dha_certificate.pem
+
+crw-rw---- 1 system net_bt_admin 10, 223 1970-01-01 00:00 /dev/uinput
+
+/dev/input:
+total 0
+crw-rw---- 1 root input 13,  64 1970-01-01 00:00 event0
+crw-rw---- 1 root input 13,  65 1970-01-01 00:00 event1
+crw-rw---- 1 root input 13,  66 1970-01-01 00:00 event2
+25
+ls: /system/bin/runas: No such file or directory
+ls: /system/bin/ip: No such file or directory
+/system/bin/ip6tables
+/system/bin/iptables
+/system/bin/iptables-restore

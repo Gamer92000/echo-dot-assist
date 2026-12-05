@@ -1,0 +1,26 @@
+$ ls /system/local/models/keyword/en-US/ALEXA/; ls /system/local/share/earcon/base/ | wc -l; ls /system/etc/led-resources | wc -l; ls /system/etc/led-resources | grep volume_step | wc -l; ls /system/etc/led-resources | grep volume_step | tail -3
+checksum.txt
+cmvn.6khz.mat
+fingerprint-fe.config
+kw.cfg.json
+multiple_fe.json
+nemort_scorer_config.json
+op.cfg.json
+pryon.config
+pryon.manifest
+runtime_stateless_standard.streaming.fixed.int16.onnx
+watermark.cfg.json
+words.shrunk.txt
+70
+206
+30
+volume_step-21.animation
+volume_step-22.animation
+volume_step-23.animation
+volume_step-24.animation
+volume_step-25.animation
+volume_step-26.animation
+volume_step-27.animation
+volume_step-28.animation
+volume_step-29.animation
+volume_step-30.animation

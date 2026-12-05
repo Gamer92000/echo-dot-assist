@@ -1195,7 +1195,12 @@ leds() {
 # (board.c ring_led_color, ring_led_power), the Dots one frame file.  By otatool: toybox's chgrp takes names only, and
 # no stock group is this one (the Dot 3: "chgrp: group '3991': No such file").
 LED_GID=3991
-LED_TABLE=/system/etc/led_mute_ring_config.json; LED_TABLE_COPY=/data/local/hassmic/led-table.json
+# 2026-12-05: /system/etc/hassmic-led-table.json, not the HAL's /system/etc/led_mute_ring_config.json (a link to
+# /data/ledcontroller's).  That one is 119396 B and ringlive.c reads it into a 64 KiB buffer (slurp(table, 1 << 16)):
+# it never parses, the satellite says "light ring live: not here: no brightness table" and Home Assistant gets no
+# colour.  The copy here keeps what ringlive_table reads - cap_color and the lp5036 tables, this Echo's driver - with
+# every pwm as the HAL has it (15562 B), and drops the two other drivers' (is31fl3246, aw21036), which are 67 kB of it.
+LED_TABLE=/system/etc/hassmic-led-table.json; LED_TABLE_COPY=/data/local/hassmic/led-table.json
 led_frame() {
     [ -n "$LED_FRAME" ] || return 0
     local f n=0 bad=0
@@ -1584,7 +1589,11 @@ satellite)
         # bundle from before plugins, PLUGINS=0) the line as it always was, and hassmic has no plugins
         [ "$BIN" = $TRIAL ] && [ ! -x $TRIAL ] && BIN=$D/hassmic      # an update's install took it away (ota_watch)
         PLUG=; [ "${PLUGINS:-1}" = 0 ] || [ ! -x $D/plugrun ] || PLUG="$D/plugrun -L --"
-        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID} \
+        # 2026-12-05: no -Z u:r:hassmic:s0 here.  In that domain the daemon dies with SIGSEGV (rc=139) a second after
+        # "setup:" on a stock unit - an unaudited denial (dontaudit hides it: 0 avc lines with hassmic as the subject,
+        # in permissive too) and permissive on the type alone does not clear it.  As su it runs, which is exactly where
+        # the daemon ran before the type existed.  The type and the file labels stay in the policy for later.
+        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID} \
             $BIN -P ${PROTO:-esphome} $ARGS >> $LOG 2>&1
         say "hassmic exited rc=$?, restart in 3 s" >> $LOG
         # An update whose daemon does not stay up is worse than no update: with hassmic down there is no push port either.

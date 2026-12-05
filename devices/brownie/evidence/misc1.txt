@@ -1,0 +1,76 @@
+$ ls -l /dev/stpbt /dev/gp /proc/idme/bt_mac_addr; ls /proc/idme | head -50; ls /sys/class/input; for i in /sys/class/input/input*; do echo $i $(cat $i/name); done; ls /sys/devices/platform | grep -i priv; ls /sys/devices/platform/gpio-privacy; cat /sys/devices/platform/gpio-privacy/state
+ls: /dev/gp: No such file or directory
+crw-rw---- 1 bluetooth net_bt_stack 241,   0 1970-01-01 00:00 /dev/stpbt
+-r--r--r-- 1 root      root                0 2026-12-04 22:28 /proc/idme/bt_mac_addr
+DKB
+KB
+accel_cal
+alscal
+alsparams
+board_id
+bootcount
+bootmode
+bt_mac_addr
+bt_mfg
+cap_set_index
+charger_det
+dev_flags
+device_hw_rev
+device_type_id
+dss_pub_key
+eth_mac_addr
+ffs_pin
+fos_flags
+kee_flag
+led_dt_prop
+ledparams
+locale
+mac_addr
+mac_addr2
+mac_sec
+manufacturing
+mic_vendor_mix
+miccal.0
+miccal.1
+miccal.2
+miccal.3
+miccal.4
+miccal.5
+miccal.6
+postmode
+product_name
+productid
+productid2
+serial
+speaker_vendor
+spk_gain_trim.0
+spk_vendor_mix
+t_unlock_cert
+t_unlock_code
+unlock_code
+usr_flags
+wifi_mfg
+event0
+event1
+event2
+event3
+input0
+input1
+input2
+input3
+/sys/class/input/input0 ACCDET
+/sys/class/input/input1 gpio-privacy-state
+/sys/class/input/input2 gpio-privacy-button
+/sys/class/input/input3 gpio-keys
+gpio-privacy
+driver
+driver_override
+enable
+input
+modalias
+of_node
+power
+state
+subsystem
+uevent
+0

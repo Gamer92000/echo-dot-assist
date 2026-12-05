@@ -1,0 +1,42 @@
+$ ls -l /sys/class/leds/ | head -40; ls /sys/class/leds | grep -c lp5036; ls -l /sys/class/i2c-dev/i2c-0/device/ ; ls /sys/class/i2c-dev/i2c-0/device/0-0031; ls /sys/class/i2c-dev/i2c-0/device/0-0030; ls -l /sys/class/leds/lp5036:ledmod_0 /sys/class/leds/lp5036:ledmod_11; ls /sys/class/leds/lp5036:ledmod_12
+total 0
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_0 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_0
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_1 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_1
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_10 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_10
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_11 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_11
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_2 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_2
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_3 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_3
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_4 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_4
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_5 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_5
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_6 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_6
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_7 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_7
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_8 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_8
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 lp5036:ledmod_9 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_9
+12
+total 0
+drwxr-xr-x 3 root root    0 2026-12-04 22:27 0-002c
+drwxr-xr-x 4 root root    0 1970-01-01 00:00 0-0031
+--w------- 1 root root 4096 2026-12-04 22:28 delete_device
+lrwxrwxrwx 1 root root    0 2026-12-04 22:28 device -> ../../11007000.i2c
+drwxr-xr-x 3 root root    0 2026-12-04 22:28 i2c-dev
+-r--r--r-- 1 root root 4096 2026-12-04 22:27 name
+--w------- 1 root root 4096 2026-12-04 22:28 new_device
+lrwxrwxrwx 1 root root    0 2026-12-04 22:28 of_node -> ../../../../firmware/devicetree/base/i2c@11007000
+drwxr-xr-x 2 root root    0 2026-12-04 22:28 power
+lrwxrwxrwx 1 root root    0 2026-12-04 22:28 subsystem -> ../../../../bus/i2c
+-rw-r--r-- 1 root root 4096 2026-12-04 22:28 uevent
+driver
+ledcalibenable
+ledpwmmaxlimit
+ledpwmscaling
+leds
+modalias
+name
+of_node
+power
+subsystem
+uevent
+ls: /sys/class/i2c-dev/i2c-0/device/0-0030: No such file or directory
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 /sys/class/leds/lp5036:ledmod_0 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_0
+lrwxrwxrwx 1 root root 0 1970-01-01 00:00 /sys/class/leds/lp5036:ledmod_11 -> ../../devices/platform/11007000.i2c/i2c-0/0-0031/leds/lp5036:ledmod_11
+ls: /sys/class/leds/lp5036:ledmod_12: No such file or directory

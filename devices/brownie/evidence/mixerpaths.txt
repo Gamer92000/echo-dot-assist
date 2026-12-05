@@ -1,0 +1,1 @@
+$ grep -n -i "tas5805\|bt-sco\|O00 I00\|O02 I02" /system/vendor/etc/mixer_paths.xml | head -30; ls /system/lib/hw 2>&1 | grep -i led; ls /system/lib | grep -i "acehal_led\|ledsvc"

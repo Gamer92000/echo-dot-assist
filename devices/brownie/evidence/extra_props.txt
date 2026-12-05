@@ -1,0 +1,6 @@
+$ getprop ro.build.version.incremental; getprop amazon.headless.BOOT_COMPLETED; grep -rn "BOOT_COMPLETED" /system/etc/init/stop_animation_noart.rc
+0013323246980
+
+12:on property:amazon.headless.BOOT_COMPLETED=1
+$ od -An -tx1 /proc/device-tree/gpio-privacy/enable-gpio-toggle-duration
+ 00 00 00 32

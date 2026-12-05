@@ -1,0 +1,68 @@
+$ cat /proc/asound/cards; cat /proc/asound/pcm; ls -l /dev/snd; ls /sys/bus/i2c/devices; for d in /sys/bus/i2c/devices/*; do echo $d $(cat $d/name); done
+ 0 [mtsndcard      ]: mt-snd-card - mt-snd-card
+                      mt-snd-card
+ 1 [sndvoicedspcard]: snd-voice-dsp-c - snd-voice-dsp-card
+                      snd-voice-dsp-card
+00-00: DLM Playback (*) :  : playback 1
+00-01: DL2 Playback (*) :  : playback 1
+00-02: DL3 Playback (*) :  : playback 1
+00-03: DL6 Playback (*) :  : playback 1
+00-04: UL2 Capture (*) :  : capture 1
+00-05: UL3 Capture (*) :  : capture 1
+00-06: UL4 Capture (*) :  : capture 1
+00-07: UL5 Capture (*) :  : capture 1
+00-08: UL8 Capture (*) :  : capture 1
+00-09: UL9 Capture (*) :  : capture 1
+00-10: UL10 Capture (*) :  : capture 1
+00-11: UL1 Capture (*) :  : capture 1
+00-12: HOSTLESS_VA (*) :  : capture 1
+00-13: HOSTLESS_PLAYBACK (*) :  : playback 1
+01-00: DSP_ASR_STREAM voice-dsp-soc-dummy-dai-0 :  : capture 1
+01-01: DSP_VOIP_STREAM voice-dsp-soc-dummy-dai-1 :  : capture 1
+01-02: DSP_TD_STREAM voice-dsp-soc-dummy-dai-2 :  : capture 1
+01-03: DSP_DEBUG_STREAM voice-dsp-soc-dummy-dai-3 :  : capture 1
+01-04: DSP_DC_STREAM voice-dsp-soc-dummy-dai-4 :  : capture 1
+01-05: DSP_USBB_STREAM voice-dsp-soc-dummy-dai-5 :  : capture 1
+total 0
+crw-rw---- 1 system audio 116,   2 2026-12-04 22:21 controlC0
+crw-rw---- 1 system audio 116,  17 2026-12-04 22:21 controlC1
+crw-rw---- 1 system audio 116,   3 2026-12-04 22:21 pcmC0D0p
+crw-rw---- 1 system audio 116,  13 2026-12-04 22:21 pcmC0D10c
+crw-rw---- 1 system audio 116,  14 2026-12-04 22:21 pcmC0D11c
+crw-rw---- 1 system audio 116,  15 2026-12-04 22:21 pcmC0D12c
+crw-rw---- 1 system audio 116,  16 2026-12-04 22:21 pcmC0D13p
+crw-rw---- 1 system audio 116,   4 2026-12-04 22:21 pcmC0D1p
+crw-rw---- 1 system audio 116,   5 2026-12-04 22:21 pcmC0D2p
+crw-rw---- 1 system audio 116,   6 2026-12-04 22:21 pcmC0D3p
+crw-rw---- 1 system audio 116,   7 2026-12-04 22:21 pcmC0D4c
+crw-rw---- 1 system audio 116,   8 2026-12-04 22:21 pcmC0D5c
+crw-rw---- 1 system audio 116,   9 2026-12-04 22:21 pcmC0D6c
+crw-rw---- 1 system audio 116,  10 2026-12-04 22:21 pcmC0D7c
+crw-rw---- 1 system audio 116,  11 2026-12-04 22:21 pcmC0D8c
+crw-rw---- 1 system audio 116,  12 2026-12-04 22:21 pcmC0D9c
+crw-rw---- 1 system audio 116,  18 2026-12-04 22:21 pcmC1D0c
+crw-rw---- 1 system audio 116,  19 2026-12-04 22:21 pcmC1D1c
+crw-rw---- 1 system audio 116,  20 2026-12-04 22:21 pcmC1D2c
+crw-rw---- 1 system audio 116,  21 2026-12-04 22:21 pcmC1D3c
+crw-rw---- 1 system audio 116,  22 2026-12-04 22:21 pcmC1D4c
+crw-rw---- 1 system audio 116,  23 2026-12-04 22:21 pcmC1D5c
+crw-rw---- 1 system audio 116,   1 1970-01-01 00:00 seq
+crw-rw---- 1 system audio  14,   1 1970-01-01 00:00 sequencer
+crw-rw---- 1 system audio  14,   8 1970-01-01 00:00 sequencer2
+crw-rw---- 1 system audio 116,  33 1970-01-01 00:00 timer
+0-002c
+0-0031
+1-0062
+2-0039
+2-004c
+i2c-0
+i2c-1
+i2c-2
+/sys/bus/i2c/devices/0-002c tas5805m
+/sys/bus/i2c/devices/0-0031 lp5036
+/sys/bus/i2c/devices/1-0062 mt6395-regulator
+/sys/bus/i2c/devices/2-0039 tsl2572
+/sys/bus/i2c/devices/2-004c tlv320adc5140
+/sys/bus/i2c/devices/i2c-0 i2c-mt65xx
+/sys/bus/i2c/devices/i2c-1 i2c-mt65xx
+/sys/bus/i2c/devices/i2c-2 adsp-i2c

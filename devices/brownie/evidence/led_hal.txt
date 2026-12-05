@@ -1,0 +1,192 @@
+---
+226
+# Brownie ledcontroller init config
+
+on post-fs
+    # On Brownie 8512, PWM Channel 6 Controls the LED Brightness PWM
+    write /sys/class/pwm/pwmchip0/export "6"
+
+on boot
+
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_1/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_1/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_1/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_1/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_1/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_1/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_2/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_2/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_2/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_2/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_2/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_2/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_3/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_3/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_3/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_3/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_3/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_3/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_4/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_4/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_4/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_4/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_4/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_4/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_5/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_5/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_5/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_5/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_5/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_5/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_6/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_6/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_6/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_6/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_6/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_6/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_7/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_7/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_7/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_7/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_7/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_7/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_8/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_8/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_8/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_8/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_8/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_8/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_9/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_9/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_9/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_9/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_9/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_9/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_10/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_10/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_10/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_10/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_10/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_10/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_11/color
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_11/red
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_11/green
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_11/blue
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_11/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_11/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/is31fl3246:ledmod_0/device/global_current
+
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_1/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_1/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_1/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_1/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_1/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_1/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_2/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_2/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_2/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_2/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_2/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_2/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_3/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_3/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_3/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_3/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_3/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_3/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_4/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_4/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_4/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_4/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_4/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_4/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_5/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_5/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_5/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_5/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_5/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_5/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_6/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_6/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_6/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_6/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_6/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_6/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_7/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_7/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_7/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_7/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_7/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_7/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_8/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_8/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_8/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_8/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_8/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_8/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_9/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_9/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_9/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_9/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_9/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_9/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_10/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_10/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_10/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_10/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_10/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_10/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_11/color
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_11/red
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_11/green
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_11/blue
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_11/brightness
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_11/trigger
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/device/global_current
+    chown ledcontroller ledcontroller /sys/class/leds/aw21036:ledmod_0/device/whitebalance
+
+    # On Brownie 8512, PWM Channel 6 Controls the LED Brightness PWM
+    chown ledcontroller ledcontroller /sys/class/pwm/pwmchip0/pwm6/period
+    chown ledcontroller ledcontroller /sys/class/pwm/pwmchip0/pwm6/duty_cycle
+    chown ledcontroller ledcontroller /sys/class/pwm/pwmchip0/pwm6/enable
+
+on post-fs-data
+    mkdir /data/ledcontroller 0760 ledcontroller ledcontroller
+    chown ledcontroller aipc /data/ledcontroller
+    chown ledcontroller aipc /system/etc/led_mute_ring_config_1.json
+    chown ledcontroller aipc /system/etc/led_mute_ring_config_2.json
+    chown --reference=/system/etc/led_mute_ring_config.json /data/ledcontroller/led_mute_ring_config.json
+
+on property:ledcontroller.restart=1
+    restart ledcontroller
+
+---
+---
+total 0
+-r--r--r-- 1 root          root          4096 2026-12-04 22:29 capture
+-rw-r--r-- 1 ledcontroller ledcontroller 4096 2026-12-04 22:21 duty_cycle
+-rw-r--r-- 1 ledcontroller ledcontroller 4096 2026-12-04 22:21 enable
+-rw-r--r-- 1 ledcontroller ledcontroller 4096 2026-12-04 22:21 period
+-rw-r--r-- 1 root          root          4096 2026-12-04 22:29 polarity
+drwxr-xr-x 2 root          root             0 2026-12-04 22:29 power
+-rw-r--r-- 1 root          root          4096 2026-12-04 22:29 uevent
+40000
+643
+1
+daffef6c7e76187
+/system/etc/AlexaClientSDKConfig.json
+lp5036:ledmod_0
+lp5036:ledmod_1
+lp5036:ledmod_10

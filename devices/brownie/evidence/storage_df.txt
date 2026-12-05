@@ -1,0 +1,24 @@
+Filesystem     1K-blocks   Used Available Use% Mounted on
+/dev/ubi0_12      183524   3228    180296   2% /data
+/dev/ubi0_11        1396     32      1364   3% /cache
+/dev/ubi0_5         1164     76      1088   7% /persist
+/dev/root         111744 111744         0 100% /
+ringled0:ledcalibparams:1 0x006c7e76 0x00daffef
+1,0xA7,0x7F
+ubi0_10 124944384
+ubi0_11 5079040
+ubi0_12 203923456
+ubi0_5 5079040
+driver
+ledcalibenable
+ledpwmmaxlimit
+ledpwmscaling
+leds
+modalias
+name
+of_node
+power
+subsystem
+uevent
+
+mt8512
