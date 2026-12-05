@@ -48,7 +48,7 @@ static void start(void)
     }
     snprintf(data, sizeof data,
              "{\"start_stage\":\"%s\",\"end_stage\":\"tts\",\"restart_on_end\":false%s}",
-             core_local_wake ? "asr" : "wake", wake);
+             (core_local_wake || core_follow_up()) ? "asr" : "wake", wake);
     send_event("run-pipeline", data, NULL, 0);
 }
 

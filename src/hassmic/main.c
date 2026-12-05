@@ -1579,12 +1579,19 @@ static void mics_off(void)
     fprintf(stderr, "muted: the stream to Home Assistant stopped\n");
 }
 
+/* Lock held. Duplex can listen during a reply as soon as the microphone is available again. */
+static int remote_wake_can_resume(void)
+{
+    return !core_local_wake && !core_muted() && !atomic_load(&streaming) &&
+           (state == IDLE || (state == SPEAKING && voice_duplex() && !atomic_load(&flush_playback)));
+}
+
 /* Lock held, unmuted: -w remote's stream again, as when the link comes up (core_link) or beside a reply (wake_listen).
  * Nothing else: a request is started again by the wake word or the button, as stock's */
 static void mics_on(void)
 {
-    if (core_local_wake || atomic_load(&streaming) || !satellite_running) return;
-    if (state == IDLE) pipeline_start(0, 0); else wake_listen();
+    if (!satellite_running) return;
+    if (remote_wake_can_resume()) pipeline_start(0, 0); else wake_listen();
 }
 
 static void mute_update(int was, int sound)   /* lock held: ring, sound + Home Assistant follow the effective state */
@@ -1730,7 +1737,7 @@ void core_link(int up, int ready)
     if (voice != proto) return;
     satellite_running = primary_ready; link_paused = 0;
     if (!satellite_running) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
-    else if (!was && !core_local_wake && state == IDLE && !core_muted()) pipeline_start(0, 0);
+    else if (!was && remote_wake_can_resume()) pipeline_start(0, 0);
 }
 
 /* Home Assistant's standalone Wyoming mute switch pauses the microphone. The link stays open and any reply owns the

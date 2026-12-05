@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerInfo, VoiceAssistantEventType as Ev
 from esphome_common import Handler, sync, until
-from webclient import wait_port
+from webclient import Browser, wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
 from wyoming.event import Event
@@ -142,15 +142,16 @@ async def one(duplex, secondary=False):
                   f"microphone chunks before {before}, while speaking {during}, new turns {runs}")
 
 
-async def button(secondary=False):
+async def button(secondary=False, remote=False):
     """-D: the action button (SIGUSR2) during a reply cuts it, as without -D: played long before the reply's 4 s, a new run"""
-    with echo(*wyoming_args(duplex=True, secondary=secondary)) as (proc, play, log):
+    with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote" if remote else "local") as (proc, _, _):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
             await client.write_event(RunSatellite().event())
-            await client.write_event(Event("ping"))
-            await receive(client, "pong")
-            proc.send_signal(signal.SIGUSR1)
-            while not RunPipeline.is_type((await asyncio.wait_for(client.read_event(), 5)).type): pass
+            if not remote:
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                proc.send_signal(signal.SIGUSR1)
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == ("wake" if remote else "asr")
             await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
             for _ in range(40):                                  # 4 s of reply, sent at once
                 await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 10)).event())
@@ -158,19 +159,23 @@ async def button(secondary=False):
             await asyncio.sleep(0.5)
             t0 = asyncio.get_running_loop().time()
             proc.send_signal(signal.SIGUSR2)
-            played = run = False
+            played, run = False, None
             async def loop():
                 nonlocal played, run
                 while not (played and run):
                     ev = await client.read_event()
                     assert ev is not None, "connection closed"
                     if Played.is_type(ev.type): played = True
-                    if RunPipeline.is_type(ev.type): run = True
+                    if RunPipeline.is_type(ev.type): run = ev.data
             try: await asyncio.wait_for(loop(), 2)
             except asyncio.TimeoutError: pass
             assert played, "-D: the button did not cut the reply"
             assert run, "-D: no new run after the button cut the reply"
-            print(f"ok   {'-Y -D' if secondary else '-D'}: the button cut the reply and a new turn began "
+            assert run["start_stage"] == "asr", f"the button did not start at ASR: {run}"
+            if remote: assert "wake_word_name" not in run, f"the button reported a wake word: {run}"
+            opts = "-Y -D" if secondary else "-D"
+            if remote: opts += " -w remote"
+            print(f"ok   {opts}: the button cut the reply and a new turn began "
                   f"after {asyncio.get_running_loop().time() - t0:.2f}s")
 
 
@@ -310,6 +315,38 @@ async def pause_standalone_reply(duplex):
             assert await mic_chunks_during(client, 0.2) == (0, False, 0), "capture resumed after the reply while paused"
     when = "during duplex streaming" if duplex else "after audio-stop"
     print(f"ok   Wyoming: pause {when} stops capture and lets playback finish")
+
+
+async def resume_duplex_reply(soft_mute):
+    web = PORT + 2
+    with echo("-P", "wyoming", "-D", "-w", "remote", "-W", str(web)) as (proc, play, _):
+        if soft_mute:
+            wait_port(web)
+            page = Browser(web)
+            assert page.login_with_button(proc), "could not open the settings page"
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "reply did not play"
+
+            if soft_mute: assert page.set(mute="on")["applied"] == 1
+            else: await client.write_event(PauseSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            assert await mic_chunks_during(client, 0.2) == (0, False, 0), "capture remained active while muted"
+
+            if soft_mute: assert page.set(mute="off")["applied"] == 1
+            else: await client.write_event(RunSatellite().event())
+            run = await asyncio.wait_for(receive(client, "run-pipeline", reject="played"), 1)
+            assert run.data["start_stage"] == "wake", run.data
+            await asyncio.wait_for(receive(client, "audio-chunk", reject="played"), 1)
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="error")
+            assert os.path.getsize(play) == 2 * (RATE // 5), "the reply was cut short on resume"
+    action = "soft unmute" if soft_mute else "run-satellite"
+    print(f"ok   Wyoming: {action} resumes duplex capture before audio-stop")
 
 
 async def reply_error(remote, secondary=False):
@@ -729,6 +766,7 @@ async def main():
     await one(duplex=True, secondary=True)
     await button()
     await button(secondary=True)
+    await button(remote=True)
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
@@ -736,6 +774,8 @@ async def main():
     await paused_playback(secondary=True)
     await pause_standalone_reply(duplex=False)
     await pause_standalone_reply(duplex=True)
+    await resume_duplex_reply(soft_mute=False)
+    await resume_duplex_reply(soft_mute=True)
     await reply_error(remote=False)
     await reply_error(remote=True, secondary=True)
     await pause_reply()
