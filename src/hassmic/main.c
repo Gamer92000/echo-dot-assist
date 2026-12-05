@@ -4756,21 +4756,23 @@ int main(int argc, char **argv)
         case 'Y':
             if (inet_pton(AF_INET, optarg, &wyoming_peer) != 1 || !wyoming_peer.s_addr ||
                 wyoming_peer.s_addr == INADDR_BROADCAST || IN_MULTICAST(ntohl(wyoming_peer.s_addr))) {
-                fprintf(stderr, "-Y: expected the Wyoming client's unicast IPv4 address\n"); return 2;
+                fprintf(stderr, "-Y: expected the Wyoming client's unicast IPv4 address, ignored\n");
+                wyoming_peer.s_addr = 0;
             }
             break;
         case 'T': { char tok[160]; sendspin_init(); sendspin_pairing_token(tok, sizeof tok); puts(tok); return 0; }
-        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D]\n"); return 2;
+        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] [-Y peer]\n"); return 2;
+    }
+    core_port = port ? port : proto->port;
+    if (wyoming_peer.s_addr && (proto != &proto_esphome || core_port == proto_wyoming.port)) {
+        fprintf(stderr, "-Y: needs ESPHome on a port other than %d, ignored\n", proto_wyoming.port);
+        wyoming_peer.s_addr = 0;
     }
     if (duplex && proto != &proto_wyoming && !wyoming_peer.s_addr) {
         /* ESPHome: Home Assistant's run has finished listening once its reply plays, and the open stream would keep
          * wake_listen (-w remote) from starting the run that lets the wake word cut the reply */
         fprintf(stderr, "-D: Wyoming only, ignored\n");
         duplex = 0;
-    }
-    core_port = port ? port : proto->port;
-    if (wyoming_peer.s_addr && (proto != &proto_esphome || core_port == proto_wyoming.port)) {
-        fprintf(stderr, "-Y: needs ESPHome on a port other than %d\n", proto_wyoming.port); return 2;
     }
     voice = proto;
     if (!core_name) name_make();
@@ -4914,12 +4916,12 @@ int main(int argc, char **argv)
     if (core_web_port && web_start(core_web_port, &web_hooks)) { fprintf(stderr, "web: not available\n"); core_web_port = 0; }
     pf_start(core_web_port);            /* the plugin index's revocation list: daily, and between the Echos (plugin_fetch.c) */
 
-    int ls = net_listen(core_port);
-    if (ls < 0) { perror("listen"); return 1; }
     static const struct netaddr_hooks na_hooks = { na_peers, sizeof na_peers / sizeof na_peers[0], na_announce };
     netaddr_start(&na_hooks);
     if (wyoming_peer.s_addr && wyoming_listen(wyoming_peer.s_addr))
         fprintf(stderr, "Wyoming: second listener unavailable (%s)\n", strerror(errno));
+    int ls = net_listen(core_port);
+    if (ls < 0) { perror("listen"); return 1; }
     fprintf(stderr, "hassmic " VERSION " (" BUILD ") %s on %d, wake=%s\n", proto->id, core_port, core_local_wake ? "local" : "remote");
     if (ota_port) { pthread_t st; if (!pthread_create(&st, NULL, selftest_thread, NULL)) pthread_detach(st); }
     while (!atomic_load(&quit)) {

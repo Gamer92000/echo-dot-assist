@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <time.h>
 #include "board.h"
 #include "logread.h"
@@ -188,6 +189,17 @@ static void handle(const struct wy_event *ev, int dual)
     pthread_mutex_unlock(&core_lock);
 }
 
+static int wait_readable(int fd)
+{
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    while (!core_quitting()) {
+        int r = poll(&p, 1, 250);
+        if (r > 0) return 1;
+        if (r < 0 && errno != EINTR) return 0;
+    }
+    return 0;
+}
+
 static void serve_client(int fd, int dual)
 {
     struct wy_reader rd; static struct wy_event ev;
@@ -199,7 +211,7 @@ static void serve_client(int fd, int dual)
     pthread_mutex_unlock(&core_lock);
     fprintf(stderr, "client connected\n");
 
-    while (wy_read(&rd, &ev) > 0) handle(&ev, dual);
+    while (wait_readable(fd) && wy_read(&rd, &ev) > 0) handle(&ev, dual);
 
     pthread_mutex_lock(&core_lock);
     client = -1;
@@ -211,15 +223,31 @@ static void serve_client(int fd, int dual)
 
 static void serve(int fd) { serve_client(fd, 0); }
 
+static int allowed_client(int fd)
+{
+    struct sockaddr_in addr = {0}; socklen_t len = sizeof addr;
+    if (!getpeername(fd, (struct sockaddr *)&addr, &len) && addr.sin_family == AF_INET &&
+        addr.sin_addr.s_addr == allowed_peer) return 1;
+
+    static time_t last_rejected;
+    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+    if (!last_rejected || now.tv_sec - last_rejected >= 10) {
+        char ip[INET_ADDRSTRLEN] = "unknown";
+        if (addr.sin_family == AF_INET) inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof ip);
+        fprintf(stderr, "Wyoming: port %d rejected %s, expected the peer set by -Y\n", proto_wyoming.port, ip);
+        last_rejected = now.tv_sec ? now.tv_sec : 1;
+    }
+    return 0;
+}
+
 static void *listen_thread(void *arg)
 {
     int ls = (int)(long)arg;
-    for (;;) {
-        struct sockaddr_in addr; socklen_t len = sizeof addr;
+    while (!core_quitting()) {
+        if (ls >= 0 && !wait_readable(ls)) break;
         int fd = net_accept_kept(&ls, proto_wyoming.port, "Wyoming");
         if (fd < 0) continue;
-        if (!getpeername(fd, (struct sockaddr *)&addr, &len) && addr.sin_family == AF_INET &&
-            addr.sin_addr.s_addr == allowed_peer) {
+        if (!core_quitting() && allowed_client(fd)) {
             net_client_timeouts(fd);
             netaddr_link(fd, 1);
             serve_client(fd, 1);
@@ -227,19 +255,19 @@ static void *listen_thread(void *arg)
         }
         close(fd);
     }
+    if (ls >= 0) close(ls);
     return NULL;
 }
 
 int wyoming_listen(uint32_t peer)
 {
     int ls = net_listen(proto_wyoming.port);
-    if (ls < 0) return -1;
     pthread_t thread;
     allowed_peer = peer;
     int err = pthread_create(&thread, NULL, listen_thread, (void *)(long)ls);
-    if (err) { close(ls); errno = err; return -1; }
+    if (err) { if (ls >= 0) close(ls); errno = err; return -1; }
     pthread_detach(thread);
-    fprintf(stderr, "Wyoming: listening on %d for the configured peer\n", proto_wyoming.port);
+    if (ls >= 0) fprintf(stderr, "Wyoming: listening on %d for the configured peer\n", proto_wyoming.port);
     return 0;
 }
 
