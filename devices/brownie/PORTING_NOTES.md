@@ -18,8 +18,8 @@ could not be justified from evidence are marked **PENDIENTE** rather than guesse
 | `MODEL_NUMBER` | `L4S3RE` | `B7W64E` | `devices/MODELS.md` | the unit reports `ro.product.model=AEOBN`, an internal name |
 | `PRODUCT` | `laser` | `brownie` | `props.txt` | `ro.product.device` |
 | `FIRMWARE_ID` | `NS6575` | `NS6575` | `props.txt` | same build; fingerprint `brownie_mt8512_nand` |
-| `FIRMWARE_FILE` | laser's `.bin` | *(empty)* | `extra_props.txt` | **PENDIENTE**: no brownie OTA file identified/published. Incremental is `0013323246980`, the same as laser's, but the file name is not evidenced and is not guessed |
-| `FIRMWARE_SHA256` | laser's hash | *(empty)* | — | **PENDIENTE**, same reason |
+| `FIRMWARE_FILE` | laser's `.bin` | `update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin` | `extra_props.txt` + FTVDB | the record for build `0013323246980`, the incremental the unit reports (see "Firmware") |
+| `FIRMWARE_SHA256` | laser's hash | `8e928cc7…d59f5` | — | hashed here from the downloaded file; md5 `799f78eebae48b3002cc92299861a88d` is FTVDB's, and it matched |
 | `DEFAULT_ARGS` | `""` | `""` | — | no model-specific arguments |
 | `PROBE_FILES` | 5 files | same 5 names | `probe.md5`, `bins.txt`, `stock_sysroot_md5.txt` | names are the same; three of the five files differ (below) |
 | `INSTALL` | `laser-emmc` | `cannoli-ubi` | `storage.txt`, `mtd.txt` | brownie is NAND + UBI + squashfs, not eMMC/ext4. `cannoli-ubi` is the only existing UBI/SquashFS class; it is a **placeholder**, not a tested brownie route |
@@ -99,8 +99,8 @@ could not be justified from evidence are marked **PENDIENTE** rather than guesse
   is read-only and gets the overlay on `/data` from `prepare.sh`. No eMMC, no GPT, no ext4
   system image: laser's `laser-emmc` route does not apply.
 - **Firmware identity.** Same `NS6575`/8349 build and incremental `0013323246980`
-  (`extra_props.txt`), but no
-  published brownie OTA file is known, so the firmware pin is incomplete.
+  (`extra_props.txt`), and the file is known now: see "Firmware" below. Its `system` is the
+  squashfs this port's system partition holds, and the five `PROBE_FILES` md5s match the unit's.
 - **Setup services/state.** `cmbd`, `otad`, `gadgetsd`, `adepd`, `time_update`,
   `oobed_on_press`, `oobed_on_no_nw` were not running at the sample; their init definitions
   exist, and `device.conf` keeps only the ones that need stopping if they do start (except
@@ -134,6 +134,38 @@ The image that went to the unit was assembled outside this repository (four UBI 
 with its sha256 declared, `system_b` only); no `system.img` or partition is published or
 reproducible from here, per `docs/07-publishing-policy.md`.
 
+## Firmware
+
+The pinned file is FTVDB's record for this build (uploaded 2026-10-27, md5
+`799f78eebae48b3002cc92299861a88d`), downloaded from Amazon's CDN on 2026-12-05:
+128681684 bytes, `update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin`,
+sha256 `8e928cc7f1897642e2031078fd2ddb02d32b4799f6eb88a58d539360dacd59f5`. An A/B OTA zip that
+`unzip -l` calls "signed by SignApk", with `payload.bin` stored uncompressed inside:
+
+```sh
+python3 tools/payload_dump.py firmware/brownie/update-kindle-brownie_*.bin firmware/brownie/images
+unsquashfs -d firmware/brownie/rootfs firmware/brownie/images/system.img
+```
+
+What came out: `system` (squashfs, zstd, 124944384 bytes — the system partition itself, and its
+root is `/`: `sepolicy` and the `init*` scripts sit beside `system/`), `boot` (device tree blob,
+11161600 bytes), `uboot`, `tee1`/`tee2`, `brhgptlk_0..3` and `reserve_0..2`, matching the UBI
+volumes `evidence/mtd.txt` lists.
+
+Two things it settles:
+
+- **The unit is this build, unmodified.** `probe.sh` compares `PROBE_FILES` on the Echo with
+  `probe.md5`, and the firmware's own `libmixerAPI.so`, `libpryon.so`, `libasp.so`, `bin/mixer`
+  and `bin/PuffinApp` hash to exactly the five lines in that file. No hand-patched stock binary.
+- **Whisper is not in the image.** `local/models/` holds `keyword/en-US/ALEXA` (the wake word,
+  the `pryon.manifest` this port loads) and `AED`; there is no `pryon_whisper.manifest`
+  anywhere in the firmware, so that model can only come from Amazon ("Download from Amazon",
+  a registered account).
+
+`tools/sepolicy-check.sh brownie` now runs against `firmware/brownie/rootfs/sepolicy` (470066 B;
+the unit's 538576 B one is this plus the unlock's patch, as the script's header says) and
+passes: the plugins' domain gets its 18 rules and nothing else, and only `su` enters it.
+
 ## What the unit showed (2026-12-05)
 
 One brownie — serial `G091AA0810620CFJ`, IP `10.0.0.232`, Fire OS NS6575/8349 — rooted through
@@ -157,7 +189,11 @@ It boots `hassmic` from `system_b` with SELinux enforcing and reports, in Home A
   daemon says "not available on this Wi-Fi driver" even with the module loaded — this cost us a
   reboot to notice, since a daemon started by hand from a shell does not have it).
 - the signed OTA push path: `boot.sh` prefers `/data/local/hassmic/ota/`, `ota/tries` 1 → 0
-  once the daemon stays up a minute.
+  once the daemon stays up a minute;
+- and Alexa is off the way `device.conf` says: `puffin`, `puffinmrmd`, `dacd`, `smarthomed`
+  stopped, `cmbd` moot (its `service` block is commented out in `/init.mt851x_amazon.rc` and
+  there is no `/system/bin/cmbd`), `assetmgrd` in `CLOUD_SERVICES` so `lockdown.sh` stops it
+  too — the `start cmbd` in the `hassmic.alexa=1` trigger is a no-op on this model.
 
 Two deviations from "the same as laser", both written down where they belong:
 
@@ -172,29 +208,23 @@ Two deviations from "the same as laser", both written down where they belong:
 
 ## Still open
 
-1. **Firmware file and checksum** for brownie (`FIRMWARE_FILE`, `FIRMWARE_SHA256`): still no
-   record — the unit's incremental is `0013323246980`, but Amazon's file name is not derivable
-   from it. Needed for an offline builder and for `probe.sh` to document a firmware.
-2. **Guided setup**: there is no `devices/brownie/setup.sh`, so `scripts/setup.sh` cannot walk
-   anybody through this model; installation is the README's manual route. This is the line
-   between "runs on my unit" and "supported".
-3. **Rollback to slot A**: `misc_image("a")` + the preloader window is written down (after
+1. **Guided setup**: there is no `devices/brownie/setup.sh`, so `scripts/setup.sh` cannot walk
+   anybody through this model; installation is the README's manual route. `laser` and `cannoli`
+   have none either — the three UBI/eMMC Dots are "works, by hand" in `devices/MODELS.md` — so
+   this is the maintainer's call, not something brownie is missing alone.
+2. **Rollback to slot A**: `misc_image("a")` + the preloader window is written down (after
    `bboe/firebreak#211`) but has not been run on this unit; `prepare.sh`'s overlay and the
    two-boot step-back have not run either.
-4. **Volume curve**: `board_vol_dot2` still stands in. `volcurve.c`/`board_vol_brownie` want a
+3. **Volume curve**: `board_vol_dot2` still stands in. `volcurve.c`/`board_vol_brownie` want a
    second Echo with `mixcap` beside this one (`tools/vol-curve.py`); not done.
-5. **Whisper**: no model on the unit (`no model, no whisper detection`). It comes from the
+4. **Whisper**: no model on the unit (`no model, no whisper detection`). It comes from the
    settings page's "Download from Amazon", which needs the Echo registered to an Amazon account
    (code-pair login); not tried on brownie.
-6. **Speaker gain** and **SCO/phone calls**: unmeasured, not run (the routes are copied from
+5. **Speaker gain** and **SCO/phone calls**: unmeasured, not run (the routes are copied from
    `mixer_paths.xml`; no `tinymix` on this build).
-7. **Privacy latch timing** (50 ms toggle duration) and the **mute latch**: not measured.
-8. **Alexa service set**: `cmbd` was absent at the sample; confirm on a booted unit.
-9. **SELinux**: the policy loads and the daemon runs enforcing, but `tools/sepolicy-check.sh`
-   has not been run against a brownie policy/firmware pair, and the rules were written against
-   the unit's `/sepolicy` rather than a rebuilt one.
-10. **Plugins**: `PLUGINS=1` and `plugrun` are up with nothing installed; the key material we
-    tried was unreadable, so that route is unproven on brownie.
+6. **Privacy latch timing** (50 ms toggle duration) and the **mute latch**: not measured.
+7. **Plugins**: `PLUGINS=1` and `plugrun` are up with nothing installed; the key material we
+   tried was unreadable, so that route is unproven on brownie.
 
 ## Risks
 
@@ -215,8 +245,9 @@ Two deviations from "the same as laser", both written down where they belong:
 - **Root provenance.** The unit's root was obtained before this port and is not reproduced by
   anything in this repository; a second unit goes through Firebreak's preloader window by hand
   (MODELS.md lists brownie as manual install only), and that has not been done twice here.
-- **Firmware drift.** The port is pinned to `NS6575`/8349; an Amazon update would move the
-  device off it, and `probe.md5` is brownie's own, so laser's checksums cannot stand in.
+- **Firmware drift.** The port is pinned to `NS6575`/8349 by the file and sha256 in
+  `device.conf`; an Amazon update moves the device off it, and `probe.md5` (brownie's own, from
+  that firmware) will then say so instead of matching.
 
 ## Evidence index (the files this page leans on)
 

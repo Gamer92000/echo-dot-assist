@@ -80,9 +80,11 @@ in as the Echo 4 (`laser`) — [Firebreak](https://github.com/bboe/firebreak)'s 
 with U-Boot's FIT check falling to CVE-2026-46728 — on a unit already opened for USB, and it was
 done on one Echo Dot 4 by hand:
 
-- **Image**: built offline with this port's files and the patched policy baked into the unit's
-  own system partition (squashfs in the UBI volume `system_b`, read off the Echo as root). No
-  brownie OTA bundle has been published, so `FIRMWARE_FILE`/`FIRMWARE_SHA256` are empty.
+- **Image**: built offline with this port's files and the patched policy baked into a copy of
+  the unit's own system partition (squashfs in the UBI volume `system_b`, read off the Echo as
+  root). The stock firmware it was copied from is pinned now — `update-kindle-brownie_mt8512_nand-
+  NS6575_user_8349_0013323246980.bin`, sha256 `8e928cc7…d59f5` — and `scripts/probe.sh brownie`
+  checks a unit's stock files against it (`PORTING_NOTES.md`, "Firmware").
 - **Cut into pieces**: `system_b` is one squashfs in UBI, not eMMC, so it is cut into pieces no
   larger than the partition allows (31457280 bytes). Each piece declares the whole image's size,
   which is what UBI's map needs here — reading them as sparse `RAW`/`FILL` will not do — and
