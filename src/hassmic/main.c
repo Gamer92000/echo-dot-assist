@@ -1752,21 +1752,6 @@ void core_wyoming_link(int ready, int draining)
     } else core_pipeline_finish();
 }
 
-int core_voice_trigger(void)
-{
-    if (!core_voice_ready(&proto_wyoming) || state != IDLE || core_muted() ||
-        call_claimed() != CALL_NOBODY || atomic_load(&alarm_on)) return 0;
-    if (!core_local_wake) {
-        if (!atomic_load(&streaming)) return 0;
-        core_remote_wake();                      /* the peer already has the remote wake stream */
-    } else {
-        wake_phrase[0] = 0;
-        sound_request(SND_TOUCH);
-        pipeline_start(0, PLUGIN_REQ_BUTTON);
-    }
-    return 1;
-}
-
 int core_error(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }    /* Home Assistant's complaint about a pipeline "stop" ended: not news */

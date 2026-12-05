@@ -1911,9 +1911,7 @@ ARGS="-Y 192.168.1.40"
 
 Home Assistant stays on ESPHome. The Wyoming client connects to the Echo on TCP 16700 and sends `run-satellite` when
 ready. Once the current Assist turn or announcement finishes, the wake word and action button start Wyoming turns.
-A Python client can also send `Event("trigger")` with the `wyoming` package to start a turn without the wake word. The
-Echo sends `run-pipeline` on a local-wake turn, or an `error` if voice is still busy or the microphone is muted. With
-remote wake, the client already has a stream and `trigger` marks its detection.
+With remote wake, the Echo streams to the client for wake-word detection as soon as it owns voice.
 
 The Echo sends 16 kHz mono PCM while it plays the client's response. Send the response as Wyoming `audio-start`,
 `audio-chunk` and `audio-stop` events. Use 16-bit PCM, 8–48 kHz, and one or two channels. As with Wyoming's `-D`,

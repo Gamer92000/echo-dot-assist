@@ -141,8 +141,6 @@ static void handle(const struct wy_event *ev, int dual)
         if (dual) core_wyoming_link(1, 0); else core_link(1, 1);
     } else if (!strcmp(t, "pause-satellite")) {
         if (dual) release_voice(); else core_link_pause();
-    } else if (dual && !strcmp(t, "trigger")) {
-        if (!core_voice_trigger()) send_event("error", "{\"code\":\"not-ready\",\"text\":\"Voice is busy or muted\"}", NULL, 0);
     } else if (!dual || core_voice_ready(&proto_wyoming)) voice_event(ev, dual);
     pthread_mutex_unlock(&core_lock);
 }

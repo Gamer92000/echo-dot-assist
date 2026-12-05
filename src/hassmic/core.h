@@ -104,7 +104,6 @@ void core_link_pause(void);                     /* the server asked to pause (Wy
 int core_voice_is(const struct proto *owner);
 int core_voice_ready(const struct proto *owner);
 void core_wyoming_link(int ready, int draining); /* second listener only; wait for its playback to end before handing back */
-int core_voice_trigger(void);                   /* a ready Wyoming peer asks to start a turn without a wake word */
 void core_mic_off(void);                        /* server has heard enough */
 int  core_ha_linked(void);                     /* lock held: a client (Home Assistant) is connected */
 void core_settings_changed(void);

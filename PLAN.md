@@ -4680,7 +4680,8 @@ Run in this order. Each step says what it proves.
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
 - [x] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <peer-ip>` keeps ESPHome as the management protocol and
-      serves Wyoming on 16700 only to the named IPv4 peer. After `run-satellite`, voice moves between turns. A pending
+      serves Wyoming on 16700 only to the named IPv4 peer. After `run-satellite`, voice moves between turns, with the
+      usual wake word and action button. A pending
       ESPHome reply or follow-up still has the speaker. Only the voice owner can drive a pipeline and its playback.
       Wyoming uses the same capture, TTS stream and gain hold as `-D`. Pause or link loss stops its capture and clears
       any reply before ESPHome takes over. The ESPHome link still manages mute while Wyoming owns voice.

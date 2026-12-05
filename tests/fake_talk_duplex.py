@@ -200,8 +200,6 @@ async def dual():
             proc.send_signal(signal.SIGUSR1)
             assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome should handle voice before Wyoming is ready"
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
-                await client.write_event(Event("trigger"))
-                assert (await receive(client, "error")).data["code"] == "not-ready"
                 await client.write_event(RunSatellite().event())
                 await client.write_event(Event("ping"))
                 await receive(client, "pong")
@@ -212,7 +210,7 @@ async def dual():
                 await sync(ha)
                 assert logged(log, "voice: wyoming"), "Wyoming did not take voice after the ESPHome turn"
 
-                await client.write_event(Event("trigger"))
+                proc.send_signal(signal.SIGUSR1)
                 await receive(client, "run-pipeline")
                 await receive(client, "audio-chunk")
                 await reply(client)
@@ -234,7 +232,7 @@ async def dual():
                 await receive(client, "played")
 
                 # Leave while the next reply is open, with no audio-stop from the client.
-                await client.write_event(Event("trigger"))
+                proc.send_signal(signal.SIGUSR2)
                 await receive(client, "run-pipeline")
                 before = os.path.getsize(play)
                 await reply(client)
