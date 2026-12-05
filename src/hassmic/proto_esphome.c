@@ -201,6 +201,7 @@ static void home_subscribe(int c);                   /* zone.home: Home Assistan
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
+static int playback_busy(void) { return atomic_load(&media_busy); }
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1315,7 +1316,7 @@ static void *media_thread(void *arg)
         if (job->start_conversation && ok) core_restart_after();
         if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     }
-    if (!began) { media_playing = 0; send_mp_state(); core_pipeline_finish(); atomic_store(&media_busy, 0); }
+    if (!began) { media_playing = 0; send_mp_state(); atomic_store(&media_busy, 0); core_pipeline_finish(); }
     pthread_mutex_unlock(&core_lock);
     if (began) core_tts_end();          /* played() below finishes the job once the audio is out */
     free(job);
@@ -1328,7 +1329,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
 {
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
     if (!job) return;
-    if (atomic_exchange(&media_busy, 1)) {              /* one at a time: refuse, the running one finishes first */
+    if (!core_voice_is(&proto_esphome) || atomic_exchange(&media_busy, 1)) {
         log_private("media: busy, dropped %s", url1);
         if (announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); }
         free(job); return;
@@ -1784,8 +1785,8 @@ static void media_stop_early(void)
     media_cur = NULL;
     if (job->announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     media_playing = 0; send_mp_state();
-    core_pipeline_finish();
     atomic_store(&media_busy, 0);
+    core_pipeline_finish();
 }
 
 static void on_mp_command(const unsigned char *p, const unsigned char *end)
@@ -1966,10 +1967,6 @@ static void ask_time(int c, int force)
 static int handle(unsigned type, const unsigned char *p, size_t len)
 {
     const unsigned char *end = p + len; struct pbf f; int keep = 1;
-    if (type == VA_AUDIO) {                             /* TTS stream: no lock, just queue */
-        while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) core_tts_data(f.data, f.len);
-        return 1;
-    }
     pthread_mutex_lock(&core_lock);
     int c = client_of(reply_fd);
     if (have_key && c >= 0 && !clients[c].keyed && type != DISCONNECT_REQ) {
@@ -2124,9 +2121,14 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         core_link(1, sub);
     } break;
     case VA_RESPONSE:
-        while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) { fprintf(stderr, "pipeline refused\n"); core_error(); }
+        if (core_voice_is(&proto_esphome))
+            while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) { fprintf(stderr, "pipeline refused\n"); core_error(); }
         break;
-    case VA_EVENT:         on_event(p, end); break;
+    case VA_AUDIO:
+        if (core_voice_is(&proto_esphome))
+            while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) core_tts_data(f.data, f.len);
+        break;
+    case VA_EVENT:         if (core_voice_is(&proto_esphome)) on_event(p, end); break;
     case VA_TIMER_EVENT:   on_timer(p, end); break;
     case VA_ANNOUNCE:      on_announce(p, end); break;
     case VA_CONFIG_REQ:    send_va_config(); break;
@@ -2413,4 +2415,4 @@ static int peers(uint32_t *addr, int max)
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed, peers };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers, .media_busy = playback_busy };

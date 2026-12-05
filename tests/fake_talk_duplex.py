@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """-D (duplex) over Wyoming against build/hassmic-host: the microphone keeps streaming while a reply plays, and the run
 ends at audio-stop as before.  Without -D the same reply stops the microphone, which is checked too.  The action
-button still cuts a reply with -D (barge-in, a new run), and -D under ESPHome is ignored."""
-import asyncio, contextlib, os, shutil, signal, subprocess, sys, tempfile, time
+button still cuts a reply with -D (barge-in, a new run), and -D under ESPHome is ignored. With -Y, an allowed Wyoming
+peer takes voice between turns while ESPHome keeps its management connection, and gives it back after pause or loss."""
+import asyncio, contextlib, os, shutil, signal, socket, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
+from esphome_common import sync, until
 from webclient import wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
+from wyoming.event import Event
 from wyoming.pipeline import RunPipeline
-from wyoming.satellite import RunSatellite
+from wyoming.satellite import PauseSatellite, RunSatellite
 from wyoming.snd import Played
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 16798
+WYOMING_PORT = 16700
 RATE = 24000
 
 
@@ -139,7 +144,145 @@ def esphome_ignored():
     """-D is Wyoming only: under ESPHome hassmic says so at start"""
     with echo("-P", "esphome", "-D") as (proc, play, log):
         assert logged(log, "-D: Wyoming only, ignored"), "-D under ESPHome: no word that it is ignored"
-    print("ok   -D under ESPHome: ignored")
+        with socket.socket() as sock:
+            sock.settimeout(1)
+            assert sock.connect_ex(("127.0.0.1", WYOMING_PORT)), "the Wyoming listener needs -Y"
+    print("ok   -D under ESPHome: ignored, no Wyoming listener")
+
+
+async def receive(client, event_type):
+    async def read():
+        while (ev := await client.read_event()) is not None:
+            if ev.type == event_type: return ev
+        raise AssertionError(f"connection closed while waiting for {event_type}")
+    return await asyncio.wait_for(read(), 5)
+
+
+@contextlib.asynccontextmanager
+async def esphome_voice():
+    client = APIClient("127.0.0.1", PORT, None)
+    await client.connect(login=True)
+    starts = asyncio.Queue()
+    audio = bytearray()
+
+    async def start(_conversation, flags, _settings, _phrase):
+        starts.put_nowait(flags)
+        return 0
+
+    async def stop(_abort): pass
+    async def mic(pcm, *_): audio.extend(pcm)
+
+    try:
+        client.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic)
+        await sync(client)
+        yield client, starts, audio
+    finally:
+        await client.disconnect()
+
+
+async def reply(client):
+    await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+    await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 5)).event())
+
+
+async def dual():
+    with echo("-Y", "127.0.0.1") as (proc, play, log):
+        reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.2", 0))
+        try:
+            assert await asyncio.wait_for(reader.read(1), 2) == b"", "a different source address reached Wyoming"
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+        async with esphome_voice() as (ha, starts, ha_audio):
+            entities, _ = await ha.list_entities_services()
+            mute = next(e for e in entities if e.object_id == "mute")
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome should handle voice before Wyoming is ready"
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(Event("trigger"))
+                assert (await receive(client, "error")).data["code"] == "not-ready"
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                before = len(ha_audio)
+                assert await until(lambda: len(ha_audio) > before), "Wyoming took over a live ESPHome turn"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert logged(log, "voice: wyoming"), "Wyoming did not take voice after the ESPHome turn"
+
+                await client.write_event(Event("trigger"))
+                await receive(client, "run-pipeline")
+                await receive(client, "audio-chunk")
+                await reply(client)
+                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "reply did not play"
+                before = len(ha_audio)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+                assert (await ha.device_info()).name == "test-dot", "ESPHome management went away during Wyoming playback"
+                await mic_chunks_during(client, 0.2)
+                during, _, _ = await mic_chunks_during(client, 0.3)
+                assert during > 0 and len(ha_audio) == before, "the mic must reach Wyoming alone during the reply"
+
+                ha.switch_command(mute.key, True)
+                await sync(ha)
+                await mic_chunks_during(client, 0.2)          # consume audio already in flight
+                assert (await mic_chunks_during(client, 0.3))[0] == 0, "ESPHome mute did not stop Wyoming capture"
+                ha.switch_command(mute.key, False)
+                await sync(ha)
+                await client.write_event(AudioStop().event())
+                await receive(client, "played")
+
+                # Leave while the next reply is open, with no audio-stop from the client.
+                await client.write_event(Event("trigger"))
+                await receive(client, "run-pipeline")
+                before = os.path.getsize(play)
+                await reply(client)
+                assert await until(lambda: os.path.getsize(play) > before)
+
+            assert logged(log, "voice: esphome"), "closing during playback did not give voice back"
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome did not get the next wake word"
+            before = len(ha_audio)
+            assert await until(lambda: len(ha_audio) > before)
+            assert proc.poll() is None
+    print("ok   -Y: peer address, deferred handover, duplex, ESPHome management and mute, disconnect during playback")
+
+
+async def dual_remote_wake():
+    with echo("-Y", "127.0.0.1", "-w", "remote") as (proc, _, log):
+        async with esphome_voice() as (ha, starts, _):
+            assert await asyncio.wait_for(starts.get(), 5) == 3, "ESPHome remote wake stream should start"
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
+                await ha.disconnect()
+                await mic_chunks_during(client, 0.2)
+                assert (await mic_chunks_during(client, 0.3))[0] > 0, "losing the ESPHome link stopped Wyoming"
+                async with esphome_voice() as (reconnected, resumed, _):
+                    assert resumed.empty(), "ESPHome stole voice on reconnect"
+                    await client.write_event(PauseSatellite().event())
+                    assert await asyncio.wait_for(resumed.get(), 5) == 3, "pause should restore ESPHome remote wake"
+                    assert logged(log, "voice: esphome")
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")             # the paused link is still usable
+                    assert (await reconnected.device_info()).name == "test-dot"
+
+                    # The button cancels the ESPHome turn and hands voice to the waiting peer. The Wyoming run's
+                    # first error belongs to it, even if ESPHome still owes an error for its cancelled turn.
+                    reconnected.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                    reconnected.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                    await sync(reconnected)
+                    await client.write_event(RunSatellite().event())
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+                    assert (await mic_chunks_during(client, 0.1))[2] == 0, "Wyoming took over a live ESPHome turn"
+                    proc.send_signal(signal.SIGUSR2)
+                    await receive(client, "run-pipeline")
+                    await client.write_event(Event("error", {"code": "stt-no-text-recognized"}))
+                    await receive(client, "run-pipeline")
+    print("ok   -Y with remote wake: ESPHome reconnect leaves Wyoming running, pause gives the stream back")
 
 
 async def main():
@@ -147,6 +290,8 @@ async def main():
     await one(duplex=True)
     await button()
     esphome_ignored()
+    await dual()
+    await dual_remote_wake()
 
 
 if __name__ == "__main__":

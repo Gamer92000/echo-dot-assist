@@ -74,8 +74,10 @@ struct proto {
     /* may be NULL: the IPv4 addresses (network order) of Home Assistant's links, at most max: the keyed ones where a
      * device key is set, else every subscribed one (radio.c lets these in) */
     int (*peers)(uint32_t *addr, int max);
+    int (*media_busy)(void);                   /* may be NULL: playback reserved before its first sample */
 };
 extern const struct proto proto_wyoming, proto_esphome;
+int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
 extern const char *core_name;                   /* "Echo Dot 2 5695c4": the model and the MAC's end (main.c name_make) */
@@ -94,15 +96,15 @@ void core_reset(const char *why);
 /* Restart the whole Echo, as a power cycle does: root reboots on state/reboot (main.sh).  why: for the log.  Any thread */
 void core_reboot(const char *why);
 extern int core_local_wake, core_port, core_sendspin_port, core_web_port;
-/* -D: the microphone keeps streaming while a reply plays, for a client with its own barge-in (a realtime agent);
- * the echo canceller keeps the reply out of it */
-extern int core_duplex;
-
 /* lock held */
 enum state core_state(void);
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
 void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
+int core_voice_is(const struct proto *owner);
+int core_voice_ready(const struct proto *owner);
+void core_wyoming_link(int ready, int draining); /* second listener only; wait for its playback to end before handing back */
+int core_voice_trigger(void);                   /* a ready Wyoming peer asks to start a turn without a wake word */
 void core_mic_off(void);                        /* server has heard enough */
 int  core_ha_linked(void);                     /* lock held: a client (Home Assistant) is connected */
 void core_settings_changed(void);

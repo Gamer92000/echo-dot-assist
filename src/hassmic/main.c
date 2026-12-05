@@ -11,6 +11,7 @@
  *     -i port  Drop In audio between Echos, UDP (default 28932, 0 = off; needs -a; see dropin.c)
  *     -z port  Sendspin player port (default 28928, 0 = off)
  *     -T       print the Sendspin pairing token (paste it into Music Assistant to pair) and exit
+ *     -Y peer  keep ESPHome and offer duplex Wyoming to this IPv4 peer
  *     -L no LED ring   -E no earcon on wake   -V leave the volume buttons alone   -S print the avahi service file and exit
  *
  * Default ports 26053 (ESPHome) and 16700 (Wyoming): the stock firewall only admits inbound TCP 16384-32767.
@@ -239,12 +240,17 @@ static int ota_port = 28929;                        /* 0 = no push updates */
 static int arb_port = 28930;                        /* 0 = no wake word arbitration */
 static int dropin_port = 28932;                     /* 0 = no Drop In (needs the arbitration network) */
 int core_web_port = 28931;                           /* 0 = no settings page */
-int core_duplex;
+static int duplex;
+static struct in_addr wyoming_peer;
 int core_local_wake = 1, core_port, core_sendspin_port = 28928;       /* 0 = Sendspin off */
-static const struct proto *proto = &proto_esphome;
+static const struct proto *proto = &proto_esphome;   /* management and the primary listener */
+static const struct proto *voice = &proto_esphome;   /* lock held: the voice and TTS owner */
 
 pthread_mutex_t core_lock = PTHREAD_MUTEX_INITIALIZER;
-static int connected, satellite_running;
+static int connected, primary_ready;                /* only the primary protocol drives Home Assistant's entities */
+static int satellite_running;                       /* the selected voice protocol is ready to run a pipeline */
+static int wyoming_ready;                            /* the peer may be waiting for a turn to finish */
+static atomic_int wyoming_draining;                 /* the player can discard its mixer buffer as well as the queue */
 static int link_paused;                 /* lock held: Home Assistant told the satellite to pause (core_link_pause) */
 static enum state state;
 static time_t state_since;
@@ -1042,9 +1048,15 @@ static void req_end(void)
     plugin_request_end(req_why ? req_why : PLUGIN_REQEND_HA);
     req_why = 0;
 }
-static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
+/* ESPHome can reconnect or have no voice subscription while Wyoming has the microphone. */
+int core_voice_is(const struct proto *owner) { return voice == owner; }
+int core_voice_ready(const struct proto *owner) { return core_voice_is(owner) && satellite_running; }
+static int voice_linked(void) { return voice == proto ? connected : satellite_running; }
+static int voice_duplex(void) { return voice == &proto_wyoming && (duplex || wyoming_peer.s_addr); }
+
+static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as the voice client gets it */
 {
-    proto->audio(pcm, len);
+    voice->audio(pcm, len);
     if (req_open) plugin_request_audio(pcm, len);
 }
 
@@ -1097,7 +1109,7 @@ static void pipeline_start(uint64_t from, int source)
     run_wake = from != 0;
     run_source = source;
     whisper_run();
-    proto->start();
+    voice->start();
     atomic_store(&streaming, 1);
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
@@ -1132,7 +1144,7 @@ void core_remote_wake(void)
      * flight as the mute came starts nothing, no copy for a plugin either (a review of b294fa0, C2) */
     if (core_local_wake || !atomic_load(&streaming) || core_muted()) return;
     int quiet = 0;
-    if (state == SPEAKING && core_duplex && !atomic_load(&flush_playback)) {
+    if (state == SPEAKING && voice_duplex() && !atomic_load(&flush_playback)) {
         /* -D: the client has the microphone through the reply and cuts its reply itself, as with a wake word heard here
          * (trigger): the reply is left to it, and no wake sound goes over it.  But it is a request from here on, as
          * the client said: the ring, listening mode and a plugin's copy begin.  The reply's audio-stop (Q_STOP) ends
@@ -1152,7 +1164,7 @@ void core_remote_wake(void)
         wake_cut = 1; wake_wait = 0;
         barge_in = 0; barge_from = 0;
         atomic_store(&flush_playback, 1);
-        if (proto->reply_cut) proto->reply_cut();
+        if (voice->reply_cut) voice->reply_cut();
     }
     run_wake = 1;
     run_source = PLUGIN_REQ_HA_WAKE;
@@ -1174,7 +1186,7 @@ void core_remote_wake(void)
 static void wake_listen(void)
 {
     if (core_local_wake || !run_over || state != SPEAKING || atomic_load(&streaming) || atomic_load(&flush_playback) ||
-        wake_fails >= WAKE_FAILS_MAX || !connected || !satellite_running || core_muted()) return;
+        wake_fails >= WAKE_FAILS_MAX || !satellite_running || core_muted()) return;
     pipeline_start(0, 0);
     wake_wait = 1;
 }
@@ -1556,10 +1568,10 @@ static void mics_off(void)
     if (state == LISTENING) { core_pipeline_finish(); return; }
     if (!atomic_load(&streaming)) return;
     if (state == IDLE) {
-        if (connected && proto->cancel) { atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
+        if (voice_linked() && voice->cancel) { atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
         core_pipeline_finish();             /* (Wyoming has no cancel: its run waits for audio that does not come) */
     } else {
-        if (wake_wait && connected && proto->cancel) proto->cancel();
+        if (wake_wait && voice_linked() && voice->cancel) voice->cancel();
         wake_wait = 0;
         atomic_store(&streaming, 0); mic_stopped();
     }
@@ -1570,7 +1582,7 @@ static void mics_off(void)
  * Nothing else: a request is started again by the wake word or the button, as stock's */
 static void mics_on(void)
 {
-    if (core_local_wake || atomic_load(&streaming) || !connected || !satellite_running) return;
+    if (core_local_wake || atomic_load(&streaming) || !satellite_running) return;
     if (state == IDLE) pipeline_start(0, 0); else wake_listen();
 }
 
@@ -1637,7 +1649,7 @@ static void heard_end(void)
     if (mic_end.vad_frames) fprintf(stderr, "Amazon's VAD heard no speech in %d of %d loud frames)\n", mic_end.vad_vetoed, mic_end.vad_frames);
     else fprintf(stderr, "no VAD in the stream)\n");
     req_ending(PLUGIN_REQEND_HEARD_HERE);
-    proto->end();
+    voice->end();
     core_mic_off();
     if (state == LISTENING) core_set_state(THINKING);
 }
@@ -1651,24 +1663,44 @@ void core_restart_after(void)
     barge_in = 1; barge_from = 0; barge_src = PLUGIN_REQ_FOLLOW_UP;
 }
 
+/* Only at a pipeline boundary: a pending ESPHome fetch or follow-up still belongs to ESPHome. */
+static int primary_voice_busy(void) { return barge_in || (proto->media_busy && proto->media_busy()); }
+
+static void choose_voice(void)
+{
+    const struct proto *next = proto;
+    if (wyoming_ready && (voice == &proto_wyoming || !primary_voice_busy())) next = &proto_wyoming;
+    if (next != voice) {
+        voice = next;
+        link_paused = 0;
+        quiet_abort = 0;
+        retry_ms = 0;
+        atomic_store(&retry_at, 0);
+        fprintf(stderr, "voice: %s\n", voice->id);
+    }
+    satellite_running = voice == proto ? primary_ready : wyoming_ready;
+}
+
 void core_pipeline_finish(void)
 {
+    if (atomic_load(&wyoming_draining)) return;   /* its Q_STOP still owns the playback queue */
     wake_fails = 0;
-    if (atomic_exchange(&streaming, 0) && connected) {
+    if (atomic_exchange(&streaming, 0) && voice_linked()) {
         /* a run that only listened for the wake word is aborted, not ended: a stale error from it must not reach the next */
-        if (wake_wait && proto->cancel) proto->cancel();
-        else if (proto->stop) proto->stop();
+        if (voice->cancel && (wake_wait || (wyoming_ready && !primary_voice_busy()))) voice->cancel();
+        else if (voice->stop) voice->stop();
     }
     mic_stopped();
     if (barge_in && core_muted()) { fprintf(stderr, "muted: the run that was to follow does not start\n"); barge_in = 0; barge_from = 0; barge_src = 0; }
-    if (barge_in && connected && satellite_running) duck_follow();    /* the next run starts below: no "off" between */
+    if (barge_in && satellite_running) duck_follow();    /* the next run starts below: no "off" between */
     core_set_state(IDLE);
     /* Only microWakeWord and a wake word plugin (WAKE_RESET) have a reset now: wake_pryon.c has none.  The 3 s came
      * from Pryon's reset, which lost the "stop" of "<wake word>, stop": kept, so that those two behave as before */
     if (mono_ms() - last_wake_ms > 3000) wake_reset();
-    if (!connected) barge_in = 0;
+    if (!voice_linked()) barge_in = 0;
+    choose_voice();
     /* (muted: -w remote's stream too waits for the microphones, mute_update's mics_on) */
-    if ((barge_in || !core_local_wake) && satellite_running && connected && !core_muted()) {
+    if ((barge_in || !core_local_wake) && satellite_running && !core_muted()) {
         /* a failed run's wait (core_error): no run now, volume_led_thread starts it when due.  What else ends during
          * the wait (an announcement's reply) leaves it to that too; a run asked for meanwhile ended it (pipeline_start) */
         if (!barge_in && atomic_load(&retry_at)) return;
@@ -1686,9 +1718,11 @@ void core_pipeline_finish(void)
 
 void core_link(int up, int ready)
 {
-    int was = satellite_running;
-    connected = up; satellite_running = up && ready; link_paused = 0;
-    if (satellite_running) adopted();
+    int was = primary_ready;
+    connected = up; primary_ready = up && ready;
+    if (primary_ready) adopted();
+    if (voice != proto) return;
+    satellite_running = primary_ready; link_paused = 0;
     if (!satellite_running) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
     else if (!was && !core_local_wake && state == IDLE && !core_muted()) pipeline_start(0, 0);
 }
@@ -1699,6 +1733,38 @@ void core_link_pause(void)
 {
     core_link(1, 0);
     link_paused = 1;
+}
+
+void core_wyoming_link(int ready, int draining)
+{
+    wyoming_ready = ready;
+    if (ready) {
+        if (voice == proto && state == IDLE && !primary_voice_busy()) core_pipeline_finish();
+        return;
+    }
+    if (voice != &proto_wyoming || atomic_load(&wyoming_draining)) return;
+    satellite_running = 0;
+    barge_in = 0; barge_from = 0; barge_src = 0;
+    req_ending(PLUGIN_REQEND_LINK_LOST);
+    if (draining) {
+        core_mic_off();                        /* stop capture now, even if playback has samples left */
+        atomic_store(&wyoming_draining, 1);
+    } else core_pipeline_finish();
+}
+
+int core_voice_trigger(void)
+{
+    if (!core_voice_ready(&proto_wyoming) || state != IDLE || core_muted() ||
+        call_claimed() != CALL_NOBODY || atomic_load(&alarm_on)) return 0;
+    if (!core_local_wake) {
+        if (!atomic_load(&streaming)) return 0;
+        core_remote_wake();                      /* the peer already has the remote wake stream */
+    } else {
+        wake_phrase[0] = 0;
+        sound_request(SND_TOUCH);
+        pipeline_start(0, PLUGIN_REQ_BUTTON);
+    }
+    return 1;
 }
 
 int core_error(void)
@@ -1735,17 +1801,24 @@ int core_no_speech(void)
     return 1;
 }
 
+/* A cancellation's late error belongs to the old voice owner. */
+static void finish_quietly(void)
+{
+    const struct proto *owner = voice;
+    core_pipeline_finish();
+    if (voice == owner) quiet_abort = 1;
+}
+
 /* Lock held.  Ends the run without anything of it carried out, as the action button does: Home Assistant aborts it
  * (VoiceAssistantRequest start=false alone, its _abort_pipeline), proto_esphome.c drops what it still reports of it
- * until the next run's RUN_START, and its complaint about that is not shown (quiet_abort).  Needs proto->cancel */
+ * until the next run's RUN_START, and its complaint about that is not shown (quiet_abort).  Needs voice->cancel */
 static void quiet_cancel(void)
 {
     req_ending(PLUGIN_REQEND_CANCELLED);
     barge_in = 0;
     atomic_store(&streaming, 0);
-    proto->cancel();
-    core_pipeline_finish();
-    quiet_abort = 1;
+    voice->cancel();
+    finish_quietly();
 }
 
 /* Lock held.  The wake word just heard has had its "stop".  4 s: the engine reports "stop" only in the ~2 s after the
@@ -1778,7 +1851,7 @@ static void trigger(int touch, uint64_t from)
     if (touch && atomic_load(&alarm_on)) {
         core_alarm_stop("button");
         wake_cut_ms = mono_ms();
-    } else if ((state == THINKING || (touch && state == LISTENING)) && connected && proto->cancel) {
+    } else if ((state == THINKING || (touch && state == LISTENING)) && voice_linked() && voice->cancel) {
         /* As the center button of a Voice PE: a misheard command is stopped before its tool calls run, not only its
          * reply.  Same message as ESPHome's voice_assistant.stop; Home Assistant cancels the run's task (the LLM, and
          * the tool calls it has not made yet).  The wake word does the same and then listens again, as during a reply,
@@ -1791,7 +1864,7 @@ static void trigger(int touch, uint64_t from)
             sound_request(SND_WAKE);
             pipeline_start(from, PLUGIN_REQ_WAKE_WORD);
         }
-    } else if (!connected || !satellite_running || core_muted()) {
+    } else if (!satellite_running || core_muted()) {
         /* Nothing to talk to, or privacy latch on.  Without Home Assistant the Echo used to do nothing at all here: no
          * sound, no ring, no log line, so "it does not listen" during an HA restart or a lost link looked like a deaf
          * Echo and left nothing to find afterwards.  Unlike nothing said (core_no_speech, issue #48) something did fail
@@ -1799,7 +1872,7 @@ static void trigger(int touch, uint64_t from)
          * client may be another one (ESPHome's dashboard reading logs) */
         if (error_shows()) {
             fprintf(stderr, "%s: %s, nothing started\n", touch ? "button" : "wake word",
-                    connected ? "a client is linked, no voice assistant running" : "no Home Assistant link");
+                    voice_linked() ? "a client is linked, no voice assistant running" : "no Home Assistant link");
             led("-s", "anim_start_error_short");
         }
     } else if (state == IDLE && !touch && stopped_now()) {
@@ -1815,7 +1888,7 @@ static void trigger(int touch, uint64_t from)
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
         atomic_store(&flush_playback, 1);
-    } else if (state == SPEAKING && core_duplex && !touch) {
+    } else if (state == SPEAKING && voice_duplex() && !touch) {
         /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
          * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
          * round cuts the reply under -D too, as stop_word does */
@@ -1902,10 +1975,10 @@ static void stop_word(void)
          * carried out too (a media player elsewhere paused): the end of audio reaches Home Assistant before the abort,
          * and its STT may finish on what it has.  Without the end of audio only the abort goes out.  Wyoming has
          * no cancel: ended there, as before */
-        if (connected && proto->cancel) quiet_cancel();
-        else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; core_pipeline_finish(); quiet_abort = 1; }
+        if (voice_linked() && voice->cancel) quiet_cancel();
+        else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; finish_quietly(); }
     } else {
-        int quiet = state == LISTENING && stop_ends && stop_heard() && connected && proto->cancel;
+        int quiet = state == LISTENING && stop_ends && stop_heard() && voice_linked() && voice->cancel;
         if (!ended && atomic_load(&music_on) && music_stop()) { paused = 1; fprintf(stderr, "stop: music paused%s\n", quiet ? "" : ", the pipeline goes on"); }
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             fprintf(stderr, "stop: listening ended\n");
@@ -1932,8 +2005,8 @@ void core_alarm_stop_elsewhere(const char *why)
     if (state == LISTENING && stop_ms - wake_cut_ms < 4000) {
         fprintf(stderr, "stop: pipeline dropped\n");
         atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-        if (connected && proto->cancel) quiet_cancel();
-        else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; core_pipeline_finish(); quiet_abort = 1; }
+        if (voice_linked() && voice->cancel) quiet_cancel();
+        else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; finish_quietly(); }
     }
     screen_words(SCREEN_WORDS_RUN, NULL);
 }
@@ -2139,7 +2212,7 @@ static void send_out(const int16_t *pcm, size_t n, int sound)
     static int16_t out[1024 + MICDENOISE_FRAME];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
-    mic_gain.hold = sound || (core_duplex && atomic_load(&tts_on));
+    mic_gain.hold = sound || (voice_duplex() && atomic_load(&tts_on));
     micend_run(&mic_end, pcm, n, mic_gain.hold);        /* the level as heard, before the gain; heard_end() acts on it */
     while (n) {
         size_t k = n < 1024 ? n : 1024, m = k;
@@ -2181,7 +2254,7 @@ static void mic_begin(uint64_t at)
     static const int denoise_db[] = { 0, 6, 9, 12 };
     fprintf(stderr, "mic gain: talker %.1f dBFS, gain %+.1f dB", micgain_talker_db(&mic_gain), mic_gain.gain_db);
     if (mic_denoise) fprintf(stderr, ", noise reduction %d dB", denoise_db[mic_denoise]);
-    micend_start(&mic_end, proto->end ? end_mode : MICEND_OFF, micgain_talker_db(&mic_gain), at, ring_speech);
+    micend_start(&mic_end, voice->end ? end_mode : MICEND_OFF, micgain_talker_db(&mic_gain), at, ring_speech);
     if (talker_from > at) mic_end.from = talker_from;   /* the wake word sent too: not the request's speech yet */
     mic_gain.talker_min_db = mic_end.mode ? mic_end.talker_db - micend_margin(mic_end.mode) : -1000;   /* nor the gain's */
     if (mic_end.mode) fprintf(stderr, ", end heard here: %s", micend_names[mic_end.mode]);
@@ -2576,7 +2649,7 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
     if (!arb_running()) { trigger(0, end); return; }
     if (arb_due || score_due) return;               /* the same wake word once more while its round runs */
     pthread_mutex_lock(&core_lock);
-    int alarm = atomic_load(&alarm_on), can = alarm || (connected && satellite_running && !core_muted()), prio = alarm || state != IDLE ? 2 : 0;
+    int alarm = atomic_load(&alarm_on), can = alarm || (satellite_running && !core_muted()), prio = alarm || state != IDLE ? 2 : 0;
     pthread_mutex_unlock(&core_lock);
     if (!can) { trigger(0, end); return; }               /* could not answer: a claim would only silence the Echos that can */
     /* the one heard: with two wake words, Echos compete per wake word as they do with one each */
@@ -2836,12 +2909,15 @@ static void *playback_thread(void *arg)
             if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
             break;
         case Q_STOP:
-            if (open) { play_close(1); open = 0; }
+            if (open) { play_close(!atomic_load(&wyoming_draining)); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
-            if (proto->played) proto->played();      /* also without a client: modules reset their state here */
-            if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
+            if (voice->played) voice->played();      /* also without a client: modules reset their state here */
+            if (atomic_exchange(&wyoming_draining, 0)) {
+                wake_cut = 0;
+                core_pipeline_finish();
+            } else if (wake_cut) wake_cut = 0;       /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
             else core_pipeline_finish();
             pthread_mutex_unlock(&core_lock);
             break;
@@ -2856,7 +2932,7 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
     /* wake_wait: a chime and then the message.  -D: the stream stays open, and with it the front end's listening flag
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
-    if (!wake_wait && !core_duplex) { atomic_store(&streaming, 0); mic_stopped(); }
+    if (!wake_wait && !voice_duplex()) { atomic_store(&streaming, 0); mic_stopped(); }
     if (state != SPEAKING) speak_media = media;
     core_set_state(SPEAKING);
     q_push(Q_START, media, rate, channels, NULL, 0);
@@ -3133,14 +3209,14 @@ int core_transcript(const char *text)
     if (replay_whole && m && n == m && !strcmp(w, k)) {
         fprintf(stderr, "transcript: the wake word alone, as nothing said\n");
         if (run_wake) wake_told("no_speech");
-        if (connected && proto->cancel) quiet_cancel(); else core_pipeline_finish();
+        if (voice_linked() && voice->cancel) quiet_cancel(); else core_pipeline_finish();
         return 1;
     }
     if (call_claimed()) {
         if (said(w, stops, sizeof stops / sizeof *stops) || said(w, hangups, sizeof hangups / sizeof *hangups)) {
             core_call_hangup("said hang up");
             req_ending(PLUGIN_REQEND_CANCELLED);
-            if (connected && proto->cancel) { barge_in = 0; atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
+            if (voice_linked() && voice->cancel) { barge_in = 0; atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
             core_pipeline_finish();
             return 1;
         }
@@ -3163,7 +3239,7 @@ int core_transcript(const char *text)
             else {
                 fprintf(stderr, "said answer: the call answered, run cancelled\n");
                 req_ending(PLUGIN_REQEND_CANCELLED);
-                if (connected && proto->cancel) { barge_in = 0; atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
+                if (voice_linked() && voice->cancel) { barge_in = 0; atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
                 core_pipeline_finish();
                 return 1;
             }
@@ -3186,7 +3262,7 @@ int core_transcript(const char *text)
         fprintf(stderr, "said stop: %s, run cancelled\n", cut ? "what the wake word cut stays ended" : told ? "a ring elsewhere stopped" : "music paused");
     }
     req_ending(PLUGIN_REQEND_CANCELLED);
-    if (connected && proto->cancel) { barge_in = 0; atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
+    if (voice_linked() && voice->cancel) { barge_in = 0; atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
     core_pipeline_finish();
     return 1;
 }
@@ -4263,7 +4339,7 @@ static void *volume_led_thread(void *arg)
         at = atomic_load(&retry_at);                    /* Home Assistant's wake word: the run after a failure is due */
         if (at && mono_ms() >= at && atomic_compare_exchange_strong(&retry_at, &at, 0)) {
             pthread_mutex_lock(&core_lock);
-            if (!core_local_wake && state == IDLE && satellite_running && connected && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
+            if (!core_local_wake && state == IDLE && satellite_running && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
             pthread_mutex_unlock(&core_lock);
         }
         ring_tick();
@@ -4515,7 +4591,7 @@ static void *capture_thread(void *arg)
             align_ahead();                              /* outside the lock: it takes up to ~0.1 s on an Echo */
             pthread_mutex_lock(&core_lock);
             uint64_t at = cap_clock() - n / 2;
-            if (atomic_load(&streaming) && connected) {
+            if (atomic_load(&streaming) && satellite_running) {
                 if (!replay_from) {
                     if (!core_local_wake) send_mic(pcm, n / 2, at);     /* -w remote: no ring */
                     else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(n / 2); }
@@ -4663,7 +4739,7 @@ int main(int argc, char **argv)
 {
     const char *manifest = NULL, *input = board.keypad; int port = 0, print_mdns = 0, o;
     micgain_init(&mic_gain, MICGAIN_LEVEL);            /* until the protocol has its saved settings (Wyoming: always) */
-    while ((o = getopt(argc, argv, "P:p:n:w:m:b:z:o:a:i:W:G:LEVSTBD")) != -1) switch (o) {
+    while ((o = getopt(argc, argv, "P:p:n:w:m:b:z:o:a:i:W:G:Y:LEVSTBD")) != -1) switch (o) {
         case 'G': return ring_generate(optarg);     /* root, at the satellite's start (main.sh leds) */
         case 'P': proto = !strcmp(optarg, "wyoming") ? &proto_wyoming : &proto_esphome; break;
         case 'p': port = atoi(optarg); break;
@@ -4681,17 +4757,27 @@ int main(int argc, char **argv)
         case 'V': use_volume = 0; break;
         case 'S': print_mdns = 1; break;
         case 'B': use_bt = 0; break;
-        case 'D': core_duplex = 1; break;
+        case 'D': duplex = 1; break;
+        case 'Y':
+            if (inet_pton(AF_INET, optarg, &wyoming_peer) != 1 || !wyoming_peer.s_addr ||
+                wyoming_peer.s_addr == INADDR_BROADCAST || IN_MULTICAST(ntohl(wyoming_peer.s_addr))) {
+                fprintf(stderr, "-Y: expected the Wyoming client's unicast IPv4 address\n"); return 2;
+            }
+            break;
         case 'T': { char tok[160]; sendspin_init(); sendspin_pairing_token(tok, sizeof tok); puts(tok); return 0; }
         default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D]\n"); return 2;
     }
-    if (core_duplex && proto != &proto_wyoming) {
+    if (duplex && proto != &proto_wyoming && !wyoming_peer.s_addr) {
         /* ESPHome: Home Assistant's run has finished listening once its reply plays, and the open stream would keep
          * wake_listen (-w remote) from starting the run that lets the wake word cut the reply */
         fprintf(stderr, "-D: Wyoming only, ignored\n");
-        core_duplex = 0;
+        duplex = 0;
     }
     core_port = port ? port : proto->port;
+    if (wyoming_peer.s_addr && (proto != &proto_esphome || core_port == proto_wyoming.port)) {
+        fprintf(stderr, "-Y: needs ESPHome on a port other than %d\n", proto_wyoming.port); return 2;
+    }
+    voice = proto;
     if (!core_name) name_make();
     if (!print_mdns) { char p[300];                 /* names set on the settings page or by NAME before there was one name */
       state_file(p, sizeof p, "name"); if (!unlink(p)) fprintf(stderr, "name: the one set before is gone, this Echo is \"%s\" now\n", core_name);
@@ -4837,21 +4923,15 @@ int main(int argc, char **argv)
     if (ls < 0) { perror("listen"); return 1; }
     static const struct netaddr_hooks na_hooks = { na_peers, sizeof na_peers / sizeof na_peers[0], na_announce };
     netaddr_start(&na_hooks);
+    if (wyoming_peer.s_addr && wyoming_listen(wyoming_peer.s_addr))
+        fprintf(stderr, "Wyoming: second listener unavailable (%s)\n", strerror(errno));
     fprintf(stderr, "hassmic " VERSION " (" BUILD ") %s on %d, wake=%s\n", proto->id, core_port, core_local_wake ? "local" : "remote");
     if (ota_port) { pthread_t st; if (!pthread_create(&st, NULL, selftest_thread, NULL)) pthread_detach(st); }
     while (!atomic_load(&quit)) {
         int c = net_accept_kept(&ls, core_port, proto->id);        /* never ends the loop (netio.h, issue #241) */
         if (c < 0) continue;
         if (atomic_load(&quit)) { close(c); break; }                /* the capture ended while accept() waited */
-        /* A link that went away must not hold a client slot (or core_lock, in a blocked write) for ever:
-         * writes give up after 5 s, keepalive notices a dead peer within ~25 s.  Both make serve() return.  Keepalive
-         * only probes while nothing waits for an acknowledgement, though; with a state update unacknowledged the
-         * kernel retransmits for some 15 min (tcp_retries2): the user timeout ends that after 60 s.  A link over an
-         * address the Echo no longer has is closed at once (netaddr.c). */
-        { struct timeval tv = { 5, 0 }; int on = 1, idle = 10, intvl = 5, cnt = 3; unsigned user_ms = 60000;
-          setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
-          setsockopt(c, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle); setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
-          setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt); setsockopt(c, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_ms, sizeof user_ms); }
+        net_client_timeouts(c);
         netaddr_link(c, 1);
         if (proto->threaded) {
             pthread_t t;
