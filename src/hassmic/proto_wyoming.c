@@ -17,6 +17,8 @@
 
 #define TTS_RATE 22050      /* assumed when audio-start carries no rate */
 #define WAKE_JSON_BYTES (6 * 64 + 3)             /* a six-byte escape per byte of a wake word name, plus quotes */
+#define PLAYBACK_QUEUE_BYTES (256 * 1024)
+#define PLAYBACK_SLICE_BYTES 1536                /* 96 ms even at 8 kHz mono */
 
 static int client = -1;
 /* One client at a time. A disconnected client's audio-stop can still be in the playback queue. */
@@ -61,9 +63,10 @@ static void audio(const void *pcm, size_t len)
 
 static void played(void)
 {
-    if (reply == REPLY_DISCARDED) pthread_cond_signal(&reply_done);
-    else send_event("played", NULL, NULL, 0);
+    int completed = reply != REPLY_DISCARDED;
     reply = REPLY_IDLE;
+    pthread_cond_signal(&reply_done);
+    if (completed) send_event("played", NULL, NULL, 0);
 }
 
 int wyoming_discard_reply(void)
@@ -77,10 +80,11 @@ int wyoming_discard_reply(void)
     return 1;
 }
 
-static void wait_for_reply(void)
+static void wait_for_reply(int next_clip)
 {
-    /* A new run or reply cannot overtake the stop of a reply that has been discarded. */
-    while (reply == REPLY_DISCARDED) pthread_cond_wait(&reply_done, &core_lock);
+    /* A new clip can follow audio-stop immediately, but it must wait for the speaker to finish the old one. */
+    while (reply == REPLY_DISCARDED || (next_clip && reply == REPLY_ENDING))
+        pthread_cond_wait(&reply_done, &core_lock);
 }
 
 static void send_info(void)
@@ -113,15 +117,20 @@ static void send_info(void)
 static void audio_chunk(const struct wy_event *ev)                /* lock held */
 {
     if (reply != REPLY_STREAMING || !ev->payload_len || ev->payload_len % reply_frame) return;
-    /* Only an open Wyoming reply can wait on the shared playback queue. */
-    while (reply == REPLY_STREAMING && !core_quitting() && !core_tts_flushing()) {
-        if (core_tts_queued() <= 256 * 1024) {
-            core_tts_data(ev->payload, ev->payload_len);
-            return;
+    /* The player checks for a flush between writes, so one large packet must become several queue items. */
+    size_t slice = PLAYBACK_SLICE_BYTES - PLAYBACK_SLICE_BYTES % reply_frame;
+    for (size_t off = 0; off < ev->payload_len;) {
+        if (reply != REPLY_STREAMING || core_quitting() || core_tts_flushing()) return;
+        size_t len = ev->payload_len - off;
+        if (len > slice) len = slice;
+        if (core_tts_queued() <= PLAYBACK_QUEUE_BYTES - len) {
+            core_tts_data(ev->payload + off, len);
+            off += len;
+        } else {
+            pthread_mutex_unlock(&core_lock);
+            usleep(10000);
+            pthread_mutex_lock(&core_lock);
         }
-        pthread_mutex_unlock(&core_lock);
-        usleep(10000);
-        pthread_mutex_lock(&core_lock);
     }
 }
 
@@ -177,7 +186,8 @@ static void handle(const struct wy_event *ev, int dual)
 {
     const char *t = ev->type;
     pthread_mutex_lock(&core_lock);
-    if (!strcmp(t, "run-satellite") || !strcmp(t, "audio-start")) wait_for_reply();
+    if (!strcmp(t, "audio-start")) wait_for_reply(1);
+    else if (!strcmp(t, "run-satellite")) wait_for_reply(0);
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
     else if (!strcmp(t, "describe")) send_info();
     else if (!strcmp(t, "run-satellite")) {
@@ -185,7 +195,7 @@ static void handle(const struct wy_event *ev, int dual)
         if (dual) core_wyoming_link(1); else core_link(1, 1);
     } else if (!strcmp(t, "pause-satellite")) {
         if (dual) core_wyoming_link(0); else core_link_pause();
-    } else if (reply != REPLY_DISCARDED && core_voice_ready(&proto_wyoming)) voice_event(ev);
+    } else if (reply != REPLY_DISCARDED && (!dual || core_voice_ready(&proto_wyoming))) voice_event(ev);
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -205,7 +215,7 @@ static void serve_client(int fd, int dual)
     struct wy_reader rd; static struct wy_event ev;
     if (wy_reader_init(&rd, fd) < 0) return;
     pthread_mutex_lock(&core_lock);
-    wait_for_reply();
+    wait_for_reply(0);
     client = fd;
     if (!dual) core_link(1, 0);
     pthread_mutex_unlock(&core_lock);

@@ -233,6 +233,43 @@ async def reply(client):
     await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 5)).event())
 
 
+async def consecutive_replies():
+    with echo("-P", "wyoming") as (_, play, _):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            pcm = b"\1\0" * (RATE // 4)
+            for _ in range(2):
+                await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+                await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+                await client.write_event(AudioStop().event())
+
+            for _ in range(2):
+                await receive(client, "played", reject="error")
+            assert os.path.getsize(play) == 2 * len(pcm), "the two clips did not play in full"
+    print("ok   Wyoming: two consecutive clips play in full and each returns played")
+
+
+async def paused_playback(secondary):
+    with echo(*wyoming_args(duplex=False, secondary=secondary), "-w", "remote") as (_, play, _):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            await client.write_event(PauseSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+
+            await reply(client)
+            await client.write_event(AudioStop().event())
+            if secondary:
+                assert await mic_chunks_during(client, 0.3) == (0, False, 0), "the paused -Y stream stayed active"
+                assert not os.path.exists(play), "the paused -Y stream reached the speaker"
+            else:
+                await receive(client, "played", reject="error")
+                assert os.path.getsize(play) == 2 * (RATE // 5), "the paused speaker did not play the full clip"
+    print(f"ok   {'-Y ignores audio' if secondary else 'Wyoming plays announcements'} while paused")
+
+
 async def reply_error(remote, secondary=False):
     with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote" if remote else "local") as (proc, play, log):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
@@ -294,6 +331,27 @@ async def pause_reply():
             await receive(client, "played", reject="error")
             assert os.path.getsize(play) > before, "the paused reply kept the speaker"
     print("ok   -Y: immediate run-satellite waits for paused playback to close")
+
+
+async def large_chunk_handback():
+    with echo("-Y", "127.0.0.1") as (proc, play, log):
+        async with esphome_voice() as (_, starts, _):
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                await client.write_event(AudioStart(rate=16000, width=2, channels=1).event())
+                pcm = b"\1\0" * (4 * 16000)
+                await client.write_event(AudioChunk(rate=16000, width=2, channels=1, audio=pcm).event())
+                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "reply did not play"
+
+                started = time.monotonic()
+                await client.write_event(PauseSatellite().event())
+                assert await until(lambda: logged(log, "voice: esphome", secs=0), timeout=0.9), \
+                    "the large chunk delayed voice handback"
+                elapsed = time.monotonic() - started
+                assert os.path.getsize(play) < len(pcm), "pause played out the entire chunk"
+                proc.send_signal(signal.SIGUSR1)
+                assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome did not get the next wake word"
+    print(f"ok   -Y: pause during a four-second chunk returned voice in {elapsed:.2f}s")
 
 
 async def listener_retry():
@@ -560,9 +618,13 @@ async def main():
     await button(secondary=True)
     esphome_ignored()
     misconfigured_listener()
+    await consecutive_replies()
+    await paused_playback(secondary=False)
+    await paused_playback(secondary=True)
     await reply_error(remote=False)
     await reply_error(remote=True, secondary=True)
     await pause_reply()
+    await large_chunk_handback()
     await listener_retry()
     await dual_esphome_media()
     await dual()
