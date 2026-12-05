@@ -1,5 +1,5 @@
 $ getprop | grep -i "adb\|usb.config\|tcp"; cat /sys/class/net/wlan0/address; grep -c . /proc/modules; ls /system/vendor/lib/modules 2>&1 | head; ls /system/lib/modules 2>&1|head; getprop ro.secure; getprop ro.debuggable
-2c:71:ff:0a:83:61
+<the unit's MAC>
 11
 acs_audio_client.ko
 acs_audio_module.symvers

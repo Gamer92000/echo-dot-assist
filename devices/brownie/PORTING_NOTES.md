@@ -203,8 +203,8 @@ Build command that will work once the NDK is in place: `make DEVICE=brownie` (or
 - **No radio.** Thread/Zigbee settings must degrade to "no radio" cleanly; `radio_rcp = NULL`
   is the only guard, and it has not run on this model.
 - **Root provenance.** The unit's root was obtained before this port and is not reproduced by
-  anything in this repository; a second unit may not be rootable the same way (MODELS.md still
-  marks brownie as "no known exploit yet").
+  anything in this repository; a second unit goes through Firebreak's preloader window by hand
+  (MODELS.md lists brownie as manual install only), and that has not been done twice here.
 - **Firmware drift.** The port is pinned to `NS6575`/8349; an Amazon update would move the
   device off it, and `probe.md5` is brownie's own, so laser's checksums cannot stand in.
 

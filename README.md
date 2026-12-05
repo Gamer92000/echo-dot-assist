@@ -31,6 +31,7 @@ as an ESPHome device, with no YAML and no add-on.
 | ✅ | Echo Input (2018)            | C1125P | [`cupcake`](devices/cupcake/README.md)   | micro-USB, no soldering; no speaker (jack or Bluetooth), one LED |
 | 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build — not yet run on a Dot in that shape |
 | 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; manual install only, no guided setup yet; Thread and Zigbee radio |
+| 🚧 | Echo Dot 4th gen (2020)    | B7W64E | [`brownie`](devices/brownie/README.md)     | open the case, the preloader window (Firebreak); manual install of `system_b` only, no guided setup; no Thread or Zigbee radio |
 
 Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 from 2019–2020 (C78MP8) or
 with a clock (36EBT3) is another model, and not supported. Every other Echo, and which are being worked on:
