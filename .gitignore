@@ -24,3 +24,11 @@ __pycache__/
 /kiosk-satellite-*.apk
 tests/zigbee-js/node_modules/
 tools/gp712/seq_hooks.txt
+# L09G: device-extracted libraries, credentials and local build tools
+/devices/l09g/target-libs/
+/devices/l09g/toolchain/
+/devices/l09g/state/
+# MDZ25: extracted firmware libraries, local toolchains and device state
+/devices/mdz25/target-libs/
+/devices/mdz25/toolchain/
+/devices/mdz25/state/
