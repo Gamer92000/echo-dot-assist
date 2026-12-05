@@ -78,6 +78,8 @@ struct proto {
 };
 extern const struct proto proto_wyoming, proto_esphome;
 int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */
+int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
+void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
 extern const char *core_name;                   /* "Echo Dot 2 5695c4": the model and the MAC's end (main.c name_make) */
@@ -103,7 +105,7 @@ void core_link(int connected, int ready);       /* client connection / server wa
 void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
 int core_voice_is(const struct proto *owner);
 int core_voice_ready(const struct proto *owner);
-void core_wyoming_link(int ready, int draining); /* second listener only; wait for its playback to end before handing back */
+void core_wyoming_link(int ready);              /* second listener only */
 void core_mic_off(void);                        /* server has heard enough */
 int  core_ha_linked(void);                     /* lock held: a client (Home Assistant) is connected */
 void core_settings_changed(void);
@@ -245,6 +247,7 @@ int  core_plugin_told(char *id, size_t cap);
 void   core_tts_begin(unsigned rate, unsigned channels, int media);
 void   core_tts_data(const void *pcm, size_t len);
 void   core_tts_end(void);                                  /* drains, then played() and core_pipeline_finish() */
+void   core_tts_discard(int needs_stop);                     /* lock held: discard Wyoming's reply at Q_STOP */
 void   core_tts_abandoned(void);                            /* lock held: a reply that began ends without core_tts_end() */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);

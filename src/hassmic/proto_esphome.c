@@ -186,8 +186,8 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
 static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
-static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
-                                         * was asked for, whose RUN_START ends that (TCP keeps the order) */
+/* Lock held. Once a new run is requested, RUN_START separates its events from the cancelled run's. */
+static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED, CANCEL_RESUMING } cancelled;
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
                                          * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
@@ -1592,7 +1592,9 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 static void start(void)
 {
     PB(b, 96);
-    tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
+    tts_expected = 0; tts_url[0] = 0;
+    if (cancelled == CANCEL_YIELDED) cancelled = CANCEL_RESUMING;
+    else if (cancelled == CANCEL_WAITING) cancelled = CANCEL_RESTARTING;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
@@ -1628,7 +1630,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 static void cancel(void)
 {
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
-    cancelled = 1;
+    cancelled = CANCEL_WAITING;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
      * Home Assistant: cut its socket, and let go of it here, or the job would hold media_busy until it notices and
      * refuse the next run's reply (the gap is enough when that comes at once: seen in CI) */
@@ -1639,6 +1641,11 @@ static void cancel(void)
         media_playing = 0; send_mp_state();
         atomic_store(&media_busy, 0);
     }
+}
+
+void esphome_voice_yield(void)
+{
+    if (cancelled != CANCEL_NONE) cancelled = CANCEL_YIELDED;
 }
 
 /* The wake word cut the reply and its run goes on as the request (main.c core_remote_wake).  The fetch ends on the flush
@@ -1679,10 +1686,12 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!strcmp(key, "url")) snprintf(tts_url, sizeof tts_url, "%s", val);
         }
     }
-    /* Home Assistant may still report the aborted run (what was on the way: intent, TTS, end).  An error after a new
-     * start is the new run's (one refused before it starts has no RUN_START) */
-    if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
-    if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    /* A run can be refused before RUN_START. After a handover, a late abort error can also arrive right after
+     * voice comes back. Wait for RUN_START in that case; an explicit VA_RESPONSE refusal still reaches the core. */
+    if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED ||
+        (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR) ||
+        (cancelled == CANCEL_RESUMING && type != EV_RUN_START)) return;
+    if (type == EV_RUN_START || type == EV_ERROR) cancelled = CANCEL_NONE;
     if (type == EV_RUN_START) error_ended = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
@@ -1722,7 +1731,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
-            cancelled = 1; core_run_over(); break;
+            cancelled = CANCEL_WAITING; core_run_over(); break;
         }
         tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
@@ -2116,6 +2125,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (sub && va_fd >= 0 && va_fd != reply_fd) { fprintf(stderr, "voice assistant: a second client tried to subscribe, ignored\n"); break; }
         if (!sub && va_fd != reply_fd) break;
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
+        if (sub && va_fd != reply_fd) cancelled = CANCEL_NONE;
         va_fd = sub ? reply_fd : -1;
         if (!sub) tts_expected = 0;
         core_link(1, sub);

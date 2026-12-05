@@ -15,6 +15,7 @@ from wyoming.event import Event
 from wyoming.pipeline import RunPipeline
 from wyoming.satellite import PauseSatellite, RunSatellite
 from wyoming.snd import Played
+from wyoming.wake import Detection
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 16798
@@ -185,6 +186,34 @@ async def reply(client):
     await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 5)).event())
 
 
+async def reply_error(remote):
+    with echo("-P", "wyoming", "-D", "-w", "remote" if remote else "local") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            if not remote:
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                proc.send_signal(signal.SIGUSR1)
+            await receive(client, "run-pipeline")
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+            if remote:
+                await client.write_event(Detection(name="alexa").event())
+            await client.write_event(Event("error", {"code": "talk-session-failed"}))
+
+            if not remote:
+                assert logged(log, "state: speaking -> idle")
+                proc.send_signal(signal.SIGUSR2)
+            await receive(client, "run-pipeline")
+            before = os.path.getsize(play)
+            await reply(client)
+            assert await until(lambda: os.path.getsize(play) > before), "the failed reply kept the speaker"
+            assert not (await mic_chunks_during(client, 0.1))[1], "the failed reply reported successful playback"
+            await client.write_event(AudioStop().event())
+            await receive(client, "played")
+    print(f"ok   Wyoming reply recovers from an error without audio-stop ({'remote detection' if remote else 'speaking'})")
+
+
 async def dual():
     with echo("-Y", "127.0.0.1") as (proc, play, log):
         reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.2", 0))
@@ -249,12 +278,23 @@ async def dual():
 
 async def dual_remote_wake():
     with echo("-Y", "127.0.0.1", "-w", "remote") as (proc, _, log):
-        async with esphome_voice() as (ha, starts, _):
+        async with esphome_voice() as (ha, starts, ha_audio):
             assert await asyncio.wait_for(starts.get(), 5) == 3, "ESPHome remote wake stream should start"
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await client.write_event(RunSatellite().event())
                 assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
                 await receive(client, "audio-chunk")
+                await client.write_event(PauseSatellite().event())
+                assert await asyncio.wait_for(starts.get(), 5) == 3
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-word-timeout"})
+                await sync(ha)
+                before = len(ha_audio)
+                assert await until(lambda: len(ha_audio) > before), "the old ESPHome error stopped the resumed wake stream"
+                assert starts.empty(), "the old ESPHome error restarted the resumed wake stream"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
+                await client.write_event(RunSatellite().event())
+                await receive(client, "run-pipeline")
                 await ha.disconnect()
                 await mic_chunks_during(client, 0.2)
                 assert (await mic_chunks_during(client, 0.3))[0] > 0, "losing the ESPHome link stopped Wyoming"
@@ -288,6 +328,8 @@ async def main():
     await one(duplex=True)
     await button()
     esphome_ignored()
+    await reply_error(remote=False)
+    await reply_error(remote=True)
     await dual()
     await dual_remote_wake()
 

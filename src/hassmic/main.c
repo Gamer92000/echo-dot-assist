@@ -1671,6 +1671,7 @@ static void choose_voice(void)
     const struct proto *next = proto;
     if (wyoming_ready && (voice == &proto_wyoming || !primary_voice_busy())) next = &proto_wyoming;
     if (next != voice) {
+        if (voice == &proto_esphome) esphome_voice_yield();
         voice = next;
         link_paused = 0;
         quiet_abort = 0;
@@ -1684,6 +1685,10 @@ static void choose_voice(void)
 void core_pipeline_finish(void)
 {
     if (atomic_load(&wyoming_draining)) return;   /* its Q_STOP still owns the playback queue */
+    if (voice == &proto_wyoming && wyoming_discard_reply()) {
+        core_mic_off();
+        return;
+    }
     wake_fails = 0;
     if (atomic_exchange(&streaming, 0) && voice_linked()) {
         /* a run that only listened for the wake word is aborted, not ended: a stale error from it must not reach the next */
@@ -1735,27 +1740,24 @@ void core_link_pause(void)
     link_paused = 1;
 }
 
-void core_wyoming_link(int ready, int draining)
+void core_wyoming_link(int ready)
 {
     wyoming_ready = ready;
     if (ready) {
         if (voice == proto && state == IDLE && !primary_voice_busy()) core_pipeline_finish();
         return;
     }
-    if (voice != &proto_wyoming || atomic_load(&wyoming_draining)) return;
+    if (voice != &proto_wyoming) return;
     satellite_running = 0;
     barge_in = 0; barge_from = 0; barge_src = 0;
     req_ending(PLUGIN_REQEND_LINK_LOST);
-    if (draining) {
-        core_mic_off();                        /* stop capture now, even if playback has samples left */
-        atomic_store(&wyoming_draining, 1);
-    } else core_pipeline_finish();
+    core_pipeline_finish();
 }
 
 int core_error(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }    /* Home Assistant's complaint about a pipeline "stop" ended: not news */
-    if (state == SPEAKING) return 0;
+    if (state == SPEAKING && voice != &proto_wyoming) return 0;
     /* -w remote: a run that failed before anyone asked for anything (its stream for the wake word: IDLE, no source) is
      * Home Assistant's own failure (its engine, its pipeline): the next after a wait (above pipeline_start), the error
      * ring once for failures in a row, none in do not disturb.  A request that failed (a wake word heard, the button, a
@@ -1781,7 +1783,7 @@ int core_no_speech(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }
     if (run_wake) wake_told("no_speech");
-    if (state == SPEAKING) return 0;
+    if (state == SPEAKING && voice != &proto_wyoming) return 0;
     core_pipeline_finish();
     return 1;
 }
@@ -2926,6 +2928,12 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
 
 void core_tts_data(const void *pcm, size_t len) { if (!atomic_load(&flush_playback)) q_push(Q_DATA, 0, 0, 0, pcm, len); }
 void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
+void core_tts_discard(int needs_stop)
+{
+    atomic_store(&wyoming_draining, 1);
+    core_tts_flush();
+    if (needs_stop) core_tts_end();
+}
 /* lock held.  cancel() let go of a fetch after its audio began: no Q_STOP of its own follows (one would end the run
  * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
 void core_tts_abandoned(void) { wake_cut = 0; }
@@ -4642,7 +4650,8 @@ static void *capture_thread(void *arg)
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) { arb_due = 0; if (arb_decide()) answer(arb_from, 1); else { afe_done(); wake_tell("answered_elsewhere"); } }    /* after this block went out live */
 
         pthread_mutex_lock(&core_lock);
-        if ((state == LISTENING || state == THINKING) && time(NULL) - state_since > PIPELINE_TIMEOUT) {
+        if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING) &&
+            time(NULL) - state_since > PIPELINE_TIMEOUT) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
             core_pipeline_finish();
