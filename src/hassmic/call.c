@@ -385,7 +385,13 @@ static void send_frame_locked(const int16_t *pcm, int own, int hfp)
             enc = opus_encoder_create(RATE, 1, OPUS_APPLICATION_VOIP, &e);
             if (!enc) { fprintf(stderr, "call: no Opus encoder (%d)\n", e); return; }
             opus_encoder_ctl(enc, OPUS_SET_BITRATE, BITRATE); opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC, 1);
-            opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC, LOSS_PERC); opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY, 5);
+            opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC, LOSS_PERC);
+#ifdef MISTO_BUILD
+            /* The Echo 1 Cortex-A8 soft-float build needs a cheaper Drop In encoder. */
+            opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY, call_claimed() == CALL_DROPIN ? 1 : 5);
+#else
+            opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY, 5);
+#endif
             opus_encoder_ctl(enc, OPUS_SET_SIGNAL, OPUS_SIGNAL_VOICE);
         }
         micgain_init(&gain, MICGAIN_LEVEL); micgain_start(&gain, 1);
