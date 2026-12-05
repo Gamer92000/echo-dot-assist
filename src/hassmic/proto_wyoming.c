@@ -87,7 +87,7 @@ static void wait_for_reply(int next_clip)
         pthread_cond_wait(&reply_done, &core_lock);
 }
 
-static void send_info(void)
+static void send_info(int dual)
 {
     char data[2048], name[512], words[CORE_WAKE_ACTIVE_MAX * (WAKE_JSON_BYTES + 1)] = "";
     int max_words = 1;
@@ -110,7 +110,7 @@ static void send_info(void)
              "\"satellite\":{\"name\":%s,\"attribution\":{\"name\":\"hassmic\",\"url\":\"\"},"
              "\"installed\":true,\"description\":\"%s with Amazon audio front end\",\"version\":\"" VERSION "\","
              "\"area\":null,\"has_vad\":false,\"active_wake_words\":[%s],\"max_active_wake_words\":%d,"
-             "\"supports_trigger\":true}}", name, board.model, words, max_words);
+             "\"supports_trigger\":%s}}", name, board.model, words, max_words, dual ? "false" : "true");
     send_event("info", data, NULL, 0);
 }
 
@@ -189,7 +189,7 @@ static void handle(const struct wy_event *ev, int dual)
     if (!strcmp(t, "audio-start")) wait_for_reply(1);
     else if (!strcmp(t, "run-satellite")) wait_for_reply(0);
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
-    else if (!strcmp(t, "describe")) send_info();
+    else if (!strcmp(t, "describe")) send_info(dual);
     else if (!strcmp(t, "run-satellite")) {
         fprintf(stderr, "satellite: running\n");
         if (dual) core_wyoming_link(1); else core_link(1, 1);

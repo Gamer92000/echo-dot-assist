@@ -1918,6 +1918,9 @@ turn-based Wyoming. Send the response as `audio-start`, `audio-chunk` and `audio
 at 8–48 kHz with one or two channels. `played` marks the end of playback and the turn ends unless another request
 already started.
 
+Sending `transcript` ends microphone capture even with `-D`. If your client needs the microphone through playback,
+it should send `audio-start` and withhold `transcript` until capture should end.
+
 Home Assistant can still use the Echo's settings, mute, and other ESPHome entities. The Echo declines announcements
 and direct URL playback through the ESPHome media player while Wyoming owns voice. The Wyoming client can send
 `pause-satellite` or close the connection to return the voice and playback path to ESPHome.

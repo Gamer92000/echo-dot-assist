@@ -88,6 +88,7 @@ async def one(duplex, secondary=False):
             await client.write_event(Event("describe"))
             info = (await receive(client, "info")).data["satellite"]
             assert info["name"] == 'Test "Dot"' and info["active_wake_words"] == ["Alexa"], info
+            assert info["supports_trigger"] is (not secondary), info
             await client.write_event(RunSatellite().event())
             await client.write_event(Event("ping"))
             await receive(client, "pong")
