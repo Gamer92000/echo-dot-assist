@@ -73,12 +73,16 @@ async def mic_chunks_during(client, seconds):
 
 
 async def one(duplex):
-    with echo("-P", "wyoming", *(["-D"] if duplex else [])) as (proc, play, log):
+    with echo("-P", "wyoming", "-n", 'Test "Dot"', *(["-D"] if duplex else [])) as (proc, play, log):
         async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(Event("describe"))
+            info = (await receive(client, "info")).data["satellite"]
+            assert info["name"] == 'Test "Dot"' and info["active_wake_words"] == ["Alexa"], info
             await client.write_event(RunSatellite().event())
             await asyncio.sleep(0.2)
             proc.send_signal(signal.SIGUSR1)                    # the wake word
             while not RunPipeline.is_type((ev := await asyncio.wait_for(client.read_event(), 5)).type): pass
+            assert ev.data["wake_word_name"] == "Alexa"
             before, *_ = await mic_chunks_during(client, 0.5)
             assert before > 0, "no microphone after the wake word"
 
@@ -215,7 +219,7 @@ async def reply_error(remote):
 
 
 async def dual():
-    with echo("-Y", "127.0.0.1") as (proc, play, log):
+    with echo("-Y", "127.0.0.1", "-D") as (proc, play, log):
         reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.2", 0))
         try:
             assert await asyncio.wait_for(reader.read(1), 2) == b"", "a different source address reached Wyoming"

@@ -7,6 +7,7 @@
 #include "board.h"
 #include "logread.h"
 #include "core.h"
+#include "json.h"
 #include "netaddr.h"
 #include "netio.h"
 #include "plugin.h"
@@ -14,6 +15,7 @@
 #include "wyoming.h"
 
 #define TTS_RATE 22050      /* assumed when audio-start carries no rate */
+#define WAKE_JSON_BYTES (6 * 64 + 3)             /* a six-byte escape per byte of a wake word name, plus quotes */
 
 static int client = -1;
 /* One client at a time. A disconnected client's audio-stop can still be in the playback queue. */
@@ -28,12 +30,22 @@ static void send_event(const char *type, const char *data, const void *payload, 
         shutdown(client, SHUT_RDWR);        /* reader thread notices and cleans up */
 }
 
+static void wake_name_json(char *out, size_t cap, const char *name)
+{
+    if (!*name || json_esc(out, cap, name) < 0) json_esc(out, cap, "alexa");
+}
+
 static void start(void)
 {
-    char data[256];
+    char data[512], wake[WAKE_JSON_BYTES + 20] = "";
+    if (core_local_wake) {
+        char name[WAKE_JSON_BYTES];
+        wake_name_json(name, sizeof name, core_wake_phrase());
+        snprintf(wake, sizeof wake, ",\"wake_word_name\":%s", name);
+    }
     snprintf(data, sizeof data,
              "{\"start_stage\":\"%s\",\"end_stage\":\"tts\",\"restart_on_end\":false%s}",
-             core_local_wake ? "asr" : "wake", core_local_wake ? ",\"wake_word_name\":\"alexa\"" : "");
+             core_local_wake ? "asr" : "wake", wake);
     send_event("run-pipeline", data, NULL, 0);
 }
 
@@ -72,18 +84,47 @@ static void wait_for_reply(void)
 
 static void send_info(void)
 {
-    char data[1024];
+    char data[2048], name[512], words[CORE_WAKE_ACTIVE_MAX * (WAKE_JSON_BYTES + 1)] = "";
+    int max_words = 1;
+    json_esc(name, sizeof name, core_name);
+    if (core_local_wake) {
+        const struct core_wake_word *list;
+        int active[CORE_WAKE_ACTIVE_MAX], n_words = core_wake_words(&list), n_active = core_wake_active(active);
+        size_t used = 0;
+        for (int i = 0; i < n_active; i++) {
+            if (active[i] < 0 || active[i] >= n_words) continue;
+            char word[WAKE_JSON_BYTES];
+            wake_name_json(word, sizeof word, list[active[i]].name);
+            used += snprintf(words + used, sizeof words - used, "%s%s", used ? "," : "", word);
+        }
+        if (!used) wake_name_json(words, sizeof words, "");
+        if (n_words) max_words = core_wake_max();
+    }
     snprintf(data, sizeof data,
              "{\"asr\":[],\"tts\":[],\"handle\":[],\"intent\":[],\"wake\":[],\"mic\":[],\"snd\":[],"
-             "\"satellite\":{\"name\":\"%s\",\"attribution\":{\"name\":\"hassmic\",\"url\":\"\"},"
+             "\"satellite\":{\"name\":%s,\"attribution\":{\"name\":\"hassmic\",\"url\":\"\"},"
              "\"installed\":true,\"description\":\"%s with Amazon audio front end\",\"version\":\"" VERSION "\","
-             "\"area\":null,\"has_vad\":false,\"active_wake_words\":[%s],\"max_active_wake_words\":1,"
-             "\"supports_trigger\":true}}",
-             core_name, board.model, core_local_wake ? "\"alexa\"" : "");
+             "\"area\":null,\"has_vad\":false,\"active_wake_words\":[%s],\"max_active_wake_words\":%d,"
+             "\"supports_trigger\":true}}", name, board.model, words, max_words);
     send_event("info", data, NULL, 0);
 }
 
-static void voice_event(const struct wy_event *ev, int dual)       /* lock held */
+static void audio_chunk(const struct wy_event *ev)                /* lock held */
+{
+    if (reply != REPLY_STREAMING || !ev->payload_len || ev->payload_len % reply_frame) return;
+    /* Only an open Wyoming reply can wait on the shared playback queue. */
+    while (reply == REPLY_STREAMING && !core_quitting() && !core_tts_flushing()) {
+        if (core_tts_queued() <= 256 * 1024) {
+            core_tts_data(ev->payload, ev->payload_len);
+            return;
+        }
+        pthread_mutex_unlock(&core_lock);
+        usleep(10000);
+        pthread_mutex_lock(&core_lock);
+    }
+}
+
+static void voice_event(const struct wy_event *ev)                 /* lock held */
 {
     const char *t = ev->type;
     /* Home Assistant's wake word (-w remote): as ESPHome's WAKE_WORD_END, what the Echo does on one of its own (the
@@ -109,14 +150,15 @@ static void voice_event(const struct wy_event *ev, int dual)       /* lock held 
     } else if (!strcmp(t, "audio-start")) {
         long rate = TTS_RATE, ch = 1, width = 2;
         wy_json_int(ev->json, "rate", &rate); wy_json_int(ev->json, "channels", &ch); wy_json_int(ev->json, "width", &width);
-        if (reply != REPLY_IDLE || (dual && (width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))))
+        if (reply != REPLY_IDLE || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
             send_event("error", "{\"code\":\"invalid-audio\",\"text\":\"Unsupported or overlapping audio-start\"}", NULL, 0);
         else {
-            if (dual) reply_frame = 2 * ch;
+            reply_frame = 2 * ch;
             reply = REPLY_STREAMING;
-            if (width != 2) fprintf(stderr, "play: unsupported sample width %ld, expect noise\n", width);
             core_tts_begin(rate, ch, 0);
         }
+    } else if (!strcmp(t, "audio-chunk")) {
+        audio_chunk(ev);
     } else if (!strcmp(t, "audio-stop")) {
         if (reply == REPLY_STREAMING) {
             reply = REPLY_ENDING;
@@ -133,17 +175,6 @@ static void voice_event(const struct wy_event *ev, int dual)       /* lock held 
 static void handle(const struct wy_event *ev, int dual)
 {
     const char *t = ev->type;
-    if (!strcmp(t, "audio-chunk")) {
-        if (!dual) { core_tts_data(ev->payload, ev->payload_len); return; }
-        /* Bound buffering when the client produces a reply faster than the mixer plays it. */
-        while (core_tts_queued() > 256 * 1024 && !core_tts_flushing()) usleep(10000);
-        pthread_mutex_lock(&core_lock);
-        if (reply == REPLY_STREAMING && ev->payload_len && !(ev->payload_len % reply_frame))
-            core_tts_data(ev->payload, ev->payload_len);
-        pthread_mutex_unlock(&core_lock);
-        return;
-    }
-
     pthread_mutex_lock(&core_lock);
     if (!strcmp(t, "run-satellite") || !strcmp(t, "audio-start")) wait_for_reply();
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
@@ -153,7 +184,7 @@ static void handle(const struct wy_event *ev, int dual)
         if (dual) core_wyoming_link(1); else core_link(1, 1);
     } else if (!strcmp(t, "pause-satellite")) {
         if (dual) core_wyoming_link(0); else core_link_pause();
-    } else if (reply != REPLY_DISCARDED && (!dual || core_voice_ready(&proto_wyoming))) voice_event(ev, dual);
+    } else if (reply != REPLY_DISCARDED && core_voice_ready(&proto_wyoming)) voice_event(ev);
     pthread_mutex_unlock(&core_lock);
 }
 

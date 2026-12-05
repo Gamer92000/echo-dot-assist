@@ -258,6 +258,7 @@ static time_t state_since;
  * asked for when nothing plays yet, else as its stream starts (tts_kind): a reply still playing is still a reply */
 static int speak_media;
 static atomic_int streaming, trigger_pending, button_pending, pair_pending, held_pending, stop_pending, quit;
+int core_quitting(void) { return atomic_load(&quit); }
 static atomic_int flush_playback, alarm_on;   /* barge-in: drop queued TTS; a finished timer rings */
 static atomic_int busy;                             /* state != IDLE, for threads without the lock (the ring pauses) */
 static atomic_int tts_on, music_on;                 /* something plays: the wake word model lowers its threshold then.
@@ -1052,7 +1053,7 @@ static void req_end(void)
 int core_voice_is(const struct proto *owner) { return voice == owner; }
 int core_voice_ready(const struct proto *owner) { return core_voice_is(owner) && satellite_running; }
 static int voice_linked(void) { return voice == proto ? connected : satellite_running; }
-static int voice_duplex(void) { return voice == &proto_wyoming && (duplex || wyoming_peer.s_addr); }
+static int voice_duplex(void) { return voice == &proto_wyoming && duplex; }
 
 static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as the voice client gets it */
 {
@@ -1875,7 +1876,7 @@ static void trigger(int touch, uint64_t from)
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
         atomic_store(&flush_playback, 1);
-    } else if (state == SPEAKING && voice_duplex() && !touch) {
+    } else if (state == SPEAKING && voice_duplex() && atomic_load(&streaming) && !touch) {
         /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
          * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
          * round cuts the reply under -D too, as stop_word does */

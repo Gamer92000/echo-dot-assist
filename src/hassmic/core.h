@@ -92,6 +92,7 @@ void core_sound_preview(int s);                 /* sounds.h's sound once (the pa
 /* Setup (OOBE): 1 from an install or a reset until Home Assistant took the Echo on (its voice assistant subscribed:
  * state/adopted); the ring shows stock's setup spinner meanwhile.  Any thread */
 int  core_oobe(void);
+int  core_quitting(void);                      /* any thread */
 /* Forget everything: root wipes state/ and the saved Wi-Fi networks and restarts the satellite, which then starts
  * the setup again (state/reset, main.sh).  why: for the log.  Any thread */
 void core_reset(const char *why);
