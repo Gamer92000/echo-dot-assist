@@ -65,7 +65,7 @@ static long long start_ms;
 
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
-static long long boot_ns(void) { struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t); return (long long)t.tv_sec * 1000000000LL + t.tv_nsec; }
+static long long boot_ns(void) { struct timespec t = {0}; if (clock_gettime(CLOCK_BOOTTIME, &t)) clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000000000LL + t.tv_nsec; }
 static long long env_ms(const char *name, long long def) { const char *e = getenv(name); return e && *e ? atoll(e) : def; }
 
 static void poke(void) { pthread_mutex_lock(&mu); poked = 1; pthread_cond_signal(&cv); pthread_mutex_unlock(&mu); }

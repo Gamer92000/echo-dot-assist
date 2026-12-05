@@ -379,6 +379,7 @@ static void *thread(void *arg)
 
 /* ---------------------------------------------------------------- interface */
 
+#ifndef MISTO_BUILD
 void update_start(void (*changed)(void))
 {
     pthread_t t;
@@ -414,3 +415,21 @@ int update_probe(char *err, size_t cap)
 void update_check(void) { pthread_mutex_lock(&ulock); want_check = 1; pthread_cond_signal(&ucond); pthread_mutex_unlock(&ulock); }
 void update_install(void) { pthread_mutex_lock(&ulock); want_install = 1; pthread_cond_signal(&ucond); pthread_mutex_unlock(&ulock); }
 void update_get(struct update_state *s) { pthread_mutex_lock(&ulock); *s = st; pthread_mutex_unlock(&ulock); }
+#else
+/* EchoRoot does not use the Android OTA installer.  Keep the shared download
+ * transport available, but never offer or install an upstream Echo bundle. */
+void update_start(void (*changed)(void))
+{
+    (void)changed;
+    snprintf(st.summary, sizeof st.summary, "Echo 1 requires a device-specific manual update");
+}
+int update_channel(int ch) { (void)ch; return UPDATE_OFF; }
+int update_probe(char *err, size_t cap)
+{
+    if (cap) snprintf(err, cap, "Echo 1 requires a device-specific manual update");
+    return -1;
+}
+void update_check(void) {}
+void update_install(void) {}
+void update_get(struct update_state *s) { *s = st; }
+#endif
