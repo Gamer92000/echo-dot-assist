@@ -38,7 +38,7 @@ could not be justified from evidence are marked **PENDIENTE** rather than guesse
 | `UX_SERVICE` | `uxeventd` | `uxeventd` | `svcs.txt` | running |
 | `SETUP_SERVICES` | three `oobed_*` | same three | `services_defined.txt`, `svcs.txt` | all defined in `init.oobe.puffin.rc`; `oobed_on_press`/`oobed_on_no_nw` were not running at the sample |
 | `WIFI_SERVICE` | `wifisvc` | `wifisvc` | `svcs.txt` | running |
-| `WLAN` | `wlan0` | `wlan0` | `net.txt` | MAC `2c:71:ff:0a:83:61` |
+| `WLAN` | `wlan0` | `wlan0` | `net.txt` | MAC `<the unit's MAC>` |
 | `WIFI_AWAKE` | `ENFORCE_POWER_MODE 0` | same | `misc2.txt` | the same `wlan_mt76x3_sdio` driver; `get_power_mode` answers "enforce power mode 0 / system power mode: 0" |
 | `WPA_SOCKETS` | `/data/misc/wifi/sockets` | same | `ubifs_labels.txt` | label `u:object_r:wpa_socket:s0` present |
 | `KMOD` | `hassmic_rcpi4m.ko` | same | `modules.txt` | same driver and kernel; `Module.symvers` is laser's (the 21 CRCs checked identical, `device.mk`) |
