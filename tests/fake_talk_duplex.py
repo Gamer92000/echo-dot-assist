@@ -375,25 +375,37 @@ async def pause_reply():
     print("ok   -Y: immediate run-satellite waits for paused playback to close")
 
 
-async def large_chunk_handback():
+async def pause_queued_audio(consecutive):
     with echo("-Y", "127.0.0.1") as (proc, play, log):
         async with esphome_voice() as (_, starts, _):
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await client.write_event(RunSatellite().event())
-                await client.write_event(AudioStart(rate=16000, width=2, channels=1).event())
-                pcm = b"\1\0" * (4 * 16000)
-                await client.write_event(AudioChunk(rate=16000, width=2, channels=1, audio=pcm).event())
-                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "reply did not play"
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                rate = 16000
+                pcm = b"\1\0" * (rate * (3 if consecutive else 12))
+                start = AudioStart(rate=rate, width=2, channels=1).event()
+                chunk = AudioChunk(rate=rate, width=2, channels=1, audio=pcm).event()
 
                 started = time.monotonic()
+                for _ in range(2 if consecutive else 1):
+                    await client.write_event(start)
+                    await client.write_event(chunk)
+                    if consecutive: await client.write_event(AudioStop().event())
                 await client.write_event(PauseSatellite().event())
+                await client.write_event(Event("ping"))
                 assert await until(lambda: logged(log, "voice: esphome", secs=0), timeout=0.9), \
-                    "the large chunk delayed voice handback"
+                    "queued audio delayed voice handback"
                 elapsed = time.monotonic() - started
-                assert os.path.getsize(play) < len(pcm), "pause played out the entire chunk"
+                assert elapsed < 0.9, f"queued audio delayed voice handback by {elapsed:.2f}s"
+                await receive(client, "pong", reject="played")
+                assert not (await mic_chunks_during(client, 0.1))[1], "discarded audio returned played"
+                written = os.path.getsize(play) if os.path.exists(play) else 0
+                assert written < len(pcm), "a discarded clip played in full"
                 proc.send_signal(signal.SIGUSR1)
                 assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome did not get the next wake word"
-    print(f"ok   -Y: pause during a four-second chunk returned voice in {elapsed:.2f}s")
+    audio = "two queued three-second clips" if consecutive else "one 384 KB chunk"
+    print(f"ok   -Y: pause with {audio} returned voice in {elapsed:.2f}s")
 
 
 async def listener_retry():
@@ -727,7 +739,8 @@ async def main():
     await reply_error(remote=False)
     await reply_error(remote=True, secondary=True)
     await pause_reply()
-    await large_chunk_handback()
+    await pause_queued_audio(consecutive=False)
+    await pause_queued_audio(consecutive=True)
     await listener_retry()
     await dual_esphome_media()
     await dual_streamed_follow_up()

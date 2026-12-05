@@ -2838,6 +2838,7 @@ static void on_pair(void)
 
 /* ---------------------------------------------------------------- playback queue */
 
+#define PLAYBACK_SLICE_BYTES 1536            /* checks for a flush between writes, at most 96 ms of 8 kHz mono per write */
 struct item { struct item *next; int kind, media; unsigned rate, ch; size_t len; unsigned char data[]; };   /* media: Q_START */
 enum { Q_START, Q_DATA, Q_STOP };
 static void tts_kind(int media);
@@ -2849,13 +2850,14 @@ static size_t q_bytes;
 
 static void q_push(int kind, int media, unsigned rate, unsigned ch, const void *data, size_t len)
 {
-    struct item *it = malloc(sizeof *it + len);
+    size_t bytes = sizeof(struct item) + len;
+    struct item *it = malloc(bytes);
     if (!it) return;
     it->next = NULL; it->kind = kind; it->media = media; it->rate = rate; it->ch = ch; it->len = len;
     if (len) memcpy(it->data, data, len);
     pthread_mutex_lock(&q_lock);
     if (q_tail) q_tail->next = it; else q_head = it;
-    q_tail = it; q_bytes += len;
+    q_tail = it; q_bytes += bytes;
     pthread_cond_signal(&q_cond);
     pthread_mutex_unlock(&q_lock);
 }
@@ -2871,7 +2873,7 @@ static void *playback_thread(void *arg)
         while (!q_head) pthread_cond_wait(&q_cond, &q_lock);
         struct item *it = q_head;
         q_head = it->next; if (!q_head) q_tail = NULL;
-        q_bytes -= it->len;
+        q_bytes -= sizeof *it + it->len;
         pthread_mutex_unlock(&q_lock);
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
@@ -2889,30 +2891,39 @@ static void *playback_thread(void *arg)
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
         case Q_DATA:
-            if (open) {                     /* the reply's level, for the mouth on a screen (screen.h) */
-                const int16_t *pcm = (const int16_t *)it->data; size_t ns = it->len / 2; double e = 0;
+            for (size_t off = 0; open && off < it->len && !atomic_load(&flush_playback);) {
+                size_t len = it->len - off;
+                if (len > PLAYBACK_SLICE_BYTES) len = PLAYBACK_SLICE_BYTES;
+                const int16_t *pcm = (const int16_t *)(it->data + off);
+                size_t ns = len / 2; double e = 0;           /* the reply's level, for the mouth on a screen (screen.h) */
                 for (size_t i = 0; i < ns; i += 4) e += (double)pcm[i] * pcm[i];
                 screen_level(ns >= 4 && e > 0 ? (int)lround(100 * log10(e / (ns / 4) / (32768.0 * 32768.0))) : -1000);
+                /* Home Assistant's media (play_media) for the ring's music effects, stamped with what the stream still
+                 * holds in front of it (play_write has no queue of its own to ask); not replies or announcements */
+                if (play_media && play_rate) {
+                    size_t frames = ns / (play_ch ? play_ch : 1);
+                    long long now = mono_ms(), q;
+                    if (!play_t0) play_t0 = now;
+                    q = play_frames * 1000 / play_rate - (now - play_t0);
+                    if (q < 0) { play_t0 = now; play_frames = 0; q = 0; }  /* it ran dry: the queue starts again */
+                    musiclight_feed(pcm, frames, play_ch, play_rate, q * 1000);
+                    play_frames += (long long)frames;
+                }
+                if (play_write(pcm, len) < 0) { play_close(0); open = 0; }
+                off += len;
             }
-            /* Home Assistant's media (play_media) for the ring's music effects, stamped with what the stream still
-             * holds in front of it (play_write has no queue of its own to ask); not replies or announcements */
-            if (open && play_media && play_rate) {
-                size_t frames = it->len / 2 / (play_ch ? play_ch : 1);
-                long long now = mono_ms(), q;
-                if (!play_t0) play_t0 = now;
-                q = play_frames * 1000 / play_rate - (now - play_t0);
-                if (q < 0) { play_t0 = now; play_frames = 0; q = 0; }      /* it ran dry: the queue starts again */
-                musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
-                play_frames += (long long)frames;
-            }
-            if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
             break;
         case Q_STOP: {
             if (open) { play_close(!atomic_load(&wyoming_draining)); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
-            int cut = atomic_exchange(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
             if (voice->played) voice->played();      /* also without a client: modules reset their state here */
+            if (voice == &proto_wyoming && (wyoming_discarding() || wyoming_reply_active())) {
+                /* A queued reply or flush can span several clips. The last stop owns the pipeline boundary. */
+                pthread_mutex_unlock(&core_lock);
+                break;
+            }
+            int cut = atomic_exchange(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
             if (atomic_exchange(&wyoming_draining, 0)) {
                 wake_cut = 0;
                 core_pipeline_finish();

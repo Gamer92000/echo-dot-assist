@@ -17,12 +17,12 @@
 
 #define TTS_RATE 22050      /* assumed when audio-start carries no rate */
 #define WAKE_JSON_BYTES (6 * 64 + 3)             /* a six-byte escape per byte of a wake word name, plus quotes */
-#define PLAYBACK_QUEUE_BYTES (256 * 1024)
-#define PLAYBACK_SLICE_BYTES 1536                /* 96 ms even at 8 kHz mono */
+#define PLAYBACK_QUEUE_BYTES (8 * 1024 * 1024)
 
 static int client = -1;
-/* One client at a time. A disconnected client's audio-stop can still be in the playback queue. */
-static enum { REPLY_IDLE, REPLY_STREAMING, REPLY_ENDING, REPLY_DISCARDED } reply;
+/* Lock held. More than one closed clip can await playback, even after its client disconnects. */
+static int reply_open;                         /* between audio-start and audio-stop */
+static unsigned reply_stops, discard_stops;    /* queued stops, and the leading stops whose clips were discarded */
 static pthread_cond_t reply_done = PTHREAD_COND_INITIALIZER;      /* wait with core_lock */
 static unsigned reply_frame;                    /* PCM bytes across all channels */
 static uint32_t allowed_peer;
@@ -63,30 +63,31 @@ static void audio(const void *pcm, size_t len)
 
 static void played(void)
 {
-    int completed = reply != REPLY_DISCARDED;
-    reply = REPLY_IDLE;
-    pthread_cond_signal(&reply_done);
-    if (completed) send_event("played", NULL, NULL, 0);
+    if (!reply_stops) return;
+    reply_stops--;
+    if (!discard_stops) send_event("played", NULL, NULL, 0);
+    else if (!--discard_stops) pthread_cond_signal(&reply_done);
 }
 
-int wyoming_reply_active(void) { return reply == REPLY_STREAMING || reply == REPLY_ENDING; }
+int wyoming_reply_active(void) { return (reply_open || reply_stops) && !discard_stops; }
+int wyoming_discarding(void) { return discard_stops != 0; }
 
 int wyoming_discard_reply(void)
 {
-    if (reply == REPLY_IDLE) return 0;
-    if (reply != REPLY_DISCARDED) {
-        int needs_stop = reply == REPLY_STREAMING;
-        reply = REPLY_DISCARDED;
-        core_tts_discard(needs_stop);
-    }
+    if (!reply_open && !reply_stops) return 0;
+    if (discard_stops) return 1;
+    int needs_stop = reply_open;
+    reply_open = 0;
+    reply_stops += needs_stop;
+    discard_stops = reply_stops;
+    core_tts_discard(needs_stop);
     return 1;
 }
 
-static void wait_for_reply(int next_clip)
+static void wait_for_reply(void)
 {
-    /* A new clip can follow audio-stop immediately, but it must wait for the speaker to finish the old one. */
-    while (reply == REPLY_DISCARDED || (next_clip && reply == REPLY_ENDING))
-        pthread_cond_wait(&reply_done, &core_lock);
+    /* A new reply only waits for discarded clips to reach their last stop. */
+    while (discard_stops) pthread_cond_wait(&reply_done, &core_lock);
 }
 
 static void send_info(int dual)
@@ -116,24 +117,18 @@ static void send_info(int dual)
     send_event("info", data, NULL, 0);
 }
 
+static int playback_queue_full(size_t incoming)
+{
+    if (core_tts_queued() + incoming < PLAYBACK_QUEUE_BYTES) return 0;
+    send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Playback queue is full\"}", NULL, 0);
+    return 1;
+}
+
 static void audio_chunk(const struct wy_event *ev)                /* lock held */
 {
-    if (reply != REPLY_STREAMING || !ev->payload_len || ev->payload_len % reply_frame) return;
-    /* The player checks for a flush between writes, so one large packet must become several queue items. */
-    size_t slice = PLAYBACK_SLICE_BYTES - PLAYBACK_SLICE_BYTES % reply_frame;
-    for (size_t off = 0; off < ev->payload_len;) {
-        if (reply != REPLY_STREAMING || core_quitting() || core_tts_flushing()) return;
-        size_t len = ev->payload_len - off;
-        if (len > slice) len = slice;
-        if (core_tts_queued() <= PLAYBACK_QUEUE_BYTES - len) {
-            core_tts_data(ev->payload + off, len);
-            off += len;
-        } else {
-            pthread_mutex_unlock(&core_lock);
-            usleep(10000);
-            pthread_mutex_lock(&core_lock);
-        }
-    }
+    if (!reply_open || !ev->payload_len || ev->payload_len % reply_frame || core_tts_flushing()) return;
+    if (playback_queue_full(ev->payload_len)) core_pipeline_finish();
+    else core_tts_data(ev->payload, ev->payload_len);
 }
 
 static void voice_event(const struct wy_event *ev)                 /* lock held */
@@ -145,7 +140,7 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
      * number.  (With the wake word here no detection comes: the run starts at speech to text) */
     if (!strcmp(t, "detection")) {
         if (!core_local_wake) core_remote_wake();
-        else if (reply == REPLY_IDLE) core_set_state(LISTENING);
+        else if (!wyoming_reply_active()) core_set_state(LISTENING);
     }
     else if (!strcmp(t, "voice-stopped") || !strcmp(t, "transcript")) {
         if (!strcmp(t, "transcript")) {
@@ -162,18 +157,19 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
     } else if (!strcmp(t, "audio-start")) {
         long rate = TTS_RATE, ch = 1, width = 2;
         wy_json_int(ev->json, "rate", &rate); wy_json_int(ev->json, "channels", &ch); wy_json_int(ev->json, "width", &width);
-        if (reply != REPLY_IDLE || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
+        if (reply_open || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
             send_event("error", "{\"code\":\"invalid-audio\",\"text\":\"Unsupported or overlapping audio-start\"}", NULL, 0);
-        else {
+        else if (!playback_queue_full(0)) {
             reply_frame = 2 * ch;
-            reply = REPLY_STREAMING;
+            reply_open = 1;
             core_tts_begin(rate, ch, 0);
         }
     } else if (!strcmp(t, "audio-chunk")) {
         audio_chunk(ev);
     } else if (!strcmp(t, "audio-stop")) {
-        if (reply == REPLY_STREAMING) {
-            reply = REPLY_ENDING;
+        if (reply_open) {
+            reply_open = 0;
+            reply_stops++;
             core_tts_end();
         }
     } else if (!strcmp(t, "error")) {
@@ -188,8 +184,7 @@ static void handle(const struct wy_event *ev, int dual)
 {
     const char *t = ev->type;
     pthread_mutex_lock(&core_lock);
-    if (!strcmp(t, "audio-start")) wait_for_reply(1);
-    else if (!strcmp(t, "run-satellite")) wait_for_reply(0);
+    if (!strcmp(t, "audio-start") || !strcmp(t, "run-satellite")) wait_for_reply();
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
     else if (!strcmp(t, "describe")) send_info(dual);
     else if (!strcmp(t, "run-satellite")) {
@@ -197,7 +192,7 @@ static void handle(const struct wy_event *ev, int dual)
         if (dual) core_wyoming_link(1); else core_link(1, 1);
     } else if (!strcmp(t, "pause-satellite")) {
         if (dual) core_wyoming_link(0); else core_link_pause();
-    } else if (reply != REPLY_DISCARDED && (!dual || core_voice_ready(&proto_wyoming))) voice_event(ev);
+    } else if (!discard_stops && (!dual || core_voice_ready(&proto_wyoming))) voice_event(ev);
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -217,7 +212,7 @@ static void serve_client(int fd, int dual)
     struct wy_reader rd; static struct wy_event ev;
     if (wy_reader_init(&rd, fd) < 0) return;
     pthread_mutex_lock(&core_lock);
-    wait_for_reply(0);
+    wait_for_reply();
     client = fd;
     if (!dual) core_link(1, 0);
     pthread_mutex_unlock(&core_lock);

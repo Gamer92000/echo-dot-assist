@@ -79,6 +79,7 @@ struct proto {
 extern const struct proto proto_wyoming, proto_esphome;
 int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */
 int wyoming_reply_active(void);                 /* lock held: a reply is streaming or playing to completion */
+int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */
 int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 
@@ -248,12 +249,12 @@ int  core_plugin_told(char *id, size_t cap);
  * reply or an announcement: the Assistant's, with separate volumes) */
 void   core_tts_begin(unsigned rate, unsigned channels, int media);
 void   core_tts_data(const void *pcm, size_t len);
-void   core_tts_end(void);                                  /* drains, then played() and core_pipeline_finish() */
+void   core_tts_end(void);                                  /* drains this clip and calls played() */
 void   core_tts_discard(int needs_stop);                     /* lock held: discard Wyoming's reply at Q_STOP */
 void   core_tts_abandoned(void);                            /* lock held: a reply that began ends without core_tts_end() */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);
-size_t core_tts_queued(void);                               /* bytes not yet played: for back pressure */
+size_t core_tts_queued(void);                               /* queued bytes including item headers: for back pressure */
 /* Timers (lock held): Home Assistant's finished and cancelled events, by its timer id; a finished one rings until
  * stopped (button, "<wake word>, stop", media stop, HA's "Stop ringing", any request with core_timer_stop_any; not the
  * wake word alone) or the ring time (core_timer_ring) is up */
