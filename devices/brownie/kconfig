@@ -1,3 +1,7 @@
+# Echo Dot 4th gen (brownie): the unit's own /proc/config.gz (evidence/kconfig_key.txt), with one edit.
+# The unit was built with Amazon's newer GCC and enables CC_STACKPROTECTOR_STRONG; the toolchain the module is built
+# with here (arm-eabi-4.8, as laser's) has no -fstack-protector-strong and stops on it. The setting changes neither
+# vermagic nor a symbol's CRC (tools/kcrc.py against the stock .ko is unchanged), so it is off here.
 # Echo Dot 4th gen (brownie), Fire OS NS6575 / 8349: the kernel's own config, read from the unit (/proc/config.gz,
 # CONFIG_IKCONFIG_PROC, 2026-12-04; unlike laser's, brownie's kernel carries it).  One edit: CONFIG_LOCALVERSION "" -> "+",
 # because the stock modules' vermagic is "4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8" (devices/brownie/
@@ -239,10 +243,10 @@ CONFIG_SECCOMP_FILTER=y
 CONFIG_HAVE_GCC_PLUGINS=y
 # CONFIG_GCC_PLUGINS is not set
 CONFIG_HAVE_CC_STACKPROTECTOR=y
-CONFIG_CC_STACKPROTECTOR=y
-# CONFIG_CC_STACKPROTECTOR_NONE is not set
+# CONFIG_CC_STACKPROTECTOR is not set
+CONFIG_CC_STACKPROTECTOR_NONE=y
 # CONFIG_CC_STACKPROTECTOR_REGULAR is not set
-CONFIG_CC_STACKPROTECTOR_STRONG=y
+# CONFIG_CC_STACKPROTECTOR_STRONG is not set
 CONFIG_HAVE_CONTEXT_TRACKING=y
 CONFIG_HAVE_VIRT_CPU_ACCOUNTING_GEN=y
 CONFIG_HAVE_IRQ_TIME_ACCOUNTING=y

@@ -17,6 +17,49 @@ guided setup and the rollback has not been tried. Everything else in this direct
 the unit over adb, read-only; [`PORTING_NOTES.md`](PORTING_NOTES.md) maps which file shows what,
 and `evidence/` holds the raw captures.
 
+- **Storage**: NAND with UBI volumes, no eMMC and no GPT (`evidence/storage.txt`,
+  `evidence/mtd.txt`): `uboot_a`/`uboot_b`, `boot_a`/`boot_b`, `system_a`/`system_b`,
+  `tee1`/`tee2`, `misc`, `persist`, `cache`, `userdata`, plus the naming volumes
+  `brhgptlk_0..3`/`reserve_0..3`. `/system` is squashfs, read-only, on `system_b`
+  (`ubi0_10`); `/data` is `ubi0_12`, `/cache` `ubi0_11`, `/persist` `ubi0_5`.
+- **Software**: the same Fire OS build as the Echo 4 (`laser`) and the Echo Dot 5
+  (`cannoli`). The Alexa client is `puffin` (`/system/bin/PuffinApp`), Bluetooth is
+  `/dev/stpbt` with `btmanagerd`, Wi-Fi is `wlan_mt76x3_sdio` (MT7663).
+  `libmixerAPI.so` and `libpryon.so` are byte-identical to laser's and cannoli's;
+  `libasp.so`, `bin/mixer` and `bin/PuffinApp` are *not* laser's (`probe.md5`,
+  `evidence/bins.txt`).
+- **Audio**: card 0 `mtsndcard` (`DLM`, `DL2`, `DL3`, `DL6` playback; `UL1`…`UL10`,
+  `HOSTLESS_VA`, `HOSTLESS_PLAYBACK`) and card 1 `sndvoicedspcard` (the voice DSP). The
+  amplifier is a TI TAS5805M on i2c `0-002c`; the microphones go through a TI
+  TLV320ADC5140 on i2c `2-004c` (`evidence/audio.txt`).
+- **LEDs**: 12, on one TI LP5036 at i2c `0-0031`, `lp5036:ledmod_0..11`. There is no second
+  chip (`0-0030` is absent) and no `ledhven` supply switch (`evidence/leds.txt`,
+  `evidence/ledhven.txt`). ledcontroller draws text animations of 12 pixels
+  (`/system/etc/led-resources`, 206 files, 30 `volume_step` animations,
+  `evidence/fs.txt`); brightness is a PWM (`/sys/class/pwm/pwmchip0/pwm6`), which stock's
+  ledcontroller owns.
+- **Sensors**: a TSL2572 light sensor on i2c `2-0039` (IIO `iio:device1`,
+  `calibrated_lux`) and the SoC temperature zone `mtktscpu` (`evidence/thermal.txt`).
+- **Inputs**: `gpio-keys` (volume down, volume up, action button; event3) and the
+  `gpio-privacy` driver (latch state on `gpio-privacy-state`, button on
+  `gpio-privacy-button`; `evidence/input_caps.txt`). The device tree's
+  `enable-gpio-toggle-duration` is 50 ms here, not laser's 2 ms.
+- **No Thread or Zigbee radio**: no `/dev/gp`, no `/system/bin/ot-rcp`, and no
+  `otservice`/`connthreadsvc`/`zigbeeservice` (`evidence/bt.txt`,
+  `evidence/services_defined.txt`). `board.c` has `radio_rcp = NULL`; there is no
+  `THREAD := 1` and no `KMOD_RADIO`.
+- **Wi-Fi motion**: works. The same `wlan_mt76x3_sdio` driver as laser's on the same kernel
+  (`4.9.77+`, module versions; `evidence/modules.txt`), so the module is built the same way
+  (`device.mk`); on the unit it loaded and hooked the receive path (`hassmic_rcpi4m:
+  nicRxProcessDataPacket+0x6c (call to nicRxFillRFB) hooked in wlan_mt76x3_sdio`) and the
+  sensor follows the levels in `/proc/hassmic_rcpi4m`. One build deviation: the unit's config
+  has `CC_STACKPROTECTOR_STRONG`, which the module's gcc 4.8 cannot compile — `kconfig` says
+  where and why it is off, and that vermagic and the symbol CRCs do not change.
+- **Firmware image**: no brownie OTA file has been identified or published yet. The unit's
+  `ro.build.version.incremental` is `0013323246980` (the same build as laser's and
+  cannoli's), but `FIRMWARE_FILE`/`FIRMWARE_SHA256` are deliberately empty — see
+  `PORTING_NOTES.md`.
+
 ## What is in this directory
 
 | File | What it is |
@@ -54,6 +97,14 @@ done on one Echo Dot 4 by hand:
 - **Serial console**: the same thread documents UART **J6**, three pads (GND, a 60 Hz pulse, TX)
   at **921600 8N1, 1.8 V, TX only**, which shows the preloader and U-Boot. **The TM91 pads are
   12 V**; a board died there.
+
+**Updates**: a bundle dropped under `/data/local/hassmic/ota/` is verified and started from there
+by `boot.sh`; that is the path tried here. A copy the Echo promotes into the image itself (a
+`factory` copy) is refused while the image's `/init.hassmic.rc` differs from the bundle's, and
+`sysinstall.sh` says so ("The boot integration changed: flash a matching firmware image
+first"). On a unit whose image was patched by hand — this one keeps adb over TCP, the repo's
+`hassmic.rc` does not — that is the check doing its job, not a fault: rebuild the image with the
+bundle's `hassmic.rc` to get factory copies too.
 
 Do not adapt laser's eMMC steps: brownie has no eMMC, no `system_a` ext4 image and no
 `firebreak unlock --device laser` equivalent.
