@@ -2919,9 +2919,10 @@ static void *playback_thread(void *arg)
                 if (play_write(pcm, len) < 0) { play_close(0); open = 0; }
                 off += len;
             }
+            if (open && atomic_load(&flush_playback)) { play_close(0); open = 0; }
             break;
         case Q_STOP: {
-            if (open) { play_close(!atomic_load(&wyoming_draining)); open = 0; }
+            if (open) { play_close(!atomic_load(&flush_playback) && !atomic_load(&wyoming_draining)); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             if (voice->played) voice->played();      /* also without a client: modules reset their state here */
