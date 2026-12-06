@@ -35,8 +35,8 @@ struct https_stream {
     int state;                          /* 0 awaiting headers, 1 receiving the body, -1 failed or cancelled */
     int refs;                           /* the reader and the thread: the last one frees it */
     int wfd;                            /* our end of the socketpair */
-    int code;                           /* a final answer that was not 2xx */
-    volatile int stop;                  /* http_run checks this during its waits */
+    int code;                           /* a final answer that was not 200 */
+    atomic_int stop;                    /* http_run checks this during its waits */
     long long length;                   /* published with state */
     atomic_int failed;                  /* published before the reader sees EOF */
     char url[1024];
@@ -55,7 +55,7 @@ static int on_head(void *arg, int status, long long length)
 {
     struct https_stream *x = arg;
     pthread_mutex_lock(&x->m);
-    int abort = x->state < 0 || status < 200 || status >= 300;
+    int abort = x->state < 0 || status != 200;
     if (!abort) {
         x->length = length;
         x->state = 1;
@@ -87,7 +87,7 @@ static void *run(void *arg)
                       .stop = &x->stop, .head = on_head, .data = on_data, .arg = x };
     int rc = http_run(&r, err, sizeof err);
     pthread_mutex_lock(&x->m);
-    int cancelled = rc == HTTP_CANCELLED || (rc == HTTP_ENDED && x->stop);
+    int cancelled = rc == HTTP_CANCELLED || (rc == HTTP_ENDED && atomic_load(&x->stop));
     int began = x->state == 1;
     pthread_mutex_unlock(&x->m);
     if (!cancelled && x->code)                       /* (an address with its token: logread.h) */
@@ -112,6 +112,7 @@ int https_open(const char *url, struct https_stream **out)
     if (strlen(url) >= sizeof x->url) { log_private("media: an address too long: %.200s...", url); free(x); return -1; }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) { free(x); return -1; }
     pthread_mutex_init(&x->m, NULL); pthread_cond_init(&x->c, NULL);
+    atomic_init(&x->stop, 0);
     atomic_init(&x->failed, 0);
     x->refs = 2; x->wfd = sv[1];
     snprintf(x->url, sizeof x->url, "%s", url);
@@ -139,7 +140,7 @@ int https_wait(struct https_stream *x, long long *length)
 void https_cancel(struct https_stream *x)
 {
     pthread_mutex_lock(&x->m);
-    x->stop = 1;
+    atomic_store(&x->stop, 1);
     if (!x->state) { x->state = -1; pthread_cond_signal(&x->c); }
     if (x->wfd >= 0) shutdown(x->wfd, SHUT_RDWR);
     pthread_mutex_unlock(&x->m);
@@ -148,6 +149,7 @@ void https_cancel(struct https_stream *x)
 int https_close(struct https_stream *stream)
 {
     int failed = atomic_load(&stream->failed);
+    https_cancel(stream);
     put(stream);
     return failed ? -1 : 0;
 }

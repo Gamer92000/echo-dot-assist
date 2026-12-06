@@ -4,6 +4,7 @@
  * runs on this. */
 #ifndef TLS_H
 #define TLS_H
+#include <stdatomic.h>
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -14,7 +15,7 @@ struct tls;
  * IP entries).  VERIFY 0 accepts any certificate (the settings page's "Check HTTPS certificates" off).  Waits until
  * DEADLINE_MS (the monotonic clock, ms) at most; STOP (may be NULL), set by another thread, ends it within 250 ms.
  * NULL with the reason in ERR on any failure, a certificate's named as such. */
-struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const volatile int *stop, char *err, size_t cap);
+struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const atomic_int *stop, char *err, size_t cap);
 
 /* Up to N bytes; waits TIMEOUT_MS at most (-1: for ever).  >0 bytes, 0 the end (the peer's close_notify, or the
  * connection closed or shut down: shutdown() of the socket by another thread ends a wait here), -1 an error, -2

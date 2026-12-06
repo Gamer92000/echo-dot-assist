@@ -223,6 +223,7 @@ static int announcing, media_playing;   /* lock held */
 static int announce_fd = -1;            /* lock held: connection that requested the announcement */
 static int announce_ok;                 /* lock held: the media itself reached the playback queue */
 static int announce_conv;               /* lock held: this announcement scheduled the follow-up */
+static int turn_conv;                   /* lock held: the Assist turn scheduled a follow-up */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -1224,13 +1225,21 @@ static void cancel_announcement_follow_up(void)
 {
     if (!announce_conv) return;
     announce_conv = 0;
-    core_cancel_follow_up();
+    if (!turn_conv) core_cancel_follow_up();
+}
+
+static void cancel_turn_follow_up(void)
+{
+    if (!turn_conv) return;
+    turn_conv = 0;
+    if (!announce_conv) core_cancel_follow_up();
 }
 
 void esphome_clear_start_conversation(void)
 {
     if (media_cur) media_cur->start_conversation = 0;
-    cancel_announcement_follow_up();
+    announce_conv = 0; turn_conv = 0;
+    core_cancel_follow_up();
 }
 
 static void send_announce_finished(int fd, int success)
@@ -1251,6 +1260,7 @@ static void next_turn_gen(void)
 {
     if (!++turn_gen) ++turn_gen;
     tts_failed_gen = 0;
+    turn_conv = 0;
 }
 
 static void reply_failed(unsigned gen)
@@ -1259,7 +1269,7 @@ static void reply_failed(unsigned gen)
     if (gen == media_reply_gen) media_reply_failed = 1;
     if (gen != turn_gen) return;
     tts_failed_gen = gen;
-    core_cancel_follow_up();
+    cancel_turn_follow_up();
 }
 
 static void drop_pending_reply(void)
@@ -1287,13 +1297,15 @@ static void media_release(void)
     atomic_store(&media_busy, 0);
 }
 
-static void media_finish_unplayed(unsigned gen)
+static void media_finish_unplayed(void)
 {
     media_release();
-    int state = core_state();
-    if (state == LISTENING) return;
-    if (turn_open) core_set_state(THINKING);
-    else if (state != THINKING || gen == turn_gen) core_pipeline_finish();
+    if (core_state() == LISTENING) return;
+    if (voice_busy()) core_set_state(THINKING);
+    else {
+        tts_expected = 0; turn_conv = 0;
+        core_pipeline_finish();
+    }
 }
 
 /* A new speech request supersedes independent media that has yet to reach the speaker. */
@@ -1318,7 +1330,6 @@ static int http_get(struct media_job *job, const char *url, struct https_stream 
     int fd = https_open(url, stream);
     if (fd < 0) return -1;
     if (media_job_use_io(job, fd, *stream) && https_wait(*stream, length) == 0) return fd;
-    https_cancel(*stream);
     media_job_close_io(job, fd, *stream);
     return -1;
 }
@@ -1559,6 +1570,32 @@ static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, ui
     return 0;
 }
 
+/* A short clip can meet a trailer before minimp3 has seen enough frames to lock on. */
+static int mp3_find_short_chain(const unsigned char *p, size_t n, size_t *prefix, size_t *frame)
+{
+    size_t off = 0;
+    while (off < n && !p[off]) off++;
+    if (n - off < HDR_SIZE || !hdr_valid(p + off)) return 0;
+    int bytes = hdr_frame_bytes(p + off, 0);
+    if (bytes <= 0) return 0;
+    size_t first = (size_t)bytes + hdr_padding(p + off);
+    if (first > n - off) return 0;
+
+    size_t pos = off + first;
+    unsigned frames = 1;
+    while (n - pos >= HDR_SIZE && hdr_compare(p + off, p + pos)) {
+        size_t next = (size_t)hdr_frame_bytes(p + pos, 0) + hdr_padding(p + pos);
+        if (!next || next > n - pos) break;
+        pos += next;
+        frames++;
+    }
+    if (frames == 1 && !(n - pos >= 10 && !memcmp(p + pos, "ID3", 3) && id3_tag_size(p + pos)) &&
+                    !(n - pos >= 32 && ape_tag_valid(p + pos))) return 0;
+    *prefix = off;
+    *frame = first;
+    return 1;
+}
+
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have, long long content_len)
 {
     struct { struct mp3_input in; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = calloc(1, sizeof *m);
@@ -1602,6 +1639,8 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
                     frame = info.frame_bytes - info.frame_offset;
                 }
             }
+            if (!frame && !synced && (eof || n == sizeof input->buf))
+                mp3_find_short_chain(in, probe_len, &prefix, &frame);
         }
         if (frame) {
             mp3dec_frame_info_t info;
@@ -1687,7 +1726,7 @@ static void *media_thread(void *arg)
         }
         if (!began) finish_announcement(0);
     }
-    if (!began) media_finish_unplayed(job->reply_gen);
+    if (!began) media_finish_unplayed();
     else {
         if (!ok) core_tts_flush();
         core_tts_end();                 /* played() below finishes the job once the audio is out */
@@ -1719,7 +1758,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
         free(job); return;
     }
     job->start_gen = turn_gen;
-    if (!reply_gen && core_state() == LISTENING) { core_cancel_follow_up(); core_pipeline_finish(); }
+    if (!reply_gen && core_state() == LISTENING) { cancel_turn_follow_up(); core_pipeline_finish(); }
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->media = media; job->fd = -1;
     job->start_conversation = start_conversation && !core_muted() && va_fd >= 0;
@@ -1739,7 +1778,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     if (announce) finish_announcement(0);
     media_cur = NULL;
     free(job);
-    media_finish_unplayed(reply_gen);
+    media_finish_unplayed();
 }
 
 /* The old reply's flush has cleared. A queued reply can now feed the speaker. */
@@ -2204,6 +2243,7 @@ static void end_audio(void)
 
 static void abort_run(void)
 {
+    if (stt_run || turn_open) cancel_turn_follow_up();
     if (run_active && !start_queued) {
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING; cancelled_wake = !stt_run && !turn_open;
@@ -2263,6 +2303,7 @@ void esphome_voice_yield(void)
 
 void esphome_turn_timeout(void)
 {
+    cancel_turn_follow_up();
     if (run_active) abort_run();
     abort_reply_fetch(1);
     turn_open = 0; tts_expected = 0;
@@ -2272,7 +2313,8 @@ void esphome_turn_timeout(void)
  * or the socket's receive timeout. */
 static void reply_cut(void)
 {
-    esphome_clear_start_conversation();
+    if (media_cur) media_cur->start_conversation = 0;
+    cancel_announcement_follow_up();
     if (atomic_load(&media_busy) && (!media_cur || media_cur->began)) reply_retiring = 1;
     if (media_cur) media_job_cancel_io(media_cur);
 }
@@ -2291,7 +2333,7 @@ static void played(int ok)
     if (announcing) finish_announcement(succeeded);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
-    if (!turn_open && !pending_reply.active) tts_expected = 0;
+    if (!turn_open && !pending_reply.active) { tts_expected = 0; turn_conv = 0; }
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
@@ -2368,7 +2410,9 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         screen_words(SCREEN_WORDS_HEARD, said);
         plugin_request_text(PLUGIN_TEXT_HEARD, said);      /* request.text (3.6): what passed core_transcript, as the screen has it */
         core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
-    case EV_INTENT_END: if (cont && tts_failed_gen != turn_gen) core_restart_after(); break;
+    case EV_INTENT_END:
+        if (cont && tts_failed_gen != turn_gen && !core_muted()) { turn_conv = 1; core_restart_after(); }
+        break;
     case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said); break;
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
@@ -2384,7 +2428,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (error_ended) { error_ended = 0; break; }
         run_active = 0; run_progress = 0; turn_open = 0;
         if (!atomic_load(&media_busy) && !pending_reply.active && core_state() != SPEAKING) {
-            tts_expected = 0;
+            tts_expected = 0; turn_conv = 0;
             core_pipeline_finish();
         } else { core_wake_run_ended(1); core_run_over(); }     /* the reply's run, or one beside it that only listened */
         break;
@@ -2431,10 +2475,13 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (was_cancelled == CANCEL_RESTARTING && stt_run) {
                 cancelled = CANCEL_RESTARTING; cancelled_wake = was_cw;
             }
-        } else if (was_tts) {
-            int was_busy = atomic_load(&media_busy);
-            tts_expected = 1; abort_reply_fetch(0); tts_expected = 0;
-            if (was_busy && !atomic_load(&media_busy) && core_state() == IDLE) core_pipeline_finish();
+        } else {
+            turn_conv = 0;
+            if (was_tts) {
+                int was_busy = atomic_load(&media_busy);
+                tts_expected = 1; abort_reply_fetch(0); tts_expected = 0;
+                if (was_busy && !atomic_load(&media_busy) && core_state() == IDLE) core_pipeline_finish();
+            }
         }
         if (!was_run) error_ended = 0;
         break;
@@ -2477,13 +2524,9 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
     media_start(pre, media, 1, conv, 0, 0, reply_fd);
 }
 
-/* Lock held.  The media player's stop before the job's audio began (on_mp_command): it is let go of as cancel() does,
- * and its media slot is released now. The Assist turn can still end independently. Not left to its thread: http_get
- * returns only once the headers came, which Home Assistant may hold
- * back while the TTS renders (15 s a read, SO_RCVTIMEO), so there is no socket to shut meanwhile, and media_busy would
- * refuse what is sent right after the stop.  The thread plays nothing (tts_begin refuses) and touches no state.
- * A reply's tts_expected stays set until the next run, as after a failed fetch: a TTS_END of this run (the reply was
- * streamed from INTENT_PROGRESS) must not fetch it again */
+/* Lock held. Stop before any audio was queued and release the media slot so the next request can use it
+ * immediately. The cancelled fetch's thread plays nothing and leaves the new job alone. An open Assist turn
+ * keeps tts_expected so TTS_END cannot fetch an interrupted streaming reply again. */
 static void media_stop_early(void)
 {
     struct media_job *job = media_cur;
@@ -2493,7 +2536,7 @@ static void media_stop_early(void)
     if (job->announce) finish_announcement(0);
     if (job->reply_gen) reply_failed(job->reply_gen);
     else cancel_announcement_follow_up();
-    media_finish_unplayed(job->reply_gen);
+    media_finish_unplayed();
 }
 
 static void on_mp_command(const unsigned char *p, const unsigned char *end)

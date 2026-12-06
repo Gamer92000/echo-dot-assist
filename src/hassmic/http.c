@@ -181,7 +181,7 @@ static void came(struct run *x, long long n) { tick_to(x, tls_now_ms()); x->tick
 static int clocks(struct run *x)
 {
     long long now = tls_now_ms();
-    if (x->r->stop && *x->r->stop) { snprintf(x->err, x->cap, "cancelled"); x->why = HTTP_CANCELLED; return -1; }
+    if (x->r->stop && atomic_load(x->r->stop)) { snprintf(x->err, x->cap, "cancelled"); x->why = HTTP_CANCELLED; return -1; }
     if (x->deadline && now >= x->deadline) { snprintf(x->err, x->cap, "no answer within %d s", x->r->total_s); return -1; }
     int low = x->r->low_s > 64 ? 64 : x->r->low_s;
     if (low > 0 && x->up && now - x->start >= low * 1000LL) {
@@ -263,7 +263,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
         if (x->deadline && x->deadline < until) until = x->deadline;
         char e[300];
         if (!(c->t = tls_open(fd, u->host, x->r->verify, until, x->r->stop, e, sizeof e))) {
-            if (x->r->stop && *x->r->stop) x->why = HTTP_CANCELLED;
+            if (x->r->stop && atomic_load(x->r->stop)) x->why = HTTP_CANCELLED;
             snprintf(x->err, x->cap, "%s", e);
             close(fd); c->fd = -1; return -1;
         }

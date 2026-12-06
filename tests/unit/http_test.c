@@ -20,8 +20,8 @@ static int on_data(void *arg, const void *d, size_t n)
     return o->end_after >= 0 && o->n >= o->end_after;
 }
 
-static volatile int stop;
-static void *stopper(void *arg) { usleep((useconds_t)(long)arg * 1000); stop = 1; return NULL; }
+static atomic_int stop;
+static void *stopper(void *arg) { usleep((useconds_t)(long)arg * 1000); atomic_store(&stop, 1); return NULL; }
 
 int main(int argc, char **argv)
 {

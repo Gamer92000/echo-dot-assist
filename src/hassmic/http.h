@@ -4,6 +4,7 @@
  * as the caller says, bodies by length, chunks or the connection's end. */
 #ifndef HTTP_H
 #define HTTP_H
+#include <stdatomic.h>
 #include <stddef.h>
 
 struct http {
@@ -23,7 +24,7 @@ struct http {
      * name lookup on, and the transfer fails when fewer than LOW_BYTES came in any LOW_S (libcurl's low speed limit:
      * LOW_BYTES 1 = nothing in LOW_S; a moving window, LOW_S at most 64) */
     int connect_s, total_s, low_s; long low_bytes;
-    const volatile int *stop;           /* set by another thread: ends it within 250 ms (but a name lookup: getaddrinfo) */
+    const atomic_int *stop;           /* set by another thread: ends it within 250 ms (but a name lookup: getaddrinfo) */
     /* the answer: HEAD with the final response's status (not a redirect's) and Content-Length (-1: not given),
      * before any of its body; BODY with each piece.  Either returns nonzero to end it there (http_run: HTTP_ENDED) */
     int (*head)(void *arg, int status, long long length);

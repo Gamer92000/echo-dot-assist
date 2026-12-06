@@ -118,7 +118,7 @@ static int on_data(void *arg, const void *d, size_t len)
 /* UA: what the request says it is.  hassmic's own looks at GitHub's API name the version (GitHub refuses a request
  * without one, and the version is what an update is about); update_fetch's, the plugin index's site, only "hassmic"
  * (GitHub Pages needs none, and the index learns nothing of the Echo but its address and the file) */
-static int fetch(const char *url, struct buf *b, size_t max, int progress, long secs, const volatile int *stop, const char *ua, char *err, size_t cap)
+static int fetch(const char *url, struct buf *b, size_t max, int progress, long secs, const atomic_int *stop, const char *ua, char *err, size_t cap)
 {
     char why[300];
     b->n = 0; b->max = max; b->progress = progress; b->over = 0; b->code = 0; b->total = -1;
@@ -147,7 +147,7 @@ static int fetch(const char *url, struct buf *b, size_t max, int progress, long 
  * server answered: reached, as update_probe counts it).  SECS: all the time it has (fetch).
  * STOP (may be NULL): set by another thread, the transfer ends within 250 ms (fetch says when it does not).
  * Blocks; no lock held. */
-int update_fetch(const char *url, size_t max, long secs, const volatile int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
+int update_fetch(const char *url, size_t max, long secs, const atomic_int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
 {
     struct buf b = { 0 }; int rc;
     rc = fetch(url, &b, max, 0, secs, stop, "hassmic", err, cap);

@@ -181,7 +181,7 @@ static int is_address(const char *h)
     return inet_pton(AF_INET, h, b) == 1 || inet_pton(AF_INET6, h, b) == 1;
 }
 
-struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const volatile int *stop, char *err, size_t cap)
+struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const atomic_int *stop, char *err, size_t cap)
 {
     struct tls *t; int rc; mbedtls_x509_crt *ca = NULL;
     /* An address has no name to send (RFC 6066 3: no literal addresses in SNI) and mbedTLS checks the name only
@@ -219,7 +219,7 @@ struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms
             } else say(t, err, cap, rc, "TLS handshake");
             goto fail;
         }
-        if (stop && *stop) { snprintf(err, cap, "cancelled"); goto fail; }
+        if (stop && atomic_load(stop)) { snprintf(err, cap, "cancelled"); goto fail; }
         long long left = deadline_ms - tls_now_ms();
         if (left <= 0) { snprintf(err, cap, "TLS handshake with %s: no answer in time", host); goto fail; }
         if (wait_fd(fd, rc == MBEDTLS_ERR_SSL_WANT_WRITE ? 2 : 1, left < SLICE_MS ? (int)left : SLICE_MS) < 0)

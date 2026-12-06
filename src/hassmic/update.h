@@ -2,6 +2,7 @@
 #ifndef UPDATE_H
 #define UPDATE_H
 
+#include <stdatomic.h>
 #include <stddef.h>
 
 enum { UPDATE_OFF, UPDATE_BETA, UPDATE_RELEASE };
@@ -25,7 +26,7 @@ int  update_probe(char *err, size_t cap);         /* reaches GitHub? 0, or -1 wi
 /* One GET through the same client (http.c) and sockets, for plugin_fetch.c (the plugin index, another Echo's revocation
  * list): update.c says how; "hassmic" as its User-Agent, no version; redirects to HTTPS only.  SECS: all the time it
  * has.  0, or -1 and why */
-int  update_fetch(const char *url, size_t max, long secs, const volatile int *stop, unsigned char **data, size_t *len, char *err, size_t cap);
+int  update_fetch(const char *url, size_t max, long secs, const atomic_int *stop, unsigned char **data, size_t *len, char *err, size_t cap);
 /* The same from another Echo of the network (plugin_fetch.c's member fetch): plain HTTP only, HDRS (NULL-ended,
  * "Name: value") sent with it, no redirect followed and any answer but 200 an error */
 int  update_fetch_lan(const char *url, const char *const *hdrs, size_t max, long secs, unsigned char **data, size_t *len, char *err, size_t cap);

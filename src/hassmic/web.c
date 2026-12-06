@@ -2441,7 +2441,7 @@ static void radio_api(int fd, struct req *r)
  * the press without looking again; another browser's fetch claimed the slot in between, its thread's end wrote
  * "checked" over the wait, and the owner's press for the first browser's dialog installed whatever the second
  * had uploaded by then, a sideload included. */
-struct bring { char id[PS_ID_MAX]; unsigned gen; volatile int stop; long long until; };   /* until: bring_thread's deadline */
+struct bring { char id[PS_ID_MAX]; unsigned gen; atomic_int stop; long long until; };   /* until: bring_thread's deadline */
 enum { PL_NONE, PL_UPLOADING,   /* a browser sends a package's pieces */
        PL_FETCHING,             /* the Echo downloads one (bring_thread): from the plugin index */
        PL_CHECKING,             /* the staging file is being written, checked or dropped: seconds */
@@ -2534,7 +2534,7 @@ static const char *pl_told(const uint8_t pub[32])      /* NULL: nothing */
 static void pl_reset(void)
 {
     unsigned g = pl.gen + 1;
-    if (pl.by) pl.by->stop = 1;
+    if (pl.by) atomic_store(&pl.by->stop, 1);
     memset(&pl, 0, sizeof pl); pl.gen = g ? g : 1; pl_check_n = 0;
 }
 
@@ -3283,7 +3283,7 @@ static void *bring_thread(void *arg)
     { long long t0 = now_ms();
       if (pf_download(&a, left, &b->stop, &d, &len, err, sizeof err)) {
           /* (the transfer had what was left of the fetch's time, in whole seconds: used up, it is the fetch's end) */
-          if (!b->stop && now_ms() - t0 >= left * 1000 - 200) snprintf(err, sizeof err, "the plugin index took longer than %d s for it: given up, nothing installed", FETCH_MS / 1000);
+          if (!atomic_load(&b->stop) && now_ms() - t0 >= left * 1000 - 200) snprintf(err, sizeof err, "the plugin index took longer than %d s for it: given up, nothing installed", FETCH_MS / 1000);
           goto out;
       } }
     pthread_mutex_lock(&lk); checking = pl_move(b->gen, PL_FETCHING, PL_CHECKING); pthread_mutex_unlock(&lk);
@@ -3298,7 +3298,7 @@ static void *bring_thread(void *arg)
     if (bring_ok(m, tier, what, err, sizeof err)) goto out;
     got = 1; err[0] = 0;
 out:
-    pthread_mutex_lock(&lk); mine = pl.gen == b->gen && pl.by == b; stopped = b->stop; pthread_mutex_unlock(&lk);
+    pthread_mutex_lock(&lk); mine = pl.gen == b->gen && pl.by == b; stopped = atomic_load(&b->stop); pthread_mutex_unlock(&lk);
     if (!mine || stopped) {
         /* cancelled by its browser, or the slot went to someone the rules let have it.  Still this claim's only
          * where the cancel came while the staging file was being worked on: then the end is here */
@@ -3320,7 +3320,7 @@ out:
         fprintf(stderr, "plugins: %s version %ld fetched from the plugin index and checked: %s%s\n", m->id, m->version, tier == PS_OFFICIAL ? "official" : "community", button ? ", to be accepted with the action button" : ", nothing new to accept");
         int gone;
         pthread_mutex_lock(&lk);
-        if (!(gone = b->stop || !pl_is(b->gen, PL_CHECKING))) {     /* (a cancel that came just now is one all the same) */
+        if (!(gone = atomic_load(&b->stop) || !pl_is(b->gen, PL_CHECKING))) {     /* (a cancel that came just now is one all the same) */
             pl_check_n = check_json(m, tier, button, ch, pl_check, sizeof pl_check);
             if (pl_check_n >= sizeof pl_check) pl_check_n = 0;
             memcpy(pl.digest, m->manifest_digest, 32); pl.by = NULL;
@@ -3339,6 +3339,7 @@ static int bring_start(const char *id, const uint8_t *pub, char *err, size_t cap
 {
     struct bring *b = calloc(1, sizeof *b); pthread_t t; unsigned gen;
     if (!b) { snprintf(err, cap, "no memory"); return -1; }
+    atomic_init(&b->stop, 0);
     /* claimed in CHECKING first: what an install before left in the staging file (a dialog nobody answered) goes
      * while the slot is nobody's to take */
     pthread_mutex_lock(&lk); gen = pl_claim(pub, 0, PL_CHECKING, id, err, cap); pthread_mutex_unlock(&lk);
@@ -3869,7 +3870,7 @@ static void plugins_api(int fd, struct req *r)
          * told to stop.  While it works on the file the end is its thread's (dropped from here, a piece of it
          * could land in the next upload's) */
         else if (pl.state == PL_FETCHING) { pl_reset(); rc = 0; }
-        else if (pl.state == PL_CHECKING) { pl.by->stop = 1; rc = 0; }
+        else if (pl.state == PL_CHECKING) { atomic_store(&pl.by->stop, 1); rc = 0; }
         /* the rest holds the staging file or nothing: CHECKING while it is dropped, so that nobody's new upload is
          * what goes */
         else { plugin_withdraw("cancelled"); pl.state = PL_CHECKING; pl.at = now_ms(); drop = pl.gen; rc = 0; }

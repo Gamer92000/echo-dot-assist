@@ -100,7 +100,7 @@ static int relisting;                                                           
  * 3fcd319, S4) */
 static struct ps_idv unlisted[PS_MAX]; static int nunlisted;                                                                 /* fl */
 /* hassmic ends (pf_shutdown): the thread's own looks and downloads cancelled, nothing more asked */
-static volatile int pf_stop;
+static atomic_int pf_stop;
 
 /* The newest version of each plugin any look ever found listed: what a copy from another Echo is held against
  * (web.c sync_judge: never a version older than one this Echo has seen offered; pf_seen).  Kept apart from the
@@ -215,7 +215,7 @@ static long long mono_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTON
 /* one file of the site into *D: 0, or -1 with *state and err.  UNTIL (monotonic ms, 0 none): what is left of the
  * asker's time bounds the request, 15 s at most as always; none left: PF_CANCELLED, "no time" (nothing found out
  * about the site, so nothing of what is known changes) */
-static int get(const char *name, size_t max, const volatile int *stop, long long until, unsigned char **d, size_t *n, int *state, char *err, size_t cap)
+static int get(const char *name, size_t max, const atomic_int *stop, long long until, unsigned char **d, size_t *n, int *state, char *err, size_t cap)
 {
     char url[600], why[300]; long secs = 15;
     if (until) {
@@ -225,7 +225,7 @@ static int get(const char *name, size_t max, const volatile int *stop, long long
     }
     snprintf(url, sizeof url, "%s%s", pi_base(), name);
     if (!update_fetch(url, max, secs, stop, d, n, why, sizeof why)) return 0;
-    if (!strcmp(why, "cancelled") || (stop && *stop)) { *state = PF_CANCELLED; snprintf(err, cap, "cancelled"); }
+    if (!strcmp(why, "cancelled") || (stop && atomic_load(stop))) { *state = PF_CANCELLED; snprintf(err, cap, "cancelled"); }
     else if (until && mono_ms() >= until - 1000) { *state = PF_CANCELLED; snprintf(err, cap, "no time was left to read the plugin index"); }
     /* any answer over HTTP is the site reached; what fails otherwise is the name lookup, the connection or TLS, on
      * an Echo kept off the internet */
@@ -239,7 +239,7 @@ static int get(const char *name, size_t max, const volatile int *stop, long long
  * without a key has none: the server's answer for it (a 404, a 200 that is not 64 bytes or empty, a page longer than one) stands for a signature
  * of 64 zeros, which pi_signer then takes as the owner's.  What fails on the way (the site not reached, cancelled) fails
  * as ever */
-static int get_sig(const char *name, const volatile int *stop, long long until, unsigned char **d, size_t *n, int *state, char *err, size_t cap)
+static int get_sig(const char *name, const atomic_int *stop, long long until, unsigned char **d, size_t *n, int *state, char *err, size_t cap)
 {
     int was = *state;
     if (!get(name, SIG_MAX, stop, until, d, n, state, err, cap)) {
@@ -268,9 +268,9 @@ static const struct pi_plugin *find(const struct pi_index *ix, const char *id)  
 
 static void took(void);
 
-int pf_look(const char *want, int pace, const volatile int *stop, char *err, size_t cap) { return pf_look_until(want, pace, stop, 0, err, cap); }
+int pf_look(const char *want, int pace, const atomic_int *stop, char *err, size_t cap) { return pf_look_until(want, pace, stop, 0, err, cap); }
 
-int pf_look_until(const char *want, int pace, const volatile int *stop, long long until, char *err, size_t cap)
+int pf_look_until(const char *want, int pace, const atomic_int *stop, long long until, char *err, size_t cap)
 {
     unsigned char *ij = NULL, *is = NULL, *rj = NULL, *rs = NULL; size_t ijn = 0, isn = 0, rjn = 0, rsn = 0;
     char why[240] = "", note[240] = "", *st = NULL; size_t stn = 0; int state = PF_OK, fresh, rc, withdrawn = 0, raise = 0, wrote = 0, by = -1; long long floor;
@@ -278,7 +278,7 @@ int pf_look_until(const char *want, int pace, const volatile int *stop, long lon
     /* (not blocked in the lock behind a look whose thread sits in a name lookup: a stop is heard here too) */
     while (pthread_mutex_trylock(&looking_mu)) {
         struct timespec ts = { 0, 50000000 };
-        if (stop && *stop) { snprintf(err, cap, "cancelled"); return -1; }
+        if (stop && atomic_load(stop)) { snprintf(err, cap, "cancelled"); return -1; }
         if (until && mono_ms() >= until) { snprintf(err, cap, "no time was left to read the plugin index: another look at it was under way"); return -1; }
         nanosleep(&ts, NULL);
     }
@@ -646,7 +646,7 @@ size_t pf_json(char **out)
 /* ---------------------------------------------------------------- one package */
 
 /* one download of A: 0, -1 with why, -2 its size or SHA-256 not the list's */
-static int download(const struct pf_asset *a, long secs, const volatile int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
+static int download(const struct pf_asset *a, long secs, const atomic_int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
 {
     char url[600], why[300], name[60]; uint8_t sha[32];
     *data = NULL; *len = 0;
@@ -682,7 +682,7 @@ static int download(const struct pf_asset *a, long secs, const volatile int *sto
  * instead would keep a package's listing at the index serial it first had, and an old listing under the build's
  * least index serial counts as a file's (5.5): every plugin listed before a release that raised the least would
  * need the button again */
-int pf_download(struct pf_asset *a, long secs, const volatile int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
+int pf_download(struct pf_asset *a, long secs, const atomic_int *stop, unsigned char **data, size_t *len, char *err, size_t cap)
 {
     struct timespec t0, t1; char e2[240]; int r; long left;
     clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -1069,7 +1069,7 @@ static void *daily_thread(void *arg)
         for (;;) {
             long long now = mono_ms(), until = next_fetch < next_tell ? next_fetch : next_tell; struct timespec ts;
             if (next_check < until) until = next_check;
-            if (pf_stop) { pthread_mutex_unlock(&dl); return NULL; }
+            if (atomic_load(&pf_stop)) { pthread_mutex_unlock(&dl); return NULL; }
             if ((k = sender_ready(now, &until)) >= 0 || tell_now || now >= until) break;
             clock_gettime(CLOCK_REALTIME, &ts);
             { long long w = until - now; if (w > 60000) w = 60000;          /* (a minute at most: the realtime clock may be set meanwhile) */
@@ -1081,7 +1081,7 @@ static void *daily_thread(void *arg)
         now_tell = tell_now; tell_now = 0;
         pthread_mutex_unlock(&dl);
         pi_revoked_upkeep();
-        if (pf_stop) return NULL;
+        if (atomic_load(&pf_stop)) return NULL;
         if (!plugins_wanted()) {            /* plugins off or none installed: nothing asked, nothing told */
             long long now = mono_ms();
             if (now >= next_fetch) next_fetch = now + period_ms;
@@ -1119,7 +1119,7 @@ void pf_start(int web_port)
 
 void pf_shutdown(void)
 {
-    pf_stop = 1;
+    atomic_store(&pf_stop, 1);
     pthread_mutex_lock(&dl); pthread_cond_signal(&dc); pthread_mutex_unlock(&dl);
 }
 
