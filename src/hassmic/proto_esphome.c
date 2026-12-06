@@ -1705,7 +1705,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     if (type == EV_RUN_START) {
         cancelled = CANCEL_NONE; core_clear_abort();
         error_ended = 0; run_active = 1; turn_open = stt_run;
-    } else if (type == EV_ERROR) cancelled = CANCEL_NONE;
+    }
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -1750,6 +1750,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             cancelled = CANCEL_WAITING; core_run_over(); break;
         }
         /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
+        int was_restarting = cancelled == CANCEL_RESTARTING;
         int was_run = run_active, was_turn = turn_open, was_tts = tts_expected;
         run_active = 0; turn_open = 0; tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
@@ -1767,7 +1768,12 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             log_private("pipeline error: %s", text);        /* Home Assistant's words may quote what was said */
             error_ended = core_error();
         }
-        if (!error_ended) { run_active = was_run; turn_open = was_turn; tts_expected = was_tts; }
+        if (!error_ended) {
+            run_active = was_run; turn_open = was_turn; tts_expected = was_tts;
+            /* A live speech turn can wait for its own RUN_START. A passive wake run relies on RUN_END to retry. */
+            if (was_restarting && stt_run) break;
+        }
+        cancelled = CANCEL_NONE;
         break;
     }
     }
@@ -2159,7 +2165,8 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (core_voice_is(&proto_esphome)) {
             while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) {
                 fprintf(stderr, "pipeline refused\n");
-                run_active = 0; turn_open = 0;
+                cancelled = CANCEL_NONE; core_clear_abort();
+                run_active = 0; turn_open = 0; tts_expected = 0; error_ended = 0;
                 core_error();
                 break;
             }

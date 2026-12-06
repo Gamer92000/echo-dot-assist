@@ -220,8 +220,9 @@ async def idle_remote_button(secondary):
     print(f"ok   {'-Y' if secondary else 'Wyoming'}: remote wake resumes after the idle button's ASR turn")
 
 
-async def esphome_idle_remote_button():
-    with echo("-P", "esphome", "-w", "remote") as (proc, _, _):
+async def esphome_idle_remote_button(secondary, cancel):
+    args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
+    with echo(*args, "-w", "remote") as (proc, _, log):
         stops = []
         async with esphome_voice(stops) as (ha, starts, audio):
             assert await asyncio.wait_for(starts.get(), 5) == 3
@@ -233,15 +234,24 @@ async def esphome_idle_remote_button():
             assert stops == [True], "the button did not abort the passive wake stream"
 
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-word-timeout"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
             await sync(ha)
             before = len(audio)
-            assert await until(lambda: len(audio) > before), "the old error closed the button turn"
-            assert starts.empty(), "the old error restarted the button turn"
-            proc.send_signal(signal.SIGUSR2)
+            assert await until(lambda: len(audio) > before), "the old run's terminal events closed capture"
+            assert starts.empty(), "the old run's terminal events restarted wake detection"
+            assert not logged(log, "listening -> idle", secs=0), "the old run ended the live button turn"
+            if cancel:
+                proc.send_signal(signal.SIGUSR2)
+            else:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
             assert await asyncio.wait_for(starts.get(), 5) == 3
             await sync(ha)
-            assert stops == [True, True], "the old error disarmed cancellation of the live button turn"
-    print("ok   ESPHome: the idle button skips remote wake and the second press aborts the live turn after a stale error")
+            if cancel:
+                assert stops == [True, True], "the old run disarmed cancellation of the live button turn"
+    mode = "-Y" if secondary else "ESPHome"
+    ended = "can be cancelled" if cancel else "completes"
+    print(f"ok   {mode}: the button turn {ended} after the old wake stream's ERROR and RUN_END")
 
 
 def esphome_ignored():
@@ -278,7 +288,7 @@ async def receive(client, event_type, *, reject=None, timeout=5):
 
 
 @contextlib.asynccontextmanager
-async def esphome_voice(stops=None):
+async def esphome_voice(stops=None, *, refuse_next=None):
     client = APIClient("127.0.0.1", PORT, None)
     await client.connect(login=True)
     starts = asyncio.Queue()
@@ -286,6 +296,9 @@ async def esphome_voice(stops=None):
 
     async def start(_conversation, flags, _settings, _phrase):
         starts.put_nowait(flags)
+        if refuse_next is not None and refuse_next.is_set():
+            refuse_next.clear()
+            return None                          # aioesphomeapi sends VoiceAssistantResponse(error=True)
         return 0
 
     async def stop(abort):
@@ -887,12 +900,7 @@ async def dual_lost_follow_up():
     print("ok   -Y: losing the voice subscription drops its follow-up while other ESPHome clients stay connected")
 
 
-async def expect_remote_wake_retry(ha, starts, audio, log):
-    before = len(audio)
-    assert await until(lambda: len(audio) > before), "the resumed run did not start streaming"
-    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-provider-unavailable"})
-    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-    await sync(ha)
+async def expect_remote_backoff(starts, audio, log):
     assert await until(
         lambda: logged(log, "pipeline: the run failed before any wake word, the next in 1000 ms", secs=0),
         timeout=0.5,
@@ -902,6 +910,32 @@ async def expect_remote_wake_retry(ha, starts, audio, log):
     assert len(audio) == after_failure, "capture continued into the failed resumed run"
     assert starts.empty(), "the retry skipped backoff"
     assert await asyncio.wait_for(starts.get(), 5) == 3, "the failed run did not retry"
+
+
+async def expect_remote_wake_retry(ha, starts, audio, log):
+    before = len(audio)
+    assert await until(lambda: len(audio) > before), "the resumed run did not start streaming"
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-provider-unavailable"})
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(ha)
+    await expect_remote_backoff(starts, audio, log)
+
+
+async def dual_refused_wake_start():
+    with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log):
+        refuse_next = asyncio.Event()
+        async with esphome_voice(refuse_next=refuse_next) as (_, starts, audio):
+            assert await asyncio.wait_for(starts.get(), 5) == 3
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                await receive(client, "run-pipeline")
+                refuse_next.set()
+                await client.write_event(PauseSatellite().event())
+                assert await asyncio.wait_for(starts.get(), 5) == 3
+                await expect_remote_backoff(starts, audio, log)
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the retry did not resume capture"
+    print("ok   -Y: ESPHome's direct refusal after handback stops capture and backs off")
 
 
 async def dual_completed_wake_turn():
@@ -971,7 +1005,9 @@ async def main():
     await button_open_reply(secondary=True)
     await idle_remote_button(secondary=False)
     await idle_remote_button(secondary=True)
-    await esphome_idle_remote_button()
+    for secondary in (False, True):
+        await esphome_idle_remote_button(secondary, cancel=False)
+        await esphome_idle_remote_button(secondary, cancel=True)
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
@@ -1000,6 +1036,7 @@ async def main():
     await dual_remote_wake()
     await dual_lost_follow_up()
     await dual_completed_wake_turn()
+    await dual_refused_wake_start()
     await dual_resumed_wake_failure(old_end="while yielded")
     await dual_resumed_wake_failure(old_end="after handback")
     await dual_resumed_wake_failure(old_end=None)
