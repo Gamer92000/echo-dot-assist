@@ -203,13 +203,13 @@ def misconfigured_listener():
     print("ok   misconfigured -Y preserves primary mDNS")
 
 
-async def receive(client, event_type, *, reject=None):
+async def receive(client, event_type, *, reject=None, timeout=5):
     async def read():
         while (ev := await client.read_event()) is not None:
             assert ev.type != reject, f"unexpected {ev.type} while waiting for {event_type}"
             if ev.type == event_type: return ev
         raise AssertionError(f"connection closed while waiting for {event_type}")
-    return await asyncio.wait_for(read(), 5)
+    return await asyncio.wait_for(read(), timeout)
 
 
 @contextlib.asynccontextmanager
@@ -254,6 +254,22 @@ async def consecutive_replies():
                 await receive(client, "played", reject="error")
             assert os.path.getsize(play) == 2 * len(pcm), "the two clips did not play in full"
     print("ok   Wyoming: two consecutive clips play in full and each returns played")
+
+
+async def long_wyoming_reply():
+    with echo("-P", "wyoming") as (_, play, _):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            rate, seconds = 48000, 46             # 8,832,000 bytes exceeds the old 8 MiB limit
+            pcm = b"\1\0" * (2 * rate // 10)    # 100 ms of stereo PCM
+            chunk = AudioChunk(rate=rate, width=2, channels=2, audio=pcm).event()
+            await client.write_event(AudioStart(rate=rate, width=2, channels=2).event())
+            for _ in range(seconds * 10):
+                await client.write_event(chunk)
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="error", timeout=seconds + 5)
+            assert os.path.getsize(play) == len(pcm) * seconds * 10, "the long clip did not play in full"
+    print("ok   Wyoming: a 46-second stereo clip plays in full when sent at decoder speed")
 
 
 async def dual_queued_remote_wake():
@@ -839,6 +855,7 @@ async def main():
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
+    await long_wyoming_reply()
     await dual_queued_remote_wake()
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
