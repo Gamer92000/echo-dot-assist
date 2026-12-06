@@ -3238,6 +3238,8 @@ static void *playback_thread(void *arg)
                 core_pipeline_finish();
             } else if (wake_cut || (voice == &proto_wyoming && wyoming_last_stop_cut())) {
                 wake_cut = 0;                      /* the remote wake opened a request that is still in progress */
+            } else if (state == LISTENING || (state == IDLE && atomic_load(&streaming))) {
+                /* A new turn or remote-wake stream already owns capture while a previous reply drained. */
             } else if ((!barge_in || barge_src == PLUGIN_REQ_FOLLOW_UP) && voice->voice_busy && voice->voice_busy()) {
                 /* An open Assist turn still has its watchdog. A wake word or button may replace it immediately. */
                 core_set_state(THINKING);

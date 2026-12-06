@@ -1744,7 +1744,7 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 
 static void audio(const void *pcm, size_t len);
 static void end_audio(void);
-static void abort_reply_fetch(void);
+static void abort_reply_fetch(int all_replies);
 
 static void clear_queued_audio(void)
 {
@@ -1763,7 +1763,7 @@ int esphome_discard_queued(void)
 
 static void clear_va_state(void)
 {
-    abort_reply_fetch();
+    abort_reply_fetch(1);
     clear_cancelled(); error_ended = 0;
     start_in_flight = 0; start_sent_ms = 0;
     start_queued = 0; start_queued_end = 0;
@@ -1959,10 +1959,11 @@ static void stop(void)
     abort_run();
 }
 
-static void abort_reply_fetch(void)
+static void abort_reply_fetch(int all_replies)
 {
     struct media_job *job = media_cur;
-    if (!job || (!tts_expected && !job->reply_gen)) return;
+    /* A passive wake listener can be cancelled while the previous turn's reply is still playing. */
+    if (!job || (!tts_expected && (!all_replies || !job->reply_gen))) return;
     if (job->began) {
         /* Keep the queue's owner until its stop marker reaches played(). */
         announce_ok = 0;
@@ -1984,7 +1985,7 @@ static void abort_reply_fetch(void)
 static void cancel(void)
 {
     abort_run();
-    abort_reply_fetch();
+    abort_reply_fetch(0);
 }
 
 void esphome_cancel_drain(void)
@@ -2008,7 +2009,8 @@ void esphome_turn_timeout(void)
     if (run_active) {
         cancel();
         esphome_cancel_drain();
-    } else abort_reply_fetch();
+    }
+    abort_reply_fetch(1);
     turn_open = 0; tts_expected = 0;
 }
 
