@@ -1123,7 +1123,9 @@ static void pipeline_start(uint64_t from, int source)
     atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
     quiet_abort = 0;
     prepare_capture(from, source);
+    const struct proto *owner = voice;
     voice->start();
+    if (!satellite_running || voice != owner) return;
     atomic_store(&streaming, 1);
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
@@ -1847,7 +1849,7 @@ int core_error(void)
         fprintf(stderr, "pipeline: the run failed before any wake word, the next in %d ms\n", retry_ms);
         if (fresh && !dnd) led("-s", "anim_start_error_short");
     } else led("-s", "anim_start_error_short");
-    req_ending(PLUGIN_REQEND_ERROR); core_pipeline_finish();
+    req_ending(PLUGIN_REQEND_ERROR); core_cancel_follow_up(); core_pipeline_finish();
     return 1;
 }
 
@@ -1859,6 +1861,7 @@ int core_no_speech(void)
     if (quiet_abort) { quiet_abort = 0; return 0; }
     if (run_wake) wake_told("no_speech");
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
+    core_cancel_follow_up();
     core_pipeline_finish();
     return 1;
 }
@@ -1868,6 +1871,7 @@ int core_duplicate_wake(void)
     if (quiet_abort) { quiet_abort = 0; return 0; }
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
     wake_told("answered_elsewhere");
+    core_cancel_follow_up();
     core_pipeline_finish();
     return 1;
 }
@@ -1951,18 +1955,16 @@ static void trigger(int touch, uint64_t from)
     } else if (state == IDLE) {
         if (atomic_load(&alarm_on) || call_was != CALL_IDLE) wake_cut_ms = mono_ms();     /* its "stop" drops this pipeline again */
         if (touch) wake_phrase[0] = 0;                          /* the button: the first wake word's assistant */
-        int cancelled_remote_wake = 0;
         if (touch && !core_local_wake) {
             if (atomic_exchange(&streaming, 0) && voice_linked() && voice->cancel) {
                 voice->cancel();
-                cancelled_remote_wake = 1;
+                if (voice == &proto_esphome) esphome_cancel_drain();
             }
             follow_up = 1;                                      /* the button goes straight to speech recognition */
         }
         sound_request(touch ? SND_TOUCH : SND_WAKE);
         pipeline_start(touch ? 0 : from, touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD);
         follow_up = 0;
-        if (cancelled_remote_wake) core_expect_abort();
     } else if (state == SPEAKING && !touch && stopped_now()) {
         /* its "stop" came during the round to a THINKING run whose reply began before the round ended: the reply is
          * cut as stop_word would have cut it, and no run follows */
@@ -4996,7 +4998,7 @@ static void *capture_thread(void *arg)
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) { arb_due = 0; if (arb_decide()) answer(arb_from, 1); else { afe_done(); wake_tell("answered_elsewhere"); } }    /* after this block went out live */
 
         pthread_mutex_lock(&core_lock);
-        if (voice == &proto_esphome) esphome_tick();
+        if (proto == &proto_esphome) esphome_tick();
         if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING)) {
             time_t now = time(NULL);
             long long active = atomic_load(&tts_active_ms);
@@ -5007,8 +5009,8 @@ static void *capture_thread(void *arg)
             if (now - state_since > PIPELINE_TIMEOUT) {
                 fprintf(stderr, "pipeline timeout\n");
                 req_ending(PLUGIN_REQEND_TIMEOUT);
-                if (voice == &proto_esphome) esphome_turn_timeout();
-                core_pipeline_finish();
+                core_cancel_follow_up();
+                if (!(voice == &proto_esphome && esphome_turn_timeout())) core_pipeline_finish();
             }
         }
         pthread_mutex_unlock(&core_lock);

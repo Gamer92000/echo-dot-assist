@@ -87,8 +87,9 @@ void wyoming_clear_cut(void);                   /* lock held: forget the cut whe
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
-void esphome_turn_timeout(void);                /* lock held: abort the expired turn before releasing voice */
-void esphome_tick(void);                        /* lock held: advance pending start and confirmation deadlines */
+void esphome_cancel_drain(void);                /* lock held: await the cancelled run's end before sending another start */
+int esphome_turn_timeout(void);                 /* lock held: close the expired voice link and finish its turn */
+void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */
 void core_lead_in(void (*send)(const void *, size_t));  /* lock held: the silence preceding a speech request */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
