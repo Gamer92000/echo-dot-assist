@@ -1372,7 +1372,7 @@ static size_t body_read_limit(long long length, long long body, size_t size)
 }
 
 /* A job let go of by cancel() or media_stop_early() can still read its socket while the next job decodes. */
-static int play_wav(struct media_job *job, int fd, long long body, long long content_len)
+static int play_wav(struct media_job *job, int fd, long long body, long long content_len, uint32_t riff_len)
 {
     unsigned char ck[8], fmt[16], buf[8192]; unsigned rate = 0, ch = 0, bits = 0;
     uint32_t data_len;
@@ -1396,10 +1396,12 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
         }
     }
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
+    /* A streaming WAV can use a placeholder length. With a fixed length, stop at the end of the data chunk. */
+    int sized_riff = riff_len > 0 && riff_len < 0x7fff0000u;
+    int fixed = data_len < 0x7fff0000u && (data_len > 0 || sized_riff);
+    if (fixed && !data_len) { fprintf(stderr, "media: empty WAV\n"); return -1; }
     fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
-    /* A streaming WAV can use a placeholder length. With a fixed length, stop at the end of the data chunk. */
-    int fixed = data_len > 0 && data_len < 0x7fff0000u;
     size_t odd = 0, total = 0, frame = 2 * ch;
     ssize_t r = 0;
     while (!core_tts_flushing() && !job_gone(job)) {
@@ -1440,7 +1442,7 @@ static size_t id3_tag_size(const unsigned char *tag)
     return 10 + size + (id3_has_footer(tag) ? 10 : 0);
 }
 
-static uint32_t mp3_le32(const unsigned char *p)
+static uint32_t le32(const unsigned char *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
@@ -1458,9 +1460,9 @@ static int id3_footer_matches(const unsigned char *header, const unsigned char *
 static int ape_tag_valid(const unsigned char *tag)
 {
     static const unsigned char reserved[8] = {0};
-    uint32_t version = mp3_le32(tag + 8);
+    uint32_t version = le32(tag + 8);
     return !memcmp(tag, "APETAGEX", 8) && (version == 1000 || version == 2000) &&
-           mp3_le32(tag + 12) >= 32 && !memcmp(tag + 24, reserved, sizeof reserved);
+           le32(tag + 12) >= 32 && !memcmp(tag + 24, reserved, sizeof reserved);
 }
 
 /* Return the bytes before any verified trailing tags. A footer-only APE tag can cover a discarded prefix. */
@@ -1472,9 +1474,9 @@ static size_t mp3_strip_trailing_tags(const unsigned char *p, size_t n, uint64_t
             if (n >= 227 && !memcmp(p + n - 227, "TAG+", 4)) n -= 227;
         } else if (n >= 32 && !memcmp(p + n - 32, "APETAGEX", 8)) {
             const unsigned char *footer = p + n - 32;
-            uint32_t flags = mp3_le32(footer + 20);
+            uint32_t flags = le32(footer + 20);
             int header = (flags & (1u << 31)) != 0;
-            uint64_t total = (uint64_t)mp3_le32(footer + 12) + (header ? 32u : 0u);
+            uint64_t total = (uint64_t)le32(footer + 12) + (header ? 32u : 0u);
             if (!ape_tag_valid(footer) || (flags & (1u << 29))) break;
             if (total > n) {
                 if (!header && discarded && total - n == *discarded) { *discarded = 0; return 0; }
@@ -1531,10 +1533,10 @@ static int mp3_skip_tag(struct media_job *job, int fd, struct mp3_input *in)
             (footer_len && !id3_footer_matches(p, footer))) return -1;
         return 1;
     }
-    if (in->n >= 32 && !memcmp(p, "APETAGEX", 8) && (mp3_le32(p + 20) & (1u << 29))) {
-        uint32_t size = mp3_le32(p + 12);
+    if (in->n >= 32 && !memcmp(p, "APETAGEX", 8) && (le32(p + 20) & (1u << 29))) {
+        uint32_t size = le32(p + 12);
         if (!ape_tag_valid(p) || mp3_read_tag(job, fd, in, 32u + (uint64_t)size, footer, sizeof footer) < 0 ||
-            !ape_tag_valid(footer) || memcmp(p + 8, footer + 8, 8) || (mp3_le32(footer + 20) & (1u << 29))) return -1;
+            !ape_tag_valid(footer) || memcmp(p + 8, footer + 8, 8) || (le32(footer + 20) & (1u << 29))) return -1;
         return 1;
     }
     return 0;
@@ -1557,18 +1559,16 @@ static int mp3_xing_at(const unsigned char *p, size_t n, size_t offset, uint32_t
 }
 
 /* The first Layer III frame may declare the complete stream's frame and byte counts. */
-static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
+static void mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
 {
-    if (HDR_GET_LAYER(p) != 1) return 0;
+    if (HDR_GET_LAYER(p) != 1) return;
     size_t side = HDR_TEST_MPEG1(p) ? (HDR_IS_MONO(p) ? 17 : 32) : (HDR_IS_MONO(p) ? 9 : 17);
     /* LAME uses the same offset with or without a CRC. Other encoders may count the CRC. */
     if (mp3_xing_at(p, n, HDR_SIZE + side, frames, bytes) ||
-        (HDR_IS_CRC(p) && mp3_xing_at(p, n, HDR_SIZE + 2 + side, frames, bytes))) return 1;
+        (HDR_IS_CRC(p) && mp3_xing_at(p, n, HDR_SIZE + 2 + side, frames, bytes))) return;
     if (n >= 54 && !memcmp(p + 36, "VBRI", 4)) {
         *bytes = mp3_be32(p + 46); *frames = mp3_be32(p + 50);
-        return 1;
     }
-    return 0;
 }
 
 /* A short clip can meet a trailer before minimp3 has seen enough frames to lock on. */
@@ -1607,7 +1607,6 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     int began = 0, eof = 0, fed = 0, err = mp3_skip_tag(job, fd, input) < 0;
     uint32_t declared_frames = 0, declared_bytes = 0;
     uint64_t mpeg_frames = 0, mpeg_bytes = 0, tail_discarded = 0;
-    int has_info_frame = 0;
     while (!err && !core_tts_flushing() && !job_gone(job)) {
         unsigned char *in = input->buf + input->offset;
         size_t n = input->n;
@@ -1645,7 +1644,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         }
         if (frame) {
             mp3dec_frame_info_t info;
-            if (!mpeg_frames) has_info_frame = mp3_info_frame(in + prefix, frame, &declared_frames, &declared_bytes);
+            if (!mpeg_frames) mp3_info_frame(in + prefix, frame, &declared_frames, &declared_bytes);
             int samples = mp3dec_decode_frame(&m->dec, in + prefix, (int)frame, m->pcm, &info);
             if (!m->dec.header[0]) { err = 1; break; }
             mpeg_frames++; mpeg_bytes += frame;
@@ -1678,8 +1677,9 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         input->n += r; input->body += r;
     }
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
+    /* Encoders differ on whether the frame count includes the metadata frame itself. */
     int complete = (content_len < 0 || input->body == content_len) &&
-                   (!declared_frames || mpeg_frames >= (uint64_t)declared_frames + has_info_frame) &&
+                   (!declared_frames || mpeg_frames >= declared_frames) &&
                    (!declared_bytes || mpeg_bytes >= declared_bytes);
     free(m);
     return began && !err && fed && complete && !core_tts_flushing() ? 0 : -1;
@@ -1691,7 +1691,7 @@ static int play_url(struct media_job *job, int fd, long long content_len)
     if (body_read_limit(content_len, 0, sizeof h) < sizeof h || read_full(fd, h, sizeof h) != (ssize_t)sizeof h) {
         fprintf(stderr, "media: empty response\n"); return -1;
     }
-    if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) return play_wav(job, fd, sizeof h, content_len);
+    if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) return play_wav(job, fd, sizeof h, content_len, le32(h + 4));
     if (!memcmp(h, "fLaC", 4) || !memcmp(h, "OggS", 4)) { fprintf(stderr, "media: FLAC/Ogg is not supported, only WAV and MP3\n"); return -1; }
     return play_mp3(job, fd, h, sizeof h, content_len);
 }
@@ -2037,7 +2037,7 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 
 static void audio(const void *pcm, size_t len);
 static void end_audio(void);
-static void abort_run(void);
+static void abort_run(int keep_deferred);
 static void abort_reply_fetch(int all_replies);
 
 static void clear_queued_audio(void)
@@ -2201,7 +2201,7 @@ static void start(void)
         reset_va_link(why, core_voice_is(&proto_esphome) && speech);
         return;
     }
-    if (run_active) abort_run();
+    if (run_active) abort_run(0);
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
     clear_queued_audio();
     start_queued_end = 0;
@@ -2244,11 +2244,11 @@ static void end_audio(void)
     PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a);
 }
 
-static void abort_run(void)
+static void abort_run(int keep_deferred)
 {
     if (stt_run || turn_open) {
         esphome_cancel_turn_follow_up();
-        if (deferred_announce_conv) {
+        if (!keep_deferred && deferred_announce_conv) {
             deferred_announce_conv = 0;
             if (!announce_conv) core_cancel_follow_up();
         }
@@ -2266,7 +2266,7 @@ static void abort_run(void)
 static void stop(void)
 {
     if (run_active) end_audio();
-    abort_run();
+    abort_run(0);
 }
 
 static void abort_reply_fetch(int all_replies)
@@ -2297,7 +2297,7 @@ static void abort_reply_fetch(int all_replies)
 
 static void cancel(void)
 {
-    abort_run();
+    abort_run(0);
     abort_reply_fetch(0);
 }
 
@@ -2312,11 +2312,11 @@ void esphome_voice_yield(void)
 
 void esphome_turn_timeout(void)
 {
-    deferred_announce_conv = 0;
     esphome_cancel_turn_follow_up();
-    if (run_active) abort_run();
+    if (run_active) abort_run(1);
     abort_reply_fetch(1);
     turn_open = 0; tts_expected = 0;
+    deferred_announce_conv = 0;
 }
 
 /* Wake, barge-in or stop cut the reply. Shut down the fetch so it can queue Q_STOP without waiting for the next chunk

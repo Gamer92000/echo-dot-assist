@@ -241,7 +241,7 @@ static int arb_port = 28930;                        /* 0 = no wake word arbitrat
 static int dropin_port = 28932;                     /* 0 = no Drop In (needs the arbitration network) */
 int core_web_port = 28931;                           /* 0 = no settings page */
 static int duplex;
-static int duplex_paused;                            /* lock held: mute interrupted capture in an open reply */
+static int duplex_paused;                            /* lock held: mute or pause interrupted duplex capture during a reply */
 static struct in_addr wyoming_peer;
 int core_local_wake = 1, core_port, core_sendspin_port = 28928;       /* 0 = Sendspin off */
 static const struct proto *proto = &proto_esphome;   /* management and the primary listener */
@@ -1592,7 +1592,7 @@ static void mics_off(void)
     if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback)) {
         /* Remote wake can put the run in LISTENING while an older reply is still playing. */
         int was_streaming = atomic_load(&streaming);
-        if (wyoming_reply_open() && run_source && was_streaming && !wake_wait) duplex_paused = 1;
+        if (run_source && was_streaming && !wake_wait) duplex_paused = 1;
         wake_wait = 0;
         wyoming_clear_cut();
         if (was_streaming) {
@@ -1803,10 +1803,11 @@ void core_link_pause(void)
     }
     connected = 1; primary_ready = 0; satellite_running = 0; link_paused = 1;
     barge_in = 0; barge_from = 0; barge_src = 0;
+    int was_wake = wake_wait;
     wake_wait = 0;
     wyoming_clear_cut();
     if (atomic_load(&streaming)) {
-        int was_session = voice_duplex() && wyoming_reply_open() && run_source;
+        int was_session = voice_duplex() && run_source && !was_wake;
         req_ending(PLUGIN_REQEND_LINK_LOST);
         core_mic_off();
         duplex_paused = was_session;
@@ -3219,7 +3220,7 @@ static void *playback_thread(void *arg)
             pthread_mutex_lock(&core_lock);
             if (voice->played) voice->played(clip_ok);      /* also without a client: modules reset their state here */
             clip_ok = 1;
-            if (!wyoming_reply_open()) duplex_paused = 0;
+            if (!wyoming_reply_active()) duplex_paused = 0;
             if (voice == &proto_wyoming && (wyoming_discarding() || wyoming_reply_active())) {
                 /* A queued reply or flush can span several clips. The last stop owns the pipeline boundary. */
                 /* The remote wake's cut ends at its last clip, so a newer reply may play. */
@@ -3253,7 +3254,7 @@ static void *playback_thread(void *arg)
 int core_tts_begin(unsigned rate, unsigned channels, int media)
 {
     if (q_push(Q_START, media, rate, channels, NULL, 0) < 0) return -1;
-    duplex_paused = 0;
+    if (!voice_duplex() || !wyoming_reply_active()) duplex_paused = 0;
     /* wake_wait: a chime and then the message.  -D: the stream stays open, and with it the front end's listening flag
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
@@ -5015,8 +5016,8 @@ static void *capture_thread(void *arg)
             if (now - state_since > PIPELINE_TIMEOUT) {
                 fprintf(stderr, "pipeline timeout\n");
                 req_ending(PLUGIN_REQEND_TIMEOUT);
-                core_cancel_follow_up();
                 if (voice == &proto_esphome) esphome_turn_timeout();
+                else core_cancel_follow_up();
                 core_pipeline_finish();
             }
         }
