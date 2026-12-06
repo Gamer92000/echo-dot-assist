@@ -905,7 +905,7 @@ static void send_setting_entities(void)
           pb_float(&b, 6, WIFIMOTION_SENS_MIN); pb_float(&b, 7, WIFIMOTION_SENS_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2);
           send_msg(LIST_NUMBER, &b); }
     }
-    /* Ultrasound motion (ultrasound.c): Echo 4th gen's ACE USPD virtual sensor */
+    /* Ultrasound motion (ultrasound.c): the ACE USPD virtual sensor of the Echo 4, Dot 4 and Dot 5 */
     if (listed(KEY_ULTRASOUND_MOTION)) {
         { PB(b, 192); pb_str(&b, 1, "ultrasound_motion"); pb_fixed32(&b, 2, KEY_ULTRASOUND_MOTION); pb_str(&b, 3, "Ultrasound motion");
           pb_str(&b, 5, "motion"); send_msg(LIST_BINARY_SENSOR, &b); }

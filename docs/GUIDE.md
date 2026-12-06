@@ -5,7 +5,7 @@ the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
 - [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
-- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion)
+- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
 
@@ -1057,7 +1057,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Request and reply text (off by default) | Last heard (what speech-to-text understood), Last reply (what the assistant answered). Both are cleared when a request starts, so the same request twice is still a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…". Every request and reply goes into Home Assistant's history while this is on. ESPHome only |
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
-| Ultrasound motion (off by default, where supported) | Ultrasound motion (binary sensor), Ultrasound detection range, Ultrasound detection sensitivity (ACE USPD; Echo 4th gen) |
+| [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
 | [Bluetooth proxy](#bluetooth-proxy) (on by default) | no entities: Home Assistant's Bluetooth scanner for this Echo |
 | Bluetooth audio from phones | Bluetooth pairing |
 | [Playing on a Bluetooth speaker](#playing-on-a-bluetooth-speaker) | Bluetooth speaker search, Play on Bluetooth speaker, Bluetooth speaker, Bluetooth speaker delay |
@@ -1197,6 +1197,25 @@ change counts. Tried in one flat for a few minutes and one night, where it mostl
 - ESPHome only. It does not use the microphones; muting does not stop it.
 - On an Echo Show it can also keep the screen on and wake it: **Motion keeps the screen on** and **Motion wakes the
   screen** on the Screen page ([The screen](#the-screen-echo-show)).
+- On the Echo 4 and the Echo Dot 4 and 5, [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) is the
+  better sensor for the room the Echo stands in; Wi-Fi motion still sees what that does not: the way to the router,
+  through walls.  Both can be on.
+
+## Ultrasound motion (Echo 4, Echo Dot 4 and 5)
+
+Off by default; shown on the Echo 4, the Echo Dot 4 and the Echo Dot 5 only, the Echos whose firmware has it. Amazon's
+own motion detection: the speaker plays a tone too high to hear, the microphones listen for its echo, and Amazon's
+audio front end tells hassmic when something in the room moves. Switch on **Ultrasound motion** (Features), and Home
+Assistant has:
+
+- **Ultrasound motion**, a motion sensor: on while something moves, off when nothing has for a while (Amazon's
+  timing). Unknown while the feature is off or the Echo's sensor service is not there.
+- **Ultrasound detection range**: how far from the Echo it looks (Low, Medium, High; default High).
+- **Ultrasound detection sensitivity**: how small a movement counts (Low, Medium, High; default Medium).
+
+Unlike [Wi-Fi motion](#wi-fi-motion) it sees the room in front of the Echo and nothing behind a wall. **Motion, not
+presence**: someone sitting still may not show. Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5. Should Amazon's
+sensor service restart, the sensor shows unknown for up to half a minute and then carries on. ESPHome only.
 
 ## Settings page
 

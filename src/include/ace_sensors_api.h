@@ -1,5 +1,8 @@
 /*
- * Amazon ACE Sensors client ABI, recovered from laser NS6575/8349.
+ * Amazon ACE Sensors client ABI, recovered from laser NS6575/8349 (brownie's and cannoli's of the same build alike).
+ *
+ * aceSensors_registerDisconnectHandler(handler): int (*)(void), called on the library's thread when ace_sensorsd's
+ * connection ends; one per process (-26 once one is set), -9 for NULL.
  *
  * The library is not part of Android's public NDK API.  These declarations
  * cover the non-zero-copy stream path used by UdssCampD/libUSPDCatalog.so.
@@ -63,6 +66,7 @@ int aceSensors_detachSensor(uint32_t clientId);
 int aceSensors_startStream(uint32_t clientId,
                            aceSensors_dataCallback_t callback, void *context);
 int aceSensors_stopStream(uint32_t clientId);
+int aceSensors_registerDisconnectHandler(int (*handler)(void));
 
 #ifdef __cplusplus
 }

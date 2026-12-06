@@ -1,4 +1,4 @@
-/* Ultrasonic presence/motion detection (USPD): Echo 4th gen (laser) runs Amazon's
+/* Ultrasonic presence/motion detection (USPD): the Echo 4 (laser), Dot 4 (brownie) and Dot 5 (cannoli) run Amazon's
  * ultrasonic presence pipeline in mixer/ASP and publishes 16-byte events through
  * ace_sensorsd (libace_sensors_client.so).  Off by default.  When switched on,
  * attaches to the USPD virtual sensor, starts the stream (which enables the ASP

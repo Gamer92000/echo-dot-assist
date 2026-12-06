@@ -18,6 +18,15 @@
  *
  * Both libace_sensors_client.so and liblipc.so are loaded with dlopen so models
  * without them and the PC test build link without stubs.
+ *
+ * The same pipeline is on the Echo Dot 4 (brownie) and the Echo Dot 5 (cannoli), NS6575/8349: libaspevents.so,
+ * libUSPDCatalog.so and /system/etc/sensors/uspd_wifi_csi.json's USPD input, the DSP firmware's ultrasound blocks;
+ * the client library's API the same on all three.  Measured on brownie 2026-12-06: sensor 1, events 0x1/0x2/0x0.
+ *
+ * ace_sensorsd going away (a crash, init restarting it, stopped by hand: brownie 2026-12-06) takes our client with
+ * it and nothing more comes: without a word the binary sensor stayed on its last state for good.  The library
+ * calls a handler of the process's own then (aceSensors_registerDisconnectHandler: int (*)(void), one per process,
+ * -26 when one is set, as libambientlight.so treats it), and its next call connects anew: we attach again.
  */
 #include "ultrasound.h"
 #include <dlfcn.h>
@@ -38,6 +47,7 @@ const char *const ultrasound_level_values[ULTRASOUND_LEVELS] = { "low", "medium"
 #define LASP_PROP_RANGE   "LASP_CMD_SET_ULTRASOUND_RANGE"
 #define LASP_PROP_SENS    "LASP_CMD_SET_ULTRASOUND_SENSITIVITY"
 #define RETRY_SECS        5
+#define RESET_FAILS       6                          /* 30 s of failed starts */
 
 /* ---------------------------------------------------------------- pure helpers */
 
@@ -89,6 +99,7 @@ struct ace_api {
     int  (*detach)(uint32_t);
     int  (*start_stream)(uint32_t, aceSensors_dataCallback_t, void *);
     int  (*stop_stream)(uint32_t);
+    int  (*on_disconnect)(int (*)(void));            /* optional: aceSensors_registerDisconnectHandler */
 };
 
 struct lipc_api {
@@ -113,6 +124,7 @@ static int load_ace(void)
     *(void **)&ace.detach       = dlsym(h, "aceSensors_detachSensor");
     *(void **)&ace.start_stream = dlsym(h, "aceSensors_startStream");
     *(void **)&ace.stop_stream  = dlsym(h, "aceSensors_stopStream");
+    *(void **)&ace.on_disconnect = dlsym(h, "aceSensors_registerDisconnectHandler");
     return ace.init && ace.deinit && ace.get_count && ace.get_list &&
            ace.attach && ace.detach && ace.start_stream && ace.stop_stream;
 }
@@ -139,10 +151,26 @@ static void lipc_set_int(const char *prop, int val)
 /* ---------------------------------------------------------------- state & worker */
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t  cv;                           /* on CLOCK_MONOTONIC: root sets the wall clock as it runs */
+static pthread_once_t  cv_once = PTHREAD_ONCE_INIT;
+static int woken;                                    /* under mu: a wake the worker has not seen yet */
+/* Whether data_callback may still set the motion: cleared under cbmu before the client is stopped or the library
+ * deinit'd, so a callback already on its way cannot put back a "detected" after we said unknown.  cbmu is never
+ * held over a call into the library (which may wait for the thread a callback runs on). */
+static pthread_mutex_t cbmu = PTHREAD_MUTEX_INITIALIZER;
+static int live;
+
+static void cv_setup(void)
+{
+    pthread_condattr_t a;
+    pthread_condattr_init(&a);
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    pthread_cond_init(&cv, &a);
+    pthread_condattr_destroy(&a);
+}
 
 static atomic_int enabled, range_val = ULTRASOUND_RANGE_DEFAULT, sens_val = ULTRASOUND_SENS_DEFAULT;
-static atomic_int motion = -1;
+static atomic_int motion = -1, lost;
 static int present = -1;
 static uint32_t uspd_sensor_id;
 static const char *fake_file;
@@ -173,11 +201,30 @@ static int data_callback(uint32_t client_id, uint32_t data_bytes,
             last_ev = ev;
         }
     }
-    if (last_state >= 0 && atomic_exchange(&motion, last_state) != last_state) {
+    if (last_state < 0) return 0;
+    pthread_mutex_lock(&cbmu);
+    int changed = live && atomic_exchange(&motion, last_state) != last_state;
+    pthread_mutex_unlock(&cbmu);
+    if (changed) {
         fprintf(stderr, "ultrasound motion: %s (event=0x%x)\n", last_state ? "detected" : "clear", last_ev);
         if (changed_cb) changed_cb();
     }
     return 0;
+}
+
+/* The USPD sensor's id, asked of ace_sensorsd again at every attach: a restarted one numbers its sensors anew. */
+static int resolve_sensor(uint32_t *id)
+{
+    uint32_t count = 0;
+    int ok = 0;
+    if (ace.get_count(ACE_SENSORS_STREAM_ALL, &count) == 0 && count > 0) {
+        aceSensors_sensorDesc_t *list = calloc(count, sizeof *list);
+        if (list) {
+            ok = ace.get_list(ACE_SENSORS_STREAM_ALL, &count, list) == 0 && uspd_select_sensor(list, count, id) == 0;
+            free(list);
+        }
+    }
+    return ok;
 }
 
 int ultrasound_present(void)
@@ -194,19 +241,12 @@ int ultrasound_present(void)
         fprintf(stderr, "ultrasound motion: aceSensors_init failed\n");
         return 0;
     }
-    uint32_t count = 0;
-    if (ace.get_count(ACE_SENSORS_STREAM_ALL, &count) == 0 && count > 0) {
-        aceSensors_sensorDesc_t *list = calloc(count, sizeof *list);
-        if (list) {
-            if (ace.get_list(ACE_SENSORS_STREAM_ALL, &count, list) == 0 &&
-                uspd_select_sensor(list, count, &uspd_sensor_id) == 0) {
-                present = 1;
-            }
-            free(list);
-        }
-    }
-    /* Do not call aceSensors_deinit(): libace_sensors_client is process-global
-     * and not refcounted, so deinit here would tear down other ACE sensors. */
+    present = resolve_sensor(&uspd_sensor_id);
+    /* Probed once, at hassmic's start: ace_sensorsd is init's from boot ("on boot"), well before root starts hassmic;
+     * one that is down just then leaves the feature out until hassmic's next start. */
+    /* No aceSensors_deinit() here: the library is process-global and not refcounted, so it would end every other
+     * client in this process (none yet: ultrasound.c is hassmic's only one).  The worker deinits only after
+     * ace_sensorsd went away, when every client is dead anyway. */
     fprintf(stderr, "ultrasound motion: %s", present ? "available, off unless switched on" : "no USPD sensor");
     if (present) fprintf(stderr, " (sensor id %u)", uspd_sensor_id);
     fputc('\n', stderr);
@@ -240,22 +280,44 @@ static void *fake_thread(void *arg)
 
 static void wait_change(int timeout_secs)
 {
+    pthread_once(&cv_once, cv_setup);
     pthread_mutex_lock(&mu);
     if (timeout_secs > 0) {
         struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
+        clock_gettime(CLOCK_MONOTONIC, &ts);
         ts.tv_sec += timeout_secs;
-        pthread_cond_timedwait(&cv, &mu, &ts);
+        while (!woken && pthread_cond_timedwait(&cv, &mu, &ts) == 0) {}
     } else {
-        pthread_cond_wait(&cv, &mu);
+        while (!woken) pthread_cond_wait(&cv, &mu);
     }
+    woken = 0;
     pthread_mutex_unlock(&mu);
+}
+
+static void wake_worker(void);
+
+static void quiet_callbacks(void)
+{
+    pthread_mutex_lock(&cbmu);
+    live = 0;
+    pthread_mutex_unlock(&cbmu);
+}
+
+/* On the library's thread, as ace_sensorsd's connection ends: only note it. */
+static int disconnected(void)
+{
+    atomic_store(&lost, 1);
+    wake_worker();
+    return 0;
 }
 
 static void *worker_thread(void *arg)
 {
     (void)arg;
-    int streaming = 0, applied_range = -1, applied_sens = -1, warned = 0;
+    /* asp_on: we told the front end ENABLE 1 and not 0 since, streaming or not (a start that keeps failing).
+     * fails: starts failed in a row; every RESET_FAILS-th one resets the library as a disconnect does, for where the
+     * handler could not be registered (another one there first) and the library holds a dead client (-27). */
+    int streaming = 0, applied_range = -1, applied_sens = -1, warned = 0, asp_on = 0, fails = 0;
     uint32_t client_id = 0;
 
     for (;;) {
@@ -263,46 +325,91 @@ static void *worker_thread(void *arg)
         int want_range = atomic_load(&range_val);
         int want_sens = atomic_load(&sens_val);
 
+        if (atomic_exchange(&lost, 0) || (fails && fails % RESET_FAILS == 0)) {
+            /* Our client died with the connection, and the library keeps it: attaching again was refused, -27,
+             * for as long as it ran (brownie 2026-12-06).  deinit drops the library's whole state (every client
+             * in this process, all as dead as ours) and the next init starts it afresh.  Also when the loss came
+             * between retries: the library's state is as stale then.  Then a second for init to bring
+             * ace_sensorsd back: a plain sleep, since the handler's own wake is still pending. */
+            quiet_callbacks();
+            ace.deinit();
+            if (streaming) fprintf(stderr, "ultrasound motion: ace_sensorsd went away, attaching again\n");
+            /* Switched off meanwhile: the stream's stop never comes, and the front end keeps ultrasound on. */
+            if (asp_on && !want) { lipc_set_int(LASP_PROP_ENABLE, 0); asp_on = 0; }
+            if (fails) fails++;                      /* one reset per RESET_FAILS failures */
+            streaming = 0;
+            applied_range = -1;
+            applied_sens = -1;
+            set_motion(-1);
+            sleep(1);
+            continue;
+        }
+
         if (want && !streaming) {
             lipc_set_int(LASP_PROP_RANGE, want_range);
             lipc_set_int(LASP_PROP_SENS, want_sens);
             lipc_set_int(LASP_PROP_ENABLE, 1);
+            asp_on = 1;
 
+            const char *step = "init";
             int rc = ace.init();
+            if (rc == 0 && !resolve_sensor(&uspd_sensor_id)) { step = "sensor list"; rc = -1; }
             if (rc == 0) {
+                step = "attach";
                 aceSensors_clientConfig_t cfg;
                 memset(&cfg, 0, sizeof cfg);
                 cfg.bufferMode = ACE_SENSORS_BUFFER_COPY;
                 rc = ace.attach(uspd_sensor_id, &cfg, &client_id);
                 if (rc == 0) {
+                    step = "start";
+                    pthread_mutex_lock(&cbmu);
+                    live = 1;
+                    pthread_mutex_unlock(&cbmu);
                     rc = ace.start_stream(client_id, data_callback, NULL);
                     if (rc == 0) {
                         streaming = 1;
+                        fails = 0;
+                        /* clear, unless the first event came already */
+                        pthread_mutex_lock(&cbmu);
+                        int was = -1, cleared = atomic_compare_exchange_strong(&motion, &was, 0);
+                        pthread_mutex_unlock(&cbmu);
+                        if (cleared && changed_cb) changed_cb();
                         applied_range = want_range;
                         applied_sens = want_sens;
                         warned = 0;
                         fprintf(stderr, "ultrasound motion: streaming sensor %u (client 0x%x, range=%s, sensitivity=%s)\n",
                                 uspd_sensor_id, client_id,
                                 ultrasound_level_values[want_range], ultrasound_level_values[want_sens]);
-                        set_motion(0);
                         continue;
                     }
+                    quiet_callbacks();
                     ace.detach(client_id);
                 }
             }
             if (!warned) {
-                fprintf(stderr, "ultrasound motion: failed to start stream (rc=%d), retrying\n", rc);
+                fprintf(stderr, "ultrasound motion: failed to start stream (%s %d), retrying\n", step, rc);
                 warned = 1;
             }
+            fails++;
             set_motion(-1);
             wait_change(RETRY_SECS);
             continue;
         }
 
+        if (!want && !streaming && asp_on) {        /* switched off while starts failed */
+            lipc_set_int(LASP_PROP_ENABLE, 0);
+            asp_on = 0;
+            fails = 0;
+            warned = 0;
+            continue;
+        }
+
         if (!want && streaming) {
+            quiet_callbacks();
             ace.stop_stream(client_id);
             ace.detach(client_id);
             lipc_set_int(LASP_PROP_ENABLE, 0);
+            asp_on = 0;
             streaming = 0;
             applied_range = -1;
             applied_sens = -1;
@@ -334,13 +441,19 @@ void ultrasound_start(void (*changed)(void))
     if (started || !ultrasound_present()) return;
     started = 1;
     changed_cb = changed;
+    if (!fake_file && ace.on_disconnect) {
+        int rc = ace.on_disconnect(disconnected);
+        if (rc != 0) fprintf(stderr, "ultrasound motion: no disconnect handler (%d): a restart of ace_sensorsd goes unnoticed\n", rc);
+    }
     pthread_t t;
     if (pthread_create(&t, NULL, fake_file ? fake_thread : worker_thread, NULL) == 0) pthread_detach(t);
 }
 
 static void wake_worker(void)
 {
+    pthread_once(&cv_once, cv_setup);
     pthread_mutex_lock(&mu);
+    woken = 1;
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&mu);
 }

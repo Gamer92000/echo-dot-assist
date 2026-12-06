@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
+
+- **The Echo 4, the Echo Dot 4 and the Echo Dot 5 can tell Home Assistant when something moves in front of them**, with
+  Amazon's own ultrasound motion detection: the speaker plays a tone too high to hear and the microphones listen for
+  its echo.  Switch on **Ultrasound motion** on the settings page (Features; off by default, and shown only on these
+  three).  Home Assistant then has an **Ultrasound motion** sensor and two choices, **Ultrasound detection range** and
+  **Ultrasound detection sensitivity** (Low, Medium, High).  It sees the room in front of the Echo, where
+  [Wi-Fi motion](docs/GUIDE.md#wi-fi-motion) sees the way to your router.  Contributed by Mongey.
+
 ## 2026-12-06 — Joining another Wi-Fi in the setup gets a new address
 
 - **An Echo Dot or Echo 4 that the setup moves to another Wi-Fi network takes an address on it**: it kept the old
@@ -171,13 +180,6 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **On the Echo Shows and the Echo Input, a network whose name has a backslash or a tab in it can be picked from the list, and the
   page shows the name of the network the Echo is on as it is.** Their Wi-Fi tool did not escape names as the Dots' does, so a
   backslash was taken for an escape: the Echo looked for another name, and the page showed the current one wrong.
-
-## 2026-12-01 — Ultrasound motion sensor
-
-- **Built-in ultrasonic motion detection in Home Assistant.** A new **Ultrasound motion** toggle (settings page,
-  Features, off by default on models with Amazon's ACE USPD virtual sensor, currently Echo 4th gen) exposes an
-  **Ultrasound motion** binary sensor along with **Ultrasound detection range** and **Ultrasound detection sensitivity**
-  selects (`Low`, `Medium`, `High`).
 
 ## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
 
