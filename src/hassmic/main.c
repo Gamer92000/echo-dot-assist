@@ -1591,6 +1591,7 @@ static void mics_off(void)
 {
     if (barge_in) fprintf(stderr, "muted: the run that was to follow does not start\n");
     barge_in = 0; barge_from = 0; barge_src = 0;
+    if (proto == &proto_esphome) esphome_clear_start_conversation();
     if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback)) {
         /* Remote wake can put the run in LISTENING while an older reply is still playing. */
         int was_streaming = atomic_load(&streaming);
@@ -3229,6 +3230,7 @@ static void *playback_thread(void *arg)
                 break;
             }
             atomic_store(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
+            if (voice == &proto_esphome) esphome_played_ready();
             if (atomic_exchange(&wyoming_draining, 0)) {
                 wake_cut = 0;
                 core_pipeline_finish();

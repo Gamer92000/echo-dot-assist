@@ -185,8 +185,9 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
  * actions: runs Home Assistant actions for us */
 static struct { int fd, closing, va_dirty, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
+static unsigned va_sub_gen;             /* lock held: generation of the voice subscription */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
-/* Lock held. A yielded run or a passive wake run replaced by the idle button must end before the next start. */
+/* Lock held. A cancelled run must end before the next start. */
 static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED } cancelled;
 static int cancelled_wake;              /* the cancelled run had not heard a remote wake word */
 static int cancel_drain;
@@ -226,7 +227,13 @@ static void home_subscribe(int c);                   /* zone.home: Home Assistan
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
-static int voice_busy(void) { return turn_open || atomic_load(&media_busy); }
+static int reply_retiring;              /* lock held: the previous reply is flushing through its Q_STOP */
+static struct pending_reply {
+    int active, resp_fd;
+    char url[1024];
+    unsigned gen;
+} pending_reply;                       /* lock held: the next reply may wait for that Q_STOP */
+static int voice_busy(void) { return turn_open || atomic_load(&media_busy) || pending_reply.active; }
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1178,12 +1185,18 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
 struct media_job {
     char url[2][1024]; int announce, start_conversation, media;     /* media: play_media, at the main volume */
     unsigned reply_gen;                /* zero for media outside an Assist turn */
+    unsigned va_gen;                   /* subscription that may receive this announcement's follow-up */
     int announce_fd;                    /* lock held: the requester, or -1 if disconnected */
     int fd, aborted;                    /* lock held.  aborted: let go of by cancel() or media_stop_early(), which set
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
 };
+
+void esphome_clear_start_conversation(void)
+{
+    if (media_cur) media_cur->start_conversation = 0;
+}
 
 static void send_announce_finished(int fd, int success)
 {
@@ -1214,6 +1227,16 @@ static void reply_failed(unsigned gen)
     core_cancel_follow_up();
 }
 
+static void drop_pending_reply(void)
+{
+    if (!pending_reply.active) return;
+    int fd = pending_reply.resp_fd;
+    unsigned gen = pending_reply.gen;
+    pending_reply = (struct pending_reply){0};
+    reply_failed(gen);
+    send_announce_finished(fd, 0);
+}
+
 static void send_mp_state(void)         /* lock held */
 {
     PB(b, 32); int pm = media_playing ? 0 : plugin_music_state();      /* HA's media first; else what a music plugin plays */
@@ -1224,7 +1247,7 @@ static void send_mp_state(void)         /* lock held */
 
 static void media_finish_unplayed(void)
 {
-    media_reply_gen = 0; media_reply_failed = 0; media_playing = 0; send_mp_state();
+    media_reply_gen = 0; media_reply_failed = 0; reply_retiring = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
     if (turn_open) core_set_state(THINKING);
     else core_pipeline_finish();
@@ -1367,7 +1390,7 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
         }
         odd = n - use; memmove(buf, buf + use, odd);
     }
-    int complete = fixed ? total == data_len : (content_len < 0 || body == content_len);
+    int complete = !odd && (fixed ? total == data_len : (content_len < 0 || body == content_len));
     return r >= 0 && total && complete && !core_tts_flushing() ? 0 : -1;
 }
 
@@ -1450,7 +1473,8 @@ static void *media_thread(void *arg)
     if (!ok) reply_failed(job->reply_gen);
     if (job->announce) {
         announce_ok = ok;
-        if (job->start_conversation && ok) core_restart_after();
+        if (job->start_conversation && ok && !core_muted() && va_fd >= 0 && job->va_gen && job->va_gen == va_sub_gen)
+            core_restart_after();
         if (!began) finish_announcement(0);
     }
     if (!began) media_finish_unplayed();
@@ -1463,11 +1487,15 @@ static void *media_thread(void *arg)
     return NULL;
 }
 
-/* lock held.  url0 = optional chime, url1 = the media.  media: music, at the music volume (main.c); else speech, at the
- * replies' (separate volumes) */
-static void media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media, int resp_fd)
+/* Lock held. url0 is the optional chime, url1 the media. A reply_gen of zero denotes an independent announcement
+ * or play_media. The media flag selects music volume (main.c); speech uses the reply volume. */
+static void media_start(const char *url0, const char *url1, int announce, int start_conversation, unsigned reply_gen, int media, int resp_fd)
 {
-    unsigned reply_gen = is_reply ? turn_gen : 0;
+    if (reply_gen && core_voice_is(&proto_esphome) && atomic_load(&media_busy) && reply_retiring && !pending_reply.active) {
+        pending_reply.active = 1; pending_reply.resp_fd = resp_fd; pending_reply.gen = reply_gen;
+        snprintf(pending_reply.url, sizeof pending_reply.url, "%s", url1);
+        return;
+    }
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
     if (!job) {
         reply_failed(reply_gen);
@@ -1480,14 +1508,16 @@ static void media_start(const char *url0, const char *url1, int announce, int st
         if (announce) send_announce_finished(resp_fd, 0);
         free(job); return;
     }
-    if (!is_reply && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
+    if (!reply_gen && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
-    job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->fd = -1;
+    job->announce = announce; job->media = media; job->fd = -1;
+    job->start_conversation = start_conversation && !core_muted() && va_fd >= 0;
+    job->va_gen = job->start_conversation ? va_sub_gen : 0;
     job->announce_fd = announce ? resp_fd : -1;
     job->reply_gen = reply_gen;
     media_cur = job;
     announcing = announce; announce_fd = job->announce_fd; announce_ok = 0;
-    media_reply_gen = reply_gen; media_reply_failed = 0; media_playing = 1; send_mp_state();
+    media_reply_gen = reply_gen; media_reply_failed = 0; reply_retiring = 0; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
     log_private("media: %s%s", announce ? "announce " : "", url1);
@@ -1499,6 +1529,15 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     media_cur = NULL;
     free(job);
     media_finish_unplayed();
+}
+
+/* The old reply's flush has cleared. A queued reply can now feed the speaker. */
+void esphome_played_ready(void)
+{
+    if (!pending_reply.active) return;
+    struct pending_reply reply = pending_reply;
+    pending_reply = (struct pending_reply){0};
+    media_start("", reply.url, 1, 0, reply.gen, 0, reply.resp_fd);
 }
 
 /* ---------------------------------------------------------------- bluetooth proxy
@@ -1766,6 +1805,7 @@ int esphome_discard_queued(void)
 
 static void clear_va_state(void)
 {
+    esphome_clear_start_conversation();
     abort_reply_fetch(1);
     clear_cancelled(); error_ended = 0;
     start_in_flight = 0; start_sent_ms = 0;
@@ -1792,6 +1832,7 @@ static void reset_va_link(const char *why, int lost_speech)
     close_va_client(fd, why);
     va_fd = -1;
     if (announce_fd == fd) announce_fd = -1;
+    if (pending_reply.active && pending_reply.resp_fd == fd) pending_reply.resp_fd = -1;
     clear_va_state();
     if (lost_speech) {
         fprintf(stderr, "pipeline: queued request failed (%s)\n", why);
@@ -1889,8 +1930,10 @@ void esphome_tick(void)
     if (start_queued) {
         const char *why = overdue_voice_request();
         if (why) reset_va_link(why, core_voice_is(&proto_esphome) && stt_run);
-    } else if (run_active && !stt_run && !turn_open && !run_progress && start_ack_overdue()) {
-        /* Idle remote wake has no pipeline timeout. */
+    } else if (cancel_drain_overdue()) {
+        reset_va_link("cancelled run did not end", 0);
+    } else if ((!run_active || (!stt_run && !turn_open && !run_progress)) && start_ack_overdue()) {
+        /* Idle remote wake has no pipeline timeout. An ended run has none either. */
         reset_va_link("start acknowledgement timed out", 0);
     }
 }
@@ -1965,12 +2008,14 @@ static void stop(void)
 
 static void abort_reply_fetch(int all_replies)
 {
+    if (pending_reply.active && (all_replies || pending_reply.gen == turn_gen)) drop_pending_reply();
     struct media_job *job = media_cur;
     unsigned gen = job ? job->reply_gen : media_reply_gen;
     if (!gen) return;
     if (!all_replies && (!tts_expected || gen != turn_gen)) return;
     if (!job || job->began) {
         /* The queue still owns the reply after decoding ends. Let its stop marker reach played(). */
+        reply_retiring = 1;
         announce_ok = 0;
         reply_failed(gen);
         core_tts_flush();
@@ -1983,7 +2028,7 @@ static void abort_reply_fetch(int all_replies)
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
     reply_failed(gen);
-    media_reply_gen = 0; media_reply_failed = 0; media_playing = 0; send_mp_state();
+    media_reply_gen = 0; media_reply_failed = 0; reply_retiring = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
 }
 
@@ -2020,7 +2065,7 @@ static void played(int ok)
 {
     unsigned gen = media_reply_gen;
     int failed = media_reply_failed;
-    media_reply_gen = 0; media_reply_failed = 0;
+    media_reply_gen = 0; media_reply_failed = 0; reply_retiring = 0;
     int succeeded = ok && !failed && (!announcing || announce_ok) && !core_tts_flushing();
     if (!succeeded) {
         if (gen) reply_failed(gen);
@@ -2029,11 +2074,15 @@ static void played(int ok)
     if (announcing) finish_announcement(succeeded);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
-    if (!turn_open) tts_expected = 0;           /* a late TTS_END for an open turn must not fetch the same reply again */
+    if (!turn_open && !pending_reply.active) tts_expected = 0;
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
-static void mute_changed(int muted) { (void)muted; send_setting(KEY_MUTE); settings_save(); }
+static void mute_changed(int muted)
+{
+    if (muted) esphome_clear_start_conversation();
+    send_setting(KEY_MUTE); settings_save();
+}
 
 /* ---------------------------------------------------------------- requests from Home Assistant */
 
@@ -2107,12 +2156,16 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
     case EV_TTS_END:
-        if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0, reply_fd); }
+        if (!tts_expected && tts_url[0]) {
+            tts_expected = 1;
+            core_mic_off();
+            media_start("", tts_url, 1, 0, turn_gen, 0, reply_fd);
+        }
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
         run_active = 0; run_progress = 0; turn_open = 0;
-        if (!atomic_load(&media_busy) && core_state() != SPEAKING) {
+        if (!atomic_load(&media_busy) && !pending_reply.active && core_state() != SPEAKING) {
             tts_expected = 0;
             core_pipeline_finish();
         } else { core_wake_run_ended(1); core_run_over(); }     /* the reply's run, or one beside it that only listened */
@@ -2239,6 +2292,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
      * has not begun (the fetch still waits on Home Assistant rendering the TTS) queues none when it then fails or is MP3
      * (play_mp3 does not start under a flush): the flush stayed set and dropped every reply, announcement and media
      * after it until hassmic restarted.  Such a job is let go of instead */
+    if (has_cmd && cmd == MP_CMD_STOP) drop_pending_reply();
     if (has_cmd && cmd == MP_CMD_STOP && media_playing) {
         if (media_cur && !media_cur->began) media_stop_early();
         else {
@@ -2556,14 +2610,16 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (!sub && va_fd != reply_fd) break;
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (!sub) {
-            if (c >= 0 && (start_in_flight || cancel_drain || run_active || cancelled != CANCEL_NONE))
+            if (c >= 0 && (start_in_flight || cancel_drain || run_active || cancelled != CANCEL_NONE || error_ended))
                 clients[c].va_dirty = 1;
             va_fd = -1; clear_va_state(); core_link(1, 0);
         } else if (va_fd < 0) {
             if (c >= 0 && clients[c].va_dirty) {
                 close_va_client(reply_fd, "cannot reuse connection after unfinished request"); keep = 0;
             } else {
-                clear_va_state(); va_fd = reply_fd; core_link(1, 1);
+                clear_va_state(); va_fd = reply_fd;
+                if (!++va_sub_gen) ++va_sub_gen;
+                core_link(1, 1);
             }
         }
     } break;
@@ -2746,7 +2802,11 @@ done:
 
     pthread_mutex_lock(&core_lock);
     if (announce_fd == fd) announce_fd = -1;
-    if (media_cur && media_cur->announce_fd == fd) media_cur->announce_fd = -1;
+    if (media_cur && media_cur->announce_fd == fd) {
+        media_cur->announce_fd = -1;
+        media_cur->start_conversation = 0;
+    }
+    if (pending_reply.active && pending_reply.resp_fd == fd) pending_reply.resp_fd = -1;
     clients[slot].fd = -1; clients[slot].closing = clients[slot].va_dirty = 0;
     clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; n = 0;
     ble_update();
