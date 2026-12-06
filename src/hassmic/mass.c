@@ -20,7 +20,8 @@
  * What the UI gets is digested here into short lines (scene.h): "ma" (the API's state), "pl" (a player, written again
  * only when what it shows changes: Music Assistant sends player_updated for every second of play), "pq" (this Echo's
  * queue), "qc" (its items changed), lists as "L"/"I"/"E", images as "img" with the bytes (the server's imageproxy
- * scales them: sizes 80, 160, 256, 512).  Tested against a stand-in server by tests/fake_ma_api.py.
+ * scales them: sizes 80, 160, 256, 512), "party" (the Party plugin's join address, for the screen's QR code).  Tested
+ * against a stand-in server by tests/fake_ma_api.py.
  */
 #include "logread.h"
 #include "mass.h"
@@ -82,7 +83,7 @@ static int q_ask, q_again, q_heldn; static unsigned q_n, q_held_n, q_put_n; stat
 static char q_held[Q_HELD][1100];       /* q_n: questions sent; q_held_n: those sent before the last tap was held */
 static int next_id;
 
-enum { K_LIST = 1, K_CMD, K_GROUP, K_PLAYERS, K_QUEUE, K_AUTH };
+enum { K_LIST = 1, K_CMD, K_GROUP, K_PLAYERS, K_QUEUE, K_AUTH, K_PARTY, K_PARTY_CFG };
 struct pend { int id, kind, ui_req, offset, paged, sent; unsigned n; char what[24]; char fallback[1300]; };   /* n: a queue question's number */   /* sent: items told of a listing in pieces */
 static struct pend pend[NPEND];
 
@@ -503,6 +504,38 @@ static long long mono_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTON
  * ms before the source (issue #222), so the answer to the first change can be "none" though the second gives one */
 static void no_queue_said(void) { ui("merr This Echo has no queue in Music Assistant yet"); }
 
+/* Music Assistant's Party plugin: guests scan a QR code and add songs to the queue, no account.  "party/url" (scope
+ * providers read, which every user has) is the join address, the guests' code in it (8 h by default, a new one once it
+ * ran out: the address changes then), or null while guest access is off; "party/config" the words for beside it.
+ * Error 12 (InvalidCommand: "Invalid command: party/url", a warning in the server's log; the words may come translated)
+ * is a server without the plugin (or older than it); any other error leaves what shows as it was.  The UI asks again ("mparty") as it shows the music pages,
+ * so a code that ran out or guest access switched off shows within a minute; a server without the plugin is asked at
+ * most every 10 min (it logs every unknown command), at once when its providers change.  The address is the guests'
+ * key to the queue: never logged.  One question at a time (a lost one is given up after 10 s) */
+#define PARTY_URL_MAX 512               /* the UI's line, and a QR code the screen still shows big enough to scan */
+#define PARTY_NONE_MS 600000
+#define MA_INVALID_COMMAND 12            /* music_assistant_models.errors.InvalidCommand */
+static char party_url[PARTY_URL_MAX + 1], last_party[PARTY_URL_MAX + 400];
+static int party_asking; static long long party_at, party_next;   /* (lk) when asked; not before (no plugin) */
+
+static void party_tell(const char *line)                    /* lk held: the UI told only what changed */
+{
+    if (!strcmp(line, last_party)) return;
+    snprintf(last_party, sizeof last_party, "%s", line);
+    screen_line(line);
+}
+
+static void party_ask(int now_too)                          /* now_too: whatever the last answer was (providers changed) */
+{
+    long long now = mono_ms();
+    pthread_mutex_lock(&lk);
+    if (now_too) party_next = 0;
+    int go = up && now >= party_next && (!party_asking || now - party_at > 10000);
+    if (go) { party_asking = 1; party_at = now; }
+    pthread_mutex_unlock(&lk);
+    if (go && send_cmd(K_PARTY, 0, "party/url", "{}") < 0) { pthread_mutex_lock(&lk); party_asking = 0; pthread_mutex_unlock(&lk); }
+}
+
 static void ask_queue(void)
 {
     char a[700], e[600]; long long now = mono_ms(); int none = 0;
@@ -601,7 +634,7 @@ static void on_partial(int id, struct json *j, int r)
     on_list(&p, j, r, 0);
 }
 
-static void on_result(int id, struct json *j, int r, const char *err)
+static void on_result(int id, struct json *j, int r, const char *err, int code)   /* code: Music Assistant's error_code */
 {
     pthread_mutex_lock(&lk);
     struct pend *pp = pend_of(id), p;
@@ -620,6 +653,35 @@ static void on_result(int id, struct json *j, int r, const char *err)
         } else if (err) ui("merr %s", err);
         break;
     case K_CMD: if (err) { char e[200]; snprintf(e, sizeof e, "%s", err); clean(e); ui("merr %s", e); } break;
+    case K_PARTY: {
+        char u[PARTY_URL_MAX + 2] = "";                         /* (one byte over: it was longer than that) */
+        if (!err && json_type(j, r) == J_STR) json_str(j, r, u, sizeof u);
+        clean(u);
+        size_t ul = strlen(u);
+        if (ul > PARTY_URL_MAX) fprintf(stderr, "mass: the party's join address is longer than the screen takes, not shown\n");
+        pthread_mutex_lock(&lk);
+        if (err && code != MA_INVALID_COMMAND) { party_asking = 0; pthread_mutex_unlock(&lk); break; }   /* (asked again
+                                                                   as the UI asks: a moment's error, not "no party") */
+        if (err) party_next = mono_ms() + PARTY_NONE_MS;
+        if (!ul || ul > PARTY_URL_MAX) { party_asking = 0; party_url[0] = 0; party_tell("party-"); pthread_mutex_unlock(&lk); break; }
+        snprintf(party_url, sizeof party_url, "%s", u);
+        pthread_mutex_unlock(&lk);
+        if (send_cmd(K_PARTY_CFG, 0, "party/config", "{}") < 0) { pthread_mutex_lock(&lk); party_asking = 0; pthread_mutex_unlock(&lk); }
+        break;
+    }
+    case K_PARTY_CFG: {                                         /* (none: the address alone, the UI's own words) */
+        char name[96] = "", words[200] = ""; int burn = 1;
+        if (!err) {
+            json_str(j, json_get(j, r, "party_name"), name, sizeof name); json_str(j, json_get(j, r, "qr_text"), words, sizeof words);
+            burn = json_bool(j, json_get(j, r, "anti_burn_in"), 1);
+        }
+        clean(name); clean(words);
+        pthread_mutex_lock(&lk);
+        party_asking = 0;
+        if (party_url[0]) { char l[sizeof last_party]; snprintf(l, sizeof l, "party %s\t%s\t%s\t%d", party_url, name, words, burn); party_tell(l); }
+        pthread_mutex_unlock(&lk);
+        break;
+    }
     case K_PLAYERS:
         if (err) break;
         pthread_mutex_lock(&lk);
@@ -693,7 +755,7 @@ static void on_event(struct json *j, int root)
     } else if (!strcmp(ev, "queue_items_updated")) {
         pthread_mutex_lock(&lk); int mine = queue[0] && !strcmp(obj, queue); pthread_mutex_unlock(&lk);
         if (mine) screen_line("qc");
-    }
+    } else if (!strcmp(ev, "providers_updated")) party_ask(1);   /* (the Party plugin loaded, or gone) */
 }
 
 /* ---------------------------------------------------------------- the connection */
@@ -809,6 +871,7 @@ static void session(unsigned seen)
     pthread_mutex_lock(&lk); up = 1; up_gen = seen; set_state(2, "Music Assistant %s", ver); pthread_mutex_unlock(&lk);
     was_up = 1;
     send_cmd(K_PLAYERS, 0, "players/all", "{}");
+    party_ask(1);
     int got;
     while ((got = ws_recv(&w, &op, &d, &n)) >= 1) {
         pthread_mutex_lock(&lk); int changed = gen != seen; pthread_mutex_unlock(&lk);
@@ -819,14 +882,14 @@ static void session(unsigned seen)
             const char *mi = strstr((char *)d, "\"message_id\"");
             int id = mi ? atoi(mi + 12 + strspn(mi + 12, " :\"")) : 0;
             fprintf(stderr, "mass: an answer too big for this Echo (message %d), left out\n", id);
-            if (id) on_result(id, &j, -1, "too long for this Echo");
+            if (id) on_result(id, &j, -1, "too long for this Echo", 0);
             continue;
         }
         json_free(&j);
         if (json_parse(&j, (char *)d, n)) {                     /* not JSON, or too much of it: that answer an error */
             const char *mi = strstr((char *)d, "\"message_id\""); int id = mi ? atoi(mi + 12 + strspn(mi + 12, " :\"")) : 0;
             fprintf(stderr, "mass: %zu bytes that are not JSON (or too many values) for message %d\n", n, id);
-            if (id) on_result(id, &j, -1, "too long for this Echo");
+            if (id) on_result(id, &j, -1, "too long for this Echo", 0);
             continue;
         }
         if (json_get(&j, 0, "event") >= 0) { on_event(&j, 0); continue; }
@@ -834,14 +897,15 @@ static void session(unsigned seen)
         if (!mid[0]) continue;
         if (json_get(&j, 0, "error_code") >= 0) {
             char e[200] = ""; json_str(&j, json_get(&j, 0, "details"), e, sizeof e);
-            on_result(atoi(mid), &j, -1, e[0] ? e : "error");
+            on_result(atoi(mid), &j, -1, e[0] ? e : "error", (int)json_int(&j, json_get(&j, 0, "error_code"), 0));
         } else if (json_bool(&j, json_get(&j, 0, "partial"), 0)) on_partial(atoi(mid), &j, json_get(&j, 0, "result"));
-        else on_result(atoi(mid), &j, json_get(&j, 0, "result"), NULL);
+        else on_result(atoi(mid), &j, json_get(&j, 0, "result"), NULL, 0);
     }
     json_free(&j);
     ws_shut();                                                  /* first: a request after this fails (send_how), none waits for ever */
     pthread_mutex_lock(&lk);
-    up = 0; self[0] = queue[0] = 0; last_pq[0] = 0; q_ask = q_again = q_heldn = 0; q_put_n = q_n;   /* (held taps: the UI hears "ma error") */
+    up = 0; self[0] = queue[0] = 0; last_pq[0] = 0; q_ask = q_again = q_heldn = 0; q_put_n = q_n;
+    party_url[0] = last_party[0] = 0; party_asking = 0;         /* (the UI drops it with "ma": not up) */   /* (held taps: the UI hears "ma error") */
     for (int i = 0; i < npl; i++) if (pl[i].told) ui("pl- %s", pl[i].id);
     npl = 0;
     for (int k = 0; k < NPEND; k++) if (pend[k].id && pend[k].kind == K_LIST) ui("E %d connection lost", pend[k].ui_req);
@@ -1052,6 +1116,7 @@ void mass_ui(const char *line_in)
         return;
     }
     if (!strcmp(cmd, "img")) { int size = 0; if (sscanf(rest, "%127s %d", a1, &size) == 2) image_ask(a1, size); return; }
+    if (!strcmp(cmd, "mparty")) { party_ask(0); return; }      /* (not up: nothing, and nothing said) */
     if (!isup) { ui("merr Music Assistant is not connected"); return; }
     sscanf(rest, "%127s %599[^\n]", a1, a2);
     if (!strcmp(cmd, "mplay")) {
@@ -1127,7 +1192,7 @@ void mass_replay(void)
     pthread_mutex_lock(&lk);
     for (int k = 0; k < NPEND; k++) if (pend[k].kind == K_LIST) pend[k].id = 0;   /* the last UI's lists: not this one's */
     if (last_ma[0]) screen_line(last_ma);
-    if (up) { players_tell(1); screen_line("pl."); if (last_pq[0]) screen_line(last_pq); }
+    if (up) { players_tell(1); screen_line("pl."); if (last_pq[0]) screen_line(last_pq); if (last_party[0]) screen_line(last_party); }
     pthread_mutex_unlock(&lk);
 }
 

@@ -11,7 +11,7 @@
  * The answers are in a directory only root writes (HASSMIC_WIFI, /data/local/hassmic/wifi), as files the daemon reads:
  *   status   what wpa_supplicant says now (wpa_state, id, ssid, ip_address, freq; after each job and when the link comes up),
  *            and the mask, router and DNS servers the Echo has (netmask, gateway, dns: what the page offers to keep)
- *   scan     "id <id>", then wpa_cli scan_results lines: bssid, frequency, signal, flags, ssid (wpa_supplicant's escapes)
+ *   scan     "id <id>", then wpa_cli scan_results lines: bssid, frequency, signal, flags, [country,] ssid (wpa_supplicant's escapes)
  *   result   the last switch: "<id> switching <hex>", "<id> ok <hex> <ip> <saved 1|0>", "<id> failed <hex> <why> <back ssid>"
  *   address  the fixed address, root's own record: "fixed <ip> <prefix> <gateway> <dns> <dns2|-> <ssid hex>" (the network
  *            it is for); none = DHCP
@@ -441,14 +441,17 @@ static int scan_read(struct wifi_net *nets, int max, unsigned *sid)
     *sid = 0;
     if (!f) return -1;
     while (fgets(line, sizeof line, f)) {
-        char *fld[5], *s = line; int i;
+        /* bssid, frequency, signal, flags, then the SSID as the LAST field: the Dot 5's wpa_supplicant prints a
+         * country_code column ("US ") before it (issue #252: every name picked there was "US \tname").  The SSID
+         * itself never holds a tab: wpa_cli writes one as \t, and so does wifictl.dex (the Android models) */
+        char *fld[8], *s = line; int i;
         line[strcspn(line, "\r\n")] = 0;
         if (sscanf(line, "id %u", sid) == 1) continue;
-        for (i = 0; i < 5 && s; i++) { fld[i] = s; s = i < 4 ? strchr(s, '\t') : NULL; if (s) *s++ = 0; }
-        if (i < 5) continue;
+        for (i = 0; i < 8 && s; i++) { fld[i] = s; s = strchr(s, '\t'); if (s) *s++ = 0; }
+        if (i < 5 || s) continue;
         struct wifi_net x = { .signal = atoi(fld[2]), .sec = security(fld[3]) };
         int freq = atoi(fld[1]);
-        x.n = wpa_unescape(x.ssid, sizeof x.ssid, fld[4]);
+        x.n = wpa_unescape(x.ssid, sizeof x.ssid, fld[i - 1]);
         if (!x.n || !x.ssid[0]) continue;                /* hidden: no name to show (typed by hand instead) */
         int j;
         for (j = 0; j < k && (nets[j].n != x.n || memcmp(nets[j].ssid, x.ssid, x.n)); j++) ;

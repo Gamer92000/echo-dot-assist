@@ -119,6 +119,8 @@ static int motion_keep, motion_wake, moving;                    /* (lock) */
 static unsigned mo_gen, mo_sent;
 static atomic_int ui_front;                                     /* the UI's "front": its face in front, the timeout the UI's */
 static atomic_int slept;                                        /* the UI's "slept": the drawer put the screen out (screen.h) */
+static atomic_int ui_keep;                                      /* the UI's "keep": its Party tab shows the guests' QR code, */
+                                                                /* the screen stays on (screen_keep_on) */
 static char heard[1000], reply[1000]; static int w_idle; static long long w_idle_at;   /* (lock; a line holds 1023) */
 static unsigned words_gen, words_sent, wo_gen, wo_sent;
 static atomic_int timers_now, keep_on;                          /* a change to read now; timers shown: the screen stays on */
@@ -323,7 +325,7 @@ void screen_timers_changed(void)
     pthread_mutex_lock(&lock); kick(); pthread_mutex_unlock(&lock);
 }
 
-int screen_keep_on(void) { return atomic_load(&keep_on) && !atomic_load(&gave_up); }
+int screen_keep_on(void) { return (atomic_load(&keep_on) || atomic_load(&ui_keep)) && !atomic_load(&gave_up); }
 
 static int kiosk_installed(void)
 {
@@ -357,17 +359,17 @@ static int pkg_ok(const char *pkg)
     return strlen(pkg) < sizeof home;
 }
 
-/* the home app from the page: a package, "" the face, NULL none chosen (Kiosk Satellite where installed); the UI
- * applies it at once */
+/* the home app from the page: a package, "" the face, "@music" the music page (no package has an @), NULL none chosen
+ * (Kiosk Satellite where installed); the UI applies it at once */
 int screen_set_home(const char *pkg)
 {
-    if (pkg && !pkg_ok(pkg)) return -1;
+    if (pkg && !pkg_ok(pkg) && strcmp(pkg, "@music")) return -1;
     pthread_mutex_lock(&lock);
     home_set = pkg != NULL; snprintf(home, sizeof home, "%s", pkg ? pkg : ""); home_gen++; kick();
     pthread_mutex_unlock(&lock);
     if (pkg) save("screen_home", pkg);
     else { char p[300]; state_path(p, sizeof p, "screen_home"); unlink(p); }
-    fprintf(stderr, "screen: home is %s (the settings page)\n", !pkg ? "not chosen" : pkg[0] ? pkg : "the face");
+    fprintf(stderr, "screen: home is %s (the settings page)\n", !pkg ? "not chosen" : !strcmp(pkg, "@music") ? "the music page" : pkg[0] ? pkg : "the face");
     return 0;
 }
 
@@ -536,7 +538,7 @@ static void command(char *l)
     else if (!strcmp(l, "words clear")) screen_words(SCREEN_WORDS_RUN, NULL);   /* tapped away on the screen */
     else if (!strncmp(l, "timers hide ", 12)) { atomic_store(&hide_req, (unsigned)strtoul(l + 12, NULL, 10) + 1); screen_timers_changed(); }
     else if (!strncmp(l, "ml ", 3) || !strncmp(l, "mplay ", 6) || !strncmp(l, "mq ", 3) || !strncmp(l, "mg ", 3) || !strncmp(l, "mv ", 3) ||
-             !strncmp(l, "mgv ", 4) || !strncmp(l, "mhere ", 6) || !strncmp(l, "img ", 4)) mass_ui(l);
+             !strncmp(l, "mgv ", 4) || !strncmp(l, "mhere ", 6) || !strncmp(l, "img ", 4) || !strcmp(l, "mparty")) mass_ui(l);
 }
 
 static void *commands(void *arg)
@@ -567,6 +569,8 @@ static void on_line(char *l)
         }
     } else if (!strncmp(l, "front ", 6)) {                     /* the UI's face in front (no app, music page, */
         atomic_store(&ui_front, atoi(l + 6) == 1);              /* drawer, setup): the screen saver's (ring_band.c) */
+    } else if (!strncmp(l, "keep ", 5)) {                      /* the Party tab in front (music.c): on for the guests */
+        atomic_store(&ui_keep, atoi(l + 5) == 1);
     } else if (!strncmp(l, "slept ", 6)) {                     /* the drawer's Screen off, until the screen is on */
         int v = atoi(l + 6) == 1;                               /* again (ring_band.c: no motion wake meanwhile) */
         if (atomic_exchange(&slept, v) != v) fprintf(stderr, "screen: %s\n", v ? "put out from the drawer: Wi-Fi motion leaves it dark" : "on again after the drawer's Screen off");
@@ -574,7 +578,7 @@ static void on_line(char *l)
         pthread_mutex_lock(&lock); memcpy(apps, apps_new, sizeof apps); napps = napps_new; pthread_mutex_unlock(&lock);
         napps_new = 0;
     } else {
-        struct cmdq *q = &cq[l[0] == 'm' || l[0] == 'i' || !strncmp(l, "cmd ", 4)];   /* (ml, mplay, mq, mg, mv, mgv, mhere,
+        struct cmdq *q = &cq[l[0] == 'm' || l[0] == 'i' || !strncmp(l, "cmd ", 4)];   /* (ml, mplay, mq, mg, mv, mgv, mhere, mparty,
                                                                    img: Music Assistant's; cmd: Sendspin's) */
         pthread_mutex_lock(&lock);
         int full = q->n == CMDQ;
@@ -729,7 +733,7 @@ static void ui_gone(int *in, pid_t pid)
     pthread_mutex_lock(&lock);
     atomic_fetch_add(&ui_gen, 1); atomic_store(&ui_width, 0);    /* its reader's lines no more: a "ready" from a UI */
     ui_up = 0; fifo.n = 0; atomic_store(&ui_front, 0);           /* stopped as it came up would be the next one's; */
-    atomic_store(&slept, 0);                                     /* (nobody left to say "slept 0") */
+    atomic_store(&slept, 0); atomic_store(&ui_keep, 0);                                     /* (nobody left to say "slept 0") */
     cq[1].n = 0;                                                 /* nor its requests (its lists' numbers: the next one's) */
     pthread_mutex_unlock(&lock);
     for (int i = 0; i < 20 && pid > 0 && !kill(pid, 0); i++) usleep(100000);   /* (SIGCHLD ignored: gone is gone) */
@@ -785,7 +789,7 @@ static void *writer(void *arg)
             tz_sent = lang_sent = meta_sent = prog_sent = ctl_sent = art_sent = gone_sent = band_sent = 0; home_told = 0;
             words_sent = words_gen - 1; wo_sent = wo_gen - 1; mo_sent = mo_gen - 1;
             atomic_store(&hide_req, 0); nhidden = -1;             /* (a new UI shows them) */
-            atomic_store(&slept, 0);                              /* (the UI that said so is gone: it cannot unsay it) */
+            atomic_store(&slept, 0); atomic_store(&ui_keep, 0);   /* (the UI that said so is gone: it cannot unsay it) */
             if (!music) meta_sent = meta_gen, prog_sent = prog_gen, ctl_sent = ctl_gen;
             if (!music && !artn) art_sent = art_gen;              /* (a cover before any metadata: told too) */
             fifo.n = 0; ui_up = 1; atomic_store(&ui_front, 0);    /* answers to the last UI's requests: not this one's;
@@ -884,6 +888,10 @@ static void *writer(void *arg)
         int bad = o.n ? write_all(in, o.b, o.n, give) : 0;
         free(img); o.n = 0;
         if (o.cap > (1u << 20)) { free(o.b); o.b = NULL; o.cap = 0; }   /* a burst's (a cover, a long list): not kept */
+        /* its "ready" may have come while that write waited (the setup spinner's band fills the pipe within ~0.3 s of a
+         * start, a "ready" later than that is read only by its reader): a UI that came up and then took nothing is a
+         * hang, never a start that failed (counted in fails, 8 of them before giving up, not 3; CI's load, 2026-11-29) */
+        if (!ready_at && atomic_load(&ui_width)) ready_at = mono_ms();
         if (!bad && ready_at && atomic_load(&pong_n) != ping_n && now - ping_at > hung_ms) bad = -2;   /* no answer: hung all the same */
         if (bad == -2 && pid > 0) {
             fprintf(stderr, "screen: the UI takes nothing (hung): stopped\n"); kill(pid, SIGKILL);

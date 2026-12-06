@@ -156,9 +156,10 @@ wifi_conf() {
     WIFI_NEW=
     [ -f secrets/wifi.conf ] && return 0
     if [ -z "$DRY" ]; then
-        # the Echo's own scan; scan_results: bssid, frequency, signal, flags, ssid (tab separated), header first
+        # the Echo's own scan; scan_results: bssid, frequency, signal, flags, [country,] ssid (tab separated), header
+        # first; the SSID is the last field (the Dot 5 prints a country_code column before it, issue #252)
         heard=$(adb shell 'W="wpa_cli -i wlan0 -p /data/misc/wifi/sockets"; $W status >/dev/null 2>&1 || { start wpa_supplicant; sleep 3; }
-            $W scan >/dev/null; sleep 5; $W scan_results' 2>/dev/null | tr -d '\r' | awk -F'\t' 'NR > 1 && $5 != "" { print $5 }' |
+            $W scan >/dev/null; sleep 5; $W scan_results' 2>/dev/null | tr -d '\r' | awk -F'\t' 'NR > 1 && NF >= 5 && $NF != "" { print $NF }' |
             sed 's/\\"/"/g' | while IFS= read -r l; do printf '%b\n' "$l"; done | sort -u)   # wpa_cli writes \xNN, \\, \"
         if [ -n "$heard" ]; then info "Networks the Echo hears:"; printf '%s\n' "$heard" | head -20 | sed 's/^/      /'
         else warn "Could not list the networks the Echo hears: the name is not checked, type it exactly."; fi

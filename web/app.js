@@ -207,6 +207,7 @@ const PAGES = [
   { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
   { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
+  { id: 'radio', title: 'Thread & Zigbee', icon: 'net', nav: 'This Echo', groups: ['Radio'], intro: 'The Echo\'s Thread and Zigbee radio, for Home Assistant: a Thread border router or router of its own, or the radio itself for Zigbee2MQTT or a border router elsewhere. Amazon\'s own Thread border router and Zigbee hub are stopped.' },
   { id: 'plugins', title: 'Plugins', icon: 'box', nav: 'This Echo', always: true, intro: 'Programs by others that run beside hassmic on this Echo, each in a sandbox: another wake word engine, for instance. A plugin gets only what you accept when you install it, with the action button on the Echo.' },
   { id: 'plugins/browse', sub: 'plugins', title: 'Browse plugins', icon: 'box', nav: 'This Echo', always: true, intro: 'What the plugin index lists: this project\'s own plugins, reviewed, and others\' as they come. The Echo reads the list itself and checks its signature, and installs nothing you have not accepted with its action button.' },
   { id: 'echos', title: 'Echos', icon: 'net', nav: 'All your Echos', always: true, intro: 'Your Echos find each other on the local network and share a key, so nothing else on the network can join them or silence them. This runs with arbitration off too: it is also how this page finds your other Echos.' },
@@ -240,8 +241,8 @@ const HELP = {
   sound_mics_off: { help: 'The tone when the microphones go off. The ring still shows it. Off keeps the sound you chose.' },
   sound_mics_on: { help: 'The tone when the microphones come back on. Off keeps the sound you chose.' },
   sound_volume: { help: 'The tone at each press of the volume keys. Off keeps the sound you chose.' },
-  sound_bluetooth_on: { help: 'The chime when a phone connects; the spoken announcement is "Bluetooth announcements". A login on this page, a phone\'s setup and pairing Echos borrow this sound and play it either way. Off keeps the sound you chose.' },
-  sound_bluetooth_off: { help: 'The chime when a phone leaves; the spoken announcement is "Bluetooth announcements". A refused login on this page and a failed pairing of Echos borrow this sound and play it either way. Off keeps the sound you chose.' },
+  sound_bluetooth_on: { help: 'The chime when a phone connects. The spoken "Connected to …" is a setting of its own, "Bluetooth announcements": either can be off without the other. A login on this page, a phone\'s setup and pairing Echos borrow this sound and play it either way. Off keeps the sound you chose.' },
+  sound_bluetooth_off: { help: 'The chime when a phone leaves. The spoken "Disconnected from …" is a setting of its own, "Bluetooth announcements": either can be off without the other. A refused login on this page and a failed pairing of Echos borrow this sound and play it either way. Off keeps the sound you chose.' },
   wake_sound_removal: { tag: 'Experimental', help: 'Takes the wake sound back out of what speech-to-text hears, so you can speak straight on without waiting for the tone. The Echo\'s own echo canceller leaves part of it in, about as loud as a quiet voice. Each time, the Echo finds the tone in the microphone and turns down only its few pitches. Your first second of speech then reaches Home Assistant all at once, a moment later. The log says how much was taken off each time.' },
   mute: { ha: true, help: 'Stops listening for the wake word, as the switch in Home Assistant does. The mic-off button on the Echo is a separate, hardware mute: only the button can lift it.' },
   do_not_disturb: { ha: true, help: 'Drops announcements from Home Assistant while on. The ring pulses purple when you switch it on.' },
@@ -278,10 +279,16 @@ const HELP = {
   screen_timers: { help: 'Timers set on this Echo, on the screen: each one\'s name (or its length) over its time left in large digits with its unit (4:59 min, 1:02:05 h, 45 s) and a bar of what is left, the one that ends first on top; a paused one in grey. When one rings it shows in orange and pulses until it is stopped, with a Stop button. A tap on the timers hides them until the next change, over an app too (the app gets none of those touches while they show). The screen stays on while timers show. What you said and the reply (Speech on screen) go before them while they show. Off by default.' },
   music_on_screen: { help: 'While a track from Music Assistant plays on this Echo, the screen shows the music page (the big cover, title, seek bar and buttons). In place of the face: only where the face is what the screen shows by itself; an app in front (Kiosk Satellite, a dashboard) is left alone. In place of the home app too: also over the app chosen as Home above (or Kiosk Satellite), which comes back when the music stops; other apps are left alone. A request, a call or a ringing timer bring the face as always, and the music page comes back when they are over. It stays until the music stops: a pause keeps it, and so does the gap between two tracks. It goes by itself only if it still shows the Playing tab: browse the library or search on it and it stays, as if opened by hand (Home in the drawer brings the home app back). Pull down the drawer and choose Face or Home, or tap the face button on the music page, and the music page stays away until the music has stopped; a face chosen that way stays as it always has, until Home in the drawer brings the home app back. Off by default.' },
   light_band: { help: 'The Echo Show has no light ring: it shows the ring\'s lights as a band along the bottom of the screen, as Alexa did. That is listening, thinking, mic off, calls, volume, timers and Home Assistant\'s "Light ring". This many pixels at the bottom are kept for it, so an app on the screen never has the band over it. 0 gives the whole screen to the apps and shows no band. Default 10, stock\'s line.' },
-  bluetooth_announcements: { help: 'Says "Connected to …" and "Disconnected from …" when a phone connects, in your voice assistant\'s voice, after the chime. Home Assistant speaks the words, and only once "Allow the device to perform Home Assistant actions" is ticked in this Echo\'s ESPHome options (Settings → Devices & services → ESPHome → the Echo → Configure); without it there is the chime only.' },
+  bluetooth_announcements: { help: 'Says "Connected to …" and "Disconnected from …" when a phone connects or leaves, in your voice assistant\'s voice, after the chime. Only the words: the chimes are sounds of their own ("Bluetooth connected" and "Bluetooth disconnected" under Sounds), so switching this off keeps them, and they can be off with the words on. Home Assistant speaks the words, and only once "Allow the device to perform Home Assistant actions" is ticked in this Echo\'s ESPHome options (Settings → Devices & services → ESPHome → the Echo → Configure); without it there is the chime only.' },
   bluetooth_announcement_language: { help: 'The language of those sentences. Home Assistant does not tell the Echo which language your voice assistant speaks, so pick the one that matches its voice.' },
   sendspin_unpaired: { help: 'Lets any Music Assistant server on the network play here without pairing. Off: only a server given this Echo\'s "Sendspin pairing token" (a diagnostic entity in Home Assistant) may play.' },
   https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Plain http:// addresses are not affected.' },
+  internet_time: { help: 'A Dot has no battery for its clock: after every power cut it starts at 1970, and only Home Assistant sets it, over the ESPHome link, within seconds of connecting. Over Wyoming, or while Home Assistant cannot reach the Echo, nothing does, and then every certificate looks "not yet valid": online updates, the plugin index, Download from Amazon, https:// media and Music Assistant over https:// fail, and the log counts seconds since start. On: the Echo asks an NTP server (pool.ntp.org, or the one under Time server) whenever Home Assistant has not given it the time since it started, and again every 6 hours. Home Assistant\'s time always wins: once it comes, nothing else is asked. NTP has no signature, so someone on the network path to the server could set the Echo\'s clock wrong, and with it which certificates count as valid; Home Assistant\'s time comes over its encrypted link. The plugin index keeps going by Home Assistant\'s time alone. Off by default. The Echo needs to reach the server on UDP port 123.',
+    status: () => { const c = state.clock; if (!c || !c.on) return null;
+      return c.state === 'failed' ? h('div', { class: 'callout bad' }, icon('warn'), h('p', {}, 'No time from the server: ', h('code', {}, c.error)))
+        : c.state === 'ha' ? h('p', { class: 'help' }, 'Home Assistant gave the time: nothing is asked of the server.')
+        : c.from === 'ntp' ? h('p', { class: 'help' }, `The clock was set from ${c.server || c.default}.`)
+        : h('p', { class: 'help' }, `Asking ${c.server || c.default}…`); } },
   wifi_roaming: { help: 'Where your Wi-Fi has several access points under one name (a mesh, or a router with repeaters), the Echo moves to a stronger one when its signal stays weak: under -70 dBm for half a minute, to one at least 8 dB stronger and no weaker than -67 dBm. It first asks the access point where to go, where the access point offers that (802.11v), then looks for itself on the channels your network was seen on. The move takes about a quarter of a second and keeps the Echo\'s address. Without it the Echo stays on the access point it joined, however weak, until the link breaks. The Wi-Fi row above shows the access point it is on and its last moves. On by default. Off: it stays where it joined.' },
   kiosk_internet: { help: 'Kiosk Satellite may reach the internet while this is on: for its own updates and for web pages it shows (iframes, dashboards). Only that app gets out: the Echo\'s own voice satellite stays on your network except for what it needs, and Amazon\'s software stays cut off. Off: it reaches your network only, so it shows Home Assistant but cannot update itself or load outside pages. On by default. Takes effect within seconds.' },
   kiosk_mic: { help: 'Lets the Kiosk Satellite app use the microphone, for an app plugin that talks, such as a doorbell\'s two-way talk. The Echo\'s own voice satellite keeps listening for the wake word and answers during such a call. In the plugin, pick "Voice communication": that source has its own processing with echo cancellation. "Automatic" picks "Camcorder" first, and that and "Voice recognition" open but give the plugin silence. Off by default. Turning it off closes the app; the Echo opens it again by itself, within half a minute. This switch sets Android\'s permission. It is no wall against the app itself: the update helper gives it the power of an adb shell, so install only an app you trust.' },
@@ -305,7 +312,7 @@ const HELP = {
         : `Last claim from another Kiosk Satellite device: ${a.kiosk_heard_s < 90 ? a.kiosk_heard_s + ' s' : Math.round(a.kiosk_heard_s / 60) + ' min'} ago.`);
     } },
   wake_word_adaptation: { help: 'The Echo learns from your requests how the wake word sounds here, in your voices, your room and through its microphone. It then finds where the word ends a little more often (in tests 163 of 220 instead of 158, from the sixth request on). What it learns stays on the Echo; it forgets the oldest as new requests come. On by default.' },
-  speech_language: { help: 'The language you and the others at home speak. After a wake word the Echo finds where the word ends by its sounds, and it hears those best when it knows how you say them: a German speaker\'s "Alexa" is found far better with German sounds, even with the English wake word. Those sounds come for German, English, French, Spanish and Japanese so far; for the other languages the Echo finds the word\'s end as it did before they were listed: by your time zone where it has sounds for that zone\'s language (in Brazil: English), else by the wake word\'s own (English for "Alexa"). The Echo Show also writes the date on its screen in this language. Automatic takes it from your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Romania, Moldova: Romanian; ...), else from the wake word\'s own language. Home Assistant tells the Echo only the zone\'s offset and summer time, which many countries share, so the country comes from Home Assistant\'s home location (its Home zone); near a border, or without a location, from your Wi-Fi router; with neither, only a zone set on the Echo before counts. What Automatic found shows under this row.',
+  speech_language: { help: 'The language you and the others at home speak. After a wake word the Echo finds where the word ends by its sounds, and it hears those best when it knows how you say them: a German speaker\'s "Alexa" is found far better with German sounds, even with the English wake word. Those sounds come for German, English, French, Spanish and Japanese so far; for the other languages the Echo finds the word\'s end as it did before they were listed: by your time zone where it has sounds for that zone\'s language (in Brazil: English), else by the wake word\'s own (English for "Alexa"). The Echo Show also writes the date on its screen in this language. Automatic takes it from your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Spanish-speaking America: Latin American Spanish; Romania, Moldova: Romanian; ...), else from the wake word\'s own language. Home Assistant tells the Echo only the zone\'s offset and summer time, which many countries share, so the country comes from Home Assistant\'s home location (its Home zone); near a border, or without a location, from your Wi-Fi router; with neither, only a zone set on the Echo before counts. What Automatic found shows under this row.',
     status: () => {
       const z = state.zone; if (!z || settingValue('speech_language') !== 'auto') return null;
       const lang = CHOICE_NAMES.speech_language[z.language];
@@ -366,6 +373,13 @@ const HELP = {
         microwakeword: ['', 'Add a model below (asked when you pick it)'],
         homeassistant: ['-', 'Needs setting up in Home Assistant (shown when you pick it); switching restarts the satellite for a few seconds'] }],
     ] },
+  radio: { after: () => radioRefresh(), help: 'What the Echo\'s 802.15.4 radio is for: Thread (Matter devices on Thread, Nanoleaf, Eve, IKEA\'s newer ones) or Zigbee (Hue, IKEA, Aqara and most sensors). One at a time: the radio has one channel. Off: neither, and Amazon\'s own stay stopped too.' },
+  thread_role: { when: () => settingValue('radio') === 'thread', after: () => radioRefresh(), help: 'Border router: the Echo runs a Thread network and connects it with your home network, for Home Assistant\'s OpenThread Border Router integration (with the address under "How to use it"). Router: one more router for a Thread network that another border router runs, extending its reach. Remote radio: the radio itself, for a border router of your own on another machine.' },
+  thread_nat64: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') === 'border_router', after: () => radioRefresh(), help: 'Thread devices reach IPv4 addresses (the internet, a server at home without IPv6) through the Echo: its border router translates their IPv6 into IPv4 (NAT64), and the Echo forwards it from its own address. Matter devices need none of it to work with Home Assistant; some fetch firmware or the time from the internet. Off: Thread devices reach only IPv6 addresses (your home network\'s, and the internet\'s where your router routes IPv6). Off by default. Takes effect within seconds.' },
+  radio_program: { when: () => settingValue('radio') !== 'off', after: () => radioRefresh(), help: 'What drives the radio under Thread and Zigbee. Ours: OpenThread\'s radio program on Qorvo\'s own library for the chip, with the transmit security and timing that Thread 1.2 and later ask of a radio, done in software (Home Assistant\'s OpenThread Border Router add-on takes it as a remote radio, Amazon\'s it refuses). Amazon\'s: the one in the Echo\'s firmware, which lacks them. Where ours keeps failing, the Echo takes Amazon\'s until the next restart, and this page says so. Switching restarts what runs on the radio.' },
+  thread_csl: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') !== 'remote' && settingValue('radio_program') !== 'amazon', after: () => radioRefresh(), tag: 'Experimental', help: 'Some Thread 1.2 and later devices sleep on a schedule of their own and wake for a moment at known times (CSL), so their parent must send to them at exactly those moments. The Echo\'s radio chip cannot do that as Amazon set it up; with this on, the Echo loads a module of its own into its kernel that gives our radio program the chip\'s own clock and makes the chip answer such devices the way they expect (enhanced acknowledgements), and runs its border router with CSL. Off: those devices pick another parent, as before. "Radio" below says whether it is on. Needs our radio program. Off by default; switching restarts the radio for a few seconds.' },
+  thread_pd: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') === 'border_router', after: () => radioRefresh(), help: 'Your router gives the Thread network a prefix of its own (DHCPv6 prefix delegation), so Thread devices get addresses your router routes, as other devices at home have; only routers that delegate prefixes do (many with IPv6 from the provider). Off: the Thread network uses a private prefix of the Echo\'s, which reaches your home network and nothing past it. A delegated prefix is as reachable as your router lets it be: its firewall decides what comes in from the internet. Off by default.' },
+  zigbee_role: { when: () => settingValue('radio') === 'zigbee', after: () => radioRefresh(), help: 'Coordinator: the Echo runs a Zigbee network of its own (a stack written for it, not Amazon\'s), and Home Assistant\'s ZHA or Zigbee2MQTT use it as they use a ConBee: ZHA finds it by itself. Router: the Echo joins a Zigbee network another coordinator runs (the first one that lets it join: open joining there, "Add device" in ZHA) and extends it, nothing else. Remote radio: the radio itself, for Zigbee2MQTT\'s experimental zoh adapter, which runs the network in Zigbee2MQTT.' },
   arbitration_mode: { parent: 'arbitration', help: 'How the Echos agree on who answers. Use the same on every Echo: Echos in one mode do not settle wake words with Echos in the other.',
     modes: {
       hassmic: { title: 'Echo network', tag: 'Default', sub: 'hassmic\'s own protocol, between your Echos' },
@@ -496,11 +510,12 @@ const SUB = {
   screen_sleep_minutes: 'Minutes until it goes dark or shows the clock; 0: never',
   screen_motion_keep: 'Idle only once nobody moved for that long',
   screen_motion_wake: 'The screen comes on when someone moves',
-  bluetooth_announcements: 'Says when a phone connects or disconnects',
+  bluetooth_announcements: 'Says when a phone connects or leaves; the chimes are under Sounds',
   bluetooth_announcement_language: 'The language of those sentences',
   sendspin_unpaired: 'Any Music Assistant server may play here',
   https_verify: 'Checks the certificate of an HTTPS Home Assistant',
   wifi_roaming: 'Moves to a stronger access point of your network',
+  internet_time: 'Sets the clock from an NTP server when Home Assistant does not',
   kiosk_internet: 'Kiosk Satellite may reach the internet',
   kiosk_mic: 'Kiosk Satellite may use the microphone',
   kiosk_camera: 'Kiosk Satellite may use the camera, also to scan a QR code',
@@ -534,6 +549,13 @@ const SUB = {
   drop_in: 'Talk between two of your Echos',
   bluetooth_calls: 'The Echo as your phone\'s speakerphone',
   drop_in_answer: 'How a call connects',
+  radio: 'Thread, Zigbee or off',
+  thread_role: 'What the Echo is on the Thread network',
+  zigbee_role: 'What the Echo is on the Zigbee network',
+  thread_nat64: 'Thread devices may reach the internet over IPv4',
+  thread_pd: 'Your router\'s IPv6 prefix for the Thread network',
+  thread_csl: 'Thread devices that sleep on a schedule (experimental)',
+  radio_program: 'What drives the radio',
 };
 const CHOICE_NAMES = {
   wake_engine: { amazon: 'Amazon', microwakeword: 'microWakeWord (built in, deprecated)', homeassistant: 'Home Assistant' },
@@ -543,6 +565,10 @@ const CHOICE_NAMES = {
   noise_reduction: { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' },
   online_updates: { off: 'Off', beta: 'Beta', release: 'Release' },
   drop_in_answer: { auto: 'At once', ask: 'After the action button' },
+  radio: { off: 'Off', thread: 'Thread', zigbee: 'Zigbee' },
+  thread_role: { border_router: 'Border router', router: 'Router', remote: 'Remote radio' },
+  zigbee_role: { coordinator: 'Coordinator', router: 'Router', remote: 'Remote radio' },
+  radio_program: { ours: 'Ours (Thread 1.4)', amazon: 'Amazon\'s' },
   music_on_screen: { off: 'Off', face: 'In place of the face', home: 'In place of the home app too' },
   timer_sound: { beep: 'Beep', timer: 'Alexa timer', alarm: 'Alexa alarm', custom: 'Your own' },
   end_of_request: { off: 'Off', relaxed: 'Relaxed', normal: 'Normal', aggressive: 'Aggressive' },
@@ -1330,6 +1356,7 @@ const PAGE_BUILD = {
   echos: (el, list) => buildEchos(el, list.find((s) => s.name === 'arbitration'), list.filter((s) => s.name !== 'arbitration' && (HELP[s.name] || {}).parent === 'arbitration')),
   compare: (el) => buildCompare(el),
   models: (el) => buildModels(el),
+  radio: (el, list) => buildRadio(el, list),              // radio.js
   plugins: (el, list) => buildPlugins(el, list),          // plugins.js
   'plugins/browse': (el) => buildBrowse(el),
   system: (el, list) => buildSystem(el, list),
@@ -1505,6 +1532,8 @@ const FINDABLE = [
   ['Sound packs', 'voice', 'sound-packs', 'sets themes share file soundpack'],
   ['Wi-Fi', 'system', 'wifi', 'network switch password ssid'],
   ['Network address', 'system', 'address', 'static fixed ip address dhcp subnet mask gateway router dns'],
+  ['Clock', 'system', 'clock', 'time date 1970 ntp set certificate'],
+  ['Time server', 'system', 'time-server', 'ntp sntp clock time server pool.ntp.org router'],
   ['Music Assistant on the screen', 'media', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
   ['Home app', 'screen', 'home-app', 'kiosk satellite face launcher start screen'],
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
@@ -1682,6 +1711,9 @@ function renderAttention() {
   // Sources (issue #175): where updates and plugins come from, while not the project's: on every page, yellow for a
   // server of the owner's, red for a key of the owner's or no signature check
   if (state && state.sources && state.sources.level) box.append(sourcesCallout(state.sources));
+  // The clock (sntp.c, discussion #268): nobody set it since the Echo started, past a grace time: on every page, as
+  // certificates fail everywhere without it
+  if (state && state.clock && state.clock.warn) box.append(clockCallout(state.clock));
   for (const text of all) {
     const ha = /Home Assistant is not connected/.test(text);
     // (a wake word engine that does not listen: on every page, as Home Assistant missing is)
@@ -2515,6 +2547,8 @@ function keepFocus(box, draw) {
 
 // Words of a row: this Echo's table of settings first, another model's for what it has not got
 const metaOf = (n) => state.settings.find((x) => x.name === n) || [...others.values()].map((d) => d.state && d.state.settings.find((x) => x.name === n)).find(Boolean);
+// Rows of an export that are no setting of the table (settings.c settings_text): their words here
+const EXTRA_ROWS = { internet_time_server: { label: 'Time server', page: 'system', pretty: (v) => v || 'pool.ntp.org (the default)' } };
 
 // a row of the ring (ring.js): its group, words and values, resolved through every Echo's designs
 const ringMeta = (n) => ringRowMeta(n, [myRing, ...[...others.values()].map((d) => d.ring)]);
@@ -2523,6 +2557,7 @@ function pretty(name, raw) {
   if (raw === undefined) return '—';
   const rm = ringMeta(name);
   if (rm) return rm.pretty(raw);
+  if (EXTRA_ROWS[name]) return EXTRA_ROWS[name].pretty(raw);
   const s = metaOf(name);
   if (!s) return raw;
   if (s.type === 'bool') return raw === 'on' ? 'On' : 'Off';
@@ -2571,11 +2606,11 @@ const mxCols = () => [{ key: '', name: echo.hello.name, sub: `This Echo · ${mod
 // Every row any Echo has, as the pages have them: a setting of a model this Echo is not is a row like any other
 function mxNames(cols) {
   const names = [...new Set(cols.flatMap((c) => [...c.values.keys()]))];
-  const pageAt = (n) => { const s = metaOf(n), m = ringMeta(n), id = s ? pageOf(s) : m ? 'lights' : ''; return { id, at: pages.findIndex((p) => p.id === id) }; };
+  const pageAt = (n) => { const s = metaOf(n), m = ringMeta(n), id = s ? pageOf(s) : m ? 'lights' : EXTRA_ROWS[n] ? EXTRA_ROWS[n].page : ''; return { id, at: pages.findIndex((p) => p.id === id) }; };
   const order = new Map(names.map((n, i) => [n, [(pageAt(n).at + 99) % 99, ((state.settings.findIndex((x) => x.name === n) + 999) % 999), i]]));
   return names.sort((p, q) => { const a = order.get(p), b = order.get(q); return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; });
 }
-const mxLabel = (n) => { const rm = ringMeta(n), s = metaOf(n); return rm ? rm.label : s ? label(s) : n; };
+const mxLabel = (n) => { const rm = ringMeta(n), s = metaOf(n); return rm ? rm.label : s ? label(s) : EXTRA_ROWS[n] ? EXTRA_ROWS[n].label : n; };
 
 function buildCompare(el) {
   const only = checkbox(mx.only, (v) => { mx.only = v; store('hm.mx.only', v); renderSync(); }, 'Only rows with a difference', 'mx only');
@@ -2620,7 +2655,7 @@ function drawSync() {
   const groups = hmmatrix.groups(cols, names, mxVal, grouped);
   const shown = names.filter((n) => mx.plan.has(n) || ((!mx.only || diff.includes(n)) && (!mx.q || mxLabel(n).toLowerCase().includes(mx.q) || n.includes(mx.q))));   // what is picked stays in view: Apply writes it
   mxStats.textContent = diff.length ? `${plural(diff.length, 'setting')} of ${names.length} differ${diff.length === 1 ? 's' : ''}` : `All ${names.length} settings the same`;
-  const titleOf = (n) => { const s = metaOf(n), id = s ? pageOf(s) : ringMeta(n) ? 'lights' : ''; return (pages.find((p) => p.id === id) || { title: 'Other' }).title; };
+  const titleOf = (n) => { const s = metaOf(n), id = s ? pageOf(s) : ringMeta(n) ? 'lights' : EXTRA_ROWS[n] ? EXTRA_ROWS[n].page : ''; return (pages.find((p) => p.id === id) || { title: 'Other' }).title; };
   const rows = [];
   for (const n of shown) {
     const t = titleOf(n), last = rows[rows.length - 1];
@@ -3305,7 +3340,7 @@ function homeRow() {
     const ksLabel = sc.kiosk ? ((sc.apps.find((a) => a.pkg === sc.kiosk) || {}).label || 'Kiosk Satellite') : '';
     const mine = sc.apps.filter((a) => !a.system && a.pkg !== sc.kiosk);
     const v = sc.home === null ? '-' : sc.home;
-    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'],
+    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'], ['@music', 'The music page'],
       ...(ksLabel ? [[sc.kiosk, ksLabel]] : []), ...mine.map((a) => [a.pkg, a.label])];
     if (v && v !== '-' && !opts.some(([p]) => p === v)) opts.push([v, `${v} (not installed)`]);
     const sig = JSON.stringify(opts);
@@ -3317,7 +3352,7 @@ function homeRow() {
   homeCtl.paint();
   return h('div', { class: 'row val' },
     h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('label', { for: 'home-sel' }, 'Home app')),
-      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face is hassmic\'s own.')),
+      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face and the music page are hassmic\'s own: on the music page the face still comes for requests, timers and calls, and gives way to the page again 15 s after.')),
     h('div', { class: 'ctl' }, sel));
 }
 
@@ -3667,6 +3702,66 @@ const ADDR_WHY = {
   bad: () => 'The Echo did not take the settings.',
 };
 
+// ---------------------------------------------------------------- the clock (sntp.c, discussion #268)
+
+// What does not work while nobody set the Echo's clock: a Dot has no battery for it, so it starts at 1970 after every
+// power cut, and only Home Assistant (over ESPHome) or, where the owner switched it on, an NTP server sets it
+const CLOCK_LOSES = ['Online updates, the plugin index and Download from Amazon: every certificate looks "not yet valid"',
+  'Replies, announcements and media from https:// addresses, and Music Assistant over https:// or wss://',
+  'The log\'s times: seconds since start in place of the date'];
+
+function clockCallout(c) {
+  const server = c.server || c.default;
+  return h('div', { class: 'callout bad big' }, icon('warn'), h('div', { class: 'grow' },
+    h('p', {}, h('b', {}, 'This Echo does not know the time.')),
+    h('p', {}, !c.on ? 'It has no battery for its clock and gets the time from Home Assistant, which has not given it since the Echo started (over Wyoming it never does). '
+      : c.state === 'failed' ? ['Time from the internet is on, but ', h('code', {}, server), ' gave none: ', h('code', {}, c.error), '. ']
+      : ['Time from the internet is on: asking ', h('code', {}, server), '. '],
+      'Until it has the time, these do not work:'),
+    h('ul', {}, CLOCK_LOSES.map((t) => h('li', {}, t))),
+    h('p', {}, h('a', { href: '#/system/internet_time' }, c.on ? 'Time from the internet' : 'Turn on time from the internet'),
+      c.on ? [' · ', h('a', { href: '#/system/time-server' }, 'Time server')] : null)));
+}
+
+let timeCtl;            // paints the Time card's rows (renderSystem)
+const timePaints = [];
+function clockRow() {
+  const now = h('div', { class: 'row-val' });
+  timePaints.push(() => {
+    const c = state.clock || {};
+    now.replaceChildren(...(c.from === 'ha' ? ['Set by Home Assistant'] : c.from === 'ntp' ? ['Set from the internet', h('span', { class: 'row-val-sub' }, c.server || c.default)]
+      : [h('span', { class: 'badge bad' }, 'Not set'), h('span', { class: 'row-val-sub' }, 'Nothing has given it the time since it started')]));
+  });
+  timeCtl = { paint: () => timePaints.forEach((f) => f()) };
+  return infoRow('Clock', 'Who set this Echo\'s time', 'A Dot has no battery for its clock: after a power cut it starts at 1970 until something sets it. Home Assistant does, over the ESPHome link; where Time from the internet is on, an NTP server does while Home Assistant has not.', null, null, now);
+}
+
+function timeServerRow() {
+  const val = h('div', { class: 'row-val' });
+  timePaints.push(() => { const c = state.clock || {}; val.replaceChildren(c.server ? c.server : `${c.default || 'pool.ntp.org'} (the default)`); });
+  return infoRow('Time server', 'Where Time from the internet asks', 'The NTP server the Echo asks when Time from the internet is on: pool.ntp.org by default, the public NTP pool. On a network kept off the internet, name your router or another NTP server on it (a host name or an IPv4 address). In the settings file and Compare & copy, with the switch.',
+    h('button', { onclick: timeServerDialog }, icon('pen'), 'Change…'), null, val);
+}
+
+function timeServerDialog() {
+  const c = state.clock || {};
+  const m = modal('Time server', 'time-server');
+  const i = h('input', { type: 'text', id: 'ntp-server', value: c.server || '', placeholder: c.default || 'pool.ntp.org', autocomplete: 'off', spellcheck: 'false', maxlength: '253' });
+  const msg = h('p', { class: 'help ask-msg' });
+  m.body.append(h('p', { class: 'help' }, 'A host name or an IPv4 address. Empty: the default, ', h('code', {}, c.default || 'pool.ntp.org'), '.'),
+    h('div', { class: 'field' }, h('label', { for: 'ntp-server' }, 'Server'), i), msg);
+  const save = h('button', { class: 'primary', onclick: async () => {
+    msg.textContent = '';
+    try {
+      const r = (await echo.call('POST', '/api/time', `server ${i.value.trim()}`)).json();
+      if (r.time !== 'saved') { msg.textContent = `Not saved: ${r.why || 'refused'}`; return; }
+      m.dlg.close(); toast('Saved'); await load();
+    } catch (e) { msg.textContent = errText(e); }
+  } }, 'Save');
+  m.foot.append(h('button', { type: 'button', onclick: () => m.dlg.close() }, 'Cancel'), save);
+  m.show(); i.focus();
+}
+
 let addrCtl;
 function addressRow() {
   const now = h('div', { class: 'row-val' }), btn = h('button', { onclick: addressDialog }, icon('pen'), 'Change…');
@@ -3803,6 +3898,7 @@ function addressDialog() {
 }
 
 function buildSystem(el, list) {
+  timePaints.length = 0;
   const file = h('input', { type: 'file', accept: '.conf,.txt,text/plain', class: 'hidden' });
   importMsg = h('pre', { class: 'help import-msg' });
   file.onchange = async () => {
@@ -3821,7 +3917,8 @@ function buildSystem(el, list) {
   el.append(flow([
     titled('This Echo', nameRow(), named('note', noteRow()), state.wifi !== undefined ? named('wifi', wifiRow()) : null,
       state.wifi !== undefined ? named('address', addressRow()) : null,
-      list.filter((s) => !s.name.startsWith('kiosk_') || state.kiosk_app).map(settingRow)),
+      list.filter((s) => (!s.name.startsWith('kiosk_') || state.kiosk_app) && s.name !== 'internet_time').map(settingRow)),
+    titled('Time', named('clock', clockRow()), list.filter((s) => s.name === 'internet_time').map(settingRow), named('time-server', timeServerRow())),
     titled('Where software comes from', named('sources', sourcesBox)),
     titled('When something is wrong', named('log', logRow()),
       named('debug', infoRow('Debug access', 'A root shell over Wi-Fi for 30 minutes', act('Opens adb over Wi-Fi for 30 minutes: a root shell on this Echo for anyone on your network while it is open. Only for troubleshooting. Opening needs a press of the action button, even from an approved browser.'), adbBox)),
@@ -3974,6 +4071,7 @@ function renderSystem() {
   if (noteCtl) noteCtl.paint();
   if (wifiCtl) wifiCtl.paint();
   if (addrCtl) addrCtl.paint();
+  if (timeCtl) timeCtl.paint();
   const s = state.adb;
   // what the Echo says a press would serve now (state.button): this page's adb, or it is not said to wait
   const b = state.button || { holds: s.waiting ? 'adb' : 'none', mine: s.waiting, left_s: 0 }, own = s.waiting && b.holds === 'adb' && b.mine;

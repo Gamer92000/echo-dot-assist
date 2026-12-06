@@ -42,7 +42,8 @@ if [ "$S" != COMPLETED ]; then
     # another matter: donut's has the code, get_capability says nothing either way.  A name wpa_cli escapes (a quote, not
     # ASCII) is not found here and gets the words below.
     TAB=$(printf '\t')
-    FLAGS=$($W scan_results | while IFS=$TAB read -r b f l fl name; do [ "$name" = "$SSID" ] && echo "$fl"; done)
+    # The SSID is the last field: the Dot 5 prints a country_code column before it (issue #252)
+    FLAGS=$($W scan_results | while IFS=$TAB read -r b f l fl rest; do [ "${rest##*$TAB}" = "$SSID" ] && echo "$fl"; done)
     case $S:$FLAGS in
     *PSK*) ;;
     *SAE*) S=WPA3;;

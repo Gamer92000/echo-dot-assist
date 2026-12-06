@@ -2050,6 +2050,7 @@ static void *mstream_thread(void *arg)
     unsigned long long written = 0, drop_frames = 0; long long pos_at = 0, lat = 70000, drop_at = 0, drop_base = 0, next_read = 0;
     const size_t small = (size_t)m->rate / 200 * frame;     /* a read of less than READ_MIN_MS (5 ms) of it */
     const char *e = getenv("HASSMIC_OUTPUT_LATENCY_MS"), *gap = getenv("HASSMIC_PLUGIN_MSTREAM_GAP_MS");
+    if (board.music_latency_ms > 0) lat = board.music_latency_ms * 1000LL;      /* as sendspin.c's output latency */
     if (e) lat = atoll(e) * 1000;
     pthread_mutex_lock(&plug_mu);           /* the stream of the plugin before (newest wins) ends first */
     if (in && st && !atomic_load(&m->end)) opened = !plug_open(m->rate, 2);

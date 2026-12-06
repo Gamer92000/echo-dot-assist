@@ -435,9 +435,16 @@ struct pstream {
     unsigned head, lens[PLAY_NBUF];             /* the oldest slot with the player, and each slot's bytes */
     long long written, consumed, last_cb;       /* bytes since open, bytes the player has taken, when it last took (ms) */
     char *buf;
+    int timed;                                  /* the queue from AudioTrack's timestamp where found (music: t_queued_us) */
+    void *track;                                /* the player's android::AudioTrack, inside libwilhelm's CAudioPlayer */
+    unsigned rate, fsz;
+    long long opened;                           /* when (now_ms) */
+    long long ts_pos, ts_ns;                    /* the last timestamp: frames presented, when (CLOCK_MONOTONIC ns); 0: none */
+    double d_sum; long d_n; long long d_from;   /* the timestamp's queue against the slots': behind_us */
+    long long d_first;                          /* the same at the first timestamp: waking_us */
 };
 static struct pstream voice = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &tts_q16 },
-                      music = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16 },
+                      music = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16, .timed = 1 },
                       earcon = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER },
                       voip = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &call_q16 },
                       bt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16 },
@@ -675,6 +682,147 @@ static void play_cb(SLAndroidSimpleBufferQueueItf q, void *ctx)
 
 static void s_close(struct pstream *s, int drain);
 
+/* --- what plays before the next frame of music, from AudioTrack's presentation timestamp (music_ahead_us).  The slots
+ * (s_queued_us) count what the player has not taken back; AudioTrack's buffer and the HAL's behind them were taken as
+ * a steady latency.  They are not, from one stream to the next: the latency station (docs/sendspin-latency.md,
+ * 2026-12-02) found the Echo Show 5's six streams 7.7 ms apart, each steady within 0.2 ms.  The slots read in steps
+ * besides: AudioFlinger takes 24 ms a cycle there (1152 frames; the HAL 16 ms), the slots are 20 ms, so between the
+ * slots' count and what is presented lies a sawtooth of +-8 ms (src/tools/sltime: 162.1 ms on average, std 4.7), and
+ * sendspin.c reads it at the moments a slot came back, a pattern each stream starts at a phase of its own.
+ * AudioTrack::getTimestamp says which frame the HAL presents and when (CLOCK_MONOTONIC; Fire OS 5's libmedia), the
+ * frame presented now follows at the rate.  OpenSL ES has no timestamp: the AudioTrack is found inside libwilhelm's
+ * CAudioPlayer, whose start SLObjectItf points at, as the word that points at an object with AudioTrack's vtable
+ * (dladdr), a level deeper too (Android 9 keeps it in a TrackPlayerBase), every word probed readable before it is
+ * read.  Not found: the slots, as before.
+ *
+ * Only the timing: the writer paces itself by the slots (music_queued_us, sendspin.c MIXER_TARGET_US).  Paced by the
+ * timestamp's queue it starved AudioTrack where that held more than the target (a prime fed while the output left
+ * standby: 260 ms, every chunk a resync).  The first timestamp comes 5-200 ms after the start (the longer one from an
+ * output in standby, which the Show 5's is 3 s after a sound) and only while the track is fed.  Until then: the slots
+ * plus what the timestamp found behind them in the stream before (`behind`, 153-158 ms) and how much more it found at
+ * its first reading then (`waking`: the output's wake from standby, ~110 ms), so the first chunks are timed as the
+ * timestamp will time them (by the slots alone every stream resynced 57-75 ms as it took over).  Waiting for it with
+ * the track fed (prime silence) was no better: what was fed meanwhile stayed buffered for the stream, 80 ms more, and
+ * the first chunk still came too late for it.  No timestamp within TS_FIRST_MS: the slots plus `behind`. */
+#define TS_FIRST_MS  1000
+struct ats { uint32_t pos; struct timespec time; char spare[32]; };    /* android::AudioTimestamp, room to spare */
+static int (*ts_get)(void *track, struct ats *ts);
+static pthread_once_t ts_once = PTHREAD_ONCE_INIT;
+
+static void ts_load(void)                       /* Android 9 (athena) has AudioTrack in libaudioclient.so */
+{
+    static const char *const libs[] = { "libaudioclient.so", "libmedia.so" };
+    for (unsigned i = 0; i < 2 && !ts_get; i++) {
+        void *m = dlopen(libs[i], RTLD_NOW);
+        if (m) *(void **)&ts_get = dlsym(m, "_ZN7android10AudioTrack12getTimestampERNS_14AudioTimestampE");
+    }
+}
+
+static int readable(const void *p)              /* a write from it to a pipe: EFAULT where it is not mapped */
+{
+    static int fd[2] = { -1, -1 };
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    char b[sizeof(void *)];
+    pthread_mutex_lock(&mu);
+    if (fd[0] < 0 && pipe(fd)) { fd[0] = -1; pthread_mutex_unlock(&mu); return 0; }
+    int ok = write(fd[1], p, sizeof b) == (ssize_t)sizeof b;
+    if (ok && read(fd[0], b, sizeof b) != (ssize_t)sizeof b) ok = 0;
+    pthread_mutex_unlock(&mu);
+    return ok;
+}
+
+/* An AudioTrack, and this player's: libwilhelm hands its CAudioPlayer to AudioTrack as the callback's user data
+ * (android_audioPlayer_realize, N and P alike), so the player's address is among the track's words (AudioTrack's
+ * mUserData; searched, not at an offset: the class differs from SDK to SDK).  A deeper scan never takes another
+ * player's track, nor anything else that points at one */
+static int is_track(void *p, const void *owner)
+{
+    if (!p || ((uintptr_t)p & (sizeof(void *) - 1)) || !readable(p)) return 0;
+    void *vt = *(void **)p; Dl_info di;
+    if (!vt || !dladdr(vt, &di) || !di.dli_sname || strcmp(di.dli_sname, "_ZTVN7android10AudioTrackE")) return 0;
+    for (int off = 0; off < 1024; off += sizeof(void *)) {
+        if (!readable((char *)p + off)) return 0;
+        if (*(void **)((char *)p + off) == owner) return 1;
+    }
+    return 0;
+}
+
+static void *track_scan(char *base, int len, const void *owner, int deeper)
+{
+    for (int off = 0; off < len; off += sizeof(void *)) {
+        if (!readable(base + off)) return NULL;
+        void *c = *(void **)(base + off);
+        if (is_track(c, owner)) return c;
+        if (deeper && c && !((uintptr_t)c & (sizeof(void *) - 1)) && readable(c)) {
+            void *t = track_scan(c, 256, owner, 0);         /* athena: TrackPlayerBase's mAudioTrack at +52 */
+            if (t) return t;
+        }
+    }
+    return NULL;
+}
+
+static void *track_of(SLObjectItf obj)
+{
+    pthread_once(&ts_once, ts_load);
+    void *t = ts_get ? track_scan((char *)obj, 4096, obj, 0) : NULL;
+    if (!t && ts_get) t = track_scan((char *)obj, 4096, obj, 1);
+    static int said;
+    if (!t && !said++) fprintf(stderr, "audio: the music player's AudioTrack not found: its queue from the slots\n");
+    return t;
+}
+
+static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+
+static long long s_queued_us(struct pstream *s);
+
+static long long behind_us;                     /* the last stream's timestamp against its slots, mean (music) */
+static long long waking_us;                     /* how much later than behind_us said its first timestamp came */
+
+static long long t_queued_us(struct pstream *s)
+{
+    long long slots = s_queued_us(s);
+    if (!s->obj) return slots;
+    if (!s->track) return slots + behind_us;
+    struct ats ts; memset(&ts, 0, sizeof ts);
+    long long now = mono_ns();
+    if (!ts_get(s->track, &ts) && (ts.time.tv_sec || ts.time.tv_nsec) && ts.pos) {
+        pthread_mutex_lock(&s->lock);
+        long long w = s->written / s->fsz;
+        pthread_mutex_unlock(&s->lock);
+        s->ts_pos = w - (int32_t)((uint32_t)w - ts.pos);                   /* the 32-bit position unwrapped */
+        s->ts_ns = ts.time.tv_sec * 1000000000LL + ts.time.tv_nsec;
+    }
+    if (!s->ts_ns) {
+        if (now_ms() - s->opened >= TS_FIRST_MS) {
+            fprintf(stderr, "audio: music stream: no timestamp from AudioTrack in %d ms: timed by the slots\n", TS_FIRST_MS);
+            s->track = NULL;
+            return slots + behind_us;
+        }
+        return slots + behind_us + waking_us;
+    }
+    pthread_mutex_lock(&s->lock);
+    long long w = s->written / s->fsz;
+    pthread_mutex_unlock(&s->lock);
+    double presented = s->ts_pos + (now - s->ts_ns) * 1e-9 * s->rate;
+    long long q = llround((w - presented) * 1e6 / s->rate);
+    if (!s->d_from) {
+        s->d_from = now; s->d_first = q - slots;
+        fprintf(stderr, "audio: music stream: AudioTrack's first timestamp %+.1f ms against the guess\n",
+                (s->d_first - behind_us - waking_us) / 1000.0);
+    }
+    if (s->d_from > 0) {
+        s->d_sum += (double)(q - slots); s->d_n++;
+        if (now - s->d_from > 10000000000LL) {
+            behind_us = llround(s->d_sum / s->d_n);
+            waking_us = s->d_first > behind_us ? s->d_first - behind_us : 0;
+            fprintf(stderr, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots (mean of %ld; at its first "
+                    "%+.1f ms more), timed by it\n", behind_us / 1000.0, s->d_n, (s->d_first - behind_us) / 1000.0);
+            s->d_from = -1;
+        }
+    }
+    return q > 0 ? q : 0;
+}
+
 /* A player opened while the Bluetooth speaker's route moves waits for it (1.5 s at most).  AudioFlinger puts a track on
  * the output the policy names when it is created and moves it, from wherever it got to, when that output closes: a
  * sound started as the speaker went away began on the dead A2DP output and was moved to the Echo's speaker mid-sound,
@@ -718,6 +866,8 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
     s->buf = malloc((size_t)s->slot * PLAY_NBUF);
     if (!s->buf) { (*s->obj)->Destroy(s->obj); s->obj = NULL; return -1; }
     s->busy = s->next = s->head = 0; s->written = s->consumed = 0; s->last_cb = now_ms(); s->g = gain_of(s->gain);
+    s->rate = rate; s->fsz = channels * 2; s->opened = now_ms(); s->ts_pos = s->ts_ns = 0; s->d_sum = 0; s->d_n = 0; s->d_from = 0;
+    s->track = s->timed ? track_of(s->obj) : NULL;
     (*s->play)->SetPlayState(s->play, SL_PLAYSTATE_PLAYING);
     return 0;
 }
@@ -789,7 +939,7 @@ static void s_close(struct pstream *s, int drain)
     (*s->obj)->Destroy(s->obj);
     s->obj = NULL; s->play = NULL; s->q = NULL;
     free(s->buf); s->buf = NULL;
-    s->busy = 0;
+    s->busy = 0; s->track = NULL; s->ts_ns = 0;
 }
 
 int  play_open(unsigned rate, unsigned channels) { return s_open(&voice, rate, channels, SL_ANDROID_STREAM_MEDIA); }
@@ -799,6 +949,7 @@ void play_close(int drain) { s_close(&voice, drain); }
 int       music_open(unsigned rate, unsigned channels) { return s_open(&music, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int       music_write(const void *data, size_t len) { return s_write(&music, data, len); }
 long long music_queued_us(void) { return s_queued_us(&music); }
+long long music_ahead_us(void) { return t_queued_us(&music); }
 void      music_close(void) { s_close(&music, 0); }
 /* A fresh player, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5: ~137 ms, Sendspin's
  * second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from then on, as a

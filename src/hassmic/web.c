@@ -54,6 +54,7 @@
 #include "web.h"
 #include "core.h"
 #include "clock.h"
+#include "sntp.h"
 #include "adbwifi.h"
 #include "arb.h"
 #include "dropin.h"
@@ -83,6 +84,7 @@
 #include "update.h"
 #include "sources.h"
 #include "wifi.h"
+#include "radio.h"
 #include "ws.h"
 #include "statefile.h"
 #include "../third_party/monocypher.h"
@@ -1489,6 +1491,9 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     n = app(o, n, cap, "],\"adb\":{\"open\":%s,\"waiting\":%s},\"button\":{\"holds\":\"%s\",\"mine\":%s,\"left_s\":%lld},",
             adbwifi_open() ? "true" : "false", adb_wait ? "true" : "false", holds, mine ? "true" : "false", left < 0 ? 0 : left);
     /* where updates and plugins come from (Sources, issue #175): the page's warning on every page while not the project's */
+    /* the clock (sntp.c): who set it, "Time from the internet", and whether the page warns on every page (not set
+     * from anywhere past the grace time: certificates, the plugin index, the log's times) */
+    { char cj[1300]; sntp_json(cj, sizeof cj); n = app(o, n, cap, "\"clock\":%s,", cj); }
     { char sj[1400]; sources_json(sj, sizeof sj); n = app(o, n, cap, "\"sources\":%s,\"diag\":{\"soc_temp\":", sj); }
     n = isnan(t) ? app(o, n, cap, "null") : app(o, n, cap, "%.1f", t);
     n = app(o, n, cap, ",\"cpu\":");
@@ -2183,7 +2188,8 @@ static int seal2(const uint8_t pub[32], const char *ctr, const uint8_t *nonce, c
     return 0;
 }
 
-/* /api/screen  POST "home <package>" | "home" (the face) | "home -" (none chosen: Kiosk Satellite where installed).  Signed */
+/* /api/screen  POST "home <package>" | "home" (the face) | "home @music" (the music page) | "home -" (none chosen: Kiosk
+ * Satellite where installed).  Signed */
 static void screen_api(int fd, struct req *r)
 {
     if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
@@ -2266,6 +2272,60 @@ static void wifi_api(int fd, struct req *r)
     if (!rc) { snprintf(o, sizeof o, "{\"id\":%u}", id); respond_sjson(fd, r, 200, o); return; }
     jesc(ej, sizeof ej, err); snprintf(o, sizeof o, "{\"error\":\"%s\"}", ej);
     respond_sjson(fd, r, busy ? 409 : 400, o);
+}
+
+/* /api/radio   GET   the Thread and Zigbee radio (radio.c): what runs, the network it is on (never its key)
+ *              POST  "form <name hex>": a new Thread network on the border router; "join <dataset sealed, hex>": the
+ *                    network of a Thread dataset (its TLVs, as Home Assistant's Thread settings show them; sealed as a
+ *                    Wi-Fi password: they hold the network key); "leave": the network forgotten; "allow <IPv4>|-": the
+ *                    one address besides Home Assistant's that may connect to the radio's ports
+ * Signed; a POST answers what GET does, or 400 with why, 409 while the border router is not up. */
+static void radio_api(int fd, struct req *r)
+{
+    char err[200], ej[260], *o; int write = !strcmp(r->method, "POST"), rc = 0;
+    if (!signed_ok(r, write)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    if (!radio_present()) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    err[0] = 0;
+    if (write) {
+        char what[12] = "", arg[600] = ""; int k = sscanf(r->body ? r->body : "", "%11s %599s", what, arg);
+        if (k >= 1 && !strcmp(what, "join")) {
+            uint8_t sealed[256], tlv[256]; int n;
+            if (k < 2 || (n = unhex_any(sealed, sizeof sealed, arg)) < 0 || unseal(r, sealed, (size_t)n, tlv)) { rc = -1; snprintf(err, sizeof err, "bad request"); }
+            else rc = radio_action("join", "", tlv, (size_t)n, err, sizeof err);
+            crypto_wipe(tlv, sizeof tlv); crypto_wipe(sealed, sizeof sealed);
+        } else if (k >= 1 && !strcmp(what, "form")) {
+            char name[20]; int n = k < 2 ? 0 : unhex_any((uint8_t *)name, sizeof name - 1, arg);
+            if (n < 0) { rc = -1; snprintf(err, sizeof err, "bad request"); }
+            else { name[n] = 0; rc = radio_action("form", name, NULL, 0, err, sizeof err); }
+        } else if (k >= 1 && (!strcmp(what, "share") || !strcmp(what, "unshare"))) {
+            /* the ephemeral key: its code to this browser alone, sealed (seal2 under a nonce of this answer's own, as
+             * the plugin storage's: plain HTTP carries the answer), never in the status */
+            char code[16] = ""; uint8_t pub[32], nonce[16], sb[16]; char nh[33], sh[33], o2[200];
+            rc = radio_share(!strcmp(what, "share"), code, err, sizeof err);
+            if (!rc && code[0]) {
+                size_t cl = strlen(code);
+                ws_random(nonce, sizeof nonce); memcpy(sb, code, cl);
+                if (unhex(pub, r->pub, 32) || seal2(pub, r->ctr, nonce, "hassmic seal back 3", sb, cl)) {
+                    crypto_wipe(code, sizeof code); crypto_wipe(sb, sizeof sb); respond_sjson(fd, r, 401, "{\"error\":\"not logged in\"}"); return;
+                }
+                hex(nh, nonce, 16); hex(sh, sb, cl);
+                snprintf(o2, sizeof o2, "{\"share\":{\"nonce\":\"%s\",\"sealed\":\"%s\",\"seconds\":120}}", nh, sh);
+                crypto_wipe(code, sizeof code); crypto_wipe(sb, sizeof sb);
+                respond_sjson(fd, r, 200, o2); return;
+            }
+        } else if (k >= 1 && (!strcmp(what, "leave") || !strcmp(what, "allow") || !strcmp(what, "permit") || !strcmp(what, "zb_leave") ||
+                            !strcmp(what, "zb_rotate") || !strcmp(what, "zb_prefer")))
+            rc = radio_action(what, k < 2 ? (strcmp(what, "permit") ? "-" : "0") : arg, NULL, 0, err, sizeof err);
+        else { rc = -1; snprintf(err, sizeof err, "bad request"); }
+    }
+    if (rc) {
+        char e[300]; jesc(ej, sizeof ej, err); snprintf(e, sizeof e, "{\"error\":\"%s\"}", ej);
+        respond_sjson(fd, r, rc == -2 ? 409 : 400, e); return;
+    }
+    size_t cap = 4096; o = malloc(cap);
+    if (!o) { respond_sjson(fd, r, 503, "{\"error\":\"no memory\"}"); return; }
+    size_t n = radio_status_json(o, cap);
+    respond_s(fd, r, 200, "application/json", NULL, o, n); free(o);
 }
 
 /* ---------------------------------------------------------------- plugins (plugin.h, plugin_store.h; docs/plugins.md 4.3, 5.4)
@@ -4057,6 +4117,17 @@ static void handle(int fd)
         snprintf(o, sizeof o, "{\"sources\":\"%s\",\"holds\":\"%s\",\"why\":\"%s\"}", word, holds, wj);
         respond_sjson(fd, &r, 200, o);
     }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/time")) {
+        /* "server <name>" (none: the default, pool.ntp.org): the NTP server of "Time from the internet" (sntp.c).  An
+         * approved browser's; no button: what it can do, the switch beside it does as well, and that is a setting */
+        char why[120], wj[200], o[300];
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        if (strncmp(r.body, "server", 6) || (r.body[6] && r.body[6] != ' ' && r.body[6] != '\n')) { respond_json(fd, 400, "{\"error\":\"server <name>\"}"); free(r.body); return; }
+        int ok = !sntp_server_set(r.body + 6, why, sizeof why);
+        jesc(wj, sizeof wj, ok ? "" : why);
+        snprintf(o, sizeof o, "{\"time\":\"%s\",\"why\":\"%s\"}", ok ? "saved" : "refused", wj);
+        respond_sjson(fd, &r, 200, o);
+    }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/revoke")) {
         uint8_t who[32]; int found = 0;
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
@@ -4097,6 +4168,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/plugins", 12)) plugins_api(fd, &r);
     else if (!strncmp(r.path, "/api/ring", 9)) ring_api(fd, &r);
     else if (!strncmp(r.path, "/api/wifi", 9)) wifi_api(fd, &r);
+    else if (!strcmp(r.path, "/api/radio")) radio_api(fd, &r);
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);

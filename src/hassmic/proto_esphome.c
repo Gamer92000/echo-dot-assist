@@ -91,12 +91,14 @@
 #include "screen.h"
 #include "board.h"
 #include "core.h"
+#include "esphome_api.h"
 #include "micgain.h"
 #include "hash.h"
 #include "https.h"
 #include "noise.h"
 #include "pb.h"
 #include "sendspin.h"
+#include "radio.h"
 #include "clock.h"
 #include "update.h"
 #include "wifimotion.h"
@@ -127,12 +129,7 @@ enum {
     LIST_LIGHT = 15, LIGHT_STATE = 24, LIGHT_COMMAND = 32,
     DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP, SENDSPIN_TOKEN_REQ = 159, SENDSPIN_TOKEN_RESP,
 };
-/* The API version we speak: 1.15 is the first with DeviceCapabilitiesRequest, which Home Assistant asks on every
- * connect from then on (aioesphomeapi device_capabilities_compat; below it the capabilities are made up from
- * DeviceInfoResponse, with no Sendspin in them).  What else changes from 1.10: 1.11 takes the media player's feature
- * flags from its ListEntities (MP_FEATURES, the set aioesphomeapi assumed before), 1.13 climate's, 1.14 lets object_id
- * be left out (we always send it).  1.16 would want acks for proxy subscriptions: stay below it. */
-enum { API_MINOR = 15 };
+/* The API version we speak and the ESPHome release we name: esphome_api.h */
 /* Media player features, given since 1.11: the ones aioesphomeapi's feature_flags_compat assumed for 1.10, unchanged:
  * play media, browse, stop, volume set, mute, announce.  No pause: MediaPlayerCommand only stops here. */
 enum { MP_FEATURES = 512 | 131072 | 4096 | 4 | 8 | 1048576 };
@@ -192,6 +189,9 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
+                                         * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
+                                         * PR #195 it was: the new run was stopped and asked for again, two starts each time */
 static int stt_run;                     /* lock held: the run asked for starts at STT (local wake word, a follow-up): the
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[1024];              /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
@@ -308,16 +308,20 @@ static void print_mdns_to(FILE *f)
     if (core_sendspin_port) sendspin_mdns(core_sendspin_port, ss, sizeof ss);
     fprintf(f, "<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
             "<service-group>\n  <name>%s</name>\n  <service><type>_esphomelib._tcp</type><port>%d</port>\n"
-            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=2025.5.0</txt-record>\n"
+            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=" ESPHOME_VERSION "</txt-record>\n"
             "    <txt-record>platform=hassmic</txt-record><txt-record>network=wifi</txt-record>\n"
             /* with a key Home Assistant asks for it when the device is added; without, it adds the device and sets one */
-            "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s</service-group>\n",
-            node_name(), core_port, mac_plain(), core_name, have_key ? "api_encryption" : "api_encryption_supported", ss);
+            "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s%s</service-group>\n",
+            node_name(), core_port, mac_plain(), core_name, have_key ? "api_encryption" : "api_encryption_supported", ss,
+            radio_mdns_service());     /* the Zigbee coordinator, where it runs: ZHA discovers it (radio.c) */
 }
 
 static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
-/* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes (avahi notices). */
+/* The service file main.sh wrote at boot names the encryption state and the Zigbee coordinator: rewrite it when either
+ * changes (avahi notices). */
+static void mdns_refresh(void);
+void esphome_mdns_refresh(void) { mdns_refresh(); }
 static void mdns_refresh(void)
 {
     const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
@@ -1036,7 +1040,9 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == SWITCH_COMMAND && key == KEY_SOUND_DETECTION) { core_sound(on); settings_save(); send_setting(key); return; }
     else if (type == SWITCH_COMMAND && key == KEY_WIFI_MOTION_ON && wifimotion_present()) {
-        wifimotion_enable(on); settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
+        int was = wifimotion_enable(-1);
+        wifimotion_enable(on); if (on && !was) wifimotion_switched_on();
+        settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
     }
     else if (type == NUMBER_COMMAND && key == KEY_WIFI_MOTION_SENS && wifimotion_present()) {
         wifimotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
@@ -1676,6 +1682,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START) error_ended = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -1703,6 +1710,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0); }
         break;
     case EV_RUN_END:
+        if (error_ended) { error_ended = 0; break; }
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
         break;
@@ -1716,14 +1724,17 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             cancelled = 1; core_run_over(); break;
         }
         tts_expected = 0;
+        /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
+         * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
+         * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
         /* Another satellite reported the same wake word first (Home Assistant takes the first per phrase in 2 s): not
          * this Echo's turn, and nothing went wrong, so no error ring */
         if (!strcmp(code, "duplicate_wake_up_detected")) {
-            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); break;
+            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
         }
         /* nothing said: no failure to show (core_no_speech) */
-        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); core_no_speech(); break; }
-        log_private("pipeline error: %s", text); core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
+        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); error_ended = core_no_speech(); break; }
+        log_private("pipeline error: %s", text); error_ended = core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
     }
 }
 
@@ -1811,7 +1822,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
 static void send_device_info(void)
 {
     PB(b, 512);
-    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, "2025.5.0"); pb_str(&b, 5, BUILD_TIME);
+    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, ESPHOME_VERSION); pb_str(&b, 5, BUILD_TIME);
     /* With a project name (8) Home Assistant ignores model (6) and manufacturer (12): it shows the project name's two
      * halves ("hassmic", "echo-dot-2") and project version (9) as firmware.  Match hassmic Echos by entities, not these */
     pb_str(&b, 6, board.model); pb_str(&b, 8, board.project); pb_str(&b, 9, VERSION);
@@ -1968,7 +1979,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         return 0;
     }
     switch (type) {
-    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
+    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, ESPHOME_API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
     case CONNECT_REQ:      send_msg(CONNECT_RESP, NULL); break;                 /* no password */
     case DISCONNECT_REQ:   send_msg(DISCONNECT_RESP, NULL); keep = 0; break;
     case PING_REQ:         send_msg(PING_RESP, NULL); ask_time(c, 0); break;
@@ -2381,7 +2392,25 @@ static void dropin_result(const char *result)   /* lock held */
 static void phone_changed(void) { send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING); }
 
 static int keyed(void) { return have_key; }            /* lock held */
+
+/* lock held: Home Assistant's own addresses, for the radio's ports (radio.c).  With a device key set only the links
+ * that hold it (a stranger on the LAN may connect to the API port, but not with the key); before that every link that
+ * subscribed to states, which is what Home Assistant's integration does first */
+static int peers(uint32_t *addr, int max)
+{
+    int n = 0;
+    for (int c = 0; c < MAX_CLIENTS && n < max; c++) {
+        struct sockaddr_in a; socklen_t l = sizeof a;
+        if (clients[c].fd < 0 || (have_key ? !clients[c].keyed : !clients[c].states)) continue;
+        if (getpeername(clients[c].fd, (struct sockaddr *)&a, &l) || a.sin_family != AF_INET) continue;
+        int dup = 0;
+        for (int i = 0; i < n; i++) dup |= addr[i] == a.sin_addr.s_addr;
+        if (!dup) addr[n++] = a.sin_addr.s_addr;
+    }
+    return n;
+}
+
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers };
