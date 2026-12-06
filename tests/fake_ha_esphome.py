@@ -218,7 +218,6 @@ async def main(e):
     # the reply is cut and the new pipeline starts at once, not after the full second of audio.
     before = os.path.getsize(play); finished.clear(); started.clear()
     proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
@@ -237,7 +236,6 @@ async def main(e):
 
     async def reply_3s():               # a 3 s reply that would listen again afterwards
         proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
