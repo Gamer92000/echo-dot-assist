@@ -16,6 +16,7 @@
 #include "logread.h"
 #include "https.h"
 #include "http.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -29,23 +30,25 @@ int https_verify(int set) { if (set >= 0) atomic_store(&verify, !!set); return a
 
 /* ---------------------------------------------------------------- one transfer */
 
-struct xfer {
+struct https_stream {
     pthread_mutex_t m; pthread_cond_t c;
     int state;                          /* 0 connecting, 1 the body comes (https_open returns), -1 failed */
-    int refs;                           /* https_open and the thread: the last one frees it */
+    int refs;                           /* the reader and the thread: the last one frees it */
     int wfd;                            /* our end of the socketpair */
     int code;                           /* a final answer that was not 2xx */
+    long long length;                   /* published with state */
+    atomic_int failed;                  /* published before the reader sees EOF */
     char url[1024];
 };
 
-static void set_state(struct xfer *x, int s)
+static void set_state(struct https_stream *x, int s)
 {
     pthread_mutex_lock(&x->m);
     if (!x->state) { x->state = s; pthread_cond_signal(&x->c); }
     pthread_mutex_unlock(&x->m);
 }
 
-static void put(struct xfer *x)
+static void put(struct https_stream *x)
 {
     pthread_mutex_lock(&x->m); int last = !--x->refs; pthread_mutex_unlock(&x->m);
     if (!last) return;
@@ -57,17 +60,19 @@ static void put(struct xfer *x)
  * The caller learns of a failure before it has a socket, as with a plain fetch. */
 static int on_head(void *arg, int status, long long length)
 {
-    struct xfer *x = arg; (void)length;
+    struct https_stream *x = arg;
     if (status < 200 || status >= 300) { x->code = status; return 1; }
+    x->length = length;
     set_state(x, 1);
     return 0;
 }
 
 static int on_data(void *arg, const void *d, size_t len)
 {
-    struct xfer *x = arg; size_t off = 0;
+    struct https_stream *x = arg; size_t off = 0;
     while (off < len) {                 /* blocks while the decoders hold back: the TTS queue is full */
         ssize_t w = send(x->wfd, (const char *)d + off, len - off, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return 1;           /* the reader hung up (cancel, or it played what it wanted): stop */
         off += (size_t)w;
     }
@@ -76,7 +81,7 @@ static int on_data(void *arg, const void *d, size_t len)
 
 static void *run(void *arg)
 {
-    struct xfer *x = arg; char err[300];
+    struct https_stream *x = arg; char err[300];
     /* as the plain fetch: 4 s per connect there (TLS adds its handshake here), 15 s without data (TTS may still be
      * rendering); no limit on the whole: play_media may be a long file */
     struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .redirects = 5, .verify = https_verify(-1),
@@ -89,18 +94,20 @@ static void *run(void *arg)
         log_private("media: %s: %s%s", x->url, err,
                 http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
     set_state(x, -1);
+    atomic_store(&x->failed, rc != 0 && rc != HTTP_ENDED);
     close(x->wfd);                      /* the reader's EOF */
     put(x);
     return NULL;
 }
 
-int https_open(const char *url)
+int https_open(const char *url, struct https_stream **out, long long *length)
 {
-    int sv[2]; struct xfer *x = calloc(1, sizeof *x); pthread_t t; pthread_attr_t at;
+    int sv[2]; struct https_stream *x = calloc(1, sizeof *x); pthread_t t; pthread_attr_t at;
     if (!x) return -1;
     if (strlen(url) >= sizeof x->url) { log_private("media: an address too long: %.200s...", url); free(x); return -1; }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) { free(x); return -1; }
     pthread_mutex_init(&x->m, NULL); pthread_cond_init(&x->c, NULL);
+    atomic_init(&x->failed, 0);
     x->refs = 2; x->wfd = sv[1];
     snprintf(x->url, sizeof x->url, "%s", url);
     pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
@@ -113,8 +120,15 @@ int https_open(const char *url)
     pthread_mutex_lock(&x->m);
     while (!x->state) pthread_cond_wait(&x->c, &x->m);
     int ok = x->state == 1;
+    if (ok) { *out = x; *length = x->length; }
     pthread_mutex_unlock(&x->m);
-    put(x);
-    if (!ok) { close(sv[0]); return -1; }
+    if (!ok) { close(sv[0]); put(x); return -1; }
     return sv[0];
+}
+
+int https_close(struct https_stream *stream)
+{
+    int failed = atomic_load(&stream->failed);
+    put(stream);
+    return failed ? -1 : 0;
 }

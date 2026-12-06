@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerInfo, VoiceAssistantEventType as Ev
 from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceFinished
-from esphome_common import Handler, sync, tone, until, wav_bytes
+from esphome_common import Handler, https_server, sync, tls_files, tone, until, wav_bytes
 from webclient import Browser, wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
@@ -1343,6 +1343,52 @@ async def esphome_media_interrupted_reads():
             print(f"ok   ESPHome: {extension.upper()} playback retries an interrupted read")
 
 
+async def esphome_truncated_media():
+    with open(os.path.join(ROOT, "testdata", "sine440_24k.mp3"), "rb") as f:
+        mp3 = f.read()
+    short_mp3 = mp3[:len(mp3) // 2]
+    wav = wav_bytes(48000, 0.5)
+
+    class TruncatedMedia(Handler):
+        def do_GET(self):
+            self.send_response(200)
+            if self.path == "/unfinished-chunks.mp3":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(f"{len(short_mp3):x}\r\n".encode() + short_mp3 + b"\r\n")
+                return                                 # no terminating chunk
+            if self.path == "/conflicting.mp3":
+                self.send_header("Content-Length", str(len(mp3) + 1))
+            if self.path == "/stream.wav":
+                body = wav[:40] + b"\xff" * 4 + wav[44:9644]
+                self.send_header("Content-Length", str(len(wav)))
+            else:
+                body = short_mp3 if self.path == "/truncated.mp3" else mp3
+                self.send_header("content-length", str(len(mp3)))
+            self.end_headers()
+            try: self.wfile.write(body)
+            except OSError: pass                        # the decoder may reject the headers
+
+    with contextlib.ExitStack() as stack:
+        ca, pem, _ = tls_files(stack.enter_context(tempfile.TemporaryDirectory()))
+        http = stack.enter_context(media_server(TruncatedMedia))
+        secure = stack.enter_context(https_server(0, pem, handler=TruncatedMedia))
+        stack.callback(secure.shutdown)
+        https = f"https://127.0.0.1:{secure.server_port}"
+        _, play, _ = stack.enter_context(echo("-P", "esphome", extra_env={"HASSMIC_CA_FILE": ca}))
+        async with esphome_voice() as (ha, starts, _):
+            for base, paths in ((http, ("/truncated.mp3", "/conflicting.mp3", "/stream.wav")),
+                                (https, ("/truncated.mp3", "/unfinished-chunks.mp3"))):
+                for path in paths:
+                    result = await ha.send_voice_assistant_announcement_await_response(base + path, 5, start_conversation=True)
+                    await sync(ha)
+                    assert not result.success and starts.empty(), f"{base + path} reported success or opened a follow-up"
+                before = os.path.getsize(play) if os.path.exists(play) else 0
+                result = await ha.send_voice_assistant_announcement_await_response(base + "/full.mp3", 5)
+                assert result.success and os.path.getsize(play) - before == 51840, "the intact MP3 did not play in full"
+                print(f"ok   ESPHome: {base.split(':', 1)[0].upper()} rejects truncated media and still plays an intact MP3")
+
+
 async def esphome_voice_sender_scope():
     with echo("-P", "esphome") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, audio):
@@ -2018,6 +2064,7 @@ async def main():
     await esphome_wav_announcements()
     await esphome_mp3_read_failure()
     await esphome_media_interrupted_reads()
+    await esphome_truncated_media()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)

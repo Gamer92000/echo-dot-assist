@@ -1223,30 +1223,53 @@ static void media_finish_unplayed(void)
     else core_pipeline_finish();
 }
 
-static int http_get_host(const char *host, const char *port, const char *path)
+static int http_get_host(const char *host, const char *port, const char *path, long long *length)
 {
     char req[1400], line[1024]; int v6 = strchr(host, ':') != NULL;
     int fd = net_connect(host, port, 4);
     if (fd < 0) return -1;
     struct timeval tv = { 15, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);     /* TTS may still be rendering */
-    /* HTTP/1.0: no chunked transfer encoding, the body ends with the connection */
+    /* HTTP/1.0: no chunked transfer encoding. A body with no length ends with the connection. */
     int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%s\r\nUser-Agent: hassmic/" VERSION "\r\n\r\n",
                      path, v6 ? "[" : "", host, v6 ? "]" : "", port);
-    if (write_all(fd, req, n) < 0) { close(fd); return -1; }
+    if (n < 0 || (size_t)n >= sizeof req || write_all(fd, req, n) < 0) { close(fd); return -1; }
     for (int first = 1;; first = 0) {                   /* header lines, byte by byte: they are short */
-        size_t i = 0; char c;
-        while (i < sizeof line - 1 && read(fd, &c, 1) == 1 && c != '\n') line[i++] = c;
+        size_t i = 0; int cut = 0;
+        for (;;) {
+            char c; ssize_t r = read(fd, &c, 1);
+            if (r < 0 && errno == EINTR) continue;
+            if (r != 1) { close(fd); return -1; }
+            if (c == '\n') break;
+            if (i < sizeof line - 1) line[i++] = c;
+            else cut = 1;
+        }
+        if (i && line[i - 1] == '\r') i--;
         line[i] = 0;
-        if (first && !strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %s", host, port, path, line); close(fd); return -1; }
-        if (i <= 1) return fd;                          /* "\r": end of headers */
+        if (first) {
+            if (!strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %s", host, port, path, line); close(fd); return -1; }
+        } else if (!i && !cut) return fd;
+        else if (!strncasecmp(line, "Content-Length:", sizeof "Content-Length:" - 1)) {
+            const char *v = line + sizeof "Content-Length:" - 1;
+            v += strspn(v, " \t");
+            char *end;
+            errno = 0;
+            long long parsed = strtoll(v, &end, 10);
+            if (cut || errno == ERANGE || *v < '0' || *v > '9' || end[strspn(end, " \t")] ||
+                (*length >= 0 && *length != parsed)) {
+                fprintf(stderr, "media: a bad Content-Length\n");
+                close(fd); return -1;
+            }
+            *length = parsed;
+        }
     }
 }
 
-static int http_get(const char *url)    /* returns a socket positioned at the body, or -1 */
+static int http_get(const char *url, struct https_stream **stream, long long *length)
 {
     char host[256], port[8] = "80"; const char *p = url, *path;
-    if (!strncasecmp(p, "https://", 8)) return https_open(url);     /* Home Assistant serving HTTPS itself (https.c) */
+    *stream = NULL; *length = -1;
+    if (!strncasecmp(p, "https://", 8)) return https_open(url, stream, length);
     if (strncmp(p, "http://", 7)) { log_private("media: only http:// and https:// are supported: %s", url); return -1; }
     p += 7; path = strchr(p, '/');
     snprintf(host, sizeof host, "%.*s", (int)(path ? path - p : (long)strlen(p)), p);
@@ -1254,7 +1277,7 @@ static int http_get(const char *url)    /* returns a socket positioned at the bo
     if (colon && close_br > colon) colon = NULL;                            /* "[fe80::1]": the colons are the address */
     if (colon) { *colon = 0; snprintf(port, sizeof port, "%s", colon + 1); }
     if (host[0] == '[' && (close_br = strchr(host, ']'))) { *close_br = 0; memmove(host, host + 1, strlen(host)); }
-    return http_get_host(host, port, path ? path : "/");
+    return http_get_host(host, port, path ? path : "/", length);
 }
 
 static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1: let go of, it must not play */
@@ -1284,26 +1307,35 @@ static int feed(struct media_job *job, const void *pcm, size_t len)        /* qu
     return 0;
 }
 
-/* The decoders' buffers are each call's own, never static: a job that was let go of (cancel(), media_stop_early()) can
- * still be reading what its socket had buffered while the next job's thread decodes */
-static int play_wav(struct media_job *job, int fd, const unsigned char *head, size_t have)
+static size_t body_read_limit(long long length, long long body, size_t size)
+{
+    if (length < 0) return size;
+    if (body >= length) return 0;
+    return length - body < (long long)size ? (size_t)(length - body) : size;
+}
+
+/* A job let go of by cancel() or media_stop_early() can still read its socket while the next job decodes. */
+static int play_wav(struct media_job *job, int fd, long long body, long long content_len)
 {
     unsigned char ck[8], fmt[16], buf[8192]; unsigned rate = 0, ch = 0, bits = 0;
     uint32_t data_len;
-    (void)head; (void)have;                             /* the 12 byte RIFF/WAVE header, already consumed */
     for (;;) {
-        if (read_full(fd, ck, 8) != 8) return -1;
+        if (body_read_limit(content_len, body, sizeof ck) < sizeof ck || read_full(fd, ck, sizeof ck) != (ssize_t)sizeof ck) return -1;
+        body += sizeof ck;
         uint32_t len; memcpy(&len, ck + 4, 4);
         if (!memcmp(ck, "data", 4)) { data_len = len; break; }
         if (!memcmp(ck, "fmt ", 4) && len >= 16) {
-            if (read_full(fd, fmt, 16) != 16) return -1;
+            if (body_read_limit(content_len, body, sizeof fmt) < sizeof fmt || read_full(fd, fmt, sizeof fmt) != (ssize_t)sizeof fmt) return -1;
+            body += sizeof fmt;
             ch = fmt[2] | fmt[3] << 8; memcpy(&rate, fmt + 4, 4); bits = fmt[14] | fmt[15] << 8; len -= 16;
         }
-        for (len += len & 1; len; ) {
-            ssize_t r = read(fd, buf, len < sizeof buf ? len : sizeof buf);
+        for (uint64_t left = (uint64_t)len + (len & 1); left; ) {
+            size_t limit = body_read_limit(content_len, body, left < sizeof buf ? (size_t)left : sizeof buf);
+            if (!limit) return -1;
+            ssize_t r = read(fd, buf, limit);
             if (r < 0 && errno == EINTR) continue;
             if (r <= 0) return -1;
-            len -= r;
+            left -= r; body += r;
         }
     }
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
@@ -1314,12 +1346,13 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     size_t odd = 0, total = 0, frame = 2 * ch;
     ssize_t r = 0;
     while (!core_tts_flushing() && !job_gone(job)) {
-        size_t len = sizeof buf - odd;
+        size_t len = body_read_limit(content_len, body, sizeof buf - odd);
         if (fixed && len > data_len - total - odd) len = data_len - total - odd;
         if (!len) break;
         r = read(fd, buf + odd, len);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;
+        body += r;
         size_t n = odd + r, use = n - n % frame;
         if (use) {
             if (feed(job, buf, use) < 0) return -1;
@@ -1327,25 +1360,29 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
         }
         odd = n - use; memmove(buf, buf + use, odd);
     }
-    return r >= 0 && total && (!fixed || total == data_len) && !core_tts_flushing() ? 0 : -1;
+    int complete = fixed ? total == data_len : (content_len < 0 || body == content_len);
+    return r >= 0 && total && complete && !core_tts_flushing() ? 0 : -1;
 }
 
 /* Home Assistant sends TTS announcements as they come from the TTS engine, usually MP3 (it only asks for WAV once a
  * voice pipeline has run), so that has to play too. */
-static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have)
+static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have, long long content_len)
 {
     struct { unsigned char in[32768]; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = malloc(sizeof *m);
     mp3dec_frame_info_t info; size_t n = have; int began = 0, eof = 0, fed = 0, err = 0;
+    long long body = have;
     if (!m) return -1;
     unsigned char *in = m->in; mp3d_sample_t *pcm = m->pcm;
     memcpy(in, head, have);
     mp3dec_init(&m->dec);
     while (!core_tts_flushing() && !job_gone(job)) {
         while (!eof && n < sizeof m->in && !core_tts_flushing() && !job_gone(job)) {
-            ssize_t r = read(fd, in + n, sizeof m->in - n);
+            size_t limit = body_read_limit(content_len, body, sizeof m->in - n);
+            if (!limit) { eof = 1; break; }
+            ssize_t r = read(fd, in + n, limit);
             if (r < 0 && errno == EINTR) continue;
             if (r <= 0) { eof = 1; err = r < 0; }
-            else n += r;
+            else { n += r; body += r; }
         }
         if (err || core_tts_flushing() || job_gone(job) || !n) break;
         int samples = mp3dec_decode_frame(&m->dec, in, n, pcm, &info);
@@ -1363,16 +1400,18 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     }
     free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
-    return began && !err && fed && !core_tts_flushing() ? 0 : -1;
+    return began && !err && fed && (content_len < 0 || body == content_len) && !core_tts_flushing() ? 0 : -1;
 }
 
-static int play_url(struct media_job *job, int fd)
+static int play_url(struct media_job *job, int fd, long long content_len)
 {
     unsigned char h[12];
-    if (read_full(fd, h, 12) != 12) { fprintf(stderr, "media: empty response\n"); return -1; }
-    if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) return play_wav(job, fd, h, 12);
+    if (body_read_limit(content_len, 0, sizeof h) < sizeof h || read_full(fd, h, sizeof h) != (ssize_t)sizeof h) {
+        fprintf(stderr, "media: empty response\n"); return -1;
+    }
+    if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) return play_wav(job, fd, sizeof h, content_len);
     if (!memcmp(h, "fLaC", 4) || !memcmp(h, "OggS", 4)) { fprintf(stderr, "media: FLAC/Ogg is not supported, only WAV and MP3\n"); return -1; }
-    return play_mp3(job, fd, h, 12);
+    return play_mp3(job, fd, h, sizeof h, content_len);
 }
 
 static void *media_thread(void *arg)
@@ -1381,12 +1420,14 @@ static void *media_thread(void *arg)
     for (int i = 0; i < 2; i++) {
         pthread_mutex_lock(&core_lock); int gone = job->aborted; pthread_mutex_unlock(&core_lock);
         if (!job->url[i][0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
-        int fd = http_get(job->url[i]);
+        struct https_stream *stream; long long content_len;
+        int fd = http_get(job->url[i], &stream, &content_len);
         if (fd < 0) continue;
         pthread_mutex_lock(&core_lock); job->fd = fd; gone = job->aborted; pthread_mutex_unlock(&core_lock);
-        int rc = gone ? -1 : play_url(job, fd);
+        int rc = gone ? -1 : play_url(job, fd, content_len);
         pthread_mutex_lock(&core_lock); job->fd = -1; pthread_mutex_unlock(&core_lock);
         close(fd);
+        if (stream && https_close(stream) < 0) rc = -1;
         if (i == 1 && rc == 0) ok = 1;
     }
     pthread_mutex_lock(&core_lock);
