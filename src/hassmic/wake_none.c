@@ -1,4 +1,5 @@
 /* PC test build. SIGUSR1 simulates a wake in main.c. A test can also drive the vendor callback. */
+#include "audio.h"
 #include "wake.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,8 +23,9 @@ static void none_feed(int slot, const int16_t *samples, size_t count)
     fclose(f);
     unlink(path);
     uint64_t end = wake_fed() + count;
-    if (keyword == 'a' || keyword == 's') {
-        test_cb(slot, keyword == 'a' ? "ALEXA" : "STOP", end > 800 ? end - 800 : 0, end);
+    if (keyword == 'a' || keyword == 's' || keyword == 'd') {
+        if (keyword == 'd') end = end > CAP_RATE / 2 ? end - CAP_RATE / 2 : 0;
+        test_cb(slot, keyword == 's' ? "STOP" : "ALEXA", end > 800 ? end - 800 : 0, end);
         fprintf(stderr, "test: vendor callback %c\n", keyword);
     }
 }

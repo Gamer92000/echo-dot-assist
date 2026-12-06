@@ -4395,8 +4395,8 @@ static int wp_open(int slot, const char *model, wake_cb cb)
 }
 
 /* The capture thread: one block, once per round whatever the slots (one stream a plugin), never waited for.  Not
- * while muted, by the button or by Home Assistant: the positions show the gap.  hassmic's own engine is fed through a
- * soft mute (only the latch cuts the microphones); a plugin is not */
+ * while muted, by the button or by Home Assistant: the positions show the gap. Hassmic's own engine keeps its sample
+ * clock through the mute with silence. */
 static void wp_feed(int slot, const int16_t *s, size_t n)
 {
     uint64_t pos = wake_fed(); uint8_t head[8]; struct iovec iov[2] = { { head, 8 }, { NULL, 0 } }; struct msghdr h = { .msg_iov = iov, .msg_iovlen = 2 };

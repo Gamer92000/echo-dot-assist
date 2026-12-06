@@ -3754,6 +3754,35 @@ async def vendor_keyword(path, log, code):
     assert await until(lambda: logged(log, f"test: vendor callback {code}", secs=0, after=after))
 
 
+async def unmute_during_capture_read(port):
+    with tempfile.TemporaryDirectory() as state:
+        path = os.path.join(state, "mic")
+        os.mkfifo(path)
+        with open(os.path.join(state, "config"), "w") as f:
+            f.write("mute=on\n")
+        with os.fdopen(os.open(path, os.O_RDWR | os.O_NONBLOCK), "wb", buffering=0) as mic:
+            with echo("-w", "remote", port=port, extra_env={"HASSMIC_STATE": state, "HASSMIC_CAP": path}):
+                try:
+                    async with esphome_voice(port=port) as (ha, starts, audio):
+                        mute = next(e for e in (await ha.list_entities_services())[0] if e.object_id == "mute")
+                        assert starts.empty()
+                        tone_half = struct.pack("<hh", 3200, -3200) * 200
+                        mic.write(tone_half)
+                        # The host's read waits for a full 1600-byte block. Wait for it to have taken the first half.
+                        assert await until(lambda: fcntl.ioctl(mic, termios.FIONREAD, bytes(4)) == bytes(4))
+                        ha.switch_command(mute.key, False)
+                        await sync(ha)
+                        assert await asyncio.wait_for(starts.get(), 3) == 3
+                        mic.write(bytes(2400))
+                        assert await until(lambda: len(audio) >= 1600)
+                        assert not any(audio), "the read that straddled unmute sent muted PCM"
+                        mic.write(tone_half * 2)
+                        assert await until(lambda: any(audio)), "fresh unmuted PCM did not reach ESPHome"
+                finally:
+                    mic.close()  # release any blocked capture read before echo() stops the process
+    print("ok   ESPHome: a capture read started during mute cannot send its samples after unmute")
+
+
 async def standalone_wyoming_sessions():
     with tempfile.TemporaryDirectory() as tmp:
         capture_path = os.path.join(tmp, "capture.raw")
@@ -3837,8 +3866,16 @@ async def standalone_wyoming_sessions():
 async def dual_vendor_stop():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "keyword")
-        with echo("-Y", "127.0.0.1", "-w", "remote", "-y", "local", "-a", "0",
-                  extra_env={"HASSMIC_FAKE_WAKE_CALLBACK": path}) as (_, play, log):
+        capture_path = os.path.join(tmp, "capture.raw")
+        silent = bytes(1600)
+        with open(capture_path, "wb") as f:
+            f.write(silent)
+        with echo("-Y", "127.0.0.1", "-w", "remote", "-y", "local", "-a", "0", "-W", str(PORT + 10),
+                  extra_env={"HASSMIC_FAKE_WAKE_CALLBACK": path, "HASSMIC_CAP": capture_path}) as (proc, play, log):
+            wait_port(PORT + 10)
+            browser = Browser(PORT + 10)
+            assert browser.login_with_button(proc)
+            assert browser.set(wake_word_in_request="on")["applied"] == 1
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await vendor_keyword(path, log, "a")  # heard by the vendor engine while ESPHome uses remote wake
                 await client.write_event(RunSatellite().event())
@@ -3852,6 +3889,32 @@ async def dual_vendor_stop():
                 await receive(client, "played")
                 assert os.path.getsize(play) == RATE * 2 // 5
 
+                assert browser.set(mute="on")["applied"] == 1
+                with open(capture_path, "r+b", buffering=0) as f:
+                    f.write(struct.pack("<hh", 3200, -3200) * 400)
+                await vendor_keyword(path, log, "a")
+                assert await mic_chunks_during(client, 0.31) == (0, False, 0)
+                with open(capture_path, "r+b", buffering=0) as f:
+                    f.write(silent)
+                await asyncio.sleep(0.18)  # put the tone entirely before unmute, inside the wake replay window
+                assert browser.set(mute="off")["applied"] == 1
+                await asyncio.sleep(0.17)  # a local wake just after unmute
+                await vendor_keyword(path, log, "d")   # a late callback whose wake ended before unmute
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                proc.send_signal(signal.SIGUSR1)
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "asr"
+                audio = bytearray()
+                while len(audio) < 36000:
+                    audio.extend((await receive(client, "audio-chunk")).payload)
+                assert not any(audio), "wake replay included PCM from the muted interval"
+                await reply(client)
+                after = os.path.getsize(log)
+                await vendor_keyword(path, log, "s")
+                assert not logged(log, "stop: reply cut", secs=0, after=after), "a muted wake qualified STOP after unmute"
+                await client.write_event(AudioStop().event())
+                await receive(client, "played")
+
                 await vendor_keyword(path, log, "a")  # a wake accepted for this owner does qualify its STOP
                 await receive(client, "run-pipeline")
                 await reply(client)
@@ -3860,7 +3923,7 @@ async def dual_vendor_stop():
                 assert logged(log, "stop: reply cut", secs=0)
                 await client.write_event(AudioStop().event())
                 await receive(client, "played")
-    print("ok   -Y: vendor STOP is paired only with a wake accepted by the current owner")
+    print("ok   -Y: wake replay and vendor STOP exclude muted history and respect the current owner")
 
 
 async def dual_wake_arbitration(local_wyoming):
@@ -4484,6 +4547,7 @@ async def main():
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),
                          esphome_thinking_timeout(secondary=True, failed_announcement=True),
                          esphome_reply_fetch_timeout(port=PORT + 5),
+                         unmute_during_capture_read(port=PORT + 49),
                          esphome_thinking_timeout(secondary=False, port=PORT + 44, deferred_announcement=True))
     await esphome_failed_follow_up(secondary=False)
     await esphome_failed_follow_up(secondary=True)

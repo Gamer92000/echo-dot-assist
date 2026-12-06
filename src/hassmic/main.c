@@ -1049,7 +1049,8 @@ static int barge_src;                               /* lock held: what the run a
 /* Lock held: protocol transitions decide whether an on-device detection is wanted for voice. */
 static int voice_local_wake(void) { return voice == &proto_wyoming ? core_wyoming_local_wake() : core_local_wake; }
 static uint64_t voice_capture_from;                 /* lock held: earliest sample the current owner can use */
-static atomic_uint voice_epoch;                     /* capture reads that overlap a handoff */
+static atomic_uint voice_epoch;                     /* capture reads that overlap a handoff or mute change */
+static atomic_uint capture_mute_epoch;              /* The low bit holds mute. Each effective edge changes the epoch. */
 static int wake_slot_heard = -1;                     /* lock held: only this owner's last wake can qualify a vendor STOP */
 static int det_pending;                             /* lock held: the capture thread has a detection to score */
 static long long score_due, arb_due;                /* lock held: the pin lasts through the score and round */
@@ -1071,12 +1072,23 @@ static void afe_done(void)                          /* lock held: release a scor
 
 static int local_wake_current(uint64_t end)
 {
-    return voice_local_wake() && (!voice_capture_from || end > voice_capture_from);
+    return voice_local_wake() && !core_muted() && (!voice_capture_from || end > voice_capture_from);
 }
 
 static uint64_t owned_sample(uint64_t at)
 {
     return at < voice_capture_from ? voice_capture_from : at;
+}
+
+static void reset_voice_capture(void)               /* lock held: a new owner or microphone session */
+{
+    atomic_fetch_add(&voice_epoch, 1);
+    voice_capture_from = cap_clock();
+    discard_owner_wake();
+    wake_slot_heard = -1;
+    wake_phrase[0] = 0;
+    last_wake_ms = heard_ms = stop_ms = wake_cut_ms = 0;
+    stop_cut = 0;
 }
 
 static void req_begin(int source)
@@ -1627,7 +1639,6 @@ static void on_whisper(int whispered, int confidence, int threshold)
  * that at will with start_conversation; -w remote streamed through the soft mute (the latch's zeros through the latch) */
 static void mics_off(void)
 {
-    discard_owner_wake();
     if (barge_in) fprintf(stderr, "muted: the run that was to follow does not start\n");
     barge_in = 0; barge_from = 0; barge_src = 0;
     if (proto == &proto_esphome) esphome_clear_start_conversation();
@@ -1677,6 +1688,9 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
 {
     int now = core_muted();
     if (now == was) return;
+    unsigned epoch = atomic_load(&capture_mute_epoch);
+    atomic_store(&capture_mute_epoch, ((epoch + 2u) & ~1u) | (unsigned)now);
+    reset_voice_capture();
     if (sound) sound_request(now ? SND_MICS_OFF : SND_MICS_ON);
     /* a plugin's copy of a request stops with the microphones, whatever the run does (3.3: soft mute too) */
     if (now) { req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
@@ -1766,17 +1780,6 @@ void core_cancel_follow_up(void)
 
 /* The primary keeps an accepted wake through scoring, arbitration and the resulting turn. */
 static int primary_voice_busy(void) { return local_wake_pending() || barge_in || (proto->voice_busy && proto->voice_busy()); }
-
-static void reset_voice_capture(void)               /* lock held: a new owner or microphone session */
-{
-    atomic_fetch_add(&voice_epoch, 1);
-    voice_capture_from = cap_clock();
-    discard_owner_wake();
-    wake_slot_heard = -1;
-    wake_phrase[0] = 0;
-    last_wake_ms = heard_ms = stop_ms = wake_cut_ms = 0;
-    stop_cut = 0;
-}
 
 static void choose_voice(void)
 {
@@ -4913,6 +4916,7 @@ int core_own_sound(void)
 #define CAP_HELD_MS 100
 static void *capture_thread(void *arg)
 {
+    static const int16_t silence[1024];
     FILE *dump = NULL;
     int sound_running = 0;                  /* the decoder is open: only this thread opens, feeds and closes it */
     int whisper_on = 0;                     /* a whisper detector takes this request's audio */
@@ -4932,13 +4936,13 @@ static void *capture_thread(void *arg)
             }
             got_ms = 0;
         }
-        unsigned epoch = atomic_load(&voice_epoch);
+        unsigned epoch = atomic_load(&voice_epoch), mute_epoch = atomic_load(&capture_mute_epoch);
         const void *pcm; int n = cap_read(&pcm);
         if (n > 0) {
             got_ms = mono_ms();
             atomic_fetch_add(&cap_bytes, n);
             if (epoch != atomic_load(&voice_epoch)) {
-                /* The block can straddle the handoff. Keep it in the detector's clock, out of the replay. */
+                /* The block can straddle the boundary. Keep it in the detector's clock, out of the replay. */
                 pthread_mutex_lock(&core_lock);
                 voice_capture_from = cap_clock();
                 pthread_mutex_unlock(&core_lock);
@@ -4952,7 +4956,7 @@ static void *capture_thread(void *arg)
           uint64_t lag = CAP_RATE * 128 / 1000;                       /* ended 128 ms ago, as late as Pryon accepts one */
           if (t) {
               pthread_mutex_lock(&core_lock);
-              if (t != 2 && wyoming_local_wake >= 0 && !voice_local_wake()) t = 0;
+              if (t != 2 && (core_muted() || (wyoming_local_wake >= 0 && !voice_local_wake()))) t = 0;
               if (t == 1) {
                   uint64_t b = ring_n > CAP_RATE ? ring_n - CAP_RATE * 6 / 10 : 0, e = ring_n > CAP_RATE ? ring_n - lag : ring_n;
                   e = owned_sample(e);               /* the signal stands for an accepted detection by this owner */
@@ -4968,6 +4972,7 @@ static void *capture_thread(void *arg)
           } }
         if (atomic_exchange(&stop_pending, 0)) stop_word(-1, 0);   /* SIGHUP: the "stop" keyword, for tests on the PC */
         if (n == 0) continue;
+        int block_muted = (mute_epoch & 1u) || mute_epoch != atomic_load(&capture_mute_epoch);
         tx_credit_ns += (long long)(n / 2) * 1000000000LL / CAP_RATE / 2;     /* tx_pump's share: half of this block */
         if (tx_credit_ns > TX_BURST_NS) tx_credit_ns = TX_BURST_NS;
 
@@ -4986,8 +4991,15 @@ static void *capture_thread(void *arg)
         if (dump) fwrite(pcm, 1, n, dump);
 
         /* Keep the local engine and its sample clock ready across a remote owner's turn. Its callbacks check the owner. */
-        if (local_engine_needed() && atomic_exchange(&wake_switch, 0)) wake_load();
-        if (local_engine_needed()) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); }
+        if (local_engine_needed()) {
+            if (atomic_exchange(&wake_switch, 0)) wake_load();
+            if (!block_muted) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); }
+            else for (size_t left = n / 2; left; ) {
+                size_t count = left < 1024 ? left : 1024;
+                ring_put(silence, count); wake_feed(silence, count);
+                left -= count;
+            }
+        }
         if (atomic_load(&sound_want) != sound_running) {           /* Home Assistant switched sound detection */
             if (!sound_running) {
                 const char *types[SOUND_MAP]; for (int i = 0; i < SOUND_MAP; i++) types[i] = sound_map[i].amazon;
@@ -5005,12 +5017,12 @@ static void *capture_thread(void *arg)
         }
         if (sound_running) sound_feed(pcm, n / 2);
         if (atomic_load(&in_call)) {                  /* a call: it gets the mic as the pipeline does; muted, silence */
-            static int16_t zeros[1024];
             int own = core_own_sound();             /* our own sounds and replies: not for the other side */
-            if (!core_muted()) call_mic(pcm, n / 2, own);
-            else for (size_t k = n / 2; k; ) { size_t m = k < 1024 ? k : 1024; call_mic(zeros, m, 0); k -= m; }
+            if (!block_muted && !core_muted()) call_mic(pcm, n / 2, own);
+            else for (size_t k = n / 2; k; ) { size_t m = k < 1024 ? k : 1024; call_mic(silence, m, 0); k -= m; }
         }
         whisper_at = 0;
+        int sent_live = 0;
         if (atomic_load(&streaming)) {
             align_ahead();                              /* outside the lock: it takes up to ~0.1 s on an Echo */
             pthread_mutex_lock(&core_lock);
@@ -5018,7 +5030,7 @@ static void *capture_thread(void *arg)
             if (atomic_load(&streaming) && satellite_running) {
                 if (!replay_from) {
                     if (!local_engine_needed()) {
-                        if (at >= voice_capture_from) send_mic(pcm, n / 2, at);
+                        if (!block_muted && at >= voice_capture_from) { send_mic(pcm, n / 2, at); sent_live = 1; }
                     }
                     else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(n / 2); }
                 } else {                                      /* after the wake word: from its tail's end, this block included */
@@ -5056,7 +5068,9 @@ static void *capture_thread(void *arg)
                 /* where the capture is now (tests time the PC's wake word by it), lined up with the capture dump's */
                 fprintf(stderr, "whisper: request from capture sample %lld\n", atomic_load(&cap_bytes) / 2 - n / 2);
             }
-            if (whisper_on && s && !local_engine_needed()) whisper_feed(pcm, n / 2);   /* no ring: live, as sent */
+            if (whisper_on && s && !local_engine_needed()) {
+                if (sent_live && whisper_at_gen == atomic_load(&whisper_req)) whisper_feed(pcm, n / 2);
+            }
             else if (whisper_on && s) {                 /* the ring from where the request starts, outside the lock */
                 /* only this run's start: a run that began after the lock above was let go has none yet */
                 if (whisper_at && whisper_at_gen == atomic_load(&whisper_req) && !whisper_pos) {
