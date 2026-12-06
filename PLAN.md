@@ -2135,6 +2135,33 @@ Run in this order. Each step says what it proves.
       `*Uspd.tflite` models, no ultrasound section in AFE.cfg. A `mixer` record stream `ultraSound` exists (reports
       2000 Hz x 9 ch x 32 bit) but the HAL refuses it (`Could not open input stream -22`), and **mixer retries every 10 ms
       for ever after the client has gone** (35 % CPU, logd 18 %) until `stop mixer; start mixer`: do not open it.
+- [x] Ultrasound motion through Amazon's USPD (2026-12-06, PR #288 by Mongey; `ultrasound.c`): where the firmware has
+      the whole chain it is one client of `ace_sensorsd`: the virtual sensor "USPD" (stream 0x33), fed by
+      `libaspevents.so` in `ace_sensorsd`, `libUSPDCatalog.so`, `/system/etc/sensors/uspd_wifi_csi.json`, ultrasound in
+      the DSP firmware (`dsp_firmware.bin`; cannoli `dsp_cancheese.bin`).  In the firmware: laser, brownie, cannoli
+      (NS6575/8349).  Not donut, biscuit, radar (libasp's `LASP_CMD_SET_ULTRASOUND*` names and the udss configs only:
+      the entry above), checkers, crown, cronos, athena, cupcake.  Attaching and starting the stream switches
+      ultrasound on (openAsp); range and sensitivity by LIPC `com.doppler.lasp` (0..2 each, read back with
+      `lipc-get-prop`).  laser: the contributor's two Echos.  brownie (2026-12-06): sensor 1, `detected` 0x1/0x2 and
+      `clear` 0x0 within seconds of walking past, range Low read back as 0; no denial with brownie's stock rules
+      (data comes back over hassmic's own connection to `/dev/aipc/43/ss`, not by a connection into hassmic).
+      `ace_sensorsd` restarted by hand: our client went with it and nothing more came, the sensor stuck on its last
+      state; attaching again was refused (-27) while the library kept the dead client.  Now the library's disconnect
+      handler (`aceSensors_registerDisconnectHandler`, `int (*)(void)`, one per process) marks it, the worker deinits
+      the library and attaches anew.  The handler outlives deinit: cannoli, two restarts each after streaming was
+      back, both seen.  The first sensor list after a restart blocks ~21 s and fails (-1); the retry 5 s later
+      streams: ~26 s unknown a restart.  Where the handler cannot be registered (another one in the process first):
+      the library is reset every 6th failed start (30 s).  Starts that keep failing leave LASP's ENABLE 1 behind
+      until the setting goes off, then 0 (`asp_on`).  Stock's own clients do not recover: ledcontroller's ambient
+      light loops "Duplicate attach rejected" every 2 s until ledcontroller restarts (brownie's init one, cannoli's
+      root's `ledcontroller-hm`).  cannoli (2026-12-06): sensor 1, `detected` 0x1/0x2 and `clear` 0x0 about 30 s
+      after, LASP 1/range 2 read back, no denial with its stock rules.  Mute (cannoli's button, 2026-12-06): no
+      event for minutes after a `detected` (no `clear`): the front end hears nothing; the sensor would have stood on
+      "detected".  Now unknown while `core_muted()` (`ultrasound_mute` from `mute_update`, soft mute too: the
+      microphones are not ours to use then), events dropped, clear again once unmuted; the stream stays.
+      `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
+      (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
+      nothing).
 - [x] Wi-Fi motion's hook lost with the driver (2026-11-13): an Echo Show 5 showed the sensor unknown for 37 h with
       `hassmic_rcpi4m` loaded: `/proc/hassmic_rcpi4m` AGE 134762780 ms, FRAMES frozen at 75444, and `wlan_mt76x8_sdio`
       newer than our module in `/proc/modules`: there Android's Wi-Fi HAL rmmods and insmods the driver on Wi-Fi off/on
