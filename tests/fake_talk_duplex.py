@@ -7,9 +7,9 @@ import asyncio, contextlib, os, shutil, signal, socket, subprocess, sys, tempfil
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aioesphomeapi import APIClient, MediaPlayerInfo, VoiceAssistantEventType as Ev
+from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerInfo, VoiceAssistantEventType as Ev
 from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceFinished
-from esphome_common import Handler, sync, until
+from esphome_common import Handler, sync, until, wav_bytes
 from webclient import Browser, wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
@@ -942,8 +942,8 @@ async def listener_retry():
 
 
 @contextlib.contextmanager
-def media_server():
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+def media_server(handler=Handler):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -1083,6 +1083,73 @@ async def esphome_announcement_playback_failure():
             result = await ha.send_voice_assistant_announcement_await_response(base + "/retry.wav", 5)
             assert result.success and os.path.getsize(play) == 48000, "the next announcement did not play"
     print("ok   ESPHome: a speaker-open failure prevents announcement success and follow-up")
+
+
+async def esphome_wav_announcements():
+    release = threading.Event()
+    wav = wav_bytes(48000, 3)
+    prefix_len = 44 + 9600                               # header and 100 ms of the declared 3 seconds
+
+    class AnnouncementHandler(Handler):
+        def do_GET(self):
+            if self.path == "/empty.wav":
+                body = wav_bytes(48000, 0)
+            elif self.path == "/stream.wav":
+                body = wav[:40] + b"\xff" * 4 + wav[44:prefix_len]
+            elif self.path in ("/truncated.wav", "/staged.wav"):
+                body = wav[:prefix_len]
+            else:
+                return super().do_GET()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+                if self.path == "/staged.wav" and release.wait(timeout=5):
+                    self.wfile.write(wav[prefix_len:])
+            except OSError:
+                pass                                     # playback may close the fetch after stop
+
+    with echo("-P", "esphome") as (proc, play, log), media_server(AnnouncementHandler) as base:
+        async with esphome_voice() as (ha, starts, _):
+            entities, _ = await ha.list_entities_services()
+            media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
+            result = await ha.send_voice_assistant_announcement_await_response(
+                base + "/spoken.wav", 5, preannounce_media_id=base + "/empty.wav")
+            assert result.success and os.path.getsize(play) == 48000, "an empty chime skipped the spoken message"
+            print("ok   ESPHome: an empty optional WAV chime leaves the spoken message intact")
+
+            result = await ha.send_voice_assistant_announcement_await_response(
+                base + "/truncated.wav", 5, start_conversation=True)
+            await sync(ha)
+            assert not result.success and starts.empty(), "a truncated WAV succeeded or opened its follow-up"
+            print("ok   ESPHome: an incomplete fixed-length WAV fails without opening the microphone")
+
+            before = os.path.getsize(play)
+            result = await ha.send_voice_assistant_announcement_await_response(base + "/stream.wav", 5)
+            assert result.success and os.path.getsize(play) - before == 9600, "a streaming length marker truncated the WAV"
+            print("ok   ESPHome: a streaming WAV with an unknown length plays through EOF")
+
+            for via_media_player in (True, False):
+                before = os.path.getsize(play)
+                async with asyncio.TaskGroup() as tasks:
+                    stopped = tasks.create_task(ha.send_voice_assistant_announcement_await_response(
+                        base + "/staged.wav", 6, start_conversation=True))
+                    try:
+                        assert await until(lambda: os.path.getsize(play) > before), "the staged announcement did not play"
+                        if via_media_player:
+                            ha.media_player_command(media.key, command=MediaPlayerCommand.STOP)
+                            await sync(ha)
+                        else:
+                            proc.send_signal(signal.SIGHUP)
+                            assert await until(lambda: logged(log, "stop: reply cut", secs=0))
+                    finally:
+                        release.set()
+                release.clear()
+                await sync(ha)
+                assert not stopped.result().success and starts.empty(), "stopped playback succeeded or opened its follow-up"
+                method = "media stop" if via_media_player else "the stop word"
+                print(f"ok   ESPHome: {method} ends an announcement without success or follow-up")
 
 
 async def esphome_voice_sender_scope():
@@ -1641,6 +1708,7 @@ async def main():
     await esphome_announcement_routing()
     await esphome_announcement_feed_failures()
     await esphome_announcement_playback_failure()
+    await esphome_wav_announcements()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)

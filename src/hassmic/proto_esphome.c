@@ -1265,11 +1265,12 @@ static int feed(struct media_job *job, const void *pcm, size_t len)        /* qu
 static int play_wav(struct media_job *job, int fd, const unsigned char *head, size_t have)
 {
     unsigned char ck[8], fmt[16], buf[8192]; unsigned rate = 0, ch = 0, bits = 0;
+    uint32_t data_len;
     (void)head; (void)have;                             /* the 12 byte RIFF/WAVE header, already consumed */
     for (;;) {
         if (read_full(fd, ck, 8) != 8) return -1;
         uint32_t len; memcpy(&len, ck + 4, 4);
-        if (!memcmp(ck, "data", 4)) break;
+        if (!memcmp(ck, "data", 4)) { data_len = len; break; }
         if (!memcmp(ck, "fmt ", 4) && len >= 16) {
             if (read_full(fd, fmt, 16) != 16) return -1;
             ch = fmt[2] | fmt[3] << 8; memcpy(&rate, fmt + 4, 4); bits = fmt[14] | fmt[15] << 8; len -= 16;
@@ -1279,16 +1280,22 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
     fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
-    size_t odd = 0; int fed = 0;
-    for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
-        size_t n = odd + r, use = n & ~(size_t)(2 * ch - 1);        /* whole frames only */
+    /* A streaming WAV can use a placeholder length. With a fixed length, stop at the end of the data chunk. */
+    int fixed = data_len > 0 && data_len < 0x7fff0000u;
+    size_t odd = 0, total = 0, frame = 2 * ch;
+    ssize_t r = 0;
+    while (!core_tts_flushing() && !job_gone(job)) {
+        size_t len = sizeof buf - odd;
+        if (fixed && len > data_len - total - odd) len = data_len - total - odd;
+        if (!len || (r = read(fd, buf + odd, len)) <= 0) break;
+        size_t n = odd + r, use = n - n % frame;
         if (use) {
             if (feed(job, buf, use) < 0) return -1;
-            fed = 1;
+            total += use;
         }
         odd = n - use; memmove(buf, buf + use, odd);
     }
-    return fed || core_tts_flushing() ? 0 : -1;
+    return r >= 0 && total && (!fixed || total == data_len) && !core_tts_flushing() ? 0 : -1;
 }
 
 /* Home Assistant sends TTS announcements as they come from the TTS engine, usually MP3 (it only asks for WAV once a
@@ -1319,7 +1326,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     }
     free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
-    return began && !err && (fed || core_tts_flushing()) ? 0 : -1;
+    return began && !err && fed && !core_tts_flushing() ? 0 : -1;
 }
 
 static int play_url(struct media_job *job, int fd)
@@ -1341,9 +1348,8 @@ static void *media_thread(void *arg)
         if (fd < 0) continue;
         pthread_mutex_lock(&core_lock); job->fd = fd; gone = job->aborted; pthread_mutex_unlock(&core_lock);
         int rc = gone ? -1 : play_url(job, fd);
-        pthread_mutex_lock(&core_lock); job->fd = -1; int job_began = job->began; pthread_mutex_unlock(&core_lock);
+        pthread_mutex_lock(&core_lock); job->fd = -1; pthread_mutex_unlock(&core_lock);
         close(fd);
-        if (i == 0 && rc < 0 && job_began) break;           /* a failed chime already opened playback */
         if (i == 1 && rc == 0) ok = 1;
     }
     pthread_mutex_lock(&core_lock);
@@ -1355,6 +1361,7 @@ static void *media_thread(void *arg)
         return NULL;
     }
     if (media_cur == job) media_cur = NULL;
+    if (core_tts_flushing()) ok = 0;
     if (!ok && job->is_reply) reply_failed();
     if (job->announce) {
         announce_ok = ok;
@@ -1956,7 +1963,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
      * after it until hassmic restarted.  Such a job is let go of instead */
     if (has_cmd && cmd == MP_CMD_STOP && media_playing) {
         if (media_cur && !media_cur->began) media_stop_early();
-        else core_tts_flush();
+        else { announce_ok = 0; core_cancel_follow_up(); core_tts_flush(); }
     }
     if (has_cmd && cmd == MP_CMD_STOP) core_alarm_stop("media player stop");     /* as "Stop ringing" does, for automations */
     /* what a music plugin plays (4.7): Home Assistant's media player is its remote as the button is.  Sendspin's and a
