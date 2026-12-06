@@ -1058,7 +1058,7 @@ static int voice_linked(void) { return voice == proto ? connected : satellite_ru
 static int voice_duplex(void) { return voice == &proto_wyoming && duplex; }
 static int duplex_session_open(void)
 {
-    return voice_duplex() && wyoming_reply_open() && (atomic_load(&streaming) || duplex_paused);
+    return voice_duplex() && wyoming_reply_open() && ((atomic_load(&streaming) && run_source) || duplex_paused);
 }
 
 static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as the voice client gets it */
@@ -1590,7 +1590,7 @@ static void mics_off(void)
         if (voice_linked() && voice->cancel) { atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
         core_pipeline_finish();             /* (Wyoming has no cancel: its run waits for audio that does not come) */
     } else {
-        duplex_paused = state == SPEAKING && voice_duplex() && wyoming_reply_open() && !wake_wait;
+        duplex_paused = state == SPEAKING && voice_duplex() && wyoming_reply_open() && run_source && !wake_wait;
         if (wake_wait && voice_linked() && voice->cancel) voice->cancel();
         wake_wait = 0;
         atomic_store(&streaming, 0); mic_stopped();
@@ -1731,6 +1731,7 @@ void core_pipeline_finish(void)
     mic_stopped();
     if (barge_in && core_muted()) { fprintf(stderr, "muted: the run that was to follow does not start\n"); barge_in = 0; barge_from = 0; barge_src = 0; }
     if (barge_in && satellite_running) duck_follow();    /* the next run starts below: no "off" between */
+    run_source = 0;
     core_set_state(IDLE);
     /* Only microWakeWord and a wake word plugin (WAKE_RESET) have a reset now: wake_pryon.c has none.  The 3 s came
      * from Pryon's reset, which lost the "stop" of "<wake word>, stop": kept, so that those two behave as before */
@@ -1779,9 +1780,10 @@ void core_link_pause(void)
     wake_wait = 0; wake_cut = 0;
     wyoming_clear_cut();
     if (atomic_load(&streaming)) {
+        int was_session = voice_duplex() && wyoming_reply_open() && run_source;
         req_ending(PLUGIN_REQEND_LINK_LOST);
         core_mic_off();
-        duplex_paused = voice_duplex() && wyoming_reply_open();
+        duplex_paused = was_session;
     }
     if (state == LISTENING || state == THINKING) core_set_state(SPEAKING);
 }
@@ -4968,9 +4970,10 @@ static void *capture_thread(void *arg)
         pthread_mutex_lock(&core_lock);
         if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING)) {
             time_t now = time(NULL);
+            long long active = atomic_load(&tts_active_ms);
             /* Remote wake can keep the request listening while the same duplex reply continues to play. */
-            if (voice_duplex() && wyoming_reply_open() && !atomic_load(&flush_playback) &&
-                (mono_ms() - atomic_load(&tts_active_ms) < 2000 || core_tts_queued() > 0))
+            if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback) &&
+                ((active && mono_ms() - active < 2000) || core_tts_queued() > 0))
                 state_since = now;
             if (now - state_since > PIPELINE_TIMEOUT) {
                 fprintf(stderr, "pipeline timeout\n");

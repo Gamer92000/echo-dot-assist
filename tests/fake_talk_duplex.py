@@ -25,7 +25,7 @@ RATE = 24000
 
 
 @contextlib.contextmanager
-def echo(*args, wait_secondary=True):
+def echo(*args, wait_secondary=True, port=PORT):
     """build/hassmic-host with args, in a folder of its own (state, playback, LEDs, stderr) removed afterwards"""
     tmp = tempfile.mkdtemp()
     state = os.path.join(tmp, "state"); os.mkdir(state)
@@ -33,10 +33,10 @@ def echo(*args, wait_secondary=True):
     play, log = os.path.join(tmp, "play.raw"), os.path.join(tmp, "stderr.log")
     env = dict(os.environ, HASSMIC_PLAY=play, HASSMIC_FAKE_LED=os.path.join(tmp, "led"), HASSMIC_STATE=state)
     with open(log, "w") as err:
-        proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-p", str(PORT), "-n", "Test Dot", *args], env=env,
+        proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-p", str(port), "-n", "Test Dot", *args], env=env,
                                 start_new_session=True, stderr=err)
     try:
-        wait_port(PORT, secs=20)
+        wait_port(port, secs=20)
         if "-Y" in args and wait_secondary:
             wait_port(WYOMING_PORT, secs=20)
         assert proc.poll() is None, f"hassmic did not start ({proc.returncode})"
@@ -233,12 +233,35 @@ async def button_open_inactive_reply(secondary, transcript):
     print(f"ok   {mode}: the button {reply_kind} opens ASR after audio-stop")
 
 
-async def stop_open_duplex_reply(secondary, session):
-    with echo(*wyoming_args(duplex=True, secondary=secondary)) as (proc, play, log):
+async def remote_announcement_button(secondary):
+    with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote") as (proc, play, log):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
             await client.write_event(RunSatellite().event())
-            await client.write_event(Event("ping"))
-            await receive(client, "pong")
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+            await receive(client, "audio-chunk")
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "announcement did not play"
+            proc.send_signal(signal.SIGUSR2)
+            assert await until(lambda: logged(log, "barge-in", secs=0) or logged(log, "button during an open reply", secs=0)), \
+                "the button was not processed during the announcement"
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="run-pipeline")
+            run = (await receive(client, "run-pipeline")).data
+            assert run["start_stage"] == "asr" and "wake_word_name" not in run, run
+            assert logged(log, "barge-in", secs=0), "the button did not cut the announcement"
+    print(f"ok   {'-Y -D' if secondary else '-D'}: the button cuts a remote-wake announcement and starts ASR")
+
+
+async def stop_open_duplex_reply(secondary, session, remote=False):
+    with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote" if remote else "local") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            if remote:
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
+            else:
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
             if session:
                 proc.send_signal(signal.SIGUSR1)
                 await receive(client, "run-pipeline")
@@ -250,7 +273,7 @@ async def stop_open_duplex_reply(secondary, session):
             await client.write_event(AudioChunk(rate=rate, width=2, channels=2, audio=old_pcm).event())
             assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
             proc.send_signal(signal.SIGUSR1)
-            wake = "wake word during the reply: left to the client" if session else "barge-in"
+            wake = "wake word during the reply: left to the client" if session or remote else "barge-in"
             assert await until(lambda: logged(log, wake, secs=0)), "the wake word was not processed"
             proc.send_signal(signal.SIGHUP)
             assert await until(lambda: logged(log, "stop: reply cut", secs=0)), "the stop word was not processed"
@@ -267,6 +290,7 @@ async def stop_open_duplex_reply(secondary, session):
             await receive(client, "played", reject="run-pipeline")
             assert os.path.getsize(play) - before == (len(new_pcm) if session else 0), "the stop cut the wrong audio"
     mode = "-Y -D" if secondary else "-D"
+    if remote: mode += " -w remote"
     reply_kind = "keeps a live reply usable" if session else "silences an announcement through audio-stop"
     print(f"ok   {mode}: the stop word {reply_kind}")
 
@@ -619,6 +643,24 @@ async def dual_active_reply_past_timeout():
                     played.cancel()
                     with contextlib.suppress(asyncio.CancelledError): await played
     print("ok   -Y -D: remote wake keeps an active open reply playing past 30 seconds")
+
+
+async def closed_reply_past_timeout():
+    port = PORT + 4
+    with echo("-P", "wyoming", "-D", "-w", "remote", "-W", "0", port=port) as (_, play, log):
+        async with AsyncTcpClient("127.0.0.1", port) as client:
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            await client.write_event(Detection(name="alexa").event())
+            total = await send_audio_burst(client)
+            await client.write_event(AudioStop().event())
+            await client.write_event(Detection(name="alexa").event())
+            assert await until(lambda: logged(log, "speaking -> listening", secs=0)), "remote wake missed the closed reply"
+            await receive(client, "played", reject="error", timeout=40)
+            assert not logged(log, "pipeline timeout", secs=0), "the watchdog cut the closed reply"
+            assert os.path.getsize(play) == total, "the closed reply lost audio past the timeout"
+    print("ok   -D: remote wake keeps a closed reply playing past 30 seconds")
 
 
 async def paused_playback(secondary):
@@ -1289,8 +1331,10 @@ async def main():
     for secondary in (False, True):
         await button_open_inactive_reply(secondary, transcript=False)
         await button_open_inactive_reply(secondary, transcript=True)
+        await remote_announcement_button(secondary)
         await stop_open_duplex_reply(secondary, session=True)
         await stop_open_duplex_reply(secondary, session=False)
+        await stop_open_duplex_reply(secondary, session=False, remote=True)
     await idle_remote_button(secondary=False)
     await idle_remote_button(secondary=True)
     for secondary in (False, True):
@@ -1308,7 +1352,7 @@ async def main():
     await handback_after_audio_burst(disconnect=False)
     await handback_after_audio_burst(disconnect=True)
     await dual_queued_remote_wake()
-    await dual_active_reply_past_timeout()
+    await asyncio.gather(dual_active_reply_past_timeout(), closed_reply_past_timeout())
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
     await pause_standalone_reply(duplex=False)
