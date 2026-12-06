@@ -197,6 +197,8 @@ static int start_in_flight, start_queued, start_queued_end;
 static long long start_sent_ms;
 static unsigned start_abandoned;
 static int start_recovering;
+static unsigned recovery_ok, recovery_refused;
+static long long start_confirm_due;
 #define START_ACK_TIMEOUT_MS 5000
 #define START_AUDIO_MAX (256 * 1024)
 static unsigned char start_buf[96];
@@ -1770,10 +1772,15 @@ static void send_start(const struct pb *b)
     start_in_flight = 1;
     start_sent_ms = now_ms();
     start_recovering = start_abandoned != 0;
+    recovery_ok = 0; recovery_refused = 0;
     send_va(VA_REQUEST, b);
 }
 
-static void clear_start_ack(void) { start_in_flight = 0; start_recovering = 0; }
+static void clear_start_ack(void)
+{
+    start_in_flight = 0; start_recovering = 0;
+    recovery_ok = 0; recovery_refused = 0; start_confirm_due = 0;
+}
 
 static void expire_start_ack(void)
 {
@@ -1791,6 +1798,18 @@ static int recovering_start_ack(void)
 {
     /* A response can count against an abandoned start. The live run's events can still confirm the replacement. */
     return start_in_flight && start_recovering;
+}
+
+static int awaiting_run_start(void)
+{
+    return !start_queued && core_voice_is(&proto_esphome) && run_active && !run_confirmed;
+}
+
+static void defer_start_refusal(void)
+{
+    if (start_confirm_due) return;
+    start_confirm_due = now_ms() + START_ACK_TIMEOUT_MS;
+    fprintf(stderr, "pipeline: deferred ambiguous start refusal\n");
 }
 
 static void flush_queued_start(void)
@@ -1813,16 +1832,32 @@ static void flush_queued_start(void)
 static void fail_refused_start(void)
 {
     fprintf(stderr, "pipeline refused\n");
+    start_confirm_due = 0;
     clear_cancelled(); core_clear_abort();
     run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; error_ended = 0;
     core_error();
+}
+
+void esphome_tick(void)
+{
+    if (start_queued && start_ack_overdue()) {
+        expire_start_ack();
+        flush_queued_start();
+        return;
+    }
+    if (!start_confirm_due || now_ms() < start_confirm_due) return;
+    start_confirm_due = 0;
+    if (awaiting_run_start()) {
+        if (start_in_flight) expire_start_ack(); else clear_start_ack();
+        fail_refused_start();
+    }
 }
 
 static void start(void)
 {
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
     clear_queued_audio();
-    start_queued_end = 0;
+    start_queued_end = 0; start_confirm_due = 0;
     tts_expected = 0; tts_url[0] = 0;
     stt_run = core_local_wake || core_follow_up();
     if (stt_run) next_turn_gen();
@@ -1850,7 +1885,6 @@ static void audio(const void *pcm, size_t len)
 {
     if (start_queued) {
         if (stt_run) queue_start_audio(pcm, len);
-        if (start_ack_overdue()) { expire_start_ack(); flush_queued_start(); }
         return;
     }
     static unsigned char buf[4096 + 16];
@@ -1875,7 +1909,7 @@ static void abort_run(void)
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING; cancelled_wake = !stt_run && !turn_open;
     }
-    start_queued = 0; start_queued_end = 0;
+    start_queued = 0; start_queued_end = 0; start_confirm_due = 0;
     clear_queued_audio();
     run_active = 0; run_confirmed = 0; turn_open = 0;
 }
@@ -1961,7 +1995,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (type == EV_RUN_END) { clear_cancelled(); core_clear_abort(); }
         return;
     }
-    if (type != EV_RUN_END && type != EV_ERROR) error_ended = 0;
+    if (type != EV_RUN_END && type != EV_ERROR) { error_ended = 0; start_confirm_due = 0; }
     if (type == EV_RUN_START) {
         if (recovering_start_ack()) clear_start_ack();
         clear_cancelled(); core_clear_abort();
@@ -1996,6 +2030,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
+        start_confirm_due = 0;
         if (run_confirmed && recovering_start_ack()) clear_start_ack();
         run_active = 0; run_confirmed = 0; turn_open = 0;
         if (!atomic_load(&media_busy) && core_state() != SPEAKING) {
@@ -2010,13 +2045,17 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
-            run_confirmed = 0; cancelled = CANCEL_WAITING; cancelled_wake = 1; core_run_over(); break;
+            run_confirmed = 0; start_confirm_due = 0;
+            cancelled = CANCEL_WAITING; cancelled_wake = 1; core_run_over(); break;
         }
         /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
         int was_restarting = cancelled == CANCEL_RESTARTING;
         int wake_err = !strncmp(code, "wake-", 5) || !strcmp(code, "duplicate_wake_up_detected") || !strcmp(code, "timeout");
         if (was_restarting && stt_run && cancelled_wake && !wake_err) core_clear_abort();
         int recovered_ack = recovering_start_ack();
+        long long confirm_due = start_confirm_due;
+        unsigned had_ok = recovery_ok, had_refused = recovery_refused;
+        start_confirm_due = 0;
         if (recovered_ack) clear_start_ack();
         int was_run = run_active, was_confirmed = run_confirmed, was_turn = turn_open, was_tts = tts_expected;
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0;
@@ -2036,7 +2075,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             error_ended = core_error();
         }
         if (!error_ended) {
-            if (recovered_ack) { start_in_flight = 1; start_recovering = 1; }
+            if (recovered_ack) {
+                start_in_flight = 1; start_recovering = 1;
+                recovery_ok = had_ok; recovery_refused = had_refused;
+            }
+            start_confirm_due = confirm_due;
             run_active = was_run; run_confirmed = was_confirmed; turn_open = was_turn; tts_expected = was_tts;
             /* A live speech turn can wait for its own RUN_START. A passive wake run relies on RUN_END to retry. */
             if (was_restarting && stt_run) break;
@@ -2449,25 +2492,35 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) refused = 1;
         if (start_abandoned) {
             start_abandoned--;
-            if (refused) fprintf(stderr, "pipeline: ignored late start refusal\n");
+            if (refused) {
+                recovery_refused++;
+                if (awaiting_run_start()) defer_start_refusal();
+                else fprintf(stderr, "pipeline: ignored late start refusal\n");
+            } else recovery_ok++;
             break;
         }
         if (!start_in_flight) {
             if (refused) fprintf(stderr, "pipeline: ignored unsolicited start refusal\n");
             break;
         }
+        int was_recovering = start_recovering, had_ok = recovery_ok != 0;
+        long long confirm_due = recovery_refused ? start_confirm_due : 0;
         clear_start_ack();
         if (start_queued) {
-            if (refused) clear_cancelled();
+            if (refused && !had_ok) clear_cancelled();
             flush_queued_start();
         } else if (refused) {
-            if (core_voice_is(&proto_esphome) && run_active && !run_confirmed) fail_refused_start();
-            else {
+            if (awaiting_run_start()) {
+                if (was_recovering && had_ok) {
+                    start_confirm_due = confirm_due;
+                    defer_start_refusal();
+                } else fail_refused_start();
+            } else {
                 clear_cancelled();
                 if (core_voice_is(&proto_esphome)) core_clear_abort();
                 fprintf(stderr, "pipeline: ignored stale start refusal\n");
             }
-        }
+        } else start_confirm_due = confirm_due;
         break;
     }
     case VA_AUDIO:

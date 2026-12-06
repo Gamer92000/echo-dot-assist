@@ -4996,6 +4996,7 @@ static void *capture_thread(void *arg)
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) { arb_due = 0; if (arb_decide()) answer(arb_from, 1); else { afe_done(); wake_tell("answered_elsewhere"); } }    /* after this block went out live */
 
         pthread_mutex_lock(&core_lock);
+        if (voice == &proto_esphome) esphome_tick();
         if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING)) {
             time_t now = time(NULL);
             long long active = atomic_load(&tts_active_ms);
