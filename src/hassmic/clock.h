@@ -24,5 +24,10 @@ int  clock_zone_info(char *zone, size_t cap, const char **how, char cc[3][3]);  
  * 0, 0 or out of range: none.  Any lock may be held. */
 void clock_home(double lat, double lon);
 void clock_home_expect(void);                   /* zone.home asked for: the zone waits up to 2 s for it (once a run) */
-int  clock_synced(void);                        /* root set the clock from Home Assistant since boot */
+int  clock_synced(void);                        /* root set the clock since boot, from Home Assistant or NTP */
+int  clock_ha(void);                            /* root set it from Home Assistant since boot (its keyed link) */
+/* an NTP server's time (sntp.c), right at CLOCK_BOOTTIME boot_cs (centiseconds), handed to root as Home Assistant's
+ * is, marked "ntp": 0 handed, 1 not (Home Assistant's time stands), 2 not yet (Home Assistant's waits for root to
+ * take it), -1 failed */
+int  clock_from_ntp(uint32_t epoch, long long boot_cs);
 #endif

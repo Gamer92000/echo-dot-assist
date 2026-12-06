@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/lib/device.sh; device_load adb
-[ "$INSTALL" != cannoli-ubi ] || die "Cannoli uses a UBI/SquashFS firmware ZIP: see devices/cannoli/README.md. This ext4 installer cannot install or uninstall it."
+[ "$INSTALL" != cannoli-ubi ] || die "The $MODEL_NAME uses a UBI/SquashFS firmware image, rooted by firebreak with this port's layer: see devices/$DEVICE/README.md. This ext4 installer cannot install or uninstall it."
 . scripts/lib/build.sh
 [ "$INSTALL" = boot ] && exec sh scripts/install-boot.sh "$@"         # checkers: no A/B, the policy in boot.img
 case "$INSTALL" in twrp-ab|running) ;; *) die "$DEVICE installs with INSTALL=$INSTALL, which this script does not do ($DDIR/README.md)";; esac

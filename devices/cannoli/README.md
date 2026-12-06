@@ -161,6 +161,12 @@ What you do, and what it does, in order:
 The Dot then runs this port on rooted stock Fire OS with TWRP in slot B. `--force` skips the
 questions.
 
+No button is pressed at any point: firebreak catches the boot loader in the second after
+power-on. So a Dot whose buttons no longer work installs the same way (a heat-damaged one did,
+2026-12-01, [issue #289](https://github.com/Gamer92000/echo-dot-assist/issues/289)). Once it runs,
+its settings page still asks for the action button to let a browser in; another Echo of the same
+home can vouch for a browser instead (the page does that by itself when it is open on one).
+
 A run that stops is resumed by running the same command again; it carries on from wherever the Dot
 is, and rewrites what it was writing. If it says the Dot showed nothing for ten minutes, run it
 again too: that starts the Dot in its boot loader and puts TWRP back.
@@ -296,8 +302,10 @@ light sensor, Wi-Fi motion, the wake word and echo cancellation in a room, and t
 stock ring after the BL2 step above, Home Assistant's light, settings-page designs and the ring
 live, frame by frame ([PLAN.md](../../PLAN.md) has the log). The image firebreak makes from the
 same stock with a layer holds the same files with the same modes and labels, and the same policy
-rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Open: Bluetooth
-audio, the volume curve (the Dot 2's stands in), guided setup.
+rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Bluetooth
+audio from a phone works (a user's Dot 5, issue #309: an iPhone over AAC, 19 minutes with a pause,
+no dropouts). Open: playing to a Bluetooth speaker, the volume curve (the Dot 2's stands in),
+guided setup.
 
 Updates never touch the read-only system image, so a broken update cannot brick the Echo. If a
 new version works but cuts the Echo off the network, the Echo steps back by itself: after two

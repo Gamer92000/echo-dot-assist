@@ -3,7 +3,8 @@
 Echos in one network, the kitchen one with a stand-in front end (HASSMIC_FAKE_AFE, audio_file.c) that answers after
 250 ms, then after 900 ms.  The capture goes on meanwhile (on an Echo Show 5 it stood still and lost what was said),
 the claim carries the front end's score once it is in, the mic stream's after 500 ms without it, a reading left
-behind ends the front end's utterance state again, and with arbitration off nothing is read."""
+behind ends the front end's utterance state again, and with arbitration off it is still read, for the talker's beam
+(issue #22), but not waited for."""
 import asyncio, os
 from arbecho import LEAD_IN, Echo, HA, check, until, start, run
 
@@ -32,13 +33,18 @@ async def main():
     check(ahead is not None and 4096 + 3 * 1600 <= ahead <= 4096 + 12 * 1600, f"the capture went on while the front end was read: {ahead} bytes ahead of the live stream")
     a.end_pipeline(); await asyncio.sleep(0.5)
 
-    # arbitration off: no round, so the front end is not asked at all (it was before: a reading for nothing)
+    # arbitration off: no round, yet the front end is read: only that reading makes libasp report the talker's beam,
+    # which turns the listening ring (issue #22).  Not waited for: the claim, a log line, goes before its 250 ms are up
     await a.arbitrate(False)
-    n, na = a.text().count("front end: voice energy"), len(a.starts)
+    na, at = len(a.starts), len(a.text())
     a.wake()
-    ok = await until(lambda: len(a.starts) == na + 1, 3)
-    check(ok and "arbitration off" in a.text() and a.text().count("front end: voice energy") == n, "arbitration off: answered without asking the front end")
-    a.end_pipeline(); await asyncio.sleep(0.5)
+    ok = await until(lambda: len(a.starts) == na + 1 and "front end: voice energy" in a.text()[at:], 3)
+    t = a.text()[at:]
+    check(ok and 0 <= t.find("arbitration off") < t.find("front end: voice energy"), "arbitration off: answered at once, the front end read beside it")
+    a.end_pipeline()
+    ok = await until(lambda: "front end: stream stopped" in a.text()[at:], 2)
+    check(ok, "  its utterance state ended with the run")
+    await asyncio.sleep(0.5)
     await a.arbitrate(True)
     ok = await until(lambda: b.st("arbitration_peers") == 1, 5)
     check(ok, "arbitration on again")
