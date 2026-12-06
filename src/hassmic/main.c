@@ -264,6 +264,7 @@ static atomic_int flush_playback, alarm_on;   /* barge-in: drop queued TTS; a fi
 static atomic_int busy;                             /* state != IDLE, for threads without the lock (the ring pauses) */
 static atomic_int tts_on, music_on;                 /* something plays: the wake word model lowers its threshold then.
                                                     * music_on: a bit per music source (1 << its number) */
+static atomic_llong tts_active_ms;                  /* accepted PCM or a completed speaker write */
 
 /* The music sources (core.h struct music_source), in the order they joined: main() has Bluetooth's join first, then
  * Sendspin's, which is the action button's order.  A slot is written once, before the count that makes it visible: a
@@ -3155,6 +3156,7 @@ static void *playback_thread(void *arg)
                     play_frames += (long long)frames;
                 }
                 if (play_write(pcm, len) < 0) { play_close(0); open = 0; }
+                else atomic_store(&tts_active_ms, mono_ms());
                 off += len;
             }
             if (open && atomic_load(&flush_playback)) { play_close(0); open = 0; }
@@ -3216,7 +3218,9 @@ int core_tts_begin(unsigned rate, unsigned channels, int media)
 int core_tts_data(const void *pcm, size_t len)
 {
     if (!len || atomic_load(&flush_playback)) return 0;
-    return q_push(Q_DATA, 0, 0, 0, pcm, len);
+    int result = q_push(Q_DATA, 0, 0, 0, pcm, len);
+    if (!result) atomic_store(&tts_active_ms, mono_ms());
+    return result;
 }
 void core_tts_end(void)
 {
@@ -4953,12 +4957,18 @@ static void *capture_thread(void *arg)
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) { arb_due = 0; if (arb_decide()) answer(arb_from, 1); else { afe_done(); wake_tell("answered_elsewhere"); } }    /* after this block went out live */
 
         pthread_mutex_lock(&core_lock);
-        if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING) &&
-            time(NULL) - state_since > PIPELINE_TIMEOUT) {
-            fprintf(stderr, "pipeline timeout\n");
-            req_ending(PLUGIN_REQEND_TIMEOUT);
-            if (voice == &proto_esphome) esphome_turn_timeout();
-            core_pipeline_finish();
+        if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING)) {
+            time_t now = time(NULL);
+            /* Remote wake can keep the request listening while the same duplex reply continues to play. */
+            if (voice_duplex() && wyoming_reply_open() && !atomic_load(&flush_playback) &&
+                (mono_ms() - atomic_load(&tts_active_ms) < 2000 || core_tts_queued() > 0))
+                state_since = now;
+            if (now - state_since > PIPELINE_TIMEOUT) {
+                fprintf(stderr, "pipeline timeout\n");
+                req_ending(PLUGIN_REQEND_TIMEOUT);
+                if (voice == &proto_esphome) esphome_turn_timeout();
+                core_pipeline_finish();
+            }
         }
         pthread_mutex_unlock(&core_lock);
     }

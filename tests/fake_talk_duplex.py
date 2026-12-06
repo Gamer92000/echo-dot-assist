@@ -543,6 +543,37 @@ async def dual_queued_remote_wake():
     print("ok   -Y -D: a detection in the first clip leaves the second clip free to end the turn")
 
 
+async def dual_active_reply_past_timeout():
+    with echo("-Y", "127.0.0.1", "-D", "-w", "remote") as (_, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            await client.write_event(Detection(name="alexa").event())
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
+            await client.write_event(Detection(name="alexa").event())
+            assert await until(lambda: logged(log, "speaking -> listening", secs=0)), "remote wake missed the reply"
+
+            pcm = b"\1\0" * (RATE // 5)
+            chunk = AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event()
+            played = asyncio.create_task(receive(client, "played", reject="error", timeout=40))
+            try:
+                for _ in range(165):                         # keep the same reply open for another 33 seconds
+                    await client.write_event(chunk)
+                    await asyncio.sleep(0.2)
+                assert not logged(log, "pipeline timeout", secs=0), "the watchdog cut the active reply"
+                await client.write_event(chunk)
+                await client.write_event(AudioStop().event())
+                await played
+                assert os.path.getsize(play) == len(pcm) * 167, "the open reply lost audio past the timeout"
+            finally:
+                if not played.done():
+                    played.cancel()
+                    with contextlib.suppress(asyncio.CancelledError): await played
+    print("ok   -Y -D: remote wake keeps an active open reply playing past 30 seconds")
+
+
 async def paused_playback(secondary):
     with echo(*wyoming_args(duplex=False, secondary=secondary), "-w", "remote") as (_, play, _):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
@@ -1221,6 +1252,7 @@ async def main():
     await handback_after_audio_burst(disconnect=False)
     await handback_after_audio_burst(disconnect=True)
     await dual_queued_remote_wake()
+    await dual_active_reply_past_timeout()
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
     await pause_standalone_reply(duplex=False)
