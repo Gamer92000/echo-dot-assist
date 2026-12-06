@@ -529,6 +529,28 @@ async def dual_refusal_while_yielded():
     print("ok   -Y: a refused start while Wyoming owns voice leaves the next ESPHome turn clear to fail")
 
 
+async def dual_esphome_button_startup_error():
+    with echo("-Y", "127.0.0.1", "-w", "remote") as (proc, _, log):
+        async with esphome_voice() as (ha, starts, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            await sync(ha)
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            assert not logged(log, "voice: wyoming", secs=0), "Wyoming took voice before the button turn failed"
+
+            # The cancelled wake run sends no terminal event. This error is from the replacement ASR turn.
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-provider-missing"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await receive(client, "run-pipeline", timeout=1.5)
+            assert logged(log, "voice: wyoming", secs=0), "the failed button turn kept voice"
+    print("ok   -Y: an ASR startup error releases voice without a cancelled wake RUN_END")
+
+
 def esphome_ignored():
     """-D is Wyoming only: under ESPHome hassmic says so at start"""
     with echo("-P", "esphome", "-D") as (proc, play, log):
@@ -1914,6 +1936,7 @@ async def main():
                          esphome_missing_start_ack(late_refusal=True, port=PORT + 4))
     await esphome_buffered_start_audio()
     await dual_refusal_while_yielded()
+    await dual_esphome_button_startup_error()
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
