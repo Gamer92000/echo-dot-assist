@@ -1390,6 +1390,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     }
     if (!core_voice_is(&proto_esphome) || atomic_exchange(&media_busy, 1)) {
         log_private("media: busy, dropped %s", url1);
+        if (is_reply) reply_failed();
         if (announce) send_announce_finished(resp_fd, 0);
         free(job); return;
     }
@@ -1761,9 +1762,8 @@ void esphome_voice_yield(void)
 
 void esphome_turn_timeout(void) { turn_open = 0; }
 
-/* The wake word cut the reply and its run goes on as the request (main.c core_remote_wake).  The fetch ends on the flush
- * only after its read: a streamed reply's next chunk can be seconds away (SO_RCVTIMEO 15 s), and the cut's Q_STOP with
- * it, meanwhile no other reply can start (media_busy).  Its socket shut, as cancel() does, it ends at once */
+/* Wake, barge-in or stop cut the reply. Shut down the fetch so it can queue Q_STOP without waiting for the next chunk
+ * or the socket's receive timeout. */
 static void reply_cut(void)
 {
     if (media_cur && media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
@@ -1945,6 +1945,7 @@ static void media_stop_early(void)
     if (job->announce) finish_announcement(0);
     media_is_reply = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
+    if (job->is_reply) reply_failed(); else core_cancel_follow_up();
     core_pipeline_finish();
 }
 
@@ -1968,7 +1969,12 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
      * after it until hassmic restarted.  Such a job is let go of instead */
     if (has_cmd && cmd == MP_CMD_STOP && media_playing) {
         if (media_cur && !media_cur->began) media_stop_early();
-        else { announce_ok = 0; core_cancel_follow_up(); core_tts_flush(); }
+        else {
+            announce_ok = 0;
+            if (media_is_reply || turn_open) reply_failed(); else core_cancel_follow_up();
+            core_tts_flush();
+            reply_cut();
+        }
     }
     if (has_cmd && cmd == MP_CMD_STOP) core_alarm_stop("media player stop");     /* as "Stop ringing" does, for automations */
     /* what a music plugin plays (4.7): Home Assistant's media player is its remote as the button is.  Sendspin's and a

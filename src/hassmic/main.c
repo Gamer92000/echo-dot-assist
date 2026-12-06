@@ -1160,6 +1160,12 @@ static void wake_tell(const char *event)       /* any thread but the lock's hold
     pthread_mutex_lock(&core_lock); wake_told(event); pthread_mutex_unlock(&core_lock);
 }
 
+static void cut_reply(void)        /* lock held */
+{
+    core_tts_flush();
+    if (voice->reply_cut) voice->reply_cut();
+}
+
 /* lock held.  Home Assistant heard the wake word in the stream (-w remote, wake word engine "homeassistant"): what the
  * Echo does on a wake word of its own, the sound, the ring and the front end's utterance state */
 void core_remote_wake(void)
@@ -1181,8 +1187,7 @@ void core_remote_wake(void)
             /* Start listening now so STT_START, VAD end and RUN_END can reach the request before the cut's Q_STOP. */
             fprintf(stderr, "barge-in\n");
             wake_cut_ms = mono_ms();
-            atomic_store(&flush_playback, 1);
-            if (voice->reply_cut) voice->reply_cut();
+            cut_reply();
         }
     }
     run_wake = 1;
@@ -1963,7 +1968,7 @@ static void trigger(int touch, uint64_t from)
          * cut as stop_word would have cut it, and no run follows */
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
-        if (duplex_session_open()) core_tts_cut_queued(); else atomic_store(&flush_playback, 1);
+        if (duplex_session_open()) core_tts_cut_queued(); else cut_reply();
     } else if (state == SPEAKING &&
                (duplex_session_open() || (voice_duplex() && atomic_load(&streaming) && !touch))) {
         /* An open duplex reply can span the whole session. Cutting it would keep playback flushed until audio-stop. */
@@ -1979,7 +1984,7 @@ static void trigger(int touch, uint64_t from)
         fprintf(stderr, "barge-in\n");
         wake_cut_ms = mono_ms();
         barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
-        atomic_store(&flush_playback, 1);   /* playback thread drops TTS up to audio-stop, then we restart */
+        cut_reply();                       /* playback thread drops TTS up to the reply's end, then we restart */
     }
     pthread_mutex_unlock(&core_lock);
 }
@@ -2045,7 +2050,7 @@ static void stop_word(void)
         fprintf(stderr, "stop: reply cut\n");
         barge_in = 0;
         atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-        if (duplex_session_open()) core_tts_cut_queued(); else atomic_store(&flush_playback, 1);
+        if (duplex_session_open()) core_tts_cut_queued(); else cut_reply();
     } else if (state == LISTENING && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         fprintf(stderr, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */

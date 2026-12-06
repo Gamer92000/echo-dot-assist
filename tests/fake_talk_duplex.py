@@ -1173,26 +1173,30 @@ async def esphome_wav_announcements():
             assert result.success and os.path.getsize(play) - before == 9600, "a streaming length marker truncated the WAV"
             print("ok   ESPHome: a streaming WAV with an unknown length plays through EOF")
 
-            for via_media_player in (True, False):
+            for action in ("media stop", "the stop word", "the button"):
                 before = os.path.getsize(play)
                 async with asyncio.TaskGroup() as tasks:
                     stopped = tasks.create_task(ha.send_voice_assistant_announcement_await_response(
                         base + "/staged.wav", 6, start_conversation=True))
                     try:
                         assert await until(lambda: os.path.getsize(play) > before), "the staged announcement did not play"
-                        if via_media_player:
+                        if action == "media stop":
                             ha.media_player_command(media.key, command=MediaPlayerCommand.STOP)
-                            await sync(ha)
                         else:
-                            proc.send_signal(signal.SIGHUP)
-                            assert await until(lambda: logged(log, "stop: reply cut", secs=0))
+                            proc.send_signal(signal.SIGHUP if action == "the stop word" else signal.SIGUSR2)
+                        # The server is still holding the remainder of the WAV when completion arrives.
+                        result = await asyncio.wait_for(stopped, 1.5)
                     finally:
                         release.set()
                 release.clear()
+                assert not result.success, "interrupted playback reported success"
+                if action == "the button":
+                    assert await asyncio.wait_for(starts.get(), 1) == 1, "the cut did not start the button turn"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
                 await sync(ha)
-                assert not stopped.result().success and starts.empty(), "stopped playback succeeded or opened its follow-up"
-                method = "media stop" if via_media_player else "the stop word"
-                print(f"ok   ESPHome: {method} ends an announcement without success or follow-up")
+                assert starts.empty(), "interrupted playback opened its follow-up"
+                print(f"ok   ESPHome: {action} ends playback promptly while the server is holding the stream")
 
 
 async def esphome_voice_sender_scope():
@@ -1291,6 +1295,68 @@ async def failed_assist_reply(feed_failure):
             await receive(client, "run-pipeline")
     order = "a queue failure after INTENT_END" if feed_failure else "a speaker-open failure before INTENT_END"
     print(f"ok   -Y: {order} gives voice to Wyoming without an Assist follow-up")
+
+
+async def early_stopped_assist_reply():
+    requested, release = threading.Event(), threading.Event()
+
+    class HeldHeaders(Handler):
+        def do_GET(self):
+            requested.set()
+            if release.wait(timeout=5): super().do_GET()
+
+    with echo("-P", "esphome") as (proc, play, _), media_server(HeldHeaders) as base:
+        async with esphome_voice() as (ha, starts, _):
+            entities, _ = await ha.list_entities_services()
+            media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
+            follow_up = {"continue_conversation": "1"}
+            try:
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/reply.wav"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, follow_up)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                assert await until(requested.is_set), "Assist did not fetch its reply"
+                ha.media_player_command(media.key, command=MediaPlayerCommand.STOP)
+                await sync(ha)
+                assert starts.empty(), "stopping the pending fetch opened an Assist follow-up"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, follow_up)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert starts.empty(), "a late INTENT_END opened an Assist follow-up after the stop"
+                assert not os.path.exists(play), "the stopped fetch wrote to the speaker"
+            finally:
+                release.set()
+    print("ok   ESPHome: stopping an Assist reply before its HTTP headers drops the follow-up")
+
+
+async def busy_assist_reply():
+    with echo("-P", "esphome") as (proc, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, _):
+            dashboard = APIClient("127.0.0.1", PORT, None)
+            await dashboard.connect(login=True)
+            try:
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                url = base + "/reply.wav"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": url})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "question"})
+                await sync(ha)
+
+                async with asyncio.TaskGroup() as tasks:
+                    active = tasks.create_task(dashboard.send_voice_assistant_announcement_await_response(base + "/active.wav?s=3", 5))
+                    assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "the announcement did not play"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    assert await until(lambda: logged(log, "media: busy, dropped " + url, secs=0)), "Assist's reply was not rejected as busy"
+                assert active.result().success and os.path.getsize(play) == 3 * 48000 * 2
+                await sync(ha)
+                assert starts.empty(), "the dropped reply opened a follow-up when the announcement ended"
+            finally:
+                await dashboard.disconnect()
+    print("ok   ESPHome: a busy speaker drops the Assist reply and its follow-up")
 
 
 async def esphome_thinking_timeout(secondary, early_button=False, port=PORT):
@@ -1757,6 +1823,8 @@ async def main():
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)
     await failed_assist_reply(feed_failure=False)
+    await early_stopped_assist_reply()
+    await busy_assist_reply()
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4), esphome_thinking_timeout(secondary=True))
     await esphome_thinking_timeout(secondary=True, early_button=True)
     await dual_mute_during_startup()
