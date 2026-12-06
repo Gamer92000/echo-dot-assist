@@ -203,6 +203,7 @@ static int stt_run;                     /* lock held: the run asked for starts a
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[1024];              /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
+static int announce_fd = -1;            /* lock held: connection that requested the announcement */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -1159,11 +1160,26 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
 
 struct media_job {
     char url[2][1024]; int announce, start_conversation, media;     /* media: play_media, at the main volume */
+    int announce_fd;                    /* lock held: the requester, or -1 if disconnected */
     int fd, aborted;                    /* lock held.  aborted: let go of by cancel() or media_stop_early(), which set
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
 };
+
+static void send_announce_finished(int fd, int success)
+{
+    if (fd < 0) return;
+    PB(b, 8); pb_uint(&b, 1, success != 0);
+    send_to(fd, VA_ANNOUNCE_FINISHED, &b);
+}
+
+static void finish_announcement(int success)
+{
+    send_announce_finished(announce_fd, success);
+    announcing = 0; announce_fd = -1;
+    announce_done();
+}
 
 static void send_mp_state(void)         /* lock held */
 {
@@ -1324,7 +1340,7 @@ static void *media_thread(void *arg)
     if (media_cur == job) media_cur = NULL;
     if (job->announce) {
         if (job->start_conversation && ok) core_restart_after();
-        if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
+        if (!began) finish_announcement(0);
     }
     if (!began) { media_playing = 0; send_mp_state(); atomic_store(&media_busy, 0); core_pipeline_finish(); }
     else core_tts_end();                /* played() below finishes the job once the audio is out */
@@ -1335,24 +1351,33 @@ static void *media_thread(void *arg)
 
 /* lock held.  url0 = optional chime, url1 = the media.  media: music, at the music volume (main.c); else speech, at the
  * replies' (separate volumes) */
-static void media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media)
+static void media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media, int resp_fd)
 {
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
-    if (!job) return;
+    if (!job) { if (announce) send_announce_finished(resp_fd, 0); return; }
     if (!core_voice_is(&proto_esphome) || atomic_exchange(&media_busy, 1)) {
         log_private("media: busy, dropped %s", url1);
-        if (announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); }
+        if (announce) send_announce_finished(resp_fd, 0);
         free(job); return;
     }
     if (!is_reply && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->fd = -1;
+    job->announce_fd = announce ? resp_fd : -1;
     media_cur = job;
-    announcing = announce; media_playing = 1; send_mp_state();
+    announcing = announce; announce_fd = job->announce_fd;
+    media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
     log_private("media: %s%s", announce ? "announce " : "", url1);
-    pthread_create(&t, NULL, media_thread, job); pthread_detach(t);
+    int error = pthread_create(&t, NULL, media_thread, job);
+    if (!error) { pthread_detach(t); return; }
+    fprintf(stderr, "media: could not start fetch: %s\n", strerror(error));
+    if (announce) finish_announcement(0);
+    media_cur = NULL; media_playing = 0; send_mp_state();
+    atomic_store(&media_busy, 0);
+    free(job);
+    core_pipeline_finish();
 }
 
 /* ---------------------------------------------------------------- bluetooth proxy
@@ -1704,7 +1729,7 @@ static void reply_cut(void)
 
 static void played(void)
 {
-    if (announcing) { PB(b, 8); pb_uint(&b, 1, 1); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
+    if (announcing) finish_announcement(1);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
     if (!turn_open) tts_expected = 0;           /* a late TTS_END for an open turn must not fetch the same reply again */
@@ -1770,7 +1795,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
     case EV_TTS_END:
-        if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0); }
+        if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0, reply_fd); }
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
@@ -1851,8 +1876,12 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
     }
     /* Do not disturb drops announcements (reported as not played), but not the one we asked for ourselves: a Bluetooth
      * connection message answers something the user just did, as stock's does. */
-    if (core_dnd(-1) && !bt_asked_ms) { log_private("media: do not disturb, dropped announcement %s", media); PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); return; }
-    media_start(pre, media, 1, conv, 0, 0);
+    if (core_dnd(-1) && !bt_asked_ms) {
+        log_private("media: do not disturb, dropped announcement %s", media);
+        send_announce_finished(reply_fd, 0);
+        return;
+    }
+    media_start(pre, media, 1, conv, 0, 0, reply_fd);
 }
 
 /* Lock held.  The media player's stop before the job's audio began (on_mp_command): it is let go of as cancel() does,
@@ -1868,7 +1897,7 @@ static void media_stop_early(void)
     job->aborted = 1;
     if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
     media_cur = NULL;
-    if (job->announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
+    if (job->announce) finish_announcement(0);
     media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
     core_pipeline_finish();
@@ -1901,7 +1930,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
      * phone's stay theirs (Music Assistant, the phone), as before */
     if (has_cmd && (cmd == MP_CMD_STOP || cmd == MP_CMD_PAUSE || cmd == MP_CMD_PLAY))
         plugin_music_ha(cmd == MP_CMD_STOP ? PM_MCMD_STOP : cmd == MP_CMD_PAUSE ? PM_MCMD_PAUSE : PM_MCMD_RESUME);
-    if (has_url && url[0]) media_start("", url, 0, 0, 0, !announcement);
+    if (has_url && url[0]) media_start("", url, 0, 0, 0, !announcement, -1);
     if (has_cmd && !has_url) send_mp_state();
 }
 
@@ -2379,6 +2408,8 @@ static void serve(int fd)
 done:
 
     pthread_mutex_lock(&core_lock);
+    if (announce_fd == fd) announce_fd = -1;
+    if (media_cur && media_cur->announce_fd == fd) media_cur->announce_fd = -1;
     clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; n = 0;
     ble_update();
     if (!ble_subscribers()) {                           /* nobody left to use them */

@@ -8,6 +8,7 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerInfo, VoiceAssistantEventType as Ev
+from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceFinished
 from esphome_common import Handler, sync, until
 from webclient import Browser, wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
@@ -976,6 +977,46 @@ async def dual_esphome_media():
     print("ok   -Y: handover waits for RAM-only announcements and follow-ups, then rejects ESPHome speaker requests")
 
 
+async def esphome_announcement_routing():
+    with echo("-Y", "127.0.0.1") as (_, play, log), media_server() as base:
+        async with esphome_voice() as (ha, _, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            dashboard = APIClient("127.0.0.1", PORT, None)
+            await dashboard.connect(login=True)
+            ha_finishes = []
+            remove_callback = ha._get_connection().add_message_callback(ha_finishes.append, (VoiceAssistantAnnounceFinished,))
+            try:
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert logged(log, "voice: wyoming", secs=0)
+                result = await dashboard.send_voice_assistant_announcement_await_response(base + "/blocked.wav", 2)
+                assert not result.success, "Wyoming let the dashboard use the speaker"
+                await sync(ha)
+                assert not ha_finishes, "the Wyoming rejection went to the voice subscriber"
+
+                await client.write_event(PauseSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                async with asyncio.TaskGroup() as tasks:
+                    active = tasks.create_task(ha.send_voice_assistant_announcement_await_response(base + "/active.wav?s=3", 6))
+                    assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+                    result = await dashboard.send_voice_assistant_announcement_await_response(base + "/busy.wav", 2)
+                    assert not result.success, "the dashboard interrupted the active announcement"
+                    await sync(ha)
+                    assert not ha_finishes and not active.done(), "the busy rejection completed the active announcement"
+                assert active.result().success and os.path.getsize(play) == 3 * 48000 * 2
+
+                before = os.path.getsize(play)
+                result = await dashboard.send_voice_assistant_announcement_await_response(base + "/idle.wav", 3)
+                assert result.success and os.path.getsize(play) - before == 48000
+                await sync(ha)
+                assert [reply.success for reply in ha_finishes] == [True], "the dashboard completion went to the voice subscriber"
+            finally:
+                remove_callback()
+                await dashboard.disconnect()
+    print("ok   ESPHome: busy rejections and successful announcements go to their own requesters")
+
+
 async def esphome_voice_sender_scope():
     with echo("-P", "esphome") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, audio):
@@ -1490,6 +1531,7 @@ async def main():
     await pause_queued_audio(consecutive=True)
     await listener_retry()
     await dual_esphome_media()
+    await esphome_announcement_routing()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await esphome_thinking_timeout(secondary=False)
