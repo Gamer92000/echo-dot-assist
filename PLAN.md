@@ -182,6 +182,13 @@ Run in this order. Each step says what it proves.
       with the same chain (LIPC handler -> setter 0x18ce0 -> beam task -> onBeamIndex, LedDevice turn, one-animation
       pass-through); every libasp.so sends `beam_index`. Not yet seen with a real wake word: that Dot 2 was muted. Stock's limits stay: a second animation (a
       ringing timer, DND) leaves the ring unturned.
+      An Echo alone (2026-11-26, Dot 3): libasp sends `beam_index` only when it is told where the wake word was
+      (`LASP_CMD_SET_WAKEWORD_METADATA`, then a read of `LASP_CMD_REQUEST_ARBITRATION_JSON`), which hassmic did only in
+      an arbitration round. Without a peer BeamDirection was -1 after boot, then 1 for good (143 reads over 90 s, three
+      wake words from opposite sides, no lasp event). The two commands by hand: a `beam_index` each (5, 3, 3), the
+      mixer logging "Selected Beam Number" and "SNR at WW". Now also without a round and in Kiosk mode (`afe_beam`, not waited for:
+      `ring_tick` turns the open ring ~150 ms later); the ring then followed the talker. The four microphones
+      recorded raw from TDM_Capture (mixer stopped, 4 ch S32 16 kHz) were all alive, within 1.6 dB.
 - [x] Buttons: `getevent -l /dev/input/event3` works beside `acebuttond`; volume keys not handled twice — volume, action and mute buttons verified; mute comes from `/dev/input/event1`
 - [x] Barge-in acoustically: the detector hears "Alexa" while speech plays on the `TTS` stream (4/4 on the device, also during HA's own
       reply), so neither the mixer nor the AEC is in the way. It was ignored because `barge_in` doubled as "already being cut" and as
@@ -833,7 +840,7 @@ Run in this order. Each step says what it proves.
       (always sent); 1.16 (proxy acks) not taken. aioesphomeapi 46.4.1 -> 46.25.0 (HA 2026.11's) for the tests.
       Not implemented: PIN pairing (CPace: SHA-512 + Elligator2) → refused with `pair/abort method_not_supported`;
       metadata/artwork roles (no display). Installed and in daily use. Missing: listening test against another synced player in the
-      same room (trim with MA's static delay); an absolute measurement per model in place of the one 70 ms: the station and the results in `docs/sendspin-latency.md`; the station built (Pi 4 + INMP441, `tools/latency-station/`), its clock tie -0.03 ppm against CLOCK_MONOTONIC_RAW; first runs 2026-12-02: the Dot 5 plays 40.4 ms early at 20 cm (std 0.42 ms; the INMP441's group delay 17.2/fs = 358 µs from its datasheet taken off), its own latency ~30 ms against the 70 ms assumed (a 10 cm run's -18 ms was a peak inside a search window that began 20 ms early, after the direct sound); three more at 10 cm: -44.5, -46.4, -37.1 ms, each run's result minus its mixsteer reference -24.95 ± 0.55 ms at both distances: the reference moves by ~10 ms per stream and the sound with it, so the Dots' music queue should be the mixer's count (the reference a correction), and the Dot 5's output latency after that count is ~45 ms.  Built 2026-12-02: `board.music_latency_ms` (cannoli 45), mixsteer.h's `absolute` (the model steered onto the count from the reading that takes the mean, the same 20 s follower; held as before where unmeasured); `make unit-mixsteer` with the mixer's pickup 0/10/22 ms: held 0/10.3/22.1 ms off, onto the count 65.0/65.1/65.0 (K + half a block, whatever the pickup).  Checked on the Dot 5 with the station's page (2026-12-02, 6 runs x 30 chirps at 10 and 20 cm, 70 s of stream first): +0.88 ms, run medians +0.63..+0.90 and one +1.72 (before: -35.25 and -50.98 in one session), the distances +0.85/+0.90; cannoli's music_latency_ms 45 -> 46.  Pushed to the Dot 5 and the Dot 2 (unchanged there: not measured).  The Dot 2 the same day with the station (6 runs, 70 counted, the old mode): runs -28.43..-39.56 ms, 11 ms apart, each run's std 0.03-0.69: the same per-stream offset.  Then, the maintainer's decision: steered onto the count on every mixer model (audio_mixer.c ms_reset absolute 1), measured or not: one meaning for every measurement.  Not measured then, 70 standing in: biscuit, donut, radar, laser (the mixer; measured 2026-12-02/03, below); the Android models (checkers, cronos, crown, athena, cupcake) count from their AudioTrack model, also 70 standing in.  The Show 5 with the station (2026-12-02): 133 ms late with 70 counted, runs 7.7 ms apart, each steady: the slots' count against AudioFlinger's 24 ms cycle (a ±8 ms sawtooth, the phase each stream's own) plus whatever AudioTrack and the HAL hold.  `src/tools/sltime.c` (AudioTrack::getTimestamp of the OpenSL player's track, found by its vtable inside libwilhelm's CAudioPlayer and the player as its callback's user data): six streams 162.1 ms behind the slots, each within 0.14 ms of the others' means, std 4.7 (the sawtooth).  Built 2026-12-03: `music_ahead_us` (audio.h), audio_android.c `t_queued_us`: timing from the timestamp, pacing still by the slots (paced by the timestamp the writer starved AudioTrack, whose first timestamp comes 5-200 ms after the start and only while fed); until it comes the slots + what the last stream was behind them + what its first timestamp added (within ±8 ms of the first timestamp on the Show 5); none in 1 s: the slots alone, logged.  Tried: waiting for the first timestamp with silence (80 ms more queued and still a drop), dropped.  hassmic streams on the Show 5: 153-165 ms behind the slots per stream, now followed; each stream still resyncs ~100 ms at its start (the pipeline deeper than the server's first lead).  athena: libaudioclient.so's AudioTrack, TrackPlayerBase's mAudioTrack at +52, a scan one level deeper; cronos: checkers' libwilhelm; crown, cupcake: their own builds, the symbols there: untried.  Measured with the timestamp (2026-12-03, the station, 70 counted, 6 runs x 30 chirps at 10 and 20 cm): -32.50 ms, run medians -32.32..-33.04 (five within 0.21 ms; before: 7.7 ms apart), the timestamp 160.2-163.2 ms behind the slots per stream; only the first stream after the restart resynced (-28.8 ms), none of the five after it; checkers' music_latency_ms 38.  The Echo 2 with the station (2026-12-03, the count followed, 70 counted, 6 runs x 30 chirps at 10 and 20 cm, 22 C): +51.68 ms late, run medians +50.65..+52.58 (10 cm +50.65/+51.53/+52.28, 20 cm +52.05/+51.50/+52.58), std 0.18-0.42 a run, the first run gliding +1.25 ms over its 30 s; radar's music_latency_ms 122.  The Dot 2 the same way (2026-12-03, 23 C): +24.58 ms late, run medians +24.09..+25.13 (10 cm +25.13/+24.40/+24.99, 20 cm +24.29/+25.08/+24.09; before the count was followed 11 ms apart), std 0.18-0.42 a run; biscuit's music_latency_ms 95.  The Dot 3 the same way (2026-12-03, the test Dot, 23 C): -9.75 ms early, run medians -9.05..-10.24 (10 cm -9.42/-9.52/-10.24, 20 cm -9.05/-9.92/-9.88), std 0.07-0.25 a run; donut's music_latency_ms 60.  The Echo 4 with the station (2026-12-02, on the build that followed the count, 22 C): +20.02 ms late, run medians +20.09/+20.33/+20.21 at 10 cm, +19.78/+19.76 at 20 cm (a sixth run's chirps outside its recording), std 0.11-0.20 a run; laser's music_latency_ms 90: every mixer model measured.  Not yet: the first stream after a start (nothing learnt: up to ~150 ms dropped at its start); cronos, crown, athena, cupcake untried, 70 standing in
+      same room (trim with MA's static delay); an absolute measurement per model in place of the one 70 ms: the station and the results in `docs/sendspin-latency.md`; the station built (Pi 4 + INMP441, `tools/latency-station/`), its clock tie -0.03 ppm against CLOCK_MONOTONIC_RAW; first runs 2026-12-02: the Dot 5 plays 40.4 ms early at 20 cm (std 0.42 ms; the INMP441's group delay 17.2/fs = 358 µs from its datasheet taken off), its own latency ~30 ms against the 70 ms assumed (a 10 cm run's -18 ms was a peak inside a search window that began 20 ms early, after the direct sound); three more at 10 cm: -44.5, -46.4, -37.1 ms, each run's result minus its mixsteer reference -24.95 ± 0.55 ms at both distances: the reference moves by ~10 ms per stream and the sound with it, so the Dots' music queue should be the mixer's count (the reference a correction), and the Dot 5's output latency after that count is ~45 ms.  Built 2026-12-02: `board.music_latency_ms` (cannoli 45), mixsteer.h's `absolute` (the model steered onto the count from the reading that takes the mean, the same 20 s follower; held as before where unmeasured); `make unit-mixsteer` with the mixer's pickup 0/10/22 ms: held 0/10.3/22.1 ms off, onto the count 65.0/65.1/65.0 (K + half a block, whatever the pickup).  Checked on the Dot 5 with the station's page (2026-12-02, 6 runs x 30 chirps at 10 and 20 cm, 70 s of stream first): +0.88 ms, run medians +0.63..+0.90 and one +1.72 (before: -35.25 and -50.98 in one session), the distances +0.85/+0.90; cannoli's music_latency_ms 45 -> 46.  Pushed to the Dot 5 and the Dot 2 (unchanged there: not measured).  The Dot 2 the same day with the station (6 runs, 70 counted, the old mode): runs -28.43..-39.56 ms, 11 ms apart, each run's std 0.03-0.69: the same per-stream offset.  Then, the maintainer's decision: steered onto the count on every mixer model (audio_mixer.c ms_reset absolute 1), measured or not: one meaning for every measurement.  Not measured then, 70 standing in: biscuit, donut, radar, laser (the mixer; measured 2026-12-02/03, below); the Android models (checkers, cronos, crown, athena, cupcake) count from their AudioTrack model, also 70 standing in.  The Show 5 with the station (2026-12-02): 133 ms late with 70 counted, runs 7.7 ms apart, each steady: the slots' count against AudioFlinger's 24 ms cycle (a ±8 ms sawtooth, the phase each stream's own) plus whatever AudioTrack and the HAL hold.  `src/tools/sltime.c` (AudioTrack::getTimestamp of the OpenSL player's track, found by its vtable inside libwilhelm's CAudioPlayer and the player as its callback's user data): six streams 162.1 ms behind the slots, each within 0.14 ms of the others' means, std 4.7 (the sawtooth).  Built 2026-12-03: `music_ahead_us` (audio.h), audio_android.c `t_queued_us`: timing from the timestamp, pacing still by the slots (paced by the timestamp the writer starved AudioTrack, whose first timestamp comes 5-200 ms after the start and only while fed); until it comes the slots + what the last stream was behind them + what its first timestamp added (within ±8 ms of the first timestamp on the Show 5); none in 1 s: the slots alone, logged.  Tried: waiting for the first timestamp with silence (80 ms more queued and still a drop), dropped.  hassmic streams on the Show 5: 153-165 ms behind the slots per stream, now followed; each stream still resyncs ~100 ms at its start (the pipeline deeper than the server's first lead).  athena: libaudioclient.so's AudioTrack, TrackPlayerBase's mAudioTrack at +52, a scan one level deeper; cronos: checkers' libwilhelm; crown, cupcake: their own builds, the symbols there: untried.  Measured with the timestamp (2026-12-03, the station, 70 counted, 6 runs x 30 chirps at 10 and 20 cm): -32.50 ms, run medians -32.32..-33.04 (five within 0.21 ms; before: 7.7 ms apart), the timestamp 160.2-163.2 ms behind the slots per stream; only the first stream after the restart resynced (-28.8 ms), none of the five after it; checkers' music_latency_ms 38.  The Echo 2 with the station (2026-12-03, the count followed, 70 counted, 6 runs x 30 chirps at 10 and 20 cm, 22 C): +51.68 ms late, run medians +50.65..+52.58 (10 cm +50.65/+51.53/+52.28, 20 cm +52.05/+51.50/+52.58), std 0.18-0.42 a run, the first run gliding +1.25 ms over its 30 s; radar's music_latency_ms 122.  The Dot 2 the same way (2026-12-03, 23 C): +24.58 ms late, run medians +24.09..+25.13 (10 cm +25.13/+24.40/+24.99, 20 cm +24.29/+25.08/+24.09; before the count was followed 11 ms apart), std 0.18-0.42 a run; biscuit's music_latency_ms 95.  The Dot 3 the same way (2026-12-03, the test Dot, 23 C): -9.75 ms early, run medians -9.05..-10.24 (10 cm -9.42/-9.52/-10.24, 20 cm -9.05/-9.92/-9.88), std 0.07-0.25 a run; donut's music_latency_ms 60.  The Echo 4 with the station (2026-12-02, on the build that followed the count, 22 C): +20.02 ms late, run medians +20.09/+20.33/+20.21 at 10 cm, +19.78/+19.76 at 20 cm (a sixth run's chirps outside its recording), std 0.11-0.20 a run; laser's music_latency_ms 90: every mixer model measured (brownie later, 2026-12-06: 47, its section).  Not yet: the first stream after a start (nothing learnt: up to ~150 ms dropped at its start); cronos, crown, athena, cupcake untried, 70 standing in
       **Sendspin 1.0 beside the 9.1.1 dialect (2026-10-26, GitHub issue #64).** MA 2.10.8 pins aiosendspin 10.2.1 (2.10.4 and
       2.10.6: 9.1.1), which implements spec 1.0 and tolerates the old wire with a warning per difference ("non-compliant
       client ...: client/hello declared player supported_commands, superseded by client/state", list-shaped
@@ -3808,7 +3815,8 @@ Run in this order. Each step says what it proves.
       `board.volume_curve` is required now: each board.c names one, `board_vol_dot2` (volcurve.c, measured on the Dot 2)
       standing in where none is measured, and `make unit-volcurve` prints a `todo` line per such model;
       devices/README.md "Volume curve" makes it part of porting.  Measured: biscuit (2026-10-17), checkers (2026-10-27),
-      laser (2026-11-28).  Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
+      laser (2026-11-28), brownie (2026-12-06, one unit, through the speaker in its own micRaw: volcurve.c).
+      Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
       cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
@@ -4823,7 +4831,10 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       Open:
       - the volume curve (the Dot 2's stands in): needs a measurement with a microphone beside it; ADC TLV320ADC5140
         (4-004c).
-      - Bluetooth audio both ways.
+      - Bluetooth audio both ways.  From a phone: works (2026-12-05, a user's Dot 5, issue #309, on
+        2026.11.19.221549: an iPhone over AAC, delay reporting and AVRCP; 19 minutes in two stretches with a pause
+        from the phone, 20 one-minute reports all "ran dry 0 times", longest packet gap 71 ms, buffer 142-169 ms,
+        source clock -32/+52 ppm; nothing heard).  To a speaker (`btout.c`, the mixer's `A2DPSourceConnect`): untried.
       - Wi-Fi motion: done (entry below), a walk past it and a night still to watch.
 
 - [x] **Cannoli's light ring: our animations and Home Assistant's light, 2026-11-15.**  The format (a background
@@ -7176,3 +7187,119 @@ Risks, in order: the public library and Amazon's driver differ in version (Phase
 timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel features NAT64 or the backbone router need
 (IPv6 multicast routing, NAT); Qorvo's EULA.
 
+## Brownie port — 2026-12-06
+
+See `devices/brownie/README.md`.  The Echo Dot 4 (B7W64E, the Kids Edition the same), worked out from the firmware
+alone (`update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin`, payload unpacked with
+tools/payload_dump.py, the SquashFS with unsquashfs, boot.img's FIT and its 14 device trees): no Dot 4 has run the
+port.  Since then firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
+Echo's TWRP with the layer, has put the port on it; then `stock` and the whole command from stock ran on it, and the
+port was set up there: all at the end of this section.
+
+What the firmware shows: laser's platform with cannoli's storage.  MT8512, kernel 4.9.77+ (its zImage a gzip stream,
+IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind btmtksdio v0.0.1.13 and
+`wlan_mt76x3_sdio`; `libmixerAPI.so` and `libpryon.so` byte-identical to laser's and cannoli's, the mixer daemon,
+`libasp.so` and PuffinApp builds of their own (`devices/brownie/probe.md5`); `fstab.mt8512` cannoli's but the names
+(NAND, UBI, a SquashFS system as root, A/B), U-Boot 2019.04 as a FIT with `hashed-nodes`: cannoli's route
+(firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
+
+- [x] **Builds.**  `make DEVICE=brownie all`; with `STUBS=1` every binary byte-identical (`devices/brownie/stubs`,
+      tools/mkstubs.sh).  Wi-Fi motion's module (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way): the driver is
+      laser's; `devices/brownie/kconfig` its IKCONFIG with LOCALVERSION "+", no stack protector and no trusted keys
+      (kernel.org's tree has no Amazon keys), vermagic `4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8` as the
+      stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
+      boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
+      kernel's.
+- [x] **The layer for any model firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
+      takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
+      `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
+      `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
+      `tests/overlay_test.py` packs a brownie bundle and refuses laser's, one without device.conf or LAYER=1, and an
+      unknown product.
+- [x] **The light ring on three drivers.**  The MP device tree has lp5036@31, is31fl3246@31 and aw21036@36, all
+      disabled: U-Boot enables the one the board has.  libacehal_led.so (`findLedDrvName`) takes the first of
+      led_mute_ring_config.json's `led_driver` list whose `ledmod_0/color` exists and writes "%d %d %d" per LED, as
+      laser's; `rgbTable` is per driver there.  `board.ring_led_chips` (the list, in stock's order) with a `%s` in
+      `ring_led_color`; ringlive.c `ringlive_chip` finds the one there, `ringlive_table` takes that driver's table
+      (`make unit-ringlive`).  No ledhven.
+- [x] **Calls from the firmware.**  The kernel's DAPM table (mt8512-afe-pcm, read out of the Image): DL6 -> I00/I01
+      -> O00/O01 -> PCM1 Playback, PCM1 Capture -> I02/I03 -> O02/O03 -> UL5, the machine driver's "HFP Out"/"HFP
+      In" on PCM1: cannoli's.  Stock's own calls record micHfp (libpjmedia-audiodev.so cannoli's).
+- [x] **Checked on the PC.**  The stock wake word: brownie's `pryon_test` under qemu-arm against its
+      own en-US ALEXA model (every file laser's byte for byte) took testdata/alexa_espeak.raw as Accept, 0.937 of
+      0.923, as on donut.  The light ring's set: `hassmic -G` (the host build with brownie's board.c) on brownie's
+      /system/etc made 2422 files (9.6 MB, into the overlay's upper folder on /data) and the layer config; its
+      led-resources are text animations of 12 LEDs (206 files; laser's are 24).  The MAX98396's "Speaker Volume A":
+      the kernel's TLV in the Image, DB_RANGE 0..0x11, DB_SCALE 400/100 (+4..+21 dB, 1 dB a step), cannoli's.
+- [x] **The USB pads, from a photo of a board.**  The owner's photo with the base off and the pads the
+      owner named: GND on TM92, D- (white) on TM49, D+ (green) on TM48, the right column of six round pads between the two
+      screws, above the amplifier (AR1); `docs/img/src/brownie-pads.typ` traced from it, the README's step 1.  Which
+      pad is which name is read off the photo (the stack of three names beside the right column, TM92's pad the one
+      of it without a cleared ring).  Wired since: an Echo Dot 4 answered on these pads, its boot loader caught by
+      firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
+      README says to tape over it first.
+- [x] **The second amplifier.**  The photographed board has the TAS5805M (TI's logo and "5805" on AR1): vendor
+      mixer_paths.xml's "speaker-ti" sets "Master TAS5805m Playback Volume A" 110, one channel.  `speaker_gain_alt`
+      as cronos': stock 110, 0.5 dB a step assumed, to 118 (+4 dB) until heard; spkgain.c takes whichever control
+      card 0 has.  The control's range is not in a table of the Image (Amazon's driver; athena measured 0..158).
+- [x] **Read off a Dot 4.**  One Echo Dot 4, on Fire OS 8149 as it came, its boot loader reached over the pads and
+      rooted by firebreak's route a stage at a time, through firebreak's own functions (TWRP from slot B, the backup,
+      the policy tool and the UBI helper in that TWRP, the rooted image built and read back by the Echo's kernel, slot
+      A written and read back, rooted Fire OS booted).  `devices/brownie/README.md`, "What a Dot 4 showed", has the
+      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree firebreak's recovery boots), not the MP tree
+      this port was read from, and every path board.c names is there: the mute switch's state, /dev/stpbt,
+      /proc/idme/bt_mac_addr, the wake word's manifest, the light sensor as iio:device1 with calibrated_lux, the
+      twelve lp5036 color files, /system/etc/led_mute_ring_config.json, 70 earcon files, DL6's and UL5's PCM devices.
+      A TAS5805M at 2c, the control at 110, no max98396 node; an LP5036 at 31; a tsl2572; three murata,ncp03wf104
+      thermistors with the tree's three ti,tmp108 nodes disabled (thermal_type mtktscpu is the SoC's zone either
+      way); gpio-keys with volume up, volume down and KEY_HELP, gpio-privacy-state and -button; wlan_mt76x3_sdio and
+      btmtksdio loaded, /system/bin/btmanagerd; /proc/mtd: brhgptlk_0..3 of 0x40000 each with reserve_0..2 between,
+      then ubi0 of 0x1fac0000; USB 0e8d:2000 (the boot loader, after power-on and not for long), 1949:02b0 (the
+      loader in the RAM), 18d1:d001 (TWRP), 1949:02b8 (rooted Fire OS).  With volume up held from before power-on
+      the rooted boot loader's hook started TWRP, whose ring fills in TWRP's orange; with it up, rooted Fire OS; out
+      of that TWRP, rooted Fire OS again.  Not read: the TEE volumes, left 8149's.
+- [x] **The image fits, on the PC.**  The stock `system_a` volume is 124,944,384 bytes, the stock image all of it;
+      firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
+      bytes) applied by firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
+      6,168,576 inside the volume, with the policy as the Echo runs it (the root rules; the port's own rules weigh
+      kilobytes, as the root rules do: 12,288 in the image).  The rooted image read and written back unchanged came
+      out alike.  No Dot involved.
+- [x] **On a Dot: put there by the command.**  The layer as the README builds it (`DEVICE=brownie STUBS=1 make all`,
+      `scripts/bundle.sh secrets/update.key`, `scripts/overlay.py pack`: 76 files, 6,849,461 bytes, the owner's update
+      key).  On a Dot in rooted Fire OS `firebreak unlock --device brownie --overlay` says it is rooted and writes
+      nothing.  With the Dot in TWRP (Volume Up held at power-on) the command carries out the second half: it found the
+      backup of the run through `stage_root` and validated it; `magiskpolicy` patched the policy in recovery with
+      Firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
+      layer 118,788,096 bytes; `system_a`, `boot_a` and `uboot_a` written and each read back; `select-a` started in the
+      loader (the boot loader 23 s into its listening); rooted Fire OS with the port starting.  Two runs: the first
+      wrote all three and stopped at the listening (no power cycle came in its three minutes), the second, from TWRP
+      again, wrote them again and went on.  First boot, read over adb: `/system` an OverlayFS over
+      `/data/hassmic-system` (upper `etc/`, 2424 files: the ring's set); `hassmic.storage.ready` 1; `hassmic` in
+      `u:r:hassmic:s0`, SELinux enforcing, with `plugrun` beside it; `hassmic_fw` running; `puffin` stopped;
+      `audio_mixer.init` true; ledcontroller listing the `hassmic_*` animations; AIPC clients (`ace_coex_metric`,
+      `amakit_server`) at hassmic as Puffin's server; sockets 26053, 28928, 28929, 28931; `/api/hello` "Echo Dot 4
+      (brownie)", version 2026.12.06.113342, `/api/state` wanting the action button's login; `calibrated_lux` 210;
+      no dropbox entry; `hassmic` about a third of a core, load average about 7.  Denials: `dbus-daemon`'s `search`
+      of hassmic's /proc entries (106), `wpa_cli` in `firewall` denied `unlink` of its control socket (1); one
+      `aipc_unlink: 700: real_path is (null)` at the start.  wlan0 down: not set up.
+- [x] **On a Dot: `stock`, the whole command from stock, set up.**  `firebreak stock --device brownie` put Amazon's
+      8349 back on the Echo, which came up in stock Fire OS.  From that stock Echo `firebreak unlock --device brownie
+      --overlay` ran in one go: TWRP to slot B through the boot loader's window, the backup, the image with the layer,
+      slot A written and selected, rooted Fire OS with the port running.  The recovery came from firebreak's cache (a
+      build of twrp_device_amazon_brownie on that PC), not from its download: that tree has released none, and
+      firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
+      Assistant took this Echo on`), clock and time zone from Home Assistant, Sendspin paired with Music Assistant
+      (`player role active (paired)`), the arbitration network of three other Echos joined (each key confirmed by
+      Home Assistant's tag scan), rollback's `reached from the network`.  Over adb: SELinux enforcing,
+      `calibrated_lux` 216, `mtktscpu` among eleven thermal zones, `speaker gain: "Master TAS5805m Playback Volume A"
+      0..118, stock 110`; `hassmic` 11 to 34 % of a core while idle (`top`), compare with laser.  Once at the start
+      `capture: a block took 133 ms`; whisper without its model (DAVS not tried here).
+- [x] **On a Dot: Sendspin's output latency** (2026-12-06, the latency station, the count followed, 70 counted, 6 runs
+      x 30 chirps at 10 and 20 cm, 22 C, 70 s of stream first): -23.44 ms early, run medians -22.56..-23.66 (10 cm
+      -22.56/-23.66/-23.64, 20 cm -23.51/-23.39/-22.76), std 0.07-0.11 a run; brownie's music_latency_ms 47.  A
+      session before it with 30 s of stream first: each run slid from -35 to -24 ms, an exponential of tau 19-21 s
+      (rms 0.02-0.08 ms): mixsteer's glide onto the count, still under way at the first chirp (~-14 ms of it left).
+- [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
+      use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
+      downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
+      mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.

@@ -67,6 +67,7 @@ int  ring_designs_live(void);
  * patterns, frame by frame); malloc'd.  NULL: stock's files are the animations (ringdesign.c rd_stock reads them) */
 char *ring_stock(int i, size_t *n);
 void ring_unset(const char *pattern);
+int ring_pattern_active(const char *pattern);   /* set and still within its duration */
 /* One of the Echo's own patterns shows now (ring_set and not unset or played out): the live ring (ringlive.h) waits */
 int  ring_busy(void);
 /* The live ring draws Home Assistant's light (ringlive.h, "Light ring live" on): ring.c plays no palette pattern for it
@@ -82,6 +83,7 @@ int  ring_live_put(const char *rgb);
 void ring_live_show(int on);
 int  ring_live_on(void);
 void ring_tick(void);                       /* every 200 ms: the beam while listening, the light back after the Echo's */
+int  ring_follows_beam(void);               /* 1: the listening ring turns towards the talker (ring.c); 0: never (the band) */
 void ring_light_get(struct ring_light *l);
 void ring_light_set(const struct ring_light *l, unsigned flash_ms);  /* flash_ms > 0: blinks that long, then as before */
 int  ring_rotation(int set);                /* LEDs the fill's start is turned by, 0..ring_leds()-1; -1 reads */

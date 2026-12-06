@@ -302,8 +302,10 @@ light sensor, Wi-Fi motion, the wake word and echo cancellation in a room, and t
 stock ring after the BL2 step above, Home Assistant's light, settings-page designs and the ring
 live, frame by frame ([PLAN.md](../../PLAN.md) has the log). The image firebreak makes from the
 same stock with a layer holds the same files with the same modes and labels, and the same policy
-rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Open: Bluetooth
-audio, the volume curve (the Dot 2's stands in), guided setup.
+rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Bluetooth
+audio from a phone works (a user's Dot 5, issue #309: an iPhone over AAC, 19 minutes with a pause,
+no dropouts). Open: playing to a Bluetooth speaker, the volume curve (the Dot 2's stands in),
+guided setup.
 
 Updates never touch the read-only system image, so a broken update cannot brick the Echo. If a
 new version works but cuts the Echo off the network, the Echo steps back by itself: after two

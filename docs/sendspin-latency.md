@@ -9,7 +9,7 @@ or measure a model that is missing.
 
 ## Results
 
-Measured 2026-12-02/03 with the station's page: 30 chirps a run, three runs at 10 cm and three at 20 cm from the
+Measured 2026-12-02/03 (the Echo Dot 4 2026-12-06) with the station's page: 30 chirps a run, three runs at 10 cm and three at 20 cm from the
 grille, 70 s of stream before the first chirp, volume 60, 22–23 °C.  "Result" is when the sound arrived against
 when it was due, with the latency the build counted then (late is positive); "counts" is what the model counts
 since, the counted latency plus the result.
@@ -22,9 +22,12 @@ since, the counted latency plus the result.
 | Echo Dot 2 | `biscuit` | 70 ms | 6 | +24.58 ms | +24.09..+25.13 | 0.18–0.42 | 95 ms |
 | Echo 2 | `radar` | 70 ms | 6 | +51.68 ms | +50.65..+52.58 | 0.18–0.42 | 122 ms |
 | Echo Show 5 | `checkers` | 70 ms | 6 | -32.50 ms | -33.04..-32.32 | 0.05–0.30 | 38 ms |
+| Echo Dot 4 | `brownie` | 70 ms | 6 | -23.44 ms | -23.66..-22.56 | 0.07–0.11 | 47 ms |
 
 The Dot 5 is the check: measured with 45 counted, it came out within 0.9 ms, and counts 46 since.  The Echo 4's
-sixth run found its chirps outside the recording and is left out.  The Dot 2 and the Echo 2 share the chip (MT8163)
+sixth run found its chirps outside the recording and is left out.  The Dot 4's first session had 30 s of stream
+before the chirps and slid from -35 to -24 ms within each run: mixsteer's glide onto the count (τ 20 s), still
+under way.  Keep the 70 s.  The Dot 2 and the Echo 2 share the chip (MT8163)
 and the mixer and still differ by 27 ms: what comes after the count is each model's own.
 
 **Not measured:** the Echo Show 5 2nd gen (`cronos`), the Echo Show 8 1st gen (`crown`), the Echo Show 8 2nd gen
