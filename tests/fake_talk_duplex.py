@@ -1352,7 +1352,7 @@ def media_server(handler=Handler):
 
 
 @contextlib.contextmanager
-def gated_reply_headers():
+def gated_reply_headers(pem=None):
     requested, release, delivered = threading.Event(), threading.Event(), threading.Event()
 
     class GatedReply(Handler):
@@ -1372,7 +1372,13 @@ def gated_reply_headers():
             finally:
                 delivered.set()
 
-    with media_server(GatedReply) as base:
+    with contextlib.ExitStack() as stack:
+        if pem:
+            server = stack.enter_context(https_server(0, pem, handler=GatedReply))
+            stack.callback(server.shutdown)
+            base = f"https://127.0.0.1:{server.server_port}"
+        else:
+            base = stack.enter_context(media_server(GatedReply))
         try:
             yield base, requested, release, delivered
         finally:
@@ -1546,6 +1552,31 @@ async def esphome_speech_supersedes_unbegun_announcement():
             assert await until(lambda: logged(log, "speaking -> idle", secs=0))
             assert starts.empty(), "the replaced announcement opened a follow-up"
     print("ok   ESPHome: a speech turn replaces a pending announcement and plays its own reply")
+
+
+async def esphome_button_during_announcement_headers(secure, port=PORT):
+    with contextlib.ExitStack() as stack:
+        ca = pem = None
+        if secure: ca, pem, _ = tls_files(stack.enter_context(tempfile.TemporaryDirectory()))
+        base, requested, release, delivered = stack.enter_context(gated_reply_headers(pem))
+        env = {"HASSMIC_CA_FILE": ca} if ca else None
+        proc, play, log = stack.enter_context(echo("-P", "esphome", "-W", "0", port=port, extra_env=env))
+        async with esphome_voice(port=port) as (ha, starts, audio):
+            async with asyncio.TaskGroup() as tasks:
+                announcement = tasks.create_task(ha.send_voice_assistant_announcement_await_response(
+                    base + "/gated.wav", 5, preannounce_media_id=base + "/chime.wav"))
+                try:
+                    assert await until(lambda: requested.is_set() and os.path.exists(play) and os.path.getsize(play) > 0), \
+                        "the chime did not start or the message did not reach the server"
+                    async with asyncio.timeout(1):
+                        proc.send_signal(signal.SIGUSR2)
+                        assert await starts.get() == 1 and await until(lambda: len(audio) > 25600)
+                        assert not (await announcement).success, "the cut announcement reported success"
+                    assert not delivered.is_set(), "the server released the message before the button turn started"
+                    await finish_button(ha, starts, log)
+                finally:
+                    release.set()
+    print(f"ok   ESPHome: a button cuts an announcement while {'HTTPS' if secure else 'HTTP'} message headers are held")
 
 
 async def esphome_failed_pending_reply():
@@ -2072,16 +2103,35 @@ async def esphome_truncated_media():
                 print(f"ok   ESPHome: {base.split(':', 1)[0].upper()} rejects truncated media and still plays an intact MP3")
 
 
-async def esphome_streaming_mp3_frames():
+async def esphome_streaming_mp3_frames(port=PORT):
     with open(os.path.join(ROOT, "testdata", "sine440_24k.mp3"), "rb") as f:
         mp3 = f.read()
     release = threading.Event()
-    bodies = {
+    item = struct.pack("<II", 5, 0) + b"Title\0Echo!"
+    ape_size = len(item) + 32
+    ape_footer = b"APETAGEX" + struct.pack("<IIII8x", 2000, ape_size, 1, 0)
+    ape_header = b"APETAGEX" + struct.pack("<IIII8x", 2000, ape_size, 1, 0xa0000000)
+    ape_with_header = ape_header + item + b"APETAGEX" + struct.pack("<IIII8x", 2000, ape_size, 1, 0x80000000)
+    id3_body = b"TIT2\0\0\0\x05\0\0\x03Echo"
+    id3_fields = b"\x04\x00\x10\x00\x00\x00" + bytes([len(id3_body)])
+    id3_appended = b"ID3" + id3_fields + id3_body + b"3DI" + id3_fields
+    id3v1 = b"TAG" + bytes(125)
+    valid = {
+        "/id3v1.mp3": mp3 + id3v1,
+        "/ape-footer.mp3": mp3 + item + ape_footer,
+        "/ape-id3v1.mp3": mp3 + ape_with_header + id3v1,
+        "/id3v24.mp3": mp3 + id3_appended,
+        "/ape-id3v24.mp3": mp3 + item + ape_footer + id3_appended,
+    }
+    truncated = {
         "/partial-frame.mp3": mp3[:-20],
         "/partial-header.mp3": mp3[:-94],
         "/partial-id3.mp3": mp3[:24],
-        "/trailer.mp3": mp3 + b"TAG" + bytes(125),
+        "/partial-ape.mp3": mp3 + item[3:] + ape_footer,
+        "/partial-id3v24.mp3": mp3 + id3_appended[:-4],
+        "/missing-frames.mp3": mp3[:44 + 23 * 96],  # ID3v2, the Info frame and 22 of 44 audio frames
     }
+    bodies = {**valid, **truncated}
 
     class Mp3(Handler):
         def do_GET(self):
@@ -2098,16 +2148,19 @@ async def esphome_streaming_mp3_frames():
             except OSError:
                 pass
 
-    with echo("-P", "esphome") as (_, play, _), media_server(Mp3) as base:
-        async with esphome_voice() as (ha, starts, _):
-            for path in ("/partial-frame.mp3", "/partial-header.mp3", "/partial-id3.mp3"):
+    with echo("-P", "esphome", "-W", "0", port=port) as (_, play, _), media_server(Mp3) as base:
+        async with esphome_voice(port=port) as (ha, starts, _):
+            for path in truncated:
                 result = await ha.send_voice_assistant_announcement_await_response(base + path, 3, start_conversation=True)
                 await sync(ha)
                 assert not result.success and starts.empty(), f"{path} succeeded or opened follow-up"
-            before = os.path.getsize(play) if os.path.exists(play) else 0
-            result = await ha.send_voice_assistant_announcement_await_response(base + "/trailer.mp3", 3)
-            assert result.success and os.path.getsize(play) == before + 51840, "an ID3v1 trailer dropped the last MP3 frame"
-            print("ok   ESPHome: incomplete MP3 frames and tags fail, and ID3v1 preserves all audio")
+            print("ok   ESPHome: missing MP3 frames and truncated frames or tags fail without follow-up")
+
+            for path in valid:
+                before = os.path.getsize(play) if os.path.exists(play) else 0
+                result = await ha.send_voice_assistant_announcement_await_response(base + path, 3)
+                assert result.success and os.path.getsize(play) == before + 51840, f"{path} dropped MP3 audio"
+            print("ok   ESPHome: footer-only APEv2, ID3 and stacked MP3 tags preserve all audio")
 
             before = os.path.getsize(play)
             async with asyncio.TaskGroup() as tasks:
@@ -2264,7 +2317,6 @@ async def busy_assist_reply():
                 url = base + "/reply.wav"
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": url})
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "question"})
-                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
                 await sync(ha)
 
                 async with asyncio.TaskGroup() as tasks:
@@ -2272,6 +2324,7 @@ async def busy_assist_reply():
                     assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "the announcement did not play"
                     ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
                     ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
                     assert await until(lambda: logged(log, "media: busy, dropped " + url, secs=0)), "Assist's reply was not rejected as busy"
                 assert active.result().success and os.path.getsize(play) == 3 * 48000 * 2
                 await sync(ha)
@@ -2279,6 +2332,24 @@ async def busy_assist_reply():
             finally:
                 await dashboard.disconnect()
     print("ok   ESPHome: a busy speaker drops the Assist reply and its follow-up")
+
+
+async def esphome_play_media_during_thinking():
+    with echo("-P", "esphome") as (proc, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, _):
+            entities, _ = await ha.list_entities_services()
+            media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 2) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "working on the request"})
+            await sync(ha)
+            ha.media_player_command(media.key, media_url=base + "/music.wav")
+            assert await until(lambda: logged(log, "idle -> speaking", secs=0), timeout=1), "open Assist turn silenced play_media"
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await until(lambda: logged(log, "speaking -> idle", secs=0), timeout=2)
+            assert os.path.getsize(play) == 48000
+    print("ok   ESPHome: play_media plays in full while an older Assist turn is thinking")
 
 
 async def remote_failed_early_tts():
@@ -2325,7 +2396,7 @@ async def remote_cut_reply_follow_up():
     print("ok   ESPHome: cutting a reply for remote wake preserves the new turn's follow-up")
 
 
-async def esphome_thinking_timeout(secondary, port=PORT, failed_reply=False):
+async def esphome_thinking_timeout(secondary, port=PORT, failed_reply=False, failed_announcement=False):
     args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
     with echo(*args, "-W", "0", port=port) as (proc, _, log), media_server() as base:
         disconnected = asyncio.Queue()
@@ -2337,7 +2408,8 @@ async def esphome_thinking_timeout(secondary, port=PORT, failed_reply=False):
             url = {"url": base + "/missing.wav"} if failed_reply else None
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, url)
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "slow request"})
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            if not failed_announcement:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
             await sync(ha)
 
             client = None
@@ -2350,8 +2422,17 @@ async def esphome_thinking_timeout(secondary, port=PORT, failed_reply=False):
             if failed_reply:
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
                 assert await until(lambda: logged(log, "404", secs=0)), "the early TTS fetch did not fail"
+            if failed_announcement:
+                result = await ha.send_voice_assistant_announcement_await_response(base + "/missing.wav", 3)
+                assert not result.success
+                assert await until(lambda: logged(log, "idle -> thinking", secs=0), timeout=1), "failed announcement dropped the watchdog"
+                assert not logged(log, "voice: wyoming", secs=0), "the announcement failure ended the older turn"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                await sync(ha)
+                print("ok   -Y: a failed announcement restores THINKING for the open Assist turn")
 
-            assert await until(lambda: logged(log, "thinking -> idle", secs=0), timeout=34)
+            assert await until(lambda: logged(log, "pipeline timeout", secs=0), timeout=34)
+            assert await until(lambda: logged(log, "thinking -> idle", secs=0), timeout=1)
             await sync(ha)
             assert stops == [True] and starts.empty(), "the timed-out turn was not cancelled exactly once"
             if client:
@@ -3131,7 +3212,10 @@ async def main():
     await handback_after_audio_burst(disconnect=False)
     await handback_after_audio_burst(disconnect=True)
     await dual_queued_remote_wake()
-    await asyncio.gather(dual_active_reply_past_timeout(), closed_reply_past_timeout())
+    await asyncio.gather(dual_active_reply_past_timeout(), closed_reply_past_timeout(),
+                         esphome_streaming_mp3_frames(port=PORT + 23),
+                         esphome_button_during_announcement_headers(secure=False, port=PORT + 24),
+                         esphome_button_during_announcement_headers(secure=True, port=PORT + 25))
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
     await pause_standalone_reply(duplex=False)
@@ -3159,7 +3243,6 @@ async def main():
     await esphome_mp3_read_failure()
     await esphome_media_interrupted_reads()
     await esphome_truncated_media()
-    await esphome_streaming_mp3_frames()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)
@@ -3170,8 +3253,9 @@ async def main():
         await esphome_wake_during_reply_flush(outcome)
     await early_stopped_assist_reply()
     await busy_assist_reply()
+    await esphome_play_media_during_thinking()
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),
-                         esphome_thinking_timeout(secondary=True),
+                         esphome_thinking_timeout(secondary=True, failed_announcement=True),
                          esphome_reply_fetch_timeout(port=PORT + 5))
     await esphome_failed_follow_up(secondary=False)
     await esphome_failed_follow_up(secondary=True)

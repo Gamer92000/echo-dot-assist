@@ -6,8 +6,8 @@
  * that one's BoringSSL (Android 7's) has no TLS 1.3, and a Home Assistant on the "Modern" SSL profile refused every
  * reply's audio.
  * A thread runs the transfer and writes the body into one end of a socketpair; the other end goes to the decoders, so
- * they read it as they read a plain fetch, and the media player's cancel, a shutdown() of that socket, ends the
- * transfer too (the next write fails, and the data callback ends http_run).
+ * they read it as they read a plain fetch. Cancellation wakes a reader waiting for headers and shuts down the socket,
+ * so a subsequent header or body callback ends http_run.
  *
  * The certificate is checked by default (system CAs, and the name).  With HTTPS on, Home Assistant hands out no URL by
  * IP address (get_url: allow_ip false), so a public certificate passes as long as the Echo reaches that name; a
@@ -32,7 +32,7 @@ int https_verify(int set) { if (set >= 0) atomic_store(&verify, !!set); return a
 
 struct https_stream {
     pthread_mutex_t m; pthread_cond_t c;
-    int state;                          /* 0 connecting, 1 the body comes (https_open returns), -1 failed */
+    int state;                          /* 0 awaiting headers, 1 receiving the body, -1 failed or cancelled */
     int refs;                           /* the reader and the thread: the last one frees it */
     int wfd;                            /* our end of the socketpair */
     int code;                           /* a final answer that was not 2xx */
@@ -40,13 +40,6 @@ struct https_stream {
     atomic_int failed;                  /* published before the reader sees EOF */
     char url[1024];
 };
-
-static void set_state(struct https_stream *x, int s)
-{
-    pthread_mutex_lock(&x->m);
-    if (!x->state) { x->state = s; pthread_cond_signal(&x->c); }
-    pthread_mutex_unlock(&x->m);
-}
 
 static void put(struct https_stream *x)
 {
@@ -56,15 +49,19 @@ static void put(struct https_stream *x)
     free(x);
 }
 
-/* The final response's head (redirects are followed before it): a 2xx one is the body's, and https_open may return.
- * The caller learns of a failure before it has a socket, as with a plain fetch. */
+/* The final response's head (redirects are followed before it) wakes the reader waiting for the body. */
 static int on_head(void *arg, int status, long long length)
 {
     struct https_stream *x = arg;
-    if (status < 200 || status >= 300) { x->code = status; return 1; }
-    x->length = length;
-    set_state(x, 1);
-    return 0;
+    pthread_mutex_lock(&x->m);
+    int abort = x->state < 0 || status < 200 || status >= 300;
+    if (!abort) {
+        x->length = length;
+        x->state = 1;
+        pthread_cond_signal(&x->c);
+    } else if (x->state >= 0) x->code = status;
+    pthread_mutex_unlock(&x->m);
+    return abort;
 }
 
 static int on_data(void *arg, const void *d, size_t len)
@@ -93,14 +90,17 @@ static void *run(void *arg)
     else if (rc && !(rc == HTTP_ENDED && began))    /* ended by the reader once the body came: it stopped it */
         log_private("media: %s: %s%s", x->url, err,
                 http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
-    set_state(x, -1);
+    pthread_mutex_lock(&x->m);
+    if (!x->state) { x->state = -1; pthread_cond_signal(&x->c); }
     atomic_store(&x->failed, rc != 0 && rc != HTTP_ENDED);
     close(x->wfd);                      /* the reader's EOF */
+    x->wfd = -1;
+    pthread_mutex_unlock(&x->m);
     put(x);
     return NULL;
 }
 
-int https_open(const char *url, struct https_stream **out, long long *length)
+int https_open(const char *url, struct https_stream **out)
 {
     int sv[2]; struct https_stream *x = calloc(1, sizeof *x); pthread_t t; pthread_attr_t at;
     if (!x) return -1;
@@ -117,13 +117,26 @@ int https_open(const char *url, struct https_stream **out, long long *length)
         return -1;
     }
     pthread_attr_destroy(&at);
+    *out = x;
+    return sv[0];
+}
+
+int https_wait(struct https_stream *x, long long *length)
+{
     pthread_mutex_lock(&x->m);
     while (!x->state) pthread_cond_wait(&x->c, &x->m);
     int ok = x->state == 1;
-    if (ok) { *out = x; *length = x->length; }
+    if (ok) *length = x->length;
     pthread_mutex_unlock(&x->m);
-    if (!ok) { close(sv[0]); put(x); return -1; }
-    return sv[0];
+    return ok ? 0 : -1;
+}
+
+void https_cancel(struct https_stream *x)
+{
+    pthread_mutex_lock(&x->m);
+    if (!x->state) { x->state = -1; pthread_cond_signal(&x->c); }
+    if (x->wfd >= 0) shutdown(x->wfd, SHUT_RDWR);
+    pthread_mutex_unlock(&x->m);
 }
 
 int https_close(struct https_stream *stream)

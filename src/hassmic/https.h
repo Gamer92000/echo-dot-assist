@@ -5,9 +5,12 @@
 
 struct https_stream;
 
-/* GET url (https://, redirects followed); a socket that reads the body, or -1 (logged).  Blocks until the response's
- * headers are in. On success, length is the declared body length or -1 if unknown. */
-int https_open(const char *url, struct https_stream **out, long long *length);
+/* Start a GET (redirects followed) and return its body socket, or -1 on failure. */
+int https_open(const char *url, struct https_stream **out);
+/* Wait for the final response headers. On success, length is -1 if unknown. */
+int https_wait(struct https_stream *stream, long long *length);
+/* Wake the header waiter and shut down the transfer's end of the body socket. */
+void https_cancel(struct https_stream *stream);
 /* Release the stream after closing its body socket. Returns -1 on a transfer failure observed by the reader. */
 int https_close(struct https_stream *stream);
 

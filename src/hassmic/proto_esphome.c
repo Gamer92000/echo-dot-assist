@@ -1187,11 +1187,38 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
 struct media_job {
     char url[2][1024]; int announce, start_conversation, media;     /* media: play_media, at the main volume */
     unsigned reply_gen;                /* zero for media outside an Assist turn */
+    unsigned start_gen;                /* the Assist generation when independent media was requested */
     unsigned va_gen;                   /* subscription that may receive this announcement's follow-up */
     int announce_fd;                    /* lock held: the requester, or -1 if disconnected */
     int fd, aborted;                    /* lock held. When cancelled before playback, tts_begin refuses the audio. */
+    struct https_stream *https;         /* lock held: the active HTTPS transfer, if any */
     int began;                          /* lock held: its audio is queued (tts_begin) */
 };
+
+static void media_job_cancel_io(struct media_job *job)
+{
+    if (job->https) https_cancel(job->https);
+    if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+}
+
+/* Publish before waiting for headers. The fetch thread alone closes its descriptors. */
+static int media_job_use_io(struct media_job *job, int fd, struct https_stream *stream)
+{
+    pthread_mutex_lock(&core_lock);
+    int ok = !job->aborted && !core_tts_flushing();
+    if (ok) { job->fd = fd; job->https = stream; }
+    pthread_mutex_unlock(&core_lock);
+    return ok;
+}
+
+static int media_job_close_io(struct media_job *job, int fd, struct https_stream *stream)
+{
+    pthread_mutex_lock(&core_lock);
+    job->fd = -1; job->https = NULL;
+    pthread_mutex_unlock(&core_lock);
+    close(fd);
+    return stream ? https_close(stream) : 0;
+}
 
 static void cancel_announcement_follow_up(void)
 {
@@ -1260,12 +1287,12 @@ static void media_release(void)
     atomic_store(&media_busy, 0);
 }
 
-static void media_finish_unplayed(unsigned gen)
+static void media_finish_unplayed(void)
 {
     media_release();
     if (turn_open) {
-        if (gen == turn_gen) core_set_state(THINKING);
-    } else if (gen == turn_gen || (core_state() != LISTENING && core_state() != THINKING)) core_pipeline_finish();
+        if (core_state() != LISTENING) core_set_state(THINKING);
+    } else if (core_state() != LISTENING && core_state() != THINKING) core_pipeline_finish();
 }
 
 /* A new speech request supersedes independent media that has yet to reach the speaker. */
@@ -1274,30 +1301,31 @@ static void abort_unbegun_media(void)
     struct media_job *job = media_cur;
     if (!job || job->began || job->reply_gen) return;
     job->aborted = 1;
-    if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+    media_job_cancel_io(job);
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
     cancel_announcement_follow_up();
     media_release();
 }
 
-static int http_get_host(const char *host, const char *port, const char *path, long long *length)
+static int http_get_host(struct media_job *job, const char *host, const char *port, const char *path, long long *length)
 {
     char req[1400], line[1024]; int v6 = strchr(host, ':') != NULL;
     int fd = net_connect(host, port, 4);
     if (fd < 0) return -1;
+    if (!media_job_use_io(job, fd, NULL)) goto fail;
     struct timeval tv = { 15, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);     /* TTS may still be rendering */
     /* HTTP/1.0: no chunked transfer encoding. A body with no length ends with the connection. */
     int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%s\r\nUser-Agent: hassmic/" VERSION "\r\n\r\n",
                      path, v6 ? "[" : "", host, v6 ? "]" : "", port);
-    if (n < 0 || (size_t)n >= sizeof req || write_all(fd, req, n) < 0) { close(fd); return -1; }
+    if (n < 0 || (size_t)n >= sizeof req || write_all(fd, req, n) < 0) goto fail;
     for (int first = 1;; first = 0) {                   /* header lines, byte by byte: they are short */
         size_t i = 0; int cut = 0;
         for (;;) {
             char c; ssize_t r = read(fd, &c, 1);
             if (r < 0 && errno == EINTR) continue;
-            if (r != 1) { close(fd); return -1; }
+            if (r != 1) goto fail;
             if (c == '\n') break;
             if (i < sizeof line - 1) line[i++] = c;
             else cut = 1;
@@ -1305,7 +1333,7 @@ static int http_get_host(const char *host, const char *port, const char *path, l
         if (i && line[i - 1] == '\r') i--;
         line[i] = 0;
         if (first) {
-            if (!strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %s", host, port, path, line); close(fd); return -1; }
+            if (!strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %s", host, port, path, line); goto fail; }
         } else if (!i && !cut) return fd;
         else if (!strncasecmp(line, "Content-Length:", sizeof "Content-Length:" - 1)) {
             const char *v = line + sizeof "Content-Length:" - 1;
@@ -1316,18 +1344,28 @@ static int http_get_host(const char *host, const char *port, const char *path, l
             if (cut || errno == ERANGE || *v < '0' || *v > '9' || end[strspn(end, " \t")] ||
                 (*length >= 0 && *length != parsed)) {
                 fprintf(stderr, "media: a bad Content-Length\n");
-                close(fd); return -1;
+                goto fail;
             }
             *length = parsed;
         }
     }
+fail:
+    media_job_close_io(job, fd, NULL);
+    return -1;
 }
 
-static int http_get(const char *url, struct https_stream **stream, long long *length)
+static int http_get(struct media_job *job, const char *url, struct https_stream **stream, long long *length)
 {
     char host[256], port[8] = "80"; const char *p = url, *path;
     *stream = NULL; *length = -1;
-    if (!strncasecmp(p, "https://", 8)) return https_open(url, stream, length);
+    if (!strncasecmp(p, "https://", 8)) {
+        int fd = https_open(url, stream);
+        if (fd < 0) return -1;
+        if (media_job_use_io(job, fd, *stream) && https_wait(*stream, length) == 0) return fd;
+        https_cancel(*stream);
+        media_job_close_io(job, fd, *stream);
+        return -1;
+    }
     if (strncmp(p, "http://", 7)) { log_private("media: only http:// and https:// are supported: %s", url); return -1; }
     p += 7; path = strchr(p, '/');
     snprintf(host, sizeof host, "%.*s", (int)(path ? path - p : (long)strlen(p)), p);
@@ -1335,14 +1373,14 @@ static int http_get(const char *url, struct https_stream **stream, long long *le
     if (colon && close_br > colon) colon = NULL;                            /* "[fe80::1]": the colons are the address */
     if (colon) { *colon = 0; snprintf(port, sizeof port, "%s", colon + 1); }
     if (host[0] == '[' && (close_br = strchr(host, ']'))) { *close_br = 0; memmove(host, host + 1, strlen(host)); }
-    return http_get_host(host, port, path ? path : "/", length);
+    return http_get_host(job, host, port, path ? path : "/", length);
 }
 
 static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1: let go of, it must not play */
 {
     pthread_mutex_lock(&core_lock);
     int current = job->reply_gen ? job->reply_gen == turn_gen :
-                  !turn_open && core_state() != LISTENING && core_state() != THINKING;
+                  job->start_gen == turn_gen && core_state() != LISTENING;
     int ok = !job->aborted && core_voice_is(&proto_esphome) && current && core_tts_begin(rate, ch, job->media) == 0;
     if (ok) job->began = 1;
     pthread_mutex_unlock(&core_lock);
@@ -1426,16 +1464,28 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
 
 /* Home Assistant sends TTS announcements as they come from the TTS engine, usually MP3 (it only asks for WAV once a
  * voice pipeline has run), so that has to play too. */
+static int id3_has_footer(const unsigned char *tag)
+{
+    return tag[3] >= 4 && (tag[5] & 0x10);
+}
+
+/* A complete ID3v2 header or footer advertises its size in four synchsafe bytes. */
+static size_t id3_tag_size(const unsigned char *tag)
+{
+    if (tag[3] == 0xff || tag[4] == 0xff) return 0;
+    size_t size = 0;
+    for (int i = 6; i < 10; i++) {
+        if (tag[i] & 0x80) return 0;
+        size = (size << 7) | tag[i];
+    }
+    return 10 + size + (id3_has_footer(tag) ? 10 : 0);
+}
+
 static int mp3_skip_id3(struct media_job *job, int fd, unsigned char *in, size_t *n, long long content_len)
 {
     if (*n < 10 || memcmp(in, "ID3", 3)) return 0;
-    size_t size = 0;
-    for (int i = 6; i < 10; i++) {
-        if (in[i] & 0x80) return -1;
-        size = (size << 7) | in[i];
-    }
-    size += 10 + ((in[5] & 0x10) ? 10 : 0);
-    if (content_len >= 0 && (long long)size > content_len) return -1;
+    size_t size = id3_tag_size(in);
+    if (!size || (content_len >= 0 && (long long)size > content_len)) return -1;
     if (size <= *n) {
         *n -= size;
         memmove(in, in + size, *n);
@@ -1451,11 +1501,72 @@ static int mp3_skip_id3(struct media_job *job, int fd, unsigned char *in, size_t
     return (int)left;
 }
 
-static int mp3_trailing_tag(const unsigned char *in, size_t n)
+static uint32_t mp3_le32(const unsigned char *p)
 {
-    return (n == 128 && !memcmp(in, "TAG", 3)) ||
-           (n == 355 && !memcmp(in, "TAG+", 4) && !memcmp(in + 227, "TAG", 3)) ||
-           (n >= 32 && !memcmp(in, "APETAGEX", 8));
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static uint32_t mp3_be32(const unsigned char *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static int id3_footer_matches(const unsigned char *header, const unsigned char *footer)
+{
+    return !memcmp(header, "ID3", 3) && !memcmp(footer, "3DI", 3) && !memcmp(header + 3, footer + 3, 7);
+}
+
+static int mp3_trailing_tags(const unsigned char *p, size_t n)
+{
+    static const unsigned char reserved[8] = {0};
+    while (n) {
+        if (n >= 128 && !memcmp(p + n - 128, "TAG", 3)) {
+            n -= 128;
+            if (n >= 227 && !memcmp(p + n - 227, "TAG+", 4)) n -= 227;
+        } else if (n >= 32 && !memcmp(p + n - 32, "APETAGEX", 8)) {
+            const unsigned char *footer = p + n - 32;
+            uint32_t version = mp3_le32(footer + 8), size = mp3_le32(footer + 12), flags = mp3_le32(footer + 20);
+            uint64_t total = (uint64_t)size + ((flags & (1u << 31)) ? 32u : 0u);
+            if ((version != 1000 && version != 2000) || size < 32 || (flags & (1u << 29)) ||
+                memcmp(footer + 24, reserved, sizeof reserved) || total > n) return 0;
+            if ((flags & (1u << 31)) && memcmp(p + n - (size_t)total, "APETAGEX", 8)) return 0;
+            n -= (size_t)total;
+        } else if (n >= 20 && !memcmp(p + n - 10, "3DI", 3)) {
+            const unsigned char *footer = p + n - 10;
+            size_t size = id3_tag_size(footer);
+            if (!id3_has_footer(footer) || size < 20 || size > n || !id3_footer_matches(p + n - size, footer)) return 0;
+            n -= size;
+        } else if (n >= 10 && !memcmp(p, "ID3", 3)) {
+            size_t size = id3_tag_size(p);
+            if (!size || size > n || (id3_has_footer(p) && !id3_footer_matches(p, p + size - 10))) return 0;
+            p += size; n -= size;
+        } else return 0;
+    }
+    return 1;
+}
+
+/* The first Layer III frame may declare the complete stream's frame and byte counts. */
+static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
+{
+    if (HDR_GET_LAYER(p) != 1) return 0;
+    size_t offset = HDR_SIZE + (HDR_IS_CRC(p) ? 2 : 0);
+    offset += HDR_TEST_MPEG1(p) ? (HDR_IS_MONO(p) ? 17 : 32) : (HDR_IS_MONO(p) ? 9 : 17);
+    if (n >= offset + 8 && (!memcmp(p + offset, "Xing", 4) || !memcmp(p + offset, "Info", 4))) {
+        uint32_t flags = mp3_be32(p + offset + 4);
+        offset += 8;
+        if (flags & 1) {
+            if (n < offset + 4) return 0;
+            *frames = mp3_be32(p + offset);
+            offset += 4;
+        }
+        if ((flags & 2) && n >= offset + 4) *bytes = mp3_be32(p + offset);
+        return 1;
+    }
+    if (n >= 54 && !memcmp(p + 36, "VBRI", 4)) {
+        *bytes = mp3_be32(p + 46); *frames = mp3_be32(p + 50);
+        return 1;
+    }
+    return 0;
 }
 
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have, long long content_len)
@@ -1467,6 +1578,9 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     int skipped = mp3_skip_id3(job, fd, m->in, &n, content_len);
     long long body = (long long)have + skipped;
     int began = 0, eof = 0, fed = 0, err = skipped < 0;
+    uint32_t declared_frames = 0, declared_bytes = 0;
+    uint64_t mpeg_frames = 0, mpeg_bytes = 0;
+    int has_info_frame = 0;
     while (!err && !core_tts_flushing() && !job_gone(job)) {
         unsigned char *in = m->in + offset;
         int synced = m->dec.header[0] == 0xff;
@@ -1478,7 +1592,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
                 if (n >= (size_t)size) frame = size;
             }
         } else if (n >= HDR_SIZE && (!synced || eof || n == sizeof m->in)) {
-            if (synced && eof && mp3_trailing_tag(in, n)) break;
+            if (synced && eof && mp3_trailing_tags(in, n)) break;
             /* The probe finds sync without changing the live decoder or discarding an incomplete frame. */
             mp3dec_t probe = m->dec;
             mp3dec_frame_info_t info;
@@ -1490,8 +1604,10 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         }
         if (frame) {
             mp3dec_frame_info_t info;
+            if (!mpeg_frames) has_info_frame = mp3_info_frame(in + prefix, frame, &declared_frames, &declared_bytes);
             int samples = mp3dec_decode_frame(&m->dec, in + prefix, (int)frame, m->pcm, &info);
             if (!m->dec.header[0]) { err = 1; break; }
+            mpeg_frames++; mpeg_bytes += frame;
             if (samples > 0) {
                 if (!began) {
                     fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
@@ -1519,7 +1635,10 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     }
     free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
-    return began && !err && fed && (content_len < 0 || body == content_len) && !core_tts_flushing() ? 0 : -1;
+    int complete = (content_len < 0 || body == content_len) &&
+                   (!declared_frames || mpeg_frames >= (uint64_t)declared_frames + has_info_frame) &&
+                   (!declared_bytes || mpeg_bytes >= declared_bytes);
+    return began && !err && fed && complete && !core_tts_flushing() ? 0 : -1;
 }
 
 static int play_url(struct media_job *job, int fd, long long content_len)
@@ -1540,13 +1659,10 @@ static void *media_thread(void *arg)
         pthread_mutex_lock(&core_lock); int gone = job->aborted; pthread_mutex_unlock(&core_lock);
         if (!job->url[i][0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
         struct https_stream *stream; long long content_len;
-        int fd = http_get(job->url[i], &stream, &content_len);
+        int fd = http_get(job, job->url[i], &stream, &content_len);
         if (fd < 0) continue;
-        pthread_mutex_lock(&core_lock); job->fd = fd; gone = job->aborted; pthread_mutex_unlock(&core_lock);
-        int rc = gone ? -1 : play_url(job, fd, content_len);
-        pthread_mutex_lock(&core_lock); job->fd = -1; pthread_mutex_unlock(&core_lock);
-        close(fd);
-        if (stream && https_close(stream) < 0) rc = -1;
+        int rc = job_gone(job) ? -1 : play_url(job, fd, content_len);
+        if (media_job_close_io(job, fd, stream) < 0) rc = -1;
         if (i == 1 && rc == 0) ok = 1;
     }
     pthread_mutex_lock(&core_lock);
@@ -1567,7 +1683,7 @@ static void *media_thread(void *arg)
         }
         if (!began) finish_announcement(0);
     }
-    if (!began) media_finish_unplayed(job->reply_gen);
+    if (!began) media_finish_unplayed();
     else {
         if (!ok) core_tts_flush();
         core_tts_end();                 /* played() below finishes the job once the audio is out */
@@ -1598,6 +1714,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
         if (announce) send_announce_finished(resp_fd, 0);
         free(job); return;
     }
+    job->start_gen = turn_gen;
     if (!reply_gen && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->media = media; job->fd = -1;
@@ -1618,7 +1735,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     if (announce) finish_announcement(0);
     media_cur = NULL;
     free(job);
-    media_finish_unplayed(reply_gen);
+    media_finish_unplayed();
 }
 
 /* The old reply's flush has cleared. A queued reply can now feed the speaker. */
@@ -2112,12 +2229,12 @@ static void abort_reply_fetch(int all_replies)
         announce_ok = 0;
         reply_failed(gen);
         core_tts_flush();
-        if (job && job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+        if (job) media_job_cancel_io(job);
         return;
     }
     /* A fetch can still be waiting for HTTP headers. Retire it before the next subscriber can start a request. */
     job->aborted = 1;
-    if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+    media_job_cancel_io(job);
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
     reply_failed(gen);
@@ -2153,7 +2270,7 @@ static void reply_cut(void)
 {
     esphome_clear_start_conversation();
     if (atomic_load(&media_busy) && (!media_cur || media_cur->began)) reply_retiring = 1;
-    if (media_cur && media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
+    if (media_cur) media_job_cancel_io(media_cur);
 }
 
 static void played(int ok)
@@ -2366,12 +2483,12 @@ static void media_stop_early(void)
 {
     struct media_job *job = media_cur;
     job->aborted = 1;
-    if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+    media_job_cancel_io(job);
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
     if (job->reply_gen) reply_failed(job->reply_gen);
     else cancel_announcement_follow_up();
-    media_finish_unplayed(job->reply_gen);
+    media_finish_unplayed();
 }
 
 static void on_mp_command(const unsigned char *p, const unsigned char *end)
