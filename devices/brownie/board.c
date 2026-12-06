@@ -86,5 +86,9 @@ const struct board board = {
     .sco = SCO_PCM, .sco_play = "DL6 Playback", .sco_cap = "UL5 Capture", .sco_play_ch = 1, .sco_cap_ch = 2,
     .sco_msbc_chip = 1,             /* not run here: cannoli's MT7663 and links, measured there (2026-11-25) */
     .sco_route = (const char *const[]){ "O00 I00 Switch", "O01 I01 Switch", "O02 I02 Switch", "O03 I03 Switch", NULL },
-    /* Sendspin's output latency: not measured yet (0: 70 ms stands in; PLAN.md) */
+    /* Sendspin's output latency from the mixer's count (2026-12-06, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 22 C, 70 s of stream before the chirps): with 70 counted, six runs of 30
+     * chirps -23.44 ms early (run medians -22.56..-23.66; std 0.07-0.11 ms a run).  A session before it with 30 s of
+     * stream had every run inside mixsteer's glide (-35 to -24 ms a run, tau 20 s).  70 - 23.44, so 47 */
+    .music_latency_ms = 47,
 };
