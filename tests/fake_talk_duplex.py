@@ -2352,22 +2352,41 @@ async def esphome_play_media_during_thinking():
     print("ok   ESPHome: play_media plays in full while an older Assist turn is thinking")
 
 
-async def remote_failed_early_tts():
-    with echo("-P", "esphome", "-w", "remote") as (_, play, log), media_server() as base:
+async def remote_failed_early_tts(end_before_failure=False):
+    requested, release = threading.Event(), threading.Event()
+
+    class FailedFetch(Handler):
+        def do_GET(self):
+            requested.set()
+            if release.wait(timeout=5): super().do_GET()
+
+    with echo("-P", "esphome", "-w", "remote") as (_, play, log), media_server(FailedFetch) as base:
         async with esphome_voice() as (ha, starts, _):
             assert await asyncio.wait_for(starts.get(), 3) == 3
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/missing.wav"})
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
-            assert await until(lambda: logged(log, "404", secs=0))
-            assert await until(lambda: logged(log, "listening -> thinking", secs=0)), "the failed fetch ended the Assist turn early"
-            await sync(ha)
-            assert starts.empty(), "passive wake restarted before the failed turn ended"
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            try:
+                assert await until(requested.is_set)
+                assert logged(log, "listening -> thinking", secs=0), "streamed TTS left the stopped mic in LISTENING"
+                if end_before_failure:
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    await sync(ha)
+                    assert starts.empty(), "passive wake restarted before the reply fetch ended"
+                release.set()
+                assert await until(lambda: logged(log, "404", secs=0))
+                if not end_before_failure:
+                    await sync(ha)
+                    assert starts.empty(), "passive wake restarted before the failed turn ended"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            finally:
+                release.set()
             assert await asyncio.wait_for(starts.get(), 3) == 3, "the failed reply started a silent follow-up"
             assert not os.path.exists(play), "the failed fetch wrote PCM"
-    print("ok   ESPHome: a remote-wake HTTP 404 keeps the turn through RUN_END and resumes passive wake")
+    order = "after" if end_before_failure else "before"
+    print(f"ok   ESPHome: a remote-wake HTTP 404 {order} RUN_END resumes passive wake without a follow-up")
 
 
 async def remote_cut_reply_follow_up():
@@ -3248,6 +3267,7 @@ async def main():
     await failed_assist_reply(feed_failure=True)
     await failed_assist_reply(feed_failure=False)
     await remote_failed_early_tts()
+    await remote_failed_early_tts(end_before_failure=True)
     await remote_cut_reply_follow_up()
     for outcome in ("reply", "wake", "announcement follow-up"):
         await esphome_wake_during_reply_flush(outcome)

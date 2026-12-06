@@ -1287,12 +1287,13 @@ static void media_release(void)
     atomic_store(&media_busy, 0);
 }
 
-static void media_finish_unplayed(void)
+static void media_finish_unplayed(unsigned gen)
 {
     media_release();
-    if (turn_open) {
-        if (core_state() != LISTENING) core_set_state(THINKING);
-    } else if (core_state() != LISTENING && core_state() != THINKING) core_pipeline_finish();
+    int state = core_state();
+    if (state == LISTENING) return;
+    if (turn_open) core_set_state(THINKING);
+    else if (state != THINKING || gen == turn_gen) core_pipeline_finish();
 }
 
 /* A new speech request supersedes independent media that has yet to reach the speaker. */
@@ -1683,7 +1684,7 @@ static void *media_thread(void *arg)
         }
         if (!began) finish_announcement(0);
     }
-    if (!began) media_finish_unplayed();
+    if (!began) media_finish_unplayed(job->reply_gen);
     else {
         if (!ok) core_tts_flush();
         core_tts_end();                 /* played() below finishes the job once the audio is out */
@@ -1735,7 +1736,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     if (announce) finish_announcement(0);
     media_cur = NULL;
     free(job);
-    media_finish_unplayed();
+    media_finish_unplayed(reply_gen);
 }
 
 /* The old reply's flush has cleared. A queued reply can now feed the speaker. */
@@ -2372,6 +2373,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!tts_expected && tts_url[0]) {
             tts_expected = 1;
             core_mic_off();
+            if (core_state() == LISTENING) core_set_state(THINKING);
             media_start("", tts_url, 1, 0, turn_gen, 0, reply_fd);
         }
         break;
@@ -2488,7 +2490,7 @@ static void media_stop_early(void)
     if (job->announce) finish_announcement(0);
     if (job->reply_gen) reply_failed(job->reply_gen);
     else cancel_announcement_follow_up();
-    media_finish_unplayed();
+    media_finish_unplayed(job->reply_gen);
 }
 
 static void on_mp_command(const unsigned char *p, const unsigned char *end)
