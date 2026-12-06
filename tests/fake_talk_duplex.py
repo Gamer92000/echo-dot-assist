@@ -3673,6 +3673,10 @@ async def dual_independent_local_wake():
                 await sync(ha)
                 assert logged(log, "voice: wyoming")
                 assert await mic_chunks_during(client, 0.2) == (0, False, 0), "Wyoming started without local wake"
+                await client.write_event(Detection(name="client wake").event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                assert not logged(log, "idle -> listening", secs=0), "a remote detection opened a local Wyoming turn"
                 proc.send_signal(signal.SIGUSR1)
                 stage = (await receive(client, "run-pipeline")).data
                 assert stage["start_stage"] == "asr" and stage["wake_word_name"] == "Alexa", stage
@@ -3680,6 +3684,167 @@ async def dual_independent_local_wake():
                 await client.write_event(PauseSatellite().event())
                 assert await asyncio.wait_for(starts.get(), 5) == 3, "ESPHome did not resume remote wake"
     print("ok   -y local: Wyoming uses the local model and ESPHome resumes its own remote wake stream")
+
+
+async def dual_replay_boundary():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "capture.raw")
+        # A repeating signal establishes audio unique to the Wyoming owner.
+        with open(path, "wb") as f:
+            f.write(struct.pack("<hh", 3200, -3200) * 400)
+        with echo("-Y", "127.0.0.1", "-y", "remote", "-W", str(PORT + 10), "-a", "0",
+                  extra_env={"HASSMIC_CAP": path}) as (proc, _, _):
+            wait_port(PORT + 10)
+            browser = Browser(PORT + 10)
+            assert browser.login_with_button(proc)
+            assert browser.set(wake_word_in_request="on")["applied"] == 1
+            async with esphome_voice() as (ha, starts, audio), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                await receive(client, "run-pipeline")
+                observed = False
+                for _ in range(24):
+                    observed |= any((await receive(client, "audio-chunk")).payload)
+                assert observed, "the owner before the handoff did not receive the signal"
+                with open(path, "r+b", buffering=0) as f:
+                    f.write(bytes(1600))
+                for _ in range(24):
+                    if not any((await receive(client, "audio-chunk")).payload):
+                        break
+                else:
+                    raise AssertionError("the mic never went silent before the handoff")
+                await client.write_event(PauseSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                await asyncio.sleep(0.23)   # the simulated wake ends after the handoff but begins before it
+                proc.send_signal(signal.SIGUSR1)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                assert await until(lambda: len(audio) > 25600)
+                assert not any(audio), "the local wake replay included the previous owner's signal"
+    print("ok   -Y: local wake replay with pre-roll starts at the new owner's capture boundary")
+
+
+async def dual_local_cancel_handoff():
+    with echo("-Y", "127.0.0.1", "-y", "remote", "-a", "0") as (proc, _, log):
+        async with esphome_voice() as (ha, starts, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "test"})
+            await sync(ha)
+            assert await until(lambda: logged(log, "listening -> thinking", secs=0))
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="run-pipeline")
+            proc.send_signal(signal.SIGUSR1)
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+            chunks, _, runs = await mic_chunks_during(client, 0.3)
+            assert chunks > 0 and runs == 0, "the previous owner's wake opened a second pipeline on Wyoming"
+    print("ok   -Y: local wake that cancels an Assist turn does not start a second Wyoming pipeline on handoff")
+
+
+async def dual_vendor_stop():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "keyword")
+        with echo("-Y", "127.0.0.1", "-w", "remote", "-y", "local", "-a", "0",
+                  extra_env={"HASSMIC_FAKE_WAKE_CALLBACK": path}) as (_, play, log):
+            async def keyword(code):
+                after = os.path.getsize(log)
+                with open(path + ".tmp", "w") as f:
+                    f.write(code)
+                os.replace(path + ".tmp", path)
+                assert await until(lambda: logged(log, f"test: vendor callback {code}", secs=0, after=after))
+
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await keyword("a")  # heard by the vendor engine while ESPHome uses remote wake
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                await reply(client)
+                assert await until(lambda: logged(log, "idle -> speaking", secs=0))
+                await keyword("s")
+                assert not logged(log, "stop: reply cut", secs=0)
+                await client.write_event(AudioStop().event())
+                await receive(client, "played")
+                assert os.path.getsize(play) == RATE * 2 // 5
+
+                await keyword("a")  # a wake accepted for this owner does qualify its STOP
+                await receive(client, "run-pipeline")
+                await reply(client)
+                assert await until(lambda: logged(log, "listening -> speaking", secs=0))
+                await keyword("s")
+                assert logged(log, "stop: reply cut", secs=0)
+                await client.write_event(AudioStop().event())
+                await receive(client, "played")
+    print("ok   -Y: vendor STOP is paired only with a wake accepted by the current owner")
+
+
+async def dual_wake_arbitration(local_wyoming):
+    import arbecho as arb
+
+    net = 2, os.urandom(32)
+    modes = ("remote", "local") if local_wyoming else ("local", "remote")
+    first = arb.Echo("Echo Kitchen", 16961, 300, net=net, args=("-Y", "127.0.0.1", "-w", modes[0], "-y", modes[1]))
+    peer = arb.Echo("Echo Room", 16962, 500, net=net)
+    first.end_aborted_run = True
+    if not local_wyoming:
+        first.env["HASSMIC_FAKE_AFE"] = "450:1000000:9999"
+        with open(os.path.join(first.state, "config"), "w") as f:
+            f.write("arbitration_window_auto=off\narbitration_window=1000\n")
+    try:
+        await arb.start((first, peer), arb.HA([first, peer]), login=False)
+        wait_port(WYOMING_PORT)
+        assert await until(lambda: first.st("arbitration_peers") == 1)
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            if local_wyoming:
+                assert await until(lambda: peer.st("arbitration_peers") == 0)
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                assert await until(lambda: peer.st("arbitration_peers") == 1)
+                first.wake()
+                peer.wake()
+                assert await until(lambda: len(peer.starts) == 1)
+                assert await mic_chunks_during(client, 0.25) == (0, False, 0)
+                assert "another Echo answers" in first.text()
+            else:
+                assert await until(lambda: peer.st("arbitration_peers") == 1)
+                first.wake()
+                peer.wake()
+                assert await until(lambda: "test: front end reading score" in first.text())
+                await client.write_event(RunSatellite().event())
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                assert await until(lambda: len(peer.starts) == 1 and "front end: stream stopped" in first.text())
+                assert "arbitration: heard it, score" not in first.text(), "the old score was claimed after handoff"
+                assert not first.starts
+                peer.end_pipeline()
+
+                await client.write_event(PauseSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert await until(lambda: peer.st("arbitration_peers") == 1)
+                await asyncio.sleep(1.05)    # the peer's previous victory no longer belongs to this round
+                first.wake()
+                assert await until(lambda: "arbitration: heard it, score" in first.text())
+                # This time the score is on the wire. Wyoming waits for the winner's turn.
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                assert await until(lambda: len(first.starts) == 1)
+                first.end_pipeline()
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+    except Exception:
+        for e in (first, peer):
+            print(f"--- {e.name}\n{e.text()}")
+        raise
+    finally:
+        for e in (first, peer):
+            if hasattr(e, "cli"):
+                await e.cli.disconnect()
+            if hasattr(e, "proc"):
+                e.proc.terminate()
+                e.proc.wait(5)
+            shutil.rmtree(e.state, ignore_errors=True)
+    print(f"ok   -Y: {'local Wyoming competes with paired Echos' if local_wyoming else 'handoff drops pending scores and lets broadcast claims finish'}")
 
 
 async def standalone_wake_override(local):
@@ -4197,6 +4362,11 @@ async def main():
     await dual_remote_wake()
     await dual_independent_wake()
     await dual_independent_local_wake()
+    await dual_replay_boundary()
+    await dual_local_cancel_handoff()
+    await dual_vendor_stop()
+    for local_wyoming in (False, True):
+        await dual_wake_arbitration(local_wyoming)
     for local in (False, True):
         await standalone_wake_override(local)
     await dual_lost_follow_up()

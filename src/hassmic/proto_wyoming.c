@@ -150,8 +150,7 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
      * a review of b294fa0 (M3) only the state: no copy under Wyoming, and the transcript went to the last request's
      * number.  (With the wake word here no detection comes: the run starts at speech to text) */
     if (!strcmp(t, "detection")) {
-        if (!core_wyoming_local_wake()) core_remote_wake();
-        else if (!wyoming_reply_active()) core_set_state(LISTENING);
+        if (core_voice_ready(&proto_wyoming)) core_remote_wake();
     }
     else if (!strcmp(t, "voice-stopped") || !strcmp(t, "transcript")) {
         if (!strcmp(t, "transcript")) {

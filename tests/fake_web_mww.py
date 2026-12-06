@@ -13,6 +13,8 @@ from aioesphomeapi import VoiceAssistantEventType
 import asyncio, hashlib, json, os, signal, subprocess, sys, tempfile, time
 from aioesphomeapi import APIClient
 import pymicro_wakeword
+from wyoming.client import AsyncTcpClient
+from wyoming.event import Event
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port, Browser
 
@@ -260,6 +262,50 @@ async def main():
         r = b.set(wake_engine="microwakeword")
         check(mww(b)["engine"] == "homeassistant" and r.get("applied") == 0 and "-w remote" in r.get("errors", "") and not os.path.exists(os.path.join(state, "restart")),
               f"-w remote in hassmic.conf: the page shows Home Assistant's and switches nothing: {r}")
+
+        # A forced local mode still allows a live choice between on-device engines.
+        check(upload(b, "alexa", "alexa", "alexa")[0] == 200 and upload(b, "hey_jarvis", "hey_jarvis", "hey_jarvis")[0] == 200,
+              "both on-device models installed for Wyoming")
+        proc.terminate(); proc.wait(5)
+        p = os.path.join(state, "config")
+        with open(p, "w") as f:
+            f.write("wake_engine=homeassistant\n")
+        proc = start(state, log, ("-P", "wyoming", "-w", "remote", "-y", "local"))
+        wait_port(PORT, WEB)
+        check(mww(b)["engine"] == "amazon", "standalone -y local masks the saved remote engine")
+        r = b.set(do_not_disturb="on")
+        check(r.get("applied") == 1 and cfg().get("wake_engine") == "homeassistant" and cfg().get("do_not_disturb") == "on",
+              "saving another setting keeps the masked preference")
+        r = b.set(wake_engine="microwakeword")
+        check(r.get("applied") == 1 and mww(b)["engine"] == "microwakeword" and cfg().get("wake_engine") == "microwakeword",
+              f"standalone -y local switches local engines live and saves the choice: {r}")
+        r = b.set(wake_engine="homeassistant")
+        check(r.get("applied") == 0 and "-y local" in r.get("errors", "") and not os.path.exists(os.path.join(state, "restart")),
+              f"standalone -y local keeps remote wake disabled: {r}")
+        check(b.call("POST", "/api/mww/use/hey_jarvis", b"")[0] == 200, "standalone Wyoming saves its local wake word")
+
+        proc.terminate(); proc.wait(5)
+        proc = start(state, log, ("-w", "remote", "-Y", "127.0.0.1", "-y", "local"))
+        wait_port(PORT, WEB, 16700)
+        ha, avail, active = await ha_config()
+        device_name = (await ha.device_info()).name
+        check(avail == [] and active == [], "ESPHome keeps remote wake while Wyoming uses the saved model")
+
+        async def wyoming_words():
+            async with AsyncTcpClient("127.0.0.1", 16700) as client:
+                await client.write_event(Event("describe"))
+                event = await asyncio.wait_for(client.read_event(), 3)
+                return event.data["satellite"]["active_wake_words"]
+
+        check(mww(b)["engine"] == "microwakeword" and mww(b)["active"] == "hey_jarvis" and await wyoming_words() == ["Hey Jarvis"],
+              "the model page describes the on-device engine and Wyoming advertises its saved word")
+        st, _, body = b.call("POST", "/api/mww/use/alexa", b"")
+        b.set(do_not_disturb="off")
+        check(st == 200 and mww(b)["active"] == "alexa" and await wyoming_words() == ["Alexa"] and
+              cfg().get("wake_engine") == "microwakeword" and cfg().get("do_not_disturb") == "off",
+              f"selecting a local word with remote ESPHome saves the word and preserves the engine and other settings: {body}")
+        check((await ha.device_info()).name == device_name, "selecting the Wyoming word keeps the ESPHome link connected")
+        await ha.disconnect()
     finally:
         proc.send_signal(signal.SIGTERM)
         try: proc.wait(5)

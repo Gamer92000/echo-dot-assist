@@ -1932,8 +1932,8 @@ static void mww_api(int fd, struct req *r)
         size_t cap = 16384, n = 0; char *t = malloc(cap);
         if (!t) { respond_sjson(fd, r, 503, "{\"error\":\"no memory\"}"); return; }
         pthread_mutex_lock(&core_lock);
-        const struct core_wake_word *w; int k = core_wake_words(&w), mww = core_wake_engine(-1) == WAKE_MWW;
-        int eng = core_wake_engine(-1);
+        const struct core_wake_word *w; int k = core_wake_words(&w);
+        int eng = core_wake_model_engine(), mww = eng == WAKE_MWW;
         n += (size_t)snprintf(t + n, cap - n, "{\"engine\":\"%s\",\"active\":", eng == WAKE_HA ? "homeassistant" : mww ? "microwakeword" : "amazon");
         int act[CORE_WAKE_ACTIVE_MAX], na = mww && k ? core_wake_active(act) : 0;
         if (na) { jesc(ej, sizeof ej, w[act[0]].id); n += (size_t)snprintf(t + n, cap - n, "\"%s\"", ej); }
@@ -1979,9 +1979,13 @@ static void mww_api(int fd, struct req *r)
         pthread_mutex_lock(&core_lock);
         const struct core_wake_word *w; int k = core_wake_words(&w), i;
         for (i = 0; i < k && strcmp(w[i].id, id); i++) ;
-        if (core_wake_engine(-1) != WAKE_MWW) snprintf(err, sizeof err, "switch the wake word engine to microWakeWord first");
+        if (core_wake_model_engine() != WAKE_MWW) snprintf(err, sizeof err, "switch the wake word engine to microWakeWord first");
         else if (i == k) snprintf(err, sizeof err, "no such model");
-        else { core_wake_word(i); core_entities_changed(); rc = 0; }  /* Home Assistant's select reads the pick on reconnect */
+        else {
+            core_wake_word(i);
+            if (core_local_wake) core_entities_changed();  /* Home Assistant's local select reads the pick on reconnect */
+            rc = 0;
+        }
         pthread_mutex_unlock(&core_lock);
     }
     else snprintf(err, sizeof err, "not found");

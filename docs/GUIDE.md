@@ -1930,8 +1930,11 @@ ESPHome wake engine set to Amazon and configure `ARGS="-Y 192.168.1.40 -D -y rem
 `run-satellite`, receives `run-pipeline` with `start_stage: wake` and microphone audio, then sends `detection` to
 start a voice turn. The on-device wake engine resumes opening ESPHome turns when Wyoming pauses or disconnects.
 Only the current voice owner receives the mic stream. `-y local` selects on-device detection for Wyoming even
-when ESPHome is set to detect wake words in Home Assistant. For standalone `PROTO=wyoming`, an explicit `-y`
-selects the wake mode of the only voice protocol from `ARGS`.
+when ESPHome is set to detect wake words in Home Assistant. With ESPHome management, an on-device wake can take
+part in arbitration with paired Echos. The microWakeWord model page shows and selects the on-device word when
+that engine is in use.
+For standalone `PROTO=wyoming`, an explicit `-y` selects the wake mode of the only voice protocol from `ARGS`.
+With `-y local` you can still switch between installed on-device engines in settings.
 
 With `-D`, the Echo keeps sending 16 kHz mono PCM while it plays the client's response. Leave out `-D` for
 turn-based Wyoming. Send the response as `audio-start`, `audio-chunk` and `audio-stop` events, using 16-bit PCM

@@ -37,9 +37,10 @@ async def until(cond, secs):
 
 
 class Echo:
-    def __init__(self, name, port, score, net=None):
+    def __init__(self, name, port, score, net=None, args=()):
         """net: the network id it starts in (state/arbitration as a join left it), with a fresh key unless given one"""
         self.name, self.port, self.state = name, port, tempfile.mkdtemp()
+        self.args = args
         self.web = port + 10                                # the settings page
         self.node = re.sub(r"[^a-z0-9]", "-", name.lower())
         self.log = os.path.join(self.state, "log")
@@ -62,7 +63,8 @@ class Echo:
 
     def start(self):
         self.proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(self.port), "-n", self.name, "-L",
-                                      "-z", "0", "-o", "0", "-a", str(ARB), "-W", str(self.web)], env=self.env, stderr=open(self.log, "a"))
+                                      "-z", "0", "-o", "0", "-a", str(ARB), "-W", str(self.web), *self.args],
+                                     env=self.env, stderr=open(self.log, "a"))
         wait_port(self.port, self.web)
 
     def text(self): return open(self.log).read()

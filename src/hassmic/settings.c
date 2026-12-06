@@ -680,9 +680,7 @@ void settings_save(void)
             if (!colour_supported()) continue;
             snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         } else if (i == WAKE_ENGINE && core_wake_engine_forced()) {
-            /* -w remote in hassmic.conf's ARGS: the engine reads "homeassistant" while it is there, and written so, the
-             * owner's own choice was gone once ARGS lost it (any setting saved meanwhile wrote it: the mute switch,
-             * the volume).  What the file says stays, or nothing (found by a review of b294fa0's tests) */
+            /* A wake mode forced in ARGS can mask the owner's saved engine. Keep the saved choice on unrelated writes. */
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;

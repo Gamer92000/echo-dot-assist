@@ -204,7 +204,8 @@ const char *core_wake_phrase(void);              /* the name of the one that sta
 enum { WAKE_AMAZON, WAKE_MWW, WAKE_HA,         /* WAKE_HA: Home Assistant listens in the stream (-w remote) */
        WAKE_PLUGIN };                           /* and on: the wake plugins installed, in core_wake_engines' order */
 int  core_wake_engine(int set);
-int  core_wake_engine_forced(void);              /* the command line fixes the primary's wake mode */
+int  core_wake_engine_forced(void);              /* the effective engine must not replace the saved preference */
+int  core_wake_model_engine(void);               /* the model page's engine, including a local Wyoming override */
 /* lock held: the engine setting's values: "amazon", "microwakeword", "homeassistant", then "plugin:<id>" for every
  * plugin installed that can be one, and for the one chosen whether it is here or not (the setting keeps what the
  * owner chose: docs/plugins.md 4.13).  The count */
