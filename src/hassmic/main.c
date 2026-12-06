@@ -450,6 +450,15 @@ static void led(const char *op, const char *pattern)
     screen_led(op, pattern);                        /* the face on a screen says the same (screen.h) */
 }
 
+/* The optional wake acknowledgement owns active-start while a local arbitration round is pending.
+ * core_lock protects changes; the LED worker reads the deadline so it can also clear the ring if capture stalls. */
+static atomic_llong wake_ring_until;
+
+static void wake_ring_clear(void)         /* core_lock held */
+{
+    if (atomic_exchange(&wake_ring_until, 0)) led("-u", "active-start");
+}
+
 /* "active-start"/"active-end", not the "ca-" ones of uxconfig.json (same look): ledcontroller turns only these two
  * towards the talker (issue #22).  The mixer's front end sends its beam on LIPC (com.doppler.lasp beam_index);
  * ledcontroller's EchoAnimationStore::getBeamIndexTask (libled_resources.so) stores it in every frame of exactly
@@ -460,6 +469,10 @@ static void led(const char *op, const char *pattern)
 static void led_for(enum state from, enum state to)
 {
     static const char *const pattern[] = { NULL, "active-start", "active-thinking", "active-talking" };
+    if (to == LISTENING && atomic_exchange(&wake_ring_until, 0)) {
+        if (ring_pattern_active("active-start")) return;     /* listening now owns the same animation */
+        /* A finite design may have finished before the decision; start it normally below. */
+    } else wake_ring_clear();
     if (pattern[from]) led("-u", pattern[from]);
     if (pattern[to]) led("-s", pattern[to]);
     else if (from != IDLE) led("-s", "active-end");
@@ -1062,6 +1075,7 @@ static void discard_owner_wake(void)               /* lock held: a forced end or
 {
     det_pending = 0;
     score_due = arb_due = 0;
+    wake_ring_clear();
 }
 
 static void afe_done(void)                          /* lock held: release a score's utterance state when nobody needs it */
@@ -1425,6 +1439,7 @@ void core_call(int who, int st, const char *peer, int outgoing)
         else log_private("call: %s%s%s", call_names[st], peer[0] ? " " : "", peer);
         /* by name: connected and "answered here" share one animation, which the compiler need not merge into one
          * pointer: compared as pointers the change between them unset it and set it again */
+        if (call_led[st]) wake_ring_clear();
         int same = call_led[was] && call_led[st] && !strcmp(call_led[was], call_led[st]);
         if (call_led[was] && !same) led("-u", call_led[was]);
         if (call_led[st] && !same) led("-s", call_led[st]);
@@ -1802,6 +1817,7 @@ static void choose_voice(void)
 
 void core_pipeline_finish(void)
 {
+    wake_ring_clear();
     duplex_paused = 0;
     if (atomic_load(&wyoming_draining)) return;   /* its Q_STOP still owns the playback queue */
     if (voice == &proto_wyoming && wyoming_discard_reply()) {
@@ -2065,6 +2081,7 @@ static void trigger_held(int touch, uint64_t from)    /* core_lock held */
         if (voice_linked() && voice->cancel && !atomic_load(&streaming)) voice->cancel();
         cut_reply();                       /* playback thread drops TTS up to the reply's end, then we restart */
     }
+    wake_ring_clear();                              /* a trigger may have stopped or cancelled instead of listening */
 }
 
 /* "<wake word>, stop" to music (Sendspin, a phone over Bluetooth): paused as the action button does, which resumes it.
@@ -2181,8 +2198,8 @@ void core_alarm_stop_elsewhere(const char *why)
 /* ---------------------------------------------------------------- wake word arbitration (arb.c)
  * With other Echos in the arbitration network, a detection is scored and only acted on once the others' claims are in:
  * when every member's is (arb_settled), at the latest after the window (arb.c: learned, 150-1000 ms), in the capture
- * thread.  Until then nothing shows (no sound, no ring), so the Echos that lose stay
- * quiet.  The audio of the window is not lost: the winner sends it from the ring buffer ahead of the live stream.
+ * thread. The optional early ring shows local recognition. Only the winner plays the wake sound and starts Assist.
+ * The audio of the window is not lost: the winner sends it from the ring buffer ahead of the live stream.
  * Nor is it without arbitration: Pryon accepts a keyword 116-128 ms after its end (6 accepts in device logs, "samples
  * <begin>-<end> (fed <n>)"), and the live stream starts with the next 50 ms block, so what the talker says right after
  * the wake word would be cut.  Every pipeline a wake word starts sends the ring from the end of the word's tail, which
@@ -2284,8 +2301,8 @@ static int wake_score(uint64_t begin, uint64_t end, int simulated)
  * 8): the rest was lost, a splice 100-250 ms long in the command right after the wake word, which speech-to-text
  * misheard.  Now the capture goes on into the ring, and the claim goes out once the score is in (score_wait), as late
  * as before; without it after AFE_WAIT_MS, with the mic stream's score (the others' window until learned is 500 ms,
- * arb.c).  A reading left behind still puts the front end into its utterance state: afe_late ends that again when no
- * command came of the wake word.  One at a time: a wake word while one runs goes without (a service call that hangs
+ * arb.c).  A reading left behind still puts the front end into its utterance state: afe_done ends that when no
+ * command or call needs it.  One at a time: a wake word while one runs goes without (a service call that hangs
  * costs the score, no longer the capture). */
 #define AFE_WAIT_MS 500
 static atomic_int afe_got;                          /* its score; INT_MIN: none */
@@ -2304,7 +2321,7 @@ static void *afe_thread(void *arg)
 static int afe_start(int simulated)                 /* capture thread: 1 = a reading runs */
 {
     pthread_t t;
-    if (atomic_load(&afe_busy)) { fprintf(stderr, "wake: the front end's last reading still runs, no score from it\n"); return 0; }
+    if (atomic_load(&afe_busy)) { fprintf(stderr, "wake: the front end's last reading still runs, none for this wake word\n"); return 0; }
     /* SIGUSR1's wake word has no place on the front end's clock; on the PC HASSMIC_FAKE_AFE plays one (audio_file.c) */
     if ((simulated && !getenv("HASSMIC_FAKE_AFE")) || !wake_afe_times(&afe_ts, &afe_te)) return 0;
     atomic_store(&afe_busy, 1);
@@ -2794,17 +2811,36 @@ static void claim(const char *kw, int score, int prio, uint64_t end)   /* captur
     arb_due = due; arb_from = end;
 }
 
+/* Without an arbitration score the front end still gets the wake word's place, as stock does after every wake word,
+ * because only then does it report the talker's beam (beam_index; issue #22).  Measured on a
+ * Dot 3 alone: without it BeamDirection stayed at the one beam reported at the first wake word after boot (143 reads
+ * over 90 s, 3 wake words from opposite sides); each reading by hand gave a beam_index event (5, 3, 3).  Not waited
+ * for: the run starts now and ring_tick turns the open ring when the beam comes, ~150 ms later.  By then the run
+ * streams, so afe_done leaves the utterance state to the run's end, as for a late reading in a round;
+ * a wake word that starts no run has it ended there.  Not where nothing turns towards the talker (the Echo Show's
+ * band): there it would be two service calls before and one after every request for nothing. */
+static void afe_beam(int simulated)                 /* capture thread */
+{
+    if (ring_follows_beam()) afe_start(simulated);
+}
+
 static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* capture thread, lock held */
 {
     if (!simulated && !local_wake_current(end)) return;
-    if (!arb_running()) { trigger_held(0, end); return; }
+    if (!arb_running()) { afe_beam(simulated); trigger_held(0, end); return; }
     if (arb_due || score_due) return;               /* the same wake word once more while its round runs */
     int alarm = atomic_load(&alarm_on), can = alarm || (satellite_running && !core_muted()), prio = alarm || state != IDLE ? 2 : 0;
     if (!can) { trigger_held(0, end); return; }          /* could not answer: a claim would only silence the Echos that can */
+    if (error_shows() && settings_on("arbitration_ring") && arb_rounds()) {
+        /* 500 ms for the front end, up to 1000 ms for claims, with time for the next capture block. */
+        atomic_store(&wake_ring_until, mono_ms() + 2000);
+        led("-s", "active-start");
+    }
     /* the one heard: with two wake words, Echos compete per wake word as they do with one each */
     char kw[64]; wake_phrase_bare(kw, sizeof kw);
     /* Kiosk Satellite mode: their loudness, not the front end's energies (whose time only the window would pay for) */
     if (arb_mode(-1) == ARB_KIOSK) {
+        afe_beam(simulated);                        /* the talker's beam all the same (issue #22) */
         int score = kiosk_score(end, simulated);
         if (score == INT_MIN) { fprintf(stderr, "arbitration: less than 3 s heard, answers without a claim\n"); trigger_held(0, end); return; }
         claim(kw, score, prio, end);
@@ -2812,7 +2848,8 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
     }
     int own = wake_score(begin, end, simulated);
     /* the front end's score only for a round: arbitration off, or nobody to ask, and the claim is only a log line */
-    if (!arb_rounds() || !afe_start(simulated)) { claim(kw, own, prio, end); return; }
+    if (!arb_rounds()) { afe_beam(simulated); claim(kw, own, prio, end); return; }
+    if (!afe_start(simulated)) { claim(kw, own, prio, end); return; }
     pend.end = end; pend.own = own; pend.prio = prio; snprintf(pend.kw, sizeof pend.kw, "%s", kw);
     score_due = mono_ms() + AFE_WAIT_MS;
     duck_round(score_due);                          /* until the claim says how long the round runs */
@@ -2909,7 +2946,7 @@ static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
     wake_slot_heard = slot;
     keyword_db = db; heard_ms = last_wake_ms; kw_begin = begin; kw_end = end; kw_slot = slot;
     snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[slot]);
-    if (arb_running()) {
+    if (arb_running() || ring_follows_beam()) {
         det_begin = begin; det_end = end;
         det_pending = 1;                            /* the ring is the capture thread's */
     } else trigger_held(0, end);
@@ -3488,6 +3525,7 @@ static void alarm_set(int on)          /* lock held */
      * alert's start until it stops, layer 3, so listening and replies show over it and it comes back after them.
      * "active_timer" has a file but no entry in layer_config_common.json on any model: ledcontroller refuses it
      * ("not in map"), and the ring stayed dark */
+    if (on) wake_ring_clear();
     led(on ? "-s" : "-u", "ready-timer");
     playback_hint();
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
@@ -4747,6 +4785,12 @@ static void *volume_led_thread(void *arg)
         }
         at = atomic_load(&identify_until);
         if (at && mono_ms() >= at && atomic_compare_exchange_strong(&identify_until, &at, 0)) led("-u", "zzz_rainbow");
+        at = atomic_load(&wake_ring_until);
+        if (at && mono_ms() >= at) {
+            pthread_mutex_lock(&core_lock);
+            if (atomic_load(&wake_ring_until) == at) wake_ring_clear();
+            pthread_mutex_unlock(&core_lock);
+        }
         at = atomic_load(&retry_at);                    /* Home Assistant's wake word: the run after a failure is due */
         if (at && mono_ms() >= at && atomic_compare_exchange_strong(&retry_at, &at, 0)) {
             pthread_mutex_lock(&core_lock);
@@ -5096,7 +5140,10 @@ static void *capture_thread(void *arg)
         if (score_due) score_wait();
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) {
             if (arb_decide()) answer(arb_from, 1);
-            else wake_told("answered_elsewhere");
+            else {
+                wake_ring_clear();
+                wake_told("answered_elsewhere");
+            }
             arb_due = 0;
         }
         afe_done();

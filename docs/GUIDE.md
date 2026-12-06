@@ -278,14 +278,18 @@ satellite for a few seconds. `-w remote` in [`ARGS`](#hassmicconf) does the same
 ## Several Echos
 
 The Echos compare by how clearly the word stood out of the room's noise. An Echo in a conversation, or ringing, keeps
-the next wake word. With only one Echo there is no delay. The wait delays only the sound and the ring, not what you
-say: the Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a pause.
-How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots and up to
-0.4 s on an Echo Show; the Echo keeps listening meanwhile, and after 0.5 s without an answer it uses its own measure.
+the next wake word. With only one Echo there is no delay. By default the wake sound and listening ring wait for the
+decision. The Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a
+pause. How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots
+and up to 0.4 s on an Echo Show; the Echo keeps listening meanwhile, and after 0.5 s without an answer it uses its own
+measure.
 
 - Only Echos listening for the same word compete: one on "Echo" and one on "Alexa" each answer their own.
 - "Wake word arbitration" on the settings page (on by default) says whether an Echo takes part. Off, it answers every
   wake word itself but stays in the Echos' network, so the settings pages still find it.
+- "Show the ring while choosing an Echo" on the settings page (off by default; not in Kiosk Satellite mode) lights the
+  ring as soon as this Echo hears the wake word, before the Echos have decided. If another Echo answers, this ring goes
+  dark again. Only the Echo that answers plays the wake sound and sends the request.
 - Other satellites (ESP32 and so on) are not part of it. Home Assistant lets the first to report answer, and an Echo
   that comes second just goes quiet instead of flashing an error.
 
