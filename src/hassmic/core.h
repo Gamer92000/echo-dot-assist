@@ -87,7 +87,6 @@ void wyoming_clear_cut(void);                   /* lock held: forget the cut whe
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
-void esphome_cancel_drain(void);                /* lock held: await the cancelled run's end before sending another start */
 int esphome_discard_queued(void);                /* lock held: discard an unsent run and its buffered audio */
 void esphome_turn_timeout(void);                /* lock held: cancel the expired turn and drain its terminal event */
 void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */

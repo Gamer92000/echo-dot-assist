@@ -254,6 +254,7 @@ async def main(e):
     played = (os.path.getsize(play) - before) / 96000
     check(stopped == [True] and not started.is_set() and played < 2.0, f'"<wake word>, stop" during a reply: pipeline cancelled, {played:.2f} s of 3 s played (stops {stopped}, restarted {started.is_set()})')
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "dropped"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(True, "wake word works again after a dropped pipeline")

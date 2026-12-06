@@ -211,6 +211,7 @@ static int turn_open;                   /* lock held: an Assist request, includi
 static int tts_expected;                /* lock held: this run already requested its reply audio */
 /* Lock held. A passive wake run can coexist with the previous Assist turn's playback. */
 static unsigned turn_gen = 1, media_reply_gen, tts_failed_gen;
+static int media_reply_failed;          /* lock held: this reply failed even if its decoded audio played */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
                                          * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
                                          * PR #195 it was: the new run was stopped and asked for again, two starts each time */
@@ -1206,7 +1207,9 @@ static void next_turn_gen(void)
 
 static void reply_failed(unsigned gen)
 {
-    if (!gen || gen != turn_gen) return;
+    if (!gen) return;
+    if (gen == media_reply_gen) media_reply_failed = 1;
+    if (gen != turn_gen) return;
     tts_failed_gen = gen;
     core_cancel_follow_up();
 }
@@ -1221,7 +1224,7 @@ static void send_mp_state(void)         /* lock held */
 
 static void media_finish_unplayed(void)
 {
-    media_reply_gen = 0; media_playing = 0; send_mp_state();
+    media_reply_gen = 0; media_reply_failed = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
     if (turn_open) core_set_state(THINKING);
     else core_pipeline_finish();
@@ -1484,7 +1487,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     job->reply_gen = reply_gen;
     media_cur = job;
     announcing = announce; announce_fd = job->announce_fd; announce_ok = 0;
-    media_reply_gen = reply_gen; media_playing = 1; send_mp_state();
+    media_reply_gen = reply_gen; media_reply_failed = 0; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
     log_private("media: %s%s", announce ? "announce " : "", url1);
@@ -1947,6 +1950,7 @@ static void abort_run(void)
     if (run_active && !start_queued) {
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING; cancelled_wake = !stt_run && !turn_open;
+        if (!cancel_drain) { cancel_drain = 1; cancel_sent_ms = now_ms(); }
     }
     start_queued = 0; start_queued_end = 0;
     clear_queued_audio();
@@ -1962,14 +1966,15 @@ static void stop(void)
 static void abort_reply_fetch(int all_replies)
 {
     struct media_job *job = media_cur;
-    /* A passive wake listener can be cancelled while the previous turn's reply is still playing. */
-    if (!job || (!tts_expected && (!all_replies || !job->reply_gen))) return;
-    if (job->began) {
-        /* Keep the queue's owner until its stop marker reaches played(). */
+    unsigned gen = job ? job->reply_gen : media_reply_gen;
+    if (!gen) return;
+    if (!all_replies && (!tts_expected || gen != turn_gen)) return;
+    if (!job || job->began) {
+        /* The queue still owns the reply after decoding ends. Let its stop marker reach played(). */
         announce_ok = 0;
-        reply_failed(job->reply_gen);
+        reply_failed(gen);
         core_tts_flush();
-        if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+        if (job && job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
         return;
     }
     /* A fetch can still be waiting for HTTP headers. Retire it before the next subscriber can start a request. */
@@ -1977,8 +1982,8 @@ static void abort_reply_fetch(int all_replies)
     if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
-    reply_failed(job->reply_gen);
-    media_reply_gen = 0; media_playing = 0; send_mp_state();
+    reply_failed(gen);
+    media_reply_gen = 0; media_reply_failed = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
 }
 
@@ -1988,28 +1993,18 @@ static void cancel(void)
     abort_reply_fetch(0);
 }
 
-void esphome_cancel_drain(void)
-{
-    if (cancelled != CANCEL_NONE && !cancel_drain) {
-        cancel_drain = 1; cancel_sent_ms = now_ms();
-    }
-}
-
 void esphome_voice_yield(void)
 {
     if (run_active) cancel();
     if (cancelled != CANCEL_NONE) {
         cancelled = CANCEL_YIELDED;
-        esphome_cancel_drain();
+        if (!cancel_drain) { cancel_drain = 1; cancel_sent_ms = now_ms(); }
     }
 }
 
 void esphome_turn_timeout(void)
 {
-    if (run_active) {
-        cancel();
-        esphome_cancel_drain();
-    }
+    if (run_active) abort_run();
     abort_reply_fetch(1);
     turn_open = 0; tts_expected = 0;
 }
@@ -2024,8 +2019,9 @@ static void reply_cut(void)
 static void played(int ok)
 {
     unsigned gen = media_reply_gen;
-    media_reply_gen = 0;
-    int succeeded = ok && (!announcing || announce_ok) && !core_tts_flushing();
+    int failed = media_reply_failed;
+    media_reply_gen = 0; media_reply_failed = 0;
+    int succeeded = ok && !failed && (!announcing || announce_ok) && !core_tts_flushing();
     if (!succeeded) {
         if (gen) reply_failed(gen);
         else if (!turn_open) core_cancel_follow_up();
@@ -2137,6 +2133,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (was_cancelled == CANCEL_RESTARTING && stt_run && was_cw && !is_wake_error(code)) core_clear_abort();
         clear_cancelled();
         int was_run = run_active, was_turn = turn_open, was_tts = tts_expected;
+        if (was_tts && was_cancelled == CANCEL_NONE && core_state() != SPEAKING) abort_reply_fetch(0);
         run_active = 0; turn_open = 0; tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
@@ -2160,6 +2157,10 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (was_cancelled == CANCEL_RESTARTING && stt_run) {
                 cancelled = CANCEL_RESTARTING; cancelled_wake = was_cw;
             }
+        } else if (was_tts) {
+            int was_busy = atomic_load(&media_busy);
+            tts_expected = 1; abort_reply_fetch(0); tts_expected = 0;
+            if (was_busy && !atomic_load(&media_busy) && core_state() == IDLE) core_pipeline_finish();
         }
         break;
     }

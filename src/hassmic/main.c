@@ -1896,13 +1896,12 @@ static void finish_quietly(void)
 /* Lock held.  Ends the run without anything of it carried out, as the action button does: Home Assistant aborts it
  * (VoiceAssistantRequest start=false alone, its _abort_pipeline), proto_esphome.c drops what it still reports of it
  * until the next run's RUN_START, and its complaint about that is not shown (quiet_abort).  Needs voice->cancel */
-static void quiet_cancel(int drain)
+static void quiet_cancel(void)
 {
     req_ending(PLUGIN_REQEND_CANCELLED);
     barge_in = 0;
     atomic_store(&streaming, 0);
     voice->cancel();
-    if (drain && voice == &proto_esphome) esphome_cancel_drain();
     finish_quietly();
 }
 
@@ -1942,7 +1941,7 @@ static void trigger(int touch, uint64_t from)
          * the tool calls it has not made yet).  The wake word does the same and then listens again, as during a reply,
          * unless its "stop" came already (during the round) */
         fprintf(stderr, "%s: pipeline cancelled\n", touch ? "button" : "wake word");
-        quiet_cancel(touch && (state == LISTENING || core_local_wake));
+        quiet_cancel();
         if (!touch && stopped_now()) fprintf(stderr, "stop: came during the round, nothing started\n");
         else if (!touch && state == IDLE && satellite_running && !core_muted()) {
             wake_cut_ms = mono_ms();
@@ -1966,10 +1965,7 @@ static void trigger(int touch, uint64_t from)
         if (atomic_load(&alarm_on) || call_was != CALL_IDLE) wake_cut_ms = mono_ms();     /* its "stop" drops this pipeline again */
         if (touch) wake_phrase[0] = 0;                          /* the button: the first wake word's assistant */
         if (touch && !core_local_wake) {
-            if (atomic_exchange(&streaming, 0) && voice_linked() && voice->cancel) {
-                voice->cancel();
-                if (voice == &proto_esphome) esphome_cancel_drain();
-            }
+            if (atomic_exchange(&streaming, 0) && voice_linked() && voice->cancel) voice->cancel();
             follow_up = 1;                                      /* the button goes straight to speech recognition */
         }
         sound_request(touch ? SND_TOUCH : SND_WAKE);
@@ -2073,7 +2069,7 @@ static void stop_word(void)
          * carried out too (a media player elsewhere paused): the end of audio reaches Home Assistant before the abort,
          * and its STT may finish on what it has.  Without the end of audio only the abort goes out.  Wyoming has
          * no cancel: ended there, as before */
-        if (voice_linked() && voice->cancel) quiet_cancel(0);
+        if (voice_linked() && voice->cancel) quiet_cancel();
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; finish_quietly(); }
     } else {
         int quiet = state == LISTENING && stop_ends && stop_heard() && voice_linked() && voice->cancel;
@@ -2081,7 +2077,7 @@ static void stop_word(void)
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             fprintf(stderr, "stop: listening ended\n");
             atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-            quiet_cancel(0);
+            quiet_cancel();
             ended = 1;
         }
     }
@@ -2103,7 +2099,7 @@ void core_alarm_stop_elsewhere(const char *why)
     if (state == LISTENING && stop_ms - wake_cut_ms < 4000) {
         fprintf(stderr, "stop: pipeline dropped\n");
         atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-        if (voice_linked() && voice->cancel) quiet_cancel(0);
+        if (voice_linked() && voice->cancel) quiet_cancel();
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; finish_quietly(); }
     }
     screen_words(SCREEN_WORDS_RUN, NULL);
@@ -3238,8 +3234,9 @@ static void *playback_thread(void *arg)
                 core_pipeline_finish();
             } else if (wake_cut || (voice == &proto_wyoming && wyoming_last_stop_cut())) {
                 wake_cut = 0;                      /* the remote wake opened a request that is still in progress */
-            } else if (state == LISTENING || (state == IDLE && atomic_load(&streaming))) {
-                /* A new turn or remote-wake stream already owns capture while a previous reply drained. */
+            } else if (state == LISTENING || (state == IDLE && atomic_load(&streaming) &&
+                       (!wyoming_ready || primary_voice_busy()))) {
+                /* Retain the new capture unless Wyoming is waiting for the passive wake stream to yield. */
             } else if ((!barge_in || barge_src == PLUGIN_REQ_FOLLOW_UP) && voice->voice_busy && voice->voice_busy()) {
                 /* An open Assist turn still has its watchdog. A wake word or button may replace it immediately. */
                 core_set_state(THINKING);
@@ -3562,7 +3559,7 @@ int core_transcript(const char *text)
     if (replay_whole && m && n == m && !strcmp(w, k)) {
         fprintf(stderr, "transcript: the wake word alone, as nothing said\n");
         if (run_wake) wake_told("no_speech");
-        if (voice_linked() && voice->cancel) quiet_cancel(0); else core_pipeline_finish();
+        if (voice_linked() && voice->cancel) quiet_cancel(); else core_pipeline_finish();
         return 1;
     }
     if (call_claimed()) {

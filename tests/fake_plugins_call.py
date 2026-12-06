@@ -153,7 +153,8 @@ async def main():
             c.subscribe_states(on_state)
             starts = []
             async def handle_start(conv, flags, settings, phrase): starts.append(time.monotonic()); return 0
-            async def handle_stop(abort): pass
+            async def handle_stop(abort):
+                if abort: c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
             async def handle_audio(data, *_): pass
             c.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio)
             return c, {e.object_id: e for e in ents}, {s.name: s for s in svcs}, starts

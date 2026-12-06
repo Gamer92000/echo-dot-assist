@@ -37,8 +37,8 @@ async def main(e):
     await sync(c)
 
     before = os.path.getsize(play); started.clear(); await thinking()
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
-    late_reply(); await asyncio.sleep(1.0)
+    proc.send_signal(signal.SIGUSR1); await until(lambda: stopped)
+    late_reply(); await asyncio.wait_for(started.wait(), 5); await asyncio.sleep(1.0)
     check(stopped == [True] and os.path.getsize(play) == before,
           f"wake word while thinking: run aborted, new one started, the old reply not played (stops {stopped}, {os.path.getsize(play) - before} bytes played)")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
@@ -56,7 +56,9 @@ async def main(e):
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn off everything"})
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
     await until(late_asked.is_set); stopped.clear(); started.clear()          # the fetch waits on "Home Assistant"
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    proc.send_signal(signal.SIGUSR1); await until(lambda: stopped)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await asyncio.wait_for(started.wait(), 5)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"})
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/reply.wav"})

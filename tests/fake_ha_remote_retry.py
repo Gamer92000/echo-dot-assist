@@ -55,8 +55,10 @@ async def main():
                 fail_now()
             return 0
 
+        async def handle_stop(abort):
+            if abort: cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         async def nothing(*a): pass
-        cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=nothing, handle_audio=nothing)
+        cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=nothing)
         await sync(cli)
 
         async def next_run(timeout):    # the next run, its gap to the one before
@@ -136,9 +138,8 @@ async def main():
         check(errors() == e0 + 1, f"and the ring, do not disturb or not: {errors() - e0}")
         cli.switch_command(by["do_not_disturb"].key, False); await sync(cli)
 
-        # the button cancels a request while Home Assistant thinks (quiet_cancel); Home Assistant sends no complaint for
-        # it, and the run asked for next fails: that ERROR is taken for the cancelled run's (as before), and its RUN_END
-        # still ends the run: a next is asked for, the Echo not left with its stream open and no run (a review)
+        # The button cancels a request while Home Assistant thinks. The cancelled run sends only RUN_END, then a
+        # failure from the replacement passive run is retried and the Echo is not left streaming into an ended run.
         fail["on"] = False
         await next_run(3)
         k = len(starts)

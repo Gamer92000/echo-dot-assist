@@ -49,7 +49,8 @@ async def main(e):
     check(ringing() == (False, "") and stopped == [True], f'"<wake word>, stop" stops every timer at once and cancels its pipeline: {ringing()}, stops {stopped}')
     # cancelled, not ended: what Home Assistant still sends of that run (its STT_START) leaves the Echo idle, so the
     # next wake word starts a run (ended, the late STT_START put it back to listening with the mic closed)
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None); await sync(cli)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1)
     check(await until(started.is_set, 3), "after the dropped run, Home Assistant's late STT_START opens nothing: the next wake word starts a run")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)      # as Home Assistant: after a cancelled run
@@ -76,6 +77,7 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop."})
     await until(lambda: ringing() == (False, "") and stopped)
     check(ringing() == (False, "") and stopped == [True], f'transcript "Stop." stops the ring and cancels the run: {ringing()}, stops {stopped}')
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)     # the next run counts again
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
@@ -87,6 +89,7 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Alexa, stop."})
     await until(lambda: ringing() == (False, "") and stopped)
     check(ringing() == (False, "") and stopped == [True], f'transcript "Alexa, stop." stops the ring as "Stop." does: {ringing()}, stops {stopped}')
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
@@ -116,6 +119,7 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stopp den Timer"})
     await until(lambda: ringing() == (False, "") and stopped)
     check(ringing() == (False, "") and stopped == [True], f'with timer_stop_any "Stopp den Timer" stops the ring and cancels the run: {ringing()}, stops {stopped}')
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)     # without a ring: to Home Assistant
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     stopped.clear()
@@ -136,6 +140,7 @@ async def main(e):
     await until(lambda: stopped)
     await asyncio.sleep(0.3)
     check(stopped == [True] and ringing() == (True, "rice"), f'"Alexa." alone with the wake word sent too: run cancelled quietly, the ring goes on: {ringing()}, stops {stopped}')
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
     proc.send_signal(signal.SIGUSR2); await until(lambda: ringing() == (False, ""))     # the button stops it
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)     # the next run counts again
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
