@@ -1773,9 +1773,11 @@ static void send_start(const struct pb *b)
     send_va(VA_REQUEST, b);
 }
 
+static void clear_start_ack(void) { start_in_flight = 0; start_recovering = 0; }
+
 static void expire_start_ack(void)
 {
-    start_in_flight = 0;
+    clear_start_ack();
     start_abandoned++;
     fprintf(stderr, "pipeline: start acknowledgement timed out\n");
 }
@@ -1787,8 +1789,8 @@ static int start_ack_overdue(void)
 
 static int recovering_start_ack(void)
 {
-    /* A replacement's response can consume the abandoned start's slot. The live run's events then confirm it. */
-    return start_in_flight && start_recovering && !start_abandoned;
+    /* A response can count against an abandoned start. The live run's events can still confirm the replacement. */
+    return start_in_flight && start_recovering;
 }
 
 static void flush_queued_start(void)
@@ -1959,10 +1961,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (type == EV_RUN_END) { clear_cancelled(); core_clear_abort(); }
         return;
     }
+    if (type != EV_RUN_END && type != EV_ERROR) error_ended = 0;
     if (type == EV_RUN_START) {
-        if (recovering_start_ack()) start_in_flight = 0;
+        if (recovering_start_ack()) clear_start_ack();
         clear_cancelled(); core_clear_abort();
-        error_ended = 0; run_active = 1; run_confirmed = 1; turn_open = stt_run;
+        run_active = 1; run_confirmed = 1; turn_open = stt_run;
     }
     if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
@@ -1993,7 +1996,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
-        if (run_confirmed && recovering_start_ack()) start_in_flight = 0;
+        if (run_confirmed && recovering_start_ack()) clear_start_ack();
         run_active = 0; run_confirmed = 0; turn_open = 0;
         if (!atomic_load(&media_busy) && core_state() != SPEAKING) {
             tts_expected = 0;
@@ -2014,7 +2017,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         int wake_err = !strncmp(code, "wake-", 5) || !strcmp(code, "duplicate_wake_up_detected") || !strcmp(code, "timeout");
         if (was_restarting && stt_run && cancelled_wake && !wake_err) core_clear_abort();
         int recovered_ack = recovering_start_ack();
-        if (recovered_ack) start_in_flight = 0;
+        if (recovered_ack) clear_start_ack();
         int was_run = run_active, was_confirmed = run_confirmed, was_turn = turn_open, was_tts = tts_expected;
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
@@ -2033,7 +2036,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             error_ended = core_error();
         }
         if (!error_ended) {
-            if (recovered_ack) start_in_flight = 1;
+            if (recovered_ack) { start_in_flight = 1; start_recovering = 1; }
             run_active = was_run; run_confirmed = was_confirmed; turn_open = was_turn; tts_expected = was_tts;
             /* A live speech turn can wait for its own RUN_START. A passive wake run relies on RUN_END to retry. */
             if (was_restarting && stt_run) break;
@@ -2433,7 +2436,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (!sub || va_fd != reply_fd) {
             clear_cancelled();
-            start_in_flight = 0; start_queued = 0; start_queued_end = 0;
+            clear_start_ack(); start_queued = 0; start_queued_end = 0;
             start_abandoned = 0; clear_queued_audio();
         }
         va_fd = sub ? reply_fd : -1;
@@ -2446,7 +2449,6 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) refused = 1;
         if (start_abandoned) {
             start_abandoned--;
-            if (!start_queued && run_confirmed && recovering_start_ack()) start_in_flight = 0;
             if (refused) fprintf(stderr, "pipeline: ignored late start refusal\n");
             break;
         }
@@ -2454,7 +2456,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             if (refused) fprintf(stderr, "pipeline: ignored unsolicited start refusal\n");
             break;
         }
-        start_in_flight = 0;
+        clear_start_ack();
         if (start_queued) {
             if (refused) clear_cancelled();
             flush_queued_start();
@@ -2635,7 +2637,7 @@ done:
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
     if (va_fd == fd) {                 /* the voice assistant's client left: pipelines end */
         clear_cancelled();
-        va_fd = -1; start_in_flight = 0; start_queued = 0; start_queued_end = 0;
+        va_fd = -1; clear_start_ack(); start_queued = 0; start_queued_end = 0;
         start_abandoned = 0; clear_queued_audio();
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed_gen = 0;
         core_link(n > 0, 0);
