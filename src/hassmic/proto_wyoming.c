@@ -74,6 +74,7 @@ static void played(void)
 }
 
 int wyoming_reply_active(void) { return (reply_open || reply_stops) && !discard_stops; }
+int wyoming_reply_open(void) { return reply_open && !discard_stops; }
 int wyoming_discarding(void) { return discard_stops != 0; }
 void wyoming_cut_reply(void) { cut_stops = reply_stops + (unsigned)reply_open; }
 void wyoming_clear_cut(void) { cut_stops = 0; last_stop_cut = 0; }

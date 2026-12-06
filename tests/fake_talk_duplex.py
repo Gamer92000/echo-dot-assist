@@ -179,6 +179,70 @@ async def button(secondary=False, remote=False):
                   f"after {asyncio.get_running_loop().time() - t0:.2f}s")
 
 
+async def button_open_reply(secondary):
+    with echo(*wyoming_args(duplex=True, secondary=secondary)) as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            proc.send_signal(signal.SIGUSR1)
+            await receive(client, "run-pipeline")
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
+
+            proc.send_signal(signal.SIGUSR2)
+            assert await until(lambda: logged(log, "button during an open reply", secs=0) or logged(log, "barge-in", secs=0)), \
+                "the button press did not reach the pipeline"
+            pcm = b"\1\0" * (RATE // 5)
+            await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="run-pipeline")
+            mic, played, runs = await mic_chunks_during(client, 0.25)
+            assert mic > 0 and not played and not runs, "the button interrupted the live duplex session"
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="run-pipeline")
+            assert os.path.getsize(play) == 2 * len(pcm), "the button silenced part of the open reply"
+    print(f"ok   {'-Y -D' if secondary else '-D'}: the button leaves the open reply and microphone streaming")
+
+
+async def idle_remote_button(secondary):
+    with echo(*wyoming_args(duplex=False, secondary=secondary), "-w", "remote") as (proc, _, _):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+            await receive(client, "audio-chunk")
+
+            proc.send_signal(signal.SIGUSR2)
+            run = (await receive(client, "run-pipeline")).data
+            assert run["start_stage"] == "asr" and "wake_word_name" not in run, run
+            await client.write_event(Event("error", {"code": "stt-no-text-recognized"}))
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+    print(f"ok   {'-Y' if secondary else 'Wyoming'}: remote wake resumes after the idle button's ASR turn")
+
+
+async def esphome_idle_remote_button():
+    with echo("-P", "esphome", "-w", "remote") as (proc, _, _):
+        stops = []
+        async with esphome_voice(stops) as (ha, starts, audio):
+            assert await asyncio.wait_for(starts.get(), 5) == 3
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 5) == 1, "the button waited for a wake word"
+            await sync(ha)
+            assert stops == [True], "the button did not abort the passive wake stream"
+
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-word-timeout"})
+            await sync(ha)
+            before = len(audio)
+            assert await until(lambda: len(audio) > before), "the old error closed the button turn"
+            assert starts.empty(), "the old error restarted the button turn"
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 5) == 3
+    print("ok   ESPHome: the idle button skips remote wake and absorbs the passive run's abort error")
+
+
 def esphome_ignored():
     """-D is Wyoming only: under ESPHome hassmic says so at start"""
     with echo("-P", "esphome", "-D") as (proc, play, log):
@@ -404,12 +468,16 @@ async def reply_error(remote, secondary=False):
                 proc.send_signal(signal.SIGUSR1)
             await receive(client, "run-pipeline")
             await reply(client)
+            if not remote:
+                # Close the long reply so the action button can cut its remaining audio.
+                pcm = b"\1\0" * (2 * RATE)
+                await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+                await client.write_event(AudioStop().event())
             assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
             if not remote:
                 # Cut a reply with the button, then cancel its follow-up. A later reply still owns its own errors.
                 proc.send_signal(signal.SIGUSR2)
                 assert logged(log, "barge-in")
-                await client.write_event(AudioStop().event())
                 await receive(client, "played")
                 await receive(client, "run-pipeline")
                 proc.send_signal(signal.SIGHUP)
@@ -852,6 +920,11 @@ async def main():
     await button()
     await button(secondary=True)
     await button(remote=True)
+    await button_open_reply(secondary=False)
+    await button_open_reply(secondary=True)
+    await idle_remote_button(secondary=False)
+    await idle_remote_button(secondary=True)
+    await esphome_idle_remote_button()
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()

@@ -1885,19 +1885,27 @@ static void trigger(int touch, uint64_t from)
     } else if (state == IDLE) {
         if (atomic_load(&alarm_on) || call_was != CALL_IDLE) wake_cut_ms = mono_ms();     /* its "stop" drops this pipeline again */
         if (touch) wake_phrase[0] = 0;                          /* the button: the first wake word's assistant */
+        int cancelled_remote_wake = 0;
+        if (touch && !core_local_wake) {
+            if (atomic_exchange(&streaming, 0) && voice_linked() && voice->cancel) {
+                voice->cancel();
+                cancelled_remote_wake = 1;
+            }
+            follow_up = 1;                                      /* the button goes straight to speech recognition */
+        }
         sound_request(touch ? SND_TOUCH : SND_WAKE);
         pipeline_start(touch ? 0 : from, touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD);
+        follow_up = 0;
+        if (cancelled_remote_wake) core_expect_abort();
     } else if (state == SPEAKING && !touch && stopped_now()) {
         /* its "stop" came during the round to a THINKING run whose reply began before the round ended: the reply is
          * cut as stop_word would have cut it, and no run follows */
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
         atomic_store(&flush_playback, 1);
-    } else if (state == SPEAKING && voice_duplex() && atomic_load(&streaming) && !touch) {
-        /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
-         * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
-         * round cuts the reply under -D too, as stop_word does */
-        fprintf(stderr, "wake word during the reply: left to the client (-D)\n");
+    } else if (state == SPEAKING && voice_duplex() && atomic_load(&streaming) && (!touch || wyoming_reply_open())) {
+        /* An open duplex reply can span the whole session. Cutting it would keep playback flushed until audio-stop. */
+        fprintf(stderr, "%s during %s reply: left to the client (-D)\n", touch ? "button" : "wake word", touch ? "an open" : "the");
     } else if (state == SPEAKING && !atomic_load(&flush_playback)) {       /* not already being cut.  barge_in alone does not
                                                                              * say that: continue-conversation sets it too */
         fprintf(stderr, "barge-in\n");

@@ -79,6 +79,7 @@ struct proto {
 extern const struct proto proto_wyoming, proto_esphome;
 int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */
 int wyoming_reply_active(void);                 /* lock held: a reply is streaming or playing to completion */
+int wyoming_reply_open(void);                   /* lock held: the client is still sending the reply */
 int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */
 int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
 void wyoming_cut_reply(void);                   /* lock held: remote wake cuts the clips already started */
