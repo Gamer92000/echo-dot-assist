@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-06 — Joining another Wi-Fi in the setup gets a new address
+
+- **An Echo Dot or Echo 4 that the setup moves to another Wi-Fi network takes an address on it**: it kept the old
+  network's address and router until a reboot, and could not be reached. Contributed by baudneo.
+
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 
 - **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music
