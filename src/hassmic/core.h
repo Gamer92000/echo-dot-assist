@@ -87,7 +87,7 @@ void wyoming_clear_cut(void);                   /* lock held: forget the cut whe
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
-void esphome_turn_timeout(void);                /* lock held: release the turn reservation while Assist finishes */
+void esphome_turn_timeout(void);                /* lock held: abort the expired turn before releasing voice */
 void esphome_tick(void);                        /* lock held: advance pending start and confirmation deadlines */
 void core_lead_in(void (*send)(const void *, size_t));  /* lock held: the silence preceding a speech request */
 

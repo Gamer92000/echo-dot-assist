@@ -1920,7 +1920,11 @@ static void abort_run(void)
     run_active = 0; run_confirmed = 0; turn_open = 0;
 }
 
-static void stop(void) { end_audio(); abort_run(); }
+static void stop(void)
+{
+    if (run_active) end_audio();
+    abort_run();
+}
 
 static void cancel(void)
 {
@@ -1939,13 +1943,14 @@ static void cancel(void)
 
 void esphome_voice_yield(void)
 {
-    if (run_active) cancel();          /* Assist can still be running after the local timeout */
+    if (run_active) cancel();
     if (cancelled != CANCEL_NONE) cancelled = CANCEL_YIELDED;
 }
 
 void esphome_turn_timeout(void)
 {
     if (start_in_flight) expire_start_ack();
+    if (run_active) cancel();
     turn_open = 0;
 }
 
@@ -2026,16 +2031,16 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (type == EV_RUN_START) {
             /* The first RUN_START can still be the unconfirmed passive wake run's. */
             if (stt_run && cancelled_wake && cancelled_unconfirmed) {
-                if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
                 cancelled_unconfirmed = 0; tentative_run_start = 1;
-                return;
-            }
-            if (tentative_run_start) tts_url[0] = 0;
+                confirmed = 0;
+            } else if (tentative_run_start) tts_url[0] = 0;
         } else if (tentative_run_start && stt_run && progress) confirmed = 1;
         else if (type != EV_ERROR) return;       /* The new run can fail before RUN_START. */
     }
     if ((progress || type == EV_WAKE_END) && (start_confirm_due || recovering_start_ack())) confirmed = 1;
-    if (type != EV_RUN_END && type != EV_ERROR) { error_ended = 0; start_confirm_due = 0; }
+    if (type != EV_RUN_END && type != EV_ERROR && (type != EV_RUN_START || confirmed)) {
+        error_ended = 0; start_confirm_due = 0;
+    }
     if (confirmed) {
         if (recovering_start_ack()) clear_start_ack();
         clear_cancelled(); core_clear_abort();
@@ -2046,7 +2051,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
      * follow-up to a question has no wake word stage, so it starts at RUN_START there too */
-    int fresh = stt_run ? confirmed : type == EV_WAKE_END;
+    int fresh = stt_run ? type == EV_RUN_START || confirmed : type == EV_WAKE_END;
     if (listed(KEY_LAST_HEARD) && (fresh || type == EV_STT_END || type == EV_TTS_START)) {
         if (fresh || type != EV_TTS_START) { state_text(last_heard, sizeof last_heard, type == EV_STT_END ? said : ""); send_setting(KEY_LAST_HEARD); }
         if (fresh || type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }
@@ -2519,6 +2524,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (!sub || va_fd != reply_fd) {
             clear_cancelled();
+            error_ended = 0;
             clear_start_ack(); start_queued = 0; start_queued_end = 0;
             start_abandoned = 0; clear_queued_audio();
         }
@@ -2730,6 +2736,7 @@ done:
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
     if (va_fd == fd) {                 /* the voice assistant's client left: pipelines end */
         clear_cancelled();
+        error_ended = 0;
         va_fd = -1; clear_start_ack(); start_queued = 0; start_queued_end = 0;
         start_abandoned = 0; clear_queued_audio();
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed_gen = 0;

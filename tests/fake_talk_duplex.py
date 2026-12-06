@@ -1717,7 +1717,7 @@ async def esphome_thinking_timeout(secondary, early_button=False, port=PORT, fai
                 await sync(ha)
                 assert starts.empty(), "the abandoned run opened a follow-up"
                 assert not logged(log, "/stale.wav", secs=0), "the abandoned run fetched stale audio"
-                assert stops == [True], "yielding did not abort the abandoned Assist run"
+                assert stops == [True], "the timed-out Assist run was not aborted exactly once"
                 if early_button:
                     before = len(audio)
                     assert await until(lambda: len(audio) > before), "the abandoned run stopped the new button turn"
@@ -1735,17 +1735,48 @@ async def esphome_thinking_timeout(secondary, early_button=False, port=PORT, fai
                 assert await until(lambda: logged(log, "pipeline timeout", secs=0), timeout=34), \
                     "the thinking timeout did not fire"
                 await sync(ha)
-                assert not any(stops), "the thinking timeout aborted the Assist run"
-                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/reply.wav"})
+                assert stops == [True], "the thinking timeout did not abort the old run exactly once"
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) == 48000), \
-                    "the late reply did not play in full"
-    outcome = "lets the late reply play in full"
+                await sync(ha)
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the timed-out run's late RUN_END stopped the next button capture"
+                assert starts.empty() and stops == [True]
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+    outcome = "aborts the expired run and preserves the next button capture"
     if secondary:
         timing = "during" if early_button else "before"
         outcome = f"yields to Wyoming and ignores late events {timing} the new button turn"
     if failed_reply: outcome += " after an early TTS fetch failed"
     print(f"ok   ESPHome: the thinking timeout {outcome}")
+
+
+async def esphome_error_then_reconnect():
+    with echo("-P", "esphome", "-W", "0") as (proc, _, log):
+        async with esphome_voice() as (ha, starts, _):
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-provider-unavailable"})
+            await sync(ha)
+            assert await until(lambda: logged(log, "listening -> idle", secs=0))
+
+        async with esphome_voice() as (ha, starts, audio):
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            assert await until(lambda: len(audio) > 25600), "the new subscriber did not receive live audio"
+            after = os.path.getsize(log)
+            # A subscriber can end a run without sending RUN_START or other progress events.
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await sync(ha)
+            assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after), timeout=1), \
+                "the previous subscriber's error swallowed the new subscriber's RUN_END"
+            before = len(audio)
+            await asyncio.sleep(0.2)
+            assert len(audio) == before, "capture continued after the new subscriber ended the turn"
+    print("ok   ESPHome: a new subscriber's first RUN_END ends capture after the last subscriber failed")
 
 
 async def dual_mute_during_startup():
@@ -2195,6 +2226,7 @@ async def main():
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),
                          esphome_thinking_timeout(secondary=True, failed_reply=True))
     await esphome_thinking_timeout(secondary=True, early_button=True)
+    await esphome_error_then_reconnect()
     await dual_mute_during_startup()
     await dual()
     await dual_remote_wake()
