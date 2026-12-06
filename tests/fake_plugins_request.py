@@ -250,6 +250,7 @@ async def main():
         proc.send_signal(signal.SIGUSR2)
         check(await until(lambda: ends(n0)), "(ended)")
         same(r, (ends(n0) or [None])[0], "cancelled by the button", why=3)
+        ev(Ev.VOICE_ASSISTANT_RUN_END); await ha.device_info()   # retire the cancelled run before starting the next one
         await asyncio.sleep(1.5)
 
         # 6. the soft mute (the page's, as Home Assistant's switch): the copy stops with the microphones

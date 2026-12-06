@@ -1605,6 +1605,7 @@ static void mics_off(void)
         return;
     }
     if (state == LISTENING) { core_pipeline_finish(); return; }
+    if (voice == &proto_esphome && esphome_discard_queued()) { core_pipeline_finish(); return; }
     if (!atomic_load(&streaming)) return;
     if (state == IDLE) {
         if (voice_linked() && voice->cancel) { atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
@@ -1831,9 +1832,17 @@ void core_wyoming_link(int ready)
 void core_expect_abort(void) { quiet_abort = 1; }
 void core_clear_abort(void) { quiet_abort = 0; }
 
+void core_request_failed(void)
+{
+    led("-s", "anim_start_error_short");
+    req_ending(PLUGIN_REQEND_ERROR);
+    core_cancel_follow_up();
+}
+
 int core_error(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }    /* Home Assistant's complaint about a pipeline "stop" ended: not news */
+    core_cancel_follow_up();
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
     /* -w remote: a run that failed before anyone asked for anything (its stream for the wake word: IDLE, no source) is
      * Home Assistant's own failure (its engine, its pipeline): the next after a wait (above pipeline_start), the error
@@ -1849,7 +1858,7 @@ int core_error(void)
         fprintf(stderr, "pipeline: the run failed before any wake word, the next in %d ms\n", retry_ms);
         if (fresh && !dnd) led("-s", "anim_start_error_short");
     } else led("-s", "anim_start_error_short");
-    req_ending(PLUGIN_REQEND_ERROR); core_cancel_follow_up(); core_pipeline_finish();
+    req_ending(PLUGIN_REQEND_ERROR); core_pipeline_finish();
     return 1;
 }
 
@@ -1860,8 +1869,8 @@ int core_no_speech(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }
     if (run_wake) wake_told("no_speech");
-    if (state == SPEAKING && voice != &proto_wyoming) return 0;
     core_cancel_follow_up();
+    if (state == SPEAKING && voice != &proto_wyoming) return 0;
     core_pipeline_finish();
     return 1;
 }
@@ -1869,9 +1878,9 @@ int core_no_speech(void)
 int core_duplicate_wake(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }
+    core_cancel_follow_up();
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
     wake_told("answered_elsewhere");
-    core_cancel_follow_up();
     core_pipeline_finish();
     return 1;
 }
@@ -1887,12 +1896,13 @@ static void finish_quietly(void)
 /* Lock held.  Ends the run without anything of it carried out, as the action button does: Home Assistant aborts it
  * (VoiceAssistantRequest start=false alone, its _abort_pipeline), proto_esphome.c drops what it still reports of it
  * until the next run's RUN_START, and its complaint about that is not shown (quiet_abort).  Needs voice->cancel */
-static void quiet_cancel(void)
+static void quiet_cancel(int drain)
 {
     req_ending(PLUGIN_REQEND_CANCELLED);
     barge_in = 0;
     atomic_store(&streaming, 0);
     voice->cancel();
+    if (drain && voice == &proto_esphome) esphome_cancel_drain();
     finish_quietly();
 }
 
@@ -1932,7 +1942,7 @@ static void trigger(int touch, uint64_t from)
          * the tool calls it has not made yet).  The wake word does the same and then listens again, as during a reply,
          * unless its "stop" came already (during the round) */
         fprintf(stderr, "%s: pipeline cancelled\n", touch ? "button" : "wake word");
-        quiet_cancel();
+        quiet_cancel(touch && (state == LISTENING || core_local_wake));
         if (!touch && stopped_now()) fprintf(stderr, "stop: came during the round, nothing started\n");
         else if (!touch && state == IDLE && satellite_running && !core_muted()) {
             wake_cut_ms = mono_ms();
@@ -2063,7 +2073,7 @@ static void stop_word(void)
          * carried out too (a media player elsewhere paused): the end of audio reaches Home Assistant before the abort,
          * and its STT may finish on what it has.  Without the end of audio only the abort goes out.  Wyoming has
          * no cancel: ended there, as before */
-        if (voice_linked() && voice->cancel) quiet_cancel();
+        if (voice_linked() && voice->cancel) quiet_cancel(0);
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; finish_quietly(); }
     } else {
         int quiet = state == LISTENING && stop_ends && stop_heard() && voice_linked() && voice->cancel;
@@ -2071,7 +2081,7 @@ static void stop_word(void)
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             fprintf(stderr, "stop: listening ended\n");
             atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-            quiet_cancel();
+            quiet_cancel(0);
             ended = 1;
         }
     }
@@ -2093,7 +2103,7 @@ void core_alarm_stop_elsewhere(const char *why)
     if (state == LISTENING && stop_ms - wake_cut_ms < 4000) {
         fprintf(stderr, "stop: pipeline dropped\n");
         atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-        if (voice_linked() && voice->cancel) quiet_cancel();
+        if (voice_linked() && voice->cancel) quiet_cancel(0);
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; finish_quietly(); }
     }
     screen_words(SCREEN_WORDS_RUN, NULL);
@@ -3550,7 +3560,7 @@ int core_transcript(const char *text)
     if (replay_whole && m && n == m && !strcmp(w, k)) {
         fprintf(stderr, "transcript: the wake word alone, as nothing said\n");
         if (run_wake) wake_told("no_speech");
-        if (voice_linked() && voice->cancel) quiet_cancel(); else core_pipeline_finish();
+        if (voice_linked() && voice->cancel) quiet_cancel(0); else core_pipeline_finish();
         return 1;
     }
     if (call_claimed()) {

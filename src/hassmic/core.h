@@ -88,6 +88,7 @@ int wyoming_last_stop_cut(void);                /* lock held: the last played() 
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 void esphome_cancel_drain(void);                /* lock held: await the cancelled run's end before sending another start */
+int esphome_discard_queued(void);                /* lock held: discard an unsent run and its buffered audio */
 void esphome_turn_timeout(void);                /* lock held: cancel the expired turn and drain its terminal event */
 void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */
 void core_lead_in(void (*send)(const void *, size_t));  /* lock held: the silence preceding a speech request */
@@ -137,6 +138,7 @@ void core_run_over(void);                        /* lock held: the run has ended
 void core_expect_abort(void);                    /* lock held: absorb one error from an aborted run */
 void core_clear_abort(void);                     /* lock held: the next error belongs to the current run */
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
+void core_request_failed(void);          /* lock held: signal a lost request before the link is released */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
 int core_no_speech(void);               /* 1: it ended the run, as core_error */
 int core_duplicate_wake(void);          /* lock held: 1 if another satellite took this run's wake word */
