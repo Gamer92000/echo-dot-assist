@@ -4250,8 +4250,16 @@ Run in this order. Each step says what it proves.
       Speaker: the TAS5805m's digital volume (control 84, 0..158, 100 at boot, no dB table).  Listened to with music at full
       volume: 115, 120 and 122 clean on a radio stream, 130 distorted, a rap track's bass clipped at 122, so
       `speaker_gain_limit` 118 and `speaker_gain_steps` 2 (0.5 dB assumed) = up to +9 dB.  The audio HAL did not rewrite it
-      after a voice reply or at a change of the setting.  Sounds: a cold output = ~575 ms until the HAL pulls the first
-      buffer (the amplifier unmuting) + the lead-in (`board.cold_lead_ms`: 350, as crown).
+      after a voice reply or at a change of the setting.  Sounds (updated 2026-11-29): the ~575-635 ms delay before the
+      first callback was not the TAS5805m unmute (which wakes from deep sleep in ~60 ms and unmutes in ~78 ms;
+      `AudioALSAStreamOut::open()` finishes at ~103 ms), but OpenSL ES defaulting to `AUDIO_OUTPUT_FLAG_FAST` and
+      `AudioTrack` blocking ~633 ms waiting for `SchedulingPolicyService` priority boost (`avc: denied { setsched }`
+      from `system_server` to `su`) on every `s_open()` (cold or warm).  `SL_ANDROID_PERFORMANCE_NONE` in
+      `audio_android.c` and `slplay.c` drops first-callback latency to 4 ms cold / 13 ms warm (and works over OTA);
+      `devices/athena/sepolicy.rules` also grants `setsched`.  Measured acoustically with `tools/cold-lead.py`
+      (2026-12-04, USB mic, 4/8/15/30 s waits after TAS5805m deep sleep): 0 ms lead-in lost 4/2/0/0 ms (`dmesg`:
+      TAS5805m unmutes ~89 ms before `mtk_pcm_I2S0dl1_start`), and cold HAL open takes 93-110 ms (+ 85 ms = ~195 ms,
+      under `earsup.c`'s 400 ms `D_MAX`), so `board.cold_lead_ms = -1` drops the 350 ms silence lead-in too.
       Mute button: `gpio-privacy` reports the latch 1.23/1.29 s after a press that mutes, 0.28 s unmuting
       (`enable-gpio-toggle-duration` 1000 ms); `board.privacy_button` (`gpio-privacy-button`, not grabbed) shows the press at
       once, the latch confirms it within `privacy_settle_ms` (2000) or it is taken back (`buttons_privacy_test`).

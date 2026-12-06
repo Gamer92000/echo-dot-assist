@@ -98,8 +98,17 @@ for the uninstall. Init loads the patched file at boot (the plat-and-mapping sha
   4.4.146 with the device's config (stack protector off: arm-eabi-4.8 lacks `-strong`; LOCALVERSION `+` for the vermagic).
 - **The band's renderer** died at a GC (fixed above) and once at start (`lockCanvas` while the home activity came up,
   ~74 s): hassmic restarts it by itself.
-- **Sounds**: the first OpenSL ES player after idle takes about 575 ms before the HAL pulls its first buffer (the TAS5805m
-  unmutes: `tas5805m_mute(): triggered unmute mode` in the kernel log), then the lead-in's silence (`board.cold_lead_ms`) (re-crown.md "Sounds").
+- **Sounds**: the TAS5805m wakes from deep sleep in ~60 ms and unmutes in ~78 ms (`tas5805m_mute(): triggered unmute
+  mode`, `AudioALSAStreamOut::open()` finishes at ~103 ms). Earlier logs saw ~575-635 ms before the first buffer
+  callback even on a warm output: OpenSL ES defaulted to `PERFORMANCE_LATENCY` (`AUDIO_OUTPUT_FLAG_FAST`), `AudioTrack`
+  asked `system_server`'s `SchedulingPolicyService` for `SCHED_FIFO`, SELinux denied `setsched` on `u:r:su:s0`, and
+  `AudioTrack` blocked ~633 ms ("did not receive expected priority boost on time") on every `s_open()`. Setting
+  `SL_ANDROID_PERFORMANCE_NONE` in `audio_android.c` (and `slplay.c`) avoids `FAST` and drops first-callback latency to
+  4 ms cold / 13 ms warm (2026-11-29; `sepolicy.rules` also allows `system_server` `setsched` on `su`). Measured
+  acoustically with `tools/cold-lead.py` (2026-12-04, 4/8/15/30 s idle after TAS5805m deep sleep): 0 ms lead-in lost
+  4/2/0/0 ms (`dmesg`: `tas5805m_mute` unmutes ~89 ms before `mtk_pcm_I2S0dl1_start`), and cold HAL open takes
+  93-110 ms (`+ 85 ms = ~195 ms`, well under `earsup.c`'s 400 ms `D_MAX`), so `board.cold_lead_ms = -1` drops the
+  350 ms silence lead-in as well.
   With the experimental wake sound removal on, Home Assistant often ended the command before it was spoken (2026-10-15):
   leave it off here.
 - **Timing**: hassmic up 22 s after the kernel starts (satellite start 17.9 s, self test 22.7 s). Steady: the audio HAL
