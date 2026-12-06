@@ -396,10 +396,53 @@ async def serialized_esphome_button(old_refused, cancel=False):
                     assert await asyncio.wait_for(starts.get(), 5) == 3, "the button turn did not finish normally"
                 else:
                     assert stops == [True], "the cancelled button turn sent a stop"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-provider-unavailable"})
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    await expect_remote_backoff(starts, audio, log)
             finally:
                 old_response.set()
-    outcome = "cancelled before send" if cancel else f"delayed RUN_START after old {'refusal' if old_refused else 'acceptance'}"
+    outcome = "cancelled before send, next failure backs off" if cancel else f"delayed RUN_START after old {'refusal' if old_refused else 'acceptance'}"
     print(f"ok   ESPHome: serializes button starts ({outcome})")
+
+
+async def dual_refusal_while_yielded():
+    with echo("-Y", "127.0.0.1") as (proc, _, log):
+        respond = asyncio.Event()
+        first = True
+
+        async def respond_start(_flags):
+            nonlocal first
+            if first:
+                first = False
+                await respond.wait()
+                return None
+            return 0
+
+        async with esphome_voice(respond_start=respond_start) as (ha, starts, _):
+            try:
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "listening -> idle", secs=0))
+
+                async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                    await client.write_event(RunSatellite().event())
+                    assert await until(lambda: logged(log, "voice: wyoming", secs=0))
+                    respond.set()
+                    assert await until(lambda: logged(log, "ignored stale start refusal", secs=0))
+                assert await until(lambda: logged(log, "voice: esphome", secs=0))
+
+                after = os.path.getsize(log)
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-provider-unavailable"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after), timeout=1), \
+                    "the refused old start hid the new turn's error and kept it listening"
+            finally:
+                respond.set()
+    print("ok   -Y: a refused start while Wyoming owns voice leaves the next ESPHome turn clear to fail")
 
 
 def esphome_ignored():
@@ -1679,6 +1722,7 @@ async def main():
     await serialized_esphome_button(old_refused=False)
     await serialized_esphome_button(old_refused=True)
     await serialized_esphome_button(old_refused=False, cancel=True)
+    await dual_refusal_while_yielded()
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()

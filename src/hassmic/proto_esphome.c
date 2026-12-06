@@ -191,7 +191,7 @@ static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED } c
 static int run_active;                  /* lock held: Home Assistant still owes an end for this run */
 static int run_confirmed;               /* lock held: RUN_START confirmed the current request */
 /* Lock held. VA_RESPONSE has no request ID, so only one start can await a response. */
-static int start_in_flight, start_queued;
+static int start_in_flight, start_queued, start_queued_end;
 static unsigned char start_buf[96];
 static struct pb queued_start;
 static int turn_open;                   /* lock held: an Assist request, including the time after a streamed reply plays */
@@ -1660,14 +1660,18 @@ static void bt_device(const char *name, int on)
 static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000; }
 
 static void audio(const void *pcm, size_t len);
+static void end_audio(void);
 
 static void flush_queued_start(void)
 {
-    start_queued = 0;
+    int ended = start_queued_end;
+    start_queued = 0; start_queued_end = 0;
     if (va_fd < 0 || !core_voice_is(&proto_esphome) || !run_active) return;
+    if (cancelled == CANCEL_NONE) core_clear_abort();
     start_in_flight = 1;
     send_va(VA_REQUEST, &queued_start);
     if (stt_run) core_lead_in(audio);       /* the pipeline had already sent its lead-in to plugins */
+    if (ended) end_audio();
 }
 
 static void fail_refused_start(void)
@@ -1681,6 +1685,7 @@ static void fail_refused_start(void)
 static void start(void)
 {
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
+    start_queued_end = 0;
     tts_expected = 0; tts_failed = 0; tts_url[0] = 0;
     if (cancelled == CANCEL_YIELDED) {
         cancelled = CANCEL_RESTARTING;
@@ -1717,7 +1722,7 @@ static void audio(const void *pcm, size_t len)
  * (aioesphomeapi: handle_stop(False), the audio queue closed).  start = false, as stop() sends it too, is an abort */
 static void end_audio(void)
 {
-    if (start_queued) return;
+    if (start_queued) { start_queued_end = 1; return; }
     PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a);
 }
 
@@ -1727,7 +1732,7 @@ static void abort_run(void)
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING;
     }
-    start_queued = 0;
+    start_queued = 0; start_queued_end = 0;
     run_active = 0; run_confirmed = 0; turn_open = 0;
 }
 
@@ -2272,7 +2277,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (sub && va_fd != reply_fd) cancelled = CANCEL_NONE;
         if (!sub || va_fd != reply_fd) {
-            start_in_flight = 0; start_queued = 0;
+            start_in_flight = 0; start_queued = 0; start_queued_end = 0;
         }
         va_fd = sub ? reply_fd : -1;
         if (!sub) { run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed = 0; }
@@ -2288,11 +2293,15 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         start_in_flight = 0;
         if (start_queued) {
-            if (refused) { cancelled = CANCEL_NONE; core_clear_abort(); }
+            if (refused) cancelled = CANCEL_NONE;
             flush_queued_start();
         } else if (refused) {
             if (core_voice_is(&proto_esphome) && run_active && !run_confirmed) fail_refused_start();
-            else fprintf(stderr, "pipeline: ignored stale start refusal\n");
+            else {
+                cancelled = CANCEL_NONE;
+                if (core_voice_is(&proto_esphome)) core_clear_abort();
+                fprintf(stderr, "pipeline: ignored stale start refusal\n");
+            }
         }
         break;
     }
@@ -2462,7 +2471,7 @@ done:
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
     if (va_fd == fd) {                 /* the voice assistant's client left: pipelines end */
-        va_fd = -1; start_in_flight = 0; start_queued = 0;
+        va_fd = -1; start_in_flight = 0; start_queued = 0; start_queued_end = 0;
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed = 0;
         core_link(n > 0, 0);
     } else if (!n) core_link(0, 0);
