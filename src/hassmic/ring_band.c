@@ -995,6 +995,7 @@ int ring_pattern_active(const char *pattern)
 }
 
 void ring_tick(void) {}
+int ring_follows_beam(void) { return 0; }      /* two microphones tell directions apart too poorly */
 
 void ring_light_live(int on) { (void)on; }     /* the band has no live ring (ringlive.h) */
 int ring_live_acs(void) { return 0; }
