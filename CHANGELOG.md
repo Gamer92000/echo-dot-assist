@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-06 — The ring can light while the Echos choose
+
+- **"Show the ring while choosing an Echo"** (settings page, under "Wake word arbitration"; off by default, not in
+  Kiosk Satellite mode): with several Echos in earshot, the ring stayed dark until they had agreed on which one
+  answers, up to a second, which looked like a wake word missed. With this on, every Echo that heard the wake word
+  lights its ring at once; the ones that do not answer turn it off again, without a sound and without a request.
+  Contributed by kolossboss.
+
 ## 2026-12-06 — Echo Dot 4th gen: a port, running on one Echo
 
 - **The Echo Dot 4th gen (2020, `brownie`) has a port**, worked out from its firmware (Fire OS 8349): it has the Echo
