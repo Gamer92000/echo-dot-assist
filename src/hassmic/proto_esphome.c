@@ -91,6 +91,7 @@
 #include "screen.h"
 #include "board.h"
 #include "core.h"
+#include "esphome_api.h"
 #include "micgain.h"
 #include "hash.h"
 #include "https.h"
@@ -101,6 +102,7 @@
 #include "clock.h"
 #include "update.h"
 #include "wifirssi.h"
+#include "ultrasound.h"
 #include "wifimotion.h"
 #include "net.h"
 #include "netio.h"
@@ -129,12 +131,7 @@ enum {
     LIST_LIGHT = 15, LIGHT_STATE = 24, LIGHT_COMMAND = 32,
     DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP, SENDSPIN_TOKEN_REQ = 159, SENDSPIN_TOKEN_RESP,
 };
-/* The API version we speak: 1.15 is the first with DeviceCapabilitiesRequest, which Home Assistant asks on every
- * connect from then on (aioesphomeapi device_capabilities_compat; below it the capabilities are made up from
- * DeviceInfoResponse, with no Sendspin in them).  What else changes from 1.10: 1.11 takes the media player's feature
- * flags from its ListEntities (MP_FEATURES, the set aioesphomeapi assumed before), 1.13 climate's, 1.14 lets object_id
- * be left out (we always send it).  1.16 would want acks for proxy subscriptions: stay below it. */
-enum { API_MINOR = 15 };
+/* The API version we speak and the ESPHome release we name: esphome_api.h */
 /* Media player features, given since 1.11: the ones aioesphomeapi's feature_flags_compat assumed for 1.10, unchanged:
  * play media, browse, stop, volume set, mute, announce.  No pause: MediaPlayerCommand only stops here. */
 enum { MP_FEATURES = 512 | 131072 | 4096 | 4 | 8 | 1048576 };
@@ -173,6 +170,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        /* a phone's calls over Bluetooth (hfp.h) */
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
+       KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
@@ -314,7 +312,7 @@ static void print_mdns_to(FILE *f)
     if (core_sendspin_port) sendspin_mdns(core_sendspin_port, ss, sizeof ss);
     fprintf(f, "<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
             "<service-group>\n  <name>%s</name>\n  <service><type>_esphomelib._tcp</type><port>%d</port>\n"
-            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=2025.5.0</txt-record>\n"
+            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=" ESPHOME_VERSION "</txt-record>\n"
             "    <txt-record>platform=hassmic</txt-record><txt-record>network=wifi</txt-record>\n"
             /* with a key Home Assistant asks for it when the device is added; without, it adds the device and sets one */
             "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s%s</service-group>\n",
@@ -453,6 +451,15 @@ static void send_setting(int key)       /* lock held */
         break;
     case KEY_WIFI_SIGNAL:               /* unknown while switched off */
         if (wifirssi_present()) { int r = wifirssi_dbm(); pb_float(&b, 2, r == WIFIRSSI_UNKNOWN ? 0.0f : (float)r); pb_uint(&b, 3, r == WIFIRSSI_UNKNOWN); send_state(SENSOR_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_MOTION:         /* unknown while switched off or detached */
+        if (ultrasound_present()) { int m = ultrasound_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_RANGE:
+        if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_range(-1)]); send_state(SELECT_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_SENS:
+        if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_sensitivity(-1)]); send_state(SELECT_STATE, &b); }
         break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
@@ -715,6 +722,7 @@ static int listed(int key)
     case KEY_MWW_DEPRECATED: return core_local_wake && core_wake_engine(-1) == WAKE_MWW;      /* only while the built-in one listens */
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
     case KEY_WIFI_SIGNAL: return wifirssi_present() && settings_on("wifi_signal");
+    case KEY_ULTRASOUND_MOTION: case KEY_ULTRASOUND_RANGE: case KEY_ULTRASOUND_SENS: return ultrasound_present() && settings_on("ultrasound_motion");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -909,6 +917,19 @@ static void send_setting_entities(void)
         pb_str(&b, 3, "Wi-Fi signal"); pb_str(&b, 5, "mdi:wifi"); pb_str(&b, 6, "dBm");
         pb_uint(&b, 7, 0); pb_str(&b, 9, "signal_strength"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b);
     }
+    /* Ultrasound motion (ultrasound.c): the ACE USPD virtual sensor of the Echo 4, Dot 4 and Dot 5 */
+    if (listed(KEY_ULTRASOUND_MOTION)) {
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion"); pb_fixed32(&b, 2, KEY_ULTRASOUND_MOTION); pb_str(&b, 3, "Ultrasound motion");
+          pb_str(&b, 5, "motion"); send_msg(LIST_BINARY_SENSOR, &b); }
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion_range"); pb_fixed32(&b, 2, KEY_ULTRASOUND_RANGE);
+          pb_str(&b, 3, "Ultrasound detection range"); pb_str(&b, 5, "mdi:radar");
+          for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion_sensitivity"); pb_fixed32(&b, 2, KEY_ULTRASOUND_SENS);
+          pb_str(&b, 3, "Ultrasound detection sensitivity"); pb_str(&b, 5, "mdi:tune");
+          for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+    }
     /* The wake word engine is a plugin (plugin.h) and does not listen: it is missing and Amazon's wake word stands in,
      * or it is installed and down and no wake word is heard at all.  For an automation that tells someone: an Echo on
      * a shelf says nothing about it by itself */
@@ -1062,6 +1083,14 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_WIFI_MOTION_SENS && wifimotion_present()) {
         wifimotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ULTRASOUND_RANGE && ultrasound_present()) {
+        for (int i = 0; i < ULTRASOUND_LEVELS; i++) if (!strcmp(opt, ultrasound_level_names[i])) ultrasound_range(i);
+        settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ULTRASOUND_SENS && ultrasound_present()) {
+        for (int i = 0; i < ULTRASOUND_LEVELS; i++) if (!strcmp(opt, ultrasound_level_names[i])) ultrasound_sensitivity(i);
+        settings_save(); send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_LED_AUTO && have_auto) {
         core_led_auto(on); settings_save(); send_setting(key); return;              /* the level follows through light_thread */
@@ -1532,6 +1561,7 @@ static void bt_changed(void)
 static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ADB_WIFI); pthread_mutex_unlock(&core_lock); }
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
 static void wifirssi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_SIGNAL); pthread_mutex_unlock(&core_lock); }
+static void ultrasound_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ULTRASOUND_MOTION); pthread_mutex_unlock(&core_lock); }
 static void update_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_UPDATE); pthread_mutex_unlock(&core_lock); }
 
 static const struct ble_handler ble_handler = {
@@ -1839,7 +1869,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
 static void send_device_info(void)
 {
     PB(b, 512);
-    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, "2025.5.0"); pb_str(&b, 5, BUILD_TIME);
+    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, ESPHOME_VERSION); pb_str(&b, 5, BUILD_TIME);
     /* With a project name (8) Home Assistant ignores model (6) and manufacturer (12): it shows the project name's two
      * halves ("hassmic", "echo-dot-2") and project version (9) as firmware.  Match hassmic Echos by entities, not these */
     pb_str(&b, 6, board.model); pb_str(&b, 8, board.project); pb_str(&b, 9, VERSION);
@@ -1943,6 +1973,7 @@ static void send_all_settings(void)
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);
+        for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
@@ -1997,7 +2028,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         return 0;
     }
     switch (type) {
-    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
+    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, ESPHOME_API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
     case CONNECT_REQ:      send_msg(CONNECT_RESP, NULL); break;                 /* no password */
     case DISCONNECT_REQ:   send_msg(DISCONNECT_RESP, NULL); keep = 0; break;
     case PING_REQ:         send_msg(PING_RESP, NULL); ask_time(c, 0); break;
@@ -2237,6 +2268,7 @@ static void serve(int fd)
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
                                        adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed); update_start(update_changed);
+                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); ultrasound_start(ultrasound_changed); update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
     if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }

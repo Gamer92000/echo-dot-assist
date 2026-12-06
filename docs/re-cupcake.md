@@ -37,6 +37,15 @@ on EVT and later).
   `init.oobe.rc`), `init.mt8167.usb.rc` byte-identical to donut's (adb over Wi-Fi at `on boot`: `lockdown.sh adb_gate`).
 - So in `device.conf`: `INSTALL=twrp-ab` (donut's installer) and `ANDROID=1` (the scripts' Android world: wifictl.dex,
   `pm`, the apps off the partition). Until this model those two went together; `ANDROID` is a variable of its own now.
+- `perfrecoveryd` (init's `class main`, as on every Echo) keeps a memory guardrail: `perfrecoveryd_memory_guardrail.json`
+  lists Alexa's apps and `system_server` with a soft limit of 75000 kB (hard 128000), checked every 1800 s
+  (`guardrail_check_interval_sec`), a process over it queued "to kill on device idle" (15 min without user activity).
+  A satellite's system_server sits at 79600-81900 kB PSS from ~5 min after its start, and without Alexa nothing counts
+  as user activity: it was killed every ~32 min, WifiService with it, ~13 s off Wi-Fi each time (issue #251, a user's
+  logs).  So `device.conf` `MEMGUARD_SERVICES=perfrecoveryd`: `lockdown.sh` stops it with the cloud daemons.  Its
+  other job, a reboot on critical memory pressure after 7 days up, goes with it; lmkd stays.
+  The Shows' lists hold system_server too (115000 kB on checkers and cronos, 200000 kB on crown and athena), with
+  `ndroid.systemui` and `keystore`: stopped there as well, before anyone saw it.
 
 ## Audio: the front end in the audio HAL
 

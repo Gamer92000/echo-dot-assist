@@ -5,7 +5,7 @@ the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
 - [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
-- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion)
+- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
 
@@ -274,14 +274,18 @@ satellite for a few seconds. `-w remote` in [`ARGS`](#hassmicconf) does the same
 ## Several Echos
 
 The Echos compare by how clearly the word stood out of the room's noise. An Echo in a conversation, or ringing, keeps
-the next wake word. With only one Echo there is no delay. The wait delays only the sound and the ring, not what you
-say: the Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a pause.
-How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots and up to
-0.4 s on an Echo Show; the Echo keeps listening meanwhile, and after 0.5 s without an answer it uses its own measure.
+the next wake word. With only one Echo there is no delay. By default the wake sound and listening ring wait for the
+decision. The Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a
+pause. How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots
+and up to 0.4 s on an Echo Show; the Echo keeps listening meanwhile, and after 0.5 s without an answer it uses its own
+measure.
 
 - Only Echos listening for the same word compete: one on "Echo" and one on "Alexa" each answer their own.
 - "Wake word arbitration" on the settings page (on by default) says whether an Echo takes part. Off, it answers every
   wake word itself but stays in the Echos' network, so the settings pages still find it.
+- "Show the ring while choosing an Echo" on the settings page (off by default; not in Kiosk Satellite mode) lights the
+  ring as soon as this Echo hears the wake word, before the Echos have decided. If another Echo answers, this ring goes
+  dark again. Only the Echo that answers plays the wake sound and sends the request.
 - Other satellites (ESP32 and so on) are not part of it. Home Assistant lets the first to report answer, and an Echo
   that comes second just goes quiet instead of flashing an error.
 
@@ -473,7 +477,7 @@ Beyond the README's two figures:
 - **Action**, with "Double and triple press of the action button" on (Voice page; off by default; the Echo Shows have
   no action button): twice skips to the next track, three times back to the previous one, of Music Assistant or a phone
   over Bluetooth. Two or three presses act as one single press when nothing plays, during a Drop In call (ringing
-  included) and while a login waits for the button. A single press then waits 450 ms. Home Assistant's "Button" event
+  included), while a timer rings and while a login waits for the button. A single press then waits 450 ms. Home Assistant's "Button" event
   fires for whatever acts as a single press, never for a skip.
 - **Action**: cancelling works while Home Assistant still listens or thinks, as on a Voice PE; the wake word then
   cancels too and listens again (ESPHome only).
@@ -555,7 +559,7 @@ Beyond the README's two figures:
   name, author and a line about it. **Use** sets its animations, only those or all of them (the rest back to
   Amazon's), and applies. A pack travels with its designs: as a `.ringpack` file (Export, Import) or with "Copy
   models". Up to 50 packs; their designs count towards the 100.
-- **Light ring live** (Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5 and Echo 4; settings page, Lights, "Live from Home Assistant", off by default): the
+- **Light ring live** (Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5, Echo 4 and Echo Dot 4; settings page, Lights, "Live from Home Assistant", off by default): the
   Echo draws its ring itself, from Home Assistant, in any colour on any LED, up to 30 pictures a second, and plays your
   designs at once, without Apply. In layers, the lowest first:
   - "Light ring" (the light above) in its exact colour instead of the nearest of the set, fading when it changes
@@ -1024,6 +1028,18 @@ your Wi-Fi router says it is in. With neither it keeps a zone set on it before, 
 whose name may be another country's; that one never sets the language ("Language you speak", under Voice). Its log
 stays in UTC.
 
+**Time from the internet** (System page, card **Time**, off by default): a Dot has no battery for its clock, so after a
+power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome. Over Wyoming, or while
+Home Assistant cannot reach the Echo, nothing does, and every certificate then looks "not yet valid": online updates,
+the plugin index, Download from Amazon, `https://` media and Music Assistant over `https://` or `wss://` fail, and the
+log counts seconds since start. Switched on, the Echo asks an NTP server for the time whenever Home Assistant has not
+given it since the Echo started, and again every 6 hours; Home Assistant's time always wins, and once it came nothing
+else is asked. **Time server** names the server: `pool.ntp.org` by default, or your router on a network kept off the
+internet (a host name or an IPv4 address; in the settings file and Compare & copy with the switch). The Echo needs UDP port 123 to
+it. NTP has no signature: someone on the way to the server can set the Echo's clock wrong (docs/SECURITY.md). The
+**Clock** row says who set the time. While nobody has, two minutes after the Echo started, every page of the settings
+page shows a red warning with what does not work and a link to the switch.
+
 A new IP address (the router hands out another one, or a Wi-Fi switch): Home Assistant finds the Echo again by itself,
 within about two minutes. It ignores the Echo's announcement while it still holds the old connection (90 s), so the
 Echo announces itself again after 100 s without Home Assistant, then less and less often, at most every 30 min.
@@ -1042,6 +1058,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
 | Wi-Fi signal (on by default) | Wi-Fi signal (dBm, from `/proc/net/wireless`, polled every 10 s) |
+| [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
 | [Bluetooth proxy](#bluetooth-proxy) (on by default) | no entities: Home Assistant's Bluetooth scanner for this Echo |
 | Bluetooth audio from phones | Bluetooth pairing |
 | [Playing on a Bluetooth speaker](#playing-on-a-bluetooth-speaker) | Bluetooth speaker search, Play on Bluetooth speaker, Bluetooth speaker, Bluetooth speaker delay |
@@ -1181,6 +1198,25 @@ change counts. Tried in one flat for a few minutes and one night, where it mostl
 - ESPHome only. It does not use the microphones; muting does not stop it.
 - On an Echo Show it can also keep the screen on and wake it: **Motion keeps the screen on** and **Motion wakes the
   screen** on the Screen page ([The screen](#the-screen-echo-show)).
+- On the Echo 4 and the Echo Dot 4 and 5 the settings page says so on this card: [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) watches the
+  room the Echo stands in; Wi-Fi motion sees what that does not: the way to the router, through walls.  Both can be on.
+
+## Ultrasound motion (Echo 4, Echo Dot 4 and 5)
+
+Off by default; shown on the Echo 4, the Echo Dot 4 and the Echo Dot 5 only, the Echos whose firmware has it. Amazon's
+own motion detection: the speaker plays a tone too high to hear, the microphones listen for its echo, and Amazon's
+audio front end tells hassmic when something in the room moves. Switch on **Ultrasound motion** (Features), and Home
+Assistant has:
+
+- **Ultrasound motion**, a motion sensor: on while something moves, off when nothing has for a while (Amazon's
+  timing). Unknown while the feature is off, while the microphones are off (it listens with them; on the Echo Dot 5
+  nothing comes then anyway), or while the Echo's sensor service is not there.
+- **Ultrasound detection range**: how far from the Echo it looks (Low, Medium, High; default High).
+- **Ultrasound detection sensitivity**: how small a movement counts (Low, Medium, High; default Medium).
+
+Unlike [Wi-Fi motion](#wi-fi-motion) it sees the room in front of the Echo and nothing behind a wall. **Motion, not
+presence**: someone sitting still may not show. Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5. Should Amazon's
+sensor service restart, the sensor shows unknown for up to half a minute and then carries on. ESPHome only.
 
 ## Settings page
 
@@ -1292,14 +1328,14 @@ not in the settings file, and a factory reset removes it. The name itself is fix
 a list of your other Echos with their notes and addresses. Pick one and its settings page opens on the page you are on
 (Voice here, Voice there). It lists the Echos the Echos page knows; one that does not answer comes last.
 
-**Speaker gain** (Sound; Echo Dot 2, Echo 2, Echo Dot 3 and Echo Dot 5, and the Echo Show 5 and both Show 8s): for an Echo that is too
+**Speaker gain** (Sound; Echo Dot 2, Echo 2, Echo Dot 3, Echo Dot 5 and Echo Dot 4, and the Echo Show 5 and both Show 8s): for an Echo that is too
 quiet at full volume. It raises the analog gain in front of the speaker (Echo Dot 2 and Echo 2: the codec's "HP Driver
 Gain", +0 to +12 dB over stock; Echo Dot 3: the amplifier's output level, +0 to +2 dB, all it has above where Amazon
 leaves it; Echo Show 5: the codec's line out, +0 to +12 dB in steps of 1.5 dB, each dB set going to the nearest step; Echo Show 8 1st gen:
 the same, and down to −6 dB, since it is loud at full volume already; Echo Show 8 2nd gen: the amplifier's digital
 volume, +0 to +9 dB in steps of 0.5 dB, the top kept below where bass distorts; Echo Show 5 2nd gen: it depends on the
 amplifier in that unit: as the Show 5 with Realtek's codec, +0 to +4 dB with TI's, +0 to +6 dB with Maxim's; Echo Dot 5: its
-Maxim amplifier, +0 to +6 dB), so everything the
+Maxim amplifier, +0 to +6 dB; Echo Dot 4: the same on units with that amplifier, +0 to +4 dB on those with TI's), so everything the
 speaker plays gets louder at every volume step; the 3.5 mm jack and Bluetooth speakers keep their level. Owners of an
 Echo Dot 2 found +6 dB loud and clean at full volume; speakers differ, though (some Dot 2s are much louder than others
 at the same gain), so raise it a step at a time and lower it at the first crackle: loud music near full volume
@@ -1324,7 +1360,9 @@ questions (802.11v, "BSS transition" in many routers' settings), then scans: eve
 off its channel), only the channels your network was seen on after that (half a second): once a minute while the
 signal stays weak, then less often (up to every 5 minutes) while it finds none stronger, as with a single router far
 away. It moves only to an access point at least 8 dB stronger and no weaker than -67 dBm, which takes
-a quarter of a second and keeps its address. An access point that does not take it is left alone for 10 minutes. The
+a quarter of a second and keeps its address. If the access point does not take it within 5 s, the Echo goes straight
+back to the one it came from (issue #282), and that access point is left alone for 10 minutes, twice as long each time it
+refuses again (each one on its own: a repeater's two bands are two). The
 Wi-Fi row shows the access point the Echo is on (its band and signal) and the last move; the log has each one
 ("Wi-Fi moved to ..."). Without this the Echo stays on the access point it joined, however weak, until the link
 breaks: the Wi-Fi service that moved it in Amazon's software is stopped on these Echos, and the Wi-Fi client they keep
@@ -1925,6 +1963,13 @@ for 30 minutes:
 | Encrypted link | ✅ key set by Home Assistant | ❌ plain TCP |
 | Online updates | ✅ | ❌ pushed from your PC only |
 | Settings page, setup from a phone, factory reset | ✅ | ✅ |
+
+**The ESPHome version on the device page.** Home Assistant shows the Echo's firmware as, for example, "2026.12.03.091530
+(ESPHome 2026.8.2)". The first number is hassmic's. hassmic has no ESPHome code in it: it speaks ESPHome's protocol,
+written anew for the Echo, and the second number is the newest ESPHome release whose protocol hassmic speaks in full
+(API 1.15 at the moment). It moves with ESPHome's releases for as long as their protocol stays the same, and past a change
+once hassmic has caught up with it. What ESPHome improves in its own firmware (the ESP32's Bluetooth stack, its media
+components) is for ESP32 boards; none of it would reach an Echo, whatever the number says.
 
 ## Echo Dot 5 (Cannoli) development
 

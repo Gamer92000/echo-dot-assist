@@ -101,4 +101,10 @@ const struct board board = {
     .sco = SCO_PCM, .sco_play = "VOIP_Call_BT_Playback", .sco_cap = "VOIP_Call_BT_Capture", .sco_play_ch = 1, .sco_cap_ch = 1,
     .bt_sco_cmd = (const unsigned char[]){ 0x72, 0xfc, 4, 0x03, 0x10, 0x00, 0x4a },
     .sco_msbc_chip = 1,             /* the MT7668 codes mSBC from VOIP_Call_BT_* at 16 kHz, set up and accepted (2026-11-25) */
+    /* Sendspin's output latency after AudioTrack's timestamp (audio_android.c t_queued_us), the latency station
+     * (docs/sendspin-latency.md; 2026-12-03, an INMP441 10 and 20 cm from the grille, 23 C): with 70 counted, six runs
+     * of 30 chirps -32.50 ms early (run medians -32.32..-33.04, five within 0.21 ms; std 0.05-0.30 ms a run), while the
+     * timestamp lay 160.2..163.2 ms behind the slots from stream to stream.  Timed by the slots alone the same station
+     * found runs 7.7 ms apart (2026-12-02).  70 - 32.5, so 38 */
+    .music_latency_ms = 38,
 };
