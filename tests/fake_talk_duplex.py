@@ -852,16 +852,39 @@ async def dual():
                 during, _, _ = await mic_chunks_during(client, 0.3)
                 assert during > 0 and len(ha_audio) == before, "the mic must reach Wyoming alone during the reply"
 
-                ha.switch_command(mute.key, True)
-                await sync(ha)
-                await mic_chunks_during(client, 0.2)          # consume audio already in flight
-                assert (await mic_chunks_during(client, 0.3))[0] == 0, "ESPHome mute did not stop Wyoming capture"
-                ha.switch_command(mute.key, False)
-                await sync(ha)
-                proc.send_signal(signal.SIGUSR1)
-                assert logged(log, "barge-in"), "a duplex reply with the mic off swallowed the wake word"
+                async def mute_cycle():
+                    ha.switch_command(mute.key, True)
+                    await sync(ha)
+                    await mic_chunks_during(client, 0.2)      # consume audio already in flight
+                    assert not (await mic_chunks_during(client, 0.2))[0], "ESPHome mute did not stop Wyoming capture"
+                    ha.switch_command(mute.key, False)
+                    await sync(ha)
+
+                pcm = b"\1\0" * (RATE // 5)
+                for trigger in (signal.SIGUSR2, signal.SIGUSR1):
+                    await mute_cycle()
+                    proc.send_signal(trigger)
+                    await receive(client, "audio-chunk", reject="run-pipeline", timeout=1)
+                    await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+                assert not logged(log, "barge-in", secs=0), "resuming capture cut the open reply"
                 await client.write_event(AudioStop().event())
-                await receive(client, "played")
+                await receive(client, "played", reject="run-pipeline")
+                assert os.path.getsize(play) == 3 * len(pcm), "the open reply lost audio during capture resume"
+
+                proc.send_signal(signal.SIGUSR2)
+                await receive(client, "run-pipeline")
+                await receive(client, "audio-chunk")
+                before = os.path.getsize(play)
+                closed_pcm = b"\1\0" * (RATE * 2)
+                await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+                await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=closed_pcm).event())
+                await client.write_event(AudioStop().event())
+                assert await until(lambda: os.path.getsize(play) > before), "the closed reply did not play"
+                await mute_cycle()
+                proc.send_signal(signal.SIGUSR1)
+                await receive(client, "played", timeout=1)
+                assert logged(log, "barge-in"), "the closed reply swallowed the wake word"
+                assert os.path.getsize(play) - before < len(closed_pcm), "the wake word let the closed reply finish"
                 await receive(client, "run-pipeline")
                 await client.write_event(Event("error", {"code": "stt-no-text-recognized"}))
                 await client.write_event(Event("ping"))
@@ -880,7 +903,7 @@ async def dual():
             before = len(ha_audio)
             assert await until(lambda: len(ha_audio) > before)
             assert proc.poll() is None
-    print("ok   -Y: peer address, deferred handover, duplex, ESPHome management and mute, disconnect during playback")
+    print("ok   -Y: peer address, deferred handover, duplex capture resume, closed reply barge-in, disconnect")
 
 
 async def dual_remote_wake():

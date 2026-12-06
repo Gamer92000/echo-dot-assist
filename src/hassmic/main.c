@@ -1086,6 +1086,22 @@ static int retry_first = 1000, retry_max = 30000;   /* HASSMIC_REMOTE_RETRY=<fir
 static int retry_ms;                                /* lock held: the last wait after such a failure, 0: none */
 static long long run_began;                         /* lock held: mono_ms of the last pipeline_start */
 static atomic_llong retry_at;                       /* mono_ms the next run is due, 0: none waits (volume_led_thread) */
+
+static void prepare_capture(uint64_t from, int source)             /* lock held */
+{
+    mic_fresh = 1;
+    replay_from = from;
+    tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0; tx_far_said = 0;
+    replay_whole = wake_in_request && from && from == kw_end && kw_begin < kw_end;
+    talker_from = 0;
+    /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
+     * end ended this one before any audio went out (heard_end in the capture thread) */
+    micend_start(&mic_end, MICEND_OFF, 0, 0, NULL);
+    run_wake = from != 0;
+    run_source = source;
+    whisper_run();
+}
+
 /* from: where the wake word that starts it ended, 0: not a wake word.  source: what starts it (PLUGIN_REQ_*), for a
  * plugin's copy; 0: the stream of -w remote, which no wake word has made a request yet */
 static void pipeline_start(uint64_t from, int source)
@@ -1099,17 +1115,7 @@ static void pipeline_start(uint64_t from, int source)
     run_over = 0; wake_wait = 0; run_began = mono_ms();
     atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
     quiet_abort = 0;
-    mic_fresh = 1;
-    replay_from = from;
-    tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0; tx_far_said = 0;
-    replay_whole = wake_in_request && from && from == kw_end && kw_begin < kw_end;
-    talker_from = 0;
-    /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
-     * end ended this one before any audio went out (heard_end in the capture thread) */
-    micend_start(&mic_end, MICEND_OFF, 0, 0, NULL);
-    run_wake = from != 0;
-    run_source = source;
-    whisper_run();
+    prepare_capture(from, source);
     voice->start();
     atomic_store(&streaming, 1);
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
@@ -1118,6 +1124,15 @@ static void pipeline_start(uint64_t from, int source)
     if (listen_now) lead_in();                 /* ahead of the capture thread's first block: it needs the lock */
     listening(listen_now);
     if (listen_now) core_set_state(LISTENING);
+}
+
+/* Lock held. Reopen the microphone in the client's existing duplex session. */
+static void resume_duplex_capture(int touch, uint64_t from)
+{
+    prepare_capture(touch ? 0 : from, touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD);
+    atomic_store(&streaming, 1);
+    req_begin(run_source);
+    listening(1);
 }
 
 /* Home Assistant's "Wake word" event entity (issue #48), listed while the feature is on (proto_esphome.c): every wake
@@ -1903,9 +1918,16 @@ static void trigger(int touch, uint64_t from)
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
         atomic_store(&flush_playback, 1);
-    } else if (state == SPEAKING && voice_duplex() && atomic_load(&streaming) && (!touch || wyoming_reply_open())) {
+    } else if (state == SPEAKING && voice_duplex() &&
+               (wyoming_reply_open() || (atomic_load(&streaming) && !touch))) {
         /* An open duplex reply can span the whole session. Cutting it would keep playback flushed until audio-stop. */
-        fprintf(stderr, "%s during %s reply: left to the client (-D)\n", touch ? "button" : "wake word", touch ? "an open" : "the");
+        if (!atomic_load(&streaming)) {
+            fprintf(stderr, "%s during an open reply: resuming duplex capture (-D)\n", touch ? "button" : "wake word");
+            resume_duplex_capture(touch, from);
+        } else {
+            fprintf(stderr, "%s during %s reply: left to the client (-D)\n",
+                    touch ? "button" : "wake word", touch ? "an open" : "the");
+        }
     } else if (state == SPEAKING && !atomic_load(&flush_playback)) {       /* not already being cut.  barge_in alone does not
                                                                              * say that: continue-conversation sets it too */
         fprintf(stderr, "barge-in\n");
