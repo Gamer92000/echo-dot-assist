@@ -1,13 +1,12 @@
 /*
  * Media over HTTPS (issue #30).  Home Assistant builds the URLs of TTS replies, announcements and play_media with
  * get_url(): when it serves HTTPS itself (http: ssl_certificate), that prefers the external URL and never hands out a
- * plain http:// one.  proto_esphome.c's own HTTP/1.0 client stays for http://; https:// goes through http.c on
- * hassmic's own TLS (tls.c, mbedTLS: TLS 1.2 and 1.3).  It went through the firmware's libcurl until issue #236:
+ * plain http:// one. Both schemes go through http.c, with hassmic's own TLS for HTTPS (tls.c, mbedTLS: TLS 1.2 and 1.3).
+ * HTTPS went through the firmware's libcurl until issue #236:
  * that one's BoringSSL (Android 7's) has no TLS 1.3, and a Home Assistant on the "Modern" SSL profile refused every
  * reply's audio.
  * A thread runs the transfer and writes the body into one end of a socketpair; the other end goes to the decoders, so
- * they read it as they read a plain fetch. Cancellation wakes a reader waiting for headers and shuts down the socket,
- * so a subsequent header or body callback ends http_run.
+ * they read both schemes alike. Cancellation wakes a reader waiting for headers and also stops the network transfer.
  *
  * The certificate is checked by default (system CAs, and the name).  With HTTPS on, Home Assistant hands out no URL by
  * IP address (get_url: allow_ip false), so a public certificate passes as long as the Echo reaches that name; a
@@ -22,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -36,6 +36,7 @@ struct https_stream {
     int refs;                           /* the reader and the thread: the last one frees it */
     int wfd;                            /* our end of the socketpair */
     int code;                           /* a final answer that was not 2xx */
+    volatile int stop;                  /* http_run checks this during its waits */
     long long length;                   /* published with state */
     atomic_int failed;                  /* published before the reader sees EOF */
     char url[1024];
@@ -79,20 +80,24 @@ static int on_data(void *arg, const void *d, size_t len)
 static void *run(void *arg)
 {
     struct https_stream *x = arg; char err[300];
-    /* as the plain fetch: 4 s per connect there (TLS adds its handshake here), 15 s without data (TTS may still be
-     * rendering); no limit on the whole: play_media may be a long file */
-    struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .redirects = 5, .verify = https_verify(-1),
-                      .connect_s = 10, .low_s = 15, .low_bytes = 1, .head = on_head, .data = on_data, .arg = x };
+    /* TTS may still be rendering. There is no total deadline for play_media. */
+    int plain = !strncasecmp(x->url, "http://", 7);
+    struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .plain = plain, .redirects = plain ? 0 : 5,
+                      .verify = https_verify(-1), .connect_s = plain ? 4 : 10, .low_s = 15, .low_bytes = 1,
+                      .stop = &x->stop, .head = on_head, .data = on_data, .arg = x };
     int rc = http_run(&r, err, sizeof err);
-    pthread_mutex_lock(&x->m); int began = x->state == 1; pthread_mutex_unlock(&x->m);
-    if (x->code)                                    /* (an address with its token: logread.h) */
+    pthread_mutex_lock(&x->m);
+    int cancelled = rc == HTTP_CANCELLED || (rc == HTTP_ENDED && x->stop);
+    int began = x->state == 1;
+    pthread_mutex_unlock(&x->m);
+    if (!cancelled && x->code)                       /* (an address with its token: logread.h) */
         log_private("media: %s: HTTP %d", x->url, x->code);
-    else if (rc && !(rc == HTTP_ENDED && began))    /* ended by the reader once the body came: it stopped it */
+    else if (!cancelled && rc && !(rc == HTTP_ENDED && began))
         log_private("media: %s: %s%s", x->url, err,
                 http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
     pthread_mutex_lock(&x->m);
     if (!x->state) { x->state = -1; pthread_cond_signal(&x->c); }
-    atomic_store(&x->failed, rc != 0 && rc != HTTP_ENDED);
+    atomic_store(&x->failed, !cancelled && rc != 0 && rc != HTTP_ENDED);
     close(x->wfd);                      /* the reader's EOF */
     x->wfd = -1;
     pthread_mutex_unlock(&x->m);
@@ -134,6 +139,7 @@ int https_wait(struct https_stream *x, long long *length)
 void https_cancel(struct https_stream *x)
 {
     pthread_mutex_lock(&x->m);
+    x->stop = 1;
     if (!x->state) { x->state = -1; pthread_cond_signal(&x->c); }
     if (x->wfd >= 0) shutdown(x->wfd, SHUT_RDWR);
     pthread_mutex_unlock(&x->m);

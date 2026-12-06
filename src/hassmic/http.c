@@ -238,6 +238,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
     c->fd = -1; c->t = NULL; c->off = c->have = 0; c->eof = 0;
     if (hl > 6 && !strcasecmp(u->host + hl - 6, ".local")) {    /* homeassistant.local: mDNS first */
         unsigned a = mdns_resolve4(u->host);
+        if (clocks(x)) return -1;
         if (a) { sin.sin_family = AF_INET; sin.sin_port = htons((unsigned short)atoi(u->port)); sin.sin_addr.s_addr = a;
                  fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET); }
         if (fd < 0 && x->why == HTTP_CANCELLED) return -1;
@@ -245,6 +246,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
         hints.ai_socktype = SOCK_STREAM;
         int g = getaddrinfo(u->host, u->port, &hints, &ai);
+        if (clocks(x)) { if (ai) freeaddrinfo(ai); return -1; }
         if (g) { snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g)); return -1; }
         /* every address in turn: an unreachable one (a global IPv6 behind the egress lock) must not hide one that works */
         for (p = ai; p && fd < 0; p = p->ai_next) {

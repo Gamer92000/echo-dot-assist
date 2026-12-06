@@ -1,11 +1,11 @@
-/* Media over HTTPS (issue #30): what Home Assistant hands us for TTS, announcements and play_media when it serves
- * HTTPS itself, fetched through http.c (hassmic's own TLS, tls.c) and handed on as a socket like a plain http:// fetch. */
+/* Media over HTTP and HTTPS (issue #30): TTS, announcements and play_media fetched through http.c and handed to the
+ * decoder as a body socket. HTTPS uses hassmic's own TLS (tls.c). */
 #ifndef HTTPS_H
 #define HTTPS_H
 
 struct https_stream;
 
-/* Start a GET (redirects followed) and return its body socket, or -1 on failure. */
+/* Start an HTTP or HTTPS GET and return its body socket, or -1 on failure. HTTPS follows redirects. */
 int https_open(const char *url, struct https_stream **out);
 /* Wait for the final response headers. On success, length is -1 if unknown. */
 int https_wait(struct https_stream *stream, long long *length);

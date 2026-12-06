@@ -1309,72 +1309,18 @@ static void abort_unbegun_media(void)
     media_release();
 }
 
-static int http_get_host(struct media_job *job, const char *host, const char *port, const char *path, long long *length)
-{
-    char req[1400], line[1024]; int v6 = strchr(host, ':') != NULL;
-    int fd = net_connect(host, port, 4);
-    if (fd < 0) return -1;
-    if (!media_job_use_io(job, fd, NULL)) goto fail;
-    struct timeval tv = { 15, 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);     /* TTS may still be rendering */
-    /* HTTP/1.0: no chunked transfer encoding. A body with no length ends with the connection. */
-    int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%s\r\nUser-Agent: hassmic/" VERSION "\r\n\r\n",
-                     path, v6 ? "[" : "", host, v6 ? "]" : "", port);
-    if (n < 0 || (size_t)n >= sizeof req || write_all(fd, req, n) < 0) goto fail;
-    for (int first = 1;; first = 0) {                   /* header lines, byte by byte: they are short */
-        size_t i = 0; int cut = 0;
-        for (;;) {
-            char c; ssize_t r = read(fd, &c, 1);
-            if (r < 0 && errno == EINTR) continue;
-            if (r != 1) goto fail;
-            if (c == '\n') break;
-            if (i < sizeof line - 1) line[i++] = c;
-            else cut = 1;
-        }
-        if (i && line[i - 1] == '\r') i--;
-        line[i] = 0;
-        if (first) {
-            if (!strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %s", host, port, path, line); goto fail; }
-        } else if (!i && !cut) return fd;
-        else if (!strncasecmp(line, "Content-Length:", sizeof "Content-Length:" - 1)) {
-            const char *v = line + sizeof "Content-Length:" - 1;
-            v += strspn(v, " \t");
-            char *end;
-            errno = 0;
-            long long parsed = strtoll(v, &end, 10);
-            if (cut || errno == ERANGE || *v < '0' || *v > '9' || end[strspn(end, " \t")] ||
-                (*length >= 0 && *length != parsed)) {
-                fprintf(stderr, "media: a bad Content-Length\n");
-                goto fail;
-            }
-            *length = parsed;
-        }
-    }
-fail:
-    media_job_close_io(job, fd, NULL);
-    return -1;
-}
-
 static int http_get(struct media_job *job, const char *url, struct https_stream **stream, long long *length)
 {
-    char host[256], port[8] = "80"; const char *p = url, *path;
-    *stream = NULL; *length = -1;
-    if (!strncasecmp(p, "https://", 8)) {
-        int fd = https_open(url, stream);
-        if (fd < 0) return -1;
-        if (media_job_use_io(job, fd, *stream) && https_wait(*stream, length) == 0) return fd;
-        https_cancel(*stream);
-        media_job_close_io(job, fd, *stream);
+    if (strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8)) {
+        log_private("media: only http:// and https:// are supported: %s", url);
         return -1;
     }
-    if (strncmp(p, "http://", 7)) { log_private("media: only http:// and https:// are supported: %s", url); return -1; }
-    p += 7; path = strchr(p, '/');
-    snprintf(host, sizeof host, "%.*s", (int)(path ? path - p : (long)strlen(p)), p);
-    char *colon = strrchr(host, ':'), *close_br = strrchr(host, ']');
-    if (colon && close_br > colon) colon = NULL;                            /* "[fe80::1]": the colons are the address */
-    if (colon) { *colon = 0; snprintf(port, sizeof port, "%s", colon + 1); }
-    if (host[0] == '[' && (close_br = strchr(host, ']'))) { *close_br = 0; memmove(host, host + 1, strlen(host)); }
-    return http_get_host(job, host, port, path ? path : "/", length);
+    int fd = https_open(url, stream);
+    if (fd < 0) return -1;
+    if (media_job_use_io(job, fd, *stream) && https_wait(*stream, length) == 0) return fd;
+    https_cancel(*stream);
+    media_job_close_io(job, fd, *stream);
+    return -1;
 }
 
 static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1: let go of, it must not play */
@@ -1482,26 +1428,6 @@ static size_t id3_tag_size(const unsigned char *tag)
     return 10 + size + (id3_has_footer(tag) ? 10 : 0);
 }
 
-static int mp3_skip_id3(struct media_job *job, int fd, unsigned char *in, size_t *n, long long content_len)
-{
-    if (*n < 10 || memcmp(in, "ID3", 3)) return 0;
-    size_t size = id3_tag_size(in);
-    if (!size || (content_len >= 0 && (long long)size > content_len)) return -1;
-    if (size <= *n) {
-        *n -= size;
-        memmove(in, in + size, *n);
-        return 0;
-    }
-    size_t left = size - *n;
-    *n = 0;
-    for (size_t remaining = left; remaining;) {
-        size_t chunk = remaining < 8192 ? remaining : 8192;
-        if (core_tts_flushing() || job_gone(job) || read_full(fd, in, chunk) != (ssize_t)chunk) return -1;
-        remaining -= chunk;
-    }
-    return (int)left;
-}
-
 static uint32_t mp3_le32(const unsigned char *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -1517,41 +1443,93 @@ static int id3_footer_matches(const unsigned char *header, const unsigned char *
     return !memcmp(header, "ID3", 3) && !memcmp(footer, "3DI", 3) && !memcmp(header + 3, footer + 3, 7);
 }
 
-static int mp3_trailing_tags(const unsigned char *p, size_t n)
+static int ape_tag_valid(const unsigned char *tag)
 {
     static const unsigned char reserved[8] = {0};
+    uint32_t version = mp3_le32(tag + 8);
+    return !memcmp(tag, "APETAGEX", 8) && (version == 1000 || version == 2000) &&
+           mp3_le32(tag + 12) >= 32 && !memcmp(tag + 24, reserved, sizeof reserved);
+}
+
+/* Return the bytes before any verified trailing tags. A footer-only APE tag can cover a discarded prefix. */
+static size_t mp3_strip_trailing_tags(const unsigned char *p, size_t n, uint64_t *discarded)
+{
     while (n) {
         if (n >= 128 && !memcmp(p + n - 128, "TAG", 3)) {
             n -= 128;
             if (n >= 227 && !memcmp(p + n - 227, "TAG+", 4)) n -= 227;
         } else if (n >= 32 && !memcmp(p + n - 32, "APETAGEX", 8)) {
             const unsigned char *footer = p + n - 32;
-            uint32_t version = mp3_le32(footer + 8), size = mp3_le32(footer + 12), flags = mp3_le32(footer + 20);
-            uint64_t total = (uint64_t)size + ((flags & (1u << 31)) ? 32u : 0u);
-            if ((version != 1000 && version != 2000) || size < 32 || (flags & (1u << 29)) ||
-                memcmp(footer + 24, reserved, sizeof reserved) || total > n) return 0;
-            if ((flags & (1u << 31)) && memcmp(p + n - (size_t)total, "APETAGEX", 8)) return 0;
+            uint32_t flags = mp3_le32(footer + 20);
+            int header = (flags & (1u << 31)) != 0;
+            uint64_t total = (uint64_t)mp3_le32(footer + 12) + (header ? 32u : 0u);
+            if (!ape_tag_valid(footer) || (flags & (1u << 29))) break;
+            if (total > n) {
+                if (!header && discarded && total - n == *discarded) { *discarded = 0; return 0; }
+                break;
+            }
+            if (header && memcmp(p + n - (size_t)total, "APETAGEX", 8)) break;
             n -= (size_t)total;
         } else if (n >= 20 && !memcmp(p + n - 10, "3DI", 3)) {
             const unsigned char *footer = p + n - 10;
             size_t size = id3_tag_size(footer);
-            if (!id3_has_footer(footer) || size < 20 || size > n || !id3_footer_matches(p + n - size, footer)) return 0;
+            if (!id3_has_footer(footer) || size < 20 || size > n || !id3_footer_matches(p + n - size, footer)) break;
             n -= size;
-        } else if (n >= 10 && !memcmp(p, "ID3", 3)) {
-            size_t size = id3_tag_size(p);
-            if (!size || size > n || (id3_has_footer(p) && !id3_footer_matches(p, p + size - 10))) return 0;
-            p += size; n -= size;
-        } else return 0;
+        } else break;
     }
-    return 1;
+    return n;
 }
 
-/* The first Layer III frame may declare the complete stream's frame and byte counts. */
-static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
+struct mp3_input {
+    unsigned char buf[32768];
+    size_t offset, n;
+    long long length, body;
+};
+
+/* Skip a sized tag without growing the decoder's buffer. Its footer may straddle two reads. */
+static int mp3_read_tag(struct media_job *job, int fd, struct mp3_input *in, uint64_t size,
+                        unsigned char *footer, size_t footer_len)
 {
-    if (HDR_GET_LAYER(p) != 1) return 0;
-    size_t offset = HDR_SIZE + (HDR_IS_CRC(p) ? 2 : 0);
-    offset += HDR_TEST_MPEG1(p) ? (HDR_IS_MONO(p) ? 17 : 32) : (HDR_IS_MONO(p) ? 9 : 17);
+    size_t buffered = size <= in->n ? (size_t)size : in->n;
+    uint64_t left = size - buffered;
+    if (in->length >= 0 && left > (uint64_t)(in->length - in->body)) return -1;
+    uint64_t footer_offset = size - footer_len;
+    size_t cached = buffered > footer_offset ? (size_t)(buffered - footer_offset) : 0;
+    if (cached) memcpy(footer, in->buf + in->offset + (size_t)footer_offset, cached);
+    size_t last = footer_len - cached;
+    unsigned char scratch[4096];
+    for (uint64_t remaining = left - last; remaining;) {
+        size_t chunk = remaining < sizeof scratch ? (size_t)remaining : sizeof scratch;
+        if (core_tts_flushing() || job_gone(job) || read_full(fd, scratch, chunk) != (ssize_t)chunk) return -1;
+        remaining -= chunk;
+    }
+    if (last && read_full(fd, footer + cached, last) != (ssize_t)last) return -1;
+    in->offset += buffered; in->n -= buffered; in->body += (long long)left;
+    return 0;
+}
+
+/* 1 if a tag was skipped, 0 if there is no complete recognized header, -1 for a bad tag. */
+static int mp3_skip_tag(struct media_job *job, int fd, struct mp3_input *in)
+{
+    const unsigned char *p = in->buf + in->offset;
+    unsigned char footer[32];
+    if (in->n >= 10 && !memcmp(p, "ID3", 3)) {
+        size_t size = id3_tag_size(p), footer_len = id3_has_footer(p) ? 10 : 0;
+        if (!size || mp3_read_tag(job, fd, in, size, footer, footer_len) < 0 ||
+            (footer_len && !id3_footer_matches(p, footer))) return -1;
+        return 1;
+    }
+    if (in->n >= 32 && !memcmp(p, "APETAGEX", 8) && (mp3_le32(p + 20) & (1u << 29))) {
+        uint32_t size = mp3_le32(p + 12);
+        if (!ape_tag_valid(p) || mp3_read_tag(job, fd, in, 32u + (uint64_t)size, footer, sizeof footer) < 0 ||
+            !ape_tag_valid(footer) || memcmp(p + 8, footer + 8, 8) || (mp3_le32(footer + 20) & (1u << 29))) return -1;
+        return 1;
+    }
+    return 0;
+}
+
+static int mp3_xing_at(const unsigned char *p, size_t n, size_t offset, uint32_t *frames, uint32_t *bytes)
+{
     if (n >= offset + 8 && (!memcmp(p + offset, "Xing", 4) || !memcmp(p + offset, "Info", 4))) {
         uint32_t flags = mp3_be32(p + offset + 4);
         offset += 8;
@@ -1563,6 +1541,17 @@ static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, ui
         if ((flags & 2) && n >= offset + 4) *bytes = mp3_be32(p + offset);
         return 1;
     }
+    return 0;
+}
+
+/* The first Layer III frame may declare the complete stream's frame and byte counts. */
+static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
+{
+    if (HDR_GET_LAYER(p) != 1) return 0;
+    size_t side = HDR_TEST_MPEG1(p) ? (HDR_IS_MONO(p) ? 17 : 32) : (HDR_IS_MONO(p) ? 9 : 17);
+    /* LAME uses the same offset with or without a CRC. Other encoders may count the CRC. */
+    if (mp3_xing_at(p, n, HDR_SIZE + side, frames, bytes) ||
+        (HDR_IS_CRC(p) && mp3_xing_at(p, n, HDR_SIZE + 2 + side, frames, bytes))) return 1;
     if (n >= 54 && !memcmp(p + 36, "VBRI", 4)) {
         *bytes = mp3_be32(p + 46); *frames = mp3_be32(p + 50);
         return 1;
@@ -1572,35 +1561,46 @@ static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, ui
 
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have, long long content_len)
 {
-    struct { unsigned char in[32768]; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = calloc(1, sizeof *m);
+    struct { struct mp3_input in; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = calloc(1, sizeof *m);
     if (!m) return -1;
-    memcpy(m->in, head, have);
-    size_t n = have, offset = 0;
-    int skipped = mp3_skip_id3(job, fd, m->in, &n, content_len);
-    long long body = (long long)have + skipped;
-    int began = 0, eof = 0, fed = 0, err = skipped < 0;
+    struct mp3_input *input = &m->in;
+    memcpy(input->buf, head, have);
+    input->n = have; input->body = have; input->length = content_len;
+    int began = 0, eof = 0, fed = 0, err = mp3_skip_tag(job, fd, input) < 0;
     uint32_t declared_frames = 0, declared_bytes = 0;
-    uint64_t mpeg_frames = 0, mpeg_bytes = 0;
+    uint64_t mpeg_frames = 0, mpeg_bytes = 0, tail_discarded = 0;
     int has_info_frame = 0;
     while (!err && !core_tts_flushing() && !job_gone(job)) {
-        unsigned char *in = m->in + offset;
+        unsigned char *in = input->buf + input->offset;
+        size_t n = input->n;
         int synced = m->dec.header[0] == 0xff;
         size_t frame = 0, prefix = 0;
-        if (synced && n >= HDR_SIZE && hdr_compare(m->dec.header, in)) {
+        if (synced && !tail_discarded && n >= HDR_SIZE && hdr_compare(m->dec.header, in)) {
             int size = hdr_frame_bytes(in, m->dec.free_format_bytes);
             if (size > 0) {
                 size += hdr_padding(in);
                 if (n >= (size_t)size) frame = size;
             }
-        } else if (n >= HDR_SIZE && (!synced || eof || n == sizeof m->in)) {
-            if (synced && eof && mp3_trailing_tags(in, n)) break;
+        } else {
+            if (synced && !tail_discarded) {
+                int skipped = mp3_skip_tag(job, fd, input);
+                if (skipped < 0) { err = 1; break; }
+                if (skipped) continue;
+            }
+            size_t probe_len = n;
+            if (eof) {
+                probe_len = mp3_strip_trailing_tags(in, n, &tail_discarded);
+                if (synced && !probe_len && !tail_discarded) break;
+            }
             /* The probe finds sync without changing the live decoder or discarding an incomplete frame. */
-            mp3dec_t probe = m->dec;
-            mp3dec_frame_info_t info;
-            if (mp3dec_decode_frame(&probe, in, (int)n, NULL, &info) > 0) {
-                m->dec = probe;
-                prefix = info.frame_offset;
-                frame = info.frame_bytes - info.frame_offset;
+            if (!tail_discarded && probe_len >= HDR_SIZE && (!synced || eof || n == sizeof input->buf)) {
+                mp3dec_t probe = m->dec;
+                mp3dec_frame_info_t info;
+                if (mp3dec_decode_frame(&probe, in, (int)probe_len, NULL, &info) > 0) {
+                    m->dec = probe;
+                    prefix = info.frame_offset;
+                    frame = info.frame_bytes - info.frame_offset;
+                }
             }
         }
         if (frame) {
@@ -1618,27 +1618,30 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
                 if (feed(job, m->pcm, (size_t)samples * info.channels * sizeof *m->pcm) < 0) { err = 1; break; }
                 fed = 1;
             }
-            offset += prefix + frame;
-            n -= prefix + frame;
+            input->offset += prefix + frame;
+            input->n -= prefix + frame;
             continue;
         }
-        if (eof) { err = n != 0; break; }        /* partial frame or unrecognized trailing bytes */
-        if (n == sizeof m->in) { in += n / 2; n /= 2; }  /* keep a tail for sync across reads */
-        if (in != m->in) memmove(m->in, in, n);
-        offset = 0;
-        size_t limit = body_read_limit(content_len, body, sizeof m->in - n);
+        if (eof) { err = n != 0 || tail_discarded != 0; break; }
+        if (n == sizeof input->buf) {
+            if (synced) tail_discarded += n / 2;
+            in += n / 2; n /= 2;
+        }
+        if (in != input->buf) memmove(input->buf, in, n);
+        input->offset = 0; input->n = n;
+        size_t limit = body_read_limit(content_len, input->body, sizeof input->buf - n);
         if (!limit) { eof = 1; continue; }
-        ssize_t r = read(fd, m->in + n, limit);
+        ssize_t r = read(fd, input->buf + n, limit);
         if (r < 0 && errno == EINTR) continue;
         if (r < 0) { err = 1; break; }
         if (!r) eof = 1;
-        n += r; body += r;
+        input->n += r; input->body += r;
     }
-    free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
-    int complete = (content_len < 0 || body == content_len) &&
+    int complete = (content_len < 0 || input->body == content_len) &&
                    (!declared_frames || mpeg_frames >= (uint64_t)declared_frames + has_info_frame) &&
                    (!declared_bytes || mpeg_bytes >= declared_bytes);
+    free(m);
     return began && !err && fed && complete && !core_tts_flushing() ? 0 : -1;
 }
 
@@ -1716,7 +1719,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
         free(job); return;
     }
     job->start_gen = turn_gen;
-    if (!reply_gen && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
+    if (!reply_gen && core_state() == LISTENING) { core_cancel_follow_up(); core_pipeline_finish(); }
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->media = media; job->fd = -1;
     job->start_conversation = start_conversation && !core_muted() && va_fd >= 0;
