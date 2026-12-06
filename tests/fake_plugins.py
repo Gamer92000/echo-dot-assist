@@ -16,7 +16,7 @@ Settings and files: values, a secret sealed and never sent back, an item checked
 The plugin as the wake word engine: its words in Home Assistant, a run from its detection, detections that cannot be
 dropped; and the rule for when it does not listen: installed and down, no wake word at all; missing, Amazon's."""
 import asyncio, hashlib, io, json, os, resource, signal, subprocess, sys, tarfile, tempfile, time
-from aioesphomeapi import APIClient
+from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port, Browser, req
 
@@ -355,9 +355,19 @@ async def main():
         problem = []
         ha.subscribe_states(lambda st: problem.append(st.state) if eng and st.key == eng[0].key else None)
         started = asyncio.Event(); phrases = []
-        async def handle_start(conv_id, flags, settings, phrase): phrases.append(phrase); started.set(); return 0
+
+        async def handle_start(conv_id, flags, settings, phrase):
+            phrases.append(phrase)
+            started.set()
+            # The wake test needs no STT. Complete the request before testing later detections.
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            return 0
+
+        async def handle_stop(abort):
+            if abort: ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+
         async def nothing(*a, **k): pass
-        ha.subscribe_voice_assistant(handle_start=handle_start, handle_stop=nothing, handle_audio=nothing)
+        ha.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=nothing)
         try: await asyncio.wait_for(started.wait(), 20)
         except asyncio.TimeoutError: pass
         check(started.is_set() and phrases[-1] == "Burst of sound" and logged(log, "wake: burst (plugin testwake, score 200"),
@@ -369,28 +379,32 @@ async def main():
         for mode, what in (("future", "ending ahead of the stream"), ("late", "2 s old")):
             n0 = len(open(log).read())
             post(b, "/api/plugins/testwake/set", f"mode={mode}")
-            check(logged(log, "a detection that cannot be", n0, 25), f"a detection {what}: dropped")
+            check(await asyncio.to_thread(logged, log, "a detection that cannot be", n0, 25), f"a detection {what}: dropped")
         n0 = len(open(log).read())
         post(b, "/api/plugins/testwake/set", "mode=burst")
-        check(logged(log, "taken as broken", n0, 30), "one for every block: one a second at most, and after six in ten minutes (the tests' twenty) the engine is taken as broken")
+        check(await asyncio.to_thread(logged, log, "taken as broken", n0, 30),
+              "one for every block: one a second at most, and after six in ten minutes (the tests' twenty) the engine is taken as broken")
         post(b, "/api/plugins/testwake/set", "mode=listen")
-        check(until(lambda: plugins(b).get("wake_problem") == 0 and (plug(b) or {}).get("listening"), 12), "started again, it listens")
+        check(await asyncio.to_thread(until, lambda: plugins(b).get("wake_problem") == 0 and (plug(b) or {}).get("listening"), 12),
+              "started again, it listens")
         n0 = len(open(log).read())
         post(b, "/api/plugins/testwake/set", "mode=relist")
-        check(logged(log, "its list of wake words keeps changing: taken as broken", n0, 20), "a list of wake words that changes with every block: taken as broken, not told to Home Assistant each time")
+        check(await asyncio.to_thread(logged, log, "its list of wake words keeps changing: taken as broken", n0, 20),
+              "a list of wake words that changes with every block: taken as broken, not told to Home Assistant each time")
         check(open(log).read()[n0:].count("links closed") <= 12, "(Home Assistant was not sent away once per list)")
         post(b, "/api/plugins/testwake/set", "mode=listen")
-        check(until(lambda: plugins(b).get("wake_problem") == 0 and (plug(b) or {}).get("listening"), 12), "started again, it listens")
+        check(await asyncio.to_thread(until, lambda: plugins(b).get("wake_problem") == 0 and (plug(b) or {}).get("listening"), 12),
+              "started again, it listens")
         n0 = len(open(log).read())
         post(b, "/api/plugins/testwake/set", "mode=closed")
-        check(logged(log, "it closed its control socket", n0, 5), "a plugin that closes its control socket and sleeps: ended at once")
+        check(await asyncio.to_thread(logged, log, "it closed its control socket", n0, 5), "a plugin that closes its control socket and sleeps: ended at once")
         post(b, "/api/plugins/testwake/set", "mode=listen")
 
         # ---- installed and down: no wake word, and never Amazon's
         check(until(lambda: plugins(b).get("wake_problem") == 2, 5), f"the page says that no wake word is heard: {plugins(b).get('wake_why')}")
         st = b.state()
         check(any(w.startswith("The wake word engine is the plugin testwake") and "No wake word is heard" in w for w in st.get("warnings", [])), f"as a warning for every page: {st.get('warnings')}")
-        await asyncio.sleep(0.3)
+        await asyncio.wait_for(ha.device_info(), 5)
         check(problem and problem[-1] is True, f"and Home Assistant's sensor is on: {problem[-3:]}")
         n0 = len(open(log).read())
         proc.send_signal(signal.SIGUSR1); await asyncio.sleep(0.5)
