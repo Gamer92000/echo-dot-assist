@@ -2,7 +2,23 @@
 
 Home Assistant Assist and Sendspin for an **already unlocked and rooted Fire TV Cube 3**. Built from [Echo Dot Assist](https://github.com/Gamer92000/echo-dot-assist), retaining its native ESPHome/Wyoming protocols, signed settings page, Sendspin implementation and arbitration.
 
-This installer does **not** unlock a Cube, flash firmware, modify boot/recovery/system partitions, or install TWRP. Unlocking/rooting must already be complete. This development build accepts `gazelle`, Android API 28, Fire OS `PS7717.5741N` or tester-validated `PS7718.5826N`, with working Magisk root. Other firmware needs validation before being enabled.
+This installer does **not** unlock a Cube, flash firmware, modify boot/recovery/system partitions, or install TWRP. Unlocking/rooting must already be complete. This development build requires `gazelle` with working Magisk root and **Fire OS 7 / Android 9 (API 28)**, as listed in [Amazon's device specifications](https://developer.amazon.com/docs/device-specs/identify-fire-tv-devices.html).
+
+## Firmware used with this PR
+
+| Fire OS build | Evidence |
+| --- | --- |
+| `PS7717.5741N` | Tested locally on Study and Lounge; the detailed test scope is recorded below. |
+| `PS7718.5826N` | [Reported working by @baudneo](https://github.com/Gamer92000/echo-dot-assist/pull/157#issuecomment-7234734661). |
+| `PS7711.5272N` | [Reported working on a second Cube by @baudneo, 5 December 2026](https://github.com/Gamer92000/echo-dot-assist/pull/157#issuecomment-7430679575). |
+
+**Check your exact firmware against this list before installing.** The installer
+shows this evidence and accepts these three builds, while retaining the Cube 3,
+API 28, root and required stock-component checks. Other builds need validation
+before being added; these reports do not establish that every feature works on
+every firmware. Compatibility with an unlock method, including Ghost, does not
+establish Cube Assist compatibility. This project neither performs an unlock nor
+validates the unlock method's firmware support.
 
 ## What it does
 
@@ -165,7 +181,7 @@ check; the November 9 and 10 installation results above describe the earlier bui
 
 ## Tester fixes: Ethernet, cold boot and active HDMI input
 
-The installer accepts PS7717.5741N and PS7718.5826N. The latter was reported
+At this validation stage, the installer accepted PS7717.5741N and PS7718.5826N. The latter was reported
 working by a PR tester (Ethernet, stock components, buttons, wake word, ESPHome
 and Sendspin); it has not been independently tested on the maintainer's Cube.
 Other builds still fail preflight before installation.

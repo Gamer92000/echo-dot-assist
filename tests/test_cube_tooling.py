@@ -18,9 +18,21 @@ class Tooling(unittest.TestCase):
         actual=build.selinux_policy()
         self.assertEqual(actual.split('\n',1)[1],expected+'\nenforce hassmic\nenforce hassmic_plugin\n')
     def test_firmware_allowlist(self):
-        for version in setup.TESTED_BUILDS:self.assertEqual(setup.preflight(Device(version),True)['firmware'],version)
-        for version in ['PS7718.5826NX','PS7718.5826','PS9999.1','prefixPS7717.5741N']:
-            with self.assertRaises(RuntimeError):setup.preflight(Device(version))
+        for version,evidence in [('PS7717.5741N','locally tested'),('PS7718.5826N','tester-reported'),('PS7711.5272N','tester-reported')]:
+            report=setup.preflight(Device(version),True)
+            self.assertEqual(report['firmware'],version)
+            self.assertIn(evidence,report['firmware_evidence'])
+        for version in ['PS7711.5272NX','PS7711.5272','PS7718.5826NX','PS7718.5826','PS9999.1','prefixPS7717.5741N']:
+            with self.assertRaisesRegex(RuntimeError,'not in the tested/reported list'):setup.preflight(Device(version))
+    def test_reported_firmware_still_requires_cube_api28_and_stock_components(self):
+        class WrongAPI(Device):
+            def shell(self,cmd):return '25' if cmd=='getprop ro.build.version.sdk' else super().shell(cmd)
+        class WrongDevice(Device):
+            def shell(self,cmd):return 'other' if cmd=='getprop ro.product.device' else super().shell(cmd)
+        class MissingComponent(Device):
+            def exists(self,path):return path!='/system/framework/aspclient.jar'
+        for device in [WrongAPI,WrongDevice,MissingComponent]:
+            with self.assertRaises(RuntimeError):setup.preflight(device('PS7711.5272N'))
     def test_plugin_keys_follow_upstream_configuration(self):
         flags=build.plugin_defines()
         self.assertIn('-DPLUGINS_PUB="'+(ROOT/'keys/plugins.pub').read_bytes().hex()+'"',flags)

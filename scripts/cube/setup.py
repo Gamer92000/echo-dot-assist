@@ -12,7 +12,19 @@ REPO=HERE.parents[1]
 FILES={'hassmic','classes.dex','service.sh'}
 OPTIONAL_BINARIES={'plugrun','runas'}
 POLICY_FILES={'runas','selinux.sh','sepolicy.rules','sepolicy-mirror.sh'}
-TESTED_BUILDS=('PS7717.5741N','PS7718.5826N')
+# PR #157 evidence, not a claim that every firmware supported by an unlock works.
+TESTED_BUILDS={
+    'PS7717.5741N':'locally tested on Study and Lounge',
+    'PS7718.5826N':'tester-reported working (@baudneo)',
+    'PS7711.5272N':'tester-reported working (@baudneo, 5 December 2026)',
+}
+
+def compatibility_note():
+    versions='\n'.join(f'  {build}: {evidence}' for build,evidence in TESTED_BUILDS.items())
+    return ('Requires an already unlocked/rooted Fire TV Cube 3 (gazelle), Fire OS 7 / Android 9 (API 28).\n'
+            'Firmware used with this PR:\n'+versions+'\n'
+            'Check your exact firmware against this list before installing. Other builds need validation.\n'
+            'Unlock-method compatibility does not establish Cube Assist compatibility; this installer does not unlock or flash firmware.')
 
 def quoted(value):return shlex.quote(str(value))
 def endpoint(value):
@@ -64,14 +76,15 @@ def preflight(d,persistent=False):
     product=d.shell('getprop ro.product.device');sdk=d.shell('getprop ro.build.version.sdk')
     build=d.shell('getprop ro.build.display.id')
     if product!='gazelle' or sdk!='28':raise RuntimeError(f'Unsupported device: {product}, Android API {sdk}. Only Cube 3 gazelle/API28 is supported.')
-    if not any(re.search(r'(?<![A-Za-z0-9])'+re.escape(v)+r'(?![A-Za-z0-9])',build) for v in TESTED_BUILDS):raise RuntimeError(f'Firmware {build} has not been validated. Supported: {", ".join(TESTED_BUILDS)}. No changes made.')
+    matched=next((v for v in TESTED_BUILDS if re.search(r'(?<![A-Za-z0-9])'+re.escape(v)+r'(?![A-Za-z0-9])',build)),None)
+    if not matched:raise RuntimeError(f'Firmware {build} is not in the tested/reported list: {", ".join(TESTED_BUILDS)}. Check firmware compatibility before installing; unlock support alone is not sufficient. No changes made.')
     for path in ['/system/lib/libpryon.so','/system/lib/libopus.so','/system/framework/aspclient.jar','/system/bin/ledctrl']:
         if not d.exists(path):raise RuntimeError('Missing required stock component: '+path)
     if persistent:
         if not d.exists('/data/adb/service.d') or not d.shell('magisk -V').isdigit():raise RuntimeError('A working Magisk service.d boot mechanism is required for persistent installation.')
     original=d.shell('settings get secure alexa_wake_word_disabled')
     if original not in ('0','1','null'):raise RuntimeError('Cannot safely snapshot the Alexa wake setting')
-    return {'device':product,'sdk':sdk,'firmware':build,'original_wake_setting':original}
+    return {'device':product,'sdk':sdk,'firmware':build,'firmware_evidence':TESTED_BUILDS[matched],'original_wake_setting':original}
 
 def health(d,root,port,seconds=12):
     end=time.monotonic()+seconds
@@ -196,7 +209,7 @@ def guide(d,protocol,interactive=True,trial=False):
 
 def main():
     if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8')
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(description=__doc__,epilog=compatibility_note(),formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('action',choices=['install','check','guide','status','start','stop','uninstall'],nargs='?',default='install')
     p.add_argument('--device',help='Cube IPv4 address, optionally :5555')
     p.add_argument('--adb',default='adb');p.add_argument('--bundle',type=Path,default=REPO/'dist/cube-assist-gazelle.zip')
@@ -206,6 +219,7 @@ def main():
     p.add_argument('--yes',action='store_true',help='Non-interactive install; print the complete setup guide')
     a=p.parse_args()
     print('Cube Assist — based on Echo Dot Assist\nAlready-unlocked Fire TV Cube 3 only. This tool does not unlock or flash a Cube.')
+    if a.action in ('install','check'):print(compatibility_note())
     address=a.device or input('Cube IP address: ').strip();d=Device(address,a.adb);d.connect()
     if a.action=='check':print(json.dumps(preflight(d,not a.trial),indent=2));return
     if a.action=='install':
