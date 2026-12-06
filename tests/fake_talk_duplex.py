@@ -7,8 +7,8 @@ import asyncio, contextlib, os, shutil, signal, socket, struct, subprocess, sys,
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aioesphomeapi import APIClient, APIConnectionError, MediaPlayerCommand, MediaPlayerInfo, VoiceAssistantEventType as Ev
-from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceFinished
+from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerInfo, VoiceAssistantEventType as Ev
+from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest, VoiceAssistantAnnounceFinished
 from esphome_common import Handler, https_server, sync, tls_files, tone, until, wav_bytes
 from fake_ha_end import capture
 from webclient import Browser, wait_port
@@ -1677,8 +1677,9 @@ async def esphome_thinking_timeout(secondary, port=PORT, failed_reply=False):
     args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
     with echo(*args, "-W", "0", port=port) as (proc, _, log), media_server() as base:
         disconnected = asyncio.Queue()
+        stops = []
         async with contextlib.AsyncExitStack() as stack:
-            ha, starts, _ = await stack.enter_async_context(esphome_voice(port=port, disconnected=disconnected))
+            ha, starts, audio = await stack.enter_async_context(esphome_voice(stops, port=port, disconnected=disconnected))
             proc.send_signal(signal.SIGUSR1)
             assert await asyncio.wait_for(starts.get(), 3) == 1
             url = {"url": base + "/missing.wav"} if failed_reply else None
@@ -1698,38 +1699,110 @@ async def esphome_thinking_timeout(secondary, port=PORT, failed_reply=False):
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
                 assert await until(lambda: logged(log, "404", secs=0)), "the early TTS fetch did not fail"
 
-            await expect_voice_reset(disconnected, log, "pipeline timeout", timeout=34)
-            assert starts.empty(), "the timed-out turn opened a follow-up"
+            assert await until(lambda: logged(log, "thinking -> idle", secs=0), timeout=34)
+            await sync(ha)
+            assert stops == [True] and starts.empty(), "the timed-out turn was not cancelled exactly once"
             if client:
-                assert await until(lambda: logged(log, "voice: wyoming", secs=0), timeout=1), \
-                    "the timed-out turn kept voice"
+                assert logged(log, "voice: wyoming", secs=0), "the timed-out follow-up kept voice"
                 proc.send_signal(signal.SIGUSR2)
                 await receive(client, "run-pipeline")
-                await client.write_event(PauseSatellite().event())
-                await client.write_event(Event("ping"))
-                await receive(client, "pong")
+                await receive(client, "audio-chunk")
+                await expect_voice_reset(disconnected, log, "cancelled run did not end")
+                await mic_chunks_during(client, 0.2)       # consume audio sent before the ESPHome link closed
+                assert (await mic_chunks_during(client, 0.2))[0], "the ESPHome reset stopped Wyoming capture"
+                async with esphome_voice(port=port) as (fresh, new_starts, new_audio):
+                    assert new_starts.empty(), "the reconnected HA client took voice from Wyoming"
+                    await client.write_event(PauseSatellite().event())
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await asyncio.wait_for(new_starts.get(), 3) == 1
+                    assert await until(lambda: len(new_audio) > 25600), "the new turn lost capture after reconnect"
+                    await finish_button(fresh, new_starts, log)
+            else:
+                after = os.path.getsize(log)
+                before = len(audio)
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "idle -> listening", secs=0, after=after))
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized"})
+                await sync(ha)
+                await asyncio.sleep(0.15)
+                assert starts.empty() and len(audio) == before, "the old error released the queued button"
+                assert not logged(log, "listening -> idle", secs=0, after=after), "the old error ended the queued turn"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 2) == 1, "the old RUN_END did not release the queued button"
+                assert await until(lambda: len(audio) >= before + 25600 + 3200), "the queued capture lost audio"
+                assert audio[before:before + 25600] == bytes(25600), "the queued capture lost its lead-in"
+                assert disconnected.empty()
+                await finish_button(ha, starts, log)
+    outcome = "Wyoming takes voice before the missing RUN_END resets the old link" if secondary else "the late RUN_END releases the queued button"
+    print(f"ok   ESPHome timeout: {outcome}")
 
-            async with esphome_voice(port=port) as (fresh, new_starts, audio):
+
+async def finish_button(ha, starts, log):
+    after = os.path.getsize(log)
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after))
+    assert starts.empty(), "the timed-out turn opened a follow-up"
+
+
+async def esphome_terminal_before_start_ack(refused):
+    with echo("-P", "esphome") as (proc, _, log):
+        release = asyncio.Event()
+        first = True
+
+        async def respond_start(_flags):
+            nonlocal first
+            if first:
+                first = False
+                await release.wait()
+                if refused: return None
+            return 0
+
+        async with esphome_voice(respond_start=respond_start) as (ha, starts, _):
+            try:
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-provider-unavailable"})
+                assert await until(lambda: logged(log, "listening -> idle", secs=0))
+                after = os.path.getsize(log)
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "idle -> listening", secs=0, after=after))
+                assert starts.empty()
+                if not refused:
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    await sync(ha)
+                release.set()
+                assert await asyncio.wait_for(starts.get(), 2) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after), timeout=1), \
+                    "the earlier error marker swallowed the replacement's RUN_END"
+            finally:
+                release.set()
+    terminal = "a refused acknowledgement" if refused else "a drained RUN_END"
+    print(f"ok   ESPHome: {terminal} clears the earlier run's error marker")
+
+
+async def esphome_active_unsubscribe():
+    with echo("-P", "esphome") as (proc, _, log):
+        disconnected = asyncio.Queue()
+        async with esphome_voice(disconnected=disconnected) as (ha, starts, audio):
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+            assert await until(lambda: len(audio) > 25600)
+            ha._get_connection().send_messages((SubscribeVoiceAssistantRequest(subscribe=False),
+                                                SubscribeVoiceAssistantRequest(subscribe=True)))
+            await expect_voice_reset(disconnected, log, "unsubscribed with pending request", timeout=1)
+            async with esphome_voice() as (fresh, new_starts, new_audio):
                 proc.send_signal(signal.SIGUSR2)
                 assert await asyncio.wait_for(new_starts.get(), 3) == 1
-                for event, data in ((Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized"}),
-                                    (Ev.VOICE_ASSISTANT_RUN_END, None)):
-                    try:
-                        ha.send_voice_assistant_event(event, data)
-                    except APIConnectionError:
-                        pass
-                    else:
-                        raise AssertionError("the timed-out connection still accepted events")
-                before = len(audio)
-                assert await until(lambda: len(audio) > before), "the new turn lost capture after reconnect"
-                after = os.path.getsize(log)
-                fresh.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
-                fresh.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-                assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after))
-                assert new_starts.empty(), "the timed-out turn opened a follow-up after reconnect"
-    mode = "-Y" if secondary else "standalone ESPHome"
-    detail = " after an early TTS fetch failed" if failed_reply else ""
-    print(f"ok   {mode}: thinking timeout closes the old link and drops its follow-up{detail}")
+                assert await until(lambda: len(new_audio) > 25600)
+                await finish_button(fresh, new_starts, log)
+    print("ok   ESPHome: an active unsubscribe closes the old link and a new connection can subscribe")
 
 
 async def esphome_failed_follow_up(secondary):
@@ -2104,6 +2177,34 @@ async def esphome_refused_wake_during_reply():
     print("ok   ESPHome: three passive wake refusals stop capture while the spoken reply plays to completion")
 
 
+async def esphome_wake_errors_before_handoff():
+    with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log), media_server() as base:
+        stops = []
+        async with esphome_voice(stops) as (ha, starts, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/reply.wav?s=3"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            assert not logged(log, "voice: wyoming", secs=0), "Wyoming took voice before playback ended"
+            for attempt in range(3):
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-stream-failed"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                if attempt < 2: assert await asyncio.wait_for(starts.get(), 1) == 3
+            assert await until(lambda: logged(log, "3 runs failed during the reply", secs=0), timeout=1)
+            await receive(client, "run-pipeline")
+            await sync(ha)
+            assert not stops, "handover cancelled a run that had already ended"
+            await client.write_event(PauseSatellite().event())
+            assert await asyncio.wait_for(starts.get(), 2) == 3, "a stale drain blocked handback"
+    print("ok   -Y: three wake errors during playback leave no active ESPHome run to cancel at handover")
+
+
 async def main():
     await one(duplex=False)
     await one(duplex=True)
@@ -2184,6 +2285,9 @@ async def main():
                          esphome_thinking_timeout(secondary=True))
     await esphome_failed_follow_up(secondary=False)
     await esphome_failed_follow_up(secondary=True)
+    await esphome_terminal_before_start_ack(refused=False)
+    await esphome_terminal_before_start_ack(refused=True)
+    await esphome_active_unsubscribe()
     await esphome_error_then_reconnect()
     await dual_mute_during_startup()
     await dual()
@@ -2193,6 +2297,7 @@ async def main():
     await dual_serialized_refusal(old_refused=False)
     await dual_serialized_refusal(old_refused=True)
     await esphome_refused_wake_during_reply()
+    await esphome_wake_errors_before_handoff()
 
 
 if __name__ == "__main__":

@@ -5010,7 +5010,8 @@ static void *capture_thread(void *arg)
                 fprintf(stderr, "pipeline timeout\n");
                 req_ending(PLUGIN_REQEND_TIMEOUT);
                 core_cancel_follow_up();
-                if (!(voice == &proto_esphome && esphome_turn_timeout())) core_pipeline_finish();
+                if (voice == &proto_esphome) esphome_turn_timeout();
+                core_pipeline_finish();
             }
         }
         pthread_mutex_unlock(&core_lock);

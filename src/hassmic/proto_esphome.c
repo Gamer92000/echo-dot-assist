@@ -1952,15 +1952,13 @@ void esphome_voice_yield(void)
     }
 }
 
-int esphome_turn_timeout(void)
+void esphome_turn_timeout(void)
 {
-    abort_reply_fetch();
-    if (va_fd >= 0 && (start_in_flight || run_active || cancel_drain || turn_open)) {
-        reset_va_link("pipeline timeout");
-        return 1;
-    }
-    turn_open = 0;
-    return 0;
+    if (run_active) {
+        cancel();
+        esphome_cancel_drain();
+    } else abort_reply_fetch();
+    turn_open = 0; tts_expected = 0;
 }
 
 /* Wake, barge-in or stop cut the reply. Shut down the fetch so it can queue Q_STOP without waiting for the next chunk
@@ -2018,13 +2016,13 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     }
     if (start_queued || cancel_drain || cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED) {
         if (type == EV_RUN_END) {
-            clear_cancelled(); core_clear_abort();
+            clear_cancelled(); core_clear_abort(); error_ended = 0;
             if (start_queued && !start_in_flight) flush_queued_start();
         }
         return;
     }
     if (cancelled == CANCEL_RESTARTING) {
-        if (type == EV_RUN_END) { clear_cancelled(); core_clear_abort(); return; }
+        if (type == EV_RUN_END) { clear_cancelled(); core_clear_abort(); error_ended = 0; return; }
         if (type != EV_RUN_START && type != EV_ERROR) return;   /* The new run can fail before RUN_START. */
     }
     if (type == EV_RUN_START) confirm_run_start();
@@ -2071,6 +2069,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
+            run_active = 0;
             clear_cancelled();
             cancelled = CANCEL_WAITING; cancelled_wake = 1; core_run_over(); break;
         }
@@ -2496,7 +2495,9 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (!sub && va_fd != reply_fd) break;
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (!sub) {
-            if (start_in_flight || cancel_drain) reset_va_link("unsubscribed with pending request");
+            if (start_in_flight || cancel_drain || run_active) {
+                reset_va_link("unsubscribed with pending request"); keep = 0;
+            }
             else { va_fd = -1; clear_va_state(); core_link(1, 0); }
         } else if (va_fd < 0) {
             clear_va_state(); va_fd = reply_fd; core_link(1, 1);
@@ -2513,14 +2514,14 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         start_in_flight = 0; start_sent_ms = 0;
         if (start_queued) {
             if (refused) {
-                clear_cancelled();
+                clear_cancelled(); error_ended = 0;
                 if (core_voice_is(&proto_esphome)) core_clear_abort();
             }
             if (!cancel_drain) flush_queued_start();
         } else if (refused) {
             if (core_voice_is(&proto_esphome) && run_active) fail_refused_start();
             else {
-                clear_cancelled();
+                clear_cancelled(); error_ended = 0;
                 if (core_voice_is(&proto_esphome)) core_clear_abort();
                 fprintf(stderr, "pipeline: ignored stale start refusal\n");
             }
