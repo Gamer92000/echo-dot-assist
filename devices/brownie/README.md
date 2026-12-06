@@ -301,7 +301,7 @@ untried on a Dot 4:
   for that driver (`led_mute_ring_config.json` has a table per driver).
 - Open: voice on a Dot (the wake word, echo cancellation in a room, a reply); the buttons and the mute switch in
   use; the live ring; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
-  the volume curve (the Dot 2's stands in), Sendspin's output latency (70 ms stands in), the speaker gain's ceiling,
+  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on one unit, its amplifier not written down), Sendspin's output latency (70 ms stands in), the speaker gain's ceiling,
   guided setup.
 
 ## What a Dot 4 showed

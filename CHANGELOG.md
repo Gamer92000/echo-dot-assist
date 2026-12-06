@@ -14,6 +14,8 @@ What changed for people using the Echo, newest first. Details and measurements a
   and which pad to tape over first, `TM91`, which carries 12 V.
 - **The light ring live finds the ring's LED driver** where a model is built with several (the Echo Dot 4: one of
   three, by board), and uses that driver's own brightness table, as stock does.
+- **The Echo Dot 4 has its own volume curve**, measured on one unit by Max Boksem. With the Echo Dot 2's standing in,
+  the usual volumes played 10 to 13 dB louder than their number says, where the speaker distorts; now they follow it.
 
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 

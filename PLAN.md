@@ -3808,8 +3808,9 @@ Run in this order. Each step says what it proves.
       `board.volume_curve` is required now: each board.c names one, `board_vol_dot2` (volcurve.c, measured on the Dot 2)
       standing in where none is measured, and `make unit-volcurve` prints a `todo` line per such model;
       devices/README.md "Volume curve" makes it part of porting.  Measured: biscuit (2026-10-17), checkers (2026-10-27),
-      laser (2026-11-28).  Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, brownie (not run yet).
+      laser (2026-11-28), brownie (2026-12-06, one unit, through the speaker in its own micRaw: volcurve.c).
+      Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -7277,6 +7278,6 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `capture: a block took 133 ms`; whisper without its model (DAVS not tried here).
 - [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
-      downloads.  Then the volume curve (the Dot 2's stands in; may differ between the two amplifiers), Sendspin's
+      downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), Sendspin's
       output latency (70 ms stands in), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.

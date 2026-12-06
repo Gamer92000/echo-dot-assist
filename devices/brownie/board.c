@@ -61,8 +61,10 @@ const struct board board = {
      * same files.  From the firmware, not run */
     .ring_led_color = "/sys/class/leds/%s:ledmod_%d/color",
     .ring_led_chips = (const char *const[]){ "lp5036", "is31fl3246", "aw21036", NULL },
-    /* volume curve not measured on this model yet: the Echo Dot 2's stands in (devices/README.md: how to measure) */
-    .volume_curve = board_vol_dot2,
+    /* measured on one Echo Dot 4 (2026-12-06, volcurve.c board_vol_brownie, Max Boksem's): through the speaker, heard by
+     * the Echo's own microphones, its amplifier at stock gain.  Which amplifier that unit has is not written down; the
+     * two other Dot 4s read both have the TAS5805M.  Not measured on a MAX98396 board */
+    .volume_curve = board_vol_brownie,
     /* The speaker amplifier is a Maxim MAX98396 (max98396@3d, i2c 0) or a TI TAS5805M (speaker_gains above), by board.
      * The MAX98396 as cannoli's: the mixer paths (mixer_paths_prq.xml, "speaker-maxim") set "Speaker Volume A" 11,
      * +15 dB of +4..+21 (cannoli's TLV, 1 dB a step; cannoli's stock is 10).  +6 dB at most until someone has listened
