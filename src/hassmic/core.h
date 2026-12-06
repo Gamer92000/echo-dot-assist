@@ -89,6 +89,7 @@ int wyoming_cutting(void);                      /* lock held: cut clips still aw
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 int esphome_discard_queued(void);                /* lock held: discard an unsent run and its buffered audio */
 void esphome_clear_start_conversation(void);      /* lock held: a pending announcement must not reopen the mic */
+void esphome_cancel_turn_follow_up(void);         /* lock held: withdraw the Assist turn's follow-up */
 void esphome_played_ready(void);                 /* lock held: start any reply waiting for the playback flush */
 void esphome_turn_timeout(void);                /* lock held: cancel the expired turn and drain its terminal event */
 void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */

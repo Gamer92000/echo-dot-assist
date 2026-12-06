@@ -223,6 +223,7 @@ static int announcing, media_playing;   /* lock held */
 static int announce_fd = -1;            /* lock held: connection that requested the announcement */
 static int announce_ok;                 /* lock held: the media itself reached the playback queue */
 static int announce_conv;               /* lock held: this announcement scheduled the follow-up */
+static int deferred_announce_conv;      /* lock held: the announcement played, but Assist still holds the turn */
 static int turn_conv;                   /* lock held: the Assist turn scheduled a follow-up */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
@@ -1225,20 +1226,20 @@ static void cancel_announcement_follow_up(void)
 {
     if (!announce_conv) return;
     announce_conv = 0;
-    if (!turn_conv) core_cancel_follow_up();
+    if (!turn_conv && !deferred_announce_conv) core_cancel_follow_up();
 }
 
-static void cancel_turn_follow_up(void)
+void esphome_cancel_turn_follow_up(void)
 {
     if (!turn_conv) return;
     turn_conv = 0;
-    if (!announce_conv) core_cancel_follow_up();
+    if (!announce_conv && !deferred_announce_conv) core_cancel_follow_up();
 }
 
 void esphome_clear_start_conversation(void)
 {
     if (media_cur) media_cur->start_conversation = 0;
-    announce_conv = 0; turn_conv = 0;
+    announce_conv = 0; deferred_announce_conv = 0; turn_conv = 0;
     core_cancel_follow_up();
 }
 
@@ -1260,7 +1261,7 @@ static void next_turn_gen(void)
 {
     if (!++turn_gen) ++turn_gen;
     tts_failed_gen = 0;
-    turn_conv = 0;
+    turn_conv = 0; deferred_announce_conv = 0;
 }
 
 static void reply_failed(unsigned gen)
@@ -1269,7 +1270,7 @@ static void reply_failed(unsigned gen)
     if (gen == media_reply_gen) media_reply_failed = 1;
     if (gen != turn_gen) return;
     tts_failed_gen = gen;
-    cancel_turn_follow_up();
+    esphome_cancel_turn_follow_up();
 }
 
 static void drop_pending_reply(void)
@@ -1303,7 +1304,7 @@ static void media_finish_unplayed(void)
     if (core_state() == LISTENING) return;
     if (voice_busy()) core_set_state(THINKING);
     else {
-        tts_expected = 0; turn_conv = 0;
+        tts_expected = 0; turn_conv = 0; deferred_announce_conv = 0;
         core_pipeline_finish();
     }
 }
@@ -1758,7 +1759,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
         free(job); return;
     }
     job->start_gen = turn_gen;
-    if (!reply_gen && core_state() == LISTENING) { cancel_turn_follow_up(); core_pipeline_finish(); }
+    if (!reply_gen && core_state() == LISTENING) { esphome_cancel_turn_follow_up(); core_pipeline_finish(); }
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->media = media; job->fd = -1;
     job->start_conversation = start_conversation && !core_muted() && va_fd >= 0;
@@ -2036,6 +2037,7 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 
 static void audio(const void *pcm, size_t len);
 static void end_audio(void);
+static void abort_run(void);
 static void abort_reply_fetch(int all_replies);
 
 static void clear_queued_audio(void)
@@ -2199,6 +2201,7 @@ static void start(void)
         reset_va_link(why, core_voice_is(&proto_esphome) && speech);
         return;
     }
+    if (run_active) abort_run();
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
     clear_queued_audio();
     start_queued_end = 0;
@@ -2243,7 +2246,13 @@ static void end_audio(void)
 
 static void abort_run(void)
 {
-    if (stt_run || turn_open) cancel_turn_follow_up();
+    if (stt_run || turn_open) {
+        esphome_cancel_turn_follow_up();
+        if (deferred_announce_conv) {
+            deferred_announce_conv = 0;
+            if (!announce_conv) core_cancel_follow_up();
+        }
+    }
     if (run_active && !start_queued) {
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING; cancelled_wake = !stt_run && !turn_open;
@@ -2303,7 +2312,8 @@ void esphome_voice_yield(void)
 
 void esphome_turn_timeout(void)
 {
-    cancel_turn_follow_up();
+    deferred_announce_conv = 0;
+    esphome_cancel_turn_follow_up();
     if (run_active) abort_run();
     abort_reply_fetch(1);
     turn_open = 0; tts_expected = 0;
@@ -2328,12 +2338,12 @@ static void played(int ok)
     if (!succeeded) {
         if (gen) reply_failed(gen);
         else cancel_announcement_follow_up();
-    }
+    } else if (announce_conv && (turn_open || pending_reply.active)) deferred_announce_conv = 1;
     announce_conv = 0;
     if (announcing) finish_announcement(succeeded);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
-    if (!turn_open && !pending_reply.active) { tts_expected = 0; turn_conv = 0; }
+    if (!turn_open && !pending_reply.active) { tts_expected = 0; turn_conv = 0; deferred_announce_conv = 0; }
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
@@ -2428,7 +2438,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (error_ended) { error_ended = 0; break; }
         run_active = 0; run_progress = 0; turn_open = 0;
         if (!atomic_load(&media_busy) && !pending_reply.active && core_state() != SPEAKING) {
-            tts_expected = 0; turn_conv = 0;
+            tts_expected = 0; turn_conv = 0; deferred_announce_conv = 0;
             core_pipeline_finish();
         } else { core_wake_run_ended(1); core_run_over(); }     /* the reply's run, or one beside it that only listened */
         break;
@@ -2476,7 +2486,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
                 cancelled = CANCEL_RESTARTING; cancelled_wake = was_cw;
             }
         } else {
-            turn_conv = 0;
+            turn_conv = 0; deferred_announce_conv = 0;
             if (was_tts) {
                 int was_busy = atomic_load(&media_busy);
                 tts_expected = 1; abort_reply_fetch(0); tts_expected = 0;

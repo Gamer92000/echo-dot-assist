@@ -1342,7 +1342,7 @@ async def listener_retry():
 @contextlib.contextmanager
 def media_server(handler=Handler):
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        thread = threading.Thread(target=server.serve_forever)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         thread.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}"
@@ -1685,6 +1685,53 @@ def drain_speaker(fd, played):
         while chunk := os.read(fd, 4096): played.extend(chunk)
     except BlockingIOError:
         pass
+
+
+async def esphome_barge_in_drains_playing_turn(button, port):
+    with echo("-P", "esphome", "-W", "0", port=port) as (proc, play, log), \
+            downloaded_reply() as (base, downloaded), held_speaker(play) as (speaker, full):
+        stops = []
+        async with esphome_voice(stops, port=port) as (ha, starts, audio):
+            finished = asyncio.Queue()
+            connection = ha._get_connection()
+            connection.add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 2) == 1
+            reply_url = base + ("/stale.wav" if button else "/downloaded.wav")
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": reply_url})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "the first request"})
+            if button:
+                connection.send_message(VoiceAssistantAnnounceRequest(media_id=base + "/downloaded.wav"))
+            else:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            assert await until(lambda: downloaded.is_set() and full())
+            proc.send_signal(signal.SIGUSR2 if button else signal.SIGUSR1)
+            assert await until(lambda: stops == [True], timeout=2), "barge-in did not abort the open Assist turn"
+
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+            await sync(ha)
+            assert starts.empty() and finished.empty()
+            before = len(audio)
+            played = bytearray()
+
+            def replacement_queued():
+                drain_speaker(speaker, played)
+                return logged(log, "speaking -> idle", secs=0) and not finished.empty()
+
+            assert await until(replacement_queued, timeout=2), "a late follow-up swallowed the barge-in"
+            assert not finished.get_nowait().success
+            assert len(played) < 192000, "barge-in did not cut the old playback"
+            await sync(ha)
+            assert starts.empty() and len(audio) == before, "the replacement escaped the aborted run's drain"
+            assert not logged(log, "media: announce " + base + "/stale.wav", secs=0)
+
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 2) == 1
+            assert await until(lambda: len(audio) > before + 25600)
+            await finish_button(ha, starts, log)
+            assert finished.empty() and stops.count(True) == 1
+    print(f"ok   ESPHome: {'button' if button else 'local wake'} barge-in during playback drains the old Assist turn and ignores its late follow-up")
 
 
 async def esphome_wake_during_reply_flush(outcome):
@@ -2621,6 +2668,38 @@ async def esphome_late_announcement_404(secondary, port):
     print(f"ok   ESPHome: a late announcement 404 immediately releases {'a waiting Wyoming peer' if secondary else 'the Assist follow-up'}")
 
 
+async def esphome_deferred_announcement_follow_up(failure, port):
+    with echo("-P", "esphome", "-W", "0", port=port) as (proc, play, log), media_server() as base:
+        async with esphome_voice(port=port) as (ha, starts, audio):
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 2) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/missing.wav"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "a question"})
+            await sync(ha)
+            before = len(audio)
+            result = await ha.send_voice_assistant_announcement_await_response(base + "/notice.wav", 3, start_conversation=True)
+            assert result.success and os.path.getsize(play) == 48000
+            assert await until(lambda: logged(log, "speaking -> thinking", secs=0))
+            await sync(ha)
+            assert starts.empty() and len(audio) == before, "the announcement follow-up was not deferred"
+
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            if failure == "HTTP 404":
+                finished = asyncio.Queue()
+                ha._get_connection().add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                assert not (await asyncio.wait_for(finished.get(), 2)).success
+            else:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": failure})
+            await sync(ha)
+            assert starts.empty(), "the follow-up started before the failed run ended"
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 2) == 1, "the Assist failure lost the announcement follow-up"
+            assert await until(lambda: len(audio) > before + 25600)
+            await finish_button(ha, starts, log)
+    print(f"ok   ESPHome: a completed announcement keeps its deferred follow-up after Assist's {failure}")
+
+
 async def remote_failed_early_tts(end_before_failure=False):
     requested, release = threading.Event(), threading.Event()
 
@@ -3494,7 +3573,13 @@ async def main():
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
-    await asyncio.gather(long_wyoming_reply(), esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True))
+    await asyncio.gather(long_wyoming_reply(), esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True),
+                         esphome_barge_in_drains_playing_turn(button=True, port=PORT + 36),
+                         esphome_barge_in_drains_playing_turn(button=False, port=PORT + 37),
+                         esphome_deferred_announcement_follow_up("HTTP 404", port=PORT + 38),
+                         esphome_deferred_announcement_follow_up("intent-failed", port=PORT + 39),
+                         esphome_deferred_announcement_follow_up("stt-no-text-recognized", port=PORT + 40),
+                         esphome_deferred_announcement_follow_up("duplicate_wake_up_detected", port=PORT + 41))
     await wyoming_spool_read_failure()
     await wyoming_clip_limit()
     await ping_after_audio_burst()

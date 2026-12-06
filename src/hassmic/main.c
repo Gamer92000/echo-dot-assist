@@ -1706,6 +1706,7 @@ static void heard_end(void)
 int core_follow_up(void) { return follow_up; }
 void core_restart_after(void)
 {
+    if (barge_in && barge_src != PLUGIN_REQ_FOLLOW_UP) return;
     /* muted: Home Assistant's question back (continue_conversation) or an announcement's start_conversation opens no
      * microphone; the announcement itself plays (the speaker is not muted), and is reported played as any other */
     if (core_muted()) { fprintf(stderr, "muted: the conversation Home Assistant asked to go on does not\n"); return; }
@@ -1841,7 +1842,7 @@ int core_error(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }    /* Home Assistant's complaint about a pipeline "stop" ended: not news */
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
-    core_cancel_follow_up();
+    if (voice == &proto_esphome) esphome_cancel_turn_follow_up(); else core_cancel_follow_up();
     /* -w remote: a run that failed before anyone asked for anything (its stream for the wake word: IDLE, no source) is
      * Home Assistant's own failure (its engine, its pipeline): the next after a wait (above pipeline_start), the error
      * ring once for failures in a row, none in do not disturb.  A request that failed (a wake word heard, the button, a
@@ -1868,7 +1869,7 @@ int core_no_speech(void)
     if (quiet_abort) { quiet_abort = 0; return 0; }
     if (run_wake) wake_told("no_speech");
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
-    core_cancel_follow_up();
+    if (voice == &proto_esphome) esphome_cancel_turn_follow_up(); else core_cancel_follow_up();
     core_pipeline_finish();
     return 1;
 }
@@ -1877,7 +1878,7 @@ int core_duplicate_wake(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }
     if (state == SPEAKING && voice != &proto_wyoming) return 0;
-    core_cancel_follow_up();
+    if (voice == &proto_esphome) esphome_cancel_turn_follow_up(); else core_cancel_follow_up();
     wake_told("answered_elsewhere");
     core_pipeline_finish();
     return 1;
@@ -1990,6 +1991,7 @@ static void trigger(int touch, uint64_t from)
         fprintf(stderr, "barge-in\n");
         wake_cut_ms = mono_ms();
         barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
+        if (voice_linked() && voice->cancel && !atomic_load(&streaming)) voice->cancel();
         cut_reply();                       /* playback thread drops TTS up to the reply's end, then we restart */
     }
     pthread_mutex_unlock(&core_lock);
