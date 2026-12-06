@@ -34,6 +34,7 @@ async def main(e):
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(True, "wake word works again after a cancelled run")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 
     before = os.path.getsize(play); started.clear(); await thinking()
@@ -71,6 +72,7 @@ async def main(e):
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(True, "and the wake word works after it")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 
     # The buttons in Home Assistant (issue #26): the event entity "Button", beside what each key does on the Echo.  A
@@ -111,6 +113,7 @@ async def main(e):
     await until(lambda: len(bevs()) > n0 and started.is_set())
     check(bevs()[n0:] == ["action"] and started.is_set(), f"action pressed: action, and the Echo listens as before ({bevs()[n0:]})")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 
     # Nothing said after the wake word (issue #48): Home Assistant's stt-no-text-recognized ends the turn quietly,
@@ -121,10 +124,12 @@ async def main(e):
     n0 = errs(); started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c); await asyncio.sleep(0.3)
     check(errs() == n0, f"nothing said after the wake word: no error ring ({errs() - n0})")
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await until(lambda: errs() > n0)
     check(errs() == n0 + 1, f"the Echo listens again, and another error shows the error ring ({errs() - n0})")
 
@@ -143,10 +148,12 @@ async def main(e):
     n0 = len(wevs()); started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await until(lambda: len(wevs()) >= n0 + 2)
     check(wevs()[n0:] == ["detected", "no_speech"], f"a wake word, then nothing said: detected, no_speech ({wevs()[n0:]})")
     n0 = len(wevs()); started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "duplicate_wake_up_detected", "message": "Duplicate wake-up detected"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await until(lambda: len(wevs()) >= n0 + 2)
     check(wevs()[n0:] == ["detected", "answered_elsewhere"], f"a wake word another satellite answers: detected, answered_elsewhere ({wevs()[n0:]})")
     n0 = len(wevs()); proc.send_signal(signal.SIGTTOU)                     # the PC's stand-in for Pryon's near miss
@@ -156,6 +163,7 @@ async def main(e):
     n0 = len(wevs()); started.clear(); keyev(KEY_HELP, 1); await asyncio.sleep(0.1); keyev(KEY_HELP, 0)
     await asyncio.wait_for(started.wait(), 5)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c); await asyncio.sleep(0.3)
     check(wevs()[n0:] == [], f"the button, then nothing said: no wake word event ({wevs()[n0:]})")
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
@@ -165,6 +173,7 @@ async def main(e):
     started.clear(); c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await asyncio.wait_for(started.wait(), 5)                              # the follow-up listens
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c); await asyncio.sleep(0.3)
     check(wevs()[n0:] == ["detected"], f"a follow-up question, then nothing said: only the wake word before it ({wevs()[n0:]})")
 

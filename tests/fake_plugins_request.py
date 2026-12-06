@@ -206,6 +206,7 @@ async def main():
         # 2. the action button; Home Assistant's error ends it
         n0 = len(plog()); r = await run_until_audio(lambda: proc.send_signal(signal.SIGUSR2))
         ev(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "the test's end"})
+        ev(Ev.VOICE_ASSISTANT_RUN_END)
         check(await until(lambda: ends(n0)), "(ended)")
         s = starts(n0)
         check(s and s[0][2] == "2", f"REQ_START: the action button: {s[0].group(0) if s else None}")

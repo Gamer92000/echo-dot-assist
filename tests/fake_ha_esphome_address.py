@@ -42,6 +42,7 @@ async def main(e):
     except asyncio.TimeoutError: pass
     check(started.is_set(), "back over the new address: the voice assistant is this link's, the wake word runs a pipeline")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
     if os.path.exists(mreq): os.remove(mreq)
     await asyncio.sleep(6)
