@@ -17,7 +17,6 @@
 
 #define TTS_RATE 22050      /* assumed when audio-start carries no rate */
 #define WAKE_JSON_BYTES (6 * 64 + 3)             /* a six-byte escape per byte of a wake word name, plus quotes */
-#define PLAYBACK_QUEUE_BYTES (1024 * 1024)
 
 static int client = -1;
 /* Lock held. More than one closed clip can await playback, even after its client disconnects. */
@@ -127,21 +126,10 @@ static void send_info(int dual)
     send_event("info", data, NULL, 0);
 }
 
-static void wait_for_queue(void)                                  /* lock held */
-{
-    /* Pace the decoder once there is a backlog. A single packet can enter an empty queue without waiting. */
-    while (!core_quitting() && !core_tts_flushing() && core_tts_queued() >= PLAYBACK_QUEUE_BYTES) {
-        pthread_mutex_unlock(&core_lock);
-        usleep(10000);
-        pthread_mutex_lock(&core_lock);
-    }
-}
-
 static void audio_chunk(const struct wy_event *ev)                /* lock held */
 {
-    if (!reply_open || !ev->payload_len || ev->payload_len % reply_frame || core_tts_flushing()) return;
-    if (core_tts_queued() >= PLAYBACK_QUEUE_BYTES) wait_for_queue();
-    if (!core_quitting() && reply_open && !discard_stops && !core_tts_flushing())
+    /* Audio and control events share this reader. The playback thread handles the queued PCM. */
+    if (!core_quitting() && reply_open && ev->payload_len && ev->payload_len % reply_frame == 0)
         core_tts_data(ev->payload, ev->payload_len);
 }
 
@@ -173,13 +161,10 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
         wy_json_int(ev->json, "rate", &rate); wy_json_int(ev->json, "channels", &ch); wy_json_int(ev->json, "width", &width);
         if (reply_open || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
             send_event("error", "{\"code\":\"invalid-audio\",\"text\":\"Unsupported or overlapping audio-start\"}", NULL, 0);
-        else {
-            if (core_tts_queued() >= PLAYBACK_QUEUE_BYTES) wait_for_queue();
-            if (!core_quitting() && !reply_open && !discard_stops) {
-                reply_frame = 2 * ch;
-                reply_open = 1;
-                core_tts_begin(rate, ch, 0);
-            }
+        else if (!core_quitting()) {
+            reply_frame = 2 * ch;
+            reply_open = 1;
+            core_tts_begin(rate, ch, 0);
         }
     } else if (!strcmp(t, "audio-chunk")) {
         audio_chunk(ev);

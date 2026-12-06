@@ -337,6 +337,52 @@ async def long_wyoming_reply():
     print("ok   Wyoming: a 46-second stereo clip plays in full when sent at decoder speed")
 
 
+async def send_audio_burst(client):
+    rate = 22050
+    pcm = b"\1\0" * (rate // 10)
+    chunk = AudioChunk(rate=rate, width=2, channels=1, audio=pcm).event()
+    await client.write_event(AudioStart(rate=rate, width=2, channels=1).event())
+    for _ in range(330):
+        await client.write_event(chunk)
+    return 330 * len(pcm)
+
+
+async def ping_after_audio_burst():
+    with echo("-P", "wyoming"):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await send_audio_burst(client)
+            started = time.monotonic()
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="error", timeout=0.5)
+            elapsed = time.monotonic() - started
+            assert elapsed < 0.5, f"queued audio delayed pong by {elapsed:.2f}s"
+    print(f"ok   Wyoming: ping behind 33 seconds of queued audio returned in {elapsed:.3f}s")
+
+
+async def handback_after_audio_burst(disconnect):
+    with echo("-Y", "127.0.0.1") as (proc, play, log):
+        async with esphome_voice() as (_, starts, _):
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                total = await send_audio_burst(client)
+                started = time.monotonic()
+                if disconnect:
+                    await asyncio.wait_for(client.disconnect(), 0.9)
+                else:
+                    await client.write_event(PauseSatellite().event())
+                assert await until(lambda: logged(log, "voice: esphome", secs=0), timeout=0.9), \
+                    "queued audio delayed voice handback"
+                elapsed = time.monotonic() - started
+                assert elapsed < 0.9, f"queued audio delayed voice handback by {elapsed:.2f}s"
+                written = os.path.getsize(play) if os.path.exists(play) else 0
+                assert written < total, "the discarded clip played in full"
+                proc.send_signal(signal.SIGUSR1)
+                assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome did not get the next wake word"
+    action = "disconnect" if disconnect else "pause"
+    print(f"ok   -Y: {action} behind 33 seconds of queued audio returned voice in {elapsed:.2f}s")
+
+
 async def dual_queued_remote_wake():
     with echo("-Y", "127.0.0.1", "-D", "-w", "remote") as (_, play, log):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
@@ -930,6 +976,9 @@ async def main():
     misconfigured_listener()
     await consecutive_replies()
     await long_wyoming_reply()
+    await ping_after_audio_burst()
+    await handback_after_audio_burst(disconnect=False)
+    await handback_after_audio_burst(disconnect=True)
     await dual_queued_remote_wake()
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
