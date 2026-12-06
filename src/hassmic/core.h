@@ -135,6 +135,7 @@ void core_clear_abort(void);                     /* lock held: the next error be
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
 int core_no_speech(void);               /* 1: it ended the run, as core_error */
+int core_duplicate_wake(void);          /* lock held: 1 if another satellite took this run's wake word */
 /* Mute.  The mute button drives a hardware latch that cuts the mics and lights the button red; software can set that latch
  * but never clear it (privacy guarantee of the gpio-privacy driver, verified on device).  So Home Assistant's switch is a
  * soft mute that can be undone remotely, its state shows latch OR soft mute, and unmuting with the button clears both. */

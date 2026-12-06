@@ -286,7 +286,7 @@ async def idle_remote_button(secondary):
     print(f"ok   {'-Y' if secondary else 'Wyoming'}: remote wake resumes after the idle button's ASR turn")
 
 
-async def esphome_idle_remote_button(secondary, cancel):
+async def esphome_idle_remote_button(secondary, cancel, old_error="wake-word-timeout"):
     args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
     with echo(*args, "-w", "remote") as (proc, _, log):
         stops = []
@@ -299,13 +299,14 @@ async def esphome_idle_remote_button(secondary, cancel):
             await sync(ha)
             assert stops == [True], "the button did not abort the passive wake stream"
 
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-word-timeout"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": old_error})
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
             await sync(ha)
             before = len(audio)
             assert await until(lambda: len(audio) > before), "the old run's terminal events closed capture"
             assert starts.empty(), "the old run's terminal events restarted wake detection"
             assert not logged(log, "listening -> idle", secs=0), "the old run ended the live button turn"
+            assert not logged(log, "pipeline: another satellite answers", secs=0), "the old run reported a duplicate wake"
             if cancel:
                 proc.send_signal(signal.SIGUSR2)
             else:
@@ -317,7 +318,55 @@ async def esphome_idle_remote_button(secondary, cancel):
                 assert stops == [True, True], "the old run disarmed cancellation of the live button turn"
     mode = "-Y" if secondary else "ESPHome"
     ended = "can be cancelled" if cancel else "completes"
-    print(f"ok   {mode}: the button turn {ended} after the old wake stream's ERROR and RUN_END")
+    print(f"ok   {mode}: the button turn {ended} after the old wake stream's {old_error} and RUN_END")
+
+
+async def delayed_esphome_refusal(before_run_start):
+    with echo("-P", "esphome", "-w", "remote") as (proc, _, log):
+        old_response, button_response = asyncio.Event(), asyncio.Event()
+        first = True
+
+        async def respond_start(flags):
+            nonlocal first
+            if first:
+                first = False
+                await old_response.wait()
+                return None                            # aioesphomeapi sends VoiceAssistantResponse(error=True)
+            if flags == 1: await button_response.wait()
+            return 0
+
+        async with esphome_voice(respond_start=respond_start) as (ha, starts, audio):
+            try:
+                assert await asyncio.wait_for(starts.get(), 5) == 3
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                if not before_run_start:
+                    button_response.set()
+                    await asyncio.sleep(0)              # let the start task return its successful response
+                    await sync(ha)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                    await sync(ha)
+
+                old_response.set()
+                assert await until(lambda: logged(log, "start refusal", secs=0) or logged(log, "pipeline refused", secs=0))
+                await sync(ha)
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the old refusal stopped capture"
+                assert starts.empty(), "the old refusal restarted wake detection"
+                assert not logged(log, "listening -> idle", secs=0), "the old refusal ended the button turn"
+
+                if before_run_start:
+                    button_response.set()
+                    await asyncio.sleep(0)
+                    await sync(ha)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 5) == 3, "the button turn did not finish normally"
+            finally:
+                old_response.set()
+                button_response.set()
+    timing = "before" if before_run_start else "after"
+    print(f"ok   ESPHome: a stale start refusal {timing} RUN_START leaves the button turn alive")
 
 
 def esphome_ignored():
@@ -354,7 +403,7 @@ async def receive(client, event_type, *, reject=None, timeout=5):
 
 
 @contextlib.asynccontextmanager
-async def esphome_voice(stops=None, *, refuse_next=None):
+async def esphome_voice(stops=None, *, respond_start=None):
     client = APIClient("127.0.0.1", PORT, None)
     await client.connect(login=True)
     starts = asyncio.Queue()
@@ -362,9 +411,7 @@ async def esphome_voice(stops=None, *, refuse_next=None):
 
     async def start(_conversation, flags, _settings, _phrase):
         starts.put_nowait(flags)
-        if refuse_next is not None and refuse_next.is_set():
-            refuse_next.clear()
-            return None                          # aioesphomeapi sends VoiceAssistantResponse(error=True)
+        if respond_start is not None: return await respond_start(flags)
         return 0
 
     async def stop(abort):
@@ -1154,7 +1201,13 @@ async def expect_remote_wake_retry(ha, starts, audio, log):
 async def dual_refused_wake_start():
     with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log):
         refuse_next = asyncio.Event()
-        async with esphome_voice(refuse_next=refuse_next) as (_, starts, audio):
+
+        async def respond_start(_flags):
+            if not refuse_next.is_set(): return 0
+            refuse_next.clear()
+            return None
+
+        async with esphome_voice(respond_start=respond_start) as (_, starts, audio):
             assert await asyncio.wait_for(starts.get(), 5) == 3
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await client.write_event(RunSatellite().event())
@@ -1243,6 +1296,9 @@ async def main():
     for secondary in (False, True):
         await esphome_idle_remote_button(secondary, cancel=False)
         await esphome_idle_remote_button(secondary, cancel=True)
+        await esphome_idle_remote_button(secondary, cancel=True, old_error="duplicate_wake_up_detected")
+    await delayed_esphome_refusal(before_run_start=True)
+    await delayed_esphome_refusal(before_run_start=False)
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()

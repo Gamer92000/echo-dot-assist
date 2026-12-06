@@ -1837,6 +1837,15 @@ int core_no_speech(void)
     return 1;
 }
 
+int core_duplicate_wake(void)
+{
+    if (quiet_abort) { quiet_abort = 0; return 0; }
+    if (state == SPEAKING && voice != &proto_wyoming) return 0;
+    wake_told("answered_elsewhere");
+    core_pipeline_finish();
+    return 1;
+}
+
 /* A cancellation's late error belongs to the old voice owner. */
 static void finish_quietly(void)
 {
