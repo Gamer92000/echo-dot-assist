@@ -26,13 +26,14 @@ RATE = 24000
 
 
 @contextlib.contextmanager
-def echo(*args, wait_secondary=True, port=PORT):
+def echo(*args, wait_secondary=True, port=PORT, extra_env=None):
     """build/hassmic-host with args, in a folder of its own (state, playback, LEDs, stderr) removed afterwards"""
     tmp = tempfile.mkdtemp()
     state = os.path.join(tmp, "state"); os.mkdir(state)
     with open(os.path.join(state, "config"), "w") as f: f.write("even_volume=off\n")
     play, log = os.path.join(tmp, "play.raw"), os.path.join(tmp, "stderr.log")
     env = dict(os.environ, HASSMIC_PLAY=play, HASSMIC_FAKE_LED=os.path.join(tmp, "led"), HASSMIC_STATE=state)
+    if extra_env: env.update(extra_env)
     with open(log, "w") as err:
         proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-p", str(port), "-n", "Test Dot", *args], env=env,
                                 start_new_session=True, stderr=err)
@@ -486,11 +487,12 @@ def rss_kib(proc):
 
 def spool_files(proc):
     folder = f"/proc/{proc.pid}/fd"
-    paths = []
+    paths = {}
     for fd in os.listdir(folder):
         with contextlib.suppress(FileNotFoundError):
-            path = os.readlink(f"{folder}/{fd}")
-            if "hassmic-tts-" in path: paths.append(path)
+            link = f"{folder}/{fd}"
+            path = os.readlink(link)
+            if "hassmic-tts-" in path: paths[link] = path
     return paths
 
 
@@ -514,12 +516,36 @@ async def long_wyoming_reply():
             assert growth < 2048, f"the burst grew RSS by {growth} KiB"
             spools = spool_files(proc)
             state = os.path.join(os.path.dirname(play), "state")
-            assert len(spools) >= 2 and all(p.startswith(state + "/") and p.endswith(" (deleted)") for p in spools)
+            assert len(spools) >= 2 and all(p.startswith(state + "/") and p.endswith(" (deleted)") for p in spools.values())
             assert not any(name.startswith("hassmic-tts-") for name in os.listdir(state)), "the spool left a file on disk"
             await receive(client, "played", reject="error", timeout=seconds + 5)
             assert os.path.getsize(play) == len(pcm) * seconds * 10, "the long clip did not play in full"
             assert not spool_files(proc), "the idle player kept a spool open"
     print(f"ok   Wyoming: a 46-second stereo clip plays in full with {growth} KiB RSS growth")
+
+
+async def wyoming_spool_read_failure():
+    with echo("-P", "wyoming") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            rate, channels = 48000, 2
+            await client.write_event(AudioStart(rate=rate, width=2, channels=channels).event())
+            for seconds in (1, 5):                       # the RAM block gives the test time to truncate the spool
+                pcm = b"\1\0" * (rate * channels * seconds)
+                await client.write_event(AudioChunk(rate=rate, width=2, channels=channels, audio=pcm).event())
+            await client.write_event(AudioStop().event())
+            await reply(client)
+            await client.write_event(AudioStop().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="error")
+            (spool,) = spool_files(proc)
+            with open(spool, "r+b") as f:
+                f.truncate(0)
+            assert (await receive(client, "error", reject="played")).data["code"] == "audio-playback-failed"
+            await receive(client, "played", reject="error")
+            assert logged(log, "could not read queued audio", secs=0), "the spool read did not fail"
+            assert os.path.getsize(play) == 2 * (rate * channels + RATE // 5), "the next queued clip did not play in full"
+    print("ok   Wyoming: a failed spool read reports an error and the next queued clip plays in full")
 
 
 async def wyoming_clip_limit():
@@ -945,7 +971,7 @@ async def dual_esphome_media():
                 assert not logged(log, "voice: wyoming", secs=0), "Wyoming took over a pending announcement"
                 spools = set()
                 while not announcement.done():
-                    spools.update(spool_files(proc))
+                    spools.update(spool_files(proc).values())
                     await asyncio.sleep(0.02)
                 assert (await announcement).success, "the announcement was interrupted"
                 assert not spools, "ESPHome used the playback spool"
@@ -1015,6 +1041,42 @@ async def esphome_announcement_routing():
                 remove_callback()
                 await dashboard.disconnect()
     print("ok   ESPHome: busy rejections and successful announcements go to their own requesters")
+
+
+async def esphome_announcement_feed_failures():
+    with tempfile.TemporaryDirectory() as tmp:
+        shim = os.path.join(tmp, "pcm_queue_fault.so")
+        subprocess.run(["cc", "-shared", "-fPIC", os.path.join(ROOT, "tests", "pcm_queue_fault.c"),
+                        "-o", shim, "-ldl"], check=True)
+        for extension in ("wav", "mp3"):
+            with echo("-P", "esphome", extra_env={"LD_PRELOAD": shim}) as (_, play, log), media_server() as base:
+                async with esphome_voice() as (ha, starts, _):
+                    result = await ha.send_voice_assistant_announcement_await_response(
+                        base + "/failure." + extension, 5, start_conversation=True)
+                    await sync(ha)
+                    assert await until(lambda: logged(log, "test: failed PCM spool write", secs=0)), \
+                        "the test did not fail the PCM queue write"
+                    assert not result.success and starts.empty(), "failed PCM was reported as played or opened a follow-up"
+                    assert not os.path.exists(play) or not os.path.getsize(play), "the failed announcement wrote PCM"
+
+                    result = await ha.send_voice_assistant_announcement_await_response(base + "/retry.wav", 5)
+                    assert result.success and os.path.getsize(play) == 48000, "the next announcement did not play"
+            print(f"ok   ESPHome: a failed {extension.upper()} queue write prevents announcement success and follow-up")
+
+
+async def esphome_announcement_playback_failure():
+    with echo("-P", "esphome") as (_, play, log), media_server() as base:
+        os.mkdir(play)                                   # the file-backed speaker cannot open a directory for writing
+        async with esphome_voice() as (ha, starts, _):
+            result = await ha.send_voice_assistant_announcement_await_response(
+                base + "/failure.wav", 5, start_conversation=True)
+            await sync(ha)
+            assert logged(log, "play: open 48000 Hz x1 failed", secs=0)
+            assert not result.success and starts.empty(), "speaker failure was reported as played or opened a follow-up"
+            os.rmdir(play)
+            result = await ha.send_voice_assistant_announcement_await_response(base + "/retry.wav", 5)
+            assert result.success and os.path.getsize(play) == 48000, "the next announcement did not play"
+    print("ok   ESPHome: a speaker-open failure prevents announcement success and follow-up")
 
 
 async def esphome_voice_sender_scope():
@@ -1510,6 +1572,7 @@ async def main():
     misconfigured_listener()
     await consecutive_replies()
     await long_wyoming_reply()
+    await wyoming_spool_read_failure()
     await wyoming_clip_limit()
     await ping_after_audio_burst()
     await handback_after_audio_burst(disconnect=False)
@@ -1532,6 +1595,8 @@ async def main():
     await listener_retry()
     await dual_esphome_media()
     await esphome_announcement_routing()
+    await esphome_announcement_feed_failures()
+    await esphome_announcement_playback_failure()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await esphome_thinking_timeout(secondary=False)

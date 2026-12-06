@@ -3104,7 +3104,7 @@ static void q_release(struct item *it)
 
 static void *playback_thread(void *arg)
 {
-    int open = 0, cut_reopen = 0, play_media = 0, play_ch = 1;
+    int open = 0, cut_reopen = 0, clip_ok = 1, play_media = 0, play_ch = 1;
     unsigned play_rate = 0, seen_gen = 0;
     long long play_t0 = 0, play_frames = 0;     /* the TTS stream's queue as the mixer's music queue is modelled
                                                  * (audio_mixer.c s_queued_us): written minus what real time played */
@@ -3139,6 +3139,7 @@ static void *playback_thread(void *arg)
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
+            clip_ok = open;
             if (open) { atomic_store(&tts_on, 1); playback_hint(); }
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
@@ -3146,6 +3147,7 @@ static void *playback_thread(void *arg)
             if (it->gen != atomic_load(&q_drop_gen)) break;
             if (!open && cut_reopen && play_rate) {
                 open = play_open(play_rate, play_ch) == 0;
+                if (!open) clip_ok = 0;
                 cut_reopen = 0;
                 play_t0 = 0; play_frames = 0;
                 if (open) { atomic_store(&tts_on, 1); playback_hint(); }
@@ -3159,6 +3161,7 @@ static void *playback_thread(void *arg)
                 if (it->spool) {
                     if (q_spool_read(it->spool->fd, it->off + (off_t)off, (unsigned char *)slice, len) < 0) {
                         fprintf(stderr, "play: could not read queued audio\n");
+                        clip_ok = 0;
                         play_close(0); open = 0;
                         break;
                     }
@@ -3178,8 +3181,8 @@ static void *playback_thread(void *arg)
                     musiclight_feed(pcm, frames, play_ch, play_rate, q * 1000);
                     play_frames += (long long)frames;
                 }
-                if (play_write(pcm, len) < 0) { play_close(0); open = 0; }
-                else atomic_store(&tts_active_ms, mono_ms());
+                if (play_write(pcm, len) < 0) { clip_ok = 0; play_close(0); open = 0; break; }
+                atomic_store(&tts_active_ms, mono_ms());
                 off += len;
             }
             if (open && atomic_load(&flush_playback)) { play_close(0); open = 0; }
@@ -3194,7 +3197,11 @@ static void *playback_thread(void *arg)
             cut_reopen = 0; play_rate = 0;
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
-            if (voice->played) voice->played();      /* also without a client: modules reset their state here */
+            if (!clip_ok && barge_in && barge_src == PLUGIN_REQ_FOLLOW_UP) {
+                barge_in = 0; barge_from = 0; barge_src = 0;
+            }
+            if (voice->played) voice->played(clip_ok);      /* also without a client: modules reset their state here */
+            clip_ok = 1;
             if (!wyoming_reply_open()) duplex_paused = 0;
             if (voice == &proto_wyoming && (wyoming_discarding() || wyoming_reply_active())) {
                 /* A queued reply or flush can span several clips. The last stop owns the pipeline boundary. */

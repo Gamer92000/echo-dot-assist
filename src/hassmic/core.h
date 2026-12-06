@@ -37,7 +37,7 @@ struct proto {
     void (*stop)(void);                         /* may be NULL: pipeline given up while the mic was streaming */
     void (*cancel)(void);                       /* may be NULL: the user cancelled the run (action button); have the server
                                                  * abort it and drop what it still sends for it.  The mic is already off */
-    void (*played)(void);                       /* may be NULL: queued playback finished (not called after a flush-less error) */
+    void (*played)(int ok);                     /* may be NULL: queued playback ended, ok is false on a speaker or queue read failure */
     void (*volume_changed)(int percent);        /* may be NULL */
     void (*mute_changed)(int muted);            /* may be NULL: effective mute (hardware latch or soft mute) changed */
     void (*print_mdns)(void);                   /* avahi service file on stdout */

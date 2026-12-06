@@ -204,6 +204,7 @@ static int stt_run;                     /* lock held: the run asked for starts a
 static char tts_url[1024];              /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
 static int announce_fd = -1;            /* lock held: connection that requested the announcement */
+static int announce_ok;                 /* lock held: the media itself reached the playback queue */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -1177,7 +1178,7 @@ static void send_announce_finished(int fd, int success)
 static void finish_announcement(int success)
 {
     send_announce_finished(announce_fd, success);
-    announcing = 0; announce_fd = -1;
+    announcing = 0; announce_fd = -1; announce_ok = 0;
     announce_done();
 }
 
@@ -1269,13 +1270,16 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
     fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
-    size_t odd = 0;
+    size_t odd = 0; int fed = 0;
     for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
         size_t n = odd + r, use = n & ~(size_t)(2 * ch - 1);        /* whole frames only */
-        if (feed(job, buf, use) < 0) break;
+        if (use) {
+            if (feed(job, buf, use) < 0) return -1;
+            fed = 1;
+        }
         odd = n - use; memmove(buf, buf + use, odd);
     }
-    return 0;
+    return fed || core_tts_flushing() ? 0 : -1;
 }
 
 /* Home Assistant sends TTS announcements as they come from the TTS engine, usually MP3 (it only asks for WAV once a
@@ -1283,7 +1287,7 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have)
 {
     struct { unsigned char in[32768]; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = malloc(sizeof *m);
-    mp3dec_frame_info_t info; size_t n = have; int began = 0, eof = 0;
+    mp3dec_frame_info_t info; size_t n = have; int began = 0, eof = 0, fed = 0, err = 0;
     if (!m) return -1;
     unsigned char *in = m->in; mp3d_sample_t *pcm = m->pcm;
     memcpy(in, head, have);
@@ -1296,16 +1300,17 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         if (samples > 0) {
             if (!began) {
                 fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
-                if (tts_begin(job, info.hz, info.channels) < 0) break;
+                if (tts_begin(job, info.hz, info.channels) < 0) { err = 1; break; }
                 began = 1;
             }
-            if (feed(job, pcm, (size_t)samples * info.channels * 2) < 0) break;
+            if (feed(job, pcm, (size_t)samples * info.channels * 2) < 0) { err = 1; break; }
+            fed = 1;
         }
         n -= info.frame_bytes; memmove(in, in + info.frame_bytes, n);
     }
     free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
-    return began ? 0 : -1;
+    return began && !err && (fed || core_tts_flushing()) ? 0 : -1;
 }
 
 static int play_url(struct media_job *job, int fd)
@@ -1319,18 +1324,21 @@ static int play_url(struct media_job *job, int fd)
 
 static void *media_thread(void *arg)
 {
-    struct media_job *job = arg; int ok = 0, began = 0;
+    struct media_job *job = arg; int ok = 0;
     for (int i = 0; i < 2; i++) {
         pthread_mutex_lock(&core_lock); int gone = job->aborted; pthread_mutex_unlock(&core_lock);
         if (!job->url[i][0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
         int fd = http_get(job->url[i]);
         if (fd < 0) continue;
         pthread_mutex_lock(&core_lock); job->fd = fd; gone = job->aborted; pthread_mutex_unlock(&core_lock);
-        if (!gone && play_url(job, fd) == 0) { began = 1; if (i == 1) ok = 1; }
-        pthread_mutex_lock(&core_lock); job->fd = -1; pthread_mutex_unlock(&core_lock);
+        int rc = gone ? -1 : play_url(job, fd);
+        pthread_mutex_lock(&core_lock); job->fd = -1; int job_began = job->began; pthread_mutex_unlock(&core_lock);
         close(fd);
+        if (i == 0 && rc < 0 && job_began) break;           /* a failed chime already opened playback */
+        if (i == 1 && rc == 0) ok = 1;
     }
     pthread_mutex_lock(&core_lock);
+    int began = job->began;
     if (job->aborted) {                 /* let go of: a new run and its reply, or new media, may be under way already */
         if (began) core_tts_abandoned();
         pthread_mutex_unlock(&core_lock);
@@ -1339,11 +1347,15 @@ static void *media_thread(void *arg)
     }
     if (media_cur == job) media_cur = NULL;
     if (job->announce) {
+        announce_ok = ok;
         if (job->start_conversation && ok) core_restart_after();
         if (!began) finish_announcement(0);
     }
     if (!began) { media_playing = 0; send_mp_state(); atomic_store(&media_busy, 0); core_pipeline_finish(); }
-    else core_tts_end();                /* played() below finishes the job once the audio is out */
+    else {
+        if (!ok) core_tts_flush();
+        core_tts_end();                 /* played() below finishes the job once the audio is out */
+    }
     pthread_mutex_unlock(&core_lock);
     free(job);
     return NULL;
@@ -1365,7 +1377,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->fd = -1;
     job->announce_fd = announce ? resp_fd : -1;
     media_cur = job;
-    announcing = announce; announce_fd = job->announce_fd;
+    announcing = announce; announce_fd = job->announce_fd; announce_ok = 0;
     media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
@@ -1727,9 +1739,9 @@ static void reply_cut(void)
     if (media_cur && media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
 }
 
-static void played(void)
+static void played(int ok)
 {
-    if (announcing) finish_announcement(1);
+    if (announcing) finish_announcement(ok && announce_ok);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
     if (!turn_open) tts_expected = 0;           /* a late TTS_END for an open turn must not fetch the same reply again */

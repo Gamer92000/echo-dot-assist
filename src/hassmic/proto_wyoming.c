@@ -63,14 +63,16 @@ static void audio(const void *pcm, size_t len)
     send_event("audio-chunk", data, pcm, len);
 }
 
-static void played(void)
+static void played(int ok)
 {
     last_stop_cut = 0;
     if (!reply_stops) return;
     reply_stops--;
     if (cut_stops) { cut_stops--; last_stop_cut = 1; }
-    if (!discard_stops) send_event("played", NULL, NULL, 0);
-    else if (!--discard_stops) pthread_cond_signal(&reply_done);
+    if (discard_stops) {
+        if (!--discard_stops) pthread_cond_signal(&reply_done);
+    } else if (ok) send_event("played", NULL, NULL, 0);
+    else send_event("error", "{\"code\":\"audio-playback-failed\",\"text\":\"Audio playback failed\"}", NULL, 0);
 }
 
 int wyoming_reply_active(void) { return (reply_open || reply_stops) && !discard_stops; }
