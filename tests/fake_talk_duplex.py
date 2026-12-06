@@ -721,11 +721,11 @@ async def dual_streamed_follow_up():
     print("ok   -Y: a streamed reply keeps ESPHome voice through RUN_END and its follow-up")
 
 
-async def esphome_thinking_timeout(secondary):
+async def esphome_thinking_timeout(secondary, early_button=False):
     args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
     with echo(*args) as (proc, play, log), media_server() as base:
         stops = []
-        async with esphome_voice(stops) as (ha, starts, _):
+        async with esphome_voice(stops) as (ha, starts, audio):
             proc.send_signal(signal.SIGUSR1)
             assert await asyncio.wait_for(starts.get(), 5) == 1
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
@@ -742,6 +742,38 @@ async def esphome_thinking_timeout(secondary):
                         "a timed-out turn kept voice"
                     proc.send_signal(signal.SIGUSR1)
                     await receive(client, "run-pipeline")
+                    await reply(client)
+                    await client.write_event(AudioStop().event())
+                    await receive(client, "played")
+                    await client.write_event(PauseSatellite().event())
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+                    assert logged(log, "voice: esphome"), "pause did not restore ESPHome voice"
+
+                played = os.path.getsize(play)
+                if early_button:
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await asyncio.wait_for(starts.get(), 5) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/stale.wav"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert starts.empty(), "the abandoned run opened a follow-up"
+                assert not logged(log, "/stale.wav", secs=0), "the abandoned run fetched stale audio"
+                assert stops == [True], "yielding did not abort the abandoned Assist run"
+                if early_button:
+                    before = len(audio)
+                    assert await until(lambda: len(audio) > before), "the abandoned run stopped the new button turn"
+                else:
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await asyncio.wait_for(starts.get(), 5) == 1
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert not logged(log, "/stale.wav", secs=0), "the new turn inherited the abandoned run's URL"
+                assert starts.empty() and os.path.getsize(play) == played, "the abandoned run affected the new turn"
             else:
                 assert await until(lambda: logged(log, "pipeline timeout", secs=0), timeout=34), \
                     "the thinking timeout did not fire"
@@ -751,10 +783,35 @@ async def esphome_thinking_timeout(secondary):
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
                 assert await until(lambda: os.path.exists(play) and os.path.getsize(play) == 48000), \
                     "the late reply did not play in full"
-            await sync(ha)
-            assert not any(stops), "the thinking timeout aborted the Assist run"
-    outcome = "releases voice to Wyoming" if secondary else "lets the late reply play in full"
+    outcome = "lets the late reply play in full"
+    if secondary:
+        timing = "during" if early_button else "before"
+        outcome = f"yields to Wyoming and ignores late events {timing} the new button turn"
     print(f"ok   ESPHome: the thinking timeout {outcome}")
+
+
+async def dual_mute_during_startup():
+    with echo("-Y", "127.0.0.1") as (proc, _, log):
+        async with esphome_voice() as (ha, starts, _):
+            entities, _ = await ha.list_entities_services()
+            mute = next(e for e in entities if e.object_id == "mute")
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 5) == 1
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert not logged(log, "voice: wyoming", secs=0), "Wyoming took voice before mute"
+                ha.switch_command(mute.key, True)
+                await sync(ha)
+                assert await until(lambda: logged(log, "voice: wyoming", secs=0), timeout=1), \
+                    "the muted ESPHome startup kept voice"
+                ha.switch_command(mute.key, False)
+                await sync(ha)
+                proc.send_signal(signal.SIGUSR2)
+                await receive(client, "run-pipeline")
+                assert starts.empty(), "ESPHome got the button after Wyoming took voice"
+    print("ok   -Y: mute during ESPHome startup releases voice without RUN_END")
 
 
 async def dual():
@@ -1032,6 +1089,8 @@ async def main():
     await dual_streamed_follow_up()
     await esphome_thinking_timeout(secondary=False)
     await esphome_thinking_timeout(secondary=True)
+    await esphome_thinking_timeout(secondary=True, early_button=True)
+    await dual_mute_during_startup()
     await dual()
     await dual_remote_wake()
     await dual_lost_follow_up()

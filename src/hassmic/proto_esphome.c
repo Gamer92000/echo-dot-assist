@@ -1625,7 +1625,11 @@ static void audio(const void *pcm, size_t len)
 static void stop(void)
 {
     PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a);        /* end of audio */
-    send_va(VA_REQUEST, NULL);                                 /* start = false */
+    if (run_active) {
+        send_va(VA_REQUEST, NULL);                             /* start = false */
+        cancelled = CANCEL_WAITING;
+    }
+    run_active = 0; turn_open = 0;
 }
 
 /* The Echo heard the request end (micend.h): the end of the audio alone, which Home Assistant takes as its own VAD's end
@@ -1653,6 +1657,7 @@ static void cancel(void)
 
 void esphome_voice_yield(void)
 {
+    if (run_active) cancel();          /* Assist can still be running after the local timeout */
     if (cancelled != CANCEL_NONE) cancelled = CANCEL_YIELDED;
 }
 
@@ -1682,7 +1687,9 @@ static void mute_changed(int muted) { (void)muted; send_setting(KEY_MUTE); setti
 static void wake_event(const char *event);
 static void on_event(const unsigned char *p, const unsigned char *end)
 {
-    struct pbf f, g; unsigned type = 0; char key[48], val[1024], text[512] = "", said[1024] = "", code[48] = ""; int cont = 0, stream_now = 0;
+    struct pbf f, g; unsigned type = 0;
+    char key[48], val[1024], text[512] = "", said[1024] = "", code[48] = "", url[sizeof tts_url];
+    int cont = 0, stream_now = 0, has_url = 0;
     while (pb_next(&p, end, &f)) {
         if (f.field == 1) type = f.v;
         else if (f.field == 2 && f.wire == 2) {
@@ -1693,12 +1700,12 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!strcmp(key, "text")) snprintf(said, sizeof said, "%s", val);    /* whole: text holds 512 bytes of all three */
             if (!strcmp(key, "continue_conversation") && !strcmp(val, "1")) cont = 1;
             if (!strcmp(key, "tts_start_streaming") && !strcmp(val, "1")) stream_now = 1;
-            if (!strcmp(key, "url")) snprintf(tts_url, sizeof tts_url, "%s", val);
+            if (!strcmp(key, "url")) { snprintf(url, sizeof url, "%s", val); has_url = 1; }
         }
     }
     /* A new run can fail before RUN_START. Let its ERROR through even if we still expect the old run to end. */
-    if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED) return;
-    if (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR) {
+    if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED ||
+        (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR)) {
         if (type == EV_RUN_END) { cancelled = CANCEL_NONE; core_clear_abort(); }
         return;
     }
@@ -1706,6 +1713,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         cancelled = CANCEL_NONE; core_clear_abort();
         error_ended = 0; run_active = 1; turn_open = stt_run;
     }
+    if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
