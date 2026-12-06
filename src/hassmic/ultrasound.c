@@ -170,7 +170,7 @@ static void cv_setup(void)
 }
 
 static atomic_int enabled, range_val = ULTRASOUND_RANGE_DEFAULT, sens_val = ULTRASOUND_SENS_DEFAULT;
-static atomic_int motion = -1, lost;
+static atomic_int motion = -1, lost, muted;
 static int present = -1;
 static uint32_t uspd_sensor_id;
 static const char *fake_file;
@@ -203,7 +203,7 @@ static int data_callback(uint32_t client_id, uint32_t data_bytes,
     }
     if (last_state < 0) return 0;
     pthread_mutex_lock(&cbmu);
-    int changed = live && atomic_exchange(&motion, last_state) != last_state;
+    int changed = live && !atomic_load(&muted) && atomic_exchange(&motion, last_state) != last_state;
     pthread_mutex_unlock(&cbmu);
     if (changed) {
         fprintf(stderr, "ultrasound motion: %s (event=0x%x)\n", last_state ? "detected" : "clear", last_ev);
@@ -256,8 +256,11 @@ int ultrasound_present(void)
 static void *fake_thread(void *arg)
 {
     (void)arg;
+    char seen[64] = "";
+    int held = 0;                                    /* unmuted: clear until the file says something new, as the worker */
     for (;;) {
-        if (!atomic_load(&enabled)) {
+        if (!atomic_load(&enabled) || atomic_load(&muted)) {
+            held = atomic_load(&enabled);
             set_motion(-1);
             usleep(100000);
             continue;
@@ -268,6 +271,11 @@ static void *fake_thread(void *arg)
             size_t n = fread(buf, 1, sizeof buf - 1, f);
             fclose(f);
             buf[n] = 0;
+            if (held) {
+                if (held == 1) { strcpy(seen, buf); held = 2; set_motion(0); }
+                if (!strcmp(seen, buf)) { usleep(100000); continue; }
+                held = 0;
+            }
             if (strstr(buf, "1") || strstr(buf, "detected") || strstr(buf, "on")) set_motion(1);
             else if (strstr(buf, "0") || strstr(buf, "clear") || strstr(buf, "off")) set_motion(0);
         } else {
@@ -317,13 +325,14 @@ static void *worker_thread(void *arg)
     /* asp_on: we told the front end ENABLE 1 and not 0 since, streaming or not (a start that keeps failing).
      * fails: starts failed in a row; every RESET_FAILS-th one resets the library as a disconnect does, for where the
      * handler could not be registered (another one there first) and the library holds a dead client (-27). */
-    int streaming = 0, applied_range = -1, applied_sens = -1, warned = 0, asp_on = 0, fails = 0;
+    int streaming = 0, applied_range = -1, applied_sens = -1, warned = 0, asp_on = 0, fails = 0, applied_mute = 0;
     uint32_t client_id = 0;
 
     for (;;) {
         int want = atomic_load(&enabled);
         int want_range = atomic_load(&range_val);
         int want_sens = atomic_load(&sens_val);
+        int mute = atomic_load(&muted);
 
         if (atomic_exchange(&lost, 0) || (fails && fails % RESET_FAILS == 0)) {
             /* Our client died with the connection, and the library keeps it: attaching again was refused, -27,
@@ -363,23 +372,26 @@ static void *worker_thread(void *arg)
                 if (rc == 0) {
                     step = "start";
                     pthread_mutex_lock(&cbmu);
-                    live = 1;
+                    live = 1;                        /* muted: data_callback drops all the same */
                     pthread_mutex_unlock(&cbmu);
                     rc = ace.start_stream(client_id, data_callback, NULL);
                     if (rc == 0) {
                         streaming = 1;
                         fails = 0;
-                        /* clear, unless the first event came already */
+                        /* clear, unless the first event came already; unknown while muted (read again: a mute
+                         * may have come during the start) */
                         pthread_mutex_lock(&cbmu);
-                        int was = -1, cleared = atomic_compare_exchange_strong(&motion, &was, 0);
+                        applied_mute = atomic_load(&muted);
+                        int was = -1, cleared = !applied_mute && atomic_compare_exchange_strong(&motion, &was, 0);
                         pthread_mutex_unlock(&cbmu);
                         if (cleared && changed_cb) changed_cb();
                         applied_range = want_range;
                         applied_sens = want_sens;
                         warned = 0;
-                        fprintf(stderr, "ultrasound motion: streaming sensor %u (client 0x%x, range=%s, sensitivity=%s)\n",
+                        fprintf(stderr, "ultrasound motion: streaming sensor %u (client 0x%x, range=%s, sensitivity=%s)%s\n",
                                 uspd_sensor_id, client_id,
-                                ultrasound_level_values[want_range], ultrasound_level_values[want_sens]);
+                                ultrasound_level_values[want_range], ultrasound_level_values[want_sens],
+                                applied_mute ? ", unknown while the microphones are off" : "");
                         continue;
                     }
                     quiet_callbacks();
@@ -416,6 +428,25 @@ static void *worker_thread(void *arg)
             warned = 0;
             fprintf(stderr, "ultrasound motion: stopped\n");
             set_motion(-1);
+            continue;
+        }
+
+        /* Muted, the microphones' audio is not ours to use, and on the Dot 5 (hardware latch, 2026-12-06) none comes:
+         * no event for minutes after a "detected", which would have stood for good.  Unknown while muted, events
+         * dropped; unmuted, clear until the next event, as at a start.  The stream stays: ultrasound back at once. */
+        if (streaming && mute != applied_mute) {
+            applied_mute = mute;
+            fprintf(stderr, "ultrasound motion: %s\n", mute ? "microphones off, unknown until they are on" : "microphones on, clear until the next event");
+            if (mute) {
+                quiet_callbacks();
+                set_motion(-1);
+            } else {
+                pthread_mutex_lock(&cbmu);
+                live = 1;
+                int was = -1, cleared = atomic_compare_exchange_strong(&motion, &was, 0);
+                pthread_mutex_unlock(&cbmu);
+                if (cleared && changed_cb) changed_cb();
+            }
             continue;
         }
 
@@ -470,6 +501,12 @@ int ultrasound_enable(int set)
     return atomic_load(&enabled);
 }
 
+void ultrasound_mute(int on)
+{
+    on = on != 0;
+    if (atomic_exchange(&muted, on) != on) wake_worker();
+}
+
 int ultrasound_range(int set)
 {
     if (set >= 0) {
@@ -488,4 +525,4 @@ int ultrasound_sensitivity(int set)
     return atomic_load(&sens_val);
 }
 
-int ultrasound_motion(void) { return atomic_load(&motion); }
+int ultrasound_motion(void) { return atomic_load(&muted) ? -1 : atomic_load(&motion); }   /* muted at once, not when the worker woke */

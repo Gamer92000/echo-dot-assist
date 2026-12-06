@@ -2155,7 +2155,13 @@ Run in this order. Each step says what it proves.
       until the setting goes off, then 0 (`asp_on`).  Stock's own clients do not recover: ledcontroller's ambient
       light loops "Duplicate attach rejected" every 2 s until ledcontroller restarts (brownie's init one, cannoli's
       root's `ledcontroller-hm`).  cannoli (2026-12-06): sensor 1, `detected` 0x1/0x2 and `clear` 0x0 about 30 s
-      after, LASP 1/range 2 read back, no denial with its stock rules.  Not tried: what a mute does to it.
+      after, LASP 1/range 2 read back, no denial with its stock rules.  Mute (cannoli's button, 2026-12-06): no
+      event for minutes after a `detected` (no `clear`): the front end hears nothing; the sensor would have stood on
+      "detected".  Now unknown while `core_muted()` (`ultrasound_mute` from `mute_update`, soft mute too: the
+      microphones are not ours to use then), events dropped, clear again once unmuted; the stream stays.
+      `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
+      (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
+      nothing).
 - [x] Wi-Fi motion's hook lost with the driver (2026-11-13): an Echo Show 5 showed the sensor unknown for 37 h with
       `hassmic_rcpi4m` loaded: `/proc/hassmic_rcpi4m` AGE 134762780 ms, FRAMES frozen at 75444, and `wlan_mt76x8_sdio`
       newer than our module in `/proc/modules`: there Android's Wi-Fi HAL rmmods and insmods the driver on Wi-Fi off/on

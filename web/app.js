@@ -444,7 +444,11 @@ const HELP = {
   request_text: { icon: 'whisper', ha: ['Last heard', 'Last reply'], help: 'Two text sensors in Home Assistant: what speech-to-text understood of your last request, and what the assistant answered. For a dashboard beside the Echo, or an automation on a word it keeps mishearing. Both are cleared when a new request starts, so saying the same thing twice still counts as a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…".',
     note: 'Home Assistant keeps every request and reply in its history while this is on.' },
   whisper_detection: { icon: 'whisper', ha: ['Last request whispered'], help: 'Tells whether your last request was whispered, before speech-to-text finishes. Use it in your conversation agent\'s prompt to have it answer quietly.' },
-  wifi_motion: { icon: 'wifi', tag: 'Experimental', ha: ['Wi-Fi motion', 'Wi-Fi motion sensitivity'], help: 'A motion sensor without extra hardware. Someone walking between the Echo and your Wi-Fi router changes how the Echo receives the router. It shows motion, not presence, sees best along that path, and other Wi-Fi traffic can set it off.' },
+  wifi_motion: { icon: 'wifi', tag: 'Experimental', ha: ['Wi-Fi motion', 'Wi-Fi motion sensitivity'],
+    // tip: a feature card's hint, a function of this Echo's settings (null: none).  Only where Ultrasound motion is
+    // offered (Echo 4, Echo Dot 4 and 5): settings.c lists it there alone
+    tip: () => settingValue('ultrasound_motion') === undefined ? null : 'This Echo also has Ultrasound motion, made for the room it stands in. Wi-Fi motion sees the way to your router, through walls. Both can be on.',
+    tipLink: ['#/features/ultrasound_motion', 'Go to Ultrasound motion'], help: 'A motion sensor without extra hardware. Someone walking between the Echo and your Wi-Fi router changes how the Echo receives the router. It shows motion, not presence, sees best along that path, and other Wi-Fi traffic can set it off.' },
   wifi_motion_sensitivity: { parent: 'wifi_motion', help: 'How much the signal has to change to count as motion. Higher catches more, with more false alarms.' },
   ultrasound_motion: { icon: 'wave', ha: ['Ultrasound motion', 'Ultrasound detection range', 'Ultrasound detection sensitivity'], help: 'Uses the Echo\'s built-in ultrasonic motion detector (USPD) through the stock audio pipeline. Emits inaudible ultrasound from the speaker and listens for reflections on the microphones to report motion in Home Assistant. It sees the room in front of the Echo, not behind walls: Wi-Fi motion sees the way to your router instead, and both can be on.' },
   ultrasound_motion_range: { parent: 'ultrasound_motion', help: 'How far from the Echo ultrasound motion detection reaches.' },
@@ -1254,6 +1258,8 @@ function featureCard(s, children) {
         SUB[s.name] ? h('p', { class: 'help' }, act(SUB[s.name])) : null), c.el),
     more.panel,
     info.note ? h('p', { class: 'f-note' }, info.note) : null,
+    info.tip && info.tip() ? h('div', { class: 'callout info f-tip' }, icon('info'), h('p', {}, info.tip(), ' ',
+      info.tipLink ? h('a', { href: info.tipLink[0] }, info.tipLink[1]) : null)) : null,
     status,
     kids);
   controls.set(s.name, { saved, root: card, update: (x) => {

@@ -9,7 +9,8 @@ What changed for people using the Echo, newest first. Details and measurements a
   its echo.  Switch on **Ultrasound motion** on the settings page (Features; off by default, and shown only on these
   three).  Home Assistant then has an **Ultrasound motion** sensor and two choices, **Ultrasound detection range** and
   **Ultrasound detection sensitivity** (Low, Medium, High).  It sees the room in front of the Echo, where
-  [Wi-Fi motion](docs/GUIDE.md#wi-fi-motion) sees the way to your router.  Contributed by Mongey.
+  [Wi-Fi motion](docs/GUIDE.md#wi-fi-motion) sees the way to your router; the Wi-Fi motion card says so on these
+  Echos.  While the microphones are off the sensor shows unknown.  Contributed by Mongey.
 
 ## 2026-12-06 — Joining another Wi-Fi in the setup gets a new address
 

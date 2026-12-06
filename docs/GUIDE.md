@@ -1197,9 +1197,8 @@ change counts. Tried in one flat for a few minutes and one night, where it mostl
 - ESPHome only. It does not use the microphones; muting does not stop it.
 - On an Echo Show it can also keep the screen on and wake it: **Motion keeps the screen on** and **Motion wakes the
   screen** on the Screen page ([The screen](#the-screen-echo-show)).
-- On the Echo 4 and the Echo Dot 4 and 5, [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) is the
-  better sensor for the room the Echo stands in; Wi-Fi motion still sees what that does not: the way to the router,
-  through walls.  Both can be on.
+- On the Echo 4 and the Echo Dot 4 and 5 the settings page says so on this card: [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) watches the
+  room the Echo stands in; Wi-Fi motion sees what that does not: the way to the router, through walls.  Both can be on.
 
 ## Ultrasound motion (Echo 4, Echo Dot 4 and 5)
 
@@ -1209,7 +1208,8 @@ audio front end tells hassmic when something in the room moves. Switch on **Ultr
 Assistant has:
 
 - **Ultrasound motion**, a motion sensor: on while something moves, off when nothing has for a while (Amazon's
-  timing). Unknown while the feature is off or the Echo's sensor service is not there.
+  timing). Unknown while the feature is off, while the microphones are off (it listens with them; on the Echo Dot 5
+  nothing comes then anyway), or while the Echo's sensor service is not there.
 - **Ultrasound detection range**: how far from the Echo it looks (Low, Medium, High; default High).
 - **Ultrasound detection sensitivity**: how small a movement counts (Low, Medium, High; default Medium).
 

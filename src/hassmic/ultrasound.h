@@ -23,7 +23,8 @@ void ultrasound_start(void (*changed)(void));        /* worker thread; changed()
 int  ultrasound_enable(int set);                     /* -1: query */
 int  ultrasound_range(int set);                      /* ULTRASOUND_LOW..HIGH, clamped; -1: query */
 int  ultrasound_sensitivity(int set);                /* ULTRASOUND_LOW..HIGH, clamped; -1: query */
-int  ultrasound_motion(void);                        /* 1 detected, 0 clear, -1 off / unknown */
+int  ultrasound_motion(void);                        /* 1 detected, 0 clear, -1 off / unknown / muted */
+void ultrasound_mute(int on);                        /* the microphones off (core_muted): unknown until on again */
 
 /* Pure helpers tested on their own (tests/unit/ultrasound_test.c). */
 int  uspd_select_sensor(const aceSensors_sensorDesc_t *list, uint32_t count, uint32_t *sensor_id_out);
