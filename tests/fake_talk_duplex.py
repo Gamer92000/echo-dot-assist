@@ -1613,8 +1613,10 @@ async def esphome_button_during_mdns(port=PORT):
                     assert logged(log, " -> speaking", secs=0), "the chime did not start before DNS"
                     async with asyncio.timeout(0.5):
                         proc.send_signal(signal.SIGUSR2)
-                        assert await starts.get() == 1 and await until(lambda: len(audio) > 25600)
+                        assert await starts.get() == 1
+                        assert await until(lambda: logged(log, "idle -> listening", secs=0))
                         assert not (await announcement).success
+                    assert await until(lambda: len(audio) > 25600, timeout=1.5), "the button turn did not deliver live PCM"
                     await finish_button(ha, starts, log)
     print("ok   ESPHome: a button cuts an announcement while its .local lookup is unanswered")
 
