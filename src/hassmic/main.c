@@ -868,7 +868,6 @@ int core_wake_engine(int set)
         fprintf(stderr, "wake word: engine %s from the next start, restart asked\n", set == WAKE_HA ? "Home Assistant's" : set == WAKE_MWW ? "microWakeWord" : set >= WAKE_PLUGIN ? wake_eng_names[set] : "Amazon's");
         return set;
     }
-    wake_local_over_remote = 0;
     if (set >= WAKE_PLUGIN) {           /* a plugin: asked to start now; its words come when it is up (core_wake_plugin_changed) */
         wake_engine = WAKE_PLUGIN; snprintf(wake_plug, sizeof wake_plug, "%s", wake_eng_names[set] + 7);
         plugin_wake_begin(wake_plug, 0);
@@ -879,6 +878,8 @@ int core_wake_engine(int set)
     wake_list_changed();
     return wake_engine == WAKE_PLUGIN ? wake_plug_index() : wake_engine;
 }
+
+void core_wake_engine_selected(void) { wake_local_over_remote = 0; }
 
 int core_wake_model_engine(void)
 {
@@ -998,13 +999,8 @@ static int answer_voice;
 static long long heard_ms, stop_ms;
 static int stop_cut, stop_ends;
 
-static atomic_int afe_asked;                        /* the front end was asked for the wake word's energies (afe_score) */
-
-static void afe_done(void)                          /* any thread: no command follows, or it is over */
-{
-    if (!atomic_exchange(&afe_asked, 0)) return;
-    afe_stream_stopped();
-}
+static atomic_int afe_asked;                        /* a score read set the front end's utterance state */
+static atomic_int afe_busy;                         /* a score read is in flight */
 
 /* lock held.  Tells Amazon's front end that a command is being spoken, as stock does after the wake word.  While its
  * "utterance" flag is set (libasp.so, FINDINGS.md "Listening mode") the echo canceller (AEC_V2) and the interference
@@ -1055,9 +1051,23 @@ static int voice_local_wake(void) { return voice == &proto_wyoming ? core_wyomin
 static uint64_t voice_capture_from;                 /* lock held: earliest sample the current owner can use */
 static atomic_uint voice_epoch;                     /* capture reads that overlap a handoff */
 static int wake_slot_heard = -1;                     /* lock held: only this owner's last wake can qualify a vendor STOP */
-static long long arb_due;                           /* lock held: a broadcast claim pins the owner until decision */
+static int det_pending;                             /* lock held: the capture thread has a detection to score */
+static long long score_due, arb_due;                /* lock held: the pin lasts through the score and round */
 static uint64_t arb_from;                           /* the wake word of that round */
-static void discard_owner_wake(void);
+
+static int local_wake_pending(void) { return det_pending || score_due || arb_due; }
+
+static void discard_owner_wake(void)               /* lock held: a forced end or mute may interrupt a round */
+{
+    det_pending = 0;
+    score_due = arb_due = 0;
+}
+
+static void afe_done(void)                          /* lock held: release a score's utterance state when nobody needs it */
+{
+    if (listen_pipe || listen_call || local_wake_pending() || atomic_load(&afe_busy)) return;
+    if (atomic_exchange(&afe_asked, 0)) afe_stream_stopped();
+}
 
 static int local_wake_current(uint64_t end)
 {
@@ -1617,6 +1627,7 @@ static void on_whisper(int whispered, int confidence, int threshold)
  * that at will with start_conversation; -w remote streamed through the soft mute (the latch's zeros through the latch) */
 static void mics_off(void)
 {
+    discard_owner_wake();
     if (barge_in) fprintf(stderr, "muted: the run that was to follow does not start\n");
     barge_in = 0; barge_from = 0; barge_src = 0;
     if (proto == &proto_esphome) esphome_clear_start_conversation();
@@ -1753,8 +1764,19 @@ void core_cancel_follow_up(void)
     }
 }
 
-/* A broadcast claim commits the primary to finish the round before Wyoming can take over. */
-static int primary_voice_busy(void) { return arb_due || barge_in || (proto->voice_busy && proto->voice_busy()); }
+/* The primary keeps an accepted wake through scoring, arbitration and the resulting turn. */
+static int primary_voice_busy(void) { return local_wake_pending() || barge_in || (proto->voice_busy && proto->voice_busy()); }
+
+static void reset_voice_capture(void)               /* lock held: a new owner or microphone session */
+{
+    atomic_fetch_add(&voice_epoch, 1);
+    voice_capture_from = cap_clock();
+    discard_owner_wake();
+    wake_slot_heard = -1;
+    wake_phrase[0] = 0;
+    last_wake_ms = heard_ms = stop_ms = wake_cut_ms = 0;
+    stop_cut = 0;
+}
 
 static void choose_voice(void)
 {
@@ -1763,13 +1785,8 @@ static void choose_voice(void)
     if (next != voice) {
         if (voice == &proto_esphome) esphome_voice_yield();
         voice = next;
-        atomic_fetch_add(&voice_epoch, 1);
-        voice_capture_from = cap_clock();
-        discard_owner_wake();
+        reset_voice_capture();
         arb_local_wake(voice_local_wake());
-        wake_slot_heard = -1;
-        wake_phrase[0] = 0;
-        last_wake_ms = heard_ms = stop_ms = wake_cut_ms = 0;
         duplex_paused = 0;
         link_paused = 0;
         quiet_abort = 0;
@@ -1823,10 +1840,16 @@ void core_pipeline_finish(void)
 
 void core_link(int up, int ready)
 {
-    int was = primary_ready;
+    int was = primary_ready, was_connected = connected;
     connected = up; primary_ready = up && ready;
     if (primary_ready) adopted();
     if (voice != proto) return;
+    if (proto == &proto_wyoming && (was != primary_ready || was_connected != connected)) {
+        reset_voice_capture();
+    } else if (was && !primary_ready) {
+        discard_owner_wake();
+        wake_slot_heard = -1;
+    }
     satellite_running = primary_ready; link_paused = 0;
     if (!satellite_running) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
     else if (!was && remote_wake_can_resume()) pipeline_start(0, 0);
@@ -1841,6 +1864,7 @@ void core_link_pause(void)
         link_paused = 1;
         return;
     }
+    if (primary_ready) reset_voice_capture();
     connected = 1; primary_ready = 0; satellite_running = 0; link_paused = 1;
     barge_in = 0; barge_from = 0; barge_src = 0;
     int was_wake = wake_wait;
@@ -1857,12 +1881,14 @@ void core_link_pause(void)
 
 void core_wyoming_link(int ready)
 {
+    int was = wyoming_ready;
     wyoming_ready = ready;
     if (ready) {
         if (voice == proto && state == IDLE && !primary_voice_busy()) core_pipeline_finish();
         return;
     }
     if (voice != &proto_wyoming) return;
+    if (was) reset_voice_capture();
     satellite_running = 0;
     barge_in = 0; barge_from = 0; barge_src = 0;
     req_ending(PLUGIN_REQEND_LINK_LOST);
@@ -2162,7 +2188,6 @@ void core_alarm_stop_elsewhere(const char *why)
 #define RING_SAMPLES (CAP_RATE * 4)
 static int16_t ring[RING_SAMPLES];                  /* what the wake word engine was fed, by its sample index */
 static uint64_t ring_n;                             /* capture thread: samples fed so far */
-static int det_pending;                             /* a detection for the capture thread, under core_lock */
 static uint64_t det_begin, det_end;
 
 static void ring_put(const int16_t *s, size_t n)
@@ -2260,22 +2285,9 @@ static int wake_score(uint64_t begin, uint64_t end, int simulated)
  * command came of the wake word.  One at a time: a wake word while one runs goes without (a service call that hangs
  * costs the score, no longer the capture). */
 #define AFE_WAIT_MS 500
-static atomic_int afe_busy;                         /* a reading runs (afe_thread) */
 static atomic_int afe_got;                          /* its score; INT_MIN: none */
 static long afe_ts, afe_te;                         /* the keyword's place on the front end's clock, set before it starts */
-static long long score_due;                         /* core_lock: the claim waits for the reading until then */
 static struct { uint64_t end; int own, prio; char kw[64]; } pend;   /* capture thread: the wake word that waits */
-static int afe_late;                                /* core_lock: a reading was left behind */
-
-static void discard_owner_wake(void)                 /* lock held: no pending detection follows the owner */
-{
-    det_pending = 0;
-    arb_due = 0;                                    /* the previous owner can also have disconnected mid-round */
-    if (score_due) {
-        score_due = 0;
-        afe_late = 1;
-    }
-}
 
 static void *afe_thread(void *arg)
 {
@@ -2296,14 +2308,6 @@ static int afe_start(int simulated)                 /* capture thread: 1 = a rea
     if (pthread_create(&t, NULL, afe_thread, NULL)) { atomic_store(&afe_busy, 0); return 0; }
     pthread_detach(t);
     return 1;
-}
-
-static void afe_late_check(void)                    /* capture thread, lock held */
-{
-    if (!afe_late || atomic_load(&afe_busy)) return;
-    afe_late = 0;
-    /* A round or a local command still to come ends it itself. */
-    if (!arb_due && (!voice_local_wake() || !atomic_load(&streaming))) afe_done();
 }
 
 /* Kiosk Satellite's measure of a wake word, for arb.c's Kiosk Satellite mode (docs/kiosk-arbitration.md, "Score"): of the
@@ -2772,7 +2776,6 @@ static void answer(uint64_t from, int round)        /* capture thread, lock held
 {
     duck_won(round);                                /* round: we won one, its losers wait for our "on" (duck.c) */
     trigger_held(0, from);
-    if (!atomic_load(&streaming)) afe_done();          /* it stopped a ring, or cut a reply: the pipeline's end follows */
 }
 
 static void claim(const char *kw, int score, int prio, uint64_t end)   /* capture thread, lock held */
@@ -2816,10 +2819,10 @@ static void score_wait(void)                        /* capture thread, lock held
 {
     int busy = atomic_load(&afe_busy), afe = busy ? INT_MIN : atomic_load(&afe_got), score = pend.own;
     if (busy && mono_ms() < score_due) return;
-    score_due = 0;
     if (afe != INT_MIN) { fprintf(stderr, "wake: score %d from the front end (%d from the mic stream)\n", afe, pend.own); score = afe; }
-    else if (busy) { fprintf(stderr, "wake: no score from the front end within %d ms, the mic stream's goes\n", AFE_WAIT_MS); afe_late = 1; }
+    else if (busy) fprintf(stderr, "wake: no score from the front end within %d ms, the mic stream's goes\n", AFE_WAIT_MS);
     claim(pend.kw, score, pend.prio, pend.end);
+    score_due = 0;
 }
 
 /* The keyword the loaded model answers to (capture thread).  Amazon's en-US sets for "Computer", "Amazon" and "Ziggy"
@@ -5073,17 +5076,17 @@ static void *capture_thread(void *arg)
         }
         pthread_mutex_lock(&core_lock);
         if (det_pending) {
-            det_pending = 0;
             wake_heard(det_begin, det_end, 0);
+            det_pending = 0;
         }
         if (score_due) score_wait();
-        afe_late_check();
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) {
             if (arb_decide()) answer(arb_from, 1);
-            else { afe_done(); wake_told("answered_elsewhere"); }
+            else wake_told("answered_elsewhere");
             arb_due = 0;
-            if (wyoming_ready) core_wyoming_link(1);   /* a waiting peer can take voice if no local turn started */
         }
+        afe_done();
+        if (wyoming_ready && voice == proto) core_wyoming_link(1);   /* includes wakes that never sent a claim */
 
         if (proto == &proto_esphome) esphome_tick();
         if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING)) {

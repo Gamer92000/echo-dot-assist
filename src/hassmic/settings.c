@@ -871,7 +871,10 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
     int was = settings_get(s);
     put((enum id)(s - table), v);
-    if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
+    if (s - table == WAKE_ENGINE) {
+        if (settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
+        core_wake_engine_selected();
+    }
     if (s - table == TIMER_SOUND && settings_get(s) != v) {
         snprintf(err, errsz, "%s: %s", name, v == TIMER_SOUND_CUSTOM ? "no sound of its own on this Echo: upload one on its page first"
                                                                     : "this Echo's firmware has no such sound");

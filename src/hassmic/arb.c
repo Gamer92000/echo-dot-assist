@@ -632,12 +632,23 @@ static int learned(long long now, int *n, int *q)
 
 static int window_now(long long now) { int n, q; return mode == ARB_KIOSK || !wauto ? kwindow : learned(now, &n, &q); }
 
+static int claim_in_round(const struct claim *k)
+{
+    return k->at && k->at >= round_.at - LOOKBACK_MS && !memcmp(k->kw, round_.kw, 8);
+}
+
+static int round_has_claim(void)
+{
+    for (int i = 0; i < NCLAIM; i++) if (claim_in_round(&claims[i])) return 1;
+    return 0;
+}
+
 /* A claim of this round that beats ours: the outcome is settled */
 static int beaten(void)
 {
     for (int i = 0; i < NCLAIM; i++) {
         struct claim *k = &claims[i];
-        if (!k->at || k->at < round_.at - LOOKBACK_MS || memcmp(k->kw, round_.kw, 8)) continue;     /* another round, another keyword */
+        if (!claim_in_round(k)) continue;
         if (k->won || k->prio > round_.prio || (k->prio == round_.prio && (k->score > round_.score
                                                                           || (k->score == round_.score && memcmp(k->id, pk, 8) > 0)))) return 1;
     }
@@ -657,7 +668,7 @@ static struct cand *cand(const uint8_t pub[32])
 
 /* ---------------------------------------------------------------- network */
 
-static void beacon(int answer)                          /* answer: to another's beacon, never F_HELLO (two would answer for ever) */
+static void beacon(int answer, int spread)              /* answers omit F_HELLO so they do not elicit another answer */
 {
     struct pkt b; uint8_t l = (uint8_t)strlen(node);
     head(&b, T_BEACON); put(&b, pk, 32); put64(&b, in_net ? net_id : 0); put(&b, &l, 1); put(&b, node, l);
@@ -669,7 +680,7 @@ static void beacon(int answer)                          /* answer: to another's 
         put64(&b, next_ctr()); if (f) put(&b, &f, 1);
         tag(&b);
     }
-    send_pkt(&b);
+    if (spread) send_spread(&b, now_ms()); else send_pkt(&b);
 }
 
 static void adopt(const uint8_t k[32], uint64_t id, const char *how, const char *from)
@@ -790,7 +801,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
              * per fresh counter */
             int f = fresh(pub, c, now);
             if (f) { struct peer *pp = peer(pub); snprintf(pp->node, NLEN, "%s", nd); pp->ip = ip; pp->quiet = flags & F_QUIET; pp->kiosk = !!(flags & F_KIOSK); }
-            if (f && (!known || (flags & F_HELLO))) beacon(1);
+            if (f && (!known || (flags & F_HELLO))) beacon(1, 0);
             return;
         }
         struct cand *c = cand(pub);
@@ -800,7 +811,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
         if (!c->first) { c->first = now; if (!ago(sped, now, SCAN_SLOW_MS)) { sped = now; scans = 0; } }
         c->ip = ip;
         snprintf(c->node, NLEN, "%s", nd); c->net = net; c->seen = now;
-        if (in_net && !net && !ago(answer_at, now, 1000)) { answer_at = now; beacon(1); }       /* someone looking: here we are */
+        if (in_net && !net && !ago(answer_at, now, 1000)) { answer_at = now; beacon(1, 0); }    /* someone looking: here we are */
         push(c, now);
     } break;
     case T_PAIR: {
@@ -1109,7 +1120,7 @@ static void *loop(void *arg)
             for (int i = 0; i < NPEER; i++) if (ago(cands[i].seen, now, PEER_TTL_MS)) push(&cands[i], now);
             if (!ago(beacon_at, now, in_net ? beacon_gap : now - started < DISCOVER_MS ? LOOK_MS : LONER_MS)) {
                 uint32_t r; ws_random(&r, sizeof r);
-                beacon_at = now; beacon_gap = BEACON_MIN_MS + r % (BEACON_MAX_MS - BEACON_MIN_MS); beacon(0);
+                beacon_at = now; beacon_gap = BEACON_MIN_MS + r % (BEACON_MAX_MS - BEACON_MIN_MS); beacon(0, 0);
             }
             /* Home Assistant: our tag scanned while another Echo may wait for it (we are outside a network, or one is
              * outside ours: it gives or takes); the tags of those not confirmed yet */
@@ -1260,7 +1271,8 @@ long long arb_claim(const char *keyword, int score, int prio)
     if (round_.kiosk) {
         due = kiosk_claim(keyword, score, now);
         snprintf(why, sizeof why, "%s", due ? " (Kiosk Satellite mode)" : !arbitrate ? ", arbitration off" : ", kiosk port not open");
-    } else if (running && arbitrate && local_wake && in_net && count_peers(now)) {
+    } else if (running && arbitrate && local_wake && in_net && (count_peers(now) || round_has_claim())) {
+        /* An authenticated claim can reach us before the peer's participation beacon. */
         int nw = 0, nm = 0;
         round_.score = score; round_.prio = prio; round_.open = 1;
         for (int i = 0; i < NPEER; i++) if (ago(peers[i].seen, now, PEER_TTL_MS) && !peers[i].quiet && round_.nwant < NPEER) {
@@ -1271,7 +1283,7 @@ long long arb_claim(const char *keyword, int score, int prio)
         /* claims that came before ours: those members heard it first, their delay is none */
         for (int i = 0; i < NCLAIM; i++) {
             struct claim *k = &claims[i];
-            if (k->at && k->at >= now - LOOKBACK_MS && !memcmp(k->kw, round_.kw, 8)) { heard(k->id, k->at, k->score, k->prio, k->won); if (!k->won) sample(k->id, 0, k->at); }
+            if (claim_in_round(k)) { heard(k->id, k->at, k->score, k->prio, k->won); if (!k->won) sample(k->id, 0, k->at); }
         }
         claim_pkt(&b, score, prio, 0); send_spread(&b, now);
         /* nobody to wait for: decided with the next block, which still sends "answers" to whoever heard it late */
@@ -1296,7 +1308,7 @@ int arb_settled(void)
             const struct peer *p = &peers[i]; int in = 0;
             if (!waited(p, now)) continue;
             for (int j = 0; j < NCLAIM && !in; j++)
-                in = claims[j].at && claims[j].at >= round_.at - LOOKBACK_MS && !memcmp(claims[j].id, p->id, 8) && !memcmp(claims[j].kw, round_.kw, 8);
+                in = claim_in_round(&claims[j]) && !memcmp(claims[j].id, p->id, 8);
             r = in;
         }
     }
@@ -1328,7 +1340,11 @@ void arb_local_wake(int local)
     pthread_mutex_lock(&lk);
     if (local_wake != local) {
         local_wake = local;
-        beacon_at = 0;                       /* stay in the network, but peers no longer wait for our wake claims */
+        if (running && arbitrate) {
+            /* Put the new participation on the wire before the first local wake can start a round. */
+            beacon_at = now_ms();
+            beacon(0, 1);
+        }
     }
     pthread_mutex_unlock(&lk);
 }

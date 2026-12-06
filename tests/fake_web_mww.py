@@ -276,6 +276,16 @@ async def main():
         r = b.set(do_not_disturb="on")
         check(r.get("applied") == 1 and cfg().get("wake_engine") == "homeassistant" and cfg().get("do_not_disturb") == "on",
               "saving another setting keeps the masked preference")
+        r = b.set(wake_engine="amazon")
+        check(r.get("applied") == 1 and cfg().get("wake_engine") == "amazon",
+              f"explicitly selecting the displayed Amazon engine replaces the masked preference: {r}")
+        proc.terminate(); proc.wait(5)
+        proc = start(state, log, ("-P", "wyoming"))
+        wait_port(PORT, WEB)
+        check(mww(b)["engine"] == "amazon", "the explicit Amazon selection survives removing -y local")
+        proc.terminate(); proc.wait(5)
+        proc = start(state, log, ("-P", "wyoming", "-w", "remote", "-y", "local"))
+        wait_port(PORT, WEB)
         r = b.set(wake_engine="microwakeword")
         check(r.get("applied") == 1 and mww(b)["engine"] == "microwakeword" and cfg().get("wake_engine") == "microwakeword",
               f"standalone -y local switches local engines live and saves the choice: {r}")
