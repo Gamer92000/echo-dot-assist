@@ -83,6 +83,7 @@ int  ring_live_put(const char *rgb);
 void ring_live_show(int on);
 int  ring_live_on(void);
 void ring_tick(void);                       /* every 200 ms: the beam while listening, the light back after the Echo's */
+int  ring_follows_beam(void);               /* 1: the listening ring turns towards the talker (ring.c); 0: never (the band) */
 void ring_light_get(struct ring_light *l);
 void ring_light_set(const struct ring_light *l, unsigned flash_ms);  /* flash_ms > 0: blinks that long, then as before */
 int  ring_rotation(int set);                /* LEDs the fill's start is turned by, 0..ring_leds()-1; -1 reads */

@@ -2593,9 +2593,11 @@ static void claim(const char *kw, int score, int prio, uint64_t end)   /* captur
  * over 90 s, 3 wake words from opposite sides); each reading by hand gave a beam_index event (5, 3, 3).  Not waited
  * for: the run starts now and ring_tick turns the open ring when the beam comes, ~150 ms later.  By then the run
  * streams, so afe_late_check leaves the utterance state to the run's end (afe_done), as for a late reading in a round;
- * a wake word that starts no run has it ended there. */
+ * a wake word that starts no run has it ended there.  Not where nothing turns towards the talker (the Echo Show's
+ * band): there it would be two service calls before and one after every request for nothing. */
 static void afe_beam(int simulated)                 /* capture thread */
 {
+    if (!ring_follows_beam()) return;
     if (afe_start(simulated)) afe_late = 1;
 }
 

@@ -1418,6 +1418,8 @@ int ring_pattern_active(const char *pattern)
     return active;
 }
 
+int ring_follows_beam(void) { return 1; }
+
 void ring_tick(void)
 {
     long long now = now_ms();
