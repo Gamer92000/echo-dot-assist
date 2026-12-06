@@ -2928,7 +2928,6 @@ static void on_pair(void)
 /* ---------------------------------------------------------------- playback queue */
 
 #define PLAYBACK_SLICE_BYTES 1536            /* checks for a flush between writes, at most 96 ms of 8 kHz mono per write */
-#define WAKE_BARGE_MUTE_MS 100                /* let a concurrent mute cancel a wake that just cut an ESPHome reply */
 #define Q_RAM_MAX (512 * 1024)              /* leave room above ESPHome's 256 KiB media watermark */
 #define Q_SPOOL_SEG (4 * 1024 * 1024)
 #define Q_SPOOL_ITEM_MAX (64 * 1024)
@@ -3212,15 +3211,6 @@ static void *playback_thread(void *arg)
             cut_reopen = 0; play_rate = 0;
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
-            if (voice == &proto_esphome && barge_in && barge_src == PLUGIN_REQ_WAKE_WORD) {
-                long long wait_ms = wake_cut_ms + WAKE_BARGE_MUTE_MS - mono_ms();
-                if (wait_ms > 0) {
-                    /* The speaker is closed. Let pending mute updates run before opening another request. */
-                    pthread_mutex_unlock(&core_lock);
-                    usleep(wait_ms * 1000);
-                    pthread_mutex_lock(&core_lock);
-                }
-            }
             if (voice->played) voice->played(clip_ok);      /* also without a client: modules reset their state here */
             clip_ok = 1;
             if (!wyoming_reply_open()) duplex_paused = 0;
