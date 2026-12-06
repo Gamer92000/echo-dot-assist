@@ -13,6 +13,8 @@ KCC=${KCROSS%/bin/*}                                # toolchain/<compiler>, from
 [ -z "$KERNEL_TOOLS_CHECK" ] || exit 1
 # KSRC or KCROSS set to something of the system's own: not ours to download into (or to clear, below)
 case $KSRC:$KCC in */toolchain/*:*/toolchain/*) ;; *) echo "$KSRC, $KCC: not in toolchain/, not downloaded" >&2; exit 1;; esac
+# a fresh clone has no toolchain/: curl cannot write the download there (error 23, issue #289)
+mkdir -p "${KSRC%/*}" "${KCC%/*}"
 TMP=${KSRC%/*}/.kernel-tools.$$
 # unpacked beside where they go and moved there whole: an interrupted run leaves nothing that looks complete.  Two runs
 # at once (act's jobs share toolchain/): the first one done is kept, the other's copy dropped, never one in use.

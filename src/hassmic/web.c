@@ -54,6 +54,7 @@
 #include "web.h"
 #include "core.h"
 #include "clock.h"
+#include "sntp.h"
 #include "adbwifi.h"
 #include "arb.h"
 #include "dropin.h"
@@ -1490,6 +1491,9 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     n = app(o, n, cap, "],\"adb\":{\"open\":%s,\"waiting\":%s},\"button\":{\"holds\":\"%s\",\"mine\":%s,\"left_s\":%lld},",
             adbwifi_open() ? "true" : "false", adb_wait ? "true" : "false", holds, mine ? "true" : "false", left < 0 ? 0 : left);
     /* where updates and plugins come from (Sources, issue #175): the page's warning on every page while not the project's */
+    /* the clock (sntp.c): who set it, "Time from the internet", and whether the page warns on every page (not set
+     * from anywhere past the grace time: certificates, the plugin index, the log's times) */
+    { char cj[1300]; sntp_json(cj, sizeof cj); n = app(o, n, cap, "\"clock\":%s,", cj); }
     { char sj[1400]; sources_json(sj, sizeof sj); n = app(o, n, cap, "\"sources\":%s,\"diag\":{\"soc_temp\":", sj); }
     n = isnan(t) ? app(o, n, cap, "null") : app(o, n, cap, "%.1f", t);
     n = app(o, n, cap, ",\"cpu\":");
@@ -2184,7 +2188,8 @@ static int seal2(const uint8_t pub[32], const char *ctr, const uint8_t *nonce, c
     return 0;
 }
 
-/* /api/screen  POST "home <package>" | "home" (the face) | "home -" (none chosen: Kiosk Satellite where installed).  Signed */
+/* /api/screen  POST "home <package>" | "home" (the face) | "home @music" (the music page) | "home -" (none chosen: Kiosk
+ * Satellite where installed).  Signed */
 static void screen_api(int fd, struct req *r)
 {
     if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
@@ -4110,6 +4115,17 @@ static void handle(int fd)
         word = source_ask(pub, r.body, &holds, why, sizeof why);
         jesc(wj, sizeof wj, why);
         snprintf(o, sizeof o, "{\"sources\":\"%s\",\"holds\":\"%s\",\"why\":\"%s\"}", word, holds, wj);
+        respond_sjson(fd, &r, 200, o);
+    }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/time")) {
+        /* "server <name>" (none: the default, pool.ntp.org): the NTP server of "Time from the internet" (sntp.c).  An
+         * approved browser's; no button: what it can do, the switch beside it does as well, and that is a setting */
+        char why[120], wj[200], o[300];
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        if (strncmp(r.body, "server", 6) || (r.body[6] && r.body[6] != ' ' && r.body[6] != '\n')) { respond_json(fd, 400, "{\"error\":\"server <name>\"}"); free(r.body); return; }
+        int ok = !sntp_server_set(r.body + 6, why, sizeof why);
+        jesc(wj, sizeof wj, ok ? "" : why);
+        snprintf(o, sizeof o, "{\"time\":\"%s\",\"why\":\"%s\"}", ok ? "saved" : "refused", wj);
         respond_sjson(fd, &r, 200, o);
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/revoke")) {

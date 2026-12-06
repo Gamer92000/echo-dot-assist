@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Turns Amazon Echos into Home Assistant voice satellites. Supported so far: Echo Dot 3 (2018, `donut`, Fire OS 6574.1 /
 `donut_puffin` NS65741 only); the repo is laid out for more models (`devices/`, see "Models" below; the Echo Input, `cupcake`: donut's
-platform with the Shows' Android software, one LED, no speaker, running on one, `docs/re-cupcake.md`). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
+platform with the Shows' Android software, one LED, no speaker, running on one, `docs/re-cupcake.md`; the Echo Dot 4,
+`brownie`: the Echo 4's platform with the Dot 5's storage and boot chain, from the firmware, running on one Dot 4, rooted from stock by firebreak's whole route with the layer and set up from a phone into Home Assistant; voice not tried there). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
 (`libpryon.so`) stay; the Alexa client `PuffinApp` is replaced by `hassmic`, a C daemon that is a client of the mixer
 through the reverse-engineered C API of `libmixerAPI.so` and speaks the ESPHome native API (default) or Wyoming.
 
@@ -15,7 +16,7 @@ Docs: `README.md` (short user-facing overview with figures; every feature in det
 `scripts/setup.sh`; every Echo on Fire OS or Vega OS and its status in `devices/MODELS.md`), `DEVELOPMENT.md` (architecture, layout, tests, contributing), `PLAN.md` (phases, open issues, every measurement), `CHANGELOG.md`
 (user-visible changes by date), `docs/` (reverse-engineering findings: `FINDINGS.md`, `re-platform.md`, `re-pryon.md`, `re-aed.md`, `re-whisper.md`, `re-vad.md`, `re-a2dp-source.md`, `re-hfp.md` (phone calls over Bluetooth: where each chip puts a call's audio), `re-davs-login.md`, `re-thread.md` (the Echo 4's Thread and Zigbee radio), `zigbee.md` (zigbeed, our Zigbee stack), `wake-word-end.md` (where the request starts after the wake word: measurements on the speech
 corpus, tables generated into `wake-word-end/`), `re-checkers.md`, `re-athena.md`,
-`sendspin-digest.md`, `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows).
+`sendspin-digest.md`, `sendspin-latency.md` (Sendspin's output latency per model: the results, and the latency station that measures it), `kiosk-satellite.md`: Kiosk Satellite next to hassmic on the Shows).
 
 ## Build and test
 
@@ -127,6 +128,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web_wifi.py       # Wi-Fi switch: sealed password, PSK, root's wifi.sh against a fake wpa_cli;
                                              # the fixed address (issue #191): refusals, tried, kept once reached, back,
                                              # netwatch's keep (WIFI_TCP: a stand-in /proc/net/tcp)
+.venv/bin/python tests/fake_web_time.py       # Time from the internet (sntp.c) against a stand-in NTP server: the page's
+                                             # warning, refusals, answers that do not count, Home Assistant first; root's
+                                             # clock_set with stubs
 .venv/bin/python tests/fake_wifi_join.py      # checkers' setup join (wifi-join.sh) through a fake adb and WifiService
 .venv/bin/python tests/fake_wifi_roam.py      # roaming between access points (issue #234): root's roam.sh against a fake
                                              # wpa_cli (Amazon's picker, a Dot 5's scan_results, BTM), pinned moves
@@ -290,7 +294,13 @@ signed in the `release` job only (secret `RELEASE_SIGNING_KEY` of the GitHub env
 build jobs sign with a throwaway key) with the release key (base64 of `secrets/release.key`; public half `keys/release.pub`,
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
-own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  No key may be of small order
+own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models firebreak roots
+(device.conf `LAYER=1`: cannoli, brownie) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
+for firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
+the model from its device.conf's PRODUCT and LAYER=1, the bundle's files, the release key's public half as
+`update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
+script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
+`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/brownie/README.md`).  No key may be of small order
 (`src/include/edkey.h` `ed_key_weak`: the null signature verifies under it for every text; Monocypher's check is
 cofactored): the Makefile refuses one (`key_bad`, through `scripts/otatool.py` `weak()`, which also refuses every
 encoding `decode()` does not read: six Monocypher reads as small order; no python3: no key passes), and every place
@@ -467,8 +477,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   capabilities with Sendspin's client id and the pairing token (request and text sensor: keyed link only), so Music
   Assistant pairs through HA; its protobuf in `pb.h`,
   header-only for `tests/unit/pb_test.c` under UBSan; a message that did not fit its buffer (`over`, carried out of
-  inner messages by `pb_msg`) is never sent: HA drops the link on a cut one and connects again, over and over) and `proto_wyoming.c` + `wyoming.c`. Selected with `-P`. The
-  core calls `start/audio/stop/played/...` on the active proto with lock held.
+  inner messages by `pb_msg`) is never sent: HA drops the link on a cut one and connects again, over and over) and `proto_wyoming.c` + `wyoming.c`. Selected with `-P`.  `esphome_api.h`: the API version we speak and the ESPHome
+  release DeviceInfoResponse names (the newest that speaks it with an api.proto looked at), kept by
+  `tools/esphome-version.py` (monthly `.github/workflows/esphome-version.yml`, a `tracking` issue; DEVELOPMENT.md
+  "ESPHome version").  The core calls `start/audio/stop/played/...` on the active proto with lock held.
 - **Audio backend (`audio.h`)**: `audio_mixer.c` on device (mixer C API: capture, voice/TTS, music, Bluetooth and
   earcon streams mixed by the mixer); `audio_android.c` where there is no mixer (checkers, Echo Show 5; cronos, its 2nd gen; athena, Echo Show 8 2nd gen; cupcake, Echo Input: OpenSL ES over
   AudioRecord/AudioTrack, the front end inside the audio HAL; device.mk `SYSLIBS` links
@@ -562,10 +574,13 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
 - **Music**: `sendspin.c` (Music Assistant Sendspin player over `ws.c`/`noise.c`/`net.c`/`hash.c`, decodes via
   `dr_flac`/`minimp3`/libopus; in sync by a rate of its own, `resample.c`: a PI servo on the error steering a cubic
   resampler, never frames skipped or repeated, which ticked on the Show 5's clock 350 ppm off; snap past 20 ms; on the
-  mixer the queue is a model at the nominal rate steered by `MixerGetNumBytes`, `mixsteer.h`, issue #225; a drift
+  mixer the queue is a model at the nominal rate steered onto `MixerGetNumBytes`' count itself, `mixsteer.h`, issue
+  #225 (the start's difference to it changed by ~10 ms a stream and the sound with it, Dot 5 and Dot 2), the output
+  latency after it `board.music_latency_ms`, measured with the latency station (`tools/latency-station/`,
+  docs/sendspin-latency.md), else 70 ms standing in; a drift
   learnt per route, the Echo's speaker or a Bluetooth one, kept in `state/sendspin.drift`, held 5 s after a snap; a
   fresh output primed with silence first, `music_prime_us()`: Android's AudioTrack takes its buffer at once as it
-  starts, ~137 ms on the Show 5, which the queue leaves out; the A2DP sink resamples through resample.c too). `a2dp.c` + `a2dp_codecs.c` + `sbc.c` = Bluetooth A2DP sink (SBC, AAC via firmware FFmpeg
+  starts, ~137 ms on the Show 5, which the queue leaves out; on Android the timing (`music_ahead_us`) is AudioTrack's own timestamp of the OpenSL player's track (audio_android.c `track_of`, `t_queued_us`; the pacing stays `music_queued_us`'s slots; `src/tools/sltime.c` measured why); the A2DP sink resamples through resample.c too). `a2dp.c` + `a2dp_codecs.c` + `sbc.c` = Bluetooth A2DP sink (SBC, AAC via firmware FFmpeg
   loaded with dlopen, aptX/aptX HD via `freeaptx`) with AVRCP. Only one music source plays at a time (newest wins). "<wake word>, stop" pauses it when nothing else was
   stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.
   Ducked (`duck.c` `duck_active()`, issue #165): our own run, our own round from the wake word on, or another member
@@ -1374,6 +1389,13 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   after options) turns stderr/stdout into a pipe to a double-forked reader that stamps lines and drops known Amazon
   noise; it ignores hassmic's signals and ends at EOF. Never make it hassmic's direct child (Amazon's DHA module waits
   for all children). Host: `HASSMIC_CLOCK_SYNCED=0` plays an unset clock.
+  Time from the internet (`sntp.c`, setting `internet_time`, off; discussion #268): SNTP to pool.ntp.org or
+  `state/ntp_server` (page `POST /api/time`; exported after the switch as `internet_time_server=`, `SNTP_SERVER_KEY`) while the clock is not Home Assistant's since boot, handed as
+  `state/clock` with a third word `ntp` (`clock_from_ntp`); root's `clock_set` sets `hassmic.clock.from` ha|ntp before
+  `.synced` and takes no NTP time over Home Assistant's.  `clock_ha()` (Home Assistant's) for the plugin index's
+  serials, `clock_synced()` (anyone's) for the rest.  `/api/state` `clock` (`warn` 2 min after start without a time:
+  app.js `clockCallout` on every page), System card Time.  `HASSMIC_NTP_PORT`, `HASSMIC_CLOCK_FROM` (a file as root's
+  property), `HASSMIC_CLOCK_GRACE_MS` for tests.
   Time zone: GetTimeResponse field 2 (a POSIX TZ string, aioesphomeapi's `timezone.py`; HA keeps the name) ->
   `clock_zone_from_ha` (with `core_lock` held: hands the rule to a thread of its own, `zone_thread`) -> `tz.c` `tz_lookup`: a zone of bionic's one-file `tzdata` whose TZif footer is that rule (a
   country's first by area, then zone.tab order: the country of Home Assistant's home, `zone.home`'s latitude/longitude
@@ -1573,7 +1595,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `DAC Playback Volume` = AMP_LEVEL, stock 16 of 0..20 in 0.5 dB steps (`speaker_gain_steps` 2), so +2 dB at most:
   `spkgain_max()`/`settings_max()` give the page the control's top; Show 5: the RT5616's line out `OUT Playback Volume`,
   stock 29 = -3 dB of 0..39 in 1.5 dB steps, `speaker_gain_steps` 2 per `speaker_gain_db` 3, a whole dB takes the
-  nearest step; Dot 5: the MAX98396's `Speaker Volume A`, stock 10 = +14 dB of +4..+21, offered to 16), written by
+  nearest step; Dot 5: the MAX98396's `Speaker Volume A`, stock 10 = +14 dB of +4..+21, offered to 16; Dot 4: that amplifier (stock 11)
+  or, by board, a TAS5805M's digital volume, `speaker_gain_alt` as cronos'), written by
   hassmic itself (group audio). The Dot 2's
   HAL writes stock at every mixer start (and per its XML on a jack change; the Dot 3's never writes it): a thread on the
   card's control events writes ours back when it sees stock, and leaves other values (the jack's 11) alone.
@@ -1747,6 +1770,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   LEDs that changed, all again after the Echo's own pattern or a fight, `leds_forget`; the supply "1"/"0" as the ring
   goes lit or dark), the level the HAL's `global_current`; `LED_FRAME` a list with globs (main.sh `led_frame`);
   `HASSMIC_FAKE_RING_LEDS`, `tests/unit/ringlive_leds_test.c`.  From the firmware, not run yet.
+  The Echo Dot 4 (brownie) the same way on one of three drivers, by board (`board.ring_led_chips`: lp5036,
+  is31fl3246, aw21036, stock HAL's order; `ring_led_color` with a `%s` before its `%d`): `ringlive_chip` takes the
+  first whose LED 0 is there, `ringlive_table` that driver's `rgbTable` (an object per driver there); no ledhven.
   An update stops the animation it replaces (measured), so libhmled.so wraps ledcontroller's
   `aceLedMgr_startAnimationWithConfig`/`stopAnimation`/`stopAllAnimations` (preloaded: its HAL's PLT calls land there)
   and keeps `hassmic_live` as a pair with `hassmic_live_b`: a frame into the one not showing, started with
@@ -1767,9 +1793,12 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   core's patterns, mouth on the reply's level, clock with HA's tz, bottom line), `drawer.c` (pulled from the top over
   anything: over an app a SurfaceControl.screenshot under it and hassmic's home activity brought up, closed with
   nothing chosen it relaunches that app; Home, Face, Music, DND, Screen off, what plays, volume; no apps), `music.c` (rail: Playing from Sendspin's metadata/artwork/controller, Queue, Library with
-  drill-down, Search with the keyboard, Speakers with groups and volumes; lists by "ml" requests, pages of 60).  The
+  drill-down, Search with the keyboard, Speakers with groups and volumes, Party only while Music Assistant's Party
+  plugin lets guests in: its join address as a QR code (Nayuki's `src/third_party/qrcodegen/`, MIT, NOTICE's part for
+  the Shows; whole pixels a module), "keep 1" holds the screen on (`screen_keep_on`); lists by "ml" requests, pages of 60).  The
   home app: the page's Screen page (`POST /api/screen`, `state/screen_home`; the apps the UI listed at start, "app"
-  lines), else Kiosk Satellite where installed ("kiosk", root's `kiosk-app` mark), else the face; a new choice applies
+  lines; `@music` the music page, `home_music`: the face for patterns and by hand, the page back 15 s after the face
+  is calm, `home_music_tick`), else Kiosk Satellite where installed ("kiosk", root's `kiosk-app` mark), else the face; a new choice applies
   at once; relaunched 3x a minute at most, not while our own screen was asked for.  One app_process: `scripts/device/screen.dex`
   (`tools/mkscreen.py`; `ui_start` puts the library's folder on `LD_LIBRARY_PATH`, else the class loader namespace
   refuses `/system/hassmic`, and sets the real group to the effective one, else AT_SECURE drops it, issue #122) loads `libhmui.so` (`android.c`: JNI table C/J/F, JV/CV for some SDKs only (Android 9:
@@ -1811,7 +1840,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   client id (`sendspin_client_id`) or has it as an output protocol; its queue by `get_active_queue`.  Digested into the
   UI's lines (scene.h: ma, pl, pq, qc, L/I/E, img, merr), `pl` written only when it changes; group with set_members
   (group/ungroup where unknown), images from `/imageproxy/<proxy_id>?size=` (80/160/256/512, `fmt=jpeg`, the token
-  along).  `json.c` is a token reader (no DOM copies, depth 64; `tests/unit/json_test.c` fuzzes it).
+  along); `party/url` + `party/config` (the Party plugin; asked at login, on `providers_updated`, and as the UI says
+  "mparty": once a minute on the music pages, every 10 s on Party; an unknown command: every 10 min) into "party" /
+  "party-", the join code never logged.  `json.c` is a token reader (no DOM copies, depth 64; `tests/unit/json_test.c` fuzzes it).
   `tests/fake_ma_api.py`: a stand-in MA server.
 - **Light band** (`ring_band.c`, the Echo Show's `RING` in device.mk instead of `ring.c`): the same `ring.h` drawn as a
   band along the bottom of the screen, every pattern as the Dots' ring unrolled (12 virtual LEDs blended on a

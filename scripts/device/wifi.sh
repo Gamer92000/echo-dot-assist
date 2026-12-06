@@ -194,10 +194,21 @@ fixed_ok() {   # ip prefix gateway dns dns2|-
     for h in $(( i & all )) $(( g & all )); do [ $h != 0 ] && [ $h != $all ] || return 1; done
 }
 # the SSID of the network it is on, as hex (wpa_supplicant and WifiInfo print "name", or hex where it has bytes that
-# do not print)
+# do not print).  wifictl.dex escapes WifiInfo's name inside its quotes as wpa_cli does (\\ \t \n \r, issue #252):
+# undone here byte by byte, the name's own bytes are what the record holds
 ssid_hex() {
-    local v
-    if android; then v=$(field "$(A status)" ssid); else v=$(val get_network $(field "$(W status)" id) ssid); fi
+    local v b e= h=
+    if android; then
+        v=$(field "$(A status)" ssid)
+        case $v in \"*\") v=${v#\"}; v=${v%\"}
+            for b in $(printf '%s' "$v" | od -An -tx1); do
+                if [ -n "$e" ]; then e=; case $b in 74) b=09;; 6e) b=0a;; 72) b=0d;; esac
+                elif [ $b = 5c ]; then e=1; continue; fi
+                h=$h$b
+            done
+            printf '%s' "$h"; return;;
+        esac
+    else v=$(val get_network $(field "$(W status)" id) ssid); fi
     case $v in
     \"*\") v=${v#\"}; printf '%s' "${v%\"}" | od -An -tx1 | tr -d ' \n';;
     ''|*[!0-9a-fA-F]*) ;;                               # FAIL, nothing: no name known (empty)

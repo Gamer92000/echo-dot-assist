@@ -115,9 +115,9 @@ class Wifi:
     def getConnectionInfo(self): return Info(self)
     def getConfiguredNetworks(self): return list(self.nets)
     def getPrivilegedConfiguredNetworks(self): return list(self.nets)
-    def getScanResults(self, pkg):
-        return [Scan("aa:00:00:00:00:01", 2437, -60, "[WPA2-PSK-CCMP][ESS]", "Home"),
-                Scan("aa:00:00:00:00:02", 5180, -71, "[ESS]", "Café")]
+    scans = [Scan("aa:00:00:00:00:01", 2437, -60, "[WPA2-PSK-CCMP][ESS]", "Home"),
+             Scan("aa:00:00:00:00:02", 5180, -71, "[ESS]", "Café")]
+    def getScanResults(self, pkg): return list(self.scans)
     def startScan(self, settings, ws): self.calls.append("scan")
     def addOrUpdateNetwork(self, c):
         self.calls.append(("add", c.SSID, c.preSharedKey, c.hiddenSSID, sorted(c.allowedKeyManagement)))
@@ -258,6 +258,10 @@ def main():
     out, _, _ = run(w, "status")
     check(out == ["wpa_state=COMPLETED", "id=1", 'ssid="Café"', "ip_address=192.168.1.20", "freq=2437"],
           "status: wpa_cli's shape, address in dotted form")
+    keep = w.net(1).SSID; w.net(1).SSID = '"a\\b\tc"'
+    out, _, _ = run(w, "status")
+    check(out[2] == 'ssid="a\\\\b\\tc"', f"status: the name escaped as wpa_cli's, inside WifiInfo's quotes ({out[2]!r})")
+    w.net(1).SSID = keep
     w.state, w.ip = "FOUR_WAY_HANDSHAKE", 0
     out, _, _ = run(w, "status")
     check(out[0] == "wpa_state=4WAY_HANDSHAKE" and not any(x.startswith("ip_address") for x in out),
@@ -271,6 +275,11 @@ def main():
     check(out == ["bssid / frequency / signal level / flags / ssid",
                   "aa:00:00:00:00:01\t2437\t-60\t[WPA2-PSK-CCMP][ESS]\tHome",
                   "aa:00:00:00:00:02\t5180\t-71\t[ESS]\tCafé"], "scan_results: one row per network")
+    w.scans = [Scan("aa:00:00:00:00:03", 2412, -50, "[ESS]", "a\tb\\c\nd\re"), Scan("aa:00:00:00:00:04", 2412, -40, "[ESS]", "")]
+    out, _, _ = run(w, "scan_results")
+    check(out[1:] == ["aa:00:00:00:00:03\t2412\t-50\t[ESS]\ta\\tb\\\\c\\nd\\re", "aa:00:00:00:00:04\t2412\t-40\t[ESS]\t"],
+          "scan_results: the SSID escaped as wpa_cli's (a tab, a backslash, line ends), the last field (issue #252); hidden: empty")
+    del w.scans
     out, _, _ = run(w, "scan")
     check(out == ["OK"] and w.calls[-1] == "scan", "scan")
     out, _, _ = run(w, "remove", "0")
