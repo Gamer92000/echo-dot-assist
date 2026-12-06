@@ -1396,10 +1396,14 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
         }
     }
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
-    /* A streaming WAV can use a placeholder length. With a fixed length, stop at the end of the data chunk. */
-    int sized_riff = riff_len > 0 && riff_len < 0x7fff0000u;
-    int fixed = data_len < 0x7fff0000u && (data_len > 0 || sized_riff);
-    if (fixed && !data_len) { fprintf(stderr, "media: empty WAV\n"); return -1; }
+    /* Home Assistant's Wyoming TTS streams after a header that describes an empty WAV. A sized RIFF
+     * that includes bytes beyond a zero-length data chunk accounts for trailing chunks, not PCM. */
+    int empty_riff = riff_len > 0 && riff_len < 0x7fff0000u && riff_len != (uint64_t)(body - 8);
+    int fixed = data_len < 0x7fff0000u && (data_len > 0 || empty_riff);
+    if ((fixed && !data_len) || (!fixed && content_len >= 0 && body >= content_len)) {
+        fprintf(stderr, "media: empty WAV\n");
+        return -1;
+    }
     fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
     size_t odd = 0, total = 0, frame = 2 * ch;
@@ -1559,16 +1563,18 @@ static int mp3_xing_at(const unsigned char *p, size_t n, size_t offset, uint32_t
 }
 
 /* The first Layer III frame may declare the complete stream's frame and byte counts. */
-static void mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
+static int mp3_info_frame(const unsigned char *p, size_t n, uint32_t *frames, uint32_t *bytes)
 {
-    if (HDR_GET_LAYER(p) != 1) return;
+    if (HDR_GET_LAYER(p) != 1) return 0;
     size_t side = HDR_TEST_MPEG1(p) ? (HDR_IS_MONO(p) ? 17 : 32) : (HDR_IS_MONO(p) ? 9 : 17);
     /* LAME uses the same offset with or without a CRC. Other encoders may count the CRC. */
     if (mp3_xing_at(p, n, HDR_SIZE + side, frames, bytes) ||
-        (HDR_IS_CRC(p) && mp3_xing_at(p, n, HDR_SIZE + 2 + side, frames, bytes))) return;
+        (HDR_IS_CRC(p) && mp3_xing_at(p, n, HDR_SIZE + 2 + side, frames, bytes))) return 1;
     if (n >= 54 && !memcmp(p + 36, "VBRI", 4)) {
         *bytes = mp3_be32(p + 46); *frames = mp3_be32(p + 50);
+        return 1;
     }
+    return 0;
 }
 
 /* A short clip can meet a trailer before minimp3 has seen enough frames to lock on. */
@@ -1599,7 +1605,13 @@ static int mp3_find_short_chain(const unsigned char *p, size_t n, size_t *prefix
 
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have, long long content_len)
 {
-    struct { struct mp3_input in; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = calloc(1, sizeof *m);
+    struct {
+        struct mp3_input in;
+        mp3dec_t dec;
+        mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME], info_pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+        size_t info_bytes;
+        int info_hz, info_ch;
+    } *m = calloc(1, sizeof *m);
     if (!m) return -1;
     struct mp3_input *input = &m->in;
     memcpy(input->buf, head, have);
@@ -1644,18 +1656,28 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         }
         if (frame) {
             mp3dec_frame_info_t info;
-            if (!mpeg_frames) mp3_info_frame(in + prefix, frame, &declared_frames, &declared_bytes);
+            int is_info = !mpeg_frames && mp3_info_frame(in + prefix, frame, &declared_frames, &declared_bytes);
             int samples = mp3dec_decode_frame(&m->dec, in + prefix, (int)frame, m->pcm, &info);
             if (!m->dec.header[0]) { err = 1; break; }
             mpeg_frames++; mpeg_bytes += frame;
             if (samples > 0) {
-                if (!began) {
-                    fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
-                    if (tts_begin(job, info.hz, info.channels) < 0) { err = 1; break; }
-                    began = 1;
+                size_t bytes = (size_t)samples * info.channels * sizeof *m->pcm;
+                if (is_info) {
+                    /* Keep the same PCM prefix for a real clip, but wait for an audio frame before opening playback. */
+                    memcpy(m->info_pcm, m->pcm, bytes);
+                    m->info_bytes = bytes; m->info_hz = info.hz; m->info_ch = info.channels;
+                } else {
+                    if (!began) {
+                        fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
+                        if (tts_begin(job, info.hz, info.channels) < 0) { err = 1; break; }
+                        began = 1;
+                        if (m->info_bytes && m->info_hz == info.hz && m->info_ch == info.channels &&
+                            feed(job, m->info_pcm, m->info_bytes) < 0) { err = 1; break; }
+                        m->info_bytes = 0;
+                    }
+                    if (feed(job, m->pcm, bytes) < 0) { err = 1; break; }
+                    fed = 1;
                 }
-                if (feed(job, m->pcm, (size_t)samples * info.channels * sizeof *m->pcm) < 0) { err = 1; break; }
-                fed = 1;
             }
             input->offset += prefix + frame;
             input->n -= prefix + frame;
@@ -2405,14 +2427,20 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
      * follow-up to a question has no wake word stage, so it starts at RUN_START there too */
-    int fresh = stt_run ? type == EV_RUN_START : type == EV_WAKE_END;
+    int fresh = stt_run ? type == EV_RUN_START : (type == EV_WAKE_END && !core_local_wake && core_streaming() && !core_muted());
     if (listed(KEY_LAST_HEARD) && (fresh || type == EV_STT_END || type == EV_TTS_START)) {
         if (fresh || type != EV_TTS_START) { state_text(last_heard, sizeof last_heard, type == EV_STT_END ? said : ""); send_setting(KEY_LAST_HEARD); }
         if (fresh || type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }
     }
     switch (type) {
-    case EV_WAKE_END:   abort_unbegun_media(); next_turn_gen(); turn_open = 1; core_remote_wake(); break;
-    case EV_STT_START:  core_set_state(LISTENING); break;
+    case EV_WAKE_END:
+        if (!core_remote_wake()) {
+            if (!stt_run && !turn_open && run_active) abort_run(0);
+            break;
+        }
+        abort_unbegun_media(); next_turn_gen(); turn_open = 1;
+        break;
+    case EV_STT_START:  if (core_streaming()) core_set_state(LISTENING); break;
     case EV_VAD_END:    core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
     case EV_STT_END:    log_private("transcript: %s", text);
         /* "stop" to a ring or music: the run is cancelled, and the word is not put on the screen (what showed goes) */

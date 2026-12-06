@@ -1167,17 +1167,17 @@ static void cut_reply(void)        /* lock held */
 
 /* lock held.  Home Assistant heard the wake word in the stream (-w remote, wake word engine "homeassistant"): what the
  * Echo does on a wake word of its own, the sound, the ring and the front end's utterance state */
-void core_remote_wake(void)
+int core_remote_wake(void)
 {
     /* muted: no stream goes to Home Assistant (mute_update), so none of its detections is ours to act on; one in
      * flight as the mute came starts nothing, no copy for a plugin either (a review of b294fa0, C2) */
-    if (core_local_wake || !atomic_load(&streaming) || core_muted()) return;
+    if (core_local_wake || !core_streaming() || core_muted()) return 0;
     int quiet = 0;
     if (state == SPEAKING) {
         /* The detected wake word opens the next request. The clips already started belong to the previous reply. */
         if (voice == &proto_wyoming) wyoming_cut_reply();
         wake_wait = 0;
-        barge_in = 0; barge_from = 0;
+        barge_in = 0; barge_from = 0; barge_src = 0;
         if (voice_duplex() && !atomic_load(&flush_playback)) {
             /* The duplex client has the microphone through playback and can cut its own reply. */
             fprintf(stderr, "Home Assistant's wake word during the reply: left to the client (-D)\n");
@@ -1196,6 +1196,7 @@ void core_remote_wake(void)
     req_begin(PLUGIN_REQ_HA_WAKE);          /* a plugin's copy from here: what streamed before was no request (3.6) */
     listening(1);
     core_set_state(LISTENING);
+    return 1;
 }
 
 /* Lock held.  Wake word at Home Assistant: once its run is over and the reply plays, a new run (wake word stage) listens
@@ -1683,6 +1684,8 @@ static void mic_stopped(void)
     if (denoise_frames) fprintf(stderr, "denoise: %.1f s of audio took %.0f ms of CPU\n", denoise_frames / 100.0, denoise_ns / 1e6);
     denoise_frames = 0; denoise_ns = 0;
 }
+
+int core_streaming(void) { return atomic_load(&streaming) != 0; }
 
 void core_mic_off(void)
 {
@@ -3235,8 +3238,8 @@ static void *playback_thread(void *arg)
                 core_pipeline_finish();
             } else if (voice == &proto_wyoming && wyoming_last_stop_cut()) {
                 /* The remote wake opened a request that is still in progress. */
-            } else if (state == LISTENING || (state == IDLE && atomic_load(&streaming) &&
-                       (!wyoming_ready || primary_voice_busy()))) {
+            } else if (core_streaming() && (state == LISTENING ||
+                       (state == IDLE && (!wyoming_ready || primary_voice_busy())))) {
                 /* Retain the new capture unless Wyoming is waiting for the passive wake stream to yield. */
             } else if ((!barge_in || barge_src == PLUGIN_REQ_FOLLOW_UP) && voice->voice_busy && voice->voice_busy()) {
                 /* An open Assist turn still has its watchdog. A wake word or button may replace it immediately. */

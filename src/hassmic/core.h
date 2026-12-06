@@ -216,7 +216,8 @@ int  core_ha_keyed(void);                       /* proto->keyed, takes the lock:
 int  core_wake_plugin(char *id, size_t cap);           /* the engine is a plugin: 1 and which; no lock held */
 int  core_wake_problem_held(char *why, size_t cap);     /* the same with the lock held */
 const char *core_wake_refused(void);             /* lock held: why the last core_wake_engine(set) did not take */
-void core_remote_wake(void);                     /* lock held: Home Assistant heard the wake word (WAKE_HA) */
+int  core_remote_wake(void);                     /* lock held: 1 if Home Assistant's wake word opened a request */
+int  core_streaming(void);                       /* microphone capture is streaming to the voice client */
 void core_wake_models_changed(void);         /* not the lock: a model was added, changed or deleted (mww_store.c) */
 /* lock held: ENGINE (a value of the wake_engine setting with words of its own: "microwakeword", "plugin:<id>") with
  * IDS (1 or 2) as its wake words, in their slots: that engine's pick written first, then the setting (saved, told to
