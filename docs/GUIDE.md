@@ -274,14 +274,18 @@ satellite for a few seconds. `-w remote` in [`ARGS`](#hassmicconf) does the same
 ## Several Echos
 
 The Echos compare by how clearly the word stood out of the room's noise. An Echo in a conversation, or ringing, keeps
-the next wake word. With only one Echo there is no delay. The wait delays only the sound and the ring, not what you
-say: the Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a pause.
-How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots and up to
-0.4 s on an Echo Show; the Echo keeps listening meanwhile, and after 0.5 s without an answer it uses its own measure.
+the next wake word. With only one Echo there is no delay. By default the wake sound and listening ring wait for the
+decision. The Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a
+pause. How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots
+and up to 0.4 s on an Echo Show; the Echo keeps listening meanwhile, and after 0.5 s without an answer it uses its own
+measure.
 
 - Only Echos listening for the same word compete: one on "Echo" and one on "Alexa" each answer their own.
 - "Wake word arbitration" on the settings page (on by default) says whether an Echo takes part. Off, it answers every
   wake word itself but stays in the Echos' network, so the settings pages still find it.
+- "Show the ring while choosing an Echo" on the settings page (off by default; not in Kiosk Satellite mode) lights the
+  ring as soon as this Echo hears the wake word, before the Echos have decided. If another Echo answers, this ring goes
+  dark again. Only the Echo that answers plays the wake sound and sends the request.
 - Other satellites (ESP32 and so on) are not part of it. Home Assistant lets the first to report answer, and an Echo
   that comes second just goes quiet instead of flashing an error.
 
@@ -555,7 +559,7 @@ Beyond the README's two figures:
   name, author and a line about it. **Use** sets its animations, only those or all of them (the rest back to
   Amazon's), and applies. A pack travels with its designs: as a `.ringpack` file (Export, Import) or with "Copy
   models". Up to 50 packs; their designs count towards the 100.
-- **Light ring live** (Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5 and Echo 4; settings page, Lights, "Live from Home Assistant", off by default): the
+- **Light ring live** (Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5, Echo 4 and Echo Dot 4; settings page, Lights, "Live from Home Assistant", off by default): the
   Echo draws its ring itself, from Home Assistant, in any colour on any LED, up to 30 pictures a second, and plays your
   designs at once, without Apply. In layers, the lowest first:
   - "Light ring" (the light above) in its exact colour instead of the nearest of the set, fading when it changes
@@ -1303,14 +1307,14 @@ not in the settings file, and a factory reset removes it. The name itself is fix
 a list of your other Echos with their notes and addresses. Pick one and its settings page opens on the page you are on
 (Voice here, Voice there). It lists the Echos the Echos page knows; one that does not answer comes last.
 
-**Speaker gain** (Sound; Echo Dot 2, Echo 2, Echo Dot 3 and Echo Dot 5, and the Echo Show 5 and both Show 8s): for an Echo that is too
+**Speaker gain** (Sound; Echo Dot 2, Echo 2, Echo Dot 3, Echo Dot 5 and Echo Dot 4, and the Echo Show 5 and both Show 8s): for an Echo that is too
 quiet at full volume. It raises the analog gain in front of the speaker (Echo Dot 2 and Echo 2: the codec's "HP Driver
 Gain", +0 to +12 dB over stock; Echo Dot 3: the amplifier's output level, +0 to +2 dB, all it has above where Amazon
 leaves it; Echo Show 5: the codec's line out, +0 to +12 dB in steps of 1.5 dB, each dB set going to the nearest step; Echo Show 8 1st gen:
 the same, and down to −6 dB, since it is loud at full volume already; Echo Show 8 2nd gen: the amplifier's digital
 volume, +0 to +9 dB in steps of 0.5 dB, the top kept below where bass distorts; Echo Show 5 2nd gen: it depends on the
 amplifier in that unit: as the Show 5 with Realtek's codec, +0 to +4 dB with TI's, +0 to +6 dB with Maxim's; Echo Dot 5: its
-Maxim amplifier, +0 to +6 dB), so everything the
+Maxim amplifier, +0 to +6 dB; Echo Dot 4: the same on units with that amplifier, +0 to +4 dB on those with TI's), so everything the
 speaker plays gets louder at every volume step; the 3.5 mm jack and Bluetooth speakers keep their level. Owners of an
 Echo Dot 2 found +6 dB loud and clean at full volume; speakers differ, though (some Dot 2s are much louder than others
 at the same gain), so raise it a step at a time and lower it at the first crackle: loud music near full volume

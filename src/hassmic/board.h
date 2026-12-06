@@ -65,6 +65,11 @@ struct board {
      * hassmic those files (device.conf LED_FRAME lists them).  NULL: none */
     const char *ring_led_color;
     const char *const *ring_led_power;
+    /* Where the model is built with one of several LED drivers (the Echo Dot 4: lp5036, is31fl3246 or aw21036, which
+     * U-Boot enables by what it finds), their names in the order stock's HAL tries them, {NULL}-terminated:
+     * ring_led_color then has a %s for the name before its %d, the first whose LED 0 is there is the one, and the
+     * brightness file's tables are that driver's (ringlive.c).  NULL: ring_led_color names one */
+    const char *const *ring_led_chips;
     /* The speaker's volume curve: dB under volume 100 at volumes 0..100, each `at` above the last (tests/unit/volcurve_test.c
      * checks it: the same one twice divides by 0), {-1} after the last (volcurve.c: separate volumes turn each kind down
      * by it, even volume steps put the mixer on its points).  Required, never NULL: every model has its own, measured on
@@ -143,6 +148,7 @@ extern const struct board board;
 /* volcurve.c: the Echo Dot 2's curve, measured there; the stand-in for a model whose own is not measured yet */
 extern const struct board_vol board_vol_dot2[];
 extern const struct board_vol board_vol_laser[];
+extern const struct board_vol board_vol_brownie[];
 /* volcurve.c: board.volume_curve at volume v (clamped to 0..100): dB under volume 100 */
 float board_vol_db(int v);
 int   board_vol_at(float db);           /* the lowest of the curve's points at least that loud (volcurve.c) */
