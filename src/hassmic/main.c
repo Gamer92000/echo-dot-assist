@@ -2086,7 +2086,7 @@ static void *afe_thread(void *arg)
 static int afe_start(int simulated)                 /* capture thread: 1 = a reading runs */
 {
     pthread_t t;
-    if (atomic_load(&afe_busy)) { fprintf(stderr, "wake: the front end's last reading still runs, no score from it\n"); return 0; }
+    if (atomic_load(&afe_busy)) { fprintf(stderr, "wake: the front end's last reading still runs, none for this wake word\n"); return 0; }
     /* SIGUSR1's wake word has no place on the front end's clock; on the PC HASSMIC_FAKE_AFE plays one (audio_file.c) */
     if ((simulated && !getenv("HASSMIC_FAKE_AFE")) || !wake_afe_times(&afe_ts, &afe_te)) return 0;
     atomic_store(&afe_busy, 1);
@@ -2587,7 +2587,7 @@ static void claim(const char *kw, int score, int prio, uint64_t end)   /* captur
     arb_due = due; arb_from = end;
 }
 
-/* No round to score: arbitration off, or no other Echo.  The front end still gets the wake word's place, as stock does
+/* No round to score: arbitration off, no other Echo, or Kiosk Satellite mode (loudness, not the energies).  The front end still gets the wake word's place, as stock does
  * after every wake word, because only then does it report the talker's beam (beam_index; issue #22).  Measured on a
  * Dot 3 alone: without it BeamDirection stayed at the one beam reported at the first wake word after boot (143 reads
  * over 90 s, 3 wake words from opposite sides); each reading by hand gave a beam_index event (5, 3, 3).  Not waited
@@ -2616,6 +2616,7 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
     pthread_mutex_lock(&core_lock); char kw[64]; wake_phrase_bare(kw, sizeof kw); pthread_mutex_unlock(&core_lock);
     /* Kiosk Satellite mode: their loudness, not the front end's energies (whose time only the window would pay for) */
     if (arb_mode(-1) == ARB_KIOSK) {
+        afe_beam(simulated);                        /* the talker's beam all the same (issue #22) */
         int score = kiosk_score(end, simulated);
         if (score == INT_MIN) { fprintf(stderr, "arbitration: less than 3 s heard, answers without a claim\n"); trigger(0, end); return; }
         claim(kw, score, prio, end);

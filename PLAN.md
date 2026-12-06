@@ -186,7 +186,7 @@ Run in this order. Each step says what it proves.
       (`LASP_CMD_SET_WAKEWORD_METADATA`, then a read of `LASP_CMD_REQUEST_ARBITRATION_JSON`), which hassmic did only in
       an arbitration round. Without a peer BeamDirection was -1 after boot, then 1 for good (143 reads over 90 s, three
       wake words from opposite sides, no lasp event). The two commands by hand: a `beam_index` each (5, 3, 3), the
-      mixer logging "Selected Beam Number" and "SNR at WW". Now also without a round (`afe_beam`, not waited for:
+      mixer logging "Selected Beam Number" and "SNR at WW". Now also without a round and in Kiosk mode (`afe_beam`, not waited for:
       `ring_tick` turns the open ring ~150 ms later); the ring then followed the talker. The four microphones
       recorded raw from TDM_Capture (mixer stopped, 4 ch S32 16 kHz) were all alive, within 1.6 dB.
 - [x] Buttons: `getevent -l /dev/input/event3` works beside `acebuttond`; volume keys not handled twice — volume, action and mute buttons verified; mute comes from `/dev/input/event1`
