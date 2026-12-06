@@ -23,6 +23,8 @@ static int client = -1;
 /* Lock held. More than one closed clip can await playback, even after its client disconnects. */
 static int reply_open;                         /* between audio-start and audio-stop */
 static unsigned reply_stops, discard_stops;    /* queued stops, and the leading stops whose clips were discarded */
+static unsigned cut_stops;                     /* clips already started when the remote wake word was heard */
+static int last_stop_cut;
 static pthread_cond_t reply_done = PTHREAD_COND_INITIALIZER;      /* wait with core_lock */
 static unsigned reply_frame;                    /* PCM bytes across all channels */
 static uint32_t allowed_peer;
@@ -63,17 +65,24 @@ static void audio(const void *pcm, size_t len)
 
 static void played(void)
 {
+    last_stop_cut = 0;
     if (!reply_stops) return;
     reply_stops--;
+    if (cut_stops) { cut_stops--; last_stop_cut = 1; }
     if (!discard_stops) send_event("played", NULL, NULL, 0);
     else if (!--discard_stops) pthread_cond_signal(&reply_done);
 }
 
 int wyoming_reply_active(void) { return (reply_open || reply_stops) && !discard_stops; }
 int wyoming_discarding(void) { return discard_stops != 0; }
+void wyoming_cut_reply(void) { cut_stops = reply_stops + (unsigned)reply_open; }
+void wyoming_clear_cut(void) { cut_stops = 0; last_stop_cut = 0; }
+int wyoming_last_stop_cut(void) { return last_stop_cut; }
+int wyoming_cutting(void) { return cut_stops != 0; }
 
 int wyoming_discard_reply(void)
 {
+    wyoming_clear_cut();
     if (!reply_open && !reply_stops) return 0;
     if (discard_stops) return 1;
     int needs_stop = reply_open;

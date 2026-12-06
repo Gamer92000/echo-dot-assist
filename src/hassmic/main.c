@@ -1145,27 +1145,22 @@ void core_remote_wake(void)
      * flight as the mute came starts nothing, no copy for a plugin either (a review of b294fa0, C2) */
     if (core_local_wake || !atomic_load(&streaming) || core_muted()) return;
     int quiet = 0;
-    if (state == SPEAKING && voice_duplex() && !atomic_load(&flush_playback)) {
-        /* -D: the client has the microphone through the reply and cuts its reply itself, as with a wake word heard here
-         * (trigger): the reply is left to it, and no wake sound goes over it.  But it is a request from here on, as
-         * the client said: the ring, listening mode and a plugin's copy begin.  The reply's audio-stop (Q_STOP) ends
-         * nothing then (wake_cut), as after a cut: the request goes on.  Until a review of c4ace24 (F3) this took the
-         * cut below, which flushed the client's reply under it */
-        fprintf(stderr, "Home Assistant's wake word during the reply: left to the client (-D)\n");
-        wake_cut = 1; wake_wait = 0;
+    if (state == SPEAKING) {
+        /* The detected wake word opens the next request. The clips already started belong to the previous reply. */
+        if (voice == &proto_wyoming) wyoming_cut_reply(); else wake_cut = 1;
+        wake_wait = 0;
         barge_in = 0; barge_from = 0;
-        quiet = 1;
-    } else if (state == SPEAKING) {
-        /* During a reply (wake_listen): cut it.  This run goes on as the request, so the words Home Assistant buffered
-         * after the wake word are not lost, and it listens from now on, not once playback has stopped: Home Assistant's
-         * STT_START, VAD end and RUN_END may all come before the cut's Q_STOP, and have to find the request's states.
-         * The reply's follow-up (continue_conversation) or a button that was cutting it already: this is the request now */
-        fprintf(stderr, "barge-in\n");
-        wake_cut_ms = mono_ms();
-        wake_cut = 1; wake_wait = 0;
-        barge_in = 0; barge_from = 0;
-        atomic_store(&flush_playback, 1);
-        if (voice->reply_cut) voice->reply_cut();
+        if (voice_duplex() && !atomic_load(&flush_playback)) {
+            /* The duplex client has the microphone through playback and can cut its own reply. */
+            fprintf(stderr, "Home Assistant's wake word during the reply: left to the client (-D)\n");
+            quiet = 1;
+        } else {
+            /* Start listening now so STT_START, VAD end and RUN_END can reach the request before the cut's Q_STOP. */
+            fprintf(stderr, "barge-in\n");
+            wake_cut_ms = mono_ms();
+            atomic_store(&flush_playback, 1);
+            if (voice->reply_cut) voice->reply_cut();
+        }
     }
     run_wake = 1;
     run_source = PLUGIN_REQ_HA_WAKE;
@@ -1752,6 +1747,7 @@ void core_link_pause(void)
     connected = 1; primary_ready = 0; satellite_running = 0; link_paused = 1;
     barge_in = 0; barge_from = 0; barge_src = 0;
     wake_wait = 0; wake_cut = 0;
+    wyoming_clear_cut();
     if (atomic_load(&streaming)) {
         req_ending(PLUGIN_REQEND_LINK_LOST);
         core_mic_off();
@@ -2931,6 +2927,9 @@ static void *playback_thread(void *arg)
             if (voice->played) voice->played();      /* also without a client: modules reset their state here */
             if (voice == &proto_wyoming && (wyoming_discarding() || wyoming_reply_active())) {
                 /* A queued reply or flush can span several clips. The last stop owns the pipeline boundary. */
+                /* The remote wake's cut ends at its last clip, so a newer reply may play. */
+                if (!wyoming_discarding() && wyoming_last_stop_cut() && !wyoming_cutting() && !barge_in)
+                    atomic_store(&flush_playback, 0);
                 pthread_mutex_unlock(&core_lock);
                 break;
             }
@@ -2938,8 +2937,9 @@ static void *playback_thread(void *arg)
             if (atomic_exchange(&wyoming_draining, 0)) {
                 wake_cut = 0;
                 core_pipeline_finish();
-            } else if (wake_cut) wake_cut = 0;       /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
-            else if (!cut && voice->voice_busy && voice->voice_busy()) {
+            } else if (wake_cut || (voice == &proto_wyoming && wyoming_last_stop_cut())) {
+                wake_cut = 0;                      /* the remote wake opened a request that is still in progress */
+            } else if (!cut && voice->voice_busy && voice->voice_busy()) {
                 /* The streamed reply can finish before Assist sends its follow-up and RUN_END. Keep the timeout active. */
                 core_set_state(THINKING);
             } else core_pipeline_finish();

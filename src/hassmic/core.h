@@ -81,6 +81,10 @@ int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer'
 int wyoming_reply_active(void);                 /* lock held: a reply is streaming or playing to completion */
 int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */
 int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
+void wyoming_cut_reply(void);                   /* lock held: remote wake cuts the clips already started */
+void wyoming_clear_cut(void);                   /* lock held: forget the cut when its request ends */
+int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
+int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 void esphome_turn_timeout(void);                /* lock held: release the turn reservation while Assist finishes */
 

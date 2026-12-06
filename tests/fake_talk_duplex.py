@@ -256,6 +256,34 @@ async def consecutive_replies():
     print("ok   Wyoming: two consecutive clips play in full and each returns played")
 
 
+async def dual_queued_remote_wake():
+    with echo("-Y", "127.0.0.1", "-D", "-w", "remote") as (_, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            pcm = b"\1\0" * (RATE // 2)
+            start = AudioStart(rate=RATE, width=2, channels=1).event()
+            chunk = AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event()
+            await client.write_event(start)
+            await client.write_event(chunk)
+            await client.write_event(AudioStop().event())
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first reply did not play"
+
+            await client.write_event(Detection(name="alexa").event())
+            await client.write_event(start)
+            await client.write_event(chunk)
+            await client.write_event(AudioStop().event())
+            for _ in range(2):
+                await receive(client, "played", reject="run-pipeline")
+            assert os.path.getsize(play) == 2 * len(pcm), "the two clips did not play in full"
+            assert logged(log, "state: speaking -> listening"), "the detection missed the first clip"
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+            await receive(client, "audio-chunk")
+            assert logged(log, "state: speaking -> idle"), "the second clip kept the pipeline open"
+    print("ok   -Y -D: a detection in the first clip leaves the second clip free to end the turn")
+
+
 async def paused_playback(secondary):
     with echo(*wyoming_args(duplex=False, secondary=secondary), "-w", "remote") as (_, play, _):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
@@ -811,6 +839,7 @@ async def main():
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
+    await dual_queued_remote_wake()
     await paused_playback(secondary=False)
     await paused_playback(secondary=True)
     await pause_standalone_reply(duplex=False)
