@@ -436,8 +436,8 @@ async def receive(client, event_type, *, reject=None, timeout=5):
 
 
 @contextlib.asynccontextmanager
-async def esphome_voice(stops=None, *, respond_start=None):
-    client = APIClient("127.0.0.1", PORT, None)
+async def esphome_voice(stops=None, *, respond_start=None, port=PORT):
+    client = APIClient("127.0.0.1", port, None)
     await client.connect(login=True)
     starts = asyncio.Queue()
     audio = bytearray()
@@ -1043,13 +1043,19 @@ async def esphome_announcement_routing():
     print("ok   ESPHome: busy rejections and successful announcements go to their own requesters")
 
 
-async def esphome_announcement_feed_failures():
+@contextlib.contextmanager
+def pcm_queue_fault_env():
     with tempfile.TemporaryDirectory() as tmp:
         shim = os.path.join(tmp, "pcm_queue_fault.so")
         subprocess.run(["cc", "-shared", "-fPIC", os.path.join(ROOT, "tests", "pcm_queue_fault.c"),
                         "-o", shim, "-ldl"], check=True)
+        yield {"LD_PRELOAD": shim}
+
+
+async def esphome_announcement_feed_failures():
+    with pcm_queue_fault_env() as env:
         for extension in ("wav", "mp3"):
-            with echo("-P", "esphome", extra_env={"LD_PRELOAD": shim}) as (_, play, log), media_server() as base:
+            with echo("-P", "esphome", extra_env=env) as (_, play, log), media_server() as base:
                 async with esphome_voice() as (ha, starts, _):
                     result = await ha.send_voice_assistant_announcement_await_response(
                         base + "/failure." + extension, 5, start_conversation=True)
@@ -1140,11 +1146,48 @@ async def dual_streamed_follow_up():
     print("ok   -Y: a streamed reply keeps ESPHome voice through RUN_END and its follow-up")
 
 
-async def esphome_thinking_timeout(secondary, early_button=False):
+async def failed_assist_reply(feed_failure):
+    with (pcm_queue_fault_env() if feed_failure else contextlib.nullcontext()) as env, \
+            echo("-Y", "127.0.0.1", extra_env=env) as (proc, play, log), media_server() as base:
+        if not feed_failure: os.mkdir(play)              # fail to open the file-backed speaker
+        async with esphome_voice() as (ha, starts, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/reply.wav"})
+            await sync(ha)
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            assert not logged(log, "voice: wyoming", secs=0), "Wyoming did not defer for the Assist turn"
+
+            follow_up = {"continue_conversation": "1"}
+            if feed_failure:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, follow_up)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                assert await until(lambda: logged(log, "test: failed PCM spool write", secs=0))
+            else:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+                assert await until(lambda: logged(log, "speaking -> thinking", secs=0)), "playback did not complete before INTENT_END"
+                assert logged(log, "play: open 48000 Hz x1 failed", secs=0)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, follow_up)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await sync(ha)
+
+            assert await until(lambda: logged(log, "voice: wyoming", secs=0) or not starts.empty(), timeout=1)
+            assert starts.empty(), "failed Assist playback started a follow-up"
+            assert logged(log, "voice: wyoming", secs=0), "failed Assist playback kept voice"
+            assert not os.path.isfile(play) or not os.path.getsize(play), "the failed reply wrote PCM"
+            proc.send_signal(signal.SIGUSR1)
+            await receive(client, "run-pipeline")
+    order = "a queue failure after INTENT_END" if feed_failure else "a speaker-open failure before INTENT_END"
+    print(f"ok   -Y: {order} gives voice to Wyoming without an Assist follow-up")
+
+
+async def esphome_thinking_timeout(secondary, early_button=False, port=PORT):
     args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
-    with echo(*args) as (proc, play, log), media_server() as base:
+    with echo(*args, "-W", "0", port=port) as (proc, play, log), media_server() as base:
         stops = []
-        async with esphome_voice(stops) as (ha, starts, audio):
+        async with esphome_voice(stops, port=port) as (ha, starts, audio):
             proc.send_signal(signal.SIGUSR1)
             assert await asyncio.wait_for(starts.get(), 5) == 1
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
@@ -1600,8 +1643,9 @@ async def main():
     await esphome_announcement_playback_failure()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
-    await esphome_thinking_timeout(secondary=False)
-    await esphome_thinking_timeout(secondary=True)
+    await failed_assist_reply(feed_failure=True)
+    await failed_assist_reply(feed_failure=False)
+    await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4), esphome_thinking_timeout(secondary=True))
     await esphome_thinking_timeout(secondary=True, early_button=True)
     await dual_mute_during_startup()
     await dual()

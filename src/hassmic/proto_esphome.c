@@ -196,6 +196,7 @@ static unsigned char start_buf[96];
 static struct pb queued_start;
 static int turn_open;                   /* lock held: an Assist request, including the time after a streamed reply plays */
 static int tts_expected;                /* lock held: this run already requested its reply audio */
+static int tts_failed;                  /* lock held: this run's reply cannot open a follow-up */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
                                          * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
                                          * PR #195 it was: the new run was stopped and asked for again, two starts each time */
@@ -203,6 +204,7 @@ static int stt_run;                     /* lock held: the run asked for starts a
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[1024];              /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
+static int media_is_reply;              /* lock held: playback belongs to an Assist turn */
 static int announce_fd = -1;            /* lock held: connection that requested the announcement */
 static int announce_ok;                 /* lock held: the media itself reached the playback queue */
 static void announce_done(void);
@@ -1161,6 +1163,7 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
 
 struct media_job {
     char url[2][1024]; int announce, start_conversation, media;     /* media: play_media, at the main volume */
+    int is_reply;
     int announce_fd;                    /* lock held: the requester, or -1 if disconnected */
     int fd, aborted;                    /* lock held.  aborted: let go of by cancel() or media_stop_early(), which set
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
@@ -1180,6 +1183,12 @@ static void finish_announcement(int success)
     send_announce_finished(announce_fd, success);
     announcing = 0; announce_fd = -1; announce_ok = 0;
     announce_done();
+}
+
+static void reply_failed(void)
+{
+    tts_failed = 1;
+    core_cancel_follow_up();
 }
 
 static void send_mp_state(void)         /* lock held */
@@ -1346,12 +1355,13 @@ static void *media_thread(void *arg)
         return NULL;
     }
     if (media_cur == job) media_cur = NULL;
+    if (!ok && job->is_reply) reply_failed();
     if (job->announce) {
         announce_ok = ok;
         if (job->start_conversation && ok) core_restart_after();
         if (!began) finish_announcement(0);
     }
-    if (!began) { media_playing = 0; send_mp_state(); atomic_store(&media_busy, 0); core_pipeline_finish(); }
+    if (!began) { media_is_reply = 0; media_playing = 0; send_mp_state(); atomic_store(&media_busy, 0); core_pipeline_finish(); }
     else {
         if (!ok) core_tts_flush();
         core_tts_end();                 /* played() below finishes the job once the audio is out */
@@ -1366,7 +1376,11 @@ static void *media_thread(void *arg)
 static void media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media, int resp_fd)
 {
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
-    if (!job) { if (announce) send_announce_finished(resp_fd, 0); return; }
+    if (!job) {
+        if (is_reply) reply_failed();
+        if (announce) send_announce_finished(resp_fd, 0);
+        return;
+    }
     if (!core_voice_is(&proto_esphome) || atomic_exchange(&media_busy, 1)) {
         log_private("media: busy, dropped %s", url1);
         if (announce) send_announce_finished(resp_fd, 0);
@@ -1376,17 +1390,19 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->fd = -1;
     job->announce_fd = announce ? resp_fd : -1;
+    job->is_reply = is_reply;
     media_cur = job;
     announcing = announce; announce_fd = job->announce_fd; announce_ok = 0;
-    media_playing = 1; send_mp_state();
+    media_is_reply = is_reply; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
     log_private("media: %s%s", announce ? "announce " : "", url1);
     int error = pthread_create(&t, NULL, media_thread, job);
     if (!error) { pthread_detach(t); return; }
     fprintf(stderr, "media: could not start fetch: %s\n", strerror(error));
+    if (is_reply) reply_failed();
     if (announce) finish_announcement(0);
-    media_cur = NULL; media_playing = 0; send_mp_state();
+    media_cur = NULL; media_is_reply = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
     free(job);
     core_pipeline_finish();
@@ -1658,7 +1674,7 @@ static void fail_refused_start(void)
 static void start(void)
 {
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
-    tts_expected = 0; tts_url[0] = 0;
+    tts_expected = 0; tts_failed = 0; tts_url[0] = 0;
     if (cancelled == CANCEL_YIELDED) {
         cancelled = CANCEL_RESTARTING;
         core_expect_abort();
@@ -1720,7 +1736,7 @@ static void cancel(void)
         media_cur->aborted = 1;
         if (media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
         media_cur = NULL;                                     /* the thread frees it; the slot is free now, not when it notices */
-        media_playing = 0; send_mp_state();
+        media_is_reply = 0; media_playing = 0; send_mp_state();
         atomic_store(&media_busy, 0);
     }
 }
@@ -1743,7 +1759,13 @@ static void reply_cut(void)
 
 static void played(int ok)
 {
-    if (announcing) finish_announcement(ok && announce_ok);
+    int succeeded = ok && (!announcing || announce_ok) && !core_tts_flushing();
+    if (!succeeded) {
+        if (media_is_reply || turn_open) tts_failed = 1;
+        core_cancel_follow_up();
+    }
+    if (announcing) finish_announcement(succeeded);
+    media_is_reply = 0;
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
     if (!turn_open) tts_expected = 0;           /* a late TTS_END for an open turn must not fetch the same reply again */
@@ -1782,6 +1804,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     if (type == EV_RUN_START) {
         cancelled = CANCEL_NONE; core_clear_abort();
         error_ended = 0; run_active = 1; run_confirmed = 1; turn_open = stt_run;
+        tts_failed = 0;
     }
     if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
@@ -1803,7 +1826,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         screen_words(SCREEN_WORDS_HEARD, said);
         plugin_request_text(PLUGIN_TEXT_HEARD, said);      /* request.text (3.6): what passed core_transcript, as the screen has it */
         core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
-    case EV_INTENT_END: if (cont) core_restart_after(); break;
+    case EV_INTENT_END: if (cont && !tts_failed) core_restart_after(); break;
     case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said); break;
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
@@ -1812,7 +1835,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
-        run_active = 0; run_confirmed = 0; turn_open = 0;
+        run_active = 0; run_confirmed = 0; turn_open = 0; tts_failed = 0;
         if (!atomic_load(&media_busy) && core_state() != SPEAKING) {
             tts_expected = 0;
             core_pipeline_finish();
@@ -1825,12 +1848,13 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
-            run_confirmed = 0; cancelled = CANCEL_WAITING; core_run_over(); break;
+            run_confirmed = 0; tts_failed = 0; cancelled = CANCEL_WAITING; core_run_over(); break;
         }
         /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
         int was_restarting = cancelled == CANCEL_RESTARTING;
         int was_run = run_active, was_confirmed = run_confirmed, was_turn = turn_open, was_tts = tts_expected;
-        run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0;
+        int was_failed = tts_failed;
+        run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
          * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
@@ -1848,6 +1872,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
         if (!error_ended) {
             run_active = was_run; run_confirmed = was_confirmed; turn_open = was_turn; tts_expected = was_tts;
+            tts_failed = was_failed;
             /* A live speech turn can wait for its own RUN_START. A passive wake run relies on RUN_END to retry. */
             if (was_restarting && stt_run) break;
         }
@@ -1906,7 +1931,7 @@ static void media_stop_early(void)
     if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
-    media_playing = 0; send_mp_state();
+    media_is_reply = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
     core_pipeline_finish();
 }
@@ -2243,7 +2268,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             start_in_flight = 0; start_queued = 0;
         }
         va_fd = sub ? reply_fd : -1;
-        if (!sub) { run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; }
+        if (!sub) { run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed = 0; }
         core_link(1, sub);
     } break;
     case VA_RESPONSE: {
@@ -2431,7 +2456,7 @@ done:
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
     if (va_fd == fd) {                 /* the voice assistant's client left: pipelines end */
         va_fd = -1; start_in_flight = 0; start_queued = 0;
-        run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0;
+        run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; tts_failed = 0;
         core_link(n > 0, 0);
     } else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);

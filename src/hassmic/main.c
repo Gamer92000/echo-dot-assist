@@ -1706,6 +1706,13 @@ void core_restart_after(void)
     barge_in = 1; barge_from = 0; barge_src = PLUGIN_REQ_FOLLOW_UP;
 }
 
+void core_cancel_follow_up(void)
+{
+    if (barge_in && barge_src == PLUGIN_REQ_FOLLOW_UP) {
+        barge_in = 0; barge_from = 0; barge_src = 0;
+    }
+}
+
 /* Only at a pipeline boundary: an open Assist turn, its follow-up or pending audio still belongs to ESPHome. */
 static int primary_voice_busy(void) { return barge_in || (proto->voice_busy && proto->voice_busy()); }
 
@@ -3197,9 +3204,7 @@ static void *playback_thread(void *arg)
             cut_reopen = 0; play_rate = 0;
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
-            if (!clip_ok && barge_in && barge_src == PLUGIN_REQ_FOLLOW_UP) {
-                barge_in = 0; barge_from = 0; barge_src = 0;
-            }
+            if (!clip_ok) core_cancel_follow_up();
             if (voice->played) voice->played(clip_ok);      /* also without a client: modules reset their state here */
             clip_ok = 1;
             if (!wyoming_reply_open()) duplex_paused = 0;

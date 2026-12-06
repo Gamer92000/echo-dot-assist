@@ -129,6 +129,7 @@ int  core_mic_denoise(int set);                 /* noise reduction on what the p
 void core_pipeline_finish(void);
 int  core_follow_up(void);                       /* the pipeline being started answers a question: no wake word stage, even with -w remote */
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
+void core_cancel_follow_up(void);                /* lock held: drop a conversation follow-up queued by the server */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
 void core_expect_abort(void);                    /* lock held: absorb one error from an aborted run */
