@@ -12,6 +12,7 @@
  *     -z port  Sendspin player port (default 28928, 0 = off)
  *     -T       print the Sendspin pairing token (paste it into Music Assistant to pair) and exit
  *     -Y ip[/mask]  keep ESPHome and offer Wyoming to this IPv4 host or network
+ *     -y local|remote  override wake detection for Wyoming
  *     -L no LED ring   -E no earcon on wake   -V leave the volume buttons alone   -S print the avahi service file and exit
  *
  * Default ports 26053 (ESPHome) and 16700 (Wyoming): the stock firewall only admits inbound TCP 16384-32767.
@@ -244,7 +245,8 @@ static int duplex;
 static int duplex_paused;                            /* lock held: mute or pause interrupted duplex capture during a reply */
 static int wyoming_secondary;
 static uint32_t wyoming_net, wyoming_mask;
-int core_local_wake = 1, core_port, core_sendspin_port = 28928;       /* 0 = Sendspin off */
+static int wyoming_local_wake = -1;                 /* inherit the primary setting unless -y is given */
+int core_local_wake = 1, core_port, core_sendspin_port = 28928;       /* primary's wake mode; 0 = Sendspin off */
 static const struct proto *proto = &proto_esphome;   /* management and the primary listener */
 static const struct proto *voice = &proto_esphome;   /* lock held: the voice and TTS owner */
 
@@ -530,13 +532,16 @@ static char wake_eng_name[3 + PS_MAX + 1][8 + PS_ID_MAX];
 static const char *wake_eng_names[3 + PS_MAX + 1];
 static int wake_eng_n;                              /* the engine setting's values (core_wake_engines) */
 static const char *wake_m_arg;                      /* -m */
-static int wake_cmdline_remote;                     /* -w remote: hassmic.conf decides, not the settings page */
-int core_wake_engine_forced(void) { return wake_cmdline_remote; }
+static const char *wake_cmdline;                    /* the option that fixes the primary wake mode */
+int core_wake_engine_forced(void) { return wake_cmdline != NULL; }
 static int wake_next = -1;                          /* asked for, takes effect with the restart */
 static const char *wake_refused = "";
 static atomic_int wake_switch;                      /* capture thread: load the active ones */
 static char wake_loaded[WAKE_SLOTS][64];            /* under core_lock: the names of the ones loaded, by slot ("": none) */
 static char wake_phrase[64];                        /* under core_lock: the one that started the run ("": the first) */
+
+int core_wyoming_local_wake(void) { return wyoming_local_wake < 0 ? core_local_wake : wyoming_local_wake; }
+static int local_engine_needed(void) { return core_local_wake || wyoming_local_wake == 1; }
 
 static const char *models_dir(void) { const char *e = getenv("HASSMIC_MODELS"); return e ? e : "/data/local/hassmic/models"; }
 static const char *wake_word_path(void)
@@ -731,7 +736,7 @@ static int wake_plug_index(void)       /* lock held: the chosen plugin's place a
 int core_wake_plugin(char *id, size_t cap)
 {
     pthread_mutex_lock(&core_lock);
-    int r = core_local_wake && wake_engine == WAKE_PLUGIN && wake_plug[0];
+    int r = local_engine_needed() && wake_engine == WAKE_PLUGIN && wake_plug[0];
     snprintf(id, cap, "%s", r ? wake_plug : "");
     pthread_mutex_unlock(&core_lock);
     return r;
@@ -754,7 +759,7 @@ int core_wake_problem_held(char *why, size_t cap)
     char id[PS_ID_MAX], w[160], none[1]; int st;
     if (!why) { why = none; cap = sizeof none; }
     if (cap) why[0] = 0;
-    snprintf(id, sizeof id, "%s", core_local_wake && wake_next < 0 && wake_engine == WAKE_PLUGIN ? wake_plug : "");
+    snprintf(id, sizeof id, "%s", local_engine_needed() && wake_next < 0 && wake_engine == WAKE_PLUGIN ? wake_plug : "");
     if (!id[0]) return 0;
     st = plugin_wake_state(id);
     if (st == PLUGIN_WAKE_UP && plugin_wake_listening(id)) return 0;
@@ -792,7 +797,7 @@ void core_wake_plugin_changed(const char *id)
     if (!atomic_load(&wake_set_up)) return;
     pthread_mutex_lock(&core_lock);
     wake_engines_scan();
-    if (core_local_wake && wake_engine == WAKE_PLUGIN && !strcmp(id, wake_plug)) {
+    if (local_engine_needed() && wake_engine == WAKE_PLUGIN && !strcmp(id, wake_plug)) {
         char act[WAKE_SLOTS][64]; int na = n_wake_words ? n_act : 0;
         nb = n_wake_words; listed = wake_listed; up = wake_plug_up;
         for (int i = 0; i < nb; i++) snprintf(before[i], sizeof before[0], "%s|%s", wake_words[i].id, wake_words[i].name);
@@ -840,8 +845,10 @@ int core_wake_engine(int set)
     if (!wake_eng_n) wake_engines_scan();
     if (set >= wake_eng_n) return cur;
     wake_refused = "";
-    if (wake_cmdline_remote) {
-        wake_refused = "hassmic.conf starts the satellite with -w remote: take that out of ARGS first";
+    if (wake_cmdline) {
+        static char why[120];
+        snprintf(why, sizeof why, "hassmic.conf starts the satellite with %s: take that out of ARGS first", wake_cmdline);
+        wake_refused = why;
         fprintf(stderr, "wake word: %s\n", wake_refused); return cur;
     }
     /* 3.3's partner, the second of the two refused: a wake word plugin nobody vouches for does not become the engine
@@ -1035,6 +1042,14 @@ static void listening(int on) { listen_pipe = on; listening_apply(); }
  * send per listening plugin that never waits (plugin.c) */
 static int req_open, req_why;
 static int barge_src;                               /* lock held: what the run after a cut reply is (core_pipeline_finish) */
+/* Lock held: protocol transitions decide whether an on-device detection is wanted for voice. */
+static int voice_local_wake(void) { return voice == &proto_wyoming ? core_wyoming_local_wake() : core_local_wake; }
+static uint64_t wake_mode_since;                    /* sample clock when voice last changed wake modes */
+static int local_wake_current(uint64_t end)
+{
+    return voice_local_wake() && (!wake_mode_since || end > wake_mode_since);
+}
+
 static void req_begin(int source)
 {
     /* muted, no microphone audio leaves the Echo (mute_update): no run starts then (pipeline_start, core_remote_wake),
@@ -1042,7 +1057,7 @@ static void req_begin(int source)
     if (core_muted()) return;
     if (req_open) { req_open = 0; plugin_request_end(PLUGIN_REQEND_CANCELLED); }      /* (none overlaps: never) */
     req_open = 1; req_why = 0;
-    plugin_request_start(source, source == PLUGIN_REQ_WAKE_WORD ? kw_slot : 0, core_wake_phrase());
+    plugin_request_start(source, source == PLUGIN_REQ_WAKE_WORD ? kw_slot : 0, voice_local_wake() ? core_wake_phrase() : "");
 }
 static void req_ending(int why) { if (req_open && !req_why) req_why = why; }
 static void req_end(void)
@@ -1125,7 +1140,7 @@ static void pipeline_start(uint64_t from, int source)
     voice->start();
     if (!satellite_running || voice != owner) return;
     atomic_store(&streaming, 1);
-    int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
+    int listen_now = voice_local_wake() || follow_up;   /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
     else plugin_request_none();                          /* (its texts are no request's until its wake word) */
     if (listen_now) core_lead_in(mic_out);     /* ahead of the capture thread's first block: it needs the lock */
@@ -1172,7 +1187,7 @@ int core_remote_wake(void)
 {
     /* muted: no stream goes to Home Assistant (mute_update), so none of its detections is ours to act on; one in
      * flight as the mute came starts nothing, no copy for a plugin either (a review of b294fa0, C2) */
-    if (core_local_wake || !core_streaming() || core_muted()) return 0;
+    if (voice_local_wake() || !core_streaming() || core_muted()) return 0;
     int quiet = 0;
     if (state == SPEAKING) {
         /* The detected wake word opens the next request. The clips already started belong to the previous reply. */
@@ -1210,7 +1225,7 @@ int core_remote_wake(void)
 #define WAKE_FAILS_MAX 3
 static void wake_listen(void)
 {
-    if (core_local_wake || !run_over || state != SPEAKING || atomic_load(&streaming) || atomic_load(&flush_playback) ||
+    if (voice_local_wake() || !run_over || state != SPEAKING || atomic_load(&streaming) || atomic_load(&flush_playback) ||
         wake_fails >= WAKE_FAILS_MAX || !satellite_running || core_muted()) return;
     pipeline_start(0, 0);
     wake_wait = 1;
@@ -1621,7 +1636,7 @@ static void mics_off(void)
 /* Lock held. Duplex can listen during a reply as soon as the microphone is available again. */
 static int remote_wake_can_resume(void)
 {
-    return !core_local_wake && !core_muted() && !atomic_load(&streaming) &&
+    return !voice_local_wake() && !core_muted() && !atomic_load(&streaming) &&
            (state == IDLE || (state == SPEAKING && voice_duplex() && !atomic_load(&flush_playback)));
 }
 
@@ -1732,8 +1747,14 @@ static void choose_voice(void)
     const struct proto *next = proto;
     if (wyoming_ready && (voice == &proto_wyoming || !primary_voice_busy())) next = &proto_wyoming;
     if (next != voice) {
+        int was_local = voice_local_wake();
         if (voice == &proto_esphome) esphome_voice_yield();
         voice = next;
+        if (was_local != voice_local_wake()) {
+            wake_mode_since = cap_clock();
+            wake_phrase[0] = 0;
+            last_wake_ms = heard_ms = stop_ms = 0;
+        }
         duplex_paused = 0;
         link_paused = 0;
         quiet_abort = 0;
@@ -1769,7 +1790,7 @@ void core_pipeline_finish(void)
     if (!satellite_running) { barge_in = 0; barge_from = 0; barge_src = 0; }
     choose_voice();
     /* (muted: -w remote's stream too waits for the microphones, mute_update's mics_on) */
-    if ((barge_in || !core_local_wake) && satellite_running && !core_muted()) {
+    if ((barge_in || !voice_local_wake()) && satellite_running && !core_muted()) {
         /* a failed run's wait (core_error): no run now, volume_led_thread starts it when due.  What else ends during
          * the wait (an announcement's reply) leaves it to that too; a run asked for meanwhile ended it (pipeline_start) */
         if (!barge_in && atomic_load(&retry_at)) return;
@@ -1778,7 +1799,7 @@ void core_pipeline_finish(void)
         uint64_t from = barge_in ? barge_from : 0;      /* what was said after the wake word while the reply was cut */
         /* no barge-in: -w remote's stream for the wake word, no request yet (core_error tells the two apart by it) */
         int source = !barge_in ? 0 : barge_src ? barge_src : PLUGIN_REQ_FOLLOW_UP;
-        follow_up = barge_in && !core_local_wake;
+        follow_up = barge_in && !voice_local_wake();
         barge_in = 0; barge_from = 0;
         pipeline_start(from, source);
         follow_up = 0; barge_src = 0;
@@ -1852,7 +1873,7 @@ int core_error(void)
      * Home Assistant's own failure (its engine, its pipeline): the next after a wait (above pipeline_start), the error
      * ring once for failures in a row, none in do not disturb.  A request that failed (a wake word heard, the button, a
      * follow-up) shows it as always, and the next run starts at once, a new count: each needs a person, no loop */
-    if (!core_local_wake && state == IDLE && !run_source) {
+    if (!voice_local_wake() && state == IDLE && !run_source) {
         static int init;
         if (!init) { init = 1; const char *e = getenv("HASSMIC_REMOTE_RETRY"); if (e) sscanf(e, "%d:%d", &retry_first, &retry_max); }
         long long now = mono_ms();
@@ -1933,6 +1954,10 @@ static int error_shows(void)
 static void trigger(int touch, uint64_t from)
 {
     pthread_mutex_lock(&core_lock);
+    if (!touch && wyoming_local_wake >= 0 && !local_wake_current(from)) {
+        pthread_mutex_unlock(&core_lock);
+        return;
+    }
     /* A ringing timer stops only when told to: the button, "<wake word>, stop" (stop_word, core_transcript), Home
      * Assistant's media stop or "Stop ringing", any request with timer_stop_any.  The wake word alone puts it in the background, as on a stock Echo: the ring pauses while
      * the pipeline runs ("Alexa, how long is left on the pasta timer" while another rings) and goes on after it */
@@ -1968,7 +1993,7 @@ static void trigger(int touch, uint64_t from)
     } else if (state == IDLE) {
         if (atomic_load(&alarm_on) || call_was != CALL_IDLE) wake_cut_ms = mono_ms();     /* its "stop" drops this pipeline again */
         if (touch) wake_phrase[0] = 0;                          /* the button: the first wake word's assistant */
-        if (touch && !core_local_wake) {
+        if (touch && !voice_local_wake()) {
             if (atomic_exchange(&streaming, 0) && voice_linked() && voice->cancel) voice->cancel();
             follow_up = 1;                                      /* the button goes straight to speech recognition */
         }
@@ -2046,11 +2071,18 @@ static int stop_is_here(int run)
  * Nothing of this Echo's to end (no ring, call, reply, THINKING run, nor a run its wake word cut) while another Echo
  * says its timer rings (ringstop.c, issue #161): that ring is told to stop, and the "stop" counts as one that ended
  * something here: the music plays on and the wake word's run is dropped, as after a ring of our own. */
-static void stop_word(void)
+static void stop_word(uint64_t end)
 {
     int ended = 0, paused = 0, told = 0;
+    if (end) {
+        pthread_mutex_lock(&core_lock);
+        int current = local_wake_current(end);
+        pthread_mutex_unlock(&core_lock);
+        if (!current) return;
+    }
     if (core_call_hangup("stop")) ended = 1;                                 /* and the pipeline its wake word opened */
     pthread_mutex_lock(&core_lock);
+    if (end && !local_wake_current(end)) { pthread_mutex_unlock(&core_lock); return; }
     stop_ms = mono_ms();
     if (atomic_load(&alarm_on)) { core_alarm_stop("stop"); ended = 1; }     /* and the pipeline its wake word opened, below */
     else if (!ended && !stop_is_here(0)) {
@@ -2361,7 +2393,7 @@ static void mic_begin(uint64_t at)
     warm_pos = warm_end = 0;
     if (mic_denoise) {
         micdenoise_reset(denoise_db[mic_denoise]);
-        if (core_local_wake) { warm_pos = at > CAP_RATE ? at - CAP_RATE : 0; warm_end = at; }
+        if (local_engine_needed()) { warm_pos = at > CAP_RATE ? at - CAP_RATE : 0; warm_end = at; }
     }
     earsup_reset();
 }
@@ -2748,6 +2780,7 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
     if (!arb_running()) { trigger(0, end); return; }
     if (arb_due || score_due) return;               /* the same wake word once more while its round runs */
     pthread_mutex_lock(&core_lock);
+    if (wyoming_local_wake >= 0 && !local_wake_current(end)) { pthread_mutex_unlock(&core_lock); return; }
     int alarm = atomic_load(&alarm_on), can = alarm || (satellite_running && !core_muted()), prio = alarm || state != IDLE ? 2 : 0;
     pthread_mutex_unlock(&core_lock);
     if (!can) { trigger(0, end); return; }               /* could not answer: a claim would only silence the Echos that can */
@@ -2792,9 +2825,11 @@ static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
 /* Pryon's near misses (its detector thread): only of the wake word picked, as on_wake takes them */
 static void on_near_miss(int slot, const char *keyword)
 {
-    if (!core_local_wake || !strcasecmp(keyword, "STOP") || (wake_keyword[slot][0] && strcasecmp(keyword, wake_keyword[slot]))) return;
+    if (!strcasecmp(keyword, "STOP") || (wake_keyword[slot][0] && strcasecmp(keyword, wake_keyword[slot]))) return;
     if (atomic_load(&in_call) && call_far_talking()) return;
-    wake_tell("near_miss");
+    pthread_mutex_lock(&core_lock);
+    if (voice_local_wake()) wake_told("near_miss");
+    pthread_mutex_unlock(&core_lock);
 }
 
 static int words_list(const char *path, const char *kw)    /* words.shrunk.txt: "<word> <index>" per line */
@@ -2831,7 +2866,10 @@ static int wake_open_word(int slot, const struct core_wake_word *w)
 
 static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
 {
-    if (!core_local_wake) return;
+    pthread_mutex_lock(&core_lock);
+    int current = local_wake_current(end);
+    pthread_mutex_unlock(&core_lock);
+    if (!current) return;
     if (wake_keyword[slot][0] && strcasecmp(keyword, wake_keyword[slot]) && strcasecmp(keyword, "STOP")) {
         fprintf(stderr, "wake: %s is not the wake word picked (%s), ignored\n", keyword, wake_keyword[slot]);
         return;
@@ -2846,15 +2884,22 @@ static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
     }
     /* "stop" comes from the decoder that heard its wake word just before; another one on the same model set (one
      * multi-keyword en-US set in both slots) is awake too, and its "stop" would stop twice */
-    if (!strcasecmp(keyword, "STOP")) { if (slot == atomic_load(&wake_slot_heard)) stop_word(); return; }
-    wake_tell("detected");
+    if (!strcasecmp(keyword, "STOP")) { if (slot == atomic_load(&wake_slot_heard)) stop_word(end); return; }
+    float db = 10 * log10f((ring_power(begin, end) + 1) / (32768.0f * 32768.0f));     /* the talker's level, for the gain */
+    pthread_mutex_lock(&core_lock);
+    if (!local_wake_current(end)) { pthread_mutex_unlock(&core_lock); return; }
+    wake_told("detected");
     last_wake_ms = mono_ms();
     atomic_store(&wake_slot_heard, slot);
-    { float db = 10 * log10f((ring_power(begin, end) + 1) / (32768.0f * 32768.0f));     /* the talker's level, for the gain */
-      pthread_mutex_lock(&core_lock); keyword_db = db; heard_ms = last_wake_ms; kw_begin = begin; kw_end = end; kw_slot = slot; snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[slot]); pthread_mutex_unlock(&core_lock); }
-    if (!arb_running()) { trigger(0, end); return; }
-    pthread_mutex_lock(&core_lock); det_begin = begin; det_end = end; pthread_mutex_unlock(&core_lock);
-    atomic_store(&det_pending, 1);                  /* the ring is the capture thread's */
+    keyword_db = db; heard_ms = last_wake_ms; kw_begin = begin; kw_end = end; kw_slot = slot;
+    snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[slot]);
+    int arbitrate = arb_running();
+    if (arbitrate) {
+        det_begin = begin; det_end = end;
+        atomic_store(&det_pending, 1);               /* the ring is the capture thread's */
+    }
+    pthread_mutex_unlock(&core_lock);
+    if (!arbitrate) trigger(0, end);
 }
 
 static int arb_send_key(const char *node, const char *network, const char *key)
@@ -3584,7 +3629,7 @@ int core_transcript(const char *text)
         if (call_was == CALL_RINGING && said(w, answers, sizeof answers / sizeof *answers)) {
             const char *no = who == CALL_HFP ? NULL
                            : !answer_voice ? "answering by voice is off (the settings page: Voice, Calls)"
-                           : !core_local_wake || run_source != PLUGIN_REQ_WAKE_WORD ? "this run did not begin with this Echo's own wake word"
+                           : !voice_local_wake() || run_source != PLUGIN_REQ_WAKE_WORD ? "this run did not begin with this Echo's own wake word"
                            : NULL;
             if (no) fprintf(stderr, "said answer: the call not answered: %s\n", no);
             else if (!call_answer("said answer")) fprintf(stderr, "said answer: the call no longer rings: on to Home Assistant\n");
@@ -4691,7 +4736,7 @@ static void *volume_led_thread(void *arg)
         at = atomic_load(&retry_at);                    /* Home Assistant's wake word: the run after a failure is due */
         if (at && mono_ms() >= at && atomic_compare_exchange_strong(&retry_at, &at, 0)) {
             pthread_mutex_lock(&core_lock);
-            if (!core_local_wake && state == IDLE && satellite_running && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
+            if (!voice_local_wake() && state == IDLE && satellite_running && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
             pthread_mutex_unlock(&core_lock);
         }
         ring_tick();
@@ -4884,8 +4929,13 @@ static void *capture_thread(void *arg)
         if (atomic_exchange(&held_pending, 0) && !on_held(mono_ms() - 1000)) button_event(BUTTON_ACTION, 1);    /* SIGURG: the action button held 1 s, as buttons.c tells it: down a second ago */
         { int t = atomic_exchange(&trigger_pending, 0);               /* 1: SIGUSR1 plays a wake word of the last 0.6 s that */
           uint64_t lag = CAP_RATE * 128 / 1000;                       /* ended 128 ms ago, as late as Pryon accepts one */
-          if (t == 1) { pthread_mutex_lock(&core_lock); wake_phrase[0] = 0; heard_ms = mono_ms(); wake_told("detected"); pthread_mutex_unlock(&core_lock); }   /* the first one's */
-          if (t == 3) wake_tell("near_miss");                         /* SIGTTOU: Pryon's near miss */
+          if (t == 1 || t == 3) {
+              pthread_mutex_lock(&core_lock);
+              if (wyoming_local_wake >= 0 && !voice_local_wake()) t = 0;
+              if (t == 1) { wake_phrase[0] = 0; heard_ms = mono_ms(); wake_told("detected"); }   /* the first one's */
+              if (t == 3) wake_told("near_miss");                    /* SIGTTOU: Pryon's near miss */
+              pthread_mutex_unlock(&core_lock);
+          }
           if (t == 2) trigger(1, 0);
           else if (t == 1) {
               uint64_t b = ring_n > CAP_RATE ? ring_n - CAP_RATE * 6 / 10 : 0, e = ring_n > CAP_RATE ? ring_n - lag : ring_n;
@@ -4894,7 +4944,7 @@ static void *capture_thread(void *arg)
               pthread_mutex_unlock(&core_lock);
               wake_heard(b, e, 1);
           } }
-        if (atomic_exchange(&stop_pending, 0)) stop_word();        /* SIGHUP: the "stop" keyword, for tests on the PC */
+        if (atomic_exchange(&stop_pending, 0)) stop_word(0);       /* SIGHUP: the "stop" keyword, for tests on the PC */
         if (n == 0) continue;
         atomic_fetch_add(&cap_bytes, n);
         tx_credit_ns += (long long)(n / 2) * 1000000000LL / CAP_RATE / 2;     /* tx_pump's share: half of this block */
@@ -4914,8 +4964,9 @@ static void *capture_thread(void *arg)
         }
         if (dump) fwrite(pcm, 1, n, dump);
 
-        if (core_local_wake && atomic_exchange(&wake_switch, 0)) wake_load();     /* another wake word, engine or model */
-        if (core_local_wake) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); }
+        /* Keep the local engine and its sample clock ready across a remote owner's turn. Its callbacks check the owner. */
+        if (local_engine_needed() && atomic_exchange(&wake_switch, 0)) wake_load();
+        if (local_engine_needed()) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); }
         if (atomic_load(&sound_want) != sound_running) {           /* Home Assistant switched sound detection */
             if (!sound_running) {
                 const char *types[SOUND_MAP]; for (int i = 0; i < SOUND_MAP; i++) types[i] = sound_map[i].amazon;
@@ -4945,7 +4996,7 @@ static void *capture_thread(void *arg)
             uint64_t at = cap_clock() - n / 2;
             if (atomic_load(&streaming) && satellite_running) {
                 if (!replay_from) {
-                    if (!core_local_wake) send_mic(pcm, n / 2, at);     /* -w remote: no ring */
+                    if (!local_engine_needed()) send_mic(pcm, n / 2, at);     /* no local engine's ring */
                     else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(n / 2); }
                 } else {                                      /* after the wake word: from its tail's end, this block included */
                     int64_t from = word_tail_end(replay_from, at + n / 2);
@@ -4982,7 +5033,7 @@ static void *capture_thread(void *arg)
                 /* where the capture is now (tests time the PC's wake word by it), lined up with the capture dump's */
                 fprintf(stderr, "whisper: request from capture sample %lld\n", atomic_load(&cap_bytes) / 2 - n / 2);
             }
-            if (whisper_on && s && !core_local_wake) whisper_feed(pcm, n / 2);   /* no ring (-w remote): live, as sent */
+            if (whisper_on && s && !local_engine_needed()) whisper_feed(pcm, n / 2);   /* no ring: live, as sent */
             else if (whisper_on && s) {                 /* the ring from where the request starts, outside the lock */
                 /* only this run's start: a run that began after the lock above was let go has none yet */
                 if (whisper_at && whisper_at_gen == atomic_load(&whisper_req) && !whisper_pos) {
@@ -5100,7 +5151,7 @@ static void motion_screen(void) { (void)screen_motion(); }
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest]"
+    fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-y local|remote] [-m manifest]"
             " [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] [-Y ip[/mask]]\n");
     return 2;
 }
@@ -5109,12 +5160,17 @@ int main(int argc, char **argv)
 {
     const char *manifest = NULL, *input = board.keypad; int port = 0, print_mdns = 0, o;
     micgain_init(&mic_gain, MICGAIN_LEVEL);            /* until the protocol has its saved settings (Wyoming: always) */
-    while ((o = getopt(argc, argv, "P:p:n:w:m:b:z:o:a:i:W:G:Y:LEVSTBD")) != -1) switch (o) {
+    while ((o = getopt(argc, argv, "P:p:n:w:y:m:b:z:o:a:i:W:G:Y:LEVSTBD")) != -1) switch (o) {
         case 'G': return ring_generate(optarg);     /* root, at the satellite's start (main.sh leds) */
         case 'P': proto = !strcmp(optarg, "wyoming") ? &proto_wyoming : &proto_esphome; break;
         case 'p': port = atoi(optarg); break;
         case 'n': core_name = optarg; break;
-        case 'w': core_local_wake = strcmp(optarg, "remote") != 0; wake_cmdline_remote = !core_local_wake; break;
+        case 'w': core_local_wake = strcmp(optarg, "remote") != 0; wake_cmdline = core_local_wake ? NULL : "-w remote"; break;
+        case 'y':
+            if (!strcmp(optarg, "local")) wyoming_local_wake = 1;
+            else if (!strcmp(optarg, "remote")) wyoming_local_wake = 0;
+            else { fprintf(stderr, "-y: expected local or remote\n"); return usage(); }
+            break;
         case 'm': manifest = optarg; break;
         case 'b': input = optarg; break;
         case 'z': core_sendspin_port = atoi(optarg); break;
@@ -5151,6 +5207,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "-Y: needs ESPHome on a port other than %d, ignored\n", proto_wyoming.port);
         wyoming_secondary = 0;
     }
+    if (wyoming_local_wake >= 0 && proto != &proto_wyoming && !wyoming_secondary) {
+        fprintf(stderr, "-y: Wyoming only, ignored\n");
+        wyoming_local_wake = -1;
+    }
     if (duplex && proto != &proto_wyoming && !wyoming_secondary) {
         /* ESPHome: Home Assistant's run has finished listening once its reply plays, and the open stream would keep
          * wake_listen (-w remote) from starting the run that lets the wake word cut the reply */
@@ -5163,8 +5223,13 @@ int main(int argc, char **argv)
       state_file(p, sizeof p, "name"); if (!unlink(p)) fprintf(stderr, "name: the one set before is gone, this Echo is \"%s\" now\n", core_name);
       state_file(p, sizeof p, "node"); unlink(p); }
     if (!print_mdns) fprintf(stderr, "name: %s (node %s)\n", core_name, core_node_name());
-    { char eng[24];                                 /* the settings page's "Home Assistant" engine: as -w remote */
-      if (core_local_wake && !settings_peek("wake_engine", eng, sizeof eng) && !strcmp(eng, "homeassistant")) core_local_wake = 0; }
+    if (proto == &proto_wyoming && wyoming_local_wake >= 0) {
+        core_local_wake = wyoming_local_wake;
+        wake_cmdline = core_local_wake ? "-y local" : "-y remote";
+    } else {
+        char eng[24];                             /* the settings page's "Home Assistant" engine: as -w remote */
+        if (core_local_wake && !settings_peek("wake_engine", eng, sizeof eng) && !strcmp(eng, "homeassistant")) core_local_wake = 0;
+    }
     if (print_mdns) { proto->print_mdns(); return 0; }
     clock_log_start();                              /* before any thread: it forks */
     pi_clock(clock_ha);                             /* the plugin index's serials against the clock Home Assistant set (never
@@ -5206,7 +5271,7 @@ int main(int argc, char **argv)
       ps_community(!settings_peek("plugins_community", on, sizeof on) && !strcmp(on, "on"));
       plugin_start(!settings_peek("plugins", on, sizeof on) && !strcmp(on, "on")); }
     pthread_mutex_lock(&core_lock); listening(0); pthread_mutex_unlock(&core_lock);
-    if (core_local_wake) {
+    if (local_engine_needed()) {
         char eng[8 + PS_ID_MAX] = "";               /* the engine before the rest of the settings: no Amazon model loaded in vain */
         wake_m_arg = manifest;
         /* the setting's values as they are now that the plugins installed are known: a peek ahead of plugin_start()
@@ -5255,7 +5320,7 @@ int main(int argc, char **argv)
         wake_loaded_set();
     }
     atomic_store(&wake_set_up, 1);
-    if (core_local_wake && wake_engine == WAKE_PLUGIN) core_wake_plugin_changed(wake_plug);    /* what changed meanwhile (its words: marked in plugin_words_scan) */
+    if (local_engine_needed() && wake_engine == WAKE_PLUGIN) core_wake_plugin_changed(wake_plug);    /* what changed meanwhile (its words: marked in plugin_words_scan) */
     if (whisper_open(on_whisper) == 0) { atomic_store(&whisper_last, -1); whisper_model = 1; }
     else fprintf(stderr, "whisper: no model, no whisper detection (the settings page's Download from Amazon gets it)\n");
     static const struct arb_hooks arb_hooks = { arb_send_key, arb_notify, arb_request, arb_paired, arb_scan, arb_message };
@@ -5306,6 +5371,8 @@ int main(int argc, char **argv)
     int ls = net_listen(core_port);
     if (ls < 0) { perror("listen"); return 1; }
     fprintf(stderr, "hassmic " VERSION " (" BUILD ") %s on %d, wake=%s\n", proto->id, core_port, core_local_wake ? "local" : "remote");
+    if (wyoming_secondary && wyoming_local_wake >= 0)
+        fprintf(stderr, "Wyoming: wake=%s\n", core_wyoming_local_wake() ? "local" : "remote");
     if (ota_port) { pthread_t st; if (!pthread_create(&st, NULL, selftest_thread, NULL)) pthread_detach(st); }
     while (!atomic_load(&quit)) {
         int c = net_accept_kept(&ls, core_port, proto->id);        /* never ends the loop (netio.h, issue #241) */
@@ -5321,7 +5388,7 @@ int main(int argc, char **argv)
     pf_shutdown();
     plugin_shutdown(2000);              /* STOP, and their stop callbacks' writes waited for (as on SIGTERM) */
     cap_close();
-    if (core_local_wake) wake_close(-1);
+    if (local_engine_needed()) wake_close(-1);
     ringlive_shutdown();                /* the live ring's frame dark, if it showed */
     ledq_wait(1000);                    /* the Echo Dot 5: that is an unset in ledq's queue, run before we end */
     return 1;

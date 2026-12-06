@@ -44,14 +44,15 @@ static void wake_name_json(char *out, size_t cap, const char *name)
 static void start(void)
 {
     char data[512], wake[WAKE_JSON_BYTES + 20] = "";
-    if (core_local_wake) {
+    int local = core_wyoming_local_wake();
+    if (local) {
         char name[WAKE_JSON_BYTES];
         wake_name_json(name, sizeof name, core_wake_phrase());
         snprintf(wake, sizeof wake, ",\"wake_word_name\":%s", name);
     }
     snprintf(data, sizeof data,
              "{\"start_stage\":\"%s\",\"end_stage\":\"tts\",\"restart_on_end\":false%s}",
-             (core_local_wake || core_follow_up()) ? "asr" : "wake", wake);
+             (local || core_follow_up()) ? "asr" : "wake", wake);
     send_event("run-pipeline", data, NULL, 0);
 }
 
@@ -108,7 +109,7 @@ static void send_info(int dual)
     char data[2048], name[512], words[CORE_WAKE_ACTIVE_MAX * (WAKE_JSON_BYTES + 1)] = "";
     int max_words = 1;
     json_esc(name, sizeof name, core_name);
-    if (core_local_wake) {
+    if (core_wyoming_local_wake()) {
         const struct core_wake_word *list;
         int active[CORE_WAKE_ACTIVE_MAX], n_words = core_wake_words(&list), n_active = core_wake_active(active);
         size_t used = 0;
@@ -149,7 +150,7 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
      * a review of b294fa0 (M3) only the state: no copy under Wyoming, and the transcript went to the last request's
      * number.  (With the wake word here no detection comes: the run starts at speech to text) */
     if (!strcmp(t, "detection")) {
-        if (!core_local_wake) core_remote_wake();
+        if (!core_wyoming_local_wake()) core_remote_wake();
         else if (!wyoming_reply_active()) core_set_state(LISTENING);
     }
     else if (!strcmp(t, "voice-stopped") || !strcmp(t, "transcript")) {

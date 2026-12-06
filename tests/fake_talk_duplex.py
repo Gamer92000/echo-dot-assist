@@ -863,6 +863,11 @@ def misconfigured_listener():
         result = config("-P", "esphome", *args, "-S")
         assert "_esphomelib._tcp" in result.stdout, result
         assert "-Y: expected" in result.stderr and "ignored" in result.stderr, result
+    result = config("-W", "0", "-y", "remote", "-S")
+    assert "_esphomelib._tcp" in result.stdout and "-y: Wyoming only, ignored" in result.stderr, result
+    for args in (("-y",), ("-y", "-S"), ("-y", "lcoal", "-S")):
+        result = config(*args, check=False)
+        assert result.returncode == 2 and not result.stdout and "[-y local|remote]" in result.stderr, result
     print("ok   -Y requires an IPv4 allow spec and preserves primary mDNS")
 
 
@@ -3577,6 +3582,121 @@ async def dual_remote_wake():
     print("ok   -Y with remote wake: ESPHome reconnect leaves Wyoming running, pause gives the stream back")
 
 
+async def dual_independent_wake():
+    with echo("-Y", "127.0.0.1", "-y", "remote", "-D") as (proc, play, log):
+        async with esphome_voice() as (ha, starts, audio):
+            mute = next(e for e in (await ha.list_entities_services())[0] if e.object_id == "mute")
+            assert starts.empty(), "Wyoming's override started a passive ESPHome stream"
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1, "ESPHome should use on-device wake"
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(Event("describe"))
+                info = (await receive(client, "info")).data["satellite"]
+                assert not info["active_wake_words"], "Wyoming advertised ESPHome's locally detected word"
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
+                before = len(audio)
+                after = os.path.getsize(log)
+                proc.send_signal(signal.SIGUSR1)
+                assert (await mic_chunks_during(client, 0.2))[2] == 0
+                assert not logged(log, "idle -> listening", secs=0, after=after), "local wake opened a remote turn"
+                await client.write_event(Detection(name="test").event())
+                assert logged(log, "idle -> listening", after=after), "Wyoming detection did not open a turn"
+                await reply(client)
+                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+                await mic_chunks_during(client, 0.2)
+                assert (await mic_chunks_during(client, 0.2))[0] > 0, "duplex capture stopped during playback"
+
+                ha.switch_command(mute.key, True)
+                await sync(ha)
+                await mic_chunks_during(client, 0.15)
+                assert (await mic_chunks_during(client, 0.15))[0] == 0, "ESPHome mute did not stop Wyoming capture"
+                ha.switch_command(mute.key, False)
+                await sync(ha)
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
+                await client.write_event(AudioStop().event())
+                await receive(client, "played")
+                assert os.path.getsize(play) == 2 * (RATE // 5)
+                assert starts.empty() and len(audio) == before, "Wyoming capture reached ESPHome"
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                proc.send_signal(signal.SIGUSR2)
+                stage = (await receive(client, "run-pipeline")).data
+                assert stage["start_stage"] == "asr" and "wake_word_name" not in stage, stage
+                await receive(client, "audio-chunk")
+
+                after = os.path.getsize(log)
+                await client.write_event(PauseSatellite().event())
+                assert logged(log, "voice: esphome", after=after)
+                await asyncio.sleep(0.2)    # allow the simulated wake word's 128 ms detector lag after handover
+                assert starts.empty(), "pause started a passive ESPHome stream"
+                proc.send_signal(signal.SIGUSR1)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                await client.write_event(RunSatellite().event())
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
+                after = os.path.getsize(log)
+            assert logged(log, "voice: esphome", after=after), "disconnect did not restore ESPHome"
+            await asyncio.sleep(0.2)
+            assert starts.empty(), "disconnect started a passive ESPHome stream"
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1
+    print("ok   -y remote: Wyoming starts duplex capture and ESPHome retains local wake across handover")
+
+
+async def dual_independent_local_wake():
+    with echo("-Y", "127.0.0.1", "-w", "remote", "-y", "local") as (proc, _, log):
+        stops = []
+        async with esphome_voice(stops) as (ha, starts, _):
+            assert await asyncio.wait_for(starts.get(), 5) == 3
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+            async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                await client.write_event(Event("describe"))
+                assert (await receive(client, "info")).data["satellite"]["active_wake_words"] == ["Alexa"]
+                await client.write_event(RunSatellite().event())
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                assert await until(lambda: stops == [True])
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert logged(log, "voice: wyoming")
+                assert await mic_chunks_during(client, 0.2) == (0, False, 0), "Wyoming started without local wake"
+                proc.send_signal(signal.SIGUSR1)
+                stage = (await receive(client, "run-pipeline")).data
+                assert stage["start_stage"] == "asr" and stage["wake_word_name"] == "Alexa", stage
+                await receive(client, "audio-chunk")
+                await client.write_event(PauseSatellite().event())
+                assert await asyncio.wait_for(starts.get(), 5) == 3, "ESPHome did not resume remote wake"
+    print("ok   -y local: Wyoming uses the local model and ESPHome resumes its own remote wake stream")
+
+
+async def standalone_wake_override(local):
+    args = ("-w", "remote", "-y", "local") if local else ("-w", "local", "-y", "remote")
+    with echo("-P", "wyoming", *args) as (proc, _, _):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            if local:
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="run-pipeline")
+                proc.send_signal(signal.SIGUSR1)
+            stage = (await receive(client, "run-pipeline")).data
+            assert stage["start_stage"] == ("asr" if local else "wake"), stage
+            await receive(client, "audio-chunk")
+    print(f"ok   -P wyoming: -y {'local' if local else 'remote'} overrides -w")
+
+
 async def dual_lost_follow_up():
     with echo("-Y", "127.0.0.1") as (proc, _, log):
         dashboard = APIClient("127.0.0.1", PORT, None)
@@ -4075,6 +4195,10 @@ async def main():
     await dual_mute_during_startup()
     await dual()
     await dual_remote_wake()
+    await dual_independent_wake()
+    await dual_independent_local_wake()
+    for local in (False, True):
+        await standalone_wake_override(local)
     await dual_lost_follow_up()
     await dual_completed_wake_turn()
     await dual_serialized_refusal(old_refused=False)

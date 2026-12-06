@@ -1892,7 +1892,8 @@ ARGS=""                     # extra options, below
 |---|---|
 | `-W 0` | no settings page (port 28931) |
 | `-m <pryon.manifest>` | wake word model to start with, until one is picked in Home Assistant |
-| `-w remote` | wake word in Home Assistant; the page then cannot change it |
+| `-w remote` | the primary voice client detects the wake word. Wyoming inherits this mode unless `-y` is set |
+| `-y local` / `-y remote` | override wake detection for Wyoming. `local` uses the Echo's engine and `remote` streams to the client for wake detection |
 | `-E` | no sound on wake |
 | `-D` | the microphone keeps streaming while a reply plays (Wyoming, for a realtime agent such as hermes-talk's Echo surface; the echo canceller keeps the reply out); a wake word during the reply, the Echo's or Home Assistant's (`-w remote`), leaves the reply to the client |
 | `-Y <ip[/mask]>` | with ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) from the specified IPv4 host or network take voice on port 16700 |
@@ -1923,6 +1924,14 @@ For example, `192.168.1.0/24` is valid and `192.168.1.40/24` is rejected.
 Home Assistant stays on ESPHome. The Wyoming client connects to the Echo on TCP 16700 and sends `run-satellite` when
 ready. Once the current Assist turn or announcement finishes, the wake word and action button start Wyoming turns.
 With remote wake, the Echo streams to the client for wake-word detection as soon as it owns voice.
+
+To keep the Echo's on-device wake engine with ESPHome and let a Wyoming client start capture by itself, leave the
+ESPHome wake engine set to Amazon and configure `ARGS="-Y 192.168.1.40 -D -y remote"`. The client sends
+`run-satellite`, receives `run-pipeline` with `start_stage: wake` and microphone audio, then sends `detection` to
+start a voice turn. The on-device wake engine resumes opening ESPHome turns when Wyoming pauses or disconnects.
+Only the current voice owner receives the mic stream. `-y local` selects on-device detection for Wyoming even
+when ESPHome is set to detect wake words in Home Assistant. For standalone `PROTO=wyoming`, an explicit `-y`
+selects the wake mode of the only voice protocol from `ARGS`.
 
 With `-D`, the Echo keeps sending 16 kHz mono PCM while it plays the client's response. Leave out `-D` for
 turn-based Wyoming. Send the response as `audio-start`, `audio-chunk` and `audio-stop` events, using 16-bit PCM

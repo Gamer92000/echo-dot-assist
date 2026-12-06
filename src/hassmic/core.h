@@ -114,7 +114,8 @@ int  core_quitting(void);                      /* any thread */
 void core_reset(const char *why);
 /* Restart the whole Echo, as a power cycle does: root reboots on state/reboot (main.sh).  why: for the log.  Any thread */
 void core_reboot(const char *why);
-extern int core_local_wake, core_port, core_sendspin_port, core_web_port;
+extern int core_local_wake, core_port, core_sendspin_port, core_web_port;  /* core_local_wake is the primary's mode */
+int core_wyoming_local_wake(void);               /* -y override or the primary's mode, also before Wyoming owns voice */
 /* lock held */
 enum state core_state(void);
 void core_set_state(enum state s);
@@ -203,7 +204,7 @@ const char *core_wake_phrase(void);              /* the name of the one that sta
 enum { WAKE_AMAZON, WAKE_MWW, WAKE_HA,         /* WAKE_HA: Home Assistant listens in the stream (-w remote) */
        WAKE_PLUGIN };                           /* and on: the wake plugins installed, in core_wake_engines' order */
 int  core_wake_engine(int set);
-int  core_wake_engine_forced(void);              /* -w remote on the command line: the setting reads Home Assistant's, not the owner's */
+int  core_wake_engine_forced(void);              /* the command line fixes the primary's wake mode */
 /* lock held: the engine setting's values: "amazon", "microwakeword", "homeassistant", then "plugin:<id>" for every
  * plugin installed that can be one, and for the one chosen whether it is here or not (the setting keeps what the
  * owner chose: docs/plugins.md 4.13).  The count */
