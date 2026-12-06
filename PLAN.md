@@ -4816,7 +4816,10 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       Open:
       - the volume curve (the Dot 2's stands in): needs a measurement with a microphone beside it; ADC TLV320ADC5140
         (4-004c).
-      - Bluetooth audio both ways.
+      - Bluetooth audio both ways.  From a phone: works (2026-12-05, a user's Dot 5, issue #309, on
+        2026.11.19.221549: an iPhone over AAC, delay reporting and AVRCP; 19 minutes in two stretches with a pause
+        from the phone, 20 one-minute reports all "ran dry 0 times", longest packet gap 71 ms, buffer 142-169 ms,
+        source clock -32/+52 ppm; nothing heard).  To a speaker (`btout.c`, the mixer's `A2DPSourceConnect`): untried.
       - Wi-Fi motion: done (entry below), a walk past it and a night still to watch.
 
 - [x] **Cannoli's light ring: our animations and Home Assistant's light, 2026-11-15.**  The format (a background
