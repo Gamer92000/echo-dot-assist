@@ -191,6 +191,9 @@ static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED } c
 static int run_active;                  /* lock held: Home Assistant still owes an end for this run */
 static int run_confirmed;               /* lock held: RUN_START confirmed the current request */
 static unsigned starts_pending;         /* lock held: start requests awaiting VA_RESPONSE on this subscription */
+static unsigned stale_starts, start_refusals;
+static long long refusal_due;
+#define START_REFUSAL_WAIT_MS 1000
 static int turn_open;                   /* lock held: an Assist request, including the time after a streamed reply plays */
 static int tts_expected;                /* lock held: this run already requested its reply audio */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
@@ -1596,6 +1599,24 @@ static void bt_device(const char *name, int on)
 
 static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000; }
 
+static void clear_start_refusals(void) { start_refusals = 0; refusal_due = 0; }
+
+static void fail_refused_start(void)
+{
+    fprintf(stderr, "pipeline refused\n");
+    cancelled = CANCEL_NONE; core_clear_abort();
+    run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; error_ended = 0;
+    stale_starts = 0; clear_start_refusals();
+    core_error();
+}
+
+void esphome_tick(void)
+{
+    if (!refusal_due || now_ms() < refusal_due) return;
+    refusal_due = 0;
+    if (core_voice_is(&proto_esphome) && run_active && !run_confirmed) fail_refused_start();
+}
+
 static void start(void)
 {
     PB(b, 96);
@@ -1614,6 +1635,8 @@ static void start(void)
     /* the wake word heard: Home Assistant's duplicate check keys on it, and it runs the assistant of the select showing
      * it ("Wake word 2" -> "Assistant 2") */
     if (core_local_wake && *core_wake_phrase()) pb_str(&b, 5, core_wake_phrase());
+    clear_start_refusals();
+    stale_starts = starts_pending;
     if (va_fd >= 0) starts_pending++;
     send_va(VA_REQUEST, &b);
 }
@@ -1636,6 +1659,7 @@ static void stop(void)
         cancelled = CANCEL_WAITING;
     }
     run_active = 0; run_confirmed = 0; turn_open = 0;
+    clear_start_refusals();
 }
 
 /* The Echo heard the request end (micend.h): the end of the audio alone, which Home Assistant takes as its own VAD's end
@@ -1649,6 +1673,7 @@ static void cancel(void)
         cancelled = CANCEL_WAITING;
     }
     run_active = 0; run_confirmed = 0; turn_open = 0;
+    clear_start_refusals();
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
      * Home Assistant: cut its socket, and let go of it here, or the job would hold media_busy until it notices and
      * refuse the next run's reply (the gap is enough when that comes at once: seen in CI) */
@@ -1718,6 +1743,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     if (type == EV_RUN_START) {
         cancelled = CANCEL_NONE; core_clear_abort();
         error_ended = 0; run_active = 1; run_confirmed = 1; turn_open = stt_run;
+        stale_starts = 0; clear_start_refusals();
     }
     if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
@@ -1749,6 +1775,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
         run_active = 0; run_confirmed = 0; turn_open = 0;
+        clear_start_refusals();
         if (!atomic_load(&media_busy) && core_state() != SPEAKING) {
             tts_expected = 0;
             core_pipeline_finish();
@@ -1761,12 +1788,15 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
-            run_confirmed = 0; cancelled = CANCEL_WAITING; core_run_over(); break;
+            run_confirmed = 0; clear_start_refusals(); cancelled = CANCEL_WAITING; core_run_over(); break;
         }
         /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
         int was_restarting = cancelled == CANCEL_RESTARTING;
         int was_run = run_active, was_confirmed = run_confirmed, was_turn = turn_open, was_tts = tts_expected;
+        unsigned was_refusals = start_refusals;
+        long long was_due = refusal_due;
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0;
+        clear_start_refusals();
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
          * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
@@ -1784,6 +1814,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
         if (!error_ended) {
             run_active = was_run; run_confirmed = was_confirmed; turn_open = was_turn; tts_expected = was_tts;
+            start_refusals = was_refusals; refusal_due = was_due;
             /* A live speech turn can wait for its own RUN_START. A passive wake run relies on RUN_END to retry. */
             if (was_restarting && stt_run) break;
         }
@@ -2171,7 +2202,9 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (!sub && va_fd != reply_fd) break;
         fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
         if (sub && va_fd != reply_fd) cancelled = CANCEL_NONE;
-        if (!sub || va_fd != reply_fd) starts_pending = 0;
+        if (!sub || va_fd != reply_fd) {
+            starts_pending = 0; stale_starts = 0; clear_start_refusals();
+        }
         va_fd = sub ? reply_fd : -1;
         if (!sub) { run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; }
         core_link(1, sub);
@@ -2180,15 +2213,16 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (reply_fd != va_fd) break;
         int refused = 0;
         while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) refused = 1;
-        unsigned was_pending = starts_pending;
         if (starts_pending) starts_pending--;
-        if (refused && core_voice_is(&proto_esphome) && run_active && !run_confirmed && was_pending <= 1) {
-            fprintf(stderr, "pipeline refused\n");
-            cancelled = CANCEL_NONE; core_clear_abort();
-            run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0; error_ended = 0;
-            core_error();
-        } else if (refused) {
+        if (!refused) break;
+        if (!core_voice_is(&proto_esphome) || !run_active || run_confirmed) {
             fprintf(stderr, "pipeline: ignored stale start refusal\n");
+        } else if (++start_refusals > stale_starts) {
+            fail_refused_start();
+        } else if (!refusal_due) {
+            /* A response has no request ID. RUN_START can confirm the live run before this refusal takes effect. */
+            fprintf(stderr, "pipeline: awaiting RUN_START after ambiguous start refusal\n");
+            refusal_due = now_ms() + START_REFUSAL_WAIT_MS;
         }
         break;
     }
@@ -2356,7 +2390,7 @@ done:
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
     if (va_fd == fd) {                 /* the voice assistant's client left: pipelines end */
-        va_fd = -1; starts_pending = 0;
+        va_fd = -1; starts_pending = 0; stale_starts = 0; clear_start_refusals();
         run_active = 0; run_confirmed = 0; turn_open = 0; tts_expected = 0;
         core_link(n > 0, 0);
     } else if (!n) core_link(0, 0);

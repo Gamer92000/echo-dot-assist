@@ -87,6 +87,7 @@ void wyoming_clear_cut(void);                   /* lock held: forget the cut whe
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
+void esphome_tick(void);                        /* lock held: expire an ambiguous start refusal */
 void esphome_turn_timeout(void);                /* lock held: release the turn reservation while Assist finishes */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
