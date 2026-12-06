@@ -222,6 +222,7 @@ static char tts_url[1024];              /* lock held: reply URL of the running p
 static int announcing, media_playing;   /* lock held */
 static int announce_fd = -1;            /* lock held: connection that requested the announcement */
 static int announce_ok;                 /* lock held: the media itself reached the playback queue */
+static int announce_conv;               /* lock held: this announcement scheduled the follow-up */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -233,7 +234,8 @@ static struct pending_reply {
     char url[1024];
     unsigned gen;
 } pending_reply;                       /* lock held: the next reply may wait for that Q_STOP */
-static int voice_busy(void) { return turn_open || atomic_load(&media_busy) || pending_reply.active; }
+static int playback_busy(void) { return atomic_load(&media_busy) || pending_reply.active; }
+static int voice_busy(void) { return turn_open || playback_busy(); }
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1187,15 +1189,21 @@ struct media_job {
     unsigned reply_gen;                /* zero for media outside an Assist turn */
     unsigned va_gen;                   /* subscription that may receive this announcement's follow-up */
     int announce_fd;                    /* lock held: the requester, or -1 if disconnected */
-    int fd, aborted;                    /* lock held.  aborted: let go of by cancel() or media_stop_early(), which set
-                                         * the state; the thread queues no more audio (tts_begin refuses, the decoders
-                                         * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
+    int fd, aborted;                    /* lock held. When cancelled before playback, tts_begin refuses the audio. */
     int began;                          /* lock held: its audio is queued (tts_begin) */
 };
+
+static void cancel_announcement_follow_up(void)
+{
+    if (!announce_conv) return;
+    announce_conv = 0;
+    core_cancel_follow_up();
+}
 
 void esphome_clear_start_conversation(void)
 {
     if (media_cur) media_cur->start_conversation = 0;
+    cancel_announcement_follow_up();
 }
 
 static void send_announce_finished(int fd, int success)
@@ -1247,6 +1255,7 @@ static void send_mp_state(void)         /* lock held */
 
 static void media_finish_unplayed(void)
 {
+    announce_conv = 0;
     media_reply_gen = 0; media_reply_failed = 0; reply_retiring = 0; media_playing = 0; send_mp_state();
     atomic_store(&media_busy, 0);
     if (turn_open) core_set_state(THINKING);
@@ -1461,20 +1470,21 @@ static void *media_thread(void *arg)
         if (i == 1 && rc == 0) ok = 1;
     }
     pthread_mutex_lock(&core_lock);
-    int began = job->began;
     if (job->aborted) {                 /* let go of: a new run and its reply, or new media, may be under way already */
-        if (began) core_tts_abandoned();
         pthread_mutex_unlock(&core_lock);
         free(job);
         return NULL;
     }
+    int began = job->began;
     if (media_cur == job) media_cur = NULL;
     if (core_tts_flushing()) ok = 0;
     if (!ok) reply_failed(job->reply_gen);
     if (job->announce) {
         announce_ok = ok;
-        if (job->start_conversation && ok && !core_muted() && va_fd >= 0 && job->va_gen && job->va_gen == va_sub_gen)
+        if (job->start_conversation && ok && !core_muted() && va_fd >= 0 && job->va_gen && job->va_gen == va_sub_gen) {
+            announce_conv = 1;
             core_restart_after();
+        }
         if (!began) finish_announcement(0);
     }
     if (!began) media_finish_unplayed();
@@ -1516,7 +1526,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     job->announce_fd = announce ? resp_fd : -1;
     job->reply_gen = reply_gen;
     media_cur = job;
-    announcing = announce; announce_fd = job->announce_fd; announce_ok = 0;
+    announcing = announce; announce_fd = job->announce_fd; announce_ok = 0; announce_conv = 0;
     media_reply_gen = reply_gen; media_reply_failed = 0; reply_retiring = 0; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
@@ -1927,6 +1937,8 @@ static void fail_refused_start(void)
 void esphome_tick(void)
 {
     if (va_fd < 0) return;
+    /* A queued speech request still has its deadline. Idle voice recovery can wait for playback to finish. */
+    if (playback_busy() && (!start_queued || !stt_run)) return;
     if (start_queued) {
         const char *why = overdue_voice_request();
         if (why) reset_va_link(why, core_voice_is(&proto_esphome) && stt_run);
@@ -1941,16 +1953,17 @@ void esphome_tick(void)
 static void start(void)
 {
     if (va_fd < 0) return;
+    int speech = core_local_wake || core_follow_up();
     const char *why = overdue_voice_request();
-    if (why) {
-        reset_va_link(why, core_voice_is(&proto_esphome) && (core_local_wake || core_follow_up()));
+    if (why && (speech || !playback_busy())) {
+        reset_va_link(why, core_voice_is(&proto_esphome) && speech);
         return;
     }
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
     clear_queued_audio();
     start_queued_end = 0;
     tts_expected = 0; tts_url[0] = 0;
-    stt_run = core_local_wake || core_follow_up();
+    stt_run = speech;
     if (stt_run) next_turn_gen();
     pb_uint(&b, 1, 1);                                  /* start */
     run_active = 1; run_progress = 0; turn_open = stt_run;
@@ -2058,6 +2071,8 @@ void esphome_turn_timeout(void)
  * or the socket's receive timeout. */
 static void reply_cut(void)
 {
+    esphome_clear_start_conversation();
+    if (atomic_load(&media_busy) && (!media_cur || media_cur->began)) reply_retiring = 1;
     if (media_cur && media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
 }
 
@@ -2069,8 +2084,9 @@ static void played(int ok)
     int succeeded = ok && !failed && (!announcing || announce_ok) && !core_tts_flushing();
     if (!succeeded) {
         if (gen) reply_failed(gen);
-        else if (!turn_open) core_cancel_follow_up();
+        else cancel_announcement_follow_up();
     }
+    announce_conv = 0;
     if (announcing) finish_announcement(succeeded);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
@@ -2270,7 +2286,7 @@ static void media_stop_early(void)
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
     if (job->reply_gen) reply_failed(job->reply_gen);
-    else if (!turn_open) core_cancel_follow_up();
+    else cancel_announcement_follow_up();
     media_finish_unplayed();
 }
 
@@ -2298,9 +2314,8 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
         else {
             announce_ok = 0;
             if (media_reply_gen) reply_failed(media_reply_gen);
-            else if (!turn_open) core_cancel_follow_up();
             core_tts_flush();
-            reply_cut();
+            reply_cut();                 /* also withdraws this announcement's follow-up */
         }
     }
     if (has_cmd && cmd == MP_CMD_STOP) core_alarm_stop("media player stop");     /* as "Stop ringing" does, for automations */
@@ -2801,7 +2816,10 @@ static void serve(int fd)
 done:
 
     pthread_mutex_lock(&core_lock);
-    if (announce_fd == fd) announce_fd = -1;
+    if (announce_fd == fd) {
+        announce_fd = -1;
+        cancel_announcement_follow_up();
+    }
     if (media_cur && media_cur->announce_fd == fd) {
         media_cur->announce_fd = -1;
         media_cur->start_conversation = 0;

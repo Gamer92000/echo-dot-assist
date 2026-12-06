@@ -1526,6 +1526,107 @@ def downloaded_reply():
         yield base, downloaded
 
 
+@contextlib.contextmanager
+def held_speaker(play):
+    os.mkfifo(play)
+    fd = os.open(play, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        capacity = fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, 4096)
+        yield fd, lambda: int.from_bytes(fcntl.ioctl(fd, termios.FIONREAD, bytes(4)), sys.byteorder) == capacity
+    finally:
+        os.close(fd)
+
+
+def drain_speaker(fd, played):
+    try:
+        while chunk := os.read(fd, 4096): played.extend(chunk)
+    except BlockingIOError:
+        pass
+
+
+async def esphome_wake_during_reply_flush(outcome):
+    with echo("-P", "esphome", "-w", "remote") as (_, play, log), downloaded_reply() as (base, downloaded):
+        stops = []
+        async with esphome_voice(stops) as (ha, starts, audio):
+            finished = asyncio.Queue()
+            ha._get_connection().add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            old_url, new_url = base + "/downloaded.wav", base + "/reply.wav"
+            with held_speaker(play) as (speaker, full):
+                if outcome == "announcement follow-up":
+                    ha._get_connection().send_message(VoiceAssistantAnnounceRequest(media_id=old_url, start_conversation=True))
+                    assert await until(full), "the announcement did not open the speaker"
+                else:
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": old_url})
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 3) == 3, "no remote wake run opened beside playback"
+                assert await until(lambda: downloaded.is_set() and full()), "the old audio did not fill the held speaker"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": new_url})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "the new request"})
+                if outcome == "reply":
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+                if outcome != "wake":
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                assert logged(log, "speaking -> listening", secs=0), "remote wake did not cut the old playback"
+                assert finished.empty(), "a reply finished while the old speaker was held"
+                assert starts.empty(), "a new run started before the old stop marker"
+
+                played = bytearray()
+
+                def played_replies():
+                    drain_speaker(speaker, played)
+                    return finished.qsize() == (2 if outcome == "reply" else 1)
+
+                assert await until(played_replies, timeout=3), "the replies did not finish"
+                assert not finished.get_nowait().success, "the cut playback reported success"
+                if outcome == "reply":
+                    assert finished.get_nowait().success, "the new reply did not play"
+                    assert played.endswith(wav_bytes(48000, 0.5)[44:]), "the new reply lost audio"
+                    assert await asyncio.wait_for(starts.get(), 1) == 3, "no wake listener beside the new reply"
+                    assert await until(lambda: stops == [True]), "the follow-up did not cancel its passive listener"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                expected_flags = 3 if outcome == "wake" else 1
+                flags = await asyncio.wait_for(starts.get(), 2)
+                assert flags == expected_flags, f"the cut resumed with flags {flags}, expected {expected_flags}"
+                assert finished.empty()
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the new run did not capture audio"
+    print(f"ok   ESPHome: a remote wake during held playback preserves the new turn's {outcome}")
+
+
+async def esphome_announcement_requester_leaves():
+    with echo("-P", "esphome") as (_, play, log), downloaded_reply() as (base, downloaded):
+        async with esphome_voice() as (ha, starts, audio):
+            requester = APIClient("127.0.0.1", PORT, None)
+            with held_speaker(play) as (speaker, full):
+                await requester.connect(login=True)
+                try:
+                    requester._get_connection().send_message(VoiceAssistantAnnounceRequest(
+                        media_id=base + "/downloaded.wav", start_conversation=True))
+                    assert await until(lambda: downloaded.is_set() and full()), "the announcement did not download and fill the speaker"
+                    await sync(requester)
+                finally:
+                    await requester.disconnect()
+                assert await until(lambda: logged(log, "client disconnected (1 left)", secs=0))
+                played = bytearray()
+
+                def ended():
+                    drain_speaker(speaker, played)
+                    return logged(log, "speaking -> idle", secs=0)
+
+                assert await until(ended, timeout=4), "the announcement did not finish in idle"
+                assert played == wav_bytes(48000, 2)[44:], "disconnect cut the standalone announcement"
+                await sync(ha)
+                assert starts.empty() and not audio, "the requester left but its announcement opened the subscriber's microphone"
+    print("ok   ESPHome: a non-voice requester leaving during playback withdraws only its follow-up")
+
+
 async def esphome_retired_downloaded_reply():
     with echo("-P", "esphome") as (proc, play, log), downloaded_reply() as (base, downloaded):
         async with esphome_voice() as (ha, starts, _):
@@ -2699,6 +2800,56 @@ def staged_spoken_reply():
             release.set()
 
 
+async def esphome_overdue_link_during_reply(mode, port):
+    wav = wav_bytes(48000, 6.5)
+
+    class LongReply(Handler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(wav)))
+            self.end_headers()
+            try: self.wfile.write(wav)
+            except OSError: pass
+
+    remote = mode != "start acknowledgement"
+    args = ("-w", "remote") if remote else ()
+    with echo("-P", "esphome", "-W", "0", *args, port=port) as (proc, play, log), media_server(LongReply) as base:
+        disconnected, response, finished = asyncio.Queue(), asyncio.Event(), asyncio.Queue()
+        stops = []
+
+        async def respond_start(_flags):
+            if not remote: await response.wait()
+            return 0
+
+        async with esphome_voice(stops, respond_start=respond_start, port=port, disconnected=disconnected) as (ha, starts, _):
+            try:
+                ha._get_connection().add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+                if not remote: proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == (3 if remote else 1)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/long.wav"})
+                if remote: ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                if remote:
+                    assert await asyncio.wait_for(starts.get(), 3) == 3, "no wake listener started beside playback"
+                    entities, _ = await ha.list_entities_services()
+                    mute = next(e for e in entities if e.object_id == "mute")
+                    ha.switch_command(mute.key, True)
+                    assert await until(lambda: stops == [True]), "mute did not cancel the wake listener"
+                await asyncio.sleep(5.25)
+                assert disconnected.empty() and finished.empty(), "the overdue voice link interrupted the reply"
+                if mode == "queued passive wake": ha.switch_command(mute.key, False)
+                await sync(ha)
+                assert (await asyncio.wait_for(finished.get(), 4)).success, "the long reply did not finish"
+                assert os.path.getsize(play) == len(wav) - 44, "the overdue voice link truncated playback"
+                reason = "cancelled run did not end" if remote else "start acknowledgement timed out"
+                await expect_voice_reset(disconnected, log, reason, timeout=2)
+                assert starts.empty(), "the overdue link accepted a replacement before reconnecting"
+            finally:
+                response.set()
+    print(f"ok   ESPHome: overdue {mode} retires the voice link after the long reply plays in full")
+
+
 async def esphome_mute_during_spoken_reply():
     with echo("-P", "esphome", "-w", "remote") as (_, play, _), staged_spoken_reply() as (url, release, size):
         stops = []
@@ -2838,7 +2989,10 @@ async def main():
                          esphome_reply_from_retired_subscriber("unsubscribe", port=PORT + 14),
                          esphome_reply_from_retired_subscriber("ack timeout", port=PORT + 15),
                          esphome_idle_request_timeout(cancelled=True, port=PORT + 16),
-                         esphome_idle_request_timeout(cancelled=False, port=PORT + 17))
+                         esphome_idle_request_timeout(cancelled=False, port=PORT + 17),
+                         esphome_overdue_link_during_reply("start acknowledgement", port=PORT + 18),
+                         esphome_overdue_link_during_reply("cancelled wake listener", port=PORT + 19),
+                         esphome_overdue_link_during_reply("queued passive wake", port=PORT + 20))
     await esphome_buffered_start_audio()
     for method in ("button", "wake", "mute"):
         await esphome_cancels_before_replacement(method)
@@ -2874,6 +3028,7 @@ async def main():
     await esphome_unsubscribe_preserves_announcement()
     await esphome_announcement_follow_up_lifetime(disconnect=True)
     await esphome_announcement_follow_up_lifetime(disconnect=False)
+    await esphome_announcement_requester_leaves()
     await esphome_announcement_feed_failures()
     await esphome_announcement_playback_failure()
     await esphome_wav_announcements()
@@ -2886,6 +3041,8 @@ async def main():
     await failed_assist_reply(feed_failure=False)
     await remote_failed_early_tts()
     await remote_cut_reply_follow_up()
+    for outcome in ("reply", "wake", "announcement follow-up"):
+        await esphome_wake_during_reply_flush(outcome)
     await early_stopped_assist_reply()
     await busy_assist_reply()
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),

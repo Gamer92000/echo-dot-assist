@@ -267,7 +267,6 @@ int    core_tts_begin(unsigned rate, unsigned channels, int media); /* lock held
 int    core_tts_data(const void *pcm, size_t len);            /* lock held: -1 if PCM could not be queued */
 void   core_tts_end(void);                                  /* lock held: drains this clip and calls played() */
 void   core_tts_discard(int needs_stop);                     /* lock held: discard Wyoming's reply at Q_STOP */
-void   core_tts_abandoned(void);                            /* lock held: a reply that began ends without core_tts_end() */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);
 void   core_tts_cut_queued(void);                           /* lock held: cut queued PCM and keep the reply open */

@@ -1077,9 +1077,6 @@ void core_lead_in(void (*send)(const void *, size_t))
 static int run_over;                                /* lock held: Home Assistant ended the run whose reply is still being spoken */
 static void mic_stopped(void);
 static int wake_wait;                               /* lock held: the run now open only listens for the wake word during a reply */
-/* lock held: the reply is being cut for the wake word Home Assistant heard, whose run goes on as the request: the cut's
- * Q_STOP ends nothing.  Not cleared by a new run: that Q_STOP may come after the request has ended and the next begun */
-static int wake_cut;
 static int wake_fails;                              /* lock held: wake word runs Home Assistant failed during this reply */
 static int follow_up;                               /* lock held: the pipeline now starting is a follow-up to a question */
 static void whisper_run(void);
@@ -1178,7 +1175,7 @@ void core_remote_wake(void)
     int quiet = 0;
     if (state == SPEAKING) {
         /* The detected wake word opens the next request. The clips already started belong to the previous reply. */
-        if (voice == &proto_wyoming) wyoming_cut_reply(); else wake_cut = 1;
+        if (voice == &proto_wyoming) wyoming_cut_reply();
         wake_wait = 0;
         barge_in = 0; barge_from = 0;
         if (voice_duplex() && !atomic_load(&flush_playback)) {
@@ -1596,7 +1593,7 @@ static void mics_off(void)
         /* Remote wake can put the run in LISTENING while an older reply is still playing. */
         int was_streaming = atomic_load(&streaming);
         if (wyoming_reply_open() && run_source && was_streaming && !wake_wait) duplex_paused = 1;
-        wake_wait = 0; wake_cut = 0;
+        wake_wait = 0;
         wyoming_clear_cut();
         if (was_streaming) {
             atomic_store(&streaming, 0); mic_stopped();
@@ -1805,7 +1802,7 @@ void core_link_pause(void)
     }
     connected = 1; primary_ready = 0; satellite_running = 0; link_paused = 1;
     barge_in = 0; barge_from = 0; barge_src = 0;
-    wake_wait = 0; wake_cut = 0;
+    wake_wait = 0;
     wyoming_clear_cut();
     if (atomic_load(&streaming)) {
         int was_session = voice_duplex() && wyoming_reply_open() && run_source;
@@ -3232,10 +3229,9 @@ static void *playback_thread(void *arg)
             atomic_store(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
             if (voice == &proto_esphome) esphome_played_ready();
             if (atomic_exchange(&wyoming_draining, 0)) {
-                wake_cut = 0;
                 core_pipeline_finish();
-            } else if (wake_cut || (voice == &proto_wyoming && wyoming_last_stop_cut())) {
-                wake_cut = 0;                      /* the remote wake opened a request that is still in progress */
+            } else if (voice == &proto_wyoming && wyoming_last_stop_cut()) {
+                /* The remote wake opened a request that is still in progress. */
             } else if (state == LISTENING || (state == IDLE && atomic_load(&streaming) &&
                        (!wyoming_ready || primary_voice_busy()))) {
                 /* Retain the new capture unless Wyoming is waiting for the passive wake stream to yield. */
@@ -3285,9 +3281,6 @@ void core_tts_discard(int needs_stop)
     core_tts_flush();
     if (needs_stop) core_tts_end();
 }
-/* lock held.  cancel() let go of a fetch after its audio began: no Q_STOP of its own follows (one would end the run
- * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
-void core_tts_abandoned(void) { wake_cut = 0; }
 int  core_tts_flushing(void) { return atomic_load(&flush_playback); }
 void core_tts_flush(void) { atomic_store(&flush_playback, 1); }
 
