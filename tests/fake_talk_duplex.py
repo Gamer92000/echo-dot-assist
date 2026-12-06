@@ -349,6 +349,35 @@ async def esphome_idle_remote_button(secondary, cancel, old_error="wake-word-tim
     print(f"ok   {mode}: the button turn {ended} after the old wake stream's {old_error} and RUN_END")
 
 
+async def esphome_button_after_unconfirmed_wake(old_started):
+    with echo("-P", "esphome", "-w", "remote", "-W", "0") as (proc, _, log):
+        stops = []
+        async with esphome_voice(stops) as (ha, starts, audio):
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            await sync(ha)                             # the wake start is acknowledged but has no RUN_START
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            await sync(ha)
+            assert stops == [True]
+
+            if old_started:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": "http://127.0.0.1:9/stale-wake.wav"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the late wake events ended the button capture"
+                assert starts.empty(), "the late wake RUN_END restarted passive capture"
+
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 3) == 3, "the button turn did not complete"
+            assert not logged(log, "stale-wake.wav", secs=0), "the cancelled wake URL leaked into the button turn"
+    old_events = "late wake events" if old_started else "no events from the cancelled wake run"
+    print(f"ok   ESPHome: a button turn after an unconfirmed wake run completes with {old_events}")
+
+
 async def serialized_esphome_button(old_refused, cancel=False):
     with echo("-P", "esphome", "-w", "remote") as (proc, _, log):
         old_response = asyncio.Event()
@@ -2108,6 +2137,9 @@ async def main():
         await esphome_idle_remote_button(secondary, cancel=False)
         await esphome_idle_remote_button(secondary, cancel=True)
         await esphome_idle_remote_button(secondary, cancel=True, old_error="duplicate_wake_up_detected")
+        await esphome_idle_remote_button(secondary, cancel=False, old_error="no_wake_word")
+    await esphome_button_after_unconfirmed_wake(old_started=True)
+    await esphome_button_after_unconfirmed_wake(old_started=False)
     await serialized_esphome_button(old_refused=False)
     await serialized_esphome_button(old_refused=True)
     await serialized_esphome_button(old_refused=False, cancel=True)

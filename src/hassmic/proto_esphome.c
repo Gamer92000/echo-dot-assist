@@ -189,7 +189,12 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 /* Lock held. Once a new run is requested, RUN_START separates its events from the cancelled run's. */
 static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED } cancelled;
 static int cancelled_wake;              /* the cancelled run had not heard a remote wake word */
-static void clear_cancelled(void) { cancelled = CANCEL_NONE; cancelled_wake = 0; }
+static int cancelled_unconfirmed, tentative_run_start;
+static void clear_cancelled(void)
+{
+    cancelled = CANCEL_NONE; cancelled_wake = 0;
+    cancelled_unconfirmed = 0; tentative_run_start = 0;
+}
 static int run_active;                  /* lock held: Home Assistant still owes an end for this run */
 static int run_confirmed;               /* lock held: RUN_START confirmed the current request */
 /* Lock held. VA_RESPONSE has no request ID, so only one start can await a response. */
@@ -1908,6 +1913,7 @@ static void abort_run(void)
     if (run_active && !start_queued) {
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING; cancelled_wake = !stt_run && !turn_open;
+        cancelled_unconfirmed = !run_confirmed; tentative_run_start = 0;
     }
     start_queued = 0; start_queued_end = 0; start_confirm_due = 0;
     clear_queued_audio();
@@ -1971,6 +1977,23 @@ static void mute_changed(int muted) { (void)muted; send_setting(KEY_MUTE); setti
 /* ---------------------------------------------------------------- requests from Home Assistant */
 
 static void wake_event(const char *event);
+
+static int is_wake_error(const char *code)
+{
+    return !strncmp(code, "wake-", 5) || !strncmp(code, "wake_", 5) || !strcmp(code, "no_wake_word") ||
+           !strcmp(code, "duplicate_wake_up_detected") || !strcmp(code, "timeout");
+}
+
+static int is_pipeline_progress(unsigned type)
+{
+    switch (type) {
+    case EV_STT_START: case EV_VAD_START: case EV_VAD_END: case EV_STT_END:
+    case EV_INTENT_START: case EV_INTENT_PROGRESS: case EV_INTENT_END: case EV_TTS_START: case EV_TTS_END:
+        return 1;
+    default: return 0;
+    }
+}
+
 static void on_event(const unsigned char *p, const unsigned char *end)
 {
     struct pbf f, g; unsigned type = 0;
@@ -1989,14 +2012,31 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!strcmp(key, "url")) { snprintf(url, sizeof url, "%s", val); has_url = 1; }
         }
     }
-    /* A new run can fail before RUN_START. Let its ERROR through even if we still expect the old run to end. */
-    if (start_queued || cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED ||
-        (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR)) {
+    if (start_queued || cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED) {
         if (type == EV_RUN_END) { clear_cancelled(); core_clear_abort(); }
         return;
     }
+    int progress = is_pipeline_progress(type), confirmed = type == EV_RUN_START;
+    if (cancelled == CANCEL_RESTARTING) {
+        if (type == EV_RUN_END) {
+            if (tentative_run_start) tts_url[0] = 0;
+            clear_cancelled(); core_clear_abort();
+            return;
+        }
+        if (type == EV_RUN_START) {
+            /* The first RUN_START can still be the unconfirmed passive wake run's. */
+            if (stt_run && cancelled_wake && cancelled_unconfirmed) {
+                if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
+                cancelled_unconfirmed = 0; tentative_run_start = 1;
+                return;
+            }
+            if (tentative_run_start) tts_url[0] = 0;
+        } else if (tentative_run_start && stt_run && progress) confirmed = 1;
+        else if (type != EV_ERROR) return;       /* The new run can fail before RUN_START. */
+    }
+    if ((progress || type == EV_WAKE_END) && (start_confirm_due || recovering_start_ack())) confirmed = 1;
     if (type != EV_RUN_END && type != EV_ERROR) { error_ended = 0; start_confirm_due = 0; }
-    if (type == EV_RUN_START) {
+    if (confirmed) {
         if (recovering_start_ack()) clear_start_ack();
         clear_cancelled(); core_clear_abort();
         run_active = 1; run_confirmed = 1; turn_open = stt_run;
@@ -2006,10 +2046,10 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
      * follow-up to a question has no wake word stage, so it starts at RUN_START there too */
-    int fresh = stt_run ? type == EV_RUN_START : type == EV_WAKE_END;
+    int fresh = stt_run ? confirmed : type == EV_WAKE_END;
     if (listed(KEY_LAST_HEARD) && (fresh || type == EV_STT_END || type == EV_TTS_START)) {
-        if (type != EV_TTS_START) { state_text(last_heard, sizeof last_heard, type == EV_STT_END ? said : ""); send_setting(KEY_LAST_HEARD); }
-        if (type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }
+        if (fresh || type != EV_TTS_START) { state_text(last_heard, sizeof last_heard, type == EV_STT_END ? said : ""); send_setting(KEY_LAST_HEARD); }
+        if (fresh || type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }
     }
     switch (type) {
     case EV_WAKE_END:   next_turn_gen(); turn_open = 1; core_remote_wake(); break;
@@ -2046,12 +2086,12 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
             run_confirmed = 0; start_confirm_due = 0;
+            clear_cancelled();
             cancelled = CANCEL_WAITING; cancelled_wake = 1; core_run_over(); break;
         }
         /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
         int was_restarting = cancelled == CANCEL_RESTARTING;
-        int wake_err = !strncmp(code, "wake-", 5) || !strcmp(code, "duplicate_wake_up_detected") || !strcmp(code, "timeout");
-        if (was_restarting && stt_run && cancelled_wake && !wake_err) core_clear_abort();
+        if (was_restarting && stt_run && cancelled_wake && !is_wake_error(code)) core_clear_abort();
         int recovered_ack = recovering_start_ack();
         long long confirm_due = start_confirm_due;
         unsigned had_ok = recovery_ok, had_refused = recovery_refused;
