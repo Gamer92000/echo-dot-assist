@@ -1,4 +1,5 @@
 /* Wyoming satellite protocol: Home Assistant connects to us (wyoming integration). */
+#include <arpa/inet.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -27,7 +28,7 @@ static unsigned cut_stops;                     /* clips already started when the
 static int last_stop_cut;
 static pthread_cond_t reply_done = PTHREAD_COND_INITIALIZER;      /* wait with core_lock */
 static unsigned reply_frame;                    /* PCM bytes across all channels */
-static uint32_t allowed_peer;
+static uint32_t allowed_net, allowed_mask;
 
 static void send_event(const char *type, const char *data, const void *payload, size_t len)
 {
@@ -241,18 +242,61 @@ static void serve_client(int fd, int dual)
 
 static void serve(int fd) { serve_client(fd, 0); }
 
+int wyoming_parse_allow(const char *spec, uint32_t *net, uint32_t *mask)
+{
+    const char *slash = strchr(spec, '/');
+    struct in_addr addr;
+    uint32_t mask_h = UINT32_MAX;
+    if (!slash) {
+        if (inet_pton(AF_INET, spec, &addr) != 1) return -1;
+    } else {
+        char ip[INET_ADDRSTRLEN];
+        size_t len = (size_t)(slash - spec);
+        if (!len || len >= sizeof ip) return -1;
+        memcpy(ip, spec, len);
+        ip[len] = '\0';
+        if (inet_pton(AF_INET, ip, &addr) != 1) return -1;
+
+        const char *m = slash + 1;
+        if (strchr(m, '.')) {
+            struct in_addr mask_in;
+            if (inet_pton(AF_INET, m, &mask_in) != 1) return -1;
+            mask_h = ntohl(mask_in.s_addr);
+            uint32_t inv = ~mask_h;
+            if (inv & (inv + 1u)) return -1;
+        } else {
+            size_t digits = strlen(m);
+            if (!digits || digits > 2 || (digits == 2 && m[0] == '0')) return -1;
+            unsigned prefix = 0;
+            for (; *m; m++) {
+                if (*m < '0' || *m > '9') return -1;
+                prefix = prefix * 10 + (unsigned)(*m - '0');
+            }
+            if (prefix > 32) return -1;
+            mask_h = prefix ? (UINT32_MAX << (32 - prefix)) : 0u;
+        }
+    }
+
+    uint32_t addr_h = ntohl(addr.s_addr);
+    if ((addr_h & ~mask_h) || (addr_h == 0 && mask_h >= 0xff000000u) ||
+        addr_h == UINT32_MAX || IN_MULTICAST(addr_h)) return -1;
+    *net = htonl(addr_h);
+    *mask = htonl(mask_h);
+    return 0;
+}
+
 static int allowed_client(int fd)
 {
     struct sockaddr_in addr = {0}; socklen_t len = sizeof addr;
     if (!getpeername(fd, (struct sockaddr *)&addr, &len) && addr.sin_family == AF_INET &&
-        addr.sin_addr.s_addr == allowed_peer) return 1;
+        (addr.sin_addr.s_addr & allowed_mask) == allowed_net) return 1;
 
     static time_t last_rejected;
     struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
     if (!last_rejected || now.tv_sec - last_rejected >= 10) {
         char ip[INET_ADDRSTRLEN] = "unknown";
         if (addr.sin_family == AF_INET) inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof ip);
-        fprintf(stderr, "Wyoming: port %d rejected %s, expected the peer set by -Y\n", proto_wyoming.port, ip);
+        fprintf(stderr, "Wyoming: port %d rejected %s, outside the range set by -Y\n", proto_wyoming.port, ip);
         last_rejected = now.tv_sec ? now.tv_sec : 1;
     }
     return 0;
@@ -277,15 +321,27 @@ static void *listen_thread(void *arg)
     return NULL;
 }
 
-int wyoming_listen(uint32_t peer)
+int wyoming_listen(uint32_t net, uint32_t mask)
 {
     int ls = net_listen(proto_wyoming.port);
     pthread_t thread;
-    allowed_peer = peer;
+    allowed_net = net & mask;
+    allowed_mask = mask;
     int err = pthread_create(&thread, NULL, listen_thread, (void *)(long)ls);
     if (err) { if (ls >= 0) close(ls); errno = err; return -1; }
     pthread_detach(thread);
-    if (ls >= 0) fprintf(stderr, "Wyoming: listening on %d for the configured peer\n", proto_wyoming.port);
+    if (ls >= 0) {
+        if (!mask) {
+            fprintf(stderr, "Wyoming: listening on %d for any IPv4 client (unauthenticated)\n", proto_wyoming.port);
+        } else {
+            struct in_addr addr = { .s_addr = allowed_net };
+            char ip[INET_ADDRSTRLEN];
+            unsigned prefix = 0;
+            for (uint32_t m = ntohl(mask); m; m <<= 1) prefix++;
+            inet_ntop(AF_INET, &addr, ip, sizeof ip);
+            fprintf(stderr, "Wyoming: listening on %d for %s/%u\n", proto_wyoming.port, ip, prefix);
+        }
+    }
     return 0;
 }
 

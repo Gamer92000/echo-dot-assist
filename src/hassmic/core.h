@@ -77,7 +77,9 @@ struct proto {
     int (*voice_busy)(void);                   /* may be NULL: open turn or reserved playback, lock held */
 };
 extern const struct proto proto_wyoming, proto_esphome;
-int wyoming_listen(uint32_t peer);              /* opt-in second listener, peer's IPv4 in network byte order */
+/* The IPv4 network and mask for the opt-in second listener, both in network byte order. */
+int wyoming_parse_allow(const char *spec, uint32_t *net, uint32_t *mask);
+int wyoming_listen(uint32_t net, uint32_t mask);
 int wyoming_reply_active(void);                 /* lock held: a reply is streaming or playing to completion */
 int wyoming_reply_open(void);                   /* lock held: the client is still sending the reply */
 int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */

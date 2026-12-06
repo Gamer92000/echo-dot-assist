@@ -1895,7 +1895,7 @@ ARGS=""                     # extra options, below
 | `-w remote` | wake word in Home Assistant; the page then cannot change it |
 | `-E` | no sound on wake |
 | `-D` | the microphone keeps streaming while a reply plays (Wyoming, for a realtime agent such as hermes-talk's Echo surface; the echo canceller keeps the reply out); a wake word during the reply, the Echo's or Home Assistant's (`-w remote`), leaves the reply to the client |
-| `-Y <peer-ip>` | with ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) take voice on port 16700 |
+| `-Y <ip[/mask]>` | with ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) from the specified IPv4 host or network take voice on port 16700 |
 | `-L` | leave the LED ring alone |
 | `-V` | leave the volume buttons alone |
 | `-z 0` | no Sendspin player |
@@ -1906,12 +1906,19 @@ ARGS=""                     # extra options, below
 
 ### ESPHome with a Wyoming voice client
 
-Put the **client's** IPv4 address in `hassmic.conf`, then restart the Echo.
+Keep `PROTO=esphome` in `hassmic.conf`, set `ARGS` to one of the following, then restart the Echo.
+`-Y` requires an IPv4 address, with an optional CIDR prefix length or contiguous dotted-quad netmask.
 
 ```sh
 PROTO=esphome
 ARGS="-Y 192.168.1.40 -D"
+# ARGS="-Y 192.168.1.0/24 -D"
+# ARGS="-Y 192.168.1.0/255.255.255.0 -D"
+# ARGS="-Y 0.0.0.0/0 -D"  # any IPv4 client (also 0.0.0.0/0.0.0.0)
 ```
+
+An address on its own matches one host. With a prefix or netmask, the address must have zero host bits.
+For example, `192.168.1.0/24` is valid and `192.168.1.40/24` is rejected.
 
 Home Assistant stays on ESPHome. The Wyoming client connects to the Echo on TCP 16700 and sends `run-satellite` when
 ready. Once the current Assist turn or announcement finishes, the wake word and action button start Wyoming turns.
@@ -1934,9 +1941,11 @@ Home Assistant can still use the Echo's settings, mute, and other ESPHome entiti
 and direct URL playback through the ESPHome media player while Wyoming owns voice. The Wyoming client can send
 `pause-satellite` or close the connection to return the voice and playback path to ESPHome.
 
-Wyoming carries audio in plaintext. The Echo accepts the configured source address only and advertises ESPHome
-for discovery. Use the Wyoming link on a network you trust. See [Security](SECURITY.md#links). An invalid
-`-Y` setting leaves the primary service running and logs why it was ignored.
+Wyoming carries audio in plaintext and has no authentication. Any reachable host with a matching IPv4 source
+address can connect on TCP 16700 and take voice until it pauses or disconnects. A wider range gives more hosts
+that access, and `0.0.0.0/0` removes the source-IP restriction. Use the Wyoming link on a network you trust.
+The Echo still advertises ESPHome for discovery. An invalid `-Y` setting leaves the primary service running and
+logs why it was ignored. See [Security](SECURITY.md#links).
 
 ## adb over Wi-Fi
 

@@ -809,17 +809,48 @@ def esphome_ignored():
 
 
 def misconfigured_listener():
-    cases = (
-        (("-P", "wyoming", "-Y", "127.0.0.1"), "_wyoming"),
-        (("-p", str(WYOMING_PORT), "-Y", "127.0.0.1"), "_esphomelib"),
-        (("-Y", "bad-ip"), "_esphomelib"),
-    )
-    for args, service in cases:
-        result = subprocess.run([f"{ROOT}/build/hassmic-host", "-S", "-n", "Test Dot", *args],
-                                capture_output=True, text=True, check=True, timeout=5)
+    def config(*args, check=True):
+        return subprocess.run([f"{ROOT}/build/hassmic-host", "-S", "-n", "Test Dot", *args],
+                              capture_output=True, text=True, check=check, timeout=5)
+
+    for args, service in ((("-P", "wyoming"), "_wyoming"), (("-p", str(WYOMING_PORT)), "_esphomelib")):
+        result = config(*args, "-Y", "0.0.0.0/0")
         assert service + "._tcp" in result.stdout, (args, result.stdout)
-        assert "-Y:" in result.stderr and "ignored" in result.stderr, (args, result.stderr)
-    print("ok   misconfigured -Y preserves primary mDNS")
+        assert "-Y: needs ESPHome" in result.stderr, (args, result.stderr)
+
+    invalid = (
+        "bad-ip", "", "0.0.0.0", "0.0.0.0/32", "0.0.0.0/24", "0.0.0.0/8", "255.255.255.255",
+        "224.0.0.1", "224.0.0.0/4", "192.168.1.0/", "192.168.1.0/33", "192.168.1.0/-1", "192.168.1.0/+24",
+        "192.168.1.0/08", "192.168.1.0/00", "192.168.1.0/024", "192.168.1.0/24x", "192.168.1.0/24/1",
+        "192.168.1.0/24 ", "192.168.1.0/ 24", "/24", "::1", "192.168.0.0/255.0.255.0", "0.0.0.0/0.0.0.255",
+        "192.168.1.40/24", "192.168.1.40/255.255.255.0", "192.168.1.40/0", "127.0.0.1/8",
+    )
+    for spec in invalid:
+        result = config("-Y", spec, "-D")
+        assert "_esphomelib._tcp" in result.stdout, (spec, result.stdout)
+        assert "-Y: expected" in result.stderr and "ignored" in result.stderr, (spec, result.stderr)
+        assert "-D: Wyoming only, ignored" in result.stderr, (spec, result.stderr)
+
+    result = config("-Y", "127.0.0.1", "-Y", "bad-ip", "-D")
+    assert "_esphomelib._tcp" in result.stdout and "-Y: expected" in result.stderr, result
+    assert "-D: Wyoming only, ignored" in result.stderr, result.stderr
+
+    valid = (
+        "127.0.0.1", "127.0.0.1/32", "127.0.0.1/255.255.255.255", "127.0.0.0/31", "127.0.0.0/30",
+        "127.0.0.0/255.255.255.252", "0.0.0.0/1", "0.0.0.0/0", "0.0.0.0/0.0.0.0",
+    )
+    for spec in valid:
+        result = config("-Y", spec, "-D")
+        assert "_esphomelib._tcp" in result.stdout, (spec, result.stdout)
+        assert "-Y:" not in result.stderr and "-D:" not in result.stderr, (spec, result.stderr)
+
+    result = config("-Y", "bad-ip", "-Y", "0.0.0.0/0", "-D")
+    assert "_esphomelib._tcp" in result.stdout and result.stderr.count("-Y: expected") == 1, result
+    assert "-D:" not in result.stderr, result.stderr
+
+    result = config("-Y", check=False)
+    assert result.returncode == 2 and "[-Y ip[/mask]]" in result.stderr, result
+    print("ok   -Y requires an IPv4 allow spec and preserves primary mDNS")
 
 
 async def receive(client, event_type, *, reject=None, timeout=5):
@@ -860,6 +891,54 @@ async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnect
 async def reply(client):
     await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
     await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 5)).event())
+
+
+async def wyoming_allow_range(spec, accepted, *, unrestricted=False):
+    class BoundClient(AsyncTcpClient):
+        def __init__(self, source):
+            super().__init__("127.0.0.1", WYOMING_PORT)
+            self.source = source
+
+        async def connect(self):
+            self._reader, self._writer = await asyncio.open_connection(self.host, self.port, local_addr=(self.source, 0))
+
+    with echo("-Y", spec, "-D") as (proc, play, log):
+        listening = "any IPv4 client (unauthenticated)" if unrestricted else "127.0.0.0/30"
+        assert logged(log, f"Wyoming: listening on {WYOMING_PORT} for {listening}"), spec
+        assert not logged(log, "-D: Wyoming only, ignored", secs=0), spec
+        if not unrestricted:
+            reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.5", 0))
+            try:
+                assert await asyncio.wait_for(reader.read(1), 2) == b"", spec
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            assert logged(log, "rejected 127.0.0.5, outside the range set by -Y"), spec
+
+        async with esphome_voice() as (ha, starts, audio):
+            for source in accepted:
+                async with BoundClient(source) as client:
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+                    if unrestricted:
+                        await client.write_event(RunSatellite().event())
+                        await client.write_event(Event("ping"))
+                        await receive(client, "pong")
+                        proc.send_signal(signal.SIGUSR2)
+                        assert (await receive(client, "run-pipeline")).data["start_stage"] == "asr", spec
+                        await receive(client, "audio-chunk")
+                        pcm = b"\1\0" * RATE
+                        await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+                        await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+                        assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), spec
+                        await mic_chunks_during(client, 0.15)   # drain chunks sent before playback began
+                        during, _, _ = await mic_chunks_during(client, 0.2)
+                        assert during > 0 and not audio and starts.empty(), spec
+                        await client.write_event(AudioStop().event())
+                        await receive(client, "played")
+                        assert os.path.getsize(play) == len(pcm), spec
+                        assert (await ha.device_info()).name == "test-dot", spec
+    print(f"ok   -Y {spec}: {'unrestricted duplex handover' if unrestricted else 'source range enforced'}")
 
 
 async def consecutive_replies():
@@ -3891,6 +3970,10 @@ async def main():
     await dual_esphome_button_startup_error()
     esphome_ignored()
     misconfigured_listener()
+    await wyoming_allow_range("127.0.0.0/30", ("127.0.0.1", "127.0.0.2"))
+    await wyoming_allow_range("127.0.0.0/255.255.255.252", ("127.0.0.2",))
+    for spec in ("0.0.0.0/0", "0.0.0.0/0.0.0.0"):
+        await wyoming_allow_range(spec, ("127.0.0.5",), unrestricted=True)
     await consecutive_replies()
     await asyncio.gather(long_wyoming_reply(), esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True),
                          esphome_barge_in_drains_playing_turn(button=True, port=PORT + 36),

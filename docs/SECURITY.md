@@ -26,10 +26,11 @@ Put the Echo on a network without internet as a second layer.
   **Until then anyone on the network can connect**, or set a key first (then see
   [When something is wrong](../README.md#when-something-is-wrong)). The key lives in `/data/local/hassmic/state/api_key`.
 - **Wyoming**: unencrypted and unauthenticated, like every Wyoming satellite. With ESPHome and `-Y`, the Echo
-  serves Wyoming only to the configured IPv4 source address and advertises only ESPHome. The address identifies
-  the permitted host at the network layer. With local wake, a wake word or the action button starts microphone capture.
-  With remote wake, that host receives the pre-wake audio stream while Wyoming owns voice and the Echo is unmuted.
-  ESPHome still handles management and keeps its own encryption key.
+  advertises only ESPHome. On TCP 16700, any reachable client whose IPv4 source address matches the specified host
+  or CIDR/netmask range can take voice until it pauses or disconnects. `0.0.0.0/0` (or `0.0.0.0/0.0.0.0`)
+  allows any IPv4 source address. With local wake, a wake word or the action button starts microphone capture.
+  With remote wake, the client receives the pre-wake audio stream while Wyoming owns voice and the Echo is unmuted.
+  ESPHome still handles management using its own encryption key when configured.
 - **HTTPS out** (replies and media from a Home Assistant that serves HTTPS, online updates, the plugin index,
   Amazon's downloads, a Music Assistant given as `https://`/`wss://`): hassmic's own TLS client (mbedTLS 3.6 LTS, TLS
   1.2 and 1.3, `src/third_party/mbedtls`; not the firmware's 2016 BoringSSL any more, issue #236). Certificates are

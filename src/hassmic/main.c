@@ -4,14 +4,14 @@
  * Replaces PuffinApp as the client of Amazon's `mixer` daemon: reads the post-AEC/beamformer stream,
  * runs the stock "Alexa" wake word locally, and speaks the ESPHome native API or Wyoming to Home Assistant.
  *
- *   hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m pryon.manifest] [-b input-device] [-L] [-E] [-V] [-S]
+ *   hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m pryon.manifest] [-b input-device] [-L] [-E] [-V] [-S] [-Y ip[/mask]]
  *   hassmic -G dir     the light ring's own animations into dir (ring.h), for root to install
  *     -o port  push update port (default 28929, 0 = off; see scripts/ota-push.sh)
  *     -a port  wake word arbitration between Echos, UDP (default 28930, 0 = off; see arb.c)
  *     -i port  Drop In audio between Echos, UDP (default 28932, 0 = off; needs -a; see dropin.c)
  *     -z port  Sendspin player port (default 28928, 0 = off)
  *     -T       print the Sendspin pairing token (paste it into Music Assistant to pair) and exit
- *     -Y peer  keep ESPHome and offer Wyoming to this IPv4 peer
+ *     -Y ip[/mask]  keep ESPHome and offer Wyoming to this IPv4 host or network
  *     -L no LED ring   -E no earcon on wake   -V leave the volume buttons alone   -S print the avahi service file and exit
  *
  * Default ports 26053 (ESPHome) and 16700 (Wyoming): the stock firewall only admits inbound TCP 16384-32767.
@@ -242,7 +242,8 @@ static int dropin_port = 28932;                     /* 0 = no Drop In (needs the
 int core_web_port = 28931;                           /* 0 = no settings page */
 static int duplex;
 static int duplex_paused;                            /* lock held: mute or pause interrupted duplex capture during a reply */
-static struct in_addr wyoming_peer;
+static int wyoming_secondary;
+static uint32_t wyoming_net, wyoming_mask;
 int core_local_wake = 1, core_port, core_sendspin_port = 28928;       /* 0 = Sendspin off */
 static const struct proto *proto = &proto_esphome;   /* management and the primary listener */
 static const struct proto *voice = &proto_esphome;   /* lock held: the voice and TTS owner */
@@ -5121,21 +5122,24 @@ int main(int argc, char **argv)
         case 'B': use_bt = 0; break;
         case 'D': duplex = 1; break;
         case 'Y':
-            if (inet_pton(AF_INET, optarg, &wyoming_peer) != 1 || !wyoming_peer.s_addr ||
-                wyoming_peer.s_addr == INADDR_BROADCAST || IN_MULTICAST(ntohl(wyoming_peer.s_addr))) {
-                fprintf(stderr, "-Y: expected the Wyoming client's unicast IPv4 address, ignored\n");
-                wyoming_peer.s_addr = 0;
+            if (wyoming_parse_allow(optarg, &wyoming_net, &wyoming_mask) == 0) {
+                wyoming_secondary = 1;
+            } else {
+                fprintf(stderr, "-Y: expected an IPv4 address, CIDR (e.g. 192.168.1.0/24 or 0.0.0.0/0),"
+                        " or IPv4/netmask with zero host bits, ignored\n");
+                wyoming_secondary = 0;
+                wyoming_net = 0; wyoming_mask = 0;
             }
             break;
         case 'T': { char tok[160]; sendspin_init(); sendspin_pairing_token(tok, sizeof tok); puts(tok); return 0; }
-        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] [-Y peer]\n"); return 2;
+        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] [-Y ip[/mask]]\n"); return 2;
     }
     core_port = port ? port : proto->port;
-    if (wyoming_peer.s_addr && (proto != &proto_esphome || core_port == proto_wyoming.port)) {
+    if (wyoming_secondary && (proto != &proto_esphome || core_port == proto_wyoming.port)) {
         fprintf(stderr, "-Y: needs ESPHome on a port other than %d, ignored\n", proto_wyoming.port);
-        wyoming_peer.s_addr = 0;
+        wyoming_secondary = 0;
     }
-    if (duplex && proto != &proto_wyoming && !wyoming_peer.s_addr) {
+    if (duplex && proto != &proto_wyoming && !wyoming_secondary) {
         /* ESPHome: Home Assistant's run has finished listening once its reply plays, and the open stream would keep
          * wake_listen (-w remote) from starting the run that lets the wake word cut the reply */
         fprintf(stderr, "-D: Wyoming only, ignored\n");
@@ -5285,7 +5289,7 @@ int main(int argc, char **argv)
 
     static const struct netaddr_hooks na_hooks = { na_peers, sizeof na_peers / sizeof na_peers[0], na_announce };
     netaddr_start(&na_hooks);
-    if (wyoming_peer.s_addr && wyoming_listen(wyoming_peer.s_addr))
+    if (wyoming_secondary && wyoming_listen(wyoming_net, wyoming_mask))
         fprintf(stderr, "Wyoming: second listener unavailable (%s)\n", strerror(errno));
     int ls = net_listen(core_port);
     if (ls < 0) { perror("listen"); return 1; }
