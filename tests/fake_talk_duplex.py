@@ -1423,6 +1423,7 @@ async def failed_assist_reply(feed_failure):
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, follow_up)
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
                 assert await until(lambda: logged(log, "test: failed PCM spool write", secs=0))
+                assert await until(lambda: logged(log, "speaking -> thinking", secs=0)), "a failed stream disarmed the turn's watchdog"
             else:
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
                 assert await until(lambda: logged(log, "speaking -> thinking", secs=0)), "playback did not complete before INTENT_END"
@@ -1503,14 +1504,58 @@ async def busy_assist_reply():
     print("ok   ESPHome: a busy speaker drops the Assist reply and its follow-up")
 
 
-async def esphome_thinking_timeout(secondary, early_button=False, port=PORT):
+async def remote_failed_early_tts():
+    with echo("-P", "esphome", "-w", "remote") as (_, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, _):
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/missing.wav"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            assert await until(lambda: logged(log, "404", secs=0))
+            assert await until(lambda: logged(log, "listening -> thinking", secs=0)), "the failed fetch ended the Assist turn early"
+            await sync(ha)
+            assert starts.empty(), "passive wake restarted before the failed turn ended"
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 3) == 3, "the failed reply started a silent follow-up"
+            assert not os.path.exists(play), "the failed fetch wrote PCM"
+    print("ok   ESPHome: a remote-wake HTTP 404 keeps the turn through RUN_END and resumes passive wake")
+
+
+async def remote_cut_reply_follow_up():
+    with echo("-P", "esphome", "-w", "remote") as (_, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, _):
+            finished = asyncio.Queue()
+            remove_callback = ha._get_connection().add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+            try:
+                assert await asyncio.wait_for(starts.get(), 3) == 3
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/reply.wav?s=3"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 3) == 3, "no remote wake run opened beside playback"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                assert await until(lambda: logged(log, "speaking -> listening", secs=0))
+                assert not (await asyncio.wait_for(finished.get(), 2)).success, "the original reply was not cut"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 3) == 1, "the old reply's cut suppressed the new turn's follow-up"
+            finally:
+                remove_callback()
+    print("ok   ESPHome: cutting a reply for remote wake preserves the new turn's follow-up")
+
+
+async def esphome_thinking_timeout(secondary, early_button=False, port=PORT, failed_reply=False):
     args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
     with echo(*args, "-W", "0", port=port) as (proc, play, log), media_server() as base:
         stops = []
         async with esphome_voice(stops, port=port) as (ha, starts, audio):
             proc.send_signal(signal.SIGUSR1)
             assert await asyncio.wait_for(starts.get(), 5) == 1
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/missing.wav"} if failed_reply else None)
             ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "slow request"})
             await sync(ha)
 
@@ -1520,6 +1565,9 @@ async def esphome_thinking_timeout(secondary, early_button=False, port=PORT):
                     await client.write_event(Event("ping"))
                     await receive(client, "pong")
                     assert not logged(log, "voice: wyoming", secs=0), "Wyoming took voice before the timeout"
+                    if failed_reply:
+                        ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+                        assert await until(lambda: logged(log, "404", secs=0)), "the early TTS fetch did not fail"
                     assert await until(lambda: logged(log, "voice: wyoming", secs=0), timeout=34), \
                         "a timed-out turn kept voice"
                     proc.send_signal(signal.SIGUSR1)
@@ -1569,6 +1617,7 @@ async def esphome_thinking_timeout(secondary, early_button=False, port=PORT):
     if secondary:
         timing = "during" if early_button else "before"
         outcome = f"yields to Wyoming and ignores late events {timing} the new button turn"
+    if failed_reply: outcome += " after an early TTS fetch failed"
     print(f"ok   ESPHome: the thinking timeout {outcome}")
 
 
@@ -1973,9 +2022,12 @@ async def main():
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)
     await failed_assist_reply(feed_failure=False)
+    await remote_failed_early_tts()
+    await remote_cut_reply_follow_up()
     await early_stopped_assist_reply()
     await busy_assist_reply()
-    await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4), esphome_thinking_timeout(secondary=True))
+    await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),
+                         esphome_thinking_timeout(secondary=True, failed_reply=True))
     await esphome_thinking_timeout(secondary=True, early_button=True)
     await dual_mute_during_startup()
     await dual()

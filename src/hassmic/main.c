@@ -3209,7 +3209,6 @@ static void *playback_thread(void *arg)
             cut_reopen = 0; play_rate = 0;
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
-            if (!clip_ok) core_cancel_follow_up();
             if (voice->played) voice->played(clip_ok);      /* also without a client: modules reset their state here */
             clip_ok = 1;
             if (!wyoming_reply_open()) duplex_paused = 0;
@@ -3221,14 +3220,14 @@ static void *playback_thread(void *arg)
                 pthread_mutex_unlock(&core_lock);
                 break;
             }
-            int cut = atomic_exchange(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
+            atomic_store(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
             if (atomic_exchange(&wyoming_draining, 0)) {
                 wake_cut = 0;
                 core_pipeline_finish();
             } else if (wake_cut || (voice == &proto_wyoming && wyoming_last_stop_cut())) {
                 wake_cut = 0;                      /* the remote wake opened a request that is still in progress */
-            } else if (!cut && voice->voice_busy && voice->voice_busy()) {
-                /* The streamed reply can finish before Assist sends its follow-up and RUN_END. Keep the timeout active. */
+            } else if ((!barge_in || barge_src == PLUGIN_REQ_FOLLOW_UP) && voice->voice_busy && voice->voice_busy()) {
+                /* An open Assist turn still has its watchdog. A wake word or button may replace it immediately. */
                 core_set_state(THINKING);
             } else core_pipeline_finish();
             pthread_mutex_unlock(&core_lock);
