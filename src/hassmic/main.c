@@ -1587,7 +1587,7 @@ static void mics_off(void)
     if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback)) {
         /* Remote wake can put the run in LISTENING while an older reply is still playing. */
         int was_streaming = atomic_load(&streaming);
-        duplex_paused = wyoming_reply_open() && run_source && was_streaming && !wake_wait;
+        if (wyoming_reply_open() && run_source && was_streaming && !wake_wait) duplex_paused = 1;
         wake_wait = 0; wake_cut = 0;
         wyoming_clear_cut();
         if (was_streaming) {

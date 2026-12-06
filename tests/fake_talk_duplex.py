@@ -1280,6 +1280,7 @@ async def dual():
                     await sync(ha)
 
                 pcm = b"\1\0" * (RATE // 5)
+                await mute_cycle()                        # mute twice before the button resumes the open session
                 for trigger in (signal.SIGUSR2, signal.SIGUSR1):
                     await mute_cycle()
                     proc.send_signal(trigger)
