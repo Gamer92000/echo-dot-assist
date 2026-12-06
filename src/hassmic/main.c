@@ -1773,6 +1773,9 @@ void core_wyoming_link(int ready)
     core_pipeline_finish();
 }
 
+void core_expect_abort(void) { quiet_abort = 1; }
+void core_clear_abort(void) { quiet_abort = 0; }
+
 int core_error(void)
 {
     if (quiet_abort) { quiet_abort = 0; return 0; }    /* Home Assistant's complaint about a pipeline "stop" ended: not news */
@@ -4690,7 +4693,8 @@ static void *capture_thread(void *arg)
             time(NULL) - state_since > PIPELINE_TIMEOUT) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
-            if (voice_linked() && voice->cancel) quiet_cancel(); else core_pipeline_finish();
+            if (voice == &proto_esphome) esphome_turn_timeout();
+            core_pipeline_finish();
         }
         pthread_mutex_unlock(&core_lock);
     }

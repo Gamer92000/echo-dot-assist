@@ -187,7 +187,7 @@ static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 /* Lock held. Once a new run is requested, RUN_START separates its events from the cancelled run's. */
-static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED, CANCEL_RESUMING } cancelled;
+static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED } cancelled;
 static int run_active;                  /* lock held: Home Assistant still owes an end for this run */
 static int turn_open;                   /* lock held: an Assist request, including the time after a streamed reply plays */
 static int tts_expected;                /* lock held: this run already requested its reply audio */
@@ -1595,8 +1595,10 @@ static void start(void)
 {
     PB(b, 96);
     tts_expected = 0; tts_url[0] = 0;
-    if (cancelled == CANCEL_YIELDED) cancelled = CANCEL_RESUMING;
-    else if (cancelled == CANCEL_WAITING) cancelled = CANCEL_RESTARTING;
+    if (cancelled == CANCEL_YIELDED) {
+        cancelled = CANCEL_RESTARTING;
+        core_expect_abort();
+    } else if (cancelled == CANCEL_WAITING) cancelled = CANCEL_RESTARTING;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     run_active = 1; turn_open = stt_run;
@@ -1654,6 +1656,8 @@ void esphome_voice_yield(void)
     if (cancelled != CANCEL_NONE) cancelled = CANCEL_YIELDED;
 }
 
+void esphome_turn_timeout(void) { turn_open = 0; }
+
 /* The wake word cut the reply and its run goes on as the request (main.c core_remote_wake).  The fetch ends on the flush
  * only after its read: a streamed reply's next chunk can be seconds away (SO_RCVTIMEO 15 s), and the cut's Q_STOP with
  * it, meanwhile no other reply can start (media_busy).  Its socket shut, as cancel() does, it ends at once */
@@ -1692,16 +1696,16 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!strcmp(key, "url")) snprintf(tts_url, sizeof tts_url, "%s", val);
         }
     }
-    /* A run can be refused before RUN_START. After a handover, discard the cancelled run's remaining events
-     * through its RUN_END, or until a new RUN_START. An explicit VA_RESPONSE refusal still reaches the core. */
-    if (cancelled == CANCEL_RESUMING && type != EV_RUN_START) {
-        if (type == EV_RUN_END) cancelled = CANCEL_NONE;
+    /* A new run can fail before RUN_START. Let its ERROR through even if we still expect the old run to end. */
+    if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED) return;
+    if (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR) {
+        if (type == EV_RUN_END) { cancelled = CANCEL_NONE; core_clear_abort(); }
         return;
     }
-    if (cancelled == CANCEL_WAITING || cancelled == CANCEL_YIELDED ||
-        (cancelled == CANCEL_RESTARTING && type != EV_RUN_START && type != EV_ERROR)) return;
-    if (type == EV_RUN_START || type == EV_ERROR) cancelled = CANCEL_NONE;
-    if (type == EV_RUN_START) { error_ended = 0; run_active = 1; turn_open = stt_run; }
+    if (type == EV_RUN_START) {
+        cancelled = CANCEL_NONE; core_clear_abort();
+        error_ended = 0; run_active = 1; turn_open = stt_run;
+    } else if (type == EV_ERROR) cancelled = CANCEL_NONE;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A

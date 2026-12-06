@@ -82,6 +82,7 @@ int wyoming_reply_active(void);                 /* lock held: a reply is streami
 int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */
 int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
+void esphome_turn_timeout(void);                /* lock held: release the turn reservation while Assist finishes */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
 extern const char *core_name;                   /* "Echo Dot 2 5695c4": the model and the MAC's end (main.c name_make) */
@@ -124,6 +125,8 @@ int  core_follow_up(void);                       /* the pipeline being started a
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
+void core_expect_abort(void);                    /* lock held: absorb one error from an aborted run */
+void core_clear_abort(void);                     /* lock held: the next error belongs to the current run */
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
 int core_no_speech(void);               /* 1: it ended the run, as core_error */

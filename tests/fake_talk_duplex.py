@@ -213,7 +213,7 @@ async def receive(client, event_type, *, reject=None):
 
 
 @contextlib.asynccontextmanager
-async def esphome_voice():
+async def esphome_voice(stops=None):
     client = APIClient("127.0.0.1", PORT, None)
     await client.connect(login=True)
     starts = asyncio.Queue()
@@ -223,7 +223,8 @@ async def esphome_voice():
         starts.put_nowait(flags)
         return 0
 
-    async def stop(_abort): pass
+    async def stop(abort):
+        if stops is not None: stops.append(abort)
     async def mic(pcm, *_): audio.extend(pcm)
 
     try:
@@ -548,6 +549,42 @@ async def dual_streamed_follow_up():
     print("ok   -Y: a streamed reply keeps ESPHome voice through RUN_END and its follow-up")
 
 
+async def esphome_thinking_timeout(secondary):
+    args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
+    with echo(*args) as (proc, play, log), media_server() as base:
+        stops = []
+        async with esphome_voice(stops) as (ha, starts, _):
+            proc.send_signal(signal.SIGUSR1)
+            assert await asyncio.wait_for(starts.get(), 5) == 1
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "slow request"})
+            await sync(ha)
+
+            if secondary:
+                async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+                    await client.write_event(RunSatellite().event())
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+                    assert not logged(log, "voice: wyoming", secs=0), "Wyoming took voice before the timeout"
+                    assert await until(lambda: logged(log, "voice: wyoming", secs=0), timeout=34), \
+                        "a timed-out turn kept voice"
+                    proc.send_signal(signal.SIGUSR1)
+                    await receive(client, "run-pipeline")
+            else:
+                assert await until(lambda: logged(log, "pipeline timeout", secs=0), timeout=34), \
+                    "the thinking timeout did not fire"
+                await sync(ha)
+                assert not any(stops), "the thinking timeout aborted the Assist run"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/reply.wav"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await until(lambda: os.path.exists(play) and os.path.getsize(play) == 48000), \
+                    "the late reply did not play in full"
+            await sync(ha)
+            assert not any(stops), "the thinking timeout aborted the Assist run"
+    outcome = "releases voice to Wyoming" if secondary else "lets the late reply play in full"
+    print(f"ok   ESPHome: the thinking timeout {outcome}")
+
+
 async def dual():
     with echo("-Y", "127.0.0.1", "-D") as (proc, play, log):
         reader, writer = await asyncio.open_connection("127.0.0.1", WYOMING_PORT, local_addr=("127.0.0.2", 0))
@@ -731,12 +768,13 @@ async def dual_completed_wake_turn():
     print("ok   -Y: RUN_END hands over without cancelling a completed ESPHome turn")
 
 
-async def dual_resumed_wake_failure(end_while_yielded):
+async def dual_resumed_wake_failure(old_end):
     with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log):
         async with esphome_voice() as (ha, starts, audio):
             assert await asyncio.wait_for(starts.get(), 5) == 3
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
-            await sync(ha)
+            if old_end:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
             async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await client.write_event(RunSatellite().event())
                 await receive(client, "run-pipeline")
@@ -745,18 +783,21 @@ async def dual_resumed_wake_failure(end_while_yielded):
                     ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": code})
                     ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
 
-                if end_while_yielded:
+                if old_end == "while yielded":
                     fail_run("wake-word-timeout")
                     await sync(ha)
                 await client.write_event(PauseSatellite().event())
                 assert await asyncio.wait_for(starts.get(), 5) == 3
-                if not end_while_yielded:
-                    fail_run("wake-word-timeout")
+                if old_end != "while yielded":
+                    # The next terminal pair may be from the old run or the first failure of the resumed run.
+                    fail_run("wake-word-timeout" if old_end else "wake-provider-unavailable")
                     await sync(ha)
+                    assert await asyncio.wait_for(starts.get(), 2) == 3, "the first RUN_END did not restart capture"
+                    assert not logged(log, "the run failed before any wake word", secs=0), "the first error entered backoff"
 
                 await expect_remote_wake_retry(ha, starts, audio, log)
-    when = "during Wyoming voice" if end_while_yielded else "after handback"
-    print(f"ok   -Y: old ESPHome run ends {when}, then failure before RUN_START backs off and retries")
+    outcome = f"old ESPHome run ends {old_end}" if old_end else "old ESPHome run sends no RUN_END"
+    print(f"ok   -Y: {outcome}, resumed wake backs off and retries after a failure")
 
 
 async def main():
@@ -784,12 +825,15 @@ async def main():
     await listener_retry()
     await dual_esphome_media()
     await dual_streamed_follow_up()
+    await esphome_thinking_timeout(secondary=False)
+    await esphome_thinking_timeout(secondary=True)
     await dual()
     await dual_remote_wake()
     await dual_lost_follow_up()
     await dual_completed_wake_turn()
-    await dual_resumed_wake_failure(end_while_yielded=True)
-    await dual_resumed_wake_failure(end_while_yielded=False)
+    await dual_resumed_wake_failure(old_end="while yielded")
+    await dual_resumed_wake_failure(old_end="after handback")
+    await dual_resumed_wake_failure(old_end=None)
 
 
 if __name__ == "__main__":
