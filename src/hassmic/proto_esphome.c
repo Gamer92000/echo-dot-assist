@@ -1805,6 +1805,14 @@ static int recovering_start_ack(void)
     return start_in_flight && start_recovering;
 }
 
+static void confirm_run_start(void)
+{
+    if (recovering_start_ack()) clear_start_ack();
+    clear_cancelled(); core_clear_abort();
+    start_confirm_due = 0; error_ended = 0;
+    run_active = 1; run_confirmed = 1; turn_open = stt_run;
+}
+
 static int awaiting_run_start(void)
 {
     return !start_queued && core_voice_is(&proto_esphome) && run_active && !run_confirmed;
@@ -1852,10 +1860,14 @@ void esphome_tick(void)
     }
     if (!start_confirm_due || now_ms() < start_confirm_due) return;
     start_confirm_due = 0;
-    if (awaiting_run_start()) {
-        if (start_in_flight) expire_start_ack(); else clear_start_ack();
-        fail_refused_start();
+    if (!awaiting_run_start()) return;
+    /* A slow STT stage may leave RUN_START as the only evidence. An old wake run's RUN_END clears it. */
+    if (tentative_run_start) {
+        confirm_run_start();
+        return;
     }
+    if (start_in_flight) expire_start_ack(); else clear_start_ack();
+    fail_refused_start();
 }
 
 static void start(void)
@@ -2038,13 +2050,9 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         else if (type != EV_ERROR) return;       /* The new run can fail before RUN_START. */
     }
     if ((progress || type == EV_WAKE_END) && (start_confirm_due || recovering_start_ack())) confirmed = 1;
-    if (type != EV_RUN_END && type != EV_ERROR && (type != EV_RUN_START || confirmed)) {
+    if (confirmed) confirm_run_start();
+    else if (type != EV_RUN_START && type != EV_RUN_END && type != EV_ERROR) {
         error_ended = 0; start_confirm_due = 0;
-    }
-    if (confirmed) {
-        if (recovering_start_ack()) clear_start_ack();
-        clear_cancelled(); core_clear_abort();
-        run_active = 1; run_confirmed = 1; turn_open = stt_run;
     }
     if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
@@ -2541,7 +2549,13 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             if (refused) {
                 recovery_refused++;
                 if (awaiting_run_start()) defer_start_refusal();
-                else fprintf(stderr, "pipeline: ignored late start refusal\n");
+                else {
+                    if (!start_abandoned && !start_in_flight && !start_queued && !run_active) {
+                        clear_cancelled();
+                        if (core_voice_is(&proto_esphome)) core_clear_abort();
+                    }
+                    fprintf(stderr, "pipeline: ignored late start refusal\n");
+                }
             } else recovery_ok++;
             break;
         }

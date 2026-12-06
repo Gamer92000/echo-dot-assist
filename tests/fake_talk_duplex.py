@@ -494,6 +494,43 @@ async def esphome_missing_start_ack(late_refusal, port=PORT, accept_first=False)
     print(f"ok   ESPHome: later turns still start after {mode}")
 
 
+async def esphome_remote_button_run_start_only(port):
+    with echo("-P", "esphome", "-w", "remote", "-W", "0", port=port) as (proc, _, log):
+        old_response = asyncio.Event()
+        first = True
+
+        async def respond_start(_flags):
+            nonlocal first
+            if first:
+                first = False
+                await old_response.wait()
+                return None
+            return 0
+
+        async with esphome_voice(respond_start=respond_start, port=port) as (ha, starts, audio):
+            try:
+                assert await asyncio.wait_for(starts.get(), 3) == 3
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 6) == 1
+                assert await until(lambda: logged(log, "start acknowledgement timed out", secs=0))
+                await sync(ha)                     # the button's acceptance precedes the old wake refusal
+                old_response.set()
+                assert await until(lambda: logged(log, "deferred ambiguous start refusal", secs=0))
+                await asyncio.sleep(1.6)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
+                await asyncio.sleep(3.7)            # pass the five-second deadline without STT progress
+                assert not logged(log, "pipeline refused", secs=0), "the late refusal ended the button turn"
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the button turn stopped streaming"
+                assert starts.empty(), "passive wake restarted before the button turn ended"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 3) == 3, "the button's RUN_END was ignored"
+            finally:
+                old_response.set()
+    print("ok   ESPHome: RUN_START alone preserves a remote-wake button turn past a late refusal deadline")
+
+
 async def esphome_buffered_start_audio():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "mic.raw")
@@ -1754,6 +1791,41 @@ async def esphome_thinking_timeout(secondary, early_button=False, port=PORT, fai
     print(f"ok   ESPHome: the thinking timeout {outcome}")
 
 
+async def esphome_abandoned_refusal_while_idle(port):
+    with echo("-P", "esphome", "-W", "0", port=port) as (proc, _, log):
+        old_response = asyncio.Event()
+        first = True
+
+        async def respond_start(_flags):
+            nonlocal first
+            if first:
+                first = False
+                await old_response.wait()
+                return None
+            return 0
+
+        async with esphome_voice(respond_start=respond_start, port=port) as (ha, starts, audio):
+            try:
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "old request"})
+                assert await until(lambda: logged(log, "thinking -> idle", secs=0), timeout=34)
+                assert logged(log, "start acknowledgement timed out", secs=0)
+                old_response.set()
+                assert await until(lambda: logged(log, "ignored late start refusal", secs=0))
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                before = len(audio)
+                assert await until(lambda: len(audio) > before)
+                after = os.path.getsize(log)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after), timeout=1), \
+                    "the abandoned refusal left stale cancellation that swallowed the new RUN_END"
+            finally:
+                old_response.set()
+    print("ok   ESPHome: an abandoned refusal while idle leaves the next RUN_END clear to finish the turn")
+
+
 async def esphome_error_then_reconnect():
     with echo("-P", "esphome", "-W", "0") as (proc, _, log):
         async with esphome_voice() as (ha, starts, _):
@@ -2178,7 +2250,8 @@ async def main():
                          esphome_missing_start_ack(late_refusal=True, port=PORT + 4),
                          esphome_missing_start_ack(late_refusal=True, port=PORT + 5, accept_first=True),
                          esphome_queued_end_without_ack(port=PORT + 6),
-                         dual_refused_wake_after_ack_timeout(port=PORT + 7))
+                         dual_refused_wake_after_ack_timeout(port=PORT + 7),
+                         esphome_remote_button_run_start_only(port=PORT + 8))
     await esphome_buffered_start_audio()
     await dual_refusal_while_yielded()
     await dual_esphome_button_startup_error()
@@ -2224,7 +2297,8 @@ async def main():
     await early_stopped_assist_reply()
     await busy_assist_reply()
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),
-                         esphome_thinking_timeout(secondary=True, failed_reply=True))
+                         esphome_thinking_timeout(secondary=True, failed_reply=True),
+                         esphome_abandoned_refusal_while_idle(port=PORT + 5))
     await esphome_thinking_timeout(secondary=True, early_button=True)
     await esphome_error_then_reconnect()
     await dual_mute_during_startup()
