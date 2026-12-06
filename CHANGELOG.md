@@ -18,10 +18,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: firebreak's command rooted it from
   stock with the layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
   Assistant. Voice is not tried on a Dot 4 yet: expect things to need fixing.
+- **The Echo Dot 4 plays Music Assistant's music when it is due**: its output delay measured with the latency station
+  (docs/sendspin-latency.md), 47 ms. With the 70 ms that stood in, it played about 23 ms early.
   Its page shows where the three USB wires go (test pads `TM92`, `TM49`, `TM48`: the pads that Echo answered on)
   and which pad to tape over first, `TM91`, which carries 12 V.
 - **The light ring live finds the ring's LED driver** where a model is built with several (the Echo Dot 4: one of
   three, by board), and uses that driver's own brightness table, as stock does.
+- **The Echo Dot 4 has its own volume curve**, measured on one unit by Max Boksem. With the Echo Dot 2's standing in,
+  the usual volumes played 10 to 13 dB louder than their number says, where the speaker distorts; now they follow it.
 
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 

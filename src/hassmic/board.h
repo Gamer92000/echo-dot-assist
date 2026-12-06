@@ -148,6 +148,7 @@ extern const struct board board;
 /* volcurve.c: the Echo Dot 2's curve, measured there; the stand-in for a model whose own is not measured yet */
 extern const struct board_vol board_vol_dot2[];
 extern const struct board_vol board_vol_laser[];
+extern const struct board_vol board_vol_brownie[];
 /* volcurve.c: board.volume_curve at volume v (clamped to 0..100): dB under volume 100 */
 float board_vol_db(int v);
 int   board_vol_at(float db);           /* the lowest of the curve's points at least that loud (volcurve.c) */

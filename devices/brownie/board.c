@@ -61,8 +61,10 @@ const struct board board = {
      * same files.  From the firmware, not run */
     .ring_led_color = "/sys/class/leds/%s:ledmod_%d/color",
     .ring_led_chips = (const char *const[]){ "lp5036", "is31fl3246", "aw21036", NULL },
-    /* volume curve not measured on this model yet: the Echo Dot 2's stands in (devices/README.md: how to measure) */
-    .volume_curve = board_vol_dot2,
+    /* measured on one Echo Dot 4 (2026-12-06, volcurve.c board_vol_brownie, Max Boksem's): through the speaker, heard by
+     * the Echo's own microphones, its amplifier at stock gain.  Which amplifier that unit has is not written down; the
+     * two other Dot 4s read both have the TAS5805M.  Not measured on a MAX98396 board */
+    .volume_curve = board_vol_brownie,
     /* The speaker amplifier is a Maxim MAX98396 (max98396@3d, i2c 0) or a TI TAS5805M (speaker_gains above), by board.
      * The MAX98396 as cannoli's: the mixer paths (mixer_paths_prq.xml, "speaker-maxim") set "Speaker Volume A" 11,
      * +15 dB of +4..+21 (cannoli's TLV, 1 dB a step; cannoli's stock is 10).  +6 dB at most until someone has listened
@@ -84,5 +86,9 @@ const struct board board = {
     .sco = SCO_PCM, .sco_play = "DL6 Playback", .sco_cap = "UL5 Capture", .sco_play_ch = 1, .sco_cap_ch = 2,
     .sco_msbc_chip = 1,             /* not run here: cannoli's MT7663 and links, measured there (2026-11-25) */
     .sco_route = (const char *const[]){ "O00 I00 Switch", "O01 I01 Switch", "O02 I02 Switch", "O03 I03 Switch", NULL },
-    /* Sendspin's output latency: not measured yet (0: 70 ms stands in; PLAN.md) */
+    /* Sendspin's output latency from the mixer's count (2026-12-06, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 22 C, 70 s of stream before the chirps): with 70 counted, six runs of 30
+     * chirps -23.44 ms early (run medians -22.56..-23.66; std 0.07-0.11 ms a run).  A session before it with 30 s of
+     * stream had every run inside mixsteer's glide (-35 to -24 ms a run, tau 20 s).  70 - 23.44, so 47 */
+    .music_latency_ms = 47,
 };

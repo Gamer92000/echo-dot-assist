@@ -141,7 +141,9 @@ How to measure:
   multi-tone and listens with a Dot's micRaw beside it. Checkers' curve in its `board.c` was made this way.
 - Echos with Amazon's mixer (the Dots, the Echo 2): a -30 dBFS tone through `mixplay`, recorded in micRaw with
   `mixcap` at each volume, hassmic stopped (`docs/re-platform.md`, the Echo Dot 2's). libasp's own volume adds to the
-  top end, so measure through the speaker, not the mixer alone.
+  top end, so measure through the speaker, not the mixer alone. The Echo Dot 4's was measured this way too, with its
+  own `micRaw` through `mixcap` (the stock wake sound on the Earcon stream): no second Echo needed where the Echo's
+  microphones hear its speaker.
 
 Put a point at 0 and at 100, each `at` above the last and never quieter than the one before (the unit test checks
 this). A point every 5 or 10 is enough. Write down in the comment above it when, how and on what it was measured.
