@@ -1584,13 +1584,25 @@ static void mics_off(void)
 {
     if (barge_in) fprintf(stderr, "muted: the run that was to follow does not start\n");
     barge_in = 0; barge_from = 0; barge_src = 0;
+    if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback)) {
+        /* Remote wake can put the run in LISTENING while an older reply is still playing. */
+        int was_streaming = atomic_load(&streaming);
+        duplex_paused = wyoming_reply_open() && run_source && was_streaming && !wake_wait;
+        wake_wait = 0; wake_cut = 0;
+        wyoming_clear_cut();
+        if (was_streaming) {
+            atomic_store(&streaming, 0); mic_stopped();
+            fprintf(stderr, "muted: the stream to Home Assistant stopped\n");
+        }
+        if (state == LISTENING || state == THINKING) core_set_state(SPEAKING);
+        return;
+    }
     if (state == LISTENING) { core_pipeline_finish(); return; }
     if (!atomic_load(&streaming)) return;
     if (state == IDLE) {
         if (voice_linked() && voice->cancel) { atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
         core_pipeline_finish();             /* (Wyoming has no cancel: its run waits for audio that does not come) */
     } else {
-        duplex_paused = state == SPEAKING && voice_duplex() && wyoming_reply_open() && run_source && !wake_wait;
         if (wake_wait && voice_linked() && voice->cancel) voice->cancel();
         wake_wait = 0;
         atomic_store(&streaming, 0); mic_stopped();

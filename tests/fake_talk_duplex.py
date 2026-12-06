@@ -764,6 +764,40 @@ async def resume_duplex_reply(soft_mute):
     print(f"ok   Wyoming: {action} resumes duplex capture before audio-stop")
 
 
+async def mute_after_remote_detection(unmute):
+    with echo("-Y", "127.0.0.1", "-D", "-w", "remote") as (_, play, log):
+        async with esphome_voice() as (ha, _, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            entities, _ = await ha.list_entities_services()
+            mute = next(e for e in entities if e.object_id == "mute")
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            await client.write_event(Detection(name="alexa").event())
+            await reply(client)
+            await client.write_event(Detection(name="alexa").event())
+            assert await until(lambda: logged(log, "speaking -> listening", secs=0)), "remote wake missed the reply"
+
+            ha.switch_command(mute.key, True)
+            await sync(ha)
+            await mic_chunks_during(client, 0.2)             # consume audio already in flight
+            assert not (await mic_chunks_during(client, 0.2))[0], "capture continued while muted"
+            assert logged(log, "listening -> speaking", secs=0), "mute did not restore the playback state"
+
+            pcm = b"\1\0" * (RATE // 2)
+            await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+            if unmute:
+                ha.switch_command(mute.key, False)
+                await sync(ha)
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="error")
+            assert os.path.getsize(play) == 2 * (RATE // 5) + len(pcm), "muting truncated the reply"
+            assert logged(log, "speaking -> idle"), "the completed reply kept the speaker state"
+    ending = "unmuting" if unmute else "staying muted"
+    print(f"ok   -Y -D: mute after remote detection preserves the reply through audio-stop ({ending})")
+
+
 async def reply_error(remote, secondary=False):
     with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote" if remote else "local") as (proc, play, log):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
@@ -1447,6 +1481,8 @@ async def main():
     await pause_standalone_reply(duplex=True)
     await resume_duplex_reply(soft_mute=False)
     await resume_duplex_reply(soft_mute=True)
+    await mute_after_remote_detection(unmute=False)
+    await mute_after_remote_detection(unmute=True)
     await reply_error(remote=False)
     await reply_error(remote=True, secondary=True)
     await pause_reply()
