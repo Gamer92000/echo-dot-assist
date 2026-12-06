@@ -1275,7 +1275,12 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
             if (read_full(fd, fmt, 16) != 16) return -1;
             ch = fmt[2] | fmt[3] << 8; memcpy(&rate, fmt + 4, 4); bits = fmt[14] | fmt[15] << 8; len -= 16;
         }
-        for (len += len & 1; len; ) { ssize_t r = read(fd, buf, len < sizeof buf ? len : sizeof buf); if (r <= 0) return -1; len -= r; }
+        for (len += len & 1; len; ) {
+            ssize_t r = read(fd, buf, len < sizeof buf ? len : sizeof buf);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) return -1;
+            len -= r;
+        }
     }
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
     fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
@@ -1287,7 +1292,10 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     while (!core_tts_flushing() && !job_gone(job)) {
         size_t len = sizeof buf - odd;
         if (fixed && len > data_len - total - odd) len = data_len - total - odd;
-        if (!len || (r = read(fd, buf + odd, len)) <= 0) break;
+        if (!len) break;
+        r = read(fd, buf + odd, len);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
         size_t n = odd + r, use = n - n % frame;
         if (use) {
             if (feed(job, buf, use) < 0) return -1;
@@ -1309,8 +1317,13 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     memcpy(in, head, have);
     mp3dec_init(&m->dec);
     while (!core_tts_flushing() && !job_gone(job)) {
-        while (!eof && n < sizeof m->in) { ssize_t r = read(fd, in + n, sizeof m->in - n); if (r <= 0) eof = 1; else n += r; }
-        if (!n) break;
+        while (!eof && n < sizeof m->in && !core_tts_flushing() && !job_gone(job)) {
+            ssize_t r = read(fd, in + n, sizeof m->in - n);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) { eof = 1; err = r < 0; }
+            else n += r;
+        }
+        if (err || core_tts_flushing() || job_gone(job) || !n) break;
         int samples = mp3dec_decode_frame(&m->dec, in, n, pcm, &info);
         if (!info.frame_bytes) { if (eof) break; n = 0; continue; }     /* no sync in the whole buffer */
         if (samples > 0) {

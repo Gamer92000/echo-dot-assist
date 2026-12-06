@@ -3,7 +3,7 @@
 ends at audio-stop as before.  Without -D the same reply stops the microphone, which is checked too.  The action
 button still cuts a reply with -D (barge-in, a new run), and -D under ESPHome is ignored. With -Y, an allowed Wyoming
 peer takes voice between turns while ESPHome keeps its management connection, and gives it back after pause or loss."""
-import asyncio, contextlib, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import asyncio, contextlib, os, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1087,16 +1087,18 @@ async def esphome_announcement_routing():
 
 
 @contextlib.contextmanager
-def pcm_queue_fault_env():
+def pcm_fault_env(*, interrupt_read=False):
     with tempfile.TemporaryDirectory() as tmp:
         shim = os.path.join(tmp, "pcm_queue_fault.so")
         subprocess.run(["cc", "-shared", "-fPIC", os.path.join(ROOT, "tests", "pcm_queue_fault.c"),
                         "-o", shim, "-ldl"], check=True)
-        yield {"LD_PRELOAD": shim}
+        env = {"LD_PRELOAD": shim}
+        if interrupt_read: env["HASSMIC_TEST_PCM_EINTR"] = "1"
+        yield env
 
 
 async def esphome_announcement_feed_failures():
-    with pcm_queue_fault_env() as env:
+    with pcm_fault_env() as env:
         for extension in ("wav", "mp3"):
             with echo("-P", "esphome", extra_env=env) as (_, play, log), media_server() as base:
                 async with esphome_voice() as (ha, starts, _):
@@ -1199,6 +1201,42 @@ async def esphome_wav_announcements():
                 print(f"ok   ESPHome: {action} ends playback promptly while the server is holding the stream")
 
 
+async def esphome_mp3_read_failure():
+    with open(os.path.join(ROOT, "testdata", "sine440_24k.mp3"), "rb") as f:
+        mp3 = f.read()
+
+    class ResetMp3(Handler):
+        def do_GET(self):
+            if self.path != "/reset.mp3": return super().do_GET()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+            self.wfile.write(mp3[:len(mp3) // 2])
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.connection.close()                     # send RST before the server can send an EOF
+
+    with echo("-P", "esphome") as (_, play, _), media_server(ResetMp3) as base:
+        async with esphome_voice() as (ha, starts, _):
+            result = await ha.send_voice_assistant_announcement_await_response(base + "/reset.mp3", 5, start_conversation=True)
+            await sync(ha)
+            assert not result.success and starts.empty(), "a reset MP3 fetch reported success or opened a follow-up"
+            before = os.path.getsize(play) if os.path.exists(play) else 0
+            result = await ha.send_voice_assistant_announcement_await_response(base + "/retry.wav", 5)
+            assert result.success and os.path.getsize(play) - before == 48000, "the failed MP3 kept the speaker busy"
+    print("ok   ESPHome: an MP3 connection reset fails without opening the microphone")
+
+
+async def esphome_media_interrupted_reads():
+    with pcm_fault_env(interrupt_read=True) as env:
+        for extension, size in (("wav", 48000), ("mp3", 51840)):
+            with echo("-P", "esphome", extra_env=env) as (_, play, log), media_server() as base:
+                async with esphome_voice() as (ha, _, _):
+                    result = await ha.send_voice_assistant_announcement_await_response(base + "/interrupted." + extension, 5)
+                    assert await until(lambda: logged(log, "test: interrupted decoder read", secs=0)), "no read was interrupted"
+                    assert result.success and os.path.getsize(play) == size, "the decoder lost audio after EINTR"
+            print(f"ok   ESPHome: {extension.upper()} playback retries an interrupted read")
+
+
 async def esphome_voice_sender_scope():
     with echo("-P", "esphome") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, audio):
@@ -1261,7 +1299,7 @@ async def dual_streamed_follow_up():
 
 
 async def failed_assist_reply(feed_failure):
-    with (pcm_queue_fault_env() if feed_failure else contextlib.nullcontext()) as env, \
+    with (pcm_fault_env() if feed_failure else contextlib.nullcontext()) as env, \
             echo("-Y", "127.0.0.1", extra_env=env) as (proc, play, log), media_server() as base:
         if not feed_failure: os.mkdir(play)              # fail to open the file-backed speaker
         async with esphome_voice() as (ha, starts, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
@@ -1819,6 +1857,8 @@ async def main():
     await esphome_announcement_feed_failures()
     await esphome_announcement_playback_failure()
     await esphome_wav_announcements()
+    await esphome_mp3_read_failure()
+    await esphome_media_interrupted_reads()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)
