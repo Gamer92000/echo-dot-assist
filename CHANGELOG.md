@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-05 — British English: no more "so" in front of the command
+
+- **With "Alexa" and British or Australian English as the language you speak, the end of the wake word no longer
+  reaches speech-to-text.** About one request in four came out as "So set a timer…" or "Sir, relax…": the Echo put
+  the end of "Alexa" too early, and the "-xa" was sent to Home Assistant with the command. Home Assistant's own
+  sentences then did not match, so the request went to the conversation agent or failed. The Echo now finds the
+  end of "Alexa" with the US English pronunciations, which fit British voices far better. Other wake words and
+  languages are unchanged.
+
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 
 - **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music
