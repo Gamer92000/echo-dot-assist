@@ -2072,6 +2072,54 @@ async def esphome_truncated_media():
                 print(f"ok   ESPHome: {base.split(':', 1)[0].upper()} rejects truncated media and still plays an intact MP3")
 
 
+async def esphome_streaming_mp3_frames():
+    with open(os.path.join(ROOT, "testdata", "sine440_24k.mp3"), "rb") as f:
+        mp3 = f.read()
+    release = threading.Event()
+    bodies = {
+        "/partial-frame.mp3": mp3[:-20],
+        "/partial-header.mp3": mp3[:-94],
+        "/partial-id3.mp3": mp3[:24],
+        "/trailer.mp3": mp3 + b"TAG" + bytes(125),
+    }
+
+    class Mp3(Handler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+            try:
+                if self.path == "/held.mp3":
+                    self.wfile.write(mp3[:600])
+                    self.wfile.flush()
+                    if release.wait(timeout=5): self.wfile.write(mp3[600:])
+                else:
+                    self.wfile.write(bodies[self.path])
+            except OSError:
+                pass
+
+    with echo("-P", "esphome") as (_, play, _), media_server(Mp3) as base:
+        async with esphome_voice() as (ha, starts, _):
+            for path in ("/partial-frame.mp3", "/partial-header.mp3", "/partial-id3.mp3"):
+                result = await ha.send_voice_assistant_announcement_await_response(base + path, 3, start_conversation=True)
+                await sync(ha)
+                assert not result.success and starts.empty(), f"{path} succeeded or opened follow-up"
+            before = os.path.getsize(play) if os.path.exists(play) else 0
+            result = await ha.send_voice_assistant_announcement_await_response(base + "/trailer.mp3", 3)
+            assert result.success and os.path.getsize(play) == before + 51840, "an ID3v1 trailer dropped the last MP3 frame"
+            print("ok   ESPHome: incomplete MP3 frames and tags fail, and ID3v1 preserves all audio")
+
+            before = os.path.getsize(play)
+            async with asyncio.TaskGroup() as tasks:
+                streaming = tasks.create_task(ha.send_voice_assistant_announcement_await_response(base + "/held.mp3", 5))
+                try:
+                    assert await until(lambda: os.path.getsize(play) > before, timeout=1.5), "MP3 playback waited for EOF"
+                finally:
+                    release.set()
+            assert streaming.result().success and os.path.getsize(play) == before + 51840
+            print("ok   ESPHome: streaming MP3 starts on complete frames before the server releases the rest")
+
+
 async def esphome_voice_sender_scope():
     with echo("-P", "esphome") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, audio):
@@ -3111,6 +3159,7 @@ async def main():
     await esphome_mp3_read_failure()
     await esphome_media_interrupted_reads()
     await esphome_truncated_media()
+    await esphome_streaming_mp3_frames()
     await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await failed_assist_reply(feed_failure=True)

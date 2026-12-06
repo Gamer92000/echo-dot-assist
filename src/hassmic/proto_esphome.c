@@ -1426,37 +1426,96 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
 
 /* Home Assistant sends TTS announcements as they come from the TTS engine, usually MP3 (it only asks for WAV once a
  * voice pipeline has run), so that has to play too. */
+static int mp3_skip_id3(struct media_job *job, int fd, unsigned char *in, size_t *n, long long content_len)
+{
+    if (*n < 10 || memcmp(in, "ID3", 3)) return 0;
+    size_t size = 0;
+    for (int i = 6; i < 10; i++) {
+        if (in[i] & 0x80) return -1;
+        size = (size << 7) | in[i];
+    }
+    size += 10 + ((in[5] & 0x10) ? 10 : 0);
+    if (content_len >= 0 && (long long)size > content_len) return -1;
+    if (size <= *n) {
+        *n -= size;
+        memmove(in, in + size, *n);
+        return 0;
+    }
+    size_t left = size - *n;
+    *n = 0;
+    for (size_t remaining = left; remaining;) {
+        size_t chunk = remaining < 8192 ? remaining : 8192;
+        if (core_tts_flushing() || job_gone(job) || read_full(fd, in, chunk) != (ssize_t)chunk) return -1;
+        remaining -= chunk;
+    }
+    return (int)left;
+}
+
+static int mp3_trailing_tag(const unsigned char *in, size_t n)
+{
+    return (n == 128 && !memcmp(in, "TAG", 3)) ||
+           (n == 355 && !memcmp(in, "TAG+", 4) && !memcmp(in + 227, "TAG", 3)) ||
+           (n >= 32 && !memcmp(in, "APETAGEX", 8));
+}
+
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have, long long content_len)
 {
-    struct { unsigned char in[32768]; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = malloc(sizeof *m);
-    mp3dec_frame_info_t info; size_t n = have; int began = 0, eof = 0, fed = 0, err = 0;
-    long long body = have;
+    struct { unsigned char in[32768]; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = calloc(1, sizeof *m);
     if (!m) return -1;
-    unsigned char *in = m->in; mp3d_sample_t *pcm = m->pcm;
-    memcpy(in, head, have);
-    mp3dec_init(&m->dec);
-    while (!core_tts_flushing() && !job_gone(job)) {
-        while (!eof && n < sizeof m->in && !core_tts_flushing() && !job_gone(job)) {
-            size_t limit = body_read_limit(content_len, body, sizeof m->in - n);
-            if (!limit) { eof = 1; break; }
-            ssize_t r = read(fd, in + n, limit);
-            if (r < 0 && errno == EINTR) continue;
-            if (r <= 0) { eof = 1; err = r < 0; }
-            else { n += r; body += r; }
-        }
-        if (err || core_tts_flushing() || job_gone(job) || !n) break;
-        int samples = mp3dec_decode_frame(&m->dec, in, n, pcm, &info);
-        if (!info.frame_bytes) { if (eof) break; n = 0; continue; }     /* no sync in the whole buffer */
-        if (samples > 0) {
-            if (!began) {
-                fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
-                if (tts_begin(job, info.hz, info.channels) < 0) { err = 1; break; }
-                began = 1;
+    memcpy(m->in, head, have);
+    size_t n = have, offset = 0;
+    int skipped = mp3_skip_id3(job, fd, m->in, &n, content_len);
+    long long body = (long long)have + skipped;
+    int began = 0, eof = 0, fed = 0, err = skipped < 0;
+    while (!err && !core_tts_flushing() && !job_gone(job)) {
+        unsigned char *in = m->in + offset;
+        int synced = m->dec.header[0] == 0xff;
+        size_t frame = 0, prefix = 0;
+        if (synced && n >= HDR_SIZE && hdr_compare(m->dec.header, in)) {
+            int size = hdr_frame_bytes(in, m->dec.free_format_bytes);
+            if (size > 0) {
+                size += hdr_padding(in);
+                if (n >= (size_t)size) frame = size;
             }
-            if (feed(job, pcm, (size_t)samples * info.channels * 2) < 0) { err = 1; break; }
-            fed = 1;
+        } else if (n >= HDR_SIZE && (!synced || eof || n == sizeof m->in)) {
+            if (synced && eof && mp3_trailing_tag(in, n)) break;
+            /* The probe finds sync without changing the live decoder or discarding an incomplete frame. */
+            mp3dec_t probe = m->dec;
+            mp3dec_frame_info_t info;
+            if (mp3dec_decode_frame(&probe, in, (int)n, NULL, &info) > 0) {
+                m->dec = probe;
+                prefix = info.frame_offset;
+                frame = info.frame_bytes - info.frame_offset;
+            }
         }
-        n -= info.frame_bytes; memmove(in, in + info.frame_bytes, n);
+        if (frame) {
+            mp3dec_frame_info_t info;
+            int samples = mp3dec_decode_frame(&m->dec, in + prefix, (int)frame, m->pcm, &info);
+            if (!m->dec.header[0]) { err = 1; break; }
+            if (samples > 0) {
+                if (!began) {
+                    fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
+                    if (tts_begin(job, info.hz, info.channels) < 0) { err = 1; break; }
+                    began = 1;
+                }
+                if (feed(job, m->pcm, (size_t)samples * info.channels * sizeof *m->pcm) < 0) { err = 1; break; }
+                fed = 1;
+            }
+            offset += prefix + frame;
+            n -= prefix + frame;
+            continue;
+        }
+        if (eof) { err = n != 0; break; }        /* partial frame or unrecognized trailing bytes */
+        if (n == sizeof m->in) { in += n / 2; n /= 2; }  /* keep a tail for sync across reads */
+        if (in != m->in) memmove(m->in, in, n);
+        offset = 0;
+        size_t limit = body_read_limit(content_len, body, sizeof m->in - n);
+        if (!limit) { eof = 1; continue; }
+        ssize_t r = read(fd, m->in + n, limit);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) { err = 1; break; }
+        if (!r) eof = 1;
+        n += r; body += r;
     }
     free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
