@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerInfo, VoiceAssistantEventType as Ev
 from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceFinished
-from esphome_common import Handler, sync, until, wav_bytes
+from esphome_common import Handler, sync, tone, until, wav_bytes
 from webclient import Browser, wait_port
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
@@ -403,6 +403,90 @@ async def serialized_esphome_button(old_refused, cancel=False):
                 old_response.set()
     outcome = "cancelled before send, next failure backs off" if cancel else f"delayed RUN_START after old {'refusal' if old_refused else 'acceptance'}"
     print(f"ok   ESPHome: serializes button starts ({outcome})")
+
+
+async def esphome_missing_start_ack(late_refusal, port=PORT):
+    with echo("-P", "esphome", "-W", "0", port=port) as (proc, _, log):
+        old_response, new_response = asyncio.Event(), asyncio.Event()
+        count = 0
+
+        async def respond_start(_flags):
+            nonlocal count
+            count += 1
+            if count == 1:
+                if not late_refusal: raise asyncio.CancelledError
+                await old_response.wait()
+                return None
+            if count == 2 and late_refusal: await new_response.wait()
+            return 0
+
+        async with esphome_voice(respond_start=respond_start, port=port) as (ha, starts, audio):
+            try:
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "listening -> idle", secs=0))
+                proc.send_signal(signal.SIGUSR2)
+                await asyncio.sleep(0.2)
+                assert starts.empty(), "a replacement went out before the start acknowledgement expired"
+                assert await asyncio.wait_for(starts.get(), 6) == 1, "a missing acknowledgement blocked the replacement"
+                assert await until(lambda: logged(log, "start acknowledgement timed out", secs=0))
+                if late_refusal:
+                    old_response.set()
+                    assert await until(lambda: logged(log, "ignored late start refusal", secs=0))
+                    new_response.set()
+                await sync(ha)
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the replacement stopped streaming after the old acknowledgement"
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 1) == 1, "the recovered start still blocked later turns"
+            finally:
+                old_response.set()
+                new_response.set()
+    mode = "a late refusal" if late_refusal else "a missing acknowledgement"
+    print(f"ok   ESPHome: later turns still start after {mode}")
+
+
+async def esphome_buffered_start_audio():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "mic.raw")
+        samples = tone(16000, 0.1)
+        with open(path, "wb") as f:
+            f.write(samples)
+        with echo("-P", "esphome", "-w", "remote", extra_env={"HASSMIC_CAP": path}) as (proc, _, log):
+            old_response = asyncio.Event()
+            first = True
+
+            async def respond_start(_flags):
+                nonlocal first
+                if first:
+                    first = False
+                    await old_response.wait()
+                return 0
+
+            async with esphome_voice(respond_start=respond_start) as (ha, starts, audio):
+                try:
+                    assert await asyncio.wait_for(starts.get(), 3) == 3
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await until(lambda: logged(log, "idle -> listening", secs=0))
+                    await sync(ha)
+                    before = len(audio)
+                    await asyncio.sleep(0.65)
+                    with open(path, "wb") as f:
+                        f.write(bytes(len(samples)))    # subsequent live capture is silent
+                    await asyncio.sleep(0.95)
+                    assert starts.empty() and len(audio) == before
+                    old_response.set()
+                    assert await asyncio.wait_for(starts.get(), 1) == 1
+                    assert await until(lambda: len(audio) >= before + 25600 + 32000)
+                    assert audio[before:before + 25600] == bytes(25600), "the buffer lost its lead-in"
+                    assert any(audio[before + 25600:before + 57600]), "the queued speech never reached ESPHome"
+                finally:
+                    old_response.set()
+    print("ok   ESPHome: a queued button sends captured speech after its lead-in")
 
 
 async def dual_refusal_while_yielded():
@@ -1826,6 +1910,9 @@ async def main():
     await serialized_esphome_button(old_refused=False)
     await serialized_esphome_button(old_refused=True)
     await serialized_esphome_button(old_refused=False, cancel=True)
+    await asyncio.gather(esphome_missing_start_ack(late_refusal=False),
+                         esphome_missing_start_ack(late_refusal=True, port=PORT + 4))
+    await esphome_buffered_start_audio()
     await dual_refusal_while_yielded()
     esphome_ignored()
     misconfigured_listener()
