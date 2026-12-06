@@ -237,10 +237,11 @@ async def esphome_idle_remote_button():
             before = len(audio)
             assert await until(lambda: len(audio) > before), "the old error closed the button turn"
             assert starts.empty(), "the old error restarted the button turn"
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
-            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            proc.send_signal(signal.SIGUSR2)
             assert await asyncio.wait_for(starts.get(), 5) == 3
-    print("ok   ESPHome: the idle button skips remote wake and absorbs the passive run's abort error")
+            await sync(ha)
+            assert stops == [True, True], "the old error disarmed cancellation of the live button turn"
+    print("ok   ESPHome: the idle button skips remote wake and the second press aborts the live turn after a stale error")
 
 
 def esphome_ignored():

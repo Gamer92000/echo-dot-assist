@@ -1740,7 +1740,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             core_pipeline_finish();
         } else { core_wake_run_ended(1); core_run_over(); }     /* the reply's run, or one beside it that only listened */
         break;
-    case EV_ERROR:
+    case EV_ERROR: {
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */
@@ -1749,6 +1749,8 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
             cancelled = CANCEL_WAITING; core_run_over(); break;
         }
+        /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
+        int was_run = run_active, was_turn = turn_open, was_tts = tts_expected;
         run_active = 0; turn_open = 0; tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
@@ -1756,11 +1758,18 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         /* Another satellite reported the same wake word first (Home Assistant takes the first per phrase in 2 s): not
          * this Echo's turn, and nothing went wrong, so no error ring */
         if (!strcmp(code, "duplicate_wake_up_detected")) {
-            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
+            fprintf(stderr, "pipeline: another satellite answers\n");
+            wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1;
+        } else if (!strcmp(code, "stt-no-text-recognized")) {
+            fprintf(stderr, "pipeline: nothing said\n");
+            error_ended = core_no_speech();
+        } else {
+            log_private("pipeline error: %s", text);        /* Home Assistant's words may quote what was said */
+            error_ended = core_error();
         }
-        /* nothing said: no failure to show (core_no_speech) */
-        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); error_ended = core_no_speech(); break; }
-        log_private("pipeline error: %s", text); error_ended = core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
+        if (!error_ended) { run_active = was_run; turn_open = was_turn; tts_expected = was_tts; }
+        break;
+    }
     }
 }
 
