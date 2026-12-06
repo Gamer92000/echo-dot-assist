@@ -2193,6 +2193,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         break;
     }
     case VA_AUDIO:
+        if (reply_fd != va_fd) break;
         if (core_voice_is(&proto_esphome))
             while (pb_next(&p, end, &f)) if (f.field == 1 && f.data && core_tts_data(f.data, f.len) < 0) {
                 fprintf(stderr, "play: could not queue ESPHome audio\n");
@@ -2200,8 +2201,9 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             }
         break;
     case VA_EVENT:
+        if (reply_fd != va_fd) break;
         if (core_voice_is(&proto_esphome)) on_event(p, end);
-        else if (reply_fd == va_fd) {
+        else {
             /* Keep track of the previous run's end even while Wyoming owns voice. */
             while (pb_next(&p, end, &f)) if (f.field == 1 && f.wire == 0 && f.v == EV_RUN_END) {
                 if (cancelled == CANCEL_YIELDED) cancelled = CANCEL_NONE;

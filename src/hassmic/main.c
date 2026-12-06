@@ -2902,7 +2902,7 @@ static void on_pair(void)
 /* ---------------------------------------------------------------- playback queue */
 
 #define PLAYBACK_SLICE_BYTES 1536            /* checks for a flush between writes, at most 96 ms of 8 kHz mono per write */
-#define Q_RAM_MAX (256 * 1024)
+#define Q_RAM_MAX (512 * 1024)              /* leave room above ESPHome's 256 KiB media watermark */
 #define Q_SPOOL_SEG (4 * 1024 * 1024)
 #define Q_SPOOL_ITEM_MAX (64 * 1024)
 #define Q_SPOOL_MAX (64 * 1024 * 1024)

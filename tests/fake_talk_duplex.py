@@ -267,11 +267,12 @@ async def stop_open_duplex_reply(secondary, session, remote=False):
                 await receive(client, "run-pipeline")
                 await receive(client, "audio-chunk")
 
-            rate, seconds = 48000, 2
+            rate, seconds = 48000, 3
             old_pcm = b"\1\0" * (2 * rate * seconds)      # spooled stereo PCM
             await client.write_event(AudioStart(rate=rate, width=2, channels=2).event())
             await client.write_event(AudioChunk(rate=rate, width=2, channels=2, audio=old_pcm).event())
             assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
+            assert spool_files(proc), "the old audio was not spooled"
             proc.send_signal(signal.SIGUSR1)
             wake = "wake word during the reply: left to the client" if session or remote else "barge-in"
             assert await until(lambda: logged(log, wake, secs=0)), "the wake word was not processed"
@@ -886,7 +887,7 @@ def media_server():
 
 
 async def dual_esphome_media():
-    with echo("-Y", "127.0.0.1") as (_, play, log), media_server() as base:
+    with echo("-Y", "127.0.0.1") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, _):
             entities, _ = await ha.list_entities_services()
             media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
@@ -901,7 +902,13 @@ async def dual_esphome_media():
                 await client.write_event(Event("ping"))
                 await receive(client, "pong")
                 assert not logged(log, "voice: wyoming", secs=0), "Wyoming took over a pending announcement"
+                spools = set()
+                while not announcement.done():
+                    spools.update(spool_files(proc))
+                    await asyncio.sleep(0.02)
                 assert (await announcement).success, "the announcement was interrupted"
+                assert not spools, "ESPHome used the playback spool"
+                assert os.path.getsize(play) == 3 * 48000 * 2, "the announcement did not play in full"
                 assert await asyncio.wait_for(starts.get(), 5) == 1, "the announcement lost its follow-up"
 
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
@@ -926,7 +933,37 @@ async def dual_esphome_media():
                 await receive(client, "pong")
                 result = await ha.send_voice_assistant_announcement_await_response(base + "/resumed.wav", 5, "resumed")
                 assert result.success and os.path.getsize(play) > before, "announcements did not return after pause"
-    print("ok   -Y: handover waits for announcements and follow-ups, then rejects ESPHome speaker requests")
+    print("ok   -Y: handover waits for RAM-only announcements and follow-ups, then rejects ESPHome speaker requests")
+
+
+async def esphome_voice_sender_scope():
+    with echo("-P", "esphome") as (proc, play, log), media_server() as base:
+        async with esphome_voice() as (ha, starts, audio):
+            dashboard = APIClient("127.0.0.1", PORT, None)
+            await dashboard.connect(login=True)
+            try:
+                proc.send_signal(signal.SIGUSR1)
+                assert await asyncio.wait_for(starts.get(), 5) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
+                dashboard.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+                await sync(dashboard)
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the dashboard stopped microphone capture"
+
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/reply.wav?s=3"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await until(lambda: logged(log, " -> speaking", secs=0)), "the subscribed client could not start a reply"
+                pcm = b"\1\0" * 2048
+                ha.send_voice_assistant_audio(pcm)
+                dashboard.send_voice_assistant_audio(pcm * 2)
+                await sync(ha)
+                await sync(dashboard)
+                assert await until(lambda: logged(log, "speaking -> idle", secs=0)), "the reply did not complete"
+                assert os.path.getsize(play) == 3 * 48000 * 2 + len(pcm), "only the subscribed client's PCM should play"
+            finally:
+                await dashboard.disconnect()
+    print("ok   ESPHome: only the voice subscriber can send pipeline events or audio")
 
 
 async def dual_streamed_follow_up():
@@ -1366,6 +1403,7 @@ async def main():
     await pause_queued_audio(consecutive=True)
     await listener_retry()
     await dual_esphome_media()
+    await esphome_voice_sender_scope()
     await dual_streamed_follow_up()
     await esphome_thinking_timeout(secondary=False)
     await esphome_thinking_timeout(secondary=True)
