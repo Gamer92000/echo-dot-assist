@@ -17,6 +17,7 @@
 
 #define TTS_RATE 22050      /* assumed when audio-start carries no rate */
 #define WAKE_JSON_BYTES (6 * 64 + 3)             /* a six-byte escape per byte of a wake word name, plus quotes */
+#define WYOMING_MAX_CLIPS 32
 
 static int client = -1;
 /* Lock held. More than one closed clip can await playback, even after its client disconnects. */
@@ -129,8 +130,12 @@ static void send_info(int dual)
 static void audio_chunk(const struct wy_event *ev)                /* lock held */
 {
     /* Audio and control events share this reader. The playback thread handles the queued PCM. */
-    if (!core_quitting() && reply_open && ev->payload_len && ev->payload_len % reply_frame == 0)
-        core_tts_data(ev->payload, ev->payload_len);
+    if (core_quitting() || !reply_open || !ev->payload_len || ev->payload_len % reply_frame) return;
+    if (core_tts_data(ev->payload, ev->payload_len) < 0) {
+        fprintf(stderr, "Wyoming: could not queue playback audio\n");
+        send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Playback queue full\"}", NULL, 0);
+        core_pipeline_finish();
+    }
 }
 
 static void voice_event(const struct wy_event *ev)                 /* lock held */
@@ -161,10 +166,12 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
         wy_json_int(ev->json, "rate", &rate); wy_json_int(ev->json, "channels", &ch); wy_json_int(ev->json, "width", &width);
         if (reply_open || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
             send_event("error", "{\"code\":\"invalid-audio\",\"text\":\"Unsupported or overlapping audio-start\"}", NULL, 0);
+        else if (reply_stops >= WYOMING_MAX_CLIPS)
+            send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Too many queued audio clips\"}", NULL, 0);
         else if (!core_quitting()) {
-            reply_frame = 2 * ch;
-            reply_open = 1;
-            core_tts_begin(rate, ch, 0);
+            if (core_tts_begin(rate, ch, 0) < 0)
+                send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Playback queue full\"}", NULL, 0);
+            else { reply_frame = 2 * ch; reply_open = 1; }
         }
     } else if (!strcmp(t, "audio-chunk")) {
         audio_chunk(ev);

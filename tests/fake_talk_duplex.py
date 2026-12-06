@@ -334,10 +334,28 @@ async def consecutive_replies():
     print("ok   Wyoming: two consecutive clips play in full and each returns played")
 
 
+def rss_kib(proc):
+    with open(f"/proc/{proc.pid}/status") as status:
+        return next(int(line.split()[1]) for line in status if line.startswith("VmRSS:"))
+
+
+def spool_files(proc):
+    folder = f"/proc/{proc.pid}/fd"
+    paths = []
+    for fd in os.listdir(folder):
+        with contextlib.suppress(FileNotFoundError):
+            path = os.readlink(f"{folder}/{fd}")
+            if "hassmic-tts-" in path: paths.append(path)
+    return paths
+
+
 async def long_wyoming_reply():
-    with echo("-P", "wyoming") as (_, play, _):
+    with echo("-P", "wyoming") as (proc, play, _):
         async with AsyncTcpClient("127.0.0.1", PORT) as client:
             await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            before = rss_kib(proc)
             rate, seconds = 48000, 46             # 8,832,000 bytes exceeds the old 8 MiB limit
             pcm = b"\1\0" * (2 * rate // 10)    # 100 ms of stereo PCM
             chunk = AudioChunk(rate=rate, width=2, channels=2, audio=pcm).event()
@@ -345,9 +363,44 @@ async def long_wyoming_reply():
             for _ in range(seconds * 10):
                 await client.write_event(chunk)
             await client.write_event(AudioStop().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="error")
+            growth = rss_kib(proc) - before
+            assert growth < 2048, f"the burst grew RSS by {growth} KiB"
+            spools = spool_files(proc)
+            state = os.path.join(os.path.dirname(play), "state")
+            assert len(spools) >= 2 and all(p.startswith(state + "/") and p.endswith(" (deleted)") for p in spools)
+            assert not any(name.startswith("hassmic-tts-") for name in os.listdir(state)), "the spool left a file on disk"
             await receive(client, "played", reject="error", timeout=seconds + 5)
             assert os.path.getsize(play) == len(pcm) * seconds * 10, "the long clip did not play in full"
-    print("ok   Wyoming: a 46-second stereo clip plays in full when sent at decoder speed")
+            assert not spool_files(proc), "the idle player kept a spool open"
+    print(f"ok   Wyoming: a 46-second stereo clip plays in full with {growth} KiB RSS growth")
+
+
+async def wyoming_clip_limit():
+    with echo("-P", "wyoming") as (proc, play, _):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            start = AudioStart(rate=RATE, width=2, channels=1).event()
+            pcm = b"\1\0" * RATE
+            await client.write_event(start)
+            await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=pcm).event())
+            await client.write_event(AudioStop().event())
+            for _ in range(31):
+                await client.write_event(start)
+                await client.write_event(AudioStop().event())
+            await client.write_event(start)
+            error = await receive(client, "error", reject="played", timeout=0.5)
+            assert error.data["code"] == "audio-queue-full", error.data
+
+            for _ in range(32):
+                await receive(client, "played", reject="error")
+            assert os.path.getsize(play) == len(pcm), "the extra clip displaced queued audio"
+            assert not spool_files(proc), "a short reply used the spool"
+            await reply(client)
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="error")
+    print("ok   Wyoming: the clip limit preserves all 32 queued completions")
 
 
 async def send_audio_burst(client):
@@ -1092,6 +1145,7 @@ async def main():
     misconfigured_listener()
     await consecutive_replies()
     await long_wyoming_reply()
+    await wyoming_clip_limit()
     await ping_after_audio_burst()
     await handback_after_audio_burst(disconnect=False)
     await handback_after_audio_burst(disconnect=True)

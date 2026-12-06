@@ -1205,8 +1205,8 @@ static int http_get(const char *url)    /* returns a socket positioned at the bo
 static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1: let go of, it must not play */
 {
     pthread_mutex_lock(&core_lock);
-    int ok = !job->aborted;
-    if (ok) { job->began = 1; core_tts_begin(rate, ch, job->media); }
+    int ok = !job->aborted && core_tts_begin(rate, ch, job->media) == 0;
+    if (ok) job->began = 1;
     pthread_mutex_unlock(&core_lock);
     return ok ? 0 : -1;
 }
@@ -1219,11 +1219,14 @@ static int job_gone(struct media_job *job)
     return gone;
 }
 
-static void feed(struct media_job *job, const void *pcm, size_t len)       /* queue with back pressure */
+static int feed(struct media_job *job, const void *pcm, size_t len)        /* queue with back pressure */
 {
-    if (job_gone(job)) return;          /* let go of while its read waited */
-    core_tts_data(pcm, len);
+    pthread_mutex_lock(&core_lock);
+    int result = job->aborted ? -1 : core_tts_data(pcm, len);   /* let go of while its read waited */
+    pthread_mutex_unlock(&core_lock);
+    if (result < 0) return -1;
     while (core_tts_queued() > 256 * 1024 && !core_tts_flushing() && !job_gone(job)) usleep(50000);
+    return 0;
 }
 
 /* The decoders' buffers are each call's own, never static: a job that was let go of (cancel(), media_stop_early()) can
@@ -1248,7 +1251,7 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     size_t odd = 0;
     for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
         size_t n = odd + r, use = n & ~(size_t)(2 * ch - 1);        /* whole frames only */
-        feed(job, buf, use);
+        if (feed(job, buf, use) < 0) break;
         odd = n - use; memmove(buf, buf + use, odd);
     }
     return 0;
@@ -1275,7 +1278,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
                 if (tts_begin(job, info.hz, info.channels) < 0) break;
                 began = 1;
             }
-            feed(job, pcm, (size_t)samples * info.channels * 2);
+            if (feed(job, pcm, (size_t)samples * info.channels * 2) < 0) break;
         }
         n -= info.frame_bytes; memmove(in, in + info.frame_bytes, n);
     }
@@ -1319,8 +1322,8 @@ static void *media_thread(void *arg)
         if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     }
     if (!began) { media_playing = 0; send_mp_state(); atomic_store(&media_busy, 0); core_pipeline_finish(); }
+    else core_tts_end();                /* played() below finishes the job once the audio is out */
     pthread_mutex_unlock(&core_lock);
-    if (began) core_tts_end();          /* played() below finishes the job once the audio is out */
     free(job);
     return NULL;
 }
@@ -2182,7 +2185,10 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         break;
     case VA_AUDIO:
         if (core_voice_is(&proto_esphome))
-            while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) core_tts_data(f.data, f.len);
+            while (pb_next(&p, end, &f)) if (f.field == 1 && f.data && core_tts_data(f.data, f.len) < 0) {
+                fprintf(stderr, "play: could not queue ESPHome audio\n");
+                break;
+            }
         break;
     case VA_EVENT:
         if (core_voice_is(&proto_esphome)) on_event(p, end);

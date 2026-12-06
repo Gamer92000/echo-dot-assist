@@ -2875,27 +2875,186 @@ static void on_pair(void)
 /* ---------------------------------------------------------------- playback queue */
 
 #define PLAYBACK_SLICE_BYTES 1536            /* checks for a flush between writes, at most 96 ms of 8 kHz mono per write */
-struct item { struct item *next; int kind, media; unsigned rate, ch; size_t len; unsigned char data[]; };   /* media: Q_START */
+#define Q_RAM_MAX (256 * 1024)
+#define Q_SPOOL_SEG (4 * 1024 * 1024)
+#define Q_SPOOL_ITEM_MAX (64 * 1024)
+#define Q_SPOOL_MAX (64 * 1024 * 1024)
+#define Q_CTRL_MAX 128
+
+struct q_spool { int fd; off_t wpos; unsigned refs; };   /* q_lock: one reference for the current segment and one per item */
+struct item {
+    struct item *next;
+    struct q_spool *spool;
+    off_t off;
+    size_t len;
+    unsigned rate, ch;
+    int kind, media, pooled;                 /* inline PCM follows the item when spool is NULL */
+};
 enum { Q_START, Q_DATA, Q_STOP };
 static void tts_kind(int media);
 
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
 static struct item *q_head, *q_tail;
-static size_t q_bytes;
+static size_t q_ram_bytes, q_spool_bytes;
+static struct q_spool *q_spool_cur;
+static struct item q_ctrl[Q_CTRL_MAX];
 
-static void q_push(int kind, int media, unsigned rate, unsigned ch, const void *data, size_t len)
+static void q_enqueue(struct item *it)                               /* q_lock held */
 {
-    size_t bytes = sizeof(struct item) + len;
-    struct item *it = malloc(bytes);
-    if (!it) return;
-    it->next = NULL; it->kind = kind; it->media = media; it->rate = rate; it->ch = ch; it->len = len;
-    if (len) memcpy(it->data, data, len);
-    pthread_mutex_lock(&q_lock);
     if (q_tail) q_tail->next = it; else q_head = it;
-    q_tail = it; q_bytes += bytes;
+    q_tail = it;
     pthread_cond_signal(&q_cond);
+}
+
+static struct q_spool *q_spool_open(void)                             /* producer holds core_lock */
+{
+    static unsigned seq;
+    struct q_spool *s = malloc(sizeof *s);
+    if (!s) return NULL;
+    char name[64], path[PATH_MAX];
+    snprintf(name, sizeof name, "hassmic-tts-%ld-%u.tmp", (long)getpid(), ++seq);
+    state_file(path, sizeof path, name);                 /* on /data, so an overflow does not swell tmpfs on the Echo */
+    int flags = O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+    int fd = open(path, flags, 0600);
+    if (fd < 0) {
+        snprintf(path, sizeof path, "/tmp/%s", name);
+        fd = open(path, flags, 0600);
+    }
+    if (fd < 0 || unlink(path) < 0) {
+        if (fd >= 0) close(fd);
+        free(s);
+        return NULL;
+    }
+    *s = (struct q_spool){ .fd = fd, .refs = 1 };
+    return s;
+}
+
+static struct q_spool *q_spool_put(struct q_spool *s)                  /* q_lock held, caller closes the last reference */
+{
+    return s && !--s->refs ? s : NULL;
+}
+
+static struct q_spool *q_spool_idle(void)                             /* q_lock held */
+{
+    if (q_head || !q_spool_cur || q_spool_cur->refs != 1) return NULL;
+    struct q_spool *s = q_spool_cur;
+    q_spool_cur = NULL;
+    return q_spool_put(s);
+}
+
+static void q_spool_close(struct q_spool *s)                          /* outside q_lock */
+{
+    if (s) { close(s->fd); free(s); }
+}
+
+static int q_spool_write(int fd, off_t pos, const unsigned char *data, size_t len)
+{
+    while (len) {
+        ssize_t n = pwrite(fd, data, len, pos);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        data += n; pos += n; len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int q_spool_read(int fd, off_t pos, unsigned char *data, size_t len)
+{
+    while (len) {
+        ssize_t n = pread(fd, data, len, pos);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        data += n; pos += n; len -= (size_t)n;
+    }
+    return 0;
+}
+
+/* core_lock serializes producers, including control markers. The player can consume older items during file I/O. */
+static int q_push_spooled(const void *data, size_t len)                /* q_lock held on entry */
+{
+    if (len > Q_SPOOL_SEG || len > Q_SPOOL_MAX - q_spool_bytes) {
+        pthread_mutex_unlock(&q_lock);
+        return -1;
+    }
+    struct q_spool *s = q_spool_cur, *retired = NULL;
+    if (!s || s->wpos + (off_t)len > Q_SPOOL_SEG) {
+        pthread_mutex_unlock(&q_lock);
+        s = q_spool_open();
+        if (!s) return -1;
+        pthread_mutex_lock(&q_lock);
+        retired = q_spool_put(q_spool_cur);
+        q_spool_cur = s;
+    }
+    off_t pos = s->wpos;
+    s->wpos += (off_t)len;
+    s->refs++;                                /* pin the segment until the write is committed to the queue */
+    q_spool_bytes += len;
     pthread_mutex_unlock(&q_lock);
+    q_spool_close(retired);
+
+    int ok = q_spool_write(s->fd, pos, data, len) == 0;
+    pthread_mutex_lock(&q_lock);
+    if (ok && q_tail && q_tail->spool == s && q_tail->off + (off_t)q_tail->len == pos &&
+        q_tail->len + len <= Q_SPOOL_ITEM_MAX) {
+        q_tail->len += len;
+        q_spool_put(s);                        /* the tail already holds its own reference */
+    } else {
+        struct item *it = ok ? malloc(sizeof *it) : NULL;
+        if (it) {
+            *it = (struct item){ .kind = Q_DATA, .spool = s, .off = pos, .len = len };
+            q_enqueue(it);                     /* the item takes the write's reference */
+        } else {
+            s->wpos = pos;
+            q_spool_bytes -= len;
+            q_spool_put(s);
+            ok = 0;
+        }
+    }
+    retired = q_spool_idle();
+    pthread_mutex_unlock(&q_lock);
+    q_spool_close(retired);
+    return ok ? 0 : -1;
+}
+
+static int q_push(int kind, int media, unsigned rate, unsigned ch, const void *data, size_t len)
+{
+    pthread_mutex_lock(&q_lock);
+    int pooled = 0;
+    struct item *it = NULL;
+    if (kind == Q_DATA) {
+        size_t bytes = sizeof *it + len;
+        if (bytes <= Q_RAM_MAX - q_ram_bytes) it = malloc(bytes);
+        if (!it) return q_push_spooled(data, len);
+        q_ram_bytes += bytes;
+        memcpy(it + 1, data, len);
+    } else {
+        /* Wyoming caps outstanding clips. Their starts and stops fit here even during a discard. */
+        for (size_t i = 0; i < Q_CTRL_MAX; i++) if (!q_ctrl[i].pooled) { it = &q_ctrl[i]; pooled = 1; break; }
+        if (!it) it = malloc(sizeof *it);
+        if (!it) { pthread_mutex_unlock(&q_lock); return -1; }
+    }
+    *it = (struct item){ .kind = kind, .media = media, .rate = rate, .ch = ch, .len = len, .pooled = pooled };
+    q_enqueue(it);
+    pthread_mutex_unlock(&q_lock);
+    return 0;
+}
+
+static void q_release(struct item *it)
+{
+    pthread_mutex_lock(&q_lock);
+    struct q_spool *s = NULL;
+    if (it->spool) {
+        q_spool_bytes -= it->len;
+        s = q_spool_put(it->spool);
+    } else if (it->kind == Q_DATA) q_ram_bytes -= sizeof *it + it->len;
+    int pooled = it->pooled;
+    if (pooled) it->pooled = 0;
+    struct q_spool *idle = q_spool_idle();
+    pthread_mutex_unlock(&q_lock);
+    if (!pooled) free(it);
+    q_spool_close(s);
+    q_spool_close(idle);
 }
 
 static void *playback_thread(void *arg)
@@ -2909,12 +3068,11 @@ static void *playback_thread(void *arg)
         while (!q_head) pthread_cond_wait(&q_cond, &q_lock);
         struct item *it = q_head;
         q_head = it->next; if (!q_head) q_tail = NULL;
-        q_bytes -= sizeof *it + it->len;
         pthread_mutex_unlock(&q_lock);
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
             if (open) { play_close(0); open = 0; }
-            free(it);
+            q_release(it);
             continue;
         }
         switch (it->kind) {
@@ -2926,11 +3084,19 @@ static void *playback_thread(void *arg)
             if (open) { atomic_store(&tts_on, 1); playback_hint(); }
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
-        case Q_DATA:
+        case Q_DATA: {
+            int16_t slice[PLAYBACK_SLICE_BYTES / sizeof(int16_t)];
             for (size_t off = 0; open && off < it->len && !atomic_load(&flush_playback);) {
                 size_t len = it->len - off;
                 if (len > PLAYBACK_SLICE_BYTES) len = PLAYBACK_SLICE_BYTES;
-                const int16_t *pcm = (const int16_t *)(it->data + off);
+                const int16_t *pcm = slice;
+                if (it->spool) {
+                    if (q_spool_read(it->spool->fd, it->off + (off_t)off, (unsigned char *)slice, len) < 0) {
+                        fprintf(stderr, "play: could not read queued audio\n");
+                        play_close(0); open = 0;
+                        break;
+                    }
+                } else pcm = (const int16_t *)((const unsigned char *)(it + 1) + off);
                 size_t ns = len / 2; double e = 0;           /* the reply's level, for the mouth on a screen (screen.h) */
                 for (size_t i = 0; i < ns; i += 4) e += (double)pcm[i] * pcm[i];
                 screen_level(ns >= 4 && e > 0 ? (int)lround(100 * log10(e / (ns / 4) / (32768.0 * 32768.0))) : -1000);
@@ -2950,6 +3116,7 @@ static void *playback_thread(void *arg)
             }
             if (open && atomic_load(&flush_playback)) { play_close(0); open = 0; }
             break;
+        }
         case Q_STOP: {
             if (open) { play_close(!atomic_load(&flush_playback) && !atomic_load(&wyoming_draining)); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
@@ -2977,13 +3144,14 @@ static void *playback_thread(void *arg)
             break;
         }
         }
-        free(it);
+        q_release(it);
     }
     return NULL;
 }
 
-void core_tts_begin(unsigned rate, unsigned channels, int media)
+int core_tts_begin(unsigned rate, unsigned channels, int media)
 {
+    if (q_push(Q_START, media, rate, channels, NULL, 0) < 0) return -1;
     /* wake_wait: a chime and then the message.  -D: the stream stays open, and with it the front end's listening flag
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
@@ -2991,12 +3159,19 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
     if (!wake_wait && !voice_duplex()) { atomic_store(&streaming, 0); mic_stopped(); }
     if (state != SPEAKING) speak_media = media;
     core_set_state(SPEAKING);
-    q_push(Q_START, media, rate, channels, NULL, 0);
     wake_listen();
+    return 0;
 }
 
-void core_tts_data(const void *pcm, size_t len) { if (!atomic_load(&flush_playback)) q_push(Q_DATA, 0, 0, 0, pcm, len); }
-void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
+int core_tts_data(const void *pcm, size_t len)
+{
+    if (!len || atomic_load(&flush_playback)) return 0;
+    return q_push(Q_DATA, 0, 0, 0, pcm, len);
+}
+void core_tts_end(void)
+{
+    if (q_push(Q_STOP, 0, 0, 0, NULL, 0) < 0) fprintf(stderr, "play: could not queue stop marker\n");
+}
 void core_tts_discard(int needs_stop)
 {
     atomic_store(&wyoming_draining, 1);
@@ -3011,7 +3186,7 @@ void core_tts_flush(void) { atomic_store(&flush_playback, 1); }
 
 size_t core_tts_queued(void)
 {
-    pthread_mutex_lock(&q_lock); size_t n = q_bytes; pthread_mutex_unlock(&q_lock);
+    pthread_mutex_lock(&q_lock); size_t n = q_ram_bytes + q_spool_bytes; pthread_mutex_unlock(&q_lock);
     return n;
 }
 
