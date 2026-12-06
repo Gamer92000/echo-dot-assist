@@ -237,13 +237,50 @@ static void pure(void)
     char file[300]; snprintf(file, sizeof file, "%s/t.json", dir); table(file, 102);
     FILE *f = fopen(file, "r"); char *js = calloc(1, 1 << 16); size_t n = fread(js, 1, (1 << 16) - 1, f); fclose(f);
     float pw[101];
-    check(!ringlive_table(js, n, 0, pw) && fabsf(pw[100] - 0.993f) < 1e-4f && fabsf(pw[50] - 0.697f) < 1e-4f, "table: black for cap colour 0");
-    check(!ringlive_table(js, n, 1, pw) && pw[100] < 0.6f, "table: white for cap colour 1");
-    float lo[101]; ringlive_table(js, n, -1, lo);
+    check(!ringlive_table(js, n, NULL, 0, pw) && fabsf(pw[100] - 0.993f) < 1e-4f && fabsf(pw[50] - 0.697f) < 1e-4f, "table: black for cap colour 0");
+    check(!ringlive_table(js, n, NULL, 1, pw) && pw[100] < 0.6f, "table: white for cap colour 1");
+    float lo[101]; ringlive_table(js, n, NULL, -1, lo);
     check(lo[100] == pw[100] && lo[0] <= pw[0], "table: the cap colour unknown, the dimmer of both at each level");
-    check(ringlive_table("{ \"rgbTable\": { \"black\": [ { \"pwm\": 0.5 } ] } }", 46, 0, pw) == -1, "table: too short refused");
-    check(ringlive_table("{ \"rgbTable\": 3 }", 17, 0, pw) == -1, "table: not one refused");
+    check(ringlive_table("{ \"rgbTable\": { \"black\": [ { \"pwm\": 0.5 } ] } }", 46, NULL, 0, pw) == -1, "table: too short refused");
+    check(ringlive_table("{ \"rgbTable\": 3 }", 17, NULL, 0, pw) == -1, "table: not one refused");
     free(js);
+
+    /* the Echo Dot 4's file: rgbTable holds a set of cap colours' tables per LED driver */
+    {
+        size_t cap = 1 << 16, o = 0; char *b = malloc(cap);
+        o += snprintf(b + o, cap - o, "{ \"cap_color\": [ { \"color\": \"black\", \"cap_color_number\": 0 } ], \"rgbTable\": {");
+        const char *chips[] = { "lp5036", "aw21036" }; const float at100[] = { 1.0f, 0.25f };
+        for (int c = 0; c < 2; c++) {
+            o += snprintf(b + o, cap - o, "%s \"%s\": { \"black\": [", c ? "," : "", chips[c]);
+            for (int i = 0; i < 102; i++) o += snprintf(b + o, cap - o, "%s { \"pwm\": %g, \"current\": 11 }", i ? "," : "", i ? at100[c] : 1.0);
+            o += snprintf(b + o, cap - o, " ] }");
+        }
+        o += snprintf(b + o, cap - o, " } }");
+        check(!ringlive_table(b, o, "aw21036", 0, pw) && fabsf(pw[100] - 0.25f) < 1e-6f, "table per driver: the driver's own");
+        check(!ringlive_table(b, o, "lp5036", 0, pw) && fabsf(pw[100] - 1) < 1e-6f, "table per driver: the other's its own");
+        check(ringlive_table(b, o, NULL, 0, pw) == -1 && ringlive_table(b, o, "is31fl3246", 0, pw) == -1,
+              "table per driver: none taken without the driver, or for one the file does not have");
+        free(b);
+    }
+    /* which driver's LEDs are there: the first of the list, as the HAL takes it */
+    {
+        const char *chips[] = { "lp5036", "is31fl3246", "aw21036", NULL };
+        char pat[300], color[300], chip[24] = "", f[340];
+        snprintf(color, sizeof color, "%s/%%s:ledmod_%%d/color", dir);
+        check(ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) == -1 && !chip[0], "LED driver: none there");
+        snprintf(f, sizeof f, "%s/aw21036:ledmod_0", dir); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/aw21036:ledmod_0/color", dir); put(f, "0 0 0");
+        char want[340]; snprintf(want, sizeof want, "%s/aw21036:ledmod_%%d/color", dir);
+        check(!ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) && !strcmp(chip, "aw21036") && !strcmp(pat, want),
+              "LED driver: the one there, its name in the pattern, the LED's %d left");
+        snprintf(f, sizeof f, "%s/is31fl3246:ledmod_0", dir); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/is31fl3246:ledmod_0/color", dir); put(f, "0 0 0");
+        check(!ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) && !strcmp(chip, "is31fl3246"), "LED driver: the first of the list that is there");
+        snprintf(color, sizeof color, "%s/%%d:ledmod_%%s/color", dir);
+        check(ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) == -1, "LED driver: a pattern with %d before %s refused");
+        snprintf(color, sizeof color, "%s/%%s:ledmod_%%d/%%s", dir);
+        check(ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) == -1, "LED driver: a conversion more refused");
+    }
 }
 
 int main(void)

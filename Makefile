@@ -115,8 +115,9 @@ ifneq ($(PLUGINS_PUB2_BAD),)
 $(error PLUGINS_PUB2 "$(PLUGINS_PUB2)": $(call key_why,$(PLUGINS_PUB2_BAD)) (keys/plugins.conf, secrets/fork.conf))
 endif
 endif
-# The models whose bundle is baked into a firmware image by an offline builder (cannoli-os-builder, laser-os-builder).
-SOURCE_ID := cannoli laser
+# The models whose bundle is baked into a firmware image by an offline builder (cannoli-os-builder, laser-os-builder, and
+# firebreak's layer: cannoli, brownie).
+SOURCE_ID := cannoli brownie laser
 ifneq ($(filter $(DEVICE),$(SOURCE_ID)),)
 # BUILD from the sources themselves (tools/source-id.py), not git describe: two builds of one dirty tree must differ, since
 # factory promotion compares the bundle's VERSION (VERSION+BUILD).  The version and build time stay the commit's, as for

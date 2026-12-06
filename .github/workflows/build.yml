@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, laser]
+        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, brownie, laser]
         include:
           # where Wi-Fi motion's kernel module is built from, for the cache; what is downloaded is pinned in device.mk or
           # the Makefile (make kernel-tools)
@@ -97,6 +97,9 @@ jobs:
             kcc: aarch64-linux-android-4.9
           - device: cannoli
             ksrc: linux-5.4.86
+            kcc: arm-eabi-4.8
+          - device: brownie
+            ksrc: linux-4.9.77
             kcc: arm-eabi-4.8
           - device: laser
             ksrc: linux-4.9.77
@@ -200,15 +203,17 @@ jobs:
           done
           # the bundle's bytes do not depend on the key (the signature is the .sig): the release job's must be this one
           sha256sum build/${{ matrix.device }}/hassmic.bundle | cut -d' ' -f1 > build/${{ matrix.device }}.bundle-sha256
-          # the Echo Dot 5's layer for firebreak (scripts/overlay.py, devices/cannoli/README.md): from this same bundle,
-          # with the release key's public half as its update key, as a released bundle's layer has it
-          if [ "${{ matrix.device }}" = cannoli ]; then
+          # the layer for firebreak of the models it roots (device.conf LAYER=1: the Echo Dot 5 and 4; scripts/overlay.py,
+          # devices/<codename>/README.md): from this same bundle, with the release key's public half as its update key,
+          # as a released bundle's layer has it
+          d=${{ matrix.device }}
+          if [ "$(. devices/$d/device.conf; echo "${LAYER:-}")" = 1 ]; then
               . scripts/lib/device.sh; release_load
-              scripts/overlay.py pack build/cannoli/hassmic.bundle build/cannoli/overlay.zip "$RELEASE_PUB"
-              sha256sum build/cannoli/overlay.zip | cut -d' ' -f1 > build/cannoli.overlay-sha256
+              scripts/overlay.py pack build/$d/hassmic.bundle build/$d/overlay.zip "$RELEASE_PUB"
+              sha256sum build/$d/overlay.zip | cut -d' ' -f1 > build/$d.overlay-sha256
           fi
       # what the bundle holds apart from its version: the release job publishes a beta only when it changed
-      # (on the Echo Dot 5 its layer's: the bundle's files and the policy files with them)
+      # (on a model with firebreak's layer the layer's: the bundle's files and the policy files with them)
       - name: Content ID
         run: DEVICE=${{ matrix.device }} scripts/content-id.sh STUBS=1 > build/${{ matrix.device }}.content-id
       # beside build/<device>/, not in it: the artifact's root is then build/ and it holds <device>/ itself, which the
@@ -381,6 +386,7 @@ jobs:
           make -s build/otatool-host
           . scripts/lib/device.sh; release_load      # RELEASE_PUB: keys/release.pub, or a fork's (the step before)
           mkdir -p secrets dist
+          layers=0
           (umask 077; echo "$RELEASE_SIGNING_KEY" | base64 -d > secrets/release.key)
           for c in build/*.content-id; do
               d=${c#build/}; d=${d%.content-id}
@@ -399,8 +405,9 @@ jobs:
               done
               cp build/$d/hassmic.bundle dist/hassmic-$d.bundle; cp build/$d/hassmic.bundle.sig dist/hassmic-$d.bundle.sig
               cp $c dist/hassmic-$d.content-id
-              # the Echo Dot 5's layer for firebreak, from the same files and the same key: held to the build job's, as the bundle is
-              if [ "$d" = cannoli ]; then
+              # the layer for firebreak (device.conf LAYER=1), from the same files and the same key: held to the build job's, as the bundle is
+              if [ "$(. devices/$d/device.conf; echo "${LAYER:-}")" = 1 ]; then
+                  layers=$((layers + 1))
                   scripts/overlay.py pack build/$d/hassmic.bundle build/$d/overlay.zip "$RELEASE_PUB" > /dev/null
                   [ "$(sha256sum build/$d/overlay.zip | cut -d' ' -f1)" = "$(cat build/$d.overlay-sha256 2>/dev/null)" ] ||
                       { echo "::error::$d: its firebreak layer differs from the build job's, or the build artifact lacks it"; rm -f secrets/release.key; exit 1; }
@@ -408,9 +415,9 @@ jobs:
               fi
           done
           rm -f secrets/release.key
-          # three files per model, and the Echo Dot 5's firebreak layer
-          [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + 1 )) ] ||
-              { echo "::error::a bundle, or the Echo Dot 5's firebreak layer, is missing"; ls -l dist; exit 1; }
+          # three files per model, and the firebreak layer of each model that has one (cannoli and brownie: two)
+          [ "$layers" -ge 2 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
+              { echo "::error::a bundle, or a firebreak layer, is missing"; ls -l dist; exit 1; }
           ls -l dist
       # A beta only when the Echos get something new: a commit that changes only CI, tests or the docs builds bundles
       # with the content IDs of the newest release (beta or not), and a beta of it would only make every Echo on the
@@ -447,6 +454,7 @@ jobs:
               echo
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
               echo "Echo Dot 5th gen rooted with firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
+              echo "Echo Dot 4th gen rooted with firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
           } > notes.md
           cat notes.md; ls -l dist
       - name: Publish

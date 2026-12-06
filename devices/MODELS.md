@@ -23,8 +23,8 @@ ones with the way into each; [`README.md`](README.md) here says how to add a mod
 | ✅ | Echo Show 8 1st gen | C7H6N3 | [`crown`](crown/README.md) | 2019-11-21 | added in [`7745dca`](https://github.com/Gamer92000/echo-dot-assist/commit/7745dca) |
 | ❌ | Echo Input Portable | RA73E6 | `cupcake` | 2019-12-18 | the Echo Input's codename, never tried |
 | 🚧 | Echo 4th gen | L4S3RE | [`laser`](laser/README.md) | 2020-10-22 | works, by hand: the port runs on one unit (mixer + Pryon, eMMC install; rooted by Firebreak's preloader route, U-Boot's FIT check falls to CVE-2026-46728); setup from a phone, Home Assistant, the voice pipeline, the buttons, Wi-Fi motion, push updates, the live light ring and the volume curve all work; phone calls (built from the firmware) and the rollback not tried yet; no guided setup |
-| ❌ | Echo Dot 4th gen | B7W64E | `brownie` | 2020-10-22 | *no known exploit yet* |
-| ❌ | Echo Dot Kids Edition 4th gen | B7W64E | `brownie` | 2020-10-22 | *no known exploit yet* |
+| 🚧 | Echo Dot 4th gen | B7W64E | [`brownie`](brownie/README.md) | 2020-10-22 | builds, worked out from the firmware (8349): the Echo 4's platform (MT8512) with the Echo Dot 5's storage and boot chain, so firebreak's route and this port's layer (`--overlay`), as on the Dot 5; the port runs on one Echo Dot 4, put on by firebreak's whole route from stock (`stock` run too): set up from a phone and taken on by Home Assistant; voice not tried there yet |
+| 🚧 | Echo Dot Kids Edition 4th gen | B7W64E | [`brownie`](brownie/README.md) | 2020-10-22 | the Echo Dot 4's hardware and firmware |
 | ❌ | Echo Dot 4th gen with clock | B7W644 | `ganache` | 2020-10-22 | *no known exploit yet* |
 | ❌ | Echo Show 10 3rd gen | T4E4AT | `theia` | 2021-02-25 | *no known exploit yet* |
 | ✅ | Echo Show 5 2nd gen | C76N8S | [`cronos`](cronos/README.md) | 2021-06-09 | added in [`7745dca`](https://github.com/Gamer92000/echo-dot-assist/commit/7745dca) |

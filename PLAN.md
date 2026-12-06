@@ -3809,7 +3809,7 @@ Run in this order. Each step says what it proves.
       standing in where none is measured, and `make unit-volcurve` prints a `todo` line per such model;
       devices/README.md "Volume curve" makes it part of porting.  Measured: biscuit (2026-10-17), checkers (2026-10-27),
       laser (2026-11-28).  Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, brownie (not run yet).
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -7179,3 +7179,115 @@ Risks, in order: the public library and Amazon's driver differ in version (Phase
 timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel features NAT64 or the backbone router need
 (IPv6 multicast routing, NAT); Qorvo's EULA.
 
+## Brownie port — 2026-12-06
+
+See `devices/brownie/README.md`.  The Echo Dot 4 (B7W64E, the Kids Edition the same), worked out from the firmware
+alone (`update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin`, payload unpacked with
+tools/payload_dump.py, the SquashFS with unsquashfs, boot.img's FIT and its 14 device trees): no Dot 4 has run the
+port.  Since then firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
+Echo's TWRP with the layer, has put the port on it; then `stock` and the whole command from stock ran on it, and the
+port was set up there: all at the end of this section.
+
+What the firmware shows: laser's platform with cannoli's storage.  MT8512, kernel 4.9.77+ (its zImage a gzip stream,
+IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind btmtksdio v0.0.1.13 and
+`wlan_mt76x3_sdio`; `libmixerAPI.so` and `libpryon.so` byte-identical to laser's and cannoli's, the mixer daemon,
+`libasp.so` and PuffinApp builds of their own (`devices/brownie/probe.md5`); `fstab.mt8512` cannoli's but the names
+(NAND, UBI, a SquashFS system as root, A/B), U-Boot 2019.04 as a FIT with `hashed-nodes`: cannoli's route
+(firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
+
+- [x] **Builds.**  `make DEVICE=brownie all`; with `STUBS=1` every binary byte-identical (`devices/brownie/stubs`,
+      tools/mkstubs.sh).  Wi-Fi motion's module (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way): the driver is
+      laser's; `devices/brownie/kconfig` its IKCONFIG with LOCALVERSION "+", no stack protector and no trusted keys
+      (kernel.org's tree has no Amazon keys), vermagic `4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8` as the
+      stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
+      boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
+      kernel's.
+- [x] **The layer for any model firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
+      takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
+      `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
+      `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
+      `tests/overlay_test.py` packs a brownie bundle and refuses laser's, one without device.conf or LAYER=1, and an
+      unknown product.
+- [x] **The light ring on three drivers.**  The MP device tree has lp5036@31, is31fl3246@31 and aw21036@36, all
+      disabled: U-Boot enables the one the board has.  libacehal_led.so (`findLedDrvName`) takes the first of
+      led_mute_ring_config.json's `led_driver` list whose `ledmod_0/color` exists and writes "%d %d %d" per LED, as
+      laser's; `rgbTable` is per driver there.  `board.ring_led_chips` (the list, in stock's order) with a `%s` in
+      `ring_led_color`; ringlive.c `ringlive_chip` finds the one there, `ringlive_table` takes that driver's table
+      (`make unit-ringlive`).  No ledhven.
+- [x] **Calls from the firmware.**  The kernel's DAPM table (mt8512-afe-pcm, read out of the Image): DL6 -> I00/I01
+      -> O00/O01 -> PCM1 Playback, PCM1 Capture -> I02/I03 -> O02/O03 -> UL5, the machine driver's "HFP Out"/"HFP
+      In" on PCM1: cannoli's.  Stock's own calls record micHfp (libpjmedia-audiodev.so cannoli's).
+- [x] **Checked on the PC.**  The stock wake word: brownie's `pryon_test` under qemu-arm against its
+      own en-US ALEXA model (every file laser's byte for byte) took testdata/alexa_espeak.raw as Accept, 0.937 of
+      0.923, as on donut.  The light ring's set: `hassmic -G` (the host build with brownie's board.c) on brownie's
+      /system/etc made 2422 files (9.6 MB, into the overlay's upper folder on /data) and the layer config; its
+      led-resources are text animations of 12 LEDs (206 files; laser's are 24).  The MAX98396's "Speaker Volume A":
+      the kernel's TLV in the Image, DB_RANGE 0..0x11, DB_SCALE 400/100 (+4..+21 dB, 1 dB a step), cannoli's.
+- [x] **The USB pads, from a photo of a board.**  The owner's photo with the base off and the pads the
+      owner named: GND on TM92, D- (white) on TM49, D+ (green) on TM48, the right column of six round pads between the two
+      screws, above the amplifier (AR1); `docs/img/src/brownie-pads.typ` traced from it, the README's step 1.  Which
+      pad is which name is read off the photo (the stack of three names beside the right column, TM92's pad the one
+      of it without a cleared ring).  Wired since: an Echo Dot 4 answered on these pads, its boot loader caught by
+      firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
+      README says to tape over it first.
+- [x] **The second amplifier.**  The photographed board has the TAS5805M (TI's logo and "5805" on AR1): vendor
+      mixer_paths.xml's "speaker-ti" sets "Master TAS5805m Playback Volume A" 110, one channel.  `speaker_gain_alt`
+      as cronos': stock 110, 0.5 dB a step assumed, to 118 (+4 dB) until heard; spkgain.c takes whichever control
+      card 0 has.  The control's range is not in a table of the Image (Amazon's driver; athena measured 0..158).
+- [x] **Read off a Dot 4.**  One Echo Dot 4, on Fire OS 8149 as it came, its boot loader reached over the pads and
+      rooted by firebreak's route a stage at a time, through firebreak's own functions (TWRP from slot B, the backup,
+      the policy tool and the UBI helper in that TWRP, the rooted image built and read back by the Echo's kernel, slot
+      A written and read back, rooted Fire OS booted).  `devices/brownie/README.md`, "What a Dot 4 showed", has the
+      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree firebreak's recovery boots), not the MP tree
+      this port was read from, and every path board.c names is there: the mute switch's state, /dev/stpbt,
+      /proc/idme/bt_mac_addr, the wake word's manifest, the light sensor as iio:device1 with calibrated_lux, the
+      twelve lp5036 color files, /system/etc/led_mute_ring_config.json, 70 earcon files, DL6's and UL5's PCM devices.
+      A TAS5805M at 2c, the control at 110, no max98396 node; an LP5036 at 31; a tsl2572; three murata,ncp03wf104
+      thermistors with the tree's three ti,tmp108 nodes disabled (thermal_type mtktscpu is the SoC's zone either
+      way); gpio-keys with volume up, volume down and KEY_HELP, gpio-privacy-state and -button; wlan_mt76x3_sdio and
+      btmtksdio loaded, /system/bin/btmanagerd; /proc/mtd: brhgptlk_0..3 of 0x40000 each with reserve_0..2 between,
+      then ubi0 of 0x1fac0000; USB 0e8d:2000 (the boot loader, after power-on and not for long), 1949:02b0 (the
+      loader in the RAM), 18d1:d001 (TWRP), 1949:02b8 (rooted Fire OS).  With volume up held from before power-on
+      the rooted boot loader's hook started TWRP, whose ring fills in TWRP's orange; with it up, rooted Fire OS; out
+      of that TWRP, rooted Fire OS again.  Not read: the TEE volumes, left 8149's.
+- [x] **The image fits, on the PC.**  The stock `system_a` volume is 124,944,384 bytes, the stock image all of it;
+      firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
+      bytes) applied by firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
+      6,168,576 inside the volume, with the policy as the Echo runs it (the root rules; the port's own rules weigh
+      kilobytes, as the root rules do: 12,288 in the image).  The rooted image read and written back unchanged came
+      out alike.  No Dot involved.
+- [x] **On a Dot: put there by the command.**  The layer as the README builds it (`DEVICE=brownie STUBS=1 make all`,
+      `scripts/bundle.sh secrets/update.key`, `scripts/overlay.py pack`: 76 files, 6,849,461 bytes, the owner's update
+      key).  On a Dot in rooted Fire OS `firebreak unlock --device brownie --overlay` says it is rooted and writes
+      nothing.  With the Dot in TWRP (Volume Up held at power-on) the command carries out the second half: it found the
+      backup of the run through `stage_root` and validated it; `magiskpolicy` patched the policy in recovery with
+      Firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
+      layer 118,788,096 bytes; `system_a`, `boot_a` and `uboot_a` written and each read back; `select-a` started in the
+      loader (the boot loader 23 s into its listening); rooted Fire OS with the port starting.  Two runs: the first
+      wrote all three and stopped at the listening (no power cycle came in its three minutes), the second, from TWRP
+      again, wrote them again and went on.  First boot, read over adb: `/system` an OverlayFS over
+      `/data/hassmic-system` (upper `etc/`, 2424 files: the ring's set); `hassmic.storage.ready` 1; `hassmic` in
+      `u:r:hassmic:s0`, SELinux enforcing, with `plugrun` beside it; `hassmic_fw` running; `puffin` stopped;
+      `audio_mixer.init` true; ledcontroller listing the `hassmic_*` animations; AIPC clients (`ace_coex_metric`,
+      `amakit_server`) at hassmic as Puffin's server; sockets 26053, 28928, 28929, 28931; `/api/hello` "Echo Dot 4
+      (brownie)", version 2026.12.06.113342, `/api/state` wanting the action button's login; `calibrated_lux` 210;
+      no dropbox entry; `hassmic` about a third of a core, load average about 7.  Denials: `dbus-daemon`'s `search`
+      of hassmic's /proc entries (106), `wpa_cli` in `firewall` denied `unlink` of its control socket (1); one
+      `aipc_unlink: 700: real_path is (null)` at the start.  wlan0 down: not set up.
+- [x] **On a Dot: `stock`, the whole command from stock, set up.**  `firebreak stock --device brownie` put Amazon's
+      8349 back on the Echo, which came up in stock Fire OS.  From that stock Echo `firebreak unlock --device brownie
+      --overlay` ran in one go: TWRP to slot B through the boot loader's window, the backup, the image with the layer,
+      slot A written and selected, rooted Fire OS with the port running.  The recovery came from firebreak's cache (a
+      build of twrp_device_amazon_brownie on that PC), not from its download: that tree has released none, and
+      firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
+      Assistant took this Echo on`), clock and time zone from Home Assistant, Sendspin paired with Music Assistant
+      (`player role active (paired)`), the arbitration network of three other Echos joined (each key confirmed by
+      Home Assistant's tag scan), rollback's `reached from the network`.  Over adb: SELinux enforcing,
+      `calibrated_lux` 216, `mtktscpu` among eleven thermal zones, `speaker gain: "Master TAS5805m Playback Volume A"
+      0..118, stock 110`; `hassmic` 11 to 34 % of a core while idle (`top`), compare with laser.  Once at the start
+      `capture: a block took 133 ms`; whisper without its model (DAVS not tried here).
+- [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
+      use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
+      downloads.  Then the volume curve (the Dot 2's stands in; may differ between the two amplifiers), Sendspin's
+      output latency (70 ms stands in), the speaker gain's ceiling by ear on both amplifiers, the call channels and
+      mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
