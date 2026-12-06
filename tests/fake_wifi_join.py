@@ -7,7 +7,8 @@ wrong length, a radio that never comes up; and a network saved before by another
 which root may not change: as the system user through runas.  And on a Dot (cannoli, #213's), through its stock wpa_supplicant
 (scripts/device/wifi-join.sh against the fake wpa_cli): nothing saved before it is on the network, then the networks
 saved before gone, run again or not (issue #213: a profile a try, kept, and the Echo moving between them); a failed
-join leaves the saved ones as they were, enabled as they were; a file with CR LF lines; a missing line 2."""
+join leaves the saved ones as they were, enabled as they were; a file with CR LF lines; a missing line 2; a switch from
+another network's lease (PR #311: the old address left on wlan0, dhcpcd started anew for the new one's)."""
 import hashlib, json, os, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

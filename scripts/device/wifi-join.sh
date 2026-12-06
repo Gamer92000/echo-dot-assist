@@ -61,8 +61,12 @@ fi
 # On it: the networks saved before go (the same name with an older password too), then it is saved
 for i in $IDS; do [ "$($W get_network $i disabled | tail -1)" = 2 ] || $W remove_network $i >/dev/null; done
 $W save_config | grep -q OK || echo "warning: on \"$SSID\", but wpa_supplicant.conf could not be written: a reboot goes back"
-# Renew DHCP (wifi.sh lease/dhcp_off): dhcpcd runs with -K (no link events), so switching networks keeps the old
-# lease and gateway on wlan0; init stops dhcpcd with SIGKILL, leaving the stale address on the interface unless flushed.
+# A fresh lease, as wifi.sh's lease() and dhcp_off() get one (their comment has the measurements; that script is not on
+# the Echo before the install, this one is): init's dhcpcd-wlan0 runs with -K, so on another network it keeps the old
+# network's lease, and the address the old one left made the fallback here skip DHCP altogether: laser, 2026-12-05
+# (PR #311), from 10.0.3.0/24 to 10.0.2.0/24, the old address and gateway stayed on wlan0 until a reboot.  init stops
+# a service with SIGKILL, which leaves its address behind: it goes before dhcpcd is started anew.  On the same
+# network the new dhcpcd has its lease back within milliseconds.
 for sv in dhcpcd-wlan0 dhcpcd-static; do
     [ -n "$(getprop init.svc.$sv 2>/dev/null)" ] || continue
     [ "$(getprop init.svc.$sv 2>/dev/null)" = stopped ] && continue
@@ -70,6 +74,7 @@ for sv in dhcpcd-wlan0 dhcpcd-static; do
     k=0; while [ $k -lt 5 ] && [ "$(getprop init.svc.$sv 2>/dev/null)" != stopped ]; do sleep 1; k=$((k + 1)); done
 done
 k=0; while [ $k -lt 4 ] && [ -n "$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')" ]; do ifconfig wlan0 0.0.0.0; k=$((k + 1)); done
+# the lease counts once dhcpcd's hook wrote the result again (a model without the property: the address alone)
 setprop dhcp.wlan0.result hassmic 2>/dev/null
 start dhcpcd-wlan0
 k=0; while [ $k -lt ${WIFI_ADDR_SECS:-15} ]; do
@@ -78,4 +83,4 @@ k=0; while [ $k -lt ${WIFI_ADDR_SECS:-15} ]; do
     [ -n "$ip" ] && { [ -z "$res" ] || [ "$res" = ok ]; } && break
     sleep 1; k=$((k + 1))
 done
-ifconfig wlan0 | grep "inet addr"
+ifconfig wlan0 | grep "inet addr" || echo "warning: on \"$SSID\", but no address from its DHCP server after ${WIFI_ADDR_SECS:-15} s"
