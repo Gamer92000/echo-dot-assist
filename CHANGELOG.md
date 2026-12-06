@@ -2,6 +2,19 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-06 — Echo Dot 4th gen: a port, running on one Echo
+
+- **The Echo Dot 4th gen (2020, `brownie`) has a port**, worked out from its firmware (Fire OS 8349): it has the Echo
+  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with firebreak
+  and this port's layer, `hassmic-brownie-overlay.zip`, published in every release from now on
+  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: firebreak's command rooted it from
+  stock with the layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
+  Assistant. Voice is not tried on a Dot 4 yet: expect things to need fixing.
+  Its page shows where the three USB wires go (test pads `TM92`, `TM49`, `TM48`: the pads that Echo answered on)
+  and which pad to tape over first, `TM91`, which carries 12 V.
+- **The light ring live finds the ring's LED driver** where a model is built with several (the Echo Dot 4: one of
+  three, by board), and uses that driver's own brightness table, as stock does.
+
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 
 - **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music

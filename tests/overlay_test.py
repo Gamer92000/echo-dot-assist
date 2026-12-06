@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""scripts/overlay.py: the layer firebreak bakes into an Echo Dot 5's rooted image (devices/cannoli/README.md), packed
+"""scripts/overlay.py: the layer firebreak bakes into an Echo Dot 5's or 4's rooted image (devices/cannoli/README.md,
+devices/brownie/README.md), packed
 from a bundle as scripts/otatool.py makes one and read back as firebreak reads it (its firebreak/overlay.py, which is
 not here: what it takes is spelled out in full).  The chain the manifest names is install-system.sh's for the Dot, and
 the files it reads are in this tree."""
@@ -48,7 +49,7 @@ def layer(t, name="one"):
 
 
 FILES = [("hassmic", 0o755, b"\x7fELF the daemon" * 9), ("runas", 0o755, b"runas"), ("hassmic.rc", 0o644, b"on boot\n    setprop x 1\n"),
-         ("main.sh", 0o755, b"#!/system/bin/sh\n"), ("device.conf", 0o644, b"PRODUCT=cannoli\n"), ("alexa-de-DE.wa", 0o644, bytes(2048))]
+         ("main.sh", 0o755, b"#!/system/bin/sh\n"), ("device.conf", 0o644, b"PRODUCT=cannoli\nLAYER=1      # firebreak's\n"), ("alexa-de-DE.wa", 0o644, bytes(2048))]
 TREE = {"cannoli.rules": "devices/cannoli/sepolicy.rules", "hassmic.rules": "scripts/system/sepolicy-hassmic.rules",
         "sepolicy-mirror.sh": "scripts/system/sepolicy-mirror.sh"}
 
@@ -124,6 +125,34 @@ with tempfile.TemporaryDirectory() as t:
     check(done.returncode == 1 and "not a bundle" in done.stderr, "a file that is no bundle")
     done = run(L + ["pack"])
     check(done.returncode == 2 and "usage" in done.stderr, "the usage")
+    # the model is the bundle's device.conf's: the Echo Dot 4's rules for its bundle, nothing for a model without a layer
+    def conf_case(name, conf):
+        d = os.path.join(t, name)
+        os.mkdir(d)
+        pack(d, [f for f in FILES if f[0] != "device.conf"] + ([("device.conf", 0o644, conf)] if conf is not None else []))
+        return d, run(L + ["pack", f"{d}/hassmic.bundle", f"{d}/x.zip", f"{t}/owner.pub"])
+    d, done = conf_case("brownie", b'PRODUCT="brownie"\nLAYER=1\n')
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        bm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and bm["policy"][0] == {"rules": "brownie.rules"} and "cannoli.rules" not in z.namelist() and
+              z.read("brownie.rules") == read(os.path.join(ROOT, "devices/brownie/sepolicy.rules")) and
+              z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])),
+              "a brownie bundle: brownie's rules as brownie.rules, first in the chain, cannoli's not there")
+    _, done = conf_case("laser", b"PRODUCT=laser\n")
+    check(done.returncode == 1 and "no LAYER=1" in done.stderr, "a bundle of a model without a layer (laser)")
+    _, done = conf_case("nolayer", b"PRODUCT=cannoli\nLAYER=0\n")
+    check(done.returncode == 1 and "no LAYER=1" in done.stderr, "LAYER other than 1")
+    _, done = conf_case("noconf", None)
+    check(done.returncode == 1 and "no device.conf" in done.stderr, "a bundle without device.conf")
+    _, done = conf_case("stranger", b"PRODUCT=nowhere\nLAYER=1\n")
+    check(done.returncode == 1 and "names the bundle's product nowhere" in done.stderr, "a product no devices/*/device.conf names")
+    # every model whose device.conf says LAYER=1 has the rules the layer takes
+    for c in sorted(os.listdir(os.path.join(ROOT, "devices"))):
+        conf = os.path.join(ROOT, "devices", c, "device.conf")
+        if os.path.isfile(conf) and overlay.conf_var(read(conf), "LAYER") == "1":
+            check(os.path.isfile(os.path.join(ROOT, "devices", c, "sepolicy.rules")) and overlay.conf_var(read(conf), "PRODUCT") == c and
+                  os.path.isfile(os.path.join(ROOT, "devices", c, "prepare.sh")),
+                  f"{c}: a layer's model has sepolicy.rules and prepare.sh, and PRODUCT is its codename")
     # what the mirror makes of rules magiskpolicy printed: su's attributes and what others may do to su go to hassmic;
     # the domains su goes into on exec, unless permissive; nothing of su's own rules, and no name with a dash in it
     printed = os.path.join(t, "printed.rules")
