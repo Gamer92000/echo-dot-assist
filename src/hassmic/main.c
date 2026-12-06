@@ -1067,11 +1067,11 @@ static void mic_out(const void *pcm, size_t len)    /* lock held: a request's au
     if (req_open) plugin_request_audio(pcm, len);
 }
 
-static void lead_in(void)
+void core_lead_in(void (*send)(const void *, size_t))
 {
     static const int16_t zero[1024];
     for (int left = LEAD_IN_MS * CAP_RATE / 1000; left > 0; left -= 1024)
-        mic_out(zero, (size_t)(left < 1024 ? left : 1024) * sizeof zero[0]);
+        send(zero, (size_t)(left < 1024 ? left : 1024) * sizeof zero[0]);
 }
 
 static int run_over;                                /* lock held: Home Assistant ended the run whose reply is still being spoken */
@@ -1128,7 +1128,7 @@ static void pipeline_start(uint64_t from, int source)
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
     else plugin_request_none();                          /* (its texts are no request's until its wake word) */
-    if (listen_now) lead_in();                 /* ahead of the capture thread's first block: it needs the lock */
+    if (listen_now) core_lead_in(mic_out);     /* ahead of the capture thread's first block: it needs the lock */
     listening(listen_now);
     if (listen_now) core_set_state(LISTENING);
 }
@@ -4987,7 +4987,6 @@ static void *capture_thread(void *arg)
         if (arb_due && (mono_ms() >= arb_due || arb_settled())) { arb_due = 0; if (arb_decide()) answer(arb_from, 1); else { afe_done(); wake_tell("answered_elsewhere"); } }    /* after this block went out live */
 
         pthread_mutex_lock(&core_lock);
-        if (voice == &proto_esphome) esphome_tick();
         if (!atomic_load(&wyoming_draining) && (state == LISTENING || state == THINKING)) {
             time_t now = time(NULL);
             long long active = atomic_load(&tts_active_ms);

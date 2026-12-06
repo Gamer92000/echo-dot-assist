@@ -348,58 +348,58 @@ async def esphome_idle_remote_button(secondary, cancel, old_error="wake-word-tim
     print(f"ok   {mode}: the button turn {ended} after the old wake stream's {old_error} and RUN_END")
 
 
-async def delayed_esphome_refusal(before_run_start, button_first):
+async def serialized_esphome_button(old_refused, cancel=False):
     with echo("-P", "esphome", "-w", "remote") as (proc, _, log):
-        old_response, button_response = asyncio.Event(), asyncio.Event()
+        old_response = asyncio.Event()
+        stops = []
         first = True
 
-        async def respond_start(flags):
+        async def respond_start(_flags):
             nonlocal first
             if first:
                 first = False
                 await old_response.wait()
-                return None                            # aioesphomeapi sends VoiceAssistantResponse(error=True)
-            if flags == 1: await button_response.wait()
+                if old_refused: return None
             return 0
 
-        async with esphome_voice(respond_start=respond_start) as (ha, starts, audio):
+        async with esphome_voice(stops, respond_start=respond_start) as (ha, starts, audio):
             try:
                 assert await asyncio.wait_for(starts.get(), 5) == 3
                 proc.send_signal(signal.SIGUSR2)
-                assert await asyncio.wait_for(starts.get(), 5) == 1
-                if button_first:
-                    button_response.set()
-                    await asyncio.sleep(0)              # let the start task return its successful response
-                    await sync(ha)
-                if not before_run_start:
-                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
-                    await sync(ha)
-
-                old_response.set()
-                assert await until(lambda: logged(log, "start refusal", secs=0) or logged(log, "pipeline refused", secs=0))
+                assert await until(lambda: logged(log, "idle -> listening", secs=0))
                 await sync(ha)
                 before = len(audio)
-                assert await until(lambda: len(audio) > before), "the old refusal stopped capture"
-                assert starts.empty(), "the old refusal restarted wake detection"
-                assert not logged(log, "listening -> idle", secs=0), "the old refusal ended the button turn"
+                if not old_refused:
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-word-timeout"})
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    await sync(ha)
+                await asyncio.sleep(0.1)
+                assert starts.empty() and len(audio) == before, "the queued start or its audio went out before the old response"
+                assert stops == [True]
 
-                if before_run_start:
-                    button_response.set()
-                    await asyncio.sleep(0)
+                if cancel:
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await until(lambda: logged(log, "listening -> idle", secs=0))
                     await sync(ha)
+                    assert starts.empty() and stops == [True], "cancelling an unsent run sent an extra message"
+                old_response.set()
+                assert await asyncio.wait_for(starts.get(), 1) == (3 if cancel else 1)
+                if not cancel:
+                    # The normal 800 ms lead-in precedes the first live frame sent to this run.
+                    assert await until(lambda: len(audio) >= before + 25600)
+                    assert audio[before:before + 25600] == bytes(25600), "the queued start lost its lead-in"
+                    before = len(audio)
+                    await asyncio.sleep(1.6)
+                    assert len(audio) > before and starts.empty(), "the delayed RUN_START lost the live button turn"
                     ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
-                    await sync(ha)
-                    await asyncio.sleep(1.05)          # an ambiguous refusal must be disarmed by RUN_START
-                    assert not logged(log, "pipeline refused", secs=0), "the confirmed button run was refused"
-                    assert starts.empty(), "the confirmed button run restarted wake detection"
-                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-                assert await asyncio.wait_for(starts.get(), 5) == 3, "the button turn did not finish normally"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    assert await asyncio.wait_for(starts.get(), 5) == 3, "the button turn did not finish normally"
+                else:
+                    assert stops == [True], "the cancelled button turn sent a stop"
             finally:
                 old_response.set()
-                button_response.set()
-    timing = "before" if before_run_start else "after"
-    order = "button response first" if button_first else "wake response first"
-    print(f"ok   ESPHome: a stale refusal {timing} RUN_START leaves the button turn alive ({order})")
+    outcome = "cancelled before send" if cancel else f"delayed RUN_START after old {'refusal' if old_refused else 'acceptance'}"
+    print(f"ok   ESPHome: serializes button starts ({outcome})")
 
 
 def esphome_ignored():
@@ -1443,7 +1443,7 @@ async def dual_refused_wake_start():
     print("ok   -Y: ESPHome's direct refusal after handback stops capture and backs off")
 
 
-async def dual_ambiguous_refusal(old_first):
+async def dual_serialized_refusal(old_refused):
     with echo("-Y", "127.0.0.1", "-w", "remote") as (_, _, log):
         old_response, new_response = asyncio.Event(), asyncio.Event()
         runs = 0
@@ -1451,7 +1451,9 @@ async def dual_ambiguous_refusal(old_first):
         async def respond_start(_flags):
             nonlocal runs
             runs += 1
-            if runs == 1: await old_response.wait()
+            if runs == 1:
+                await old_response.wait()
+                if old_refused: return None
             elif runs == 2:
                 await new_response.wait()
                 return None
@@ -1464,27 +1466,25 @@ async def dual_ambiguous_refusal(old_first):
                     await client.write_event(RunSatellite().event())
                     await receive(client, "run-pipeline")
                     await client.write_event(PauseSatellite().event())
-                    assert await asyncio.wait_for(starts.get(), 5) == 3
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong")
+                    assert logged(log, "voice: esphome")
+                    await sync(ha)
+                    before = len(audio)
+                    await asyncio.sleep(0.1)
+                    assert starts.empty() and len(audio) == before, "handback sent a start or audio while awaiting the old response"
 
-                    first, second = (old_response, new_response) if old_first else (new_response, old_response)
-                    first.set()
-                    await asyncio.sleep(0)
-                    await sync(ha)
-                    second.set()
-                    await asyncio.sleep(0)
-                    await sync(ha)
-                    assert await until(lambda: logged(log, "ambiguous start refusal", secs=0))
-                    await asyncio.sleep(0.25)
-                    assert not logged(log, "pipeline refused", secs=0), "the ambiguous refusal was handled immediately"
-                    assert await until(lambda: logged(log, "pipeline refused", secs=0), timeout=1.5)
+                    old_response.set()
+                    assert await asyncio.wait_for(starts.get(), 1) == 3
+                    assert await until(lambda: len(audio) > before), "the replacement wake run did not start streaming"
+                    new_response.set()
                     await expect_remote_backoff(starts, audio, log)
                     before = len(audio)
                     assert await until(lambda: len(audio) > before), "the retry did not resume capture"
             finally:
                 old_response.set()
                 new_response.set()
-    order = "old acceptance first" if old_first else "new refusal first"
-    print(f"ok   -Y: ESPHome retries an ambiguous refusal without RUN_START ({order})")
+    print(f"ok   -Y: ESPHome immediately backs off on the serialized wake refusal after old {'refusal' if old_refused else 'acceptance'}")
 
 
 async def dual_completed_wake_turn():
@@ -1565,9 +1565,9 @@ async def main():
         await esphome_idle_remote_button(secondary, cancel=False)
         await esphome_idle_remote_button(secondary, cancel=True)
         await esphome_idle_remote_button(secondary, cancel=True, old_error="duplicate_wake_up_detected")
-    await delayed_esphome_refusal(before_run_start=True, button_first=False)
-    await delayed_esphome_refusal(before_run_start=True, button_first=True)
-    await delayed_esphome_refusal(before_run_start=False, button_first=True)
+    await serialized_esphome_button(old_refused=False)
+    await serialized_esphome_button(old_refused=True)
+    await serialized_esphome_button(old_refused=False, cancel=True)
     esphome_ignored()
     misconfigured_listener()
     await consecutive_replies()
@@ -1608,8 +1608,8 @@ async def main():
     await dual_lost_follow_up()
     await dual_completed_wake_turn()
     await dual_refused_wake_start()
-    await dual_ambiguous_refusal(old_first=False)
-    await dual_ambiguous_refusal(old_first=True)
+    await dual_serialized_refusal(old_refused=False)
+    await dual_serialized_refusal(old_refused=True)
     await dual_resumed_wake_failure(old_end="while yielded")
     await dual_resumed_wake_failure(old_end="after handback")
     await dual_resumed_wake_failure(old_end=None)
