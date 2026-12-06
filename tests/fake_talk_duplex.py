@@ -2018,6 +2018,65 @@ async def dual_late_wake_at_announcement(port):
     print("ok   -Y: late ESPHome wake and STT events during an announcement leave capture closed and release Wyoming")
 
 
+async def esphome_wake_during_wav_header(secondary, port):
+    sent, closed = threading.Event(), threading.Event()
+    header = wav_bytes(22050, 0)
+    assert len(header) == 44 and struct.unpack_from("<I", header, 4)[0] == 36
+    prefix = header + (b"\x01" if secondary else b"")  # in dual mode even the first byte of a sample has arrived
+
+    class HeldWav(Handler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(header) + 22050))
+            self.end_headers()
+            try:
+                self.wfile.write(prefix)
+                self.wfile.flush()
+                sent.set()
+                self.connection.settimeout(4)
+                if not self.rfile.read(1): closed.set()
+            except OSError:
+                pass
+
+    args = ("-Y", "127.0.0.1") if secondary else ("-P", "esphome")
+    with echo(*args, "-w", "remote", "-W", "0", port=port) as (_, play, log), media_server(HeldWav) as base:
+        stops = []
+        async with contextlib.AsyncExitStack() as stack:
+            ha, starts, audio = await stack.enter_async_context(esphome_voice(stops, port=port))
+            client = await stack.enter_async_context(AsyncTcpClient("127.0.0.1", WYOMING_PORT)) if secondary else None
+            assert await asyncio.wait_for(starts.get(), 2) == 3
+            assert await until(lambda: len(audio) > 0)
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            async with asyncio.TaskGroup() as tasks:
+                announcement = tasks.create_task(ha.send_voice_assistant_announcement_await_response(base + "/held.wav", 3))
+                assert await until(sent.is_set)
+                before = len(audio)
+                assert await until(lambda: len(audio) >= before + 3200 or logged(log, "idle -> speaking", secs=0), timeout=1)
+                if client:
+                    await client.write_event(RunSatellite().event())
+                    await client.write_event(Event("ping"))
+                    await receive(client, "pong", reject="run-pipeline")
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+                await sync(ha)
+                assert logged(log, "idle -> listening", secs=0), "the WAV header blocked the wake word"
+                assert not logged(log, "-> speaking", secs=0) and not os.path.exists(play)
+                assert not (await announcement).success
+                assert await until(closed.is_set, timeout=1), "the superseded WAV connection stayed open"
+                before = len(audio)
+                assert await until(lambda: len(audio) > before), "the Assist turn did not stream"
+                assert starts.empty() and not stops and not logged(log, "voice: wyoming", secs=0)
+
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "a new request"})
+            ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            if client:
+                assert (await receive(client, "run-pipeline", timeout=1)).data["start_stage"] == "wake"
+            else:
+                assert await asyncio.wait_for(starts.get(), 2) == 3
+    detail = "-Y and a partial PCM frame" if secondary else "standalone ESPHome and a header alone"
+    print(f"ok   ESPHome: remote wake supersedes a WAV waiting for PCM with {detail}")
+
+
 async def dual_esphome_media():
     with echo("-Y", "127.0.0.1") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, _):
@@ -2424,7 +2483,7 @@ async def esphome_wyoming_streaming_wav(port):
                     await sync(ha)
                     assert not result.success and starts.empty(), f"{kind} {wire} WAV succeeded or opened follow-up"
                     if kind in ("empty", "metadata"):
-                        assert not os.path.exists(play) or os.path.getsize(play) == 0
+                        assert not os.path.exists(play) and not logged(log, "-> speaking", secs=0)
                     if kind == "metadata":
                         assert await until(closed.is_set, timeout=1), f"the held {wire} connection stayed open"
             print("ok   ESPHome: sized empty WAVs reject trailing metadata and close held transfers, and invalid streams fail")
@@ -2487,6 +2546,22 @@ async def esphome_streaming_mp3_frames(port=PORT):
     large_id3 = b"ID3" + large_id3_fields + large_id3_body + b"3DI" + large_id3_fields
     short = bytearray(mp3[44:44 + 192 + 3 * 96])
     short[17:21] = bytes(4)              # Info flags: the four-frame clip advertises no original-file counts
+    one_frame = short[192:192 + 96]
+
+    def lyrics3v2(text):
+        body = b"LYRICSBEGININD0000210LYR" + f"{len(text):05d}".encode() + text
+        return body + f"{len(body):06d}".encode() + b"LYRICS200"
+
+    lyrics = lyrics3v2(b"Test lyrics\r\n")
+    large_lyrics = lyrics3v2(b"Test lyrics\r\n" * 3077)   # 40,001 bytes in the LYR field
+    lyrics_v1 = b"LYRICSBEGINTest lyrics\r\nLYRICSEND"
+    lyrics_fixtures = {
+        "/lyrics-v2.mp3": (mp3 + lyrics + id3v1, 51840),
+        "/large-lyrics-v2.mp3": (mp3 + large_lyrics + id3v1, 51840),
+        "/short-large-lyrics-v2.mp3": (short + large_lyrics + id3v1, 4 * 1152),
+        "/single-frame-large-lyrics-v2.mp3": (one_frame + large_lyrics + id3v1, 1152),
+        "/lyrics-v1.mp3": (mp3 + lyrics_v1 + id3v1, 51840),
+    }
     info_only = bytearray(mp3[44:44 + 192])
     struct.pack_into(">II", info_only, 21, 0, len(info_only))
     vbri_only = bytearray(vbri_frame)
@@ -2513,7 +2588,7 @@ async def esphome_streaming_mp3_frames(port=PORT):
         "/crc.mp3": (crc_mp3, 24 * 1152),
         "/vbri.mp3": (vbri, 51840),
         "/xing-counts-header.mp3": (xing, 51840),
-        "/single-audio-frame.mp3": (short[192:192 + 96], 1152),
+        "/single-audio-frame.mp3": (one_frame, 1152),
     }
     truncated = {
         "/partial-frame.mp3": mp3[:-20],
@@ -2532,8 +2607,15 @@ async def esphome_streaming_mp3_frames(port=PORT):
         "/short-partial-ape.mp3": short + large_item[:-16] + large_ape_footer,
         "/short-partial-id3.mp3": short + large_id3[:-4],
         "/short-garbage.mp3": short + bytes(40000),
+        "/lyrics-v2-short.mp3": mp3 + lyrics[:-1] + id3v1,
+        "/lyrics-v2-wrong-size.mp3": mp3 + lyrics[:-15] + b"000011LYRICS200" + id3v1,
+        "/lyrics-v2-invalid-size.mp3": mp3 + lyrics[:-15] + b"00001XLYRICS200" + id3v1,
+        "/lyrics-v2-no-begin.mp3": mp3 + lyrics[11:] + id3v1,
+        "/large-lyrics-v2-no-begin.mp3": mp3 + b"BROKENBEGIN" + large_lyrics[11:] + id3v1,
+        "/lyrics-v1-short.mp3": mp3 + lyrics_v1[:-1] + id3v1,
+        "/short-frame-before-lyrics.mp3": short[:-7] + lyrics + id3v1,
     }
-    bodies = {path: body for path, (body, _) in valid.items()} | truncated | metadata_only
+    bodies = {path: body for path, (body, _) in (valid | lyrics_fixtures).items()} | truncated | metadata_only
 
     class Mp3(Handler):
         def do_GET(self):
@@ -2571,6 +2653,14 @@ async def esphome_streaming_mp3_frames(port=PORT):
                 played = os.path.getsize(play) - before if os.path.exists(play) else 0
                 assert result.success and played == size, f"{path}: played {played} of {size} bytes, success={result.success}"
             print("ok   ESPHome: complete VBRI, Xing, CRC-protected and tagged MP3s preserve all audio")
+
+            for path, (_, size) in lyrics_fixtures.items():
+                before = os.path.getsize(play)
+                result = await ha.send_voice_assistant_announcement_await_response(base + path, 3, start_conversation=True)
+                assert result.success and os.path.getsize(play) - before == size, f"{path} lost audio or reported failure"
+                assert await asyncio.wait_for(starts.get(), 2) == 1, f"{path} lost its follow-up"
+                await finish_button(ha, starts, log)
+            print("ok   ESPHome: MP3s with Lyrics3v1 and Lyrics3v2 trailers play in full, including short clips and large tags")
 
             before = os.path.getsize(play)
             async with asyncio.TaskGroup() as tasks:
@@ -3817,6 +3907,7 @@ async def main():
     await dual_queued_remote_wake()
     await asyncio.gather(dual_active_reply_past_timeout(), closed_reply_past_timeout(),
                          esphome_streaming_mp3_frames(port=PORT + 23),
+                         esphome_wake_during_wav_header(secondary=False, port=PORT + 48),
                          esphome_wyoming_streaming_wav(port=PORT + 45),
                          esphome_button_during_announcement_headers(secure=False, port=PORT + 24),
                          esphome_button_during_announcement_headers(secure=True, port=PORT + 25),
@@ -3870,7 +3961,8 @@ async def main():
     await asyncio.gather(esphome_announcement_keeps_thinking(secondary=True, port=PORT + 27),
                          esphome_announcement_keeps_thinking(secondary=False, port=PORT + 28))
     await esphome_late_announcement_404(secondary=True, port=PORT + 34)
-    await asyncio.gather(dual_late_wake_at_announcement(port=PORT + 46),
+    await dual_late_wake_at_announcement(port=PORT + 46)
+    await asyncio.gather(esphome_wake_during_wav_header(secondary=True, port=PORT + 47),
                          esphome_late_announcement_404(secondary=False, port=PORT + 35))
     await asyncio.gather(esphome_thinking_timeout(secondary=False, port=PORT + 4),
                          esphome_thinking_timeout(secondary=True, failed_announcement=True),

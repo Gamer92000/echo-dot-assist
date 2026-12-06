@@ -1404,8 +1404,7 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
         fprintf(stderr, "media: empty WAV\n");
         return -1;
     }
-    fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
-    if (tts_begin(job, rate, ch) < 0) return -1;
+    int began = 0;
     size_t odd = 0, total = 0, frame = 2 * ch;
     ssize_t r = 0;
     while (!core_tts_flushing() && !job_gone(job)) {
@@ -1418,13 +1417,19 @@ static int play_wav(struct media_job *job, int fd, long long body, long long con
         body += r;
         size_t n = odd + r, use = n - n % frame;
         if (use) {
+            if (!began) {
+                fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
+                if (tts_begin(job, rate, ch) < 0) return -1;
+                began = 1;
+            }
             if (feed(job, buf, use) < 0) return -1;
             total += use;
         }
         odd = n - use; memmove(buf, buf + use, odd);
     }
+    if (!began) fprintf(stderr, "media: empty WAV\n");
     int complete = !odd && (fixed ? total == data_len : (content_len < 0 || body == content_len));
-    return r >= 0 && total && complete && !core_tts_flushing() ? 0 : -1;
+    return began && r >= 0 && total && complete && !core_tts_flushing() ? 0 : -1;
 }
 
 /* Home Assistant sends TTS announcements as they come from the TTS engine, usually MP3 (it only asks for WAV once a
@@ -1469,10 +1474,23 @@ static int ape_tag_valid(const unsigned char *tag)
            le32(tag + 12) >= 32 && !memcmp(tag + 24, reserved, sizeof reserved);
 }
 
-/* Return the bytes before any verified trailing tags. A footer-only APE tag can cover a discarded prefix. */
-static size_t mp3_strip_trailing_tags(const unsigned char *p, size_t n, uint64_t *discarded)
+static uint64_t lyrics3v2_size(const unsigned char *p, size_t n)
+{
+    if (n < 15 || memcmp(p + n - 9, "LYRICS200", 9)) return 0;
+    uint64_t size = 0;
+    for (size_t i = n - 15; i < n - 9; i++) {
+        unsigned char c = p[i];
+        if (c < '0' || c > '9') return 0;
+        size = size * 10 + (c - '0');
+    }
+    return size >= 11 ? size + 15 : 0;
+}
+
+/* Return the bytes before verified trailing tags. Footer-only APE and Lyrics3v2 can span a discarded prefix. */
+static size_t mp3_strip_trailing_tags(const unsigned char *p, size_t n, uint64_t *discarded, int lyrics_begin)
 {
     while (n) {
+        uint64_t lyrics_size;
         if (n >= 128 && !memcmp(p + n - 128, "TAG", 3)) {
             n -= 128;
             if (n >= 227 && !memcmp(p + n - 227, "TAG+", 4)) n -= 227;
@@ -1493,6 +1511,19 @@ static size_t mp3_strip_trailing_tags(const unsigned char *p, size_t n, uint64_t
             size_t size = id3_tag_size(footer);
             if (!id3_has_footer(footer) || size < 20 || size > n || !id3_footer_matches(p + n - size, footer)) break;
             n -= size;
+        } else if ((lyrics_size = lyrics3v2_size(p, n))) {
+            if (lyrics_size > n) {
+                if (lyrics_begin && discarded && lyrics_size - n == *discarded) { *discarded = 0; return 0; }
+                break;
+            }
+            if (memcmp(p + n - (size_t)lyrics_size, "LYRICSBEGIN", 11)) break;
+            n -= (size_t)lyrics_size;
+        } else if (n >= 20 && !memcmp(p + n - 9, "LYRICSEND", 9)) {
+            size_t limit = n < 5120 ? n : 5120;
+            size_t back = 20;
+            while (back <= limit && memcmp(p + n - back, "LYRICSBEGIN", 11)) back++;
+            if (back > limit) break;
+            n -= back;
         } else break;
     }
     return n;
@@ -1597,7 +1628,8 @@ static int mp3_find_short_chain(const unsigned char *p, size_t n, size_t *prefix
         frames++;
     }
     if (frames == 1 && !(n - pos >= 10 && !memcmp(p + pos, "ID3", 3) && id3_tag_size(p + pos)) &&
-                    !(n - pos >= 32 && ape_tag_valid(p + pos))) return 0;
+                    !(n - pos >= 32 && ape_tag_valid(p + pos)) &&
+                    !(n - pos >= 11 && !memcmp(p + pos, "LYRICSBEGIN", 11))) return 0;
     *prefix = off;
     *frame = first;
     return 1;
@@ -1619,6 +1651,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     int began = 0, eof = 0, fed = 0, err = mp3_skip_tag(job, fd, input) < 0;
     uint32_t declared_frames = 0, declared_bytes = 0;
     uint64_t mpeg_frames = 0, mpeg_bytes = 0, tail_discarded = 0;
+    int lyrics_begin = 0;
     while (!err && !core_tts_flushing() && !job_gone(job)) {
         unsigned char *in = input->buf + input->offset;
         size_t n = input->n;
@@ -1638,7 +1671,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
             }
             size_t probe_len = n;
             if (eof) {
-                probe_len = mp3_strip_trailing_tags(in, n, &tail_discarded);
+                probe_len = mp3_strip_trailing_tags(in, n, &tail_discarded, lyrics_begin);
                 if (synced && !probe_len && !tail_discarded) break;
             }
             /* The probe finds sync without changing the live decoder or discarding an incomplete frame. */
@@ -1685,7 +1718,10 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         }
         if (eof) { err = n != 0 || tail_discarded != 0; break; }
         if (n == sizeof input->buf) {
-            if (synced) tail_discarded += n / 2;
+            if (synced) {
+                if (!tail_discarded && !memcmp(in, "LYRICSBEGIN", 11)) lyrics_begin = 1;
+                tail_discarded += n / 2;
+            }
             in += n / 2; n /= 2;
         }
         if (in != input->buf) memmove(input->buf, in, n);
