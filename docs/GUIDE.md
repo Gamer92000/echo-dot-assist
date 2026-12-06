@@ -1920,9 +1920,11 @@ already started.
 
 Sending `transcript` ends microphone capture even with `-D`. If your client needs the microphone through playback,
 it should send `audio-start` and withhold `transcript` until capture should end.
-With `-D`, pressing the action button leaves an open reply playing. If capture is still paused after a mute cycle,
-pressing the button or saying the wake word resumes it while the open reply plays. After the client sends `audio-stop`,
-pressing the button cuts the remaining playback and starts a new turn.
+During a live `-D` session, the action button leaves the open reply playing. If a mute cycle paused capture, the button
+or wake word resumes it. Saying the wake word followed by “stop” cuts queued audio from the live session, and later
+chunks can still play. During an announcement or after capture ends with `transcript`, the button cuts playback and
+starts a new turn once the client sends `audio-stop`. If `audio-stop` has already arrived, the button cuts the remaining
+playback and starts a new turn as soon as the speaker stops.
 
 Home Assistant can still use the Echo's settings, mute, and other ESPHome entities. The Echo declines announcements
 and direct URL playback through the ESPHome media player while Wyoming owns voice. The Wyoming client can send

@@ -241,6 +241,7 @@ static int arb_port = 28930;                        /* 0 = no wake word arbitrat
 static int dropin_port = 28932;                     /* 0 = no Drop In (needs the arbitration network) */
 int core_web_port = 28931;                           /* 0 = no settings page */
 static int duplex;
+static int duplex_paused;                            /* lock held: mute interrupted capture in an open reply */
 static struct in_addr wyoming_peer;
 int core_local_wake = 1, core_port, core_sendspin_port = 28928;       /* 0 = Sendspin off */
 static const struct proto *proto = &proto_esphome;   /* management and the primary listener */
@@ -1054,6 +1055,10 @@ int core_voice_is(const struct proto *owner) { return voice == owner; }
 int core_voice_ready(const struct proto *owner) { return core_voice_is(owner) && satellite_running; }
 static int voice_linked(void) { return voice == proto ? connected : satellite_running; }
 static int voice_duplex(void) { return voice == &proto_wyoming && duplex; }
+static int duplex_session_open(void)
+{
+    return voice_duplex() && wyoming_reply_open() && (atomic_load(&streaming) || duplex_paused);
+}
 
 static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as the voice client gets it */
 {
@@ -1112,6 +1117,7 @@ static void pipeline_start(uint64_t from, int source)
      * of b294fa0 (C1, C2) a follow-up Home Assistant asked for before a mute (continue_conversation, start_conversation
      * after an announcement) opened the microphone on a muted Echo, and -w remote streamed through the mute */
     if (core_muted()) { fprintf(stderr, "muted: no run starts\n"); return; }
+    duplex_paused = 0;
     run_over = 0; wake_wait = 0; run_began = mono_ms();
     atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
     quiet_abort = 0;
@@ -1129,6 +1135,7 @@ static void pipeline_start(uint64_t from, int source)
 /* Lock held. Reopen the microphone in the client's existing duplex session. */
 static void resume_duplex_capture(int touch, uint64_t from)
 {
+    duplex_paused = 0;
     prepare_capture(touch ? 0 : from, touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD);
     atomic_store(&streaming, 1);
     req_begin(run_source);
@@ -1582,6 +1589,7 @@ static void mics_off(void)
         if (voice_linked() && voice->cancel) { atomic_store(&streaming, 0); voice->cancel(); quiet_abort = 1; }
         core_pipeline_finish();             /* (Wyoming has no cancel: its run waits for audio that does not come) */
     } else {
+        duplex_paused = state == SPEAKING && voice_duplex() && wyoming_reply_open() && !wake_wait;
         if (wake_wait && voice_linked() && voice->cancel) voice->cancel();
         wake_wait = 0;
         atomic_store(&streaming, 0); mic_stopped();
@@ -1657,7 +1665,11 @@ static void mic_stopped(void)
     denoise_frames = 0; denoise_ns = 0;
 }
 
-void core_mic_off(void) { atomic_store(&whisper_eou, 1); atomic_store(&streaming, 0); mic_stopped(); }
+void core_mic_off(void)
+{
+    duplex_paused = 0;
+    atomic_store(&whisper_eou, 1); atomic_store(&streaming, 0); mic_stopped();
+}
 
 /* lock held, capture thread: the talker finished (micend.h).  As Home Assistant's own VAD end, from here */
 static void heard_end(void)
@@ -1691,6 +1703,7 @@ static void choose_voice(void)
     if (next != voice) {
         if (voice == &proto_esphome) esphome_voice_yield();
         voice = next;
+        duplex_paused = 0;
         link_paused = 0;
         quiet_abort = 0;
         retry_ms = 0;
@@ -1702,6 +1715,7 @@ static void choose_voice(void)
 
 void core_pipeline_finish(void)
 {
+    duplex_paused = 0;
     if (atomic_load(&wyoming_draining)) return;   /* its Q_STOP still owns the playback queue */
     if (voice == &proto_wyoming && wyoming_discard_reply()) {
         core_mic_off();
@@ -1766,6 +1780,7 @@ void core_link_pause(void)
     if (atomic_load(&streaming)) {
         req_ending(PLUGIN_REQEND_LINK_LOST);
         core_mic_off();
+        duplex_paused = voice_duplex() && wyoming_reply_open();
     }
     if (state == LISTENING || state == THINKING) core_set_state(SPEAKING);
 }
@@ -1917,9 +1932,9 @@ static void trigger(int touch, uint64_t from)
          * cut as stop_word would have cut it, and no run follows */
         fprintf(stderr, "stop: came during the round, reply cut\n");
         barge_in = 0;
-        atomic_store(&flush_playback, 1);
-    } else if (state == SPEAKING && voice_duplex() &&
-               (wyoming_reply_open() || (atomic_load(&streaming) && !touch))) {
+        if (duplex_session_open()) core_tts_cut_queued(); else atomic_store(&flush_playback, 1);
+    } else if (state == SPEAKING &&
+               (duplex_session_open() || (voice_duplex() && atomic_load(&streaming) && !touch))) {
         /* An open duplex reply can span the whole session. Cutting it would keep playback flushed until audio-stop. */
         if (!atomic_load(&streaming)) {
             fprintf(stderr, "%s during an open reply: resuming duplex capture (-D)\n", touch ? "button" : "wake word");
@@ -1999,7 +2014,7 @@ static void stop_word(void)
         fprintf(stderr, "stop: reply cut\n");
         barge_in = 0;
         atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-        atomic_store(&flush_playback, 1);
+        if (duplex_session_open()) core_tts_cut_queued(); else atomic_store(&flush_playback, 1);
     } else if (state == LISTENING && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         fprintf(stderr, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */
@@ -2887,7 +2902,7 @@ struct item {
     struct q_spool *spool;
     off_t off;
     size_t len;
-    unsigned rate, ch;
+    unsigned rate, ch, gen;
     int kind, media, pooled;                 /* inline PCM follows the item when spool is NULL */
 };
 enum { Q_START, Q_DATA, Q_STOP };
@@ -2899,6 +2914,7 @@ static struct item *q_head, *q_tail;
 static size_t q_ram_bytes, q_spool_bytes;
 static struct q_spool *q_spool_cur;
 static struct item q_ctrl[Q_CTRL_MAX];
+static atomic_uint q_drop_gen;                    /* a one-shot cut drops PCM queued in older generations */
 
 static void q_enqueue(struct item *it)                               /* q_lock held */
 {
@@ -2990,19 +3006,23 @@ static int q_push_spooled(const void *data, size_t len)                /* q_lock
     s->wpos += (off_t)len;
     s->refs++;                                /* pin the segment until the write is committed to the queue */
     q_spool_bytes += len;
+    unsigned gen = atomic_load(&q_drop_gen);
     pthread_mutex_unlock(&q_lock);
     q_spool_close(retired);
 
     int ok = q_spool_write(s->fd, pos, data, len) == 0;
     pthread_mutex_lock(&q_lock);
-    if (ok && q_tail && q_tail->spool == s && q_tail->off + (off_t)q_tail->len == pos &&
+    int dropped = gen != atomic_load(&q_drop_gen);
+    if (dropped) ok = 0;
+    if (ok && q_tail && q_tail->kind == Q_DATA && q_tail->spool == s && q_tail->gen == gen &&
+        q_tail->off + (off_t)q_tail->len == pos &&
         q_tail->len + len <= Q_SPOOL_ITEM_MAX) {
         q_tail->len += len;
         q_spool_put(s);                        /* the tail already holds its own reference */
     } else {
         struct item *it = ok ? malloc(sizeof *it) : NULL;
         if (it) {
-            *it = (struct item){ .kind = Q_DATA, .spool = s, .off = pos, .len = len };
+            *it = (struct item){ .kind = Q_DATA, .spool = s, .off = pos, .len = len, .gen = gen };
             q_enqueue(it);                     /* the item takes the write's reference */
         } else {
             s->wpos = pos;
@@ -3014,7 +3034,7 @@ static int q_push_spooled(const void *data, size_t len)                /* q_lock
     retired = q_spool_idle();
     pthread_mutex_unlock(&q_lock);
     q_spool_close(retired);
-    return ok ? 0 : -1;
+    return ok || dropped ? 0 : -1;
 }
 
 static int q_push(int kind, int media, unsigned rate, unsigned ch, const void *data, size_t len)
@@ -3034,7 +3054,8 @@ static int q_push(int kind, int media, unsigned rate, unsigned ch, const void *d
         if (!it) it = malloc(sizeof *it);
         if (!it) { pthread_mutex_unlock(&q_lock); return -1; }
     }
-    *it = (struct item){ .kind = kind, .media = media, .rate = rate, .ch = ch, .len = len, .pooled = pooled };
+    *it = (struct item){ .kind = kind, .media = media, .rate = rate, .ch = ch, .len = len, .pooled = pooled,
+                         .gen = atomic_load(&q_drop_gen) };
     q_enqueue(it);
     pthread_mutex_unlock(&q_lock);
     return 0;
@@ -3059,13 +3080,25 @@ static void q_release(struct item *it)
 
 static void *playback_thread(void *arg)
 {
-    int open = 0, play_media = 0, play_ch = 1; unsigned play_rate = 0;
+    int open = 0, cut_reopen = 0, play_media = 0, play_ch = 1;
+    unsigned play_rate = 0, seen_gen = 0;
     long long play_t0 = 0, play_frames = 0;     /* the TTS stream's queue as the mixer's music queue is modelled
                                                  * (audio_mixer.c s_queued_us): written minus what real time played */
     (void)arg;
     for (;;) {
         pthread_mutex_lock(&q_lock);
-        while (!q_head) pthread_cond_wait(&q_cond, &q_lock);
+        while (!q_head && seen_gen == atomic_load(&q_drop_gen)) pthread_cond_wait(&q_cond, &q_lock);
+        unsigned gen = atomic_load(&q_drop_gen);
+        if (seen_gen != gen) {
+            seen_gen = gen;
+            pthread_mutex_unlock(&q_lock);
+            /* The device can still hold audio even when the queue is empty. */
+            if (open) {
+                play_close(0); open = 0; cut_reopen = 1;
+                atomic_store(&tts_on, 0); playback_hint();
+            }
+            continue;
+        }
         struct item *it = q_head;
         q_head = it->next; if (!q_head) q_tail = NULL;
         pthread_mutex_unlock(&q_lock);
@@ -3078,6 +3111,7 @@ static void *playback_thread(void *arg)
         switch (it->kind) {
         case Q_START:
             if (open) play_close(1);        /* e.g. announcement chime followed by the message */
+            cut_reopen = 0;
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
@@ -3085,8 +3119,16 @@ static void *playback_thread(void *arg)
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
         case Q_DATA: {
+            if (it->gen != atomic_load(&q_drop_gen)) break;
+            if (!open && cut_reopen && play_rate) {
+                open = play_open(play_rate, play_ch) == 0;
+                cut_reopen = 0;
+                play_t0 = 0; play_frames = 0;
+                if (open) { atomic_store(&tts_on, 1); playback_hint(); }
+            }
             int16_t slice[PLAYBACK_SLICE_BYTES / sizeof(int16_t)];
-            for (size_t off = 0; open && off < it->len && !atomic_load(&flush_playback);) {
+            for (size_t off = 0; open && off < it->len && !atomic_load(&flush_playback) &&
+                 it->gen == atomic_load(&q_drop_gen);) {
                 size_t len = it->len - off;
                 if (len > PLAYBACK_SLICE_BYTES) len = PLAYBACK_SLICE_BYTES;
                 const int16_t *pcm = slice;
@@ -3097,6 +3139,7 @@ static void *playback_thread(void *arg)
                         break;
                     }
                 } else pcm = (const int16_t *)((const unsigned char *)(it + 1) + off);
+                if (it->gen != atomic_load(&q_drop_gen)) break;       /* a cut can arrive during pread */
                 size_t ns = len / 2; double e = 0;           /* the reply's level, for the mouth on a screen (screen.h) */
                 for (size_t i = 0; i < ns; i += 4) e += (double)pcm[i] * pcm[i];
                 screen_level(ns >= 4 && e > 0 ? (int)lround(100 * log10(e / (ns / 4) / (32768.0 * 32768.0))) : -1000);
@@ -3118,10 +3161,16 @@ static void *playback_thread(void *arg)
             break;
         }
         case Q_STOP: {
-            if (open) { play_close(!atomic_load(&flush_playback) && !atomic_load(&wyoming_draining)); open = 0; }
+            if (open) {
+                play_close(seen_gen == atomic_load(&q_drop_gen) &&
+                           !atomic_load(&flush_playback) && !atomic_load(&wyoming_draining));
+                open = 0;
+            }
+            cut_reopen = 0; play_rate = 0;
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             if (voice->played) voice->played();      /* also without a client: modules reset their state here */
+            if (!wyoming_reply_open()) duplex_paused = 0;
             if (voice == &proto_wyoming && (wyoming_discarding() || wyoming_reply_active())) {
                 /* A queued reply or flush can span several clips. The last stop owns the pipeline boundary. */
                 /* The remote wake's cut ends at its last clip, so a newer reply may play. */
@@ -3152,6 +3201,7 @@ static void *playback_thread(void *arg)
 int core_tts_begin(unsigned rate, unsigned channels, int media)
 {
     if (q_push(Q_START, media, rate, channels, NULL, 0) < 0) return -1;
+    duplex_paused = 0;
     /* wake_wait: a chime and then the message.  -D: the stream stays open, and with it the front end's listening flag
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
@@ -3174,6 +3224,7 @@ void core_tts_end(void)
 }
 void core_tts_discard(int needs_stop)
 {
+    duplex_paused = 0;
     atomic_store(&wyoming_draining, 1);
     core_tts_flush();
     if (needs_stop) core_tts_end();
@@ -3183,6 +3234,14 @@ void core_tts_discard(int needs_stop)
 void core_tts_abandoned(void) { wake_cut = 0; }
 int  core_tts_flushing(void) { return atomic_load(&flush_playback); }
 void core_tts_flush(void) { atomic_store(&flush_playback, 1); }
+
+void core_tts_cut_queued(void)
+{
+    pthread_mutex_lock(&q_lock);
+    atomic_fetch_add(&q_drop_gen, 1);
+    pthread_cond_signal(&q_cond);
+    pthread_mutex_unlock(&q_lock);
+}
 
 size_t core_tts_queued(void)
 {

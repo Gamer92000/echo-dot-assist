@@ -205,6 +205,72 @@ async def button_open_reply(secondary):
     print(f"ok   {'-Y -D' if secondary else '-D'}: the button leaves the open reply and microphone streaming")
 
 
+async def button_open_inactive_reply(secondary, transcript):
+    with echo(*wyoming_args(duplex=True, secondary=secondary)) as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            if transcript:
+                proc.send_signal(signal.SIGUSR1)
+                await receive(client, "run-pipeline")
+                await receive(client, "audio-chunk")
+                await client.write_event(Event("transcript", {"text": "what time is it"}))
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+
+            await reply(client)
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
+            proc.send_signal(signal.SIGUSR2)
+            assert await until(lambda: logged(log, "barge-in", secs=0) or logged(log, "resuming duplex capture", secs=0))
+            assert await mic_chunks_during(client, 0.25) == (0, False, 0), "the button sent audio before starting a turn"
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="audio-chunk")
+            assert (await receive(client, "run-pipeline")).data["start_stage"] == "asr"
+            await receive(client, "audio-chunk")
+    mode = "-Y -D" if secondary else "-D"
+    reply_kind = "after transcript" if transcript else "in an announcement"
+    print(f"ok   {mode}: the button {reply_kind} opens ASR after audio-stop")
+
+
+async def stop_open_duplex_reply(secondary, session):
+    with echo(*wyoming_args(duplex=True, secondary=secondary)) as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            if session:
+                proc.send_signal(signal.SIGUSR1)
+                await receive(client, "run-pipeline")
+                await receive(client, "audio-chunk")
+
+            rate, seconds = 48000, 2
+            old_pcm = b"\1\0" * (2 * rate * seconds)      # spooled stereo PCM
+            await client.write_event(AudioStart(rate=rate, width=2, channels=2).event())
+            await client.write_event(AudioChunk(rate=rate, width=2, channels=2, audio=old_pcm).event())
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
+            proc.send_signal(signal.SIGUSR1)
+            wake = "wake word during the reply: left to the client" if session else "barge-in"
+            assert await until(lambda: logged(log, wake, secs=0)), "the wake word was not processed"
+            proc.send_signal(signal.SIGHUP)
+            assert await until(lambda: logged(log, "stop: reply cut", secs=0)), "the stop word was not processed"
+            await mic_chunks_during(client, 0.15)             # let the in-flight write finish
+            before = os.path.getsize(play)
+            assert before < len(old_pcm), "the stop word did not cut the old audio"
+
+            if session:
+                proc.send_signal(signal.SIGUSR2)
+                await receive(client, "audio-chunk", reject="run-pipeline")
+            new_pcm = b"\2\0" * (rate // 2)
+            await client.write_event(AudioChunk(rate=rate, width=2, channels=2, audio=new_pcm).event())
+            await client.write_event(AudioStop().event())
+            await receive(client, "played", reject="run-pipeline")
+            assert os.path.getsize(play) - before == (len(new_pcm) if session else 0), "the stop cut the wrong audio"
+    mode = "-Y -D" if secondary else "-D"
+    reply_kind = "keeps a live reply usable" if session else "silences an announcement through audio-stop"
+    print(f"ok   {mode}: the stop word {reply_kind}")
+
+
 async def idle_remote_button(secondary):
     with echo(*wyoming_args(duplex=False, secondary=secondary), "-w", "remote") as (proc, _, _):
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
@@ -1136,6 +1202,11 @@ async def main():
     await button(remote=True)
     await button_open_reply(secondary=False)
     await button_open_reply(secondary=True)
+    for secondary in (False, True):
+        await button_open_inactive_reply(secondary, transcript=False)
+        await button_open_inactive_reply(secondary, transcript=True)
+        await stop_open_duplex_reply(secondary, session=True)
+        await stop_open_duplex_reply(secondary, session=False)
     await idle_remote_button(secondary=False)
     await idle_remote_button(secondary=True)
     for secondary in (False, True):
