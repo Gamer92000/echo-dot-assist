@@ -5098,6 +5098,13 @@ static void term_start(void)
 /* Wi-Fi motion changed (wifimotion.c's poller, no locks held): screen.c tells the UI */
 static void motion_screen(void) { (void)screen_motion(); }
 
+static int usage(void)
+{
+    fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest]"
+            " [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] [-Y ip[/mask]]\n");
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
     const char *manifest = NULL, *input = board.keypad; int port = 0, print_mdns = 0, o;
@@ -5122,6 +5129,11 @@ int main(int argc, char **argv)
         case 'B': use_bt = 0; break;
         case 'D': duplex = 1; break;
         case 'Y':
+            /* getopt accepts the next argv token as the value, including a separate option such as the launcher's -S. */
+            if (optind > 0 && optarg == argv[optind - 1] && optarg[0] == '-' && optarg[1] != '\0') {
+                fprintf(stderr, "%s: option requires an argument -- 'Y'\n", argv[0]);
+                return usage();
+            }
             if (wyoming_parse_allow(optarg, &wyoming_net, &wyoming_mask) == 0) {
                 wyoming_secondary = 1;
             } else {
@@ -5132,7 +5144,7 @@ int main(int argc, char **argv)
             }
             break;
         case 'T': { char tok[160]; sendspin_init(); sendspin_pairing_token(tok, sizeof tok); puts(tok); return 0; }
-        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] [-Y ip[/mask]]\n"); return 2;
+        default: return usage();
     }
     core_port = port ? port : proto->port;
     if (wyoming_secondary && (proto != &proto_esphome || core_port == proto_wyoming.port)) {

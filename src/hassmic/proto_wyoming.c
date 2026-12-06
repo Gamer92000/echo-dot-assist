@@ -278,8 +278,10 @@ int wyoming_parse_allow(const char *spec, uint32_t *net, uint32_t *mask)
     }
 
     uint32_t addr_h = ntohl(addr.s_addr);
-    if ((addr_h & ~mask_h) || (addr_h == 0 && mask_h >= 0xff000000u) ||
-        addr_h == UINT32_MAX || IN_MULTICAST(addr_h)) return -1;
+    if (addr_h & ~mask_h) return -1;
+    uint32_t last_h = addr_h | ~mask_h;
+    if ((mask_h == UINT32_MAX && (addr_h == 0 || addr_h == UINT32_MAX)) ||
+        (IN_MULTICAST(addr_h) && IN_MULTICAST(last_h))) return -1;
     *net = htonl(addr_h);
     *mask = htonl(mask_h);
     return 0;

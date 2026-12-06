@@ -1944,8 +1944,8 @@ and direct URL playback through the ESPHome media player while Wyoming owns voic
 Wyoming carries audio in plaintext and has no authentication. Any reachable host with a matching IPv4 source
 address can connect on TCP 16700 and take voice until it pauses or disconnects. A wider range gives more hosts
 that access, and `0.0.0.0/0` removes the source-IP restriction. Use the Wyoming link on a network you trust.
-The Echo still advertises ESPHome for discovery. An invalid `-Y` setting leaves the primary service running and
-logs why it was ignored. See [Security](SECURITY.md#links).
+The Echo still advertises ESPHome for discovery. If `-Y` is missing its value, hassmic prints usage and exits.
+An invalid value is logged and ignored, so the primary service still starts. See [Security](SECURITY.md#links).
 
 ## adb over Wi-Fi
 

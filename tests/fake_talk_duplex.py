@@ -810,46 +810,59 @@ def esphome_ignored():
 
 def misconfigured_listener():
     def config(*args, check=True):
-        return subprocess.run([f"{ROOT}/build/hassmic-host", "-S", "-n", "Test Dot", *args],
-                              capture_output=True, text=True, check=check, timeout=5)
+        return subprocess.run([f"{ROOT}/build/hassmic-host", "-n", "Test Dot", *args],
+                              capture_output=True, text=True, check=check, timeout=5, env=dict(os.environ, LC_ALL="C"))
 
     for args, service in ((("-P", "wyoming"), "_wyoming"), (("-p", str(WYOMING_PORT)), "_esphomelib")):
-        result = config(*args, "-Y", "0.0.0.0/0")
+        result = config(*args, "-Y", "0.0.0.0/0", "-S")
         assert service + "._tcp" in result.stdout, (args, result.stdout)
         assert "-Y: needs ESPHome" in result.stderr, (args, result.stderr)
 
     invalid = (
-        "bad-ip", "", "0.0.0.0", "0.0.0.0/32", "0.0.0.0/24", "0.0.0.0/8", "255.255.255.255",
-        "224.0.0.1", "224.0.0.0/4", "192.168.1.0/", "192.168.1.0/33", "192.168.1.0/-1", "192.168.1.0/+24",
+        "bad-ip", "", "0.0.0.0", "0.0.0.0/32", "0.0.0.0/255.255.255.255", "255.255.255.255", "255.255.255.255/32",
+        "224.0.0.1", "224.0.0.0/4", "224.0.0.0/240.0.0.0", "239.0.0.0/8",
+        "192.168.1.0/", "192.168.1.0/33", "192.168.1.0/-1", "192.168.1.0/+24",
         "192.168.1.0/08", "192.168.1.0/00", "192.168.1.0/024", "192.168.1.0/24x", "192.168.1.0/24/1",
         "192.168.1.0/24 ", "192.168.1.0/ 24", "/24", "::1", "192.168.0.0/255.0.255.0", "0.0.0.0/0.0.0.255",
         "192.168.1.40/24", "192.168.1.40/255.255.255.0", "192.168.1.40/0", "127.0.0.1/8",
     )
     for spec in invalid:
-        result = config("-Y", spec, "-D")
+        result = config("-Y", spec, "-D", "-S")
         assert "_esphomelib._tcp" in result.stdout, (spec, result.stdout)
         assert "-Y: expected" in result.stderr and "ignored" in result.stderr, (spec, result.stderr)
         assert "-D: Wyoming only, ignored" in result.stderr, (spec, result.stderr)
 
-    result = config("-Y", "127.0.0.1", "-Y", "bad-ip", "-D")
+    result = config("-Y", "127.0.0.1", "-Y", "bad-ip", "-D", "-S")
     assert "_esphomelib._tcp" in result.stdout and "-Y: expected" in result.stderr, result
     assert "-D: Wyoming only, ignored" in result.stderr, result.stderr
 
     valid = (
         "127.0.0.1", "127.0.0.1/32", "127.0.0.1/255.255.255.255", "127.0.0.0/31", "127.0.0.0/30",
         "127.0.0.0/255.255.255.252", "0.0.0.0/1", "0.0.0.0/0", "0.0.0.0/0.0.0.0",
+        "0.0.0.1", "0.0.0.0/31", "0.0.0.0/30", "0.0.0.0/255.255.255.252", "0.0.0.0/24", "0.0.0.0/8",
+        "224.0.0.0/3", "224.0.0.0/224.0.0.0", "240.1.2.3", "240.0.0.0/4", "255.255.255.254/31",
     )
     for spec in valid:
-        result = config("-Y", spec, "-D")
+        result = config("-Y", spec, "-D", "-S")
         assert "_esphomelib._tcp" in result.stdout, (spec, result.stdout)
         assert "-Y:" not in result.stderr and "-D:" not in result.stderr, (spec, result.stderr)
 
-    result = config("-Y", "bad-ip", "-Y", "0.0.0.0/0", "-D")
+    result = config("-Y", "bad-ip", "-Y", "0.0.0.0/0", "-D", "-S")
     assert "_esphomelib._tcp" in result.stdout and result.stderr.count("-Y: expected") == 1, result
     assert "-D:" not in result.stderr, result.stderr
 
-    result = config("-Y", check=False)
-    assert result.returncode == 2 and "[-Y ip[/mask]]" in result.stderr, result
+    # The launcher appends -S after ARGS. A missing value must fail before the daemon starts.
+    for args in (("-Y",), ("-Y", "-S"), ("-Y", "-D", "-S"), ("-Y", "--", "-S"), ("-DY", "-S"),
+                 ("-Y", "127.0.0.1", "-Y", "-S")):
+        result = config("-P", "esphome", *args, check=False)
+        assert result.returncode == 2 and not result.stdout, result
+        assert "option requires an argument -- 'Y'" in result.stderr, result
+        assert "usage: hassmic" in result.stderr and "[-Y ip[/mask]]" in result.stderr, result
+
+    for args in (("-Y", "bad-ip"), ("-Y-D",), ("-Y", "-")):
+        result = config("-P", "esphome", *args, "-S")
+        assert "_esphomelib._tcp" in result.stdout, result
+        assert "-Y: expected" in result.stderr and "ignored" in result.stderr, result
     print("ok   -Y requires an IPv4 allow spec and preserves primary mDNS")
 
 
