@@ -379,6 +379,7 @@ static void *thread(void *arg)
 
 /* ---------------------------------------------------------------- interface */
 
+#if !defined(L09G_PORT) && !defined(LX05_PORT)
 void update_start(void (*changed)(void))
 {
     pthread_t t;
@@ -414,3 +415,25 @@ int update_probe(char *err, size_t cap)
 void update_check(void) { pthread_mutex_lock(&ulock); want_check = 1; pthread_cond_signal(&ucond); pthread_mutex_unlock(&ulock); }
 void update_install(void) { pthread_mutex_lock(&ulock); want_install = 1; pthread_cond_signal(&ucond); pthread_mutex_unlock(&ulock); }
 void update_get(struct update_state *s) { pthread_mutex_lock(&ulock); *s = st; pthread_mutex_unlock(&ulock); }
+#else
+/* Echo OTA bundles do not contain the Xiaomi launchers or device libraries. */
+#ifdef LX05_PORT
+#define PORT_UPDATE_NAME "LX05"
+#else
+#define PORT_UPDATE_NAME "L09G"
+#endif
+void update_start(void (*changed)(void))
+{
+    (void)changed;
+    snprintf(st.summary, sizeof st.summary, PORT_UPDATE_NAME " requires a device-specific manual update");
+}
+int update_channel(int ch) { (void)ch; return UPDATE_OFF; }
+int update_probe(char *err, size_t cap)
+{
+    if (cap) snprintf(err, cap, PORT_UPDATE_NAME " requires a device-specific manual update");
+    return -1;
+}
+void update_check(void) {}
+void update_install(void) {}
+void update_get(struct update_state *s) { *s = st; }
+#endif

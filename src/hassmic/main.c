@@ -52,6 +52,14 @@
 #include "musiclight.h"
 #include "ringdesign.h"
 #include "ledq.h"
+#ifdef L09G_PORT
+#include "led_l09g.h"
+#endif
+#ifdef LX05_PORT
+extern int lx05_led_start(void);
+extern void lx05_led_event(const char *, const char *);
+extern int lx05_bt_duck_start(void);
+#endif
 #include "screen.h"
 #include "wifimotion.h"
 #include "ultrasound.h"
@@ -435,6 +443,12 @@ static void led_run(const char *op, const char *pattern) { ledq_run(op, pattern)
 static void led(const char *op, const char *pattern)
 {
     if (!pattern) return;
+#ifdef LX05_PORT
+    lx05_led_event(op, pattern);
+#endif
+#ifdef L09G_PORT
+    l09g_led_event(op, pattern);
+#endif
     if (!strcmp(op, "-s")) { ringlive_yield(); ring_set(pattern); ringlive_yield_end(); } else ring_unset(pattern);
     screen_led(op, pattern);                        /* the face on a screen says the same (screen.h) */
 }
@@ -3908,7 +3922,11 @@ void core_speaker_volume(int pct)
 static void level_step(int k, int dir)
 {
     static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
+#ifdef L09G_PORT
+    int v = kinds[k].level = clamp100(kinds[k].level + dir * 3);
+#else
     int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
+#endif
     mix_apply();
     volume_led(v, k == VOL_ASSISTANT);
     fprintf(stderr, "volume: %s %d\n", what[k], v);
@@ -4272,7 +4290,11 @@ static void on_volume(int dir)
     int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
+#ifdef L09G_PORT
+    else core_set_volume(core_volume() + dir * 3);
+#else
     else core_set_volume((core_volume() + 5) / 10 * 10 + dir * 10);
+#endif
     int now = k >= 0 ? kind_volume(k) : core_volume();         /* linked: the music moved, the kind with it */
     /* at 0 the lowest step's, so a press is still heard where another kind keeps the speaker up (separate volumes;
      * above the loudest, scaled() leaves it at full) */
@@ -4760,9 +4782,15 @@ int main(int argc, char **argv)
     pi_clock(clock_ha);                             /* the plugin index's serials against the clock Home Assistant set (never
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
+#ifdef L09G_PORT
+    if (l09g_led_start()) fprintf(stderr, "l09g leds: cannot start\n");
+#endif
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
     if (access("/system/bin/ledctrl", X_OK)) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);
+#ifdef LX05_PORT
+    if (lx05_led_start()) fprintf(stderr, "lx05 led: cannot start\n");
+#endif
     { char rows[8];                                 /* the band's height before it starts (a preset's too): else the
                                                      * default 10 px came up first, and with "Light band" 0 the apps were
                                                      * laid out twice */
@@ -4851,6 +4879,9 @@ int main(int argc, char **argv)
     static const struct arb_hooks arb_hooks = { arb_send_key, arb_notify, arb_request, arb_paired, arb_scan, arb_message };
     if (arb_port && core_local_wake && proto->arb_send && arb_start(arb_port, core_node_name(), &arb_hooks)) fprintf(stderr, "arbitration: not available\n");
     if (arb_running() && duck_start()) fprintf(stderr, "duck: no thread, the other Echos' runs do not duck the music here\n");
+#ifdef LX05_PORT
+    if (lx05_bt_duck_start()) fprintf(stderr, "bluetooth: cannot start duck control\n");
+#endif
     if (arb_running() && ringstop_start()) fprintf(stderr, "ringstop: no thread, a stop here ends no ring elsewhere\n");
     if (dropin_port && arb_running() && dropin_start(dropin_port)) fprintf(stderr, "drop in: not available\n");
     /* Every call's audio, not Drop In's alone: a plugin's and a phone's call too, also where arbitration (and so Drop
