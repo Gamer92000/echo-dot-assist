@@ -23,7 +23,7 @@ every Echo of this build); HASSMIC_HA_REQUIRED=1 makes a skip a failure (CI)."""
 import asyncio, base64, json, os, shutil, signal, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HA_VERSION = "2026.10.1"
+HA_VERSION = "2026.12.0"
 HA_PY = os.environ.get("HASSMIC_HA_PYTHON") or os.path.join(ROOT, "build", "ha-venv", "bin", "python")
 OLD_REF = os.environ.get("HASSMIC_OLD_REF", "v2026.10.08.213741-beta")
 HA_PORT, ARB = 18123, 28996

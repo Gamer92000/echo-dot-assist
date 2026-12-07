@@ -52,4 +52,10 @@ const struct board board = {
      * same audio.primary.mt8163_headless.so, AudDrv_BTCVSD in the kernel and mediatek,audio_bt_cvsd in its device
      * tree, /dev/ebc media:media): the air's CVSD through /dev/ebc as on biscuit.  From the firmware, not run here */
     .sco = SCO_EBC,
+    /* Sendspin's output latency from the mixer's count (2026-12-03, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 22 C, 70 s of stream before the chirps): with 70 counted, six runs of 30
+     * chirps +51.68 ms late (run medians +50.65..+52.58; std 0.18-0.42 ms a run, the first gliding 1.25 ms over its
+     * 30 s).  Some 76 ms more than the Dot 5's 46 on the same mixer count: the Echo 2's own processing behind it.
+     * 70 + 51.7, so 122 */
+    .music_latency_ms = 122,
 };
