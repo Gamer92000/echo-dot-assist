@@ -13,7 +13,9 @@ const struct board board = {
     /* gpio-keys: KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_HELP (the action button), as cannoli's.
      * Resolve names, not event numbers: runtime probe order is unknown. */
     .keypad = "name:gpio-keys",
-    .jack_input = "name:ACCDET",    /* the 3.5 mm line-out's insertion switch (SW_LINEIN_INSERT) */
+    /* the PMIC's accessory detector: the 3.5 mm jack (line in and out) as SW_JACK_PHYSICAL_INSERT and SW_LINEIN_INSERT
+     * (SW=2080, event0); jack.c */
+    .jack_input = "name:ACCDET",
     /* the gpio-privacy driver as cannoli's: its input devices are the latch ("gpio-privacy-state", SW_MUTE_DEVICE) and
      * the button ("gpio-privacy-button", KEY_MUTE); none is called "gpio-privacy".  The device tree's
      * enable-gpio-toggle-duration is 2 ms here, so the latch confirms a press at once: no early notice from the button
@@ -70,4 +72,9 @@ const struct board board = {
      * a plain socket too: Spinel 4.3, RCP API 11 (min host 4), radio caps ack timeout, energy scan, retries, CSMA,
      * sleep to transmit (measured 2026-11-27) */
     .radio_rcp = "/system/bin/ot-rcp",
+    /* Sendspin's output latency from the mixer's count (2026-12-02, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 22 C, 70 s of stream before the chirps): with 70 counted, five runs of 30
+     * chirps +20.02 ms late (run medians +19.76..+20.33; std 0.11-0.20 ms a run; a sixth's chirps fell outside its
+     * recording).  70 + 20, so 90 */
+    .music_latency_ms = 90,
 };

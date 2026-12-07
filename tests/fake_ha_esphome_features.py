@@ -1,14 +1,40 @@
 #!/usr/bin/env python3
 """Home Assistant's side of the ESPHome native API against build/hassmic-host (tests/esphome_common.py), part three:
 features switched on the settings page, each closing the link so Home Assistant lists entities again: sound
-detection (windows of 3 s here, HASSMIC_FAKE_SOUND_WINDOW: the model's are 10 s), Wi-Fi motion."""
-import asyncio, os, random
-from aioesphomeapi import NumberInfo, NumberState, EventInfo, BinarySensorInfo, BinarySensorState
+detection (windows of 3 s here, HASSMIC_FAKE_SOUND_WINDOW: the model's are 10 s), Wi-Fi motion, ultrasound motion
+(HASSMIC_FAKE_ULTRASOUND: a file standing in for Amazon's USPD sensor, "1" motion, "0" none), Wi-Fi signal
+(HASSMIC_PROC_WIRELESS: a /proc/net/wireless; HASSMIC_WIFIRSSI_MS: read every 0.2 s, small moves told every 5 s), ambient
+temperature (HASSMIC_FAKE_AMBTEMP: a file standing in for Amazon's atsd, a temperature, "down" or "gone"; HASSMIC_AMBTEMP_TIMES:
+polled every 0.2 s)."""
+import asyncio, os, random, tempfile
+from aioesphomeapi import NumberInfo, NumberState, EventInfo, BinarySensorInfo, BinarySensorState, SelectInfo, SelectState
+from aioesphomeapi import SensorInfo, SensorState, EntityCategory
 from aioesphomeapi import APIClient
 from aioesphomeapi.model import Event
 from esphome_common import check, until, sync, home_assistant, run
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 17111, 17112, 17113, 17114, 17115
+USPD = os.path.join(tempfile.mkdtemp(), "uspd")
+WIRELESS = os.path.join(tempfile.mkdtemp(), "wireless")
+ATSD = os.path.join(tempfile.mkdtemp(), "atsd")
+
+
+def wireless(level):                                 # /proc/net/wireless as a MediaTek driver words it (199. = -57 dBm)
+    with open(WIRELESS + ".new", "w") as f:
+        f.write("Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE\n"
+                " face | tus | link level noise |  nwid  crypt   frag   retry   misc | beacon | 22\n"
+                f" wlan0: 0000    0.  {level}.    0.       0      0      0      0      0        0\n")
+    os.replace(WIRELESS + ".new", WIRELESS)
+
+
+def atsd(v):                                         # what the stand-in atsd answers: whole or not at all
+    with open(ATSD + ".new", "w") as f: f.write(v)
+    os.replace(ATSD + ".new", ATSD)
+
+
+def uspd(v):                                         # what the stand-in sensor reports: whole or not at all
+    with open(USPD + ".new", "w") as f: f.write(v)
+    os.replace(USPD + ".new", USPD)
 
 
 async def main(e):
@@ -120,5 +146,110 @@ async def main(e):
     page.set(wifi_motion="off")
     c, cby, st3 = await relist(c)
     check("wifi_motion" not in cby and conf().get("wifi_motion") == "off", "switched off again: the entities gone")
+    # Ultrasound motion (the Echo 4, Echo Dot 4 and 5; here the stand-in): off by default; on, the sensor follows what
+    # the front end reports, unknown while the microphones are off (whatever comes meanwhile), clear-or-what-comes after
+    check("ultrasound_motion" not in cby and pv("ultrasound_motion") == 0, "ultrasound motion offered, off by default: no entity in Home Assistant")
+    uspd("0")
+    page.set(ultrasound_motion="on")
+    c, cby, st3 = await relist(c)
+    ubs, urg, usn = cby.get("ultrasound_motion"), cby.get("ultrasound_motion_range"), cby.get("ultrasound_motion_sensitivity")
+    check(isinstance(ubs, BinarySensorInfo) and ubs.device_class == "motion"
+          and isinstance(urg, SelectInfo) and list(urg.options) == ["Low", "Medium", "High"] and isinstance(usn, SelectInfo)
+          and conf().get("ultrasound_motion") == "on", f"ultrasound motion on: the sensor and both choices listed, kept: {conf()}")
+    ustate = lambda: ([x for x in st3 if isinstance(x, BinarySensorState) and x.key == ubs.key] or [None])[-1]
+    await until(lambda: ustate() and not ustate().missing_state and ustate().state is False)
+    check(ustate() and not ustate().missing_state and ustate().state is False, "nothing moving: clear")
+    uspd("1"); await until(lambda: ustate().state is True)
+    check(ustate().state is True, "motion reported: on")
+    c.switch_command(cby["mute"].key, True)
+    await until(lambda: ustate().missing_state)
+    check(ustate().missing_state, "muted: unknown")
+    uspd("0"); await asyncio.sleep(0.5); uspd("1"); await asyncio.sleep(0.5)
+    check(ustate().missing_state, "muted: what the front end reports meanwhile is not passed on")
+    c.switch_command(cby["mute"].key, False)
+    await until(lambda: not ustate().missing_state, 15)    # under CI's load the mute's way through the core can take seconds
+    check(not ustate().missing_state and ustate().state is False,
+          f"unmuted: clear until the next report (the motion before the mute is not taken): missing {ustate().missing_state}, state {ustate().state}")
+    uspd("0"); await asyncio.sleep(0.3); uspd("1"); await until(lambda: ustate().state is True)
+    check(ustate().state is True, "unmuted: the next report counts")
+    c.select_command(urg.key, "Low")
+    await until(lambda: last3(urg.key, SelectState) == "Low" and conf().get("ultrasound_motion_range") == "low")
+    check(last3(urg.key, SelectState) == "Low" and conf().get("ultrasound_motion_range") == "low", "range set from Home Assistant and kept")
+    page.set(ultrasound_motion="off")
+    c, cby, st3 = await relist(c)
+    check("ultrasound_motion" not in cby and conf().get("ultrasound_motion") == "off", "switched off again: the entities gone")
+    # Wi-Fi signal: off by default; on, a diagnostic dBm sensor: the mean of the last six readings, told as soon as it
+    # moved 3 dB, a smaller move only once the report interval passed (5 s here, a minute on the Echo); no reading
+    # (level 0) twice in a row unknown at once; off again, the entity gone
+    check("wifi_signal" not in cby and pv("wifi_signal") == 0 and conf().get("wifi_signal") == "off",
+          "Wi-Fi signal offered, off by default: no entity in Home Assistant")
+    page.set(wifi_signal="on")
+    c, cby, st3 = await relist(c)
+    sig = cby.get("wifi_signal")
+    check(isinstance(sig, SensorInfo) and sig.device_class == "signal_strength" and sig.unit_of_measurement == "dBm"
+          and sig.entity_category == EntityCategory.DIAGNOSTIC and conf().get("wifi_signal") == "on",
+          f"Wi-Fi signal switched on: a diagnostic signal strength sensor in dBm, kept in the settings file: {sig}")
+    sstate = lambda: ([x for x in st3 if isinstance(x, SensorState) and x.key == sig.key] or [None])[-1]
+    await until(lambda: sstate() and not sstate().missing_state and sstate().state == -57)
+    check(sstate() and not sstate().missing_state and sstate().state == -57, f"the driver's 199. read as -57 dBm: {sstate()}")
+    count = lambda: len([x for x in st3 if isinstance(x, SensorState) and x.key == sig.key])
+    wireless(190); await until(lambda: sstate().state <= -64, 4)
+    check(sstate().state <= -64, f"9 dB less: most of it told within six readings, not after the report interval: {sstate()}")
+    await until(lambda: sstate().state == -66, 8)
+    check(sstate().state == -66, f"the last dB or two once the interval passed: {sstate()}")
+    n0 = count()
+    wireless(189); await asyncio.sleep(1.5)
+    check(count() == n0 and sstate().state == -66, f"1 dB less right after: not told before the report interval: {sstate()}")
+    await until(lambda: sstate().state == -67, 8)
+    check(sstate().state == -67, f"told once the interval passed: {sstate()}")
+    wireless(0); await until(lambda: sstate().missing_state, 2.5)
+    check(sstate().missing_state, "no reading (level 0, not associated): unknown, not 0 dBm")
+    wireless(199); await until(lambda: not sstate().missing_state and sstate().state == -57, 2.5)
+    check(not sstate().missing_state and sstate().state == -57, "a reading again: told at once")
+    page.set(wifi_signal="off")
+    c, cby, st3 = await relist(c)
+    check("wifi_signal" not in cby and conf().get("wifi_signal") == "off", "switched off: the entity gone, kept in the settings file")
+    wireless(190)                                    # another level meanwhile: nothing of before is told again
+    page.set(wifi_signal="on")
+    c, cby, st3 = await relist(c)
+    sig = cby.get("wifi_signal")
+    await until(lambda: sig and sstate() and not sstate().missing_state and sstate().state == -66)
+    check(sig and sstate() and not sstate().missing_state and sstate().state == -66
+          and not [x for x in st3 if isinstance(x, SensorState) and x.key == sig.key and not x.missing_state and x.state != -66],
+          f"on again: listed, the reading at once, not the mean of before: {[x for x in st3 if isinstance(x, SensorState) and x.key == sig.key]}")
+    # Ambient temperature (the Echo 4 and Dot 5's atsd; here the stand-in): off by default; on, a temperature sensor in
+    # °C, the reading at registration at once, changes of a tenth or more; atsd gone: unknown after two polls, back by
+    # itself; off, the entity gone
+    check("ambient_temperature" not in cby and pv("ambient_temperature") == 0 and conf().get("ambient_temperature") in (None, "off"),
+          "ambient temperature offered, off by default: no entity in Home Assistant")
+    atsd("21.5")
+    page.set(ambient_temperature="on")
+    c, cby, st3 = await relist(c)
+    amb = cby.get("ambient_temperature")
+    check(isinstance(amb, SensorInfo) and amb.device_class == "temperature" and amb.unit_of_measurement == "°C"
+          and amb.accuracy_decimals == 1 and conf().get("ambient_temperature") == "on",
+          f"ambient temperature switched on: a temperature sensor in °C, kept in the settings file: {amb}")
+    astate = lambda: ([x for x in st3 if isinstance(x, SensorState) and x.key == amb.key] or [None])[-1]
+    await until(lambda: astate() and not astate().missing_state and abs(astate().state - 21.5) < 0.01)
+    check(astate() and not astate().missing_state and abs(astate().state - 21.5) < 0.01, f"atsd's reading: {astate()}")
+    atsd("23.4"); await until(lambda: abs(astate().state - 23.4) < 0.01, 3)
+    check(abs(astate().state - 23.4) < 0.01, f"a change told: {astate()}")
+    atsd("down"); await until(lambda: astate().missing_state, 4)
+    check(astate().missing_state, "atsd gone: unknown")
+    atsd("20.1"); await until(lambda: not astate().missing_state and abs(astate().state - 20.1) < 0.01, 4)
+    check(not astate().missing_state and abs(astate().state - 20.1) < 0.01 and "registering again" in e.log(),
+          f"atsd back: registered again by itself, the reading told: {astate()}")
+    atsd("gone"); await until(lambda: astate().missing_state, 4)    # stopped as on the Echo 4: calls fail, registration kept
+    check(astate().missing_state, "atsd stopped: unknown")
+    atsd("22.0"); await until(lambda: not astate().missing_state and abs(astate().state - 22.0) < 0.01, 4)
+    check(not astate().missing_state and abs(astate().state - 22.0) < 0.01 and "atsd is back, registering again" in e.log(),
+          f"a new atsd: registered anew (its callbacks), the reading told: {astate()}")
+    page.set(ambient_temperature="off")
+    c, cby, st3 = await relist(c)
+    check("ambient_temperature" not in cby and conf().get("ambient_temperature") == "off", "switched off: the entity gone, kept in the settings file")
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_SOUND_WINDOW": "3000"}, log=True)
+wireless(199)
+atsd("21.5")
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_SOUND_WINDOW": "3000", "HASSMIC_FAKE_ULTRASOUND": USPD,
+                                                     "HASSMIC_PROC_WIRELESS": WIRELESS, "HASSMIC_WIFIRSSI_MS": "200:5000",
+                                                     "HASSMIC_FAKE_AMBTEMP": ATSD, "HASSMIC_AMBTEMP_TIMES": "200:200"}, log=True)

@@ -4,7 +4,7 @@ info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pai
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
 import asyncio, os, signal, subprocess
-from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, TextSensorInfo, TextSensorState, SensorInfo
+from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
@@ -27,8 +27,9 @@ async def main(e):
     mp = [e for e in entities if isinstance(e, MediaPlayerInfo)]
     check(len(mp) == 1 and len(mp[0].supported_formats) == 2 and mp[0].supported_formats[1].sample_rate == 48000,
           f"media player entity with formats: {[(f.format, f.sample_rate, int(f.purpose)) for f in mp[0].supported_formats] if mp else None}")
-    # API 1.15: the media player's features are its own from 1.11 on, the ones 1.10 implied; the capabilities from 1.15
-    check(cli.api_version == APIVersion(1, 15), f"API version {cli.api_version}")
+    # API 1.19 (esphome_api.h): the media player's features are its own from 1.11 on, the ones 1.10 implied; the
+    # capabilities from 1.15, the Sendspin pairing token's request 1.19
+    check(cli.api_version == APIVersion(1, 19), f"API version {cli.api_version}")
     old = MediaPlayerInfo().feature_flags_compat(APIVersion(1, 10))
     check(mp[0].feature_flags_compat(cli.api_version) == old, f"media player features as before 1.11: {mp[0].feature_flags_compat(cli.api_version)} = {old}")
     caps = await cli.device_capabilities_compat(info)
@@ -47,7 +48,7 @@ async def main(e):
     by = {e.object_id: e for e in entities}
     check("noise_suppression_level" not in by and "auto_gain" not in by and "mic_volume_multiplier" not in by
           and "mic_level" not in by and "noise_reduction" not in by
-          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SwitchInfo), "settings entities listed: the lean set")
+          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SelectInfo), "settings entities listed: the lean set")
     ps = {x["name"]: x for x in page.state()["settings"]}
     check((ps["mic_level"]["min"], ps["mic_level"]["max"]) == (-35, -15) and ps["noise_reduction"]["choices"] == ["off", "low", "medium", "high"],
           "mic level and noise reduction on the settings page")
@@ -77,11 +78,11 @@ async def main(e):
     check(last(lauto.key, SwitchState) is True and last(lbright.key, NumberState) == 80,
           f"auto brightness on as in stock: auto {last(lauto.key, SwitchState)}, level {last(lbright.key, NumberState)}")
     page.set(mic_level=-20)
-    cli.switch_command(by["wake_sound"].key, False)
-    await until(lambda: last(by["wake_sound"].key, SwitchState) is False and pv("mic_level") == -20)
-    check(pv("mic_level") == -20 and any(isinstance(x, SwitchState) and x.key == by["wake_sound"].key and x.state is False for x in states),
+    cli.select_command(by["wake_sound"].key, "Off")
+    await until(lambda: last(by["wake_sound"].key, SelectState) == "Off" and pv("mic_level") == -20)
+    check(pv("mic_level") == -20 and any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in states),
           "setting commands reflected in state (page and Home Assistant)")
-    cli.switch_command(by["wake_sound"].key, True); await until(lambda: last(by["wake_sound"].key, SwitchState) is True)
+    cli.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     got = [x.state for x in states if isinstance(x, TextSensorState) and x.key == tok.key]
     check(got == [], f"no token state over plaintext (fake_ha_esphome_timers.py: over the keyed link): {len(got)} states")
     wu = by.get("web_ui_address")
@@ -200,11 +201,11 @@ async def main(e):
     async def stop2(*a): pass
     cli2.subscribe_voice_assistant(handle_start=start2, handle_stop=stop2)
     await sync(cli2); n1 = len(states)
-    cli2.switch_command(by["wake_sound"].key, False)
-    ws = lambda sts: any(isinstance(x, SwitchState) and x.key == by["wake_sound"].key and x.state is False for x in sts)
+    cli2.select_command(by["wake_sound"].key, "Off")
+    ws = lambda sts: any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in sts)
     await until(lambda: ws(states[n1:]) and ws(states2))
     check(ws(states[n1:]) and ws(states2), "a change made by one client reaches both")
-    cli2.switch_command(by["wake_sound"].key, True); await until(lambda: last(by["wake_sound"].key, SwitchState) is True)
+    cli2.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(not started2.is_set(), "the voice assistant stays with the first subscriber")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})

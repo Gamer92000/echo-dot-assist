@@ -22,8 +22,8 @@ struct board {
     /* inputs */
     const char *keypad;             /* input device with action and volume keys (-b overrides) */
     const char *keypad2;            /* second input device with more keys; NULL if one is enough */
-    const char *jack_input;         /* input device with the line-out jack's insertion switch (SW_LINEIN_INSERT /
-                                       SW_JACK_PHYSICAL_INS, jack.c); NULL: no jack or no switch */
+    const char *jack_input;         /* input device with the 3.5 mm jack's insertion switch (SW_JACK_PHYSICAL_INSERT or
+                                       SW_LINEIN_INSERT; jack.c), for the "Audio jack" sensor; NULL: none known */
     const char *privacy_state;      /* sysfs file, '1' = mics muted by the hardware latch; NULL if there is no latch */
     const char *privacy_input;      /* input device that reports changes of that latch; NULL if the keypad does */
     int action_combo;               /* 1: no action button: both volume keys pressed together and let go within a second
@@ -67,6 +67,11 @@ struct board {
      * hassmic those files (device.conf LED_FRAME lists them).  NULL: none */
     const char *ring_led_color;
     const char *const *ring_led_power;
+    /* Where the model is built with one of several LED drivers (the Echo Dot 4: lp5036, is31fl3246 or aw21036, which
+     * U-Boot enables by what it finds), their names in the order stock's HAL tries them, {NULL}-terminated:
+     * ring_led_color then has a %s for the name before its %d, the first whose LED 0 is there is the one, and the
+     * brightness file's tables are that driver's (ringlive.c).  NULL: ring_led_color names one */
+    const char *const *ring_led_chips;
     /* The speaker's volume curve: dB under volume 100 at volumes 0..100, each `at` above the last (tests/unit/volcurve_test.c
      * checks it: the same one twice divides by 0), {-1} after the last (volcurve.c: separate volumes turn each kind down
      * by it, even volume steps put the mixer on its points).  Required, never NULL: every model has its own, measured on
@@ -78,6 +83,14 @@ struct board {
      * yet, 350 ms, what the Echo Show 8 needed for its 120 ms wake blip (2026-10-14); -1: measured, nothing lost, and
      * the HAL's cold open short enough for earsup.c without it (open + 85 ms under D_MAX, 400 ms; logcat) */
     int cold_lead_ms;
+    /* sendspin.c (and plugin.c's music position): the music output's latency, from what the backend counts as queued
+     * to the sound at the grille, measured with the latency station (docs/sendspin-latency.md).  On the mixer models it
+     * is counted from the mixer's own count (MixerGetNumBytes), which the queue's model is steered onto on every model
+     * (mixsteer.h): the model's start against the count changed by ~10 ms from one stream to the next (where the mixer
+     * picks a new stream up; the Dot 5 and the Dot 2) and the sound moved with it, one for one.  0: not measured yet:
+     * 70 ms stands in (the Dot 3's, 2026-09-21, from the model before it followed the count), so such a model plays a
+     * fixed amount off (its own count's share: on the Dot 5 25 ms) until someone measures it; PLAN.md lists them */
+    int music_latency_ms;
     /* audio_mixer.c: the mixer's micHfp carries the front end's call path ("Voice" in AFE.cfg: echo canceller, residual
      * echo suppressor, noise reduction, AGC) while a Voip stream is open, measured on this model; a call then sends it
      * (call.c), always: no setting (2026-11-26, the maintainer: no reason ever to send the assistant's instead).
@@ -137,6 +150,7 @@ extern const struct board board;
 /* volcurve.c: the Echo Dot 2's curve, measured there; the stand-in for a model whose own is not measured yet */
 extern const struct board_vol board_vol_dot2[];
 extern const struct board_vol board_vol_laser[];
+extern const struct board_vol board_vol_brownie[];
 /* volcurve.c: board.volume_curve at volume v (clamped to 0..100): dB under volume 100 */
 float board_vol_db(int v);
 int   board_vol_at(float db);           /* the lowest of the curve's points at least that loud (volcurve.c) */
