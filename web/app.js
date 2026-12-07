@@ -225,7 +225,7 @@ const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 's
 // The cards of a settings page: [title, settings...].  A setting not named here (a new one, or a model's own) comes
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
-  voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute and wake sound removal', 'mute', 'do_not_disturb', 'wake_sound_removal'],
+  voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute', 'mute', 'do_not_disturb'], ['Wake sound', 'wake_sound', 'wake_sound_removal'],
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
@@ -236,7 +236,7 @@ const LAYOUT = {
 const HELP = {
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
-  wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },
+  wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Automatic plays it only when you pause after the wake word: go straight on and there is no tone, so none of its echo reaches speech-to-text; wait, and it comes about a second after the word while the Echo listens on. Speak very quietly and it may play over you, but nothing is cut off. The action button and follow-up questions keep their tone. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },
   sound_touch: { help: 'The tone when the action button starts listening. Off keeps the sound you chose.' },
   sound_mics_off: { help: 'The tone when the microphones go off. The ring still shows it. Off keeps the sound you chose.' },
   sound_mics_on: { help: 'The tone when the microphones come back on. Off keeps the sound you chose.' },
@@ -304,7 +304,7 @@ const HELP = {
         h('button', { class: 'link', onclick: () => { updCheck.why = ''; paintStatus('online_updates'); } }, 'Dismiss')))
       : null; } },
 
-  arbitration: { icon: 'net', ha: ['Arbitration peers'], help: 'When several Echos hear the wake word, only the one that heard you best answers; the others stay silent and dark. Only devices listening for the same wake word compete. Off: this Echo answers every wake word it hears.',
+  arbitration: { icon: 'net', ha: ['Arbitration peers'], help: 'When several Echos hear the wake word, only the one that heard you best answers; the others stay silent. Only devices listening for the same wake word compete. Off: this Echo answers every wake word it hears.',
     status: () => {
       const a = state.arbitration; if (!a || !a.arbitrates || a.mode !== 'kiosk') return null;
       if (!a.kiosk_port) return h('p', { class: 'f-bad' }, icon('warn'), h('span', {}, 'Port 2330 could not be opened, so this Echo answers every wake word. The Echo\'s log (boot.log) says why.'));
@@ -407,6 +407,8 @@ const HELP = {
     ] },
   arbitration_offset: { parent: 'arbitration', when: () => settingValue('arbitration_mode') === 'kiosk',
     help: 'Evens out the Echo\'s loudness against your tablets\' microphones, which hear differently. If a tablet answers when you spoke to the Echo, raise it; if the Echo answers when you faced a tablet, lower it. Only counts against devices in Kiosk Satellite mode with a different offset: set the same on every Echo. Default 0 dB.' },
+  arbitration_ring: { parent: 'arbitration', when: () => settingValue('arbitration_mode') !== 'kiosk',
+    help: 'Lights the ring as soon as this Echo hears the wake word. If another Echo wins, this ring goes dark. Only the winner sends the request.' },
   arbitration_window_auto: { parent: 'arbitration', when: () => settingValue('arbitration_mode') !== 'kiosk',
     help: 'Each Echo measures how long the other Echos\' claims take to reach it and waits just long enough. That is for nearly all of them (95 %, plus a little), between 0.15 and 1 s. Wi-Fi repeaters, and routers that hold broadcasts back for devices saving power, make claims late; a wait too short for your network lets the farther Echo answer. Until it has measured ten claims it waits 0.5 s. It answers as soon as every other Echo\'s claim is in, so the wait costs time only when another Echo did not hear you. It also learns which Echos could beat it: it waits for another Echo only if, the last times it heard you about as clearly as now, that Echo heard you better or nearly as well. An Echo in another room that hears you faintly or not at all is not waited for; one close by is. Off: the fixed window below. On by default.',
     status: () => {
@@ -442,8 +444,16 @@ const HELP = {
   request_text: { icon: 'whisper', ha: ['Last heard', 'Last reply'], help: 'Two text sensors in Home Assistant: what speech-to-text understood of your last request, and what the assistant answered. For a dashboard beside the Echo, or an automation on a word it keeps mishearing. Both are cleared when a new request starts, so saying the same thing twice still counts as a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…".',
     note: 'Home Assistant keeps every request and reply in its history while this is on.' },
   whisper_detection: { icon: 'whisper', ha: ['Last request whispered'], help: 'Tells whether your last request was whispered, before speech-to-text finishes. Use it in your conversation agent\'s prompt to have it answer quietly.' },
-  wifi_motion: { icon: 'wifi', tag: 'Experimental', ha: ['Wi-Fi motion', 'Wi-Fi motion sensitivity'], help: 'A motion sensor without extra hardware. Someone walking between the Echo and your Wi-Fi router changes how the Echo receives the router. It shows motion, not presence, sees best along that path, and other Wi-Fi traffic can set it off.' },
+  wifi_motion: { icon: 'wifi', tag: 'Experimental', ha: ['Wi-Fi motion', 'Wi-Fi motion sensitivity'],
+    // tip: a feature card's hint, a function of this Echo's settings (null: none).  Only where Ultrasound motion is
+    // offered (Echo 4, Echo Dot 4 and 5): settings.c lists it there alone
+    tip: () => settingValue('ultrasound_motion') === undefined ? null : 'This Echo also has Ultrasound motion, made for the room it stands in. Wi-Fi motion sees the way to your router, through walls. Both can be on.',
+    tipLink: ['#/features/ultrasound_motion', 'Go to Ultrasound motion'], help: 'A motion sensor without extra hardware. Someone walking between the Echo and your Wi-Fi router changes how the Echo receives the router. It shows motion, not presence, sees best along that path, and other Wi-Fi traffic can set it off.' },
   wifi_motion_sensitivity: { parent: 'wifi_motion', help: 'How much the signal has to change to count as motion. Higher catches more, with more false alarms.' },
+  wifi_signal: { icon: 'wifi', ha: ['Wi-Fi signal'], help: 'How strong the Wi-Fi is at the Echo, in dBm: -50 is excellent, -70 fair, under -80 poor. For finding a better spot, or why a stream stutters. Read every 10 seconds; Home Assistant gets the average of the last minute, so a large change starts to show within 10 to 30 seconds, a small one within a minute or so, and the last dB or two of a change at most a minute later. A diagnostic entity, as on ESPHome devices. ESPHome only.' },
+  ultrasound_motion: { icon: 'wave', ha: ['Ultrasound motion', 'Ultrasound detection range', 'Ultrasound detection sensitivity'], help: 'Uses the Echo\'s built-in ultrasonic motion detector (USPD) through the stock audio pipeline. Emits inaudible ultrasound from the speaker and listens for reflections on the microphones to report motion in Home Assistant. It sees the room in front of the Echo, not behind walls: Wi-Fi motion sees the way to your router instead, and both can be on.' },
+  ultrasound_motion_range: { parent: 'ultrasound_motion', help: 'How far from the Echo ultrasound motion detection reaches.' },
+  ultrasound_motion_sensitivity: { parent: 'ultrasound_motion', help: 'How easily movement triggers ultrasound motion detection.' },
   ring_live: { icon: 'sparkle', ha: ['Light ring LED 1 to 12', 'Light ring design', 'the actions light_ring_frame, light_ring_animation, light_ring_design and light_ring_stop'],
     help: 'The Echo draws its light ring itself, from Home Assistant: any colour on any LED, up to 30 pictures a second. "Light ring" then shows its exact colour instead of the nearest of a set, fades when it changes, and has more effects: Breathe, Color loop, Comet, Wave, Sparkle, Fire, and six that move with the music the Echo plays (Music beat, spectrum, VU meter, orbit, drums, aurora): the Echo hears the beat, the drums and left and right itself, and keeps time with what you hear. Over it lie twelve lights, one per LED (LED 1 is where the volume starts, turned by "Light ring rotation"), and over those an animation: your own frames from an action, or a design of yours, which "Light ring design" in Home Assistant and "Show on the Echo" here play at once, without Apply. The Echo plays animations itself, so they run smoothly whatever Home Assistant does meanwhile. The Echo\'s own lights always come first: listening, thinking, replies, timers, volume and mute show as set on this page, and your lights come back after them. Never brighter than the Echo\'s own lights at the ring\'s brightness ("LED brightness", auto included).',
     note: 'Only on an Echo Dot 3, Echo Dot 2, Echo 2 or Echo Dot 5, and only after an update that lets hassmic draw the ring (the Echo restarts it by itself).' },
@@ -469,7 +479,7 @@ const HELP = {
 const SUB = {
   mic_level: 'How loud your voice reaches speech-to-text',
   noise_reduction: 'Takes steady background noise out of requests',
-  wake_sound: 'A tone when the Echo starts listening',
+  wake_sound: 'A tone when the Echo starts listening, or only after a pause',
   sound_touch: 'The button starts listening',
   sound_mics_off: 'The mic button turns the microphones off',
   sound_mics_on: 'The mic button turns them back on',
@@ -525,6 +535,7 @@ const SUB = {
   wake_engine: 'What listens for the wake word',
   arbitration_mode: 'How the Echos agree on who answers',
   arbitration_offset: 'Evens out the Echo against your tablets',
+  arbitration_ring: 'Show local wake word detection before an Echo is chosen',
   arbitration_window_auto: 'Waits just long enough for the other Echos',
   arbitration_window: 'How long the Echo waits for other devices',
   sound_detection: 'Events for smoke alarms, breaking glass, barking and more',
@@ -535,6 +546,10 @@ const SUB = {
   whisper_detection: 'Tells Home Assistant when a request was whispered',
   wifi_motion: 'A motion sensor from changes in the Wi-Fi signal',
   wifi_motion_sensitivity: 'Higher catches more, with more false alarms',
+  wifi_signal: 'Wi-Fi strength in dBm',
+  ultrasound_motion: 'Built-in ultrasonic motion sensor',
+  ultrasound_motion_range: 'How far ultrasound detection reaches',
+  ultrasound_motion_sensitivity: 'How easily movement triggers detection',
   ring_live: 'Any colour on any LED from Home Assistant, your designs at once',
   light_sensor: 'The room\'s light in lux, for automations',
   bluetooth_proxy: 'Home Assistant hears Bluetooth devices near the Echo',
@@ -559,7 +574,10 @@ const CHOICE_NAMES = {
   speech_language: { auto: 'Automatic', de: 'German', en: 'English', fr: 'French', es: 'Spanish', ja: 'Japanese', it: 'Italian',
     pt: 'Portuguese', nl: 'Dutch', sv: 'Swedish', da: 'Danish', nb: 'Norwegian', fi: 'Finnish', pl: 'Polish', ro: 'Romanian' },
   arbitration_mode: { hassmic: 'Echo network', kiosk: 'Kiosk Satellite' },
+  ultrasound_motion_range: { low: 'Low', medium: 'Medium', high: 'High' },
+  ultrasound_motion_sensitivity: { low: 'Low', medium: 'Medium', high: 'High' },
   noise_reduction: { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' },
+  wake_sound: { off: 'Off', on: 'On', auto: 'Automatic' },
   online_updates: { off: 'Off', beta: 'Beta', release: 'Release' },
   drop_in_answer: { auto: 'At once', ask: 'After the action button' },
   radio: { off: 'Off', thread: 'Thread', zigbee: 'Zigbee' },
@@ -976,11 +994,22 @@ const soundDelete = async (snd) => {
 const SOUND_GROUPS = [['Voice', 'wake', 'touch'], ['Microphone', 'mics_off', 'mics_on'], ['Volume', 'volume'], ['Bluetooth', 'bluetooth_on', 'bluetooth_off'],
   ['Identify', 'identify'], ['Drop In', 'drop_in', 'call_on', 'call_off', 'ring_in', 'ring_out']];
 
+// The wake sound's tile: a switch as every tile has.  When it plays (always, or only after a pause) is the row of the
+// Wake sound card above (Off / On / Automatic); off and on again here comes back to the one it was
+let wakeOnMode = 'on';
+function wakeSwitch() {
+  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Wake sound', onchange: () => set('wake_sound', i.checked ? wakeOnMode : 'off') });
+  return { el: h('label', { class: 'switch' }, i, h('span')), update: (x) => {
+    const v = x.choices[x.value]; if (v !== 'off') wakeOnMode = v; i.checked = v !== 'off'; } };
+}
+const WAKE_TILE_HELP = 'Plays when the Echo starts listening after the wake word. Whether it plays every time or only when you pause after the word is the Wake sound setting above.';
+
 function soundTile(snd) {
   const [name, when] = SOUNDS[snd.id] || [snd.id, ''];
-  const st = state.settings.find((x) => x.name === SOUND_SWITCH[snd.id]), sw = st ? control(st) : null;
+  const st = state.settings.find((x) => x.name === SOUND_SWITCH[snd.id]);
+  const sw = !st ? null : st.name === 'wake_sound' ? wakeSwitch() : control(st);
   const info = (st && HELP[st.name]) || {}, saved = h('span', { class: 'saved' }, 'Saved');
-  const help = info.help || when, more = moreOf('snd ' + snd.id, h('p', {}, act(help)));         // no hover on a phone: not a tooltip
+  const help = st && st.name === 'wake_sound' ? WAKE_TILE_HELP : info.help || when, more = moreOf('snd ' + snd.id, h('p', {}, act(help)));         // no hover on a phone: not a tooltip
   const file = h('input', { type: 'file', accept: 'audio/*', class: 'hidden', onchange: () => {
     const f = file.files[0]; file.value = ''; const now = (state.sounds || []).find((x) => x.id === snd.id);
     if (f && now) soundUpload(now, f); } });
@@ -990,7 +1019,9 @@ function soundTile(snd) {
     h('span', { class: 'ringd-art' }, icon('speaker')), h('span', { class: 'ringd-name' }, name, info.ha === true ? haMark() : null), sub, saved);
   const tile = h('div', { class: 'ringd-tile snd-tile', id: 'sound-' + snd.id }, main, more.btn,
     h('div', { class: 'ringd-tile-foot' }, sw ? sw.el : null, acts, file), more.panel);
-  if (sw) controls.set(st.name, { update: sw.update, paint() {}, saved, root: tile });
+  const row = sw && controls.get(st.name);         // the wake sound's row (Voice's card) has the name: both follow it
+  if (sw && row && st.name === 'wake_sound') controls.set(st.name, { ...row, update: (x) => { row.update(x); sw.update(x); } });
+  else if (sw) controls.set(st.name, { update: sw.update, paint() {}, saved, root: tile });
   sndCtl.tiles.set(snd.id, { main, sub, acts, file });
   return tile;
 }
@@ -1085,7 +1116,8 @@ function renderPacks() {
 // Every switch at once: only the page's convenience, the settings stay one each
 async function soundsAll(to) {
   try {
-    const r = await (await echo.call('POST', '/api/set', Object.values(SOUND_SWITCH).map((n) => `${n}=${to}\n`).join(''))).json();
+    const names = Object.values(SOUND_SWITCH).filter((n) => !(to === 'on' && settingValue(n) === 'auto'));    // Automatic is on already
+    const r = await (await echo.call('POST', '/api/set', names.map((n) => `${n}=${to}\n`).join(''))).json();
     if (r.errors) toast(r.errors.trim());
   } catch (e) { toast(errText(e)); }
   await load();
@@ -1093,14 +1125,15 @@ async function soundsAll(to) {
 
 function renderSounds() {
   if (!sndCtl) return;
-  const on = Object.values(SOUND_SWITCH).some((n) => settingValue(n));
+  const on = Object.values(SOUND_SWITCH).some((n) => { const v = settingValue(n); return v && v !== 'off'; });    // wake_sound: off, on, auto
   sndCtl.all.dataset.to = on ? 'off' : 'on'; sndCtl.all.textContent = on ? 'All off' : 'All on';
   for (const snd of state.sounds || []) {
     const c = sndCtl.tiles.get(snd.id), busy = sndBusy[snd.id];
     if (!c) continue;
     c.main.disabled = !!busy || (!snd.own_ms && !snd.stock && !BLIP.includes(snd.id));
     c.main.classList.toggle('custom', !!snd.own_ms);
-    c.sub.textContent = busy || (snd.own_ms ? `Yours · ${(snd.own_ms / 1000).toFixed(1)} s` : snd.stock ? 'Alexa\'s' : BLIP.includes(snd.id) ? 'A short blip' : 'None on this firmware');
+    c.sub.textContent = busy || (snd.own_ms ? `Yours · ${(snd.own_ms / 1000).toFixed(1)} s` : snd.stock ? 'Alexa\'s' : BLIP.includes(snd.id) ? 'A short blip' : 'None on this firmware')
+      + (!busy && snd.id === 'wake' && settingValue('wake_sound') === 'auto' ? ' · after a pause' : '');
     c.acts.replaceChildren(...[
       h('button', { class: 'link', disabled: !!busy, onclick: () => c.file.click() }, snd.own_ms ? 'Replace…' : 'Upload…'),
       snd.own_ms ? h('button', { class: 'link', disabled: !!busy, title: 'Delete yours: Alexa\'s again', 'aria-label': 'Delete yours', onclick: () => soundDelete(snd) }, icon('trash')) : null].filter(Boolean));
@@ -1243,6 +1276,8 @@ function featureCard(s, children) {
         SUB[s.name] ? h('p', { class: 'help' }, act(SUB[s.name])) : null), c.el),
     more.panel,
     info.note ? h('p', { class: 'f-note' }, info.note) : null,
+    info.tip && info.tip() ? h('div', { class: 'callout info f-tip' }, icon('info'), h('p', {}, info.tip(), ' ',
+      info.tipLink ? h('a', { href: info.tipLink[0] }, info.tipLink[1]) : null)) : null,
     status,
     kids);
   controls.set(s.name, { saved, root: card, update: (x) => {
@@ -1317,7 +1352,7 @@ function settingCards(list, id) {
 // What only some pages have, beside their settings cards
 const PAGE_BUILD = {
   overview: (el) => buildOverview(el),
-  voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name)), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
+  voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
   wake: (el, list) => { el.append(flow(settingCards(list, 'wake'))); buildWake(el); },
   sound: (el, list) => {
     const vol = h('div', {}), cards = [];
@@ -1777,7 +1812,8 @@ function buildOverview(el) {
     row('volume', 'Volume', () => (settingValue('separate_volumes') ? 'The music volume; the others are on the Sound page' : 'Everything the Echo plays')),
     row('mute', 'Mute', 'Stops listening for the wake word'),
     row('do_not_disturb', 'Do not disturb', 'Drops announcements from Home Assistant'),
-    row('wake_sound', 'Wake sound', 'A tone when the Echo starts listening')), ovEchos, featureList()].filter(Boolean)));
+    row('wake_sound', 'Wake sound', () => ({ off: 'No tone when the Echo starts listening', auto: 'A tone only when you pause after the wake word' })[settingValue('wake_sound')]
+      || 'A tone when the Echo starts listening')), ovEchos, featureList()].filter(Boolean)));
 }
 
 // Every feature with its switch: what is on, at a glance

@@ -100,7 +100,10 @@
 #include "sendspin.h"
 #include "radio.h"
 #include "clock.h"
+#include "tz.h"
 #include "update.h"
+#include "wifirssi.h"
+#include "ultrasound.h"
 #include "wifimotion.h"
 #include "net.h"
 #include "netio.h"
@@ -167,7 +170,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PLUGIN = KEY_LIVE_LED + RING_LEDS_MAX, KEY_MWW_DEPRECATED,
        /* a phone's calls over Bluetooth (hfp.h) */
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
-       KEY_PHONE_WAITING, KEY_PHONE_SWITCH };
+       KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
+       KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
+       KEY_WIFI_SIGNAL };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -388,6 +393,40 @@ static void state_text(char *out, size_t cap, const char *s)
 /* what the text sensors say (lock held); set only while they are listed, so a switch on shows nothing from before */
 static char last_heard[STATE_CHARS * 4 + 4], last_reply[STATE_CHARS * 4 + 4];
 
+/* GetTimeResponse's ParsedTimezone (field 3; api.proto, ESPHome 2026.9): offsets and rule times sint32 (zigzag), the
+ * rest uint32.  1 if it came whole: present (track_presence) and empty is UTC without summer time */
+static uint32_t pb_unzig(uint64_t v) { uint32_t u = (uint32_t)v; return u >> 1 ^ (uint32_t)-(int32_t)(u & 1); }   /* sint32: its low 32 bits, as protobuf */
+static int parsed_dst(const struct pbf *m, struct tz_dst *d)
+{
+    const unsigned char *p = m->data, *end = p + m->len; struct pbf f;
+    memset(d, 0, sizeof *d);
+    while (p < end) {
+        if (!pb_next(&p, end, &f)) return 0;
+        if (f.wire != 0) continue;
+        switch (f.field) {
+        case 1: d->time = (int32_t)pb_unzig(f.v); break;
+        case 2: d->day = (uint32_t)f.v; break;
+        case 3: d->type = (uint32_t)f.v; break;
+        case 4: d->month = (uint32_t)f.v; break;
+        case 5: d->week = (uint32_t)f.v; break;
+        case 6: d->wday = (uint32_t)f.v; break;
+        }
+    }
+    return 1;
+}
+static int parsed_tz(const struct pbf *m, struct tz_rule *r)
+{
+    const unsigned char *p = m->data, *end = p + m->len; struct pbf f;
+    memset(r, 0, sizeof *r);
+    while (p < end) {
+        if (!pb_next(&p, end, &f)) return 0;
+        if (f.field == 1 && f.wire == 0) r->std = (int32_t)pb_unzig(f.v);
+        else if (f.field == 2 && f.wire == 0) r->dst = (int32_t)pb_unzig(f.v);
+        else if ((f.field == 3 || f.field == 4) && f.wire == 2 && !parsed_dst(&f, f.field == 3 ? &r->start : &r->end)) return 0;
+    }
+    return 1;
+}
+
 /* Home Assistant's time as an offset to now_ms (GET_TIME_RESP): "Next timer" is a time of day, and the Echo's own clock
  * is wrong until root has set it from that answer (clock.c), then jumps, or never set where the link has no key (the
  * clock takes keyed answers only; a timer's end goes back to the Home Assistant that said the time, so any link's
@@ -414,6 +453,8 @@ static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock 
     strftime(out, cap, "%Y-%m-%dT%H:%M:%S+00:00", &tm);
 }
 
+/* Home Assistant's select "Wake sound", by core_wake_sound's value (settings.c's are off, on, auto) */
+static const char *const wake_sound_names[3] = { "Off", "On", "Automatic" };
 static int listed(int key);
 static void send_setting(int key)       /* lock held */
 {
@@ -423,7 +464,7 @@ static void send_setting(int key)       /* lock held */
     switch (key) {
     case KEY_MIC_LEVEL: pb_float(&b, 2, settings_mic_level()); send_state(NUMBER_STATE, &b); break;
     case KEY_MUTE:  pb_uint(&b, 2, core_muted()); send_state(SWITCH_STATE, &b); break;
-    case KEY_WAKE_SOUND: pb_uint(&b, 2, core_wake_sound(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_WAKE_SOUND: pb_str(&b, 2, wake_sound_names[core_wake_sound(-1)]); send_state(SELECT_STATE, &b); break;
     case KEY_BT_PAIRING: if (ble_present()) { pb_uint(&b, 2, a2dp_pairing()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_ANNOUNCE: if (ble_present()) { pb_uint(&b, 2, core_bt_announce(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_DND:   pb_uint(&b, 2, core_dnd(-1)); send_state(SWITCH_STATE, &b); break;
@@ -444,6 +485,18 @@ static void send_setting(int key)       /* lock held */
     case KEY_MWW_DEPRECATED: pb_uint(&b, 2, 1); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_WIFI_MOTION:               /* unknown while switched off */
         if (wifimotion_present()) { int m = wifimotion_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
+    case KEY_WIFI_SIGNAL:               /* unknown while switched off, before the first reading and without one */
+        if (wifirssi_present()) { int r = wifirssi_dbm(); pb_float(&b, 2, r == WIFIRSSI_UNKNOWN ? 0.0f : (float)r); pb_uint(&b, 3, r == WIFIRSSI_UNKNOWN); send_state(SENSOR_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_MOTION:         /* unknown while switched off or detached */
+        if (ultrasound_present()) { int m = ultrasound_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_RANGE:
+        if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_range(-1)]); send_state(SELECT_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_SENS:
+        if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_sensitivity(-1)]); send_state(SELECT_STATE, &b); }
         break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
@@ -705,6 +758,8 @@ static int listed(int key)
     case KEY_WAKE_ENGINE: return core_local_wake && core_wake_engine(-1) >= WAKE_PLUGIN;     /* only while the engine is a plugin */
     case KEY_MWW_DEPRECATED: return core_local_wake && core_wake_engine(-1) == WAKE_MWW;      /* only while the built-in one listens */
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
+    case KEY_WIFI_SIGNAL: return wifirssi_present() && settings_on("wifi_signal");
+    case KEY_ULTRASOUND_MOTION: case KEY_ULTRASOUND_RANGE: case KEY_ULTRASOUND_SENS: return ultrasound_present() && settings_on("ultrasound_motion");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -824,8 +879,11 @@ static void send_setting_entities(void)
       send_msg(LIST_SWITCH, &b); }
     if (listed(KEY_SENDSPIN_TOKEN)) { PB(b, 192); pb_str(&b, 1, "sendspin_pairing_token"); pb_fixed32(&b, 2, KEY_SENDSPIN_TOKEN); pb_str(&b, 3, "Sendspin pairing token");
       pb_str(&b, 5, "mdi:key-link"); pb_uint(&b, 6, 1); pb_uint(&b, 7, 2); send_msg(LIST_TEXT_SENSOR, &b); }
-    { PB(b, 128); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
-      pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+    /* A switch until 2026-12-07 (issue #313: "Automatic" made it three): Home Assistant has a new entity for it, the
+     * switch's went with its listing */
+    { PB(b, 160); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
+      for (int i = 0; i < 3; i++) pb_str(&b, 6, wake_sound_names[i]);
+      pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
     /* Sound detection (sound.h): one event entity whose event type names the sound; Home Assistant keeps each with its
      * time, automations trigger on the type. */
     if (listed(KEY_SOUND)) { PB(b, 384); pb_str(&b, 1, "sound"); pb_fixed32(&b, 2, KEY_SOUND); pb_str(&b, 3, "Sound"); pb_str(&b, 5, "mdi:waveform");
@@ -892,6 +950,25 @@ static void send_setting_entities(void)
           pb_str(&b, 3, "Wi-Fi motion sensitivity (experimental)"); pb_str(&b, 5, "mdi:tune");
           pb_float(&b, 6, WIFIMOTION_SENS_MIN); pb_float(&b, 7, WIFIMOTION_SENS_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2);
           send_msg(LIST_NUMBER, &b); }
+    }
+    /* Wi-Fi signal (wifirssi.c, /proc/net/wireless): a measurement, diagnostic as ESPHome's own wifi_signal */
+    if (listed(KEY_WIFI_SIGNAL)) {
+        PB(b, 192); pb_str(&b, 1, "wifi_signal"); pb_fixed32(&b, 2, KEY_WIFI_SIGNAL);
+        pb_str(&b, 3, "Wi-Fi signal"); pb_str(&b, 5, "mdi:wifi"); pb_str(&b, 6, "dBm");
+        pb_uint(&b, 7, 0); pb_str(&b, 9, "signal_strength"); pb_uint(&b, 10, 1); pb_uint(&b, 13, 2); send_msg(LIST_SENSOR, &b);
+    }
+    /* Ultrasound motion (ultrasound.c): the ACE USPD virtual sensor of the Echo 4, Dot 4 and Dot 5 */
+    if (listed(KEY_ULTRASOUND_MOTION)) {
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion"); pb_fixed32(&b, 2, KEY_ULTRASOUND_MOTION); pb_str(&b, 3, "Ultrasound motion");
+          pb_str(&b, 5, "motion"); send_msg(LIST_BINARY_SENSOR, &b); }
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion_range"); pb_fixed32(&b, 2, KEY_ULTRASOUND_RANGE);
+          pb_str(&b, 3, "Ultrasound detection range"); pb_str(&b, 5, "mdi:radar");
+          for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion_sensitivity"); pb_fixed32(&b, 2, KEY_ULTRASOUND_SENS);
+          pb_str(&b, 3, "Ultrasound detection sensitivity"); pb_str(&b, 5, "mdi:tune");
+          for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
     }
     /* The wake word engine is a plugin (plugin.h) and does not listen: it is missing and Amazon's wake word stands in,
      * or it is installed and down and no wake word is heard at all.  For an automation that tells someone: an Echo on
@@ -1021,7 +1098,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         snprintf(v, sizeof v, "%d", l); settings_set("mic_level", v, e, sizeof e); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_MUTE) { core_soft_mute(on); settings_save(); send_setting(KEY_MUTE); return; }
-    else if (type == SWITCH_COMMAND && key == KEY_WAKE_SOUND) core_wake_sound(on);
+    else if (type == SELECT_COMMAND && key == KEY_WAKE_SOUND) { for (int i = 0; i < 3; i++) if (!strcmp(opt, wake_sound_names[i])) core_wake_sound(i); }
     else if (type == SWITCH_COMMAND && key == KEY_BT_ANNOUNCE) core_bt_announce(on);
     else if (type == SWITCH_COMMAND && key == KEY_DND) core_dnd(on);
     else if (type == SWITCH_COMMAND && key == KEY_BT_PAIRING) { a2dp_pair(on); return; }     /* its state follows through bt_changed */
@@ -1046,6 +1123,14 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_WIFI_MOTION_SENS && wifimotion_present()) {
         wifimotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ULTRASOUND_RANGE && ultrasound_present()) {
+        for (int i = 0; i < ULTRASOUND_LEVELS; i++) if (!strcmp(opt, ultrasound_level_names[i])) ultrasound_range(i);
+        settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ULTRASOUND_SENS && ultrasound_present()) {
+        for (int i = 0; i < ULTRASOUND_LEVELS; i++) if (!strcmp(opt, ultrasound_level_names[i])) ultrasound_sensitivity(i);
+        settings_save(); send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_LED_AUTO && have_auto) {
         core_led_auto(on); settings_save(); send_setting(key); return;              /* the level follows through light_thread */
@@ -1515,6 +1600,8 @@ static void bt_changed(void)
 }
 static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ADB_WIFI); pthread_mutex_unlock(&core_lock); }
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
+static void wifirssi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_SIGNAL); pthread_mutex_unlock(&core_lock); }
+static void ultrasound_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ULTRASOUND_MOTION); pthread_mutex_unlock(&core_lock); }
 static void update_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_UPDATE); pthread_mutex_unlock(&core_lock); }
 
 static const struct ble_handler ble_handler = {
@@ -1595,8 +1682,9 @@ static void start(void)
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
-    /* audio settings: neutral.  Home Assistant ignores them today; the gain is applied here (micgain.h), and absent they
-     * would read as volume multiplier 0 should it ever start using them */
+    /* audio settings: neutral (no noise suppression, no auto gain, volume x1): the gain is applied here (micgain.h).
+     * Home Assistant applies them again from 2026.12.0 (core#190096), and absent they read as volume multiplier 0: a
+     * silent request (core#196524, the satellites that leave them out; tests/ha_real_end.py fails on 0) */
     { PB(as, 8); pb_float(&as, 3, 1.0f); pb_varint(&b, 4 << 3 | 2); pb_varint(&b, as.n); pb_raw(&b, as.p, as.n); }
     /* the wake word heard: Home Assistant's duplicate check keys on it, and it runs the assistant of the select showing
      * it ("Wake word 2" -> "Assistant 2") */
@@ -1925,6 +2013,8 @@ static void send_all_settings(void)
         send_setting(KEY_SS_UNPAIRED); send_setting(KEY_ADB_WIFI);
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
+        send_setting(KEY_WIFI_SIGNAL);
+        for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
@@ -1993,12 +2083,16 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         core_plugin_held_flush();       /* `synced` events that waited for a link of Home Assistant's (core.h) */
         ask_time(c, 1); break;
     case GET_TIME_RESP: {
-        uint32_t epoch = 0; char tz[128] = "";
+        uint32_t epoch = 0; char tz[128] = ""; struct tz_rule rule; int parsed = 0, names = 1;
         while (pb_next(&p, end, &f)) {
             if (f.field == 1 && f.wire == 5) epoch = (uint32_t)f.v;
             else if (f.field == 2 && f.wire == 2) pbf_str(&f, tz, sizeof tz);
+            else if (f.field == 3 && f.wire == 2) parsed = parsed_tz(&f, &rule);
         }
-        if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz); }
+        /* field 2, the rule as text, is what the zone is found by; field 3 (the same as numbers, no names) only where
+         * it is missing: ESPHome deprecated 2 in 2026.9, aioesphomeapi 46 still sends both (tz.c) */
+        if (!tz[0] && parsed && tz_posix(&rule, tz, sizeof tz)) names = 0;
+        if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz, names); }
         if (c >= 0 && epoch && ha_time(epoch) && core_timer_next(NULL, 0, NULL, NULL)) send_setting(KEY_NEXT_TIMER);
         if (c >= 0 && clients[c].keyed && tz[0]) screen_tz(tz);
     } break;
@@ -2218,7 +2312,8 @@ static void serve(int fd)
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
-                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); update_start(update_changed);
+                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
+                                       ultrasound_start(ultrasound_changed); update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
     if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }

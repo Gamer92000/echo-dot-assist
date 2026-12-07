@@ -265,8 +265,8 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes. On the Echo Dot 5 the ID is that of its firebreak layer (below), the bundle's files with
-the policy files: a rule or the mirror script changed publishes too.
+to `release` always publishes. On the models firebreak roots (the Echo Dot 5 and 4) the ID is that of the firebreak layer
+(below), the bundle's files with the policy files: a rule or the mirror script changed publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -282,9 +282,11 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The Echo Dot 5 (`cannoli`) has a third file, `hassmic-cannoli-overlay.zip`: its layer for firebreak
-(`scripts/overlay.py`, [its page](devices/cannoli/README.md)), the bundle's files with the update key and the SELinux
-chain, packed again by the release job and held to the build job's as the bundle is (`cannoli.overlay-sha256`). It is
+The models firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
+third file, `hassmic-<codename>-overlay.zip`: the layer for firebreak (`scripts/overlay.py`, which takes the model from
+the bundle's `device.conf`; [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
+model's SELinux chain, packed again by the release job and held to the build job's as the bundle is
+(`<codename>.overlay-sha256`). It is
 not signed: firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
 on, so it is code from this release like the bundle, and is to come from a release that is trusted. Its `update.pub`
 is the key the bundle is signed with, so a Dot takes what its builder signs afterwards: for a released bundle the
@@ -515,3 +517,22 @@ labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`),
 Views: `label:"waiting: maintainer" sort:updated-asc` (the queue, oldest first), `is:open label:"waiting: reporter"`,
 `is:pr is:open label:"waiting: review"`. `python3 .github/triage.py migrate [--apply]` sets the status on open items
 without one, from who spoke last. `make unit-triage` runs the logic against a stand-in GitHub.
+
+Since 2026-12-02 GitHub blocks `pull_request_target` on public repositories unless an Actions policy allows it (the
+run ends in "Startup failure" before any job; issue, comment and schedule runs go on, so pull requests were only
+triaged by the sweep). The repository's policy "triage: pull_request_target" (Settings → Actions → Policies; `gh api
+repos/<owner>/<repo>/actions/policies`) targets `.github/workflows/triage.yml` alone and allows exactly its events:
+`issue_comment`, `issues`, `pull_request_target`, `schedule`, `workflow_dispatch`. An event added to the workflow goes
+into the policy too, or that trigger is refused. A fork that wants triage makes the same policy:
+
+```sh
+gh api -X POST repos/<owner>/<repo>/actions/policies --input - <<'EOF'
+{"name": "triage: pull_request_target", "enforcement": "active",
+ "conditions": {"workflow_path": {"include": [".github/workflows/triage.yml"], "exclude": []}},
+ "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events":
+   ["issue_comment", "issues", "pull_request_target", "schedule", "workflow_dispatch"]}}]}
+EOF
+```
+
+It is safe to allow because the workflow never runs a pull request's code: it checks out the default branch's
+`.github` alone, without credentials, and the script reads texts from the event's file.

@@ -28,4 +28,4 @@ type_transition hassmic tmpfs file hassmic_audio_tmpfs
 allow { mixer shmd } hassmic_audio_tmpfs file { read write map getattr open ioctl }
 # These are the stock btmanagerd AIPC clients, each a type of laser's own policy (read off the running Echo,
 # 2026-11-26). hassmic now hosts its UUID 0 socket; the filesystem socket keeps the stock btmanagerd_aipc_tmpfs label.
-allow { amakit_server ace_powerd trackerd PuffinApp provisionerd ace_cloud_pairing_service indoor_localization_service ace_metricd blemeshmgr smarthomed ace_coex_metric gadgetsd oobed mixer } hassmic unix_stream_socket connectto
+allow { amakit_server ace_powerd trackerd PuffinApp provisionerd ace_cloud_pairing_service indoor_localization_service ace_metricd blemeshmgr smarthomed ace_coex_metric gadgetsd oobed mixer ace_sensorsd } hassmic unix_stream_socket connectto

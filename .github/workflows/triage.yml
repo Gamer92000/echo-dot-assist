@@ -3,6 +3,9 @@
 # issue_comment check out the base repository, never a pull request's code, and the texts of issues and comments are
 # read by the script from the event's file, never put into a command here.
 # A review of a pull request from a fork gets a read-only token, so reviews are looked at by the sweep instead.
+# GitHub refuses pull_request_target on public repositories without an Actions policy that allows it (since
+# 2026-12-02): the repository's policy "triage: pull_request_target" allows exactly the events below for this file
+# alone; a new trigger here goes into it too (DEVELOPMENT.md "Issues and pull requests").
 name: triage
 
 on:
