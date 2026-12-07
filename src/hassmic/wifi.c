@@ -31,6 +31,7 @@
 #include "hash.h"
 #include "ws.h"
 #include "statefile.h"
+#include "wifirssi.h"
 #include "../third_party/monocypher.h"
 #include <ctype.h>
 #include <fcntl.h>
@@ -365,24 +366,11 @@ static int bssid_ok(const char *s)
     return s[17] == 0;
 }
 
-/* The signal now, from /proc/net/wireless (anyone may read it): the interface's level in dBm, which the MediaTek drivers
- * give as an unsigned byte (199. = -57; the Dot 2, 2026-11-25), others signed.  0 when there is none */
+/* The signal now (wifirssi.c, /proc/net/wireless): dBm, 0 when there is none */
 static int signal_now(void)
 {
-    const char *p = getenv("HASSMIC_PROC_WIRELESS");          /* tests */
-    char line[200], ifn[24]; float link, level; unsigned st;
-    FILE *f = fopen(p ? p : "/proc/net/wireless", "r");
-    if (!f) return 0;
-    int dbm = 0;
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, " %23[^:]: %x %f %f", ifn, &st, &link, &level) == 4 && !strcmp(ifn, "wlan0")) {
-            int v = (int)level;
-            if (v > 63) v -= 256;
-            if (v < 0 && v > -128) dbm = v;
-            break;
-        }
-    fclose(f);
-    return dbm;
+    int v = wifirssi_read();
+    return v == WIFIRSSI_UNKNOWN ? 0 : v;
 }
 
 /* root's record (scripts/device/roam.sh): "ap <bssid> <freq> <since>", then "moved <epoch> <how> <from> <freq> <dBm>

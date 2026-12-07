@@ -2135,6 +2135,50 @@ Run in this order. Each step says what it proves.
       `*Uspd.tflite` models, no ultrasound section in AFE.cfg. A `mixer` record stream `ultraSound` exists (reports
       2000 Hz x 9 ch x 32 bit) but the HAL refuses it (`Could not open input stream -22`), and **mixer retries every 10 ms
       for ever after the client has gone** (35 % CPU, logd 18 %) until `stop mixer; start mixer`: do not open it.
+- [x] Ultrasound motion through Amazon's USPD (2026-12-06, PR #288 by Mongey; `ultrasound.c`): where the firmware has
+      the whole chain it is one client of `ace_sensorsd`: the virtual sensor "USPD" (stream 0x33), fed by
+      `libaspevents.so` in `ace_sensorsd`, `libUSPDCatalog.so`, `/system/etc/sensors/uspd_wifi_csi.json`, ultrasound in
+      the DSP firmware (`dsp_firmware.bin`; cannoli `dsp_cancheese.bin`).  In the firmware: laser, brownie, cannoli
+      (NS6575/8349).  Not donut, biscuit, radar (libasp's `LASP_CMD_SET_ULTRASOUND*` names and the udss configs only:
+      the entry above), checkers, crown, cronos, athena, cupcake.  Attaching and starting the stream switches
+      ultrasound on (openAsp); range and sensitivity by LIPC `com.doppler.lasp` (0..2 each, read back with
+      `lipc-get-prop`).  laser: the contributor's two Echos.  brownie (2026-12-06): sensor 1, `detected` 0x1/0x2 and
+      `clear` 0x0 within seconds of walking past, range Low read back as 0; no denial with brownie's stock rules
+      (data comes back over hassmic's own connection to `/dev/aipc/43/ss`, not by a connection into hassmic).
+      `ace_sensorsd` restarted by hand: our client went with it and nothing more came, the sensor stuck on its last
+      state; attaching again was refused (-27) while the library kept the dead client.  Now the library's disconnect
+      handler (`aceSensors_registerDisconnectHandler`, `int (*)(void)`, one per process) marks it, the worker deinits
+      the library and attaches anew.  The handler outlives deinit: cannoli, two restarts each after streaming was
+      back, both seen.  The first sensor list after a restart blocks ~21 s and fails (-1); the retry 5 s later
+      streams: ~26 s unknown a restart.  Where the handler cannot be registered (another one in the process first):
+      the library is reset every 6th failed start (30 s).  Starts that keep failing leave LASP's ENABLE 1 behind
+      until the setting goes off, then 0 (`asp_on`).  Stock's own clients do not recover: ledcontroller's ambient
+      light loops "Duplicate attach rejected" every 2 s until ledcontroller restarts (brownie's init one, cannoli's
+      root's `ledcontroller-hm`).  cannoli (2026-12-06): sensor 1, `detected` 0x1/0x2 and `clear` 0x0 about 30 s
+      after, LASP 1/range 2 read back, no denial with its stock rules.  Mute (cannoli's button, 2026-12-06): no
+      event for minutes after a `detected` (no `clear`): the front end hears nothing; the sensor would have stood on
+      "detected".  Now unknown while `core_muted()` (`ultrasound_mute` from `mute_update`, soft mute too: the
+      microphones are not ours to use then), events dropped, clear again once unmuted; the stream stays.
+      `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
+      (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
+      nothing).
+- [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
+      (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
+      as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for
+      otherwise; ESPHome only: the poll starts with its link).  laser: the contributor's two Echos showed -64 and -67
+      dBm in Home Assistant; `193.` = -63 dBm while `iw` said -63 (5 GHz, 2026-11-26).  The Dot 2's driver words it the
+      same way (`199.` = -57, 2026-11-25, the roaming row).  One parser for both (`wifirssi_parse`; wifi.c's own went):
+      a level over 63 is the unsigned byte, under -127 or 0 and above no reading (MediaTek's 0 while not associated:
+      unknown, never 0 dBm).  Read every 10 s.  Home Assistant's recorder writes every state it is sent, so it gets the
+      mean of the last six readings (`wifirssi_mean`; held against one reading, a level swinging 3 dB either side
+      would be told every other reading; how much an Echo's level swings is not measured), told once it moved 3 dB, a
+      smaller move once a minute at most (a 9 dB step after a report within the minute: -3 at the second reading, -6
+      at the fourth, all 9 at the sixth; after a quiet minute: -2 at the first, -5, -8, and the last dB a minute after
+      that).  No reading twice in a row: unknown at once; a single one is passed over (a reassociation or a scan may
+      leave one; not seen yet).  Present wherever the kernel has the file: the `wlan0` row comes with the Wi-Fi driver,
+      which the Android models' framework may load after hassmic started.  `fake_ha_esphome_features.py`
+      (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS), `make unit-wifirssi`.  Not seen on an Echo yet: donut, cannoli,
+      brownie and the Android models' rows (the parser takes either form).
 - [x] Wi-Fi motion's hook lost with the driver (2026-11-13): an Echo Show 5 showed the sensor unknown for 37 h with
       `hassmic_rcpi4m` loaded: `/proc/hassmic_rcpi4m` AGE 134762780 ms, FRAMES frozen at 75444, and `wlan_mt76x8_sdio`
       newer than our module in `/proc/modules`: there Android's Wi-Fi HAL rmmods and insmods the driver on Wi-Fi off/on
@@ -4250,8 +4294,16 @@ Run in this order. Each step says what it proves.
       Speaker: the TAS5805m's digital volume (control 84, 0..158, 100 at boot, no dB table).  Listened to with music at full
       volume: 115, 120 and 122 clean on a radio stream, 130 distorted, a rap track's bass clipped at 122, so
       `speaker_gain_limit` 118 and `speaker_gain_steps` 2 (0.5 dB assumed) = up to +9 dB.  The audio HAL did not rewrite it
-      after a voice reply or at a change of the setting.  Sounds: a cold output = ~575 ms until the HAL pulls the first
-      buffer (the amplifier unmuting) + the lead-in (`board.cold_lead_ms`: 350, as crown).
+      after a voice reply or at a change of the setting.  Sounds (updated 2026-11-29): the ~575-635 ms delay before the
+      first callback was not the TAS5805m unmute (which wakes from deep sleep in ~60 ms and unmutes in ~78 ms;
+      `AudioALSAStreamOut::open()` finishes at ~103 ms), but OpenSL ES defaulting to `AUDIO_OUTPUT_FLAG_FAST` and
+      `AudioTrack` blocking ~633 ms waiting for `SchedulingPolicyService` priority boost (`avc: denied { setsched }`
+      from `system_server` to `su`) on every `s_open()` (cold or warm).  `SL_ANDROID_PERFORMANCE_NONE` in
+      `audio_android.c` and `slplay.c` drops first-callback latency to 4 ms cold / 13 ms warm (and works over OTA);
+      `devices/athena/sepolicy.rules` also grants `setsched`.  Measured acoustically with `tools/cold-lead.py`
+      (2026-12-04, USB mic, 4/8/15/30 s waits after TAS5805m deep sleep): 0 ms lead-in lost 4/2/0/0 ms (`dmesg`:
+      TAS5805m unmutes ~89 ms before `mtk_pcm_I2S0dl1_start`), and cold HAL open takes 93-110 ms (+ 85 ms = ~195 ms,
+      under `earsup.c`'s 400 ms `D_MAX`), so `board.cold_lead_ms = -1` drops the 350 ms silence lead-in too.
       Mute button: `gpio-privacy` reports the latch 1.23/1.29 s after a press that mutes, 0.28 s unmuting
       (`enable-gpio-toggle-duration` 1000 ms); `board.privacy_button` (`gpio-privacy-button`, not grabbed) shows the press at
       once, the latch confirms it within `privacy_settle_ms` (2000) or it is taken back (`buttons_privacy_test`).

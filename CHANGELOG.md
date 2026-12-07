@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — The Wi-Fi signal in Home Assistant
+
+- **Home Assistant can show how strong the Wi-Fi is at each Echo**: switch on **Wi-Fi signal** on the settings page
+  (Features; off by default) and Home Assistant gets a **Wi-Fi signal** sensor in dBm, among the diagnostic entities as
+  on ESPHome devices.  It is read every 10 seconds and shows the last minute's average: a large change starts to show
+  within 10 to 30 seconds, a small one within a minute or so, so the history stays small.  Contributed by Mongey.
+
 ## 2026-12-06 — ESPHome with a Wyoming voice client
 
 - **A Wyoming client can use the Echo while Home Assistant manages it over ESPHome.** Keep `PROTO=esphome` and set
@@ -9,6 +16,21 @@ What changed for people using the Echo, newest first. Details and measurements a
   to allow any IPv4 client. Add `-D` for a realtime client that needs the microphone through its replies. The wake word
   and action button start turns. Home Assistant gets voice back when the client pauses or disconnects.
   See [the guide](docs/GUIDE.md#esphome-with-a-wyoming-voice-client).
+
+## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
+
+- **The Echo 4, the Echo Dot 4 and the Echo Dot 5 can tell Home Assistant when something moves in front of them**, with
+  Amazon's own ultrasound motion detection: the speaker plays a tone too high to hear and the microphones listen for
+  its echo.  Switch on **Ultrasound motion** on the settings page (Features; off by default, and shown only on these
+  three).  Home Assistant then has an **Ultrasound motion** sensor and two choices, **Ultrasound detection range** and
+  **Ultrasound detection sensitivity** (Low, Medium, High).  It sees the room in front of the Echo, where
+  [Wi-Fi motion](docs/GUIDE.md#wi-fi-motion) sees the way to your router; the Wi-Fi motion card says so on these
+  Echos.  While the microphones are off the sensor shows unknown.  Contributed by Mongey.
+
+## 2026-12-06 — Joining another Wi-Fi in the setup gets a new address
+
+- **An Echo Dot or Echo 4 that the setup moves to another Wi-Fi network takes an address on it**: it kept the old
+  network's address and router until a reboot, and could not be reached. Contributed by baudneo.
 
 ## 2026-12-06 — The listening light turns to you on a single Echo
 
@@ -40,6 +62,19 @@ What changed for people using the Echo, newest first. Details and measurements a
   three, by board), and uses that driver's own brightness table, as stock does.
 - **The Echo Dot 4 has its own volume curve**, measured on one unit by Max Boksem. With the Echo Dot 2's standing in,
   the usual volumes played 10 to 13 dB louder than their number says, where the speaker distorts; now they follow it.
+
+## 2026-12-04 — Echo Show 8 (2nd gen): wake sound and replies start up to ~1 s sooner
+
+- **Every sound and reply on the Echo Show 8 2nd gen (`athena`) starts ~0.63 s sooner (and cold earcons ~0.98 s
+  sooner).** Android's OpenSL ES defaulted to a fast track (`AUDIO_OUTPUT_FLAG_FAST`), which asked `system_server` for
+  a real-time priority boost; under athena's enforcing SELinux policy `system_server` was denied `setsched` on
+  `hassmic` (`u:r:su:s0`), and every new audio stream stalled ~633 ms waiting for the boost before playing a single
+  sample (whether the speaker was cold or already warm). `audio_android.c` and `slplay` now request
+  `SL_ANDROID_PERFORMANCE_NONE` (fixing existing Echos over an update without repatching `/vendor`), and
+  `devices/athena/sepolicy.rules` also grants `setsched` for fresh installs.
+- **No 350 ms cold silence lead-in on `athena` (`board.cold_lead_ms = -1`).** Measured acoustically with
+  `tools/cold-lead.py` (4–30 s waits after TAS5805m deep sleep), the speaker loses nothing (0–4 ms) at 0 ms lead-in
+  and the HAL's cold open is 93–110 ms (well inside `earsup.c`'s 400 ms echo-delay window).
 
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 
