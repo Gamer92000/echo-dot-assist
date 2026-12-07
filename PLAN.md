@@ -1359,6 +1359,27 @@ Run in this order. Each step says what it proves.
       61 ms once per sound, under `core_lock` (77 -> 96 ms before log tables and 4 ms steps).
       Not done: anything on a device with the real sound and room (the delay and how much the canceller leaves, per
       model and output: jack, speaker), STT results with it, whether the 1 s held hurts with streaming STT
+- [~] Wake sound after a pause only (2026-12-07, issue #313; setting `wake_sound` off/on/auto, `wakeauto.c`): the
+      setting was a switch; "auto" starts a wake word's run without the sound and plays it only when nothing is said
+      within `WAKEAUTO_WAIT_MS` 1 s of the word's end (`talker_from`, the aligner's or wordtail's; `-w remote`: from
+      Home Assistant's detection, no ring to look back into).  The run is Home Assistant's throughout: nothing here ends
+      or holds back a request, so a miss costs a sound over quiet speech (as "on") or none in a pause (as "off"), never
+      words; Home Assistant's VAD waits `timeout_seconds` 15 s for speech to begin (assist_pipeline vad.py, 2026.12.0),
+      the sound after 1 s leaves the rest.  Leans to speech: 80 ms of frames within 15 dB of the talker (micend.c's
+      relaxed 12 + 3) or over the floor + 6 dB with Amazon's VAD saying speech, never under the floor + 6 dB (micgain's
+      floor tracker), our own sounds time only.  Button, follow-ups and a button's barge-in play at once as "on".
+      Home Assistant's entity: a select (Off, On, Automatic) in place of the switch, same object id: a new entity there,
+      automations on `switch.<echo>_wake_sound` break (the maintainer's choice over keeping both).  Exports: "on"/"off"
+      read as before, an older build refuses "auto" for that line only; `1`/`0`/`true`/`false` still taken.
+      On the Dot 4 (2026-12-07, first try): every run with the sound ended "nothing said" 1.6 s after it: its echo
+      (the gain holding the talker's +20 dB over it) passed Home Assistant's VAD as speech, then its 0.7 s of quiet
+      ended the run.  "on" never shows it, its sound falls in the lead-in's 800 ms, which that VAD cannot hear.  Now
+      Home Assistant gets silence while the sound "auto" played is in the audio (`wake_auto_quiet`, the sound's span
+      in `sound_in` to 250 ms past its end); people speak once it has played.
+      `tests/unit/wakeauto_test.c`, `tests/fake_ha_wake_sound.py` (a 2.5 s talker / 5 s room loop, each run judged by
+      what Home Assistant got after the lead-in; `HASSMIC_FAKE_ECHO`: none of the sound's echo after "auto"'s, some
+      after "on"'s).  Not done: on a device (the 1 s and the 15 dB in real rooms; with
+      RNNoise on a Dot 2 the replay can run up to ~2.6 s behind, and the sound with it)
 - [~] Noise reduction (2026-09-30): RNNoise 0.1.1 (`src/third_party/rnnoise`, BSD-3) in `micdenoise.c`, ahead of the gain,
       only on what goes to the pipeline; HA switch "Noise reduction", off by default, in the settings file's first
       field (superseded the same day: a select with three strengths and no level change around RNNoise, see "Noise

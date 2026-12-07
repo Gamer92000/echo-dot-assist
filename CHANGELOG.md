@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — The wake sound only when you pause
+
+- **"Wake sound" has a third choice, Automatic** (issue #313): say the wake word and go straight on, and no tone plays,
+  so none of its echo ends up in what speech-to-text hears; say it and wait, and the tone comes about a second after
+  the word, while the Echo goes on listening. Home Assistant still decides when you have finished, so nothing you say is
+  cut off; speech too quiet for the Echo to notice just gets the tone over it. The action button and follow-up
+  questions keep their tone. On the settings page under Voice, and in Home Assistant.
+- **In Home Assistant "Wake sound" is now a select (Off, On, Automatic), no longer a switch.** Home Assistant removes the
+  old switch and adds the select as a new entity: automations, scripts or dashboards that used
+  `switch.<echo>_wake_sound` need to use the select instead, and "turn off the wake sound" by voice no longer works.
+  Saved settings and exports keep their value.
+
 ## 2026-12-07 — The device page names ESPHome 2026.11.2
 
 - **Home Assistant's device page now shows "ESPHome 2026.11.2"** beside hassmic's version (issue #304; 2026.8.2

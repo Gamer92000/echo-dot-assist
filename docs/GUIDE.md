@@ -30,6 +30,19 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   reaches Home Assistant about a second late. When you speak much louder than the tone, it changes nothing. The log
   says what it found each time ("wake sound removal: ...").
 
+- **The wake sound only after a pause**: "Wake sound" has three choices, Off, On and Automatic (settings page under
+  Voice, and Home Assistant's select). Automatic starts listening without the tone and waits: say the wake word and go
+  straight on, and no tone plays, so none of its echo gets into what Home Assistant hears; say it and wait, and the tone
+  comes about a second after the word, while the Echo goes on listening for what you say next (Home Assistant hears
+  silence while the tone plays: speak once it has). It goes by your level:
+  80 ms of sound within about 15 dB of how loud you said the wake word (or speech by Amazon's own detector, on the Echo
+  Dots) within that second counts as you going on. Quiet speech it misses gets the tone over it; nothing is cut off,
+  because Home Assistant still decides when you have finished (it waits 15 seconds for speech to begin). The action
+  button's tone and the one before a follow-up question play at once as with On; only the wake word has a word to go
+  straight on from. With "Wake word engine" set to Home Assistant the second starts when Home Assistant reports the word.
+  The log says each time: "wake sound: speech followed the wake word, none" or "wake sound: nothing said within 1000 ms of
+  the wake word, played".
+
 - **The end of the wake word** is left out of what Home Assistant gets. Amazon's engine says "heard" near the end of
   the word, not at it: for the German "Alexa" typically a tenth of a second before the end (a drawn-out one, or one in
   a room that echoes, up to half a second), for the English one, "Echo" and "Ziggy" a little after it, already in your
@@ -644,8 +657,9 @@ Beyond the README's two figures:
   the start of your command, and the echo canceller leaves part of it in what Home Assistant hears. Ringtones may be
   30 seconds and repeat, the others 5. "Play" plays one once at the sounds volume, even when its switch is off. The wake sound, action
   button, microphone, volume and Bluetooth sounds have a switch each, and "All off" sets them together; a switch silences
-  that sound and keeps your choice, so on again plays yours or Alexa's as before. Home Assistant's "Wake sound" is the wake
-  sound's switch. Identify and Drop In have none: Identify is asked for, and Drop In's tell the room a microphone is open.
+  that sound and keeps your choice, so on again plays yours or Alexa's as before. Whether the wake sound plays every
+  time or only after a pause is the Wake sound card above them (Off, On, Automatic: above), as Home Assistant's "Wake
+  sound"; its switch here turns it off and back to the one it was. Identify and Drop In have none: Identify is asked for, and Drop In's tell the room a microphone is open.
   The bin deletes yours, and Alexa's plays again. Where the firmware has none
   of Alexa's for a sound, yours still plays. Each Echo keeps its own: exports and "Copy models" leave them out, and a
   factory reset deletes them.
@@ -1003,7 +1017,7 @@ What it costs, and what it cannot do yet:
 |---|---|
 | Media player | TTS, `play_media`; its volume is the Echo's (the music's, see [Separate volumes](#separate-volumes)) |
 | Mute, Do not disturb | Mute: no microphone audio leaves the Echo, also not for a conversation Home Assistant asked to go on (an announcement still plays); DND drops announcements; purple flash when switched on |
-| Wake sound | the wake sound only, on or off; off keeps the one you chose |
+| Wake sound | the wake sound only: Off, On, or Automatic (only after a pause, see [Voice](#voice)); Off keeps the one you chose. A switch until 2026-12-07 |
 | Equalizer | bass, mid, treble, −6 to +6 dB, Amazon's own, on everything the Echo plays |
 | LED auto brightness, LED brightness | a level holds the ring there and switches the automatic off (Echo Show 5: the band's brightness, no automatic) |
 | Adaptive brightness, Screen brightness, Adaptive brightness adjustment | Echo Show: the screen's backlight, see [The screen](#the-screen-echo-show) |

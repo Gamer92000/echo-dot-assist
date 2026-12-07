@@ -80,6 +80,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # voices on another pitch; end of audio, not an abort; the gain left alone;
                                              # the next request after one (HASSMIC_FAKE_KEYWORD: SIGUSR1's wake word gets
                                              # a level, so its tail is looked for as on a device)
+.venv/bin/python tests/fake_ha_wake_sound.py  # the wake sound as a select: Off, On, Automatic (wakeauto.c: the sound only
+                                             # when nothing is said within 1 s of the word), runs judged by what HA got
 .venv/bin/python tests/fake_ha_wakealign.py   # the wake word's end by the aligner (wakealign/): the file per language spoken,
                                              # one too slow (HASSMIC_FAKE_ALIGN_SLOW) or busy goes by the level, the
                                              # speaker adaptation in use and saved (a German "Alexa", timed per loop)
@@ -467,6 +469,13 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `kw_begin`/`kw_end` of the last detection; mww's begin is its end - 1 s); micend counts from the tail's end
   (`talker_from`); `core_transcript` drops a leading wake phrase ("Alexa, stop" = "stop"), and the wake word alone
   ends the run quietly as "nothing said" would have.
+  `wakeauto.c` (setting `wake_sound` off/on/auto, issue #313; a switch until 2026-12-07, HA's entity now a select):
+  with auto a wake word's run starts without the sound (main.c `wake_sound_word`, armed in `pipeline_start`, started
+  in `mic_begin` from `talker_from`; `-w remote`: in `core_remote_wake`), `send_out` feeds it the level as heard, 80 ms
+  within 15 dB of the talker (or over the floor + 6 dB with the DNN VAD's yes) in the first `WAKEAUTO_WAIT_MS` = no
+  sound, else the sound then, the run going on, Home Assistant hearing silence while it is in the audio
+  (`wake_auto_quiet`: its echo passed HA's VAD as speech and the quiet after it ended the run); never ends or holds a run (Home Assistant's VAD waits 15 s for speech);
+  `wake_sound_drop` wherever a "stop" drops the wake sound.  Button, follow-ups: at once as "on".
   `micend.c` (setting `end_of_request`, experimental, off; issue #66): the request ends on a pause in the voice of
   whoever said the wake word (frames within 12/9/6 dB of the keyword's rms, unless Amazon's DNN VAD says 0,
   1.25/0.7/0.45 s), quieter voices neither keep it open nor lift the gain (`micgain` `talker_min_db`); `proto->end` =

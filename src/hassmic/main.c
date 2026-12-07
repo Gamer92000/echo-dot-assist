@@ -64,6 +64,7 @@
 #include "earsup.h"
 #include "afemeta.h"
 #include "micend.h"
+#include "wakeauto.h"
 #include "micgain.h"
 #include "wordtail.h"
 #include "wakealign.h"
@@ -105,6 +106,29 @@ static void sound_queue(enum sound s) { atomic_fetch_or(&sounds_pending, 1 << s)
 /* The sounds with a switch.  Not Identify or Drop In's: the one was asked for, the others say a microphone is open to
  * someone else; nor what only borrows a Bluetooth sound (web_approved, improv_authorized, arb_paired): those call sound_queue */
 static void sound_request(enum sound s) { if (!no_earcons && (s == SND_WAKE ? use_earcon : !(sounds_off >> s & 1))) sound_queue(s); }
+/* Setting wake_sound: off, on, or auto (issue #313): a wake word's run starts without the sound, which plays only when
+ * nothing is said within the wait after the word (wakeauto.h).  The button's sound, a follow-up's and a barge-in by
+ * the button play as with "on": only a wake word has a word to go straight on from */
+enum { WAKE_SOUND_OFF, WAKE_SOUND_ON, WAKE_SOUND_AUTO };
+static struct wakeauto wake_auto;                   /* under lock: this run's wait for a pause after its wake word */
+static int wake_auto_next;                          /* under lock: the run about to start waits (pipeline_start takes it) */
+static int wake_auto_armed;                         /* under lock: this run waits from its first audio (mic_begin) */
+/* under lock: the sound "auto" played is in this run's audio from now: Home Assistant gets silence for it (send_out).
+ * Its echo is as loud as a quiet talker after the echo canceller, and the gain holds the talker's +20 dB over it: Home
+ * Assistant's VAD took it for speech and ended the run on the 0.7 s of quiet after it, "nothing said", every time (Dot 4,
+ * 2026-12-07).  "on" never showed it: its sound falls in the run's first 800 ms (lead_in), which that VAD cannot hear.
+ * Silence costs nothing here: the sound comes in a pause, and people speak once it has played */
+static int wake_auto_quiet;
+static void wake_sound_word(void)                   /* lock held: a wake word's run is about to start */
+{
+    if (use_earcon != WAKE_SOUND_AUTO) sound_request(SND_WAKE);
+    else if (!no_earcons) wake_auto_next = 1;
+}
+static void wake_sound_drop(void)                   /* lock held: what the wake word's sound was for is over */
+{
+    atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
+    wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = wake_auto_next = 0; wake_auto_quiet = 0;
+}
 
 const char *core_name;                  /* name_make(), or -n (the PC) */
 
@@ -1096,7 +1120,10 @@ static void pipeline_start(uint64_t from, int source)
      * the mute and -w remote's stream are held back where they are asked for, this is the last word).  Until a review
      * of b294fa0 (C1, C2) a follow-up Home Assistant asked for before a mute (continue_conversation, start_conversation
      * after an announcement) opened the microphone on a muted Echo, and -w remote streamed through the mute */
+    int wait_auto = wake_auto_next;
+    wake_auto_next = 0; wake_auto_armed = 0; wake_auto.state = WAKEAUTO_OFF; wake_auto_quiet = 0;
     if (core_muted()) { fprintf(stderr, "muted: no run starts\n"); return; }
+    wake_auto_armed = wait_auto;
     run_over = 0; wake_wait = 0; run_began = mono_ms();
     atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
     quiet_abort = 0;
@@ -1171,7 +1198,13 @@ void core_remote_wake(void)
     run_wake = 1;
     run_source = PLUGIN_REQ_HA_WAKE;
     wake_told("detected");
-    if (!quiet) sound_request(SND_WAKE);
+    if (!quiet && use_earcon != WAKE_SOUND_AUTO) sound_request(SND_WAKE);
+    else if (!quiet && !no_earcons) {
+        /* the stream runs already and has no ring to look back into: the wait starts now, Home Assistant's word some
+         * way behind (its detection's own delay), so a command said straight on is in it from the start */
+        wakeauto_start(&wake_auto, micgain_talker_db(&mic_gain), mic_gain.noise_db, 0, 0, WAKEAUTO_WAIT_MS, NULL);
+        fprintf(stderr, "wake sound: after a pause only\n");
+    }
     req_begin(PLUGIN_REQ_HA_WAKE);          /* a plugin's copy from here: what streamed before was no request (3.6) */
     listening(1);
     core_set_state(LISTENING);
@@ -1211,7 +1244,7 @@ void core_run_over(void)
     wake_listen();
 }
 
-int core_wake_sound(int set) { if (set >= 0) use_earcon = set; return use_earcon; }
+int core_wake_sound(int set) { if (set >= 0) use_earcon = set > WAKE_SOUND_AUTO ? WAKE_SOUND_AUTO : set; return use_earcon; }
 int core_sound_on(int s, int set)
 {
     if (set >= 0) sounds_off = set ? sounds_off & ~(1u << s) : sounds_off | 1u << s;
@@ -1636,6 +1669,7 @@ static void mic_stopped(void)
         fprintf(stderr, ")\n");
         mic_end.mode = MICEND_OFF;
     }
+    wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = 0; wake_auto_quiet = 0;
     listening(0);
     req_end();
     afe_done();
@@ -1690,7 +1724,8 @@ void core_pipeline_finish(void)
          * the wait (an announcement's reply) leaves it to that too; a run asked for meanwhile ended it (pipeline_start) */
         if (!barge_in && atomic_load(&retry_at)) return;
         retry_ms = 0;
-        if (barge_in) sound_request(SND_WAKE);
+        if (barge_in && barge_src == PLUGIN_REQ_WAKE_WORD) wake_sound_word();     /* a wake word cut the reply */
+        else if (barge_in) sound_request(SND_WAKE);
         uint64_t from = barge_in ? barge_from : 0;      /* what was said after the wake word while the reply was cut */
         /* no barge-in: -w remote's stream for the wake word, no request yet (core_error tells the two apart by it) */
         int source = !barge_in ? 0 : barge_src ? barge_src : PLUGIN_REQ_FOLLOW_UP;
@@ -1805,7 +1840,7 @@ static void trigger(int touch, uint64_t from)
         if (!touch && stopped_now()) fprintf(stderr, "stop: came during the round, nothing started\n");
         else if (!touch && state == IDLE && satellite_running && !core_muted()) {
             wake_cut_ms = mono_ms();
-            sound_request(SND_WAKE);
+            wake_sound_word();
             pipeline_start(from, PLUGIN_REQ_WAKE_WORD);
         }
     } else if (!connected || !satellite_running || core_muted()) {
@@ -1824,7 +1859,8 @@ static void trigger(int touch, uint64_t from)
     } else if (state == IDLE) {
         if (atomic_load(&alarm_on) || call_was != CALL_IDLE) wake_cut_ms = mono_ms();     /* its "stop" drops this pipeline again */
         if (touch) wake_phrase[0] = 0;                          /* the button: the first wake word's assistant */
-        sound_request(touch ? SND_TOUCH : SND_WAKE);
+        if (touch) sound_request(SND_TOUCH);
+        else wake_sound_word();
         pipeline_start(touch ? 0 : from, touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD);
     } else if (state == SPEAKING && !touch && stopped_now()) {
         /* its "stop" came during the round to a THINKING run whose reply began before the round ended: the reply is
@@ -1908,12 +1944,12 @@ static void stop_word(void)
     if (state == SPEAKING) {
         fprintf(stderr, "stop: reply cut\n");
         barge_in = 0;
-        atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
+        wake_sound_drop();
         atomic_store(&flush_playback, 1);
     } else if (state == LISTENING && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         fprintf(stderr, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */
-        atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
+        wake_sound_drop();
         /* Cancelled as the button does, not ended.  Ended (end of audio, then start=false), nothing here marked the
          * run cancelled (after a THINKING cancel the new run's RUN_START clears the mark): Home Assistant's STT_START
          * a moment later put the Echo back to LISTENING with the mic closed.  Once the "stop" it had been sent was
@@ -1927,7 +1963,7 @@ static void stop_word(void)
         if (!ended && atomic_load(&music_on) && music_stop()) { paused = 1; fprintf(stderr, "stop: music paused%s\n", quiet ? "" : ", the pipeline goes on"); }
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             fprintf(stderr, "stop: listening ended\n");
-            atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
+            wake_sound_drop();
             quiet_cancel();
             ended = 1;
         }
@@ -1949,7 +1985,7 @@ void core_alarm_stop_elsewhere(const char *why)
     stop_ms = mono_ms(); stop_cut = 1;
     if (state == LISTENING && stop_ms - wake_cut_ms < 4000) {
         fprintf(stderr, "stop: pipeline dropped\n");
-        atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
+        wake_sound_drop();
         if (connected && proto->cancel) quiet_cancel();
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; core_pipeline_finish(); quiet_abort = 1; }
     }
@@ -2159,6 +2195,17 @@ static void send_out(const int16_t *pcm, size_t n, int sound)
      * speech level (up to +36 dB), and the client would answer it as the talker */
     mic_gain.hold = sound || (core_duplex && atomic_load(&tts_on));
     micend_run(&mic_end, pcm, n, mic_gain.hold);        /* the level as heard, before the gain; heard_end() acts on it */
+    switch (wakeauto_run(&wake_auto, pcm, n, mic_gain.hold)) {      /* setting wake_sound "auto" */
+    case WAKEAUTO_PAUSE:
+        /* the run listens on (Home Assistant waits 15 s for speech to begin): the sound now, in the pause */
+        if (use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
+            fprintf(stderr, "wake sound: nothing said within %d ms of the wake word, played (silence to Home Assistant while it sounds)\n", WAKEAUTO_WAIT_MS);
+            sound_request(SND_WAKE);
+            wake_auto_quiet = 1;
+        }
+        break;
+    case WAKEAUTO_SPEECH: fprintf(stderr, "wake sound: speech followed the wake word, none\n"); break;
+    }
     while (n) {
         size_t k = n < 1024 ? n : 1024, m = k;
         const int16_t *src = pcm;
@@ -2170,7 +2217,9 @@ static void send_out(const int16_t *pcm, size_t n, int sound)
             denoise_ns += (t1.tv_sec - t0.tv_sec) * 1000000000LL + t1.tv_nsec - t0.tv_nsec; denoise_frames += m / MICDENOISE_FRAME;
         }
         if (m) {
-            micgain_run(&mic_gain, src, out, m); mic_out(out, m * 2);
+            micgain_run(&mic_gain, src, out, m);
+            if (sound && wake_auto_quiet) memset(out, 0, m * sizeof out[0]);     /* the sound "auto" played: not for HA */
+            mic_out(out, m * 2);
             double e = 0; for (size_t i = 0; i < m; i++) e += (double)out[i] * out[i];   /* the band's listening bar */
             int db10 = e > 0 ? (int)lround(100 * log10(e / m / (32768.0 * 32768.0))) : -1000;
             ring_level(db10); screen_level(db10);
@@ -2203,6 +2252,12 @@ static void mic_begin(uint64_t at)
     if (talker_from > at) mic_end.from = talker_from;   /* the wake word sent too: not the request's speech yet */
     mic_gain.talker_min_db = mic_end.mode ? mic_end.talker_db - micend_margin(mic_end.mode) : -1000;   /* nor the gain's */
     if (mic_end.mode) fprintf(stderr, ", end heard here: %s", micend_names[mic_end.mode]);
+    if (wake_auto_armed) {                          /* once a run: a changed setting starts the gain again, not this */
+        wake_auto_armed = 0;
+        wakeauto_start(&wake_auto, micgain_talker_db(&mic_gain), mic_gain.noise_db, at, talker_from > at ? talker_from : at,
+                       WAKEAUTO_WAIT_MS, ring_speech);
+        fprintf(stderr, ", wake sound after a pause only");
+    }
     fprintf(stderr, "\n");
     warm_pos = warm_end = 0;
     if (mic_denoise) {

@@ -41,6 +41,9 @@ const char *const denoise_names[4] = { "Off", "Low", "Medium", "High" };
 static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
 static const char *const arb_modes[2] = { "hassmic", "kiosk" };            /* ARB_HASSMIC, ARB_KIOSK */
 static const char *const dropin_answers[2] = { "auto", "ask" };          /* dropin_ask() 0, 1 */
+/* off, on, or after a pause only (main.c WAKE_SOUND_*, wakeauto.h).  A switch before 2026-12-07: "on" and "off" are
+ * what every export and state/config of then say, still read as such */
+static const char *const wake_sounds[3] = { "off", "on", "auto" };
 static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" };    /* TIMER_SOUND_* */
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
@@ -140,7 +143,7 @@ static const struct setting table[NSET] = {
     [WAKE_ADAPT]  = { "wake_word_adaptation", "Learn how the wake word is said here", "Wake word", NULL, S_BOOL, 0, 1, 1, 0 },
     [MIC_LEVEL]   = { "mic_level", "Mic level", "Voice", "dBFS", S_INT, MICGAIN_LEVEL_MIN, MICGAIN_LEVEL_MAX, 1, 0 },
     [DENOISE]     = { "noise_reduction", "Noise reduction", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
-    [WAKE_SOUND]  = { "wake_sound", "Wake sound", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    [WAKE_SOUND]  = { "wake_sound", "Wake sound", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the page's Sounds card, a switch per sound beside Home Assistant's "Wake sound" (main.c sound_request); until
      * these came that switch stood for all of them, as settings_load still reads it once */
     [SOUND_TOUCH]    = { "sound_touch", "Action button sound", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
@@ -402,6 +405,7 @@ int settings_choices(const struct setting *s, const char *const **names)
 {
     switch (s - table) {
     case DENOISE: *names = denoise_values; return 4;
+    case WAKE_SOUND: *names = wake_sounds; return 3;
     case BT_LANG:
         for (int i = 0; i < bt_lang_count; i++) bt_lang_codes[i] = bt_langs[i].code;
         *names = bt_lang_codes; return bt_lang_count;
@@ -655,6 +659,10 @@ static int parse(const struct setting *s, const char *v, int *out)
         *out = (int)n; return 0;
     case S_CHOICE:
         for (int i = 0, k = settings_choices(s, &names); i < k; i++) if (!strcasecmp(v, names[i])) { *out = i; return 0; }
+        if (s - table == WAKE_SOUND) {      /* a switch's other words, as S_BOOL took them before it had three values */
+            if (!strcmp(v, "1") || !strcmp(v, "true")) { *out = 1; return 0; }
+            if (!strcmp(v, "0") || !strcmp(v, "false")) { *out = 0; return 0; }
+        }
         if (s - table == DENOISE) for (int i = 0; i < 4; i++) if (!strcasecmp(v, denoise_names[i])) { *out = i; return 0; }
         if (s - table == BT_LANG) for (int i = 0; i < bt_lang_count; i++) if (!strcmp(v, bt_langs[i].name)) { *out = i; return 0; }
         return -1;
