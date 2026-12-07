@@ -11,7 +11,7 @@ network's IP configuration is stored at once and taken at the next association (
 device has (world "taken") answer a ping's ARP.  For tests/fake_web_wifi.py."""
 import fcntl, hashlib, json, os, sys
 
-WORLD = os.environ["FAKE_WIFI_WORLD"]
+WORLD = os.environ.get("FAKE_WIFI_WORLD")         # unset where a test imports dex_esc
 
 
 def esc(b):
@@ -26,6 +26,12 @@ def esc(b):
         elif 0x20 <= c < 0x7f: out += chr(c)
         else: out += "\\x%02x" % c
     return out
+
+
+def dex_esc(b):
+    """wifictl.dex's sesc: a name as WifiService hands it (text), only backslash, tab, LF and CR escaped"""
+    t = b.decode("utf-8", "replace")
+    return t.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
 def value(v):
@@ -76,11 +82,14 @@ def on_bss(w, air):
 
 def roam_to(w, target):
     """wpa_cli roam as the Dots' wpa_supplicant does it: Amazon's picker (world "picker") takes another access point
-    unless the network is pinned to the target; one in "refuse" is not joined (the Echo stays where it was)"""
+    unless the network is pinned to the target; one in "refuse" is not joined (the Echo stays where it was), one in
+    "hang" never answers its authentication (issue #282: the Echo is off the network until told to go elsewhere)"""
     n, air = connected(w)
     if not n or not any(b[0] == target for b in air["bss"]): return "FAIL"
     if n.get("bssid") not in (None, target): return "FAIL"
     if target in w.get("refuse", []): return "OK"
+    if target in w.get("hang", []): w["authing"] = target; return "OK"
+    w.pop("authing", None)
     w["bssid"] = target if n.get("bssid") == target or not w.get("picker") else w["picker"]
     w.setdefault("roams", []).append([target, n.get("bssid")])
     return "OK"
@@ -90,7 +99,7 @@ def wpa(w, args):
     cmd, a = args[0], args[1:]
     net = lambda i: next((n for n in w["networks"] if str(n["id"]) == i), None)
     if cmd == "status":
-        st = associate(w)
+        st = "AUTHENTICATING" if w.get("authing") else associate(w)
         if st != "COMPLETED": return f"wpa_state={st}\naddress=02:00:00:00:00:01"
         n, air = connected(w)
         b = on_bss(w, air)
@@ -145,8 +154,9 @@ def wpa(w, args):
         w["networks"].remove(n)
         if w.get("current") == n["id"] or w.get("target") == n["id"]: w["current"] = w["target"] = None
         return "OK"
-    if cmd == "reassociate": w["current"] = w["target"] = None; return "OK"
+    if cmd == "reassociate": w["current"] = w["target"] = None; w.pop("authing", None); return "OK"
     if cmd == "signal_poll":
+        if w.get("authing"): return "FAIL"
         n, air = connected(w)
         return f"RSSI={on_bss(w, air)[2]}\nLINKSPEED=65\nNOISE=9999\nFREQUENCY={on_bss(w, air)[1]}" if n else "FAIL"
     if cmd == "bss":                                # what the roaming reads: age and the access point's elements
@@ -193,11 +203,15 @@ def wifictl(w, args):
                     r.write("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
                             f"wlan0\t00000000\t{gwhex}\t0003\t0\t0\t0\t00000000\t0\t0\t0\n")
             if st != "COMPLETED": return "wpa_state=%s\nid=-1" % st
-            lines = ["wpa_state=COMPLETED", "id=%d" % n["id"], 'ssid="%s"' % esc(bytes.fromhex(n["ssid"]))]
+            lines = ["wpa_state=COMPLETED", "id=%d" % n["id"], 'ssid="%s"' % dex_esc(bytes.fromhex(n["ssid"]))]
             if (n.get("ipconf_on") or {}).get("ip"): lines.append("ip_address=%s" % n["ipconf_on"]["ip"])
             elif air.get("dhcp", True) and air["ip"] not in ("", "0"):
                 lines.append("ip_address=%s" % air["ip"])
             return "\n".join(lines)
+        if verb == "scan_results":                              # ScanResult.SSID through sesc, no country column
+            return "\n".join(["bssid / frequency / signal level / flags / ssid"] +
+                             [f"{b}\t{f}\t{g}\t{air['flags']}\t" + dex_esc(bytes.fromhex(air["hex"]))
+                              for air in w["air"] for b, f, g in air["bss"]])
         return wpa(w, args)
     if verb == "keys":                                          # getPrivilegedConfiguredNetworks: the stored keys
         return "\n".join("%d\t%s" % (n["id"], n.get("psk") or "-") for n in w["networks"])
@@ -336,4 +350,5 @@ def main():
     sys.exit(rc)
 
 
-main()
+if __name__ == "__main__":      # tests import dex_esc
+    main()

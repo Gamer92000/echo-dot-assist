@@ -311,6 +311,24 @@ async def main(e):
     move("50.9375", "6.9603")
     await until(lambda: read("zone") == "Europe/Berlin home DE DE -\n", 3)
     check(read("zone") == "Europe/Berlin home DE DE -\n", f"the location back: its country's zone: {read('zone')!r}")
+    # a Home Assistant that sends the zone as numbers alone (GetTimeResponse field 3, ParsedTimezone; ESPHome 2026.9
+    # deprecated field 2, the text): London's rule, without its names GMT/BST also Lisbon's and the Canaries'; the
+    # home's DE has no zone of it, the Wi-Fi's GB does.  aioesphomeapi sends both, so the message is made here and sent
+    # on the keyed link as an answer of its own (hassmic asks again only on a subscription or 6 h on: none crosses it)
+    from aioesphomeapi.api_pb2 import GetTimeResponse, ParsedTimezone, DSTRule
+    from aioesphomeapi.posix_tz import parse_posix_tz
+    open(os.path.join(state, "country"), "w").write("GB\n")
+    pz = parse_posix_tz("GMT0BST,M3.5.0/1,M10.5.0")
+    rule = lambda r: DSTRule(time_seconds=r.time_seconds, day=r.day, type=int(r.type), month=r.month, week=r.week, day_of_week=r.day_of_week)
+    msg = GetTimeResponse(epoch_seconds=int(time.time()), parsed_timezone=ParsedTimezone(std_offset_seconds=pz.std_offset_seconds,
+                          dst_offset_seconds=pz.dst_offset_seconds, dst_start=rule(pz.dst_start), dst_end=rule(pz.dst_end)))
+    enc._connection.send_messages((msg,))
+    await until(lambda: read("zone").startswith("Europe/London "), 5)
+    check(read("timezone") == "Europe/London\n" and read("zone") == "Europe/London wifi GB DE GB\n",
+          f"field 3 alone: its numbers matched, the Wi-Fi's GB tells London from Lisbon: {read('timezone')!r} {read('zone')!r}")
+    await until(lambda: "time zone: Home Assistant's, Europe/London (<+00>0<+01>-1,M3.5.0/1,M10.5.0)" in echo_log(), 5)
+    check("time zone: Home Assistant's, Europe/London (<+00>0<+01>-1,M3.5.0/1,M10.5.0)" in echo_log(), "the log gives the rule as made of the numbers")
+    open(os.path.join(state, "country"), "w").write("")
     started.clear(); mic.clear()
     enc.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio, handle_announcement_finished=handle_finished)
     await sync(enc); proc.send_signal(signal.SIGUSR1)

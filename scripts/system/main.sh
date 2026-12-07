@@ -205,6 +205,9 @@ kmod() {
 # Home Assistant's keyed link; here only a time from 2026 on counts, and only a fresh one (a file from before a reboot
 # speaks of another boot's clock).  mksh's numbers end at 2^31 on these Echos (2038 for the time, 248 days of uptime
 # in centiseconds): so seconds and centiseconds apart, and nothing larger is formed.
+# A third word "ntp": an NTP server's time (src/hassmic/sntp.c, the owner's setting "Time from the internet"), taken
+# only while the clock is not Home Assistant's since boot (hassmic.clock.from says whose it is; hassmic asks no NTP
+# server then either: Home Assistant's time comes over its keyed link, NTP's over anything on the path).
 WIFI=/data/local/hassmic/wifi                   # scripts/device/wifi.sh's answers and lock
 # A request or file of the daemon's (state/NAME) taken into root's own folder before root looks at it: a rename moves a
 # link as a link, and there nothing can swap it between the look and the read (no link, no FIFO that would hold this
@@ -220,23 +223,26 @@ take() {
     rm -rf $t; return 1
 }
 clock_set() {
-    local t= at= up now was d a first ds c
+    local t= at= src= up now was d a first ds c who
     c=$(take clock) || return 0
-    read -r t at < $c; rm -f $c
+    read -r t at src < $c; rm -f $c
     read -r up _ < /proc/uptime
     case "$t" in ''|*[!0-9]*) t=x;; esac
     case "$at" in [0-9]*.[0-9][0-9]) case "${at%.*}${at#*.}" in *[!0-9]*) t=x;; esac;; *) t=x;; esac
+    case "$src" in '') who="Home Assistant" src=ha;; ntp) who="the internet (NTP)";; *) t=x;; esac
     [ "$t" = x ] && { echo "clock: state/clock not understood, ignored"; return; }
+    if [ $src = ntp ] && [ "$(getprop hassmic.clock.from)" = ha ]; then echo "clock: Home Assistant's time stands, NTP's ignored"; return; fi
     if [ ${#t} -ne 10 ] || [ $t -lt 1767225600 ]; then echo "clock: $t is not a time of ours, ignored"; return; fi
     ds=$(( ${up%.*} - ${at%.*} ))                   # whole seconds since hassmic had the time
-    if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: Home Assistant's time is stale, ignored"; return; fi
+    if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: the time from $who is stale, ignored"; return; fi
     now=$(( t + (ds * 100 + 1${up#*.} - 1${at#*.} + 50) / 100 )) was=$(date +%s)     # 1xx: centiseconds without octal
     if ! date -u @$now > /dev/null 2>&1 || [ $(( $(date +%s) - now )) -gt 2 ]; then echo "clock: could not be set"; return; fi
     hwclock -w -u 2>/dev/null
     first=; [ "$(getprop hassmic.clock.synced)" = 1 ] || first=1
+    setprop hassmic.clock.from $src                 # before .synced: hassmic reads "synced" first, then whose
     setprop hassmic.clock.synced 1
     d=$((now - was)); a=behind; [ $d -lt 0 ] && { d=$((-d)); a=ahead; }
-    echo "clock: set from Home Assistant, $d s $a${first:+ (times in this log are UTC from here on, seconds since boot before)}"
+    echo "clock: set from $who, $d s $a${first:+ (times in this log are UTC from here on, seconds since boot before)}"
 }
 
 # Home Assistant's time zone (src/hassmic/clock.c, tz.c): state/timezone holds a zone name of this Echo's time zone
@@ -656,6 +662,23 @@ psk_only() {
     echo "netwatch: network$fixed cut back to WPA-PSK, associating again"
 }
 
+# Issue #289 (Dot 5, 2026-12-01, once in about six boots): wpa_supplicant on the network at boot+31 s, but wifisvc never
+# started dhcpcd-wlan0 (init.svc.dhcpcd-wlan0 never set) and kept running, so netwatch's start of wifisvc never came: no
+# IPv4 address 5 minutes on, only SLAAC's IPv6, Home Assistant locked out.  "start dhcpcd-wlan0" by hand: a lease within
+# a second.  So after 30 s on the network (the fourth look in a row, as psk_only's) with no address and neither of
+# init's dhcpcd services running, dhcpcd-wlan0 is started here.  It is what wifisvc starts at every boot, and a fixed
+# address goes the same way from it (wifi.sh keep, once the address stopped wifisvc).  Not oneshot: it stays running,
+# so this fires once per such link (once every 40 s should dhcpcd keep dying).  Only with wifisvc (the Dots: Android's
+# framework runs its own DHCP); during a switch the link is wifi.sh's.  Called only while there is no address.
+dhcp_nudge() {
+    [ -n "$WIFI_SERVICE" ] && [ ! -d $WIFI/lock ] && [ "$(getprop init.svc.dhcpcd-$WLAN)" != running ] &&
+        [ "$(getprop init.svc.dhcpcd-static)" != running ] && wpa status | grep -q '^wpa_state=COMPLETED$' || { nodhcp=0; return 0; }
+    nodhcp=$((nodhcp + 1))
+    [ $nodhcp = 4 ] || return 0
+    start dhcpcd-$WLAN
+    echo "netwatch: on the network 30 s without an address or a DHCP client, dhcpcd-$WLAN started"
+}
+
 # Roaming between the access points of one network (issue #234): scripts/device/roam.sh, roam_look below.  A copy
 # without it (an update brought main.sh alone, never so far) does without
 roam_look() { :; }
@@ -736,7 +759,7 @@ wifi_awake() {
 # Whenever the address changes, wifi.sh writes down which network the Echo is on, for the page: wpa_supplicant can also
 # move to another saved network by itself when the one it is on goes away.
 netwatch() {
-    miss=0 addr= down=0
+    miss=0 addr= down=0 nodhcp=0
     while :; do
         reach_check                                     # first: nothing below may keep it from seeing a link
         rotate_log
@@ -748,19 +771,20 @@ netwatch() {
             [ -f $AVAHI_SVC ] && { echo "mDNS: announcing again (${why:-asked for}), avahi restarted"; avahi_start; }
         fi
         if a=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'); [ -n "$a" ]; then
-            miss=0
+            miss=0 nodhcp=0
             [ "$a" = "$addr" ] || { addr=$a; [ -f $D/wifi.sh ] && sh $D/wifi.sh status; }
             kmod
             wifi_awake
             [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" = running ] && [ ! -d $WIFI/lock ] && { sleep 5; stop $WIFI_SERVICE; echo "netwatch: link up, $WIFI_SERVICE stopped"; }
         elif [ -d $WIFI/lock ]; then
-            miss=0 addr=
+            miss=0 addr= nodhcp=0
         else
             miss=$((miss + 1)) addr=
             # No saved network (a reset, a new install): nothing for wifisvc to bring up; the phone's setup (Improv) does
             # (checkers has no WIFI_SERVICE of its own: Android's WifiService brings its networks up)
             [ $miss -ge 6 ] && [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" != running ] && [ "$(sh $D/wifi.sh saved 2>/dev/null)" != 0 ] &&
                 { start $WIFI_SERVICE; echo "netwatch: no address for 60 s, $WIFI_SERVICE started"; miss=0; }
+            dhcp_nudge
         fi
         psk_only
         roam_look

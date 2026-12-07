@@ -115,11 +115,13 @@ void ringlive_text(const unsigned char (*px)[3], int n, char *out)
     *o++ = '\n'; *o = 0;
 }
 
-int ringlive_table(const char *s, size_t n, int capcolor, float out[101])
+int ringlive_table(const char *s, size_t n, const char *chip, int capcolor, float out[101])
 {
     struct json j = { 0 }; char want[16] = "";
     if (json_parse(&j, s, n)) { json_free(&j); return -1; }
     int rgb = json_get(&j, 0, "rgbTable"), caps = json_get(&j, 0, "cap_color"), rc = -1, ntab = 0;
+    /* the Echo Dot 4's: one set of cap colours' tables per LED driver ({"lp5036": {"black": [...], ...}, ...}) */
+    if (chip && json_type(&j, rgb) == J_OBJ && json_type(&j, json_get(&j, rgb, chip)) == J_OBJ) rgb = json_get(&j, rgb, chip);
     if (capcolor >= 0 && json_type(&j, caps) == J_ARR)
         JSON_EACH(&j, caps, k) if (json_int(&j, json_get(&j, k, "cap_color_number"), -1) == capcolor) json_str(&j, json_get(&j, k, "color"), want, sizeof want);
     if (json_type(&j, rgb) == J_OBJ) {
@@ -164,6 +166,21 @@ static int per_led, leds_fake;          /* leds_fake: plain files on the PC, cut
 static int led_fd[MAX_LEDS], pwr_fd[4], npwr;
 static unsigned char led_px[MAX_LEDS][3];
 static int led_have, pwr_lit = -1;
+/* The LED driver found (board.ring_led_chips: the Echo Dot 4 is built with one of three): its name in ring_led_color's
+ * %s, and its tables in the brightness file (ringlive_table).  "": none, or a board with one */
+static char led_chip[24];
+int ringlive_chip(const char *const *chips, const char *color, char *pat, size_t cap, char *chip, size_t chip_cap)
+{
+    const char *at = strchr(color, '%'), *d = at ? strchr(at + 1, '%') : NULL;
+    if (!at || at[1] != 's' || !d || d[1] != 'd' || strchr(d + 1, '%')) return -1;     /* "...%s...%d...", nothing else */
+    for (int c = 0; chips[c]; c++) {
+        char f[300];
+        if (strchr(chips[c], '%') || snprintf(pat, cap, "%.*s%s%s", (int)(at - color), color, chips[c], at + 2) >= (int)cap) return -1;
+        snprintf(f, sizeof f, pat, 0);
+        if (!access(f, F_OK)) { snprintf(chip, chip_cap, "%s", chips[c]); return 0; }
+    }
+    return -1;
+}
 static int hexv(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 static int put_at0(int fd, const char *b, size_t n)
 {
@@ -801,7 +818,15 @@ int ringlive_start(int (*hold)(void), int (*level)(void), void (*changed)(void))
     const char *lfake = fake ? NULL : getenv("HASSMIC_FAKE_RING_LEDS");
     if (!fake && (lfake || (board.ring_led_color && *board.ring_led_color))) {
         char pat[256], f[300];
-        if (lfake) snprintf(pat, sizeof pat, "%s/%%d", lfake); else snprintf(pat, sizeof pat, "%s", board.ring_led_color);
+        led_chip[0] = 0;
+        if (lfake) snprintf(pat, sizeof pat, "%s/%%d", lfake);
+        else if (board.ring_led_chips) {
+            if (ringlive_chip(board.ring_led_chips, board.ring_led_color, pat, sizeof pat, led_chip, sizeof led_chip)) {
+                fprintf(stderr, "light ring live: not here: none of the board's LED drivers is there\n");
+                return -1;
+            }
+        }
+        else snprintf(pat, sizeof pat, "%s", board.ring_led_color);
         if (per_led && avail) return 0;                             /* live: the writer and on_term use these */
         if (per_led) {                                              /* called again before it went live: opened anew */
             for (int i = 0; i < MAX_LEDS; i++) if (led_fd[i] >= 0) close(led_fd[i]);
@@ -834,7 +859,8 @@ int ringlive_start(int (*hold)(void), int (*level)(void), void (*changed)(void))
         else if (frame_read(t, sizeof t) || strlen(t) != (size_t)leds * 6 + 1 || strspn(t, "0123456789abcdefABCDEF") != (size_t)leds * 6)
             why = "the ring's frame is not 12 x RRGGBB as measured";
     }
-    if (!why && (!((js = slurp(table, 1 << 16, &n)) || (js = slurp(copy, 1 << 16, &n))) || ringlive_table(js, n, capcolor(), pwm)))
+    /* 256 kB: the Echo Dot 4's holds a set of tables per LED driver, 119 kB (laser's 22) */
+    if (!why && (!((js = slurp(table, 1 << 18, &n)) || (js = slurp(copy, 1 << 18, &n))) || ringlive_table(js, n, led_chip[0] ? led_chip : NULL, capcolor(), pwm)))
         why = "no brightness table (led_mute_ring_config.json, or root's copy of it)";
     free(js);
     if (why) { fprintf(stderr, "light ring live: not here: %s\n", why); return -1; }

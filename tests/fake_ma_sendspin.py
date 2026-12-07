@@ -41,7 +41,7 @@ from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.noise.pairing import PairingAttempt
 from aiosendspin.models.types import PairMethod, MediaCommand
 from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
-from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
+from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
 
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from webclient import wait_port, Browser
@@ -420,6 +420,23 @@ async def stop_music(env, state, quiet=False):
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop!"})
         await until(lambda: va.stopped and "ControllerPauseEvent" in ctl[n:])
         check(bool(va.stopped) and "ControllerPauseEvent" in ctl[n:], f'without the keyword, the transcript "Stop!" pauses the music and is cancelled: {ctl[n:]}, stops {va.stopped}')
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+
+        # a timer rings over the music: the action button stops the ring and leaves the music playing (it used to
+        # pause the music and leave the timer ringing)
+        await pause()
+        n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
+        await until(lambda: log().count("sendspin: stream start") > n)
+        cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t1", "tea", 60, 0, False); await sync(cli)
+        await asyncio.sleep(0.5)
+        n, off = len(ctl), log().count("alarm: off (button)")
+        proc.send_signal(signal.SIGUSR2)
+        await until(lambda: log().count("alarm: off (button)") > off); await asyncio.sleep(0.5)
+        check(log().count("alarm: off (button)") > off and "ControllerPauseEvent" not in ctl[n:],
+              f"the action button over music stops a ringing timer, the music plays on: {ctl[n:]}")
+        n = len(ctl); proc.send_signal(signal.SIGUSR2)
+        await until(lambda: "ControllerPauseEvent" in ctl[n:])
+        check("ControllerPauseEvent" in ctl[n:], f"with the ring stopped, the next press pauses the music again: {ctl[n:]}")
     finally:
         if feeder: feeder.cancel()
         await cli.disconnect(); proc.terminate(); await server.close()
