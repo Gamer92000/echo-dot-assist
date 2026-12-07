@@ -2,10 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-01 — Wi-Fi signal strength sensor
+## 2026-12-07 — The Wi-Fi signal in Home Assistant
 
-- **Wi-Fi signal strength in Home Assistant.** A new **Wi-Fi signal** toggle (settings page, Features, on by default)
-  exposes the Echo's Wi-Fi RSSI in dBm from `/proc/net/wireless`, polled every 10 seconds.
+- **Home Assistant shows how strong the Wi-Fi is at each Echo**: a **Wi-Fi signal** sensor in dBm, among the
+  diagnostic entities as on ESPHome devices.  It is read every 10 seconds and shows the last minute's average: a large
+  change starts to show within 10 to 30 seconds, a small one within a minute or so, so the history stays small.  Switch it
+  off on the settings page (Features, **Wi-Fi signal**; on by default).  Contributed by Mongey.
 
 ## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
 

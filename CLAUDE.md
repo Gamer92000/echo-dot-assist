@@ -54,7 +54,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # (shared setup tests/esphome_common.py), each with an Echo of its own:
 .venv/bin/python tests/fake_ha_esphome_timers.py   #   timers (ringing, the next running), encryption, clock and zone, noise
                                                    #   reduction, LEDs, light sensor
-.venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion
+.venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion,
+                                                   #   ultrasound motion (HASSMIC_FAKE_ULTRASOUND), Wi-Fi signal
+                                                   #   (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS)
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
@@ -699,7 +701,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (`name=value`; the positional `state/settings` of older versions is read once and moved); arbitration, Sendspin and
   the equalizer stay where their module keeps them. Loaded in `main()` whatever the protocol. Changes from elsewhere
   reach HA through `proto->settings_changed`. Features (`feature` in the table: arbitration, sound, whisper, plugins (the "Plugin" event entity), Wi-Fi
-  motion, light sensor (Illuminance + auto level), wake word events (`wake_events`: the "Wake word" event entity,
+  motion, Wi-Fi signal (`wifirssi.c`: /proc/net/wireless's level as a diagnostic dBm sensor, on by default; the same
+  parser gives wifi.c's roaming row its signal, `HASSMIC_PROC_WIRELESS`; `HASSMIC_WIFIRSSI_MS=<poll>:<every>` for tests), light sensor (Illuminance + auto level), wake word events (`wake_events`: the "Wake word" event entity,
   `core_wake_events`), request text (`request_text`: "Last heard"/"Last reply", cut to HA's 255 characters, `state_text`), Bluetooth proxy (no entities: `proto_esphome.c` `bt_proxy()` gates the device info's proxy fields and
   every proxy request), Bluetooth audio, Bluetooth speaker, Drop In, separate volumes): their entities are listed only while on (`proto_esphome.c` `listed()`,
   which also gates states); switching one closes the HA links (`proto->entities_changed`), HA re-lists on reconnect and

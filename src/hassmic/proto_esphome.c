@@ -449,7 +449,7 @@ static void send_setting(int key)       /* lock held */
     case KEY_WIFI_MOTION:               /* unknown while switched off */
         if (wifimotion_present()) { int m = wifimotion_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
         break;
-    case KEY_WIFI_SIGNAL:               /* unknown while switched off */
+    case KEY_WIFI_SIGNAL:               /* unknown while switched off, before the first reading and without one */
         if (wifirssi_present()) { int r = wifirssi_dbm(); pb_float(&b, 2, r == WIFIRSSI_UNKNOWN ? 0.0f : (float)r); pb_uint(&b, 3, r == WIFIRSSI_UNKNOWN); send_state(SENSOR_STATE, &b); }
         break;
     case KEY_ULTRASOUND_MOTION:         /* unknown while switched off or detached */
@@ -911,11 +911,11 @@ static void send_setting_entities(void)
           pb_float(&b, 6, WIFIMOTION_SENS_MIN); pb_float(&b, 7, WIFIMOTION_SENS_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2);
           send_msg(LIST_NUMBER, &b); }
     }
-    /* Wi-Fi signal (wifirssi.c): /proc/net/wireless */
+    /* Wi-Fi signal (wifirssi.c, /proc/net/wireless): a measurement, diagnostic as ESPHome's own wifi_signal */
     if (listed(KEY_WIFI_SIGNAL)) {
         PB(b, 192); pb_str(&b, 1, "wifi_signal"); pb_fixed32(&b, 2, KEY_WIFI_SIGNAL);
         pb_str(&b, 3, "Wi-Fi signal"); pb_str(&b, 5, "mdi:wifi"); pb_str(&b, 6, "dBm");
-        pb_uint(&b, 7, 0); pb_str(&b, 9, "signal_strength"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b);
+        pb_uint(&b, 7, 0); pb_str(&b, 9, "signal_strength"); pb_uint(&b, 10, 1); pb_uint(&b, 13, 2); send_msg(LIST_SENSOR, &b);
     }
     /* Ultrasound motion (ultrasound.c): the ACE USPD virtual sensor of the Echo 4, Dot 4 and Dot 5 */
     if (listed(KEY_ULTRASOUND_MOTION)) {
@@ -2267,8 +2267,8 @@ static void serve(int fd)
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
-                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed); update_start(update_changed);
-                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); ultrasound_start(ultrasound_changed); update_start(update_changed);
+                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
+                                       ultrasound_start(ultrasound_changed); update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
     if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }

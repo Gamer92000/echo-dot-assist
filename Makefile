@@ -634,7 +634,7 @@ unit-wifimotion:
 	cc -O2 -Wall -Isrc/hassmic tests/unit/wifimotion_test.c src/hassmic/wifimotion.c src/hassmic/statefile.c -lpthread -lm -o build/wifimotion_test && build/wifimotion_test
 unit-wifirssi:
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/wifirssi_test.c src/hassmic/wifirssi.c -o build/wifirssi_test && build/wifirssi_test
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/wifirssi_test.c src/hassmic/wifirssi.c -lpthread -o build/wifirssi_test && build/wifirssi_test
 unit-ultrasound:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/include -Isrc/hassmic tests/unit/ultrasound_test.c src/hassmic/ultrasound.c -lpthread -ldl -o build/ultrasound_test && build/ultrasound_test
