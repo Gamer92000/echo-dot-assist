@@ -442,7 +442,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `wake_sound_removal`, off by default; holds the audio from the sound until its echo has passed, then releases it at
   once), then `micdenoise.c` (RNNoise, settings page off/low/medium/high, off by default), then
   `micgain.c`: AGC on the mic audio sent to the pipeline (the stock
-  micAsr level is ~30 dB below what STT expects, and HA ignores the ESPHome audio settings); the wake word gets it raw.
+  micAsr level is ~30 dB below what STT expects; HA's own, from the ESPHome audio settings since 2026.12.0, are sent
+  neutral: `start()`); the wake word gets it raw.
   After a wake word the stream starts from the ring at the word's end: `wakealign.c` (issues #72, #79) aligns the word's
   phones (MFA's GMM-HMM, cut down per wake word and spoken language to `<word>-<locale>.wa` (microWakeWord: name slug),
   its GMMs in `<acoustic model>.was` shared by the words of that model, next to the binary or in `HASSMIC_WAKEALIGN`,

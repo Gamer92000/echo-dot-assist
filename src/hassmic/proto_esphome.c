@@ -1677,8 +1677,9 @@ static void start(void)
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
-    /* audio settings: neutral.  Home Assistant ignores them today; the gain is applied here (micgain.h), and absent they
-     * would read as volume multiplier 0 should it ever start using them */
+    /* audio settings: neutral (no noise suppression, no auto gain, volume x1): the gain is applied here (micgain.h).
+     * Home Assistant applies them again from 2026.12.0 (core#190096), and absent they read as volume multiplier 0: a
+     * silent request (core#196524, the satellites that leave them out; tests/ha_real_end.py fails on 0) */
     { PB(as, 8); pb_float(&as, 3, 1.0f); pb_varint(&b, 4 << 3 | 2); pb_varint(&b, as.n); pb_raw(&b, as.p, as.n); }
     /* the wake word heard: Home Assistant's duplicate check keys on it, and it runs the assistant of the select showing
      * it ("Wake word 2" -> "Assistant 2") */
