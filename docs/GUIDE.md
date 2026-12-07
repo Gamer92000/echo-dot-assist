@@ -5,7 +5,7 @@ the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
 - [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
-- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5)
+- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) · [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
 
@@ -1073,7 +1073,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
 | Wi-Fi signal (off by default) | Wi-Fi signal (diagnostic, in dBm: around -50 is excellent, -70 fair, under -80 poor): the average of the last minute, read every 10 s: a large change starts to show within 10 to 30 s, a small one within a minute or so, the last dB or two of a change at most a minute later. ESPHome only |
 | [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
-| Ambient temperature (off by default, where supported) | Ambient temperature (compensated room temperature in °C from `ace_sensorsd`/`atsd`; Echo 4th gen) |
+| [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) (off by default; Echo 4, Echo Dot 5) | Ambient temperature (°C) |
 | [Bluetooth proxy](#bluetooth-proxy) (on by default) | no entities: Home Assistant's Bluetooth scanner for this Echo |
 | Bluetooth audio from phones | Bluetooth pairing |
 | [Playing on a Bluetooth speaker](#playing-on-a-bluetooth-speaker) | Bluetooth speaker search, Play on Bluetooth speaker, Bluetooth speaker, Bluetooth speaker delay |
@@ -1232,6 +1232,17 @@ Assistant has:
 Unlike [Wi-Fi motion](#wi-fi-motion) it sees the room in front of the Echo and nothing behind a wall. **Motion, not
 presence**: someone sitting still may not show. Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5. Should Amazon's
 sensor service restart, the sensor shows unknown for up to half a minute and then carries on. ESPHome only.
+
+## Ambient temperature (Echo 4 and Echo Dot 5)
+
+Off by default; shown on the Echos whose firmware has Amazon's temperature service (the Echo 4 and the Echo Dot 5).
+The service reads the sensor on the Echo's top board every 15 seconds and takes out what the Echo adds itself (the
+board's heat, playback, how hard it works). Switch on **Ambient temperature** (Features), and Home Assistant has
+**Ambient temperature**, a temperature sensor in °C with one decimal: told at once, then whenever it moves by a twentieth
+of a degree. Unknown while the feature is off, and while the service gives no reading (after a minute without one);
+should the service restart, the sensor carries on by itself, though the service itself then starts again from 0 °C and
+climbs back slowly (about an hour and a half on the Echo 4, half an hour on the Echo Dot 5; after a restart of the Echo
+it does not). Tried on both. ESPHome only.
 
 ## Settings page
 
