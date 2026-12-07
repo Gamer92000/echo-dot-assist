@@ -2240,7 +2240,11 @@ Run in this order. Each step says what it proves.
       is a mode stock's app chose), `accdet_plugged` 1, the kernel's "accdet_report_status jack PlugIn", and the stock
       mixer by itself: AuxPluggedState 1, "EnableLineout", "ChangeOutput: to primary hal:lineout", OutputDeviceChanged
       AUX (the sound to the jack as on stock, hassmic not asked); out (19:39:20): "no plug" at once, the mixer
-      "Disabling Lineout", back to the speaker.  The final build again: the input device, "no plug".  The contributor's two Echos listed it, "off".  donut: h2w said 1 with a plug in (2026-09, the speaker gain above).
+      "Disabling Lineout", back to the speaker.  The final build again: the input device, "no plug".
+      donut (Echo Dot 3 dd7b93) and checkers (Echo Show 5 fdd111), a cable in each, 2026-12-07: `ACCDET` has keys
+      only (`EV=3`, no switches: skipped), h2w 1 (0444), accdet_plugged 1 on the Dot 3 but 0 on the Show 5 (h2w first
+      for that reason too), the driver's folder with its device's link (`1001b000.accdet`, `soc:accdet@`); a trial
+      of this build on each took h2w and said "a plug in" at its start.  The contributor's two Echos listed it, "off".  donut: h2w said 1 with a plug in (2026-09, the speaker gain above).
       The input device's state read whole (EVIOCGSW) at the start and after every batch of events, the device gone:
       unknown, opened again every 5 s; a file unreadable: unknown, read again the next second.  `accdet_plugged` is a
       driver attribute, there with the driver built in whether or not a jack is: taken only with a device bound
@@ -2249,8 +2253,8 @@ Run in this order. Each step says what it proves.
       on by default, named "Line out" (the jack is line in and out, the switch says line in), and crashed under
       HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (bits, text, which source a kernel's files make it take,
       the thread against the stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
-      Open: a plug in on the other models (only the Echo 4's and the Dot 3's are seen; which source the others pick,
-      and that the input devices of the mt8163/mt8167 kernels have no insertion switch, is from strings); the Echo
+      Open: the other seven models (biscuit, radar, cupcake, cronos, crown, athena, brownie: which source each takes
+      is from strings; the Echo Dot 4 with a cable is not on the network); a plug out on the Dot 3 and the Show 5; the Echo
       4's jack as line in (stock PuffinApp set that mode through AudioManager setAuxMode; nobody does here, so it
       stays line out).
 - [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`

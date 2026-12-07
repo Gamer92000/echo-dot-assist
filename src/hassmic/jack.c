@@ -7,14 +7,14 @@
  *       (SW_JACK_PHYSICAL_INSERT) and 13 (SW_LINEIN_INSERT); a cable in sets bit 7 alone (the Echo 4, 2026-12-07);
  *       events, so no polling
  *   the switch class's /sys/class/switch/h2w/state     biscuit, radar, donut, cupcake, checkers, cronos, crown, athena:
- *       0 none, else the kind of plug (the Echo Dot 3: 1 with a plug in, PLAN.md); Android's WiredAccessoryManager
- *       reads the same file on the Shows
+ *       0 none, else the kind of plug (the Echo Dot 3 and the Echo Show 5: 1 with a cable in, 2026-12-07); Android's
+ *       WiredAccessoryManager reads the same file on the Shows.  Their "ACCDET" input device has keys only (EV=3)
  *   /sys/bus/platform/drivers/Accdet_Driver/accdet_plugged   all ten, "0\n" without a plug, "1\n" with one (the Echo 4,
  *       0664); the stock mixer of every Dot reads it.  A driver's attribute, there whenever the driver is built in, a
  *       jack or not: taken only with a device bound to the driver (a link in its folder, "accdet" on the Echo 4)
  *
  * taken in that order: the first is the only one with events, the second is the interface Android itself uses, the
- * third is there everywhere.  The two files are read every second (no uevents for them: sysfs attributes without
+ * third is there everywhere, but not right everywhere: the Echo Show 5 said 0 with a cable in (h2w 1).  The two files are read every second (no uevents for them: sysfs attributes without
  * sysfs_notify), a few bytes.
  *
  * A thread while the sensor is on.  The input device: the switch state read whole (EVIOCGSW) at the start and after
