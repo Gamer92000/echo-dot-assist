@@ -401,6 +401,17 @@ def main(android=False):
             check(res["state"] == "ok" and len(adds) >= 2 and adds[-1] == adds[-2],
                   f"a network root may not change: changed as the system user, on it ({res['state']})")
 
+        # ---- a network with IPv6: its hook's reason over the IPv4 lease's, the switch good all the same (the Dot 5)
+        if not android:
+            for reason in ("INFORM6", "BOUND6", "REBOOT6", "RENEW6", "REBIND6", "ROUTERADVERT"):
+                wd = W(); next(a for a in wd["air"] if a["hex"] == H(KITCHEN))["reason_after_lease"] = reason
+                json.dump(wd, open(world, "w"))
+                join(KITCHEN, "f" * 64); root_run()
+                res = json.loads(b.call("GET", "/api/wifi")[2])["result"]
+                check(res["state"] == "ok" and W()["props"]["reason"] == reason, f"reason {reason} after the lease: on it ({res['state']})")
+            wd = W(); next(a for a in wd["air"] if a["hex"] == H(KITCHEN)).pop("reason_after_lease")
+            json.dump(wd, open(world, "w"))
+
         # ---- an open network with an odd name
         st, r = join(EXOTIC, None); root_run(); wd = W()
         e = next((n for n in wd["saved"] if n["ssid"] == H(EXOTIC)), {})

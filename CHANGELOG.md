@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — Echo Dot 5: switching Wi-Fi on a network with IPv6
+
+- **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
+  on an Echo that had its address: IPv6's DHCP and router advertisement events were taken for no lease.
+
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
 - **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)

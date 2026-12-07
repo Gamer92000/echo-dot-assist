@@ -130,10 +130,10 @@ online() {
     [ -n "$ip" ] || return 1
     [ -n "$PROPS" ] || return 0
     [ "$(getprop dhcp.$WLAN.result)" = ok ] && [ "$(getprop dhcp.$WLAN.ipaddress)" = "$ip" ] &&
-        # Cannoli's DHCPv6 hook can overwrite reason immediately after the
-        # successful IPv4 lease. Still require the fresh result, matching IPv4
+        # Cannoli's DHCPv6 and router advertisement hooks can overwrite reason
+        # immediately after the successful IPv4 lease. Still require the fresh result, matching IPv4
         # address and the gateway's ARP response below.
-        case "$(getprop dhcp.$WLAN.reason)" in BOUND|REBOOT|RENEW|REBIND|INFORM6) true;; *) false;; esac || { ip=; return 1; }
+        case "$(getprop dhcp.$WLAN.reason)" in BOUND|REBOOT|RENEW|REBIND|INFORM6|BOUND6|REBOOT6|RENEW6|REBIND6|ROUTERADVERT) true;; *) false;; esac || { ip=; return 1; }
     gw=$(getprop dhcp.$WLAN.gateway)
     [ -n "$gw" ] || return 0
     ping -c 1 -W 1 $gw > /dev/null 2>&1

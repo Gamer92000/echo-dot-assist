@@ -328,8 +328,8 @@ def main():
             stale = tool == "dhcpcd" and "svc" in w and not w.get("carrier")
             if n and air.get("dhcp", True) and not stale:
                 w["props"].update(result="ok", reason="RENEW" if w["lease"]["ip"] == air["ip"] else "BOUND", ipaddress="", gateway="")
-                if air.get("ipv6_inform_after_lease"):
-                    w["props"]["reason"] = "INFORM6"
+                if air.get("reason_after_lease"):   # IPv6's hook writes over the reason of the IPv4 lease
+                    w["props"]["reason"] = air["reason_after_lease"]
                 if "svc" in w:                      # a dhcpcd started anew does not know what a killed one left (SIGKILL)
                     addrs = w.setdefault("addrs", [w["lease"]["ip"]] if w["lease"]["ip"] else [])
                     if tool == "dhcpcd" and w["lease"]["ip"] in addrs: addrs.remove(w["lease"]["ip"])
