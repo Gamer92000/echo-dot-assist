@@ -68,20 +68,21 @@ open(path, "wb").write(b"not tzdata" + blob[10:])
 check(look(rule("Europe/Berlin")) == "-", "not bionic's file: none")
 
 # hand-made files: one or two zones, the index and data as tz.c must not trust them
-def make(entries, misalign=0):
+def make(entries, misalign=0, tab=b""):
     idx, dat = b"", b""
     for name, start, blobdata in entries:
         idx += struct.pack(">40siii", name, len(dat) if start is None else start, len(blobdata), 0)
         dat += blobdata
     idx += b"\0" * misalign
-    open(path, "wb").write(struct.pack(">12siii", b"tzdata2026e\0", 24, 24 + len(idx), 24 + len(idx) + len(dat)) + idx + dat)
+    open(path, "wb").write(struct.pack(">12siii", b"tzdata2026e\0", 24, 24 + len(idx), 24 + len(idx) + len(dat)) + idx + dat + tab)
 tzif = lambda r: b"TZif2" + b"\0" * 40 + b"\n" + r + b"\n"
 make([(b"Europe/Berlin", None, tzif(b"CET-1CEST,M3.5.0,M10.5.0/3"))])
 check(look("CET-1CEST,M3.5.0,M10.5.0/3") == "Europe/Berlin", "hand-made file: found")
 # Ireland: Python's tzdata (what Home Assistant sends) has the main form, every Echo's bionic data the rearguard one
-make([(b"Europe/Dublin", None, tzif(b"GMT0IST,M3.5.0/1,M10.5.0")), (b"Europe/London", None, tzif(b"GMT0BST,M3.5.0/1,M10.5.0"))])
-check(look("IST-1GMT0,M10.5.0,M3.5.0/1") == "Europe/Dublin", "Ireland's main form finds the rearguard zone (by numbers, swapped)")
-check(lookn("<+01>-1<+00>0,M10.5.0,M3.5.0/1")[0] == "Europe/Dublin", "and as field 3's numbers")
+make([(b"Europe/London", None, tzif(b"GMT0BST,M3.5.0/1,M10.5.0")), (b"Europe/Dublin", None, tzif(b"GMT0IST,M3.5.0/1,M10.5.0"))],
+     tab=b"GB\t+513030-0000731\tEurope/London\nIE\t+5320-00615\tEurope/Dublin\n")   # London first: the country decides
+check(look("IST-1GMT0,M10.5.0,M3.5.0/1", None, "IE") == "Europe/Dublin", "Ireland's main form finds the rearguard zone (by numbers, swapped)")
+check(lookn("<+01>-1<+00>0,M10.5.0,M3.5.0/1", None, "IE")[0] == "Europe/Dublin", "and as field 3's numbers")
 check(look("IST-1GMT0,M10.5.0,M3.5.0/2") == "-", "swapped with another time: none")
 make([(b"Europe/Berlin", None, tzif(b"CET-1CEST,M3.5.0,M10.5.0/3"))], misalign=4)
 check(look("CET-1CEST,M3.5.0,M10.5.0/3") == "-", "an index that is not whole entries: none")

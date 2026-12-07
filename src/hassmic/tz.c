@@ -173,7 +173,8 @@ static int dst_eq(const struct tz_dst *a, const struct tz_dst *b)
 /* Also the same clock written the other way round: Ireland's IST-1GMT0,M10.5.0,M3.5.0/1 (tzdata's main form, "winter
  * time" as the summer one: Python's tzdata, so what Home Assistant sends) is GMT0IST,M3.5.0/1,M10.5.0 (the rearguard
  * form, every Echo's bionic data).  A start's time is in the time before it and an end's in the time it ends, so with
- * the two offsets and the two rules exchanged the times stay as they are */
+ * the two offsets and the two rules exchanged the times stay as they are.  (Not the same clock in a year where start
+ * and end fall on one instant: an empty summer, each side then on its own std.  No zone's rule does that.) */
 int tz_rule_eq(const struct tz_rule *a, const struct tz_rule *b)
 {
     int sa = a->start.type != TZ_DST_NONE, sb = b->start.type != TZ_DST_NONE;
