@@ -66,6 +66,10 @@
 
 #define EPOCH_MIN 1767225600u           /* 2026-01-01: an earlier answer is a wrong clock in Home Assistant */
 
+#ifdef MISTO_BUILD
+/* EchoRoot runs hassmic as root and has no Android clock handoff service. */
+static atomic_int misto_clock_source;    /* 0 unknown, 1 Home Assistant, 2 NTP */
+#endif
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 
 /* who set the clock since boot: 0 nobody, 1 Home Assistant, 2 an NTP server (sntp.c).  Root's main.sh sets the
@@ -73,7 +77,11 @@ static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); re
  * Assistant's time alone) */
 static int clock_source(void)
 {
-#ifdef __ANDROID__
+#ifdef MISTO_BUILD
+    int from = atomic_load(&misto_clock_source);
+    if (from) return from;
+    return time(NULL) >= EPOCH_MIN ? 2 : 0;
+#elif defined(__ANDROID__)
     char v[PROP_VALUE_MAX] = "", f[PROP_VALUE_MAX] = "";
     __system_property_get("hassmic.clock.synced", v);
     if (strcmp(v, "1")) return 0;
@@ -131,22 +139,54 @@ static int ha_waiting(void)
 
 void clock_from_ha(uint32_t epoch)
 {
+#ifdef MISTO_BUILD
+    if (epoch < EPOCH_MIN || epoch > 0x7fffffffu) return;
+    pthread_mutex_lock(&hand_mu);
+    long long off = (long long)epoch - (long long)time(NULL);
+    int r = 0;
+    if (off < -2 || off > 2) {
+        struct timespec ts = { .tv_sec = epoch, .tv_nsec = 0 };
+        r = clock_settime(CLOCK_REALTIME, &ts);
+    }
+    if (!r) atomic_store(&misto_clock_source, 1);
+    else fprintf(stderr, "clock: could not set Home Assistant time: %s\n", strerror(errno));
+    pthread_mutex_unlock(&hand_mu);
+#else
     struct timespec bt;
     long long off = (long long)epoch - (long long)time(NULL);
     if (epoch < EPOCH_MIN) { fprintf(stderr, "clock: Home Assistant says %u, earlier than this build: ignored\n", epoch); return; }
     /* a clock an NTP server set is handed Home Assistant's time all the same: from then on it is Home Assistant's */
     if (clock_ha() && off >= -2 && off <= 2) return;
     pthread_mutex_lock(&hand_mu);
-    clock_gettime(CLOCK_BOOTTIME, &bt);
+    if (clock_gettime(CLOCK_BOOTTIME, &bt)) clock_gettime(CLOCK_MONOTONIC, &bt);
     int r = clock_hand(epoch, (long long)bt.tv_sec * 100 + bt.tv_nsec / 10000000, NULL);
     if (!r) atomic_store(&ha_handed, mono_now());
     pthread_mutex_unlock(&hand_mu);
     if (r) return;
     fprintf(stderr, "clock: Home Assistant's time handed to root, this Echo's clock is %lld s %s\n", off < 0 ? -off : off, off < 0 ? "ahead" : "behind");
+#endif
 }
 
 int clock_from_ntp(uint32_t epoch, long long boot_cs)
 {
+#ifdef MISTO_BUILD
+    if (epoch < EPOCH_MIN || epoch > 0x7fffffffu) return -1;
+    pthread_mutex_lock(&hand_mu);
+    if (clock_ha()) { pthread_mutex_unlock(&hand_mu); return 1; }
+    struct timespec bt;
+    if (clock_gettime(CLOCK_BOOTTIME, &bt) && clock_gettime(CLOCK_MONOTONIC, &bt)) {
+        pthread_mutex_unlock(&hand_mu); return -1;
+    }
+    long long age_cs = (long long)bt.tv_sec * 100 + bt.tv_nsec / 10000000 - boot_cs;
+    if (age_cs < 0 || age_cs > 6000 || (long long)epoch + age_cs / 100 > 0x7fffffffLL) {
+        pthread_mutex_unlock(&hand_mu); return -1;
+    }
+    struct timespec ts = { .tv_sec = epoch + age_cs / 100, .tv_nsec = (age_cs % 100) * 10000000 };
+    int r = clock_settime(CLOCK_REALTIME, &ts);
+    if (!r) atomic_store(&misto_clock_source, 2);
+    pthread_mutex_unlock(&hand_mu);
+    return r ? -1 : 0;
+#else
     char p[300], tmp[310], t[80];
     if (epoch < EPOCH_MIN) return -1;
     if (clock_ha()) return 1;
@@ -161,6 +201,7 @@ int clock_from_ntp(uint32_t epoch, long long boot_cs)
     pthread_mutex_unlock(&hand_mu);
     if (r) unlink(tmp);
     return r;
+#endif
 }
 
 /* bionic's time zone data: an update's (N and later, then M), else the system's */
@@ -394,7 +435,7 @@ static size_t stamp(char *o, size_t cap)
         return (size_t)snprintf(o, cap, "%04d-%02d-%02d %02d:%02d:%02d.%03ldZ ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                                 tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec / 1000000);
     }
-    clock_gettime(CLOCK_BOOTTIME, &ts);
+    if (clock_gettime(CLOCK_BOOTTIME, &ts)) clock_gettime(CLOCK_MONOTONIC, &ts); /* kernels before 2.6.39 */
     return (size_t)snprintf(o, cap, "boot+%lld.%03ld ", (long long)ts.tv_sec, ts.tv_nsec / 1000000);
 }
 
