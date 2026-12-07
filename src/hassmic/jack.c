@@ -4,8 +4,8 @@
  * up to three ways, by kernel (strings of each model's boot image, 2026-12-07):
  *
  *   an input device "ACCDET" with insertion switches   laser and brownie (one kernel): SW=2080 on the Echo 4, bits 7
- *       (SW_JACK_PHYSICAL_INSERT) and 13 (SW_LINEIN_INSERT); a cable in sets bit 7 alone (the Echo 4, 2026-12-07);
- *       events, so no polling
+ *       (SW_JACK_PHYSICAL_INSERT) and 13 (SW_LINEIN_INSERT); a cable in sets bit 7 alone (the Echo 4, 2026-12-07), and
+ *       where the device has bit 7 only bit 7 counts; events, so no polling
  *   the switch class's /sys/class/switch/h2w/state     biscuit, radar, donut, cupcake, checkers, cronos, crown, athena:
  *       0 none, else the kind of plug (the Echo Dot 3 and the Echo Show 5: 1 with a cable in, 2026-12-07); Android's
  *       WiredAccessoryManager reads the same file on the Shows.  Their "ACCDET" input device has keys only (EV=3)
@@ -21,7 +21,8 @@
  * every batch of events, so a bounce or events dropped from a full queue settle to what the driver holds; the device
  * gone (an error, a hang up): unknown, opened again every 5 s.  A file that cannot be read: unknown, read again at the
  * next second.  HASSMIC_FAKE_JACK=<file> stands in for the files (tests): read as they are, every 100 ms;
- * HASSMIC_JACK_ROOT=<dir> goes in front of both files' paths and the driver's folder (tests: which source is taken).
+ * HASSMIC_JACK_ROOT=<dir> goes in front of both files' paths and the driver's folder, HASSMIC_INPUT_DIR=<dir> stands in
+ * for /dev/input (tests: which source is taken).
  */
 #include "jack.h"
 #include <errno.h>
@@ -56,6 +57,7 @@
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static int input;                       /* set once by probe(): the input device is the source */
+static unsigned long caps[LONGS];       /* its switches (EVIOCGBIT), set with input */
 static const char *file;                /* else this file, read every file_ms; NULL: no jack */
 static char file_path[256];
 static int file_ms = FILE_MS;
@@ -68,9 +70,13 @@ static void (*on_change)(void);
 
 static int bit(const unsigned long *b, unsigned n) { return (b[n / (8 * sizeof *b)] >> (n % (8 * sizeof *b))) & 1; }
 
-int jack_state_from_bits(const unsigned long *sw, unsigned nbits)
+int jack_state_from_bits(const unsigned long *sw, const unsigned long *caps, unsigned nbits)
 {
-    /* any insertion switch: the device is the jack's alone (headphones, a headset's mic, line out or in, the plug) */
+    /* a device with the physical switch: that switch alone.  The others say what kind of plug the driver takes it for,
+     * and the Echo 4's line in is a mode (stock's app chose it), never seen set without a plug but not known not to be */
+    if (caps && SW_JACK_PHYSICAL_INSERT < nbits && bit(caps, SW_JACK_PHYSICAL_INSERT))
+        return bit(sw, SW_JACK_PHYSICAL_INSERT);
+    /* else any insertion switch: the device is the jack's alone (headphones, a headset's mic, line out or in) */
     static const unsigned plug[] = { SW_HEADPHONE_INSERT, SW_MICROPHONE_INSERT, SW_LINEOUT_INSERT, SW_JACK_PHYSICAL_INSERT,
                                      SW_LINEIN_INSERT };
     for (size_t i = 0; i < sizeof plug / sizeof plug[0]; i++)
@@ -108,7 +114,7 @@ static int read_switches(int fd)
 {
     unsigned long sw[LONGS] = { 0 };
     if (ioctl(fd, EVIOCGSW(sizeof sw), sw) < 0) return -1;
-    return jack_state_from_bits(sw, SW_MAX + 1);
+    return jack_state_from_bits(sw, caps, SW_MAX + 1);
 }
 
 static int read_file(const char *path)
@@ -149,8 +155,7 @@ static void probe(void)
     if (fake) { file = fake; file_ms = FAKE_MS; fprintf(stderr, "audio jack: the stand-in %s\n", fake); return; }
     int fd = open_input();
     if (fd >= 0) {
-        unsigned long bits[LONGS] = { 0 };
-        input = ioctl(fd, EVIOCGBIT(EV_SW, sizeof bits), bits) >= 0 && jack_state_from_bits(bits, SW_MAX + 1);
+        input = ioctl(fd, EVIOCGBIT(EV_SW, sizeof caps), caps) >= 0 && jack_state_from_bits(caps, NULL, SW_MAX + 1);
         close(fd);
     }
     if (!input) {
@@ -210,7 +215,7 @@ static void put(unsigned on, int s)
     if (tell) state = s;
     pthread_mutex_unlock(&mu);
     if (!tell) return;
-    fprintf(stderr, "audio jack: %s\n", s > 0 ? "a plug in" : s == 0 ? "no plug" : "unknown, nothing to read it from");
+    fprintf(stderr, "audio jack: %s\n", s > 0 ? "a plug in" : s == 0 ? "no plug" : "unknown (the device gone or the file unreadable)");
     if (on_change) on_change();
 }
 

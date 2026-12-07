@@ -2249,9 +2249,9 @@ Run in this order. Each step says what it proves.
       unknown, opened again every 5 s; a file unreadable: unknown, read again the next second.  `accdet_plugged` is a
       driver attribute, there with the driver built in whether or not a jack is: taken only with a device bound
       (a link in the driver's folder, `accdet` on the Echo 4).  The Echo Dot 5's ramdisk labels the h2w and
-      accdet_plugged paths (Amazon's shared policy) and its mixer names them, but its kernel has no accdet driver.  The contributor's first version was the Echo 4's alone (a board field),
-      on by default, named "Line out" (the jack is line in and out, the switch says line in), and crashed under
-      HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (bits, text, which source a kernel's files make it take,
+      accdet_plugged paths (Amazon's shared policy) and its mixer names them, but its kernel has no accdet driver.  Where the input device has SW_JACK_PHYSICAL_INSERT
+      only that bit counts (line in is a mode, not known never to be set without a plug).  The contributor's first
+      version crashed under HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (bits, text, which source a kernel's files make it take,
       the thread against the stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
       Open: the other seven models (biscuit, radar, cupcake, cronos, crown, athena, brownie: which source each takes
       is from strings; the Echo Dot 4 with a cable is not on the network); a plug out on the Dot 3 and the Show 5; the Echo

@@ -101,27 +101,27 @@ int main(void)
     CHECK(source("x", NULL, NULL) == 1);                              /* there, unreadable as a state: unknown */
 
     unsigned long sw[8] = { 0 };
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 0);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 0);
     setbit(sw, SW_LINEIN_INSERT);
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 1);
     memset(sw, 0, sizeof sw);
     setbit(sw, SW_JACK_PHYSICAL_INSERT);
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
-    CHECK(jack_state_from_bits(sw, SW_JACK_PHYSICAL_INSERT) == 0);     /* bits past nbits are not looked at */
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 1);
+    CHECK(jack_state_from_bits(sw, NULL, SW_JACK_PHYSICAL_INSERT) == 0);     /* bits past nbits are not looked at */
     memset(sw, 0, sizeof sw);
     setbit(sw, SW_HEADPHONE_INSERT);                                    /* any insertion switch: a plug */
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 1);
     memset(sw, 0, sizeof sw);
     setbit(sw, SW_LINEOUT_INSERT);
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 1);
     memset(sw, 0, sizeof sw);
     setbit(sw, SW_MICROPHONE_INSERT);
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 1);
     memset(sw, 0, sizeof sw);
     setbit(sw, SW_LID);                                                 /* other switches are no plug */
     setbit(sw, SW_MUTE_DEVICE);
     setbit(sw, SW_CAMERA_LENS_COVER);
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 0);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 0);
 
     CHECK(jack_state_from_text("0\n", 2) == 0);                         /* accdet_plugged, h2w: none */
     CHECK(jack_state_from_text("1\n", 2) == 1);                         /* h2w: a headset */
@@ -135,7 +135,15 @@ int main(void)
     CHECK(jack_state_from_text("1234567\n", 8) == -1);                  /* no number of that length */
     memset(sw, 0, sizeof sw);
     sw[0] = 0x2080;                                                     /* the Echo 4's ACCDET: SW=2080 */
-    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    CHECK(jack_state_from_bits(sw, NULL, SW_MAX + 1) == 1);             /* a jack's device */
+    unsigned long caps[8] = { 0x2080 }, st[8] = { 0 };
+    CHECK(jack_state_from_bits(st, caps, SW_MAX + 1) == 0);
+    st[0] = 0x80;                                                       /* a cable in: bit 7 alone (measured) */
+    CHECK(jack_state_from_bits(st, caps, SW_MAX + 1) == 1);
+    st[0] = 0x2000;                                                     /* line in without the plug's switch: none */
+    CHECK(jack_state_from_bits(st, caps, SW_MAX + 1) == 0);
+    caps[0] = 0x2000;                                                   /* no physical switch: line in counts */
+    CHECK(jack_state_from_bits(st, caps, SW_MAX + 1) == 1);
 
     int fd = mkstemp(path);
     assert(fd >= 0);

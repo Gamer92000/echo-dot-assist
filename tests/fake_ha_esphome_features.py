@@ -5,8 +5,8 @@ detection (windows of 3 s here, HASSMIC_FAKE_SOUND_WINDOW: the model's are 10 s)
 (HASSMIC_FAKE_ULTRASOUND: a file standing in for Amazon's USPD sensor, "1" motion, "0" none), Wi-Fi signal
 (HASSMIC_PROC_WIRELESS: a /proc/net/wireless; HASSMIC_WIFIRSSI_MS: read every 0.2 s, small moves told every 5 s), ambient
 temperature (HASSMIC_FAKE_AMBTEMP: a file standing in for Amazon's atsd, a temperature, "down" or "gone"; HASSMIC_AMBTEMP_TIMES:
-polled every 0.2 s), the audio jack (HASSMIC_FAKE_JACK: a file standing in for the jack's input device, "1" a plug, "0"
-none, anything else the device gone)."""
+polled every 0.2 s), the audio jack (HASSMIC_FAKE_JACK: a file standing in for the jack's h2w or accdet_plugged, "1" a plug, "0"
+none, anything else unknown)."""
 import asyncio, os, random, tempfile
 from aioesphomeapi import NumberInfo, NumberState, EventInfo, BinarySensorInfo, BinarySensorState, SelectInfo, SelectState
 from aioesphomeapi import SensorInfo, SensorState, EntityCategory
@@ -34,7 +34,7 @@ def atsd(v):                                         # what the stand-in atsd an
     os.replace(ATSD + ".new", ATSD)
 
 
-def jack(v):                                         # the stand-in jack's switch: whole or not at all
+def jack(v):                                         # the stand-in jack's file: whole or not at all
     with open(JACK + ".new", "w") as f: f.write(v)
     os.replace(JACK + ".new", JACK)
 
