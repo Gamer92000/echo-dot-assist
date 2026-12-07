@@ -1057,7 +1057,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Request and reply text (off by default) | Last heard (what speech-to-text understood), Last reply (what the assistant answered). Both are cleared when a request starts, so the same request twice is still a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…". Every request and reply goes into Home Assistant's history while this is on. ESPHome only |
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
-| Wi-Fi signal (on by default) | Wi-Fi signal (diagnostic, in dBm: around -50 is excellent, -70 fair, under -80 poor): the average of the last minute, read every 10 s: a large change starts to show within 10 to 30 s, a small one within a minute or so, the last dB or two of a change at most a minute later. ESPHome only |
+| Wi-Fi signal (off by default) | Wi-Fi signal (diagnostic, in dBm: around -50 is excellent, -70 fair, under -80 poor): the average of the last minute, read every 10 s: a large change starts to show within 10 to 30 s, a small one within a minute or so, the last dB or two of a change at most a minute later. ESPHome only |
 | [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
 | [Bluetooth proxy](#bluetooth-proxy) (on by default) | no entities: Home Assistant's Bluetooth scanner for this Echo |
 | Bluetooth audio from phones | Bluetooth pairing |

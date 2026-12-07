@@ -1,5 +1,5 @@
 /* Wi-Fi signal strength: the station interface's receive level, from /proc/net/wireless (wireless extensions; anyone
- * may read it), for Home Assistant's "Wi-Fi signal" sensor (setting wifi_signal, on by default) and the settings page's
+ * may read it), for Home Assistant's "Wi-Fi signal" sensor (setting wifi_signal, off by default) and the settings page's
  * Wi-Fi row (wifi.c).  Diagnostic only: the value moves with placement, band and neighbours. */
 #ifndef WIFIRSSI_H
 #define WIFIRSSI_H

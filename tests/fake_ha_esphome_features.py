@@ -170,13 +170,17 @@ async def main(e):
     page.set(ultrasound_motion="off")
     c, cby, st3 = await relist(c)
     check("ultrasound_motion" not in cby and conf().get("ultrasound_motion") == "off", "switched off again: the entities gone")
-    # Wi-Fi signal: on by default, a diagnostic dBm sensor: the mean of the last six readings, told as soon as it moved
-    # 3 dB, a smaller move only once the report interval passed (5 s here, a minute on the Echo); no reading (level 0)
-    # twice in a row unknown at once; off, the entity gone
+    # Wi-Fi signal: off by default; on, a diagnostic dBm sensor: the mean of the last six readings, told as soon as it
+    # moved 3 dB, a smaller move only once the report interval passed (5 s here, a minute on the Echo); no reading
+    # (level 0) twice in a row unknown at once; off again, the entity gone
+    check("wifi_signal" not in cby and pv("wifi_signal") == 0 and conf().get("wifi_signal") == "off",
+          "Wi-Fi signal offered, off by default: no entity in Home Assistant")
+    page.set(wifi_signal="on")
+    c, cby, st3 = await relist(c)
     sig = cby.get("wifi_signal")
     check(isinstance(sig, SensorInfo) and sig.device_class == "signal_strength" and sig.unit_of_measurement == "dBm"
-          and sig.entity_category == EntityCategory.DIAGNOSTIC and pv("wifi_signal") == 1,
-          f"Wi-Fi signal on by default: a diagnostic signal strength sensor in dBm: {sig}")
+          and sig.entity_category == EntityCategory.DIAGNOSTIC and conf().get("wifi_signal") == "on",
+          f"Wi-Fi signal switched on: a diagnostic signal strength sensor in dBm, kept in the settings file: {sig}")
     sstate = lambda: ([x for x in st3 if isinstance(x, SensorState) and x.key == sig.key] or [None])[-1]
     await until(lambda: sstate() and not sstate().missing_state and sstate().state == -57)
     check(sstate() and not sstate().missing_state and sstate().state == -57, f"the driver's 199. read as -57 dBm: {sstate()}")

@@ -22,7 +22,7 @@ static atomic_int present = -1;
 /* mu, a leaf (held for no call out): whether it is on, what Home Assistant was told, and how often it was switched on,
  * so the poll thread begins anew after an off and on however soon, and a mean of before is never told after it */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static int enabled = 1, shown = WIFIRSSI_UNKNOWN;
+static int enabled = 0, shown = WIFIRSSI_UNKNOWN;    /* off by default: an entity nobody asked for otherwise */
 static unsigned ons;
 static void (*on_change)(void);
 

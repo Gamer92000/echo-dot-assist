@@ -2162,23 +2162,23 @@ Run in this order. Each step says what it proves.
       `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
       (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
       nothing).
-- [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from
-      `/proc/net/wireless` (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal
-      strength, diagnostic as ESPHome's own wifi_signal), setting `wifi_signal` (Features, on by default; ESPHome only:
-      the poll starts with its link).  laser: the contributor's two Echos showed -64 and -67 dBm in Home Assistant;
-      `193.` = -63 dBm while `iw` said -63 (5 GHz, 2026-11-26).  The Dot 2's driver words it the same way (`199.` =
-      -57, 2026-11-25, the roaming row).  One parser for both (`wifirssi_parse`; wifi.c's own went): a level over 63 is
-      the unsigned byte, under -127 or 0 and above no reading (MediaTek's 0 while not associated: unknown, never 0 dBm).
-      Read every 10 s.  Home Assistant's recorder writes every state it is sent, so it gets the mean of the last six
-      readings (`wifirssi_mean`; held against one reading, a level swinging 3 dB either side would be told every other
-      reading; how much an Echo's level swings is not measured), told once it moved 3 dB, a smaller move once a minute
-      at most (a 9 dB step after a report within the minute: -3 at the second reading, -6 at the fourth, all 9 at the
-      sixth; after a quiet minute: -2 at the first, -5, -8, and the last dB a minute after that).  No reading
-      twice in a row: unknown at once; a single one is passed over (a reassociation or a scan may leave one; not seen
-      yet).  Present wherever the kernel has the file: the `wlan0` row comes with the Wi-Fi driver, which the Android
-      models' framework may load after hassmic started.  `fake_ha_esphome_features.py` (HASSMIC_PROC_WIRELESS,
-      HASSMIC_WIFIRSSI_MS), `make unit-wifirssi`.  Not seen on an Echo yet: donut, cannoli, brownie and the Android
-      models' rows (the parser takes either form).
+- [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
+      (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
+      as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for
+      otherwise; ESPHome only: the poll starts with its link).  laser: the contributor's two Echos showed -64 and -67
+      dBm in Home Assistant; `193.` = -63 dBm while `iw` said -63 (5 GHz, 2026-11-26).  The Dot 2's driver words it the
+      same way (`199.` = -57, 2026-11-25, the roaming row).  One parser for both (`wifirssi_parse`; wifi.c's own went):
+      a level over 63 is the unsigned byte, under -127 or 0 and above no reading (MediaTek's 0 while not associated:
+      unknown, never 0 dBm).  Read every 10 s.  Home Assistant's recorder writes every state it is sent, so it gets the
+      mean of the last six readings (`wifirssi_mean`; held against one reading, a level swinging 3 dB either side
+      would be told every other reading; how much an Echo's level swings is not measured), told once it moved 3 dB, a
+      smaller move once a minute at most (a 9 dB step after a report within the minute: -3 at the second reading, -6
+      at the fourth, all 9 at the sixth; after a quiet minute: -2 at the first, -5, -8, and the last dB a minute after
+      that).  No reading twice in a row: unknown at once; a single one is passed over (a reassociation or a scan may
+      leave one; not seen yet).  Present wherever the kernel has the file: the `wlan0` row comes with the Wi-Fi driver,
+      which the Android models' framework may load after hassmic started.  `fake_ha_esphome_features.py`
+      (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS), `make unit-wifirssi`.  Not seen on an Echo yet: donut, cannoli,
+      brownie and the Android models' rows (the parser takes either form).
 - [x] Wi-Fi motion's hook lost with the driver (2026-11-13): an Echo Show 5 showed the sensor unknown for 37 h with
       `hassmic_rcpi4m` loaded: `/proc/hassmic_rcpi4m` AGE 134762780 ms, FRAMES frozen at 75444, and `wlan_mt76x8_sdio`
       newer than our module in `/proc/modules`: there Android's Wi-Fi HAL rmmods and insmods the driver on Wi-Fi off/on
