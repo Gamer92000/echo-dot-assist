@@ -2224,6 +2224,21 @@ Run in this order. Each step says what it proves.
       down, registered once it was back; atsd restarted by hand started from 0 °C and climbed ~0.22 °C a 15 s cycle
       (accuracy 1); after a reboot 22.0 °C from the snapshot at boot+61 s, accuracy 0 at first.
       `fake_ha_esphome_features.py` (HASSMIC_FAKE_AMBTEMP, a stand-in atsd) and `make unit-ambtemp` hold it on the PC.
+- [ ] Audio jack sensor (2026-12-07, PR #286 by Mongey; `jack.c`): the 3.5 mm jack's insertion switch as Home
+      Assistant's "Audio jack" (binary sensor, device class plug), setting `audio_jack` (Features, off by default: a new
+      entity nobody asked for otherwise; ESPHome only), where `board.jack_input` names an input device with
+      SW_JACK_PHYSICAL_INSERT or SW_LINEIN_INSERT.  laser (Echo 4 80f66d, 2026-12-07, read only): `ACCDET` is event0,
+      `SW=2080` (bits 7 and 13: those two), `/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged` 0 without a plug,
+      no `/sys/class/switch/h2w`; the contributor's two Echos listed it, "off".  The state read whole (EVIOCGSW) at
+      the start and after every batch of events; the device gone: unknown, opened again every 5 s.  The contributor's
+      first version was on by default, named it "Line out" (the jack is line in and out, the switch says line in), and
+      crashed under HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (the bits, the thread against the
+      stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
+      Open: a plug in on an Echo 4, whether the sensor turns on (both bits) and what the stock mixer, which reads
+      `accdet_plugged` and has an `EnableLineout` path, does with the sound under hassmic (stock PuffinApp set the
+      jack's mode, line in or out, through AudioManager setAuxMode; nobody does here).  Other models: the Echo Dot 3
+      reports its jack as `/sys/class/switch/h2w` (and the HAL mutes the speaker, above), no input device of this kind;
+      the Echo Dot 4's mixer has the same `accdet_plugged` path, its input devices not looked at.
 - [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
       (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
       as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for

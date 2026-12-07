@@ -5,7 +5,8 @@ detection (windows of 3 s here, HASSMIC_FAKE_SOUND_WINDOW: the model's are 10 s)
 (HASSMIC_FAKE_ULTRASOUND: a file standing in for Amazon's USPD sensor, "1" motion, "0" none), Wi-Fi signal
 (HASSMIC_PROC_WIRELESS: a /proc/net/wireless; HASSMIC_WIFIRSSI_MS: read every 0.2 s, small moves told every 5 s), ambient
 temperature (HASSMIC_FAKE_AMBTEMP: a file standing in for Amazon's atsd, a temperature, "down" or "gone"; HASSMIC_AMBTEMP_TIMES:
-polled every 0.2 s)."""
+polled every 0.2 s), the audio jack (HASSMIC_FAKE_JACK: a file standing in for the jack's input device, "1" a plug, "0"
+none, anything else the device gone)."""
 import asyncio, os, random, tempfile
 from aioesphomeapi import NumberInfo, NumberState, EventInfo, BinarySensorInfo, BinarySensorState, SelectInfo, SelectState
 from aioesphomeapi import SensorInfo, SensorState, EntityCategory
@@ -17,6 +18,7 @@ PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 17111, 17112, 17113, 17114, 17115
 USPD = os.path.join(tempfile.mkdtemp(), "uspd")
 WIRELESS = os.path.join(tempfile.mkdtemp(), "wireless")
 ATSD = os.path.join(tempfile.mkdtemp(), "atsd")
+JACK = os.path.join(tempfile.mkdtemp(), "jack")
 
 
 def wireless(level):                                 # /proc/net/wireless as a MediaTek driver words it (199. = -57 dBm)
@@ -30,6 +32,11 @@ def wireless(level):                                 # /proc/net/wireless as a M
 def atsd(v):                                         # what the stand-in atsd answers: whole or not at all
     with open(ATSD + ".new", "w") as f: f.write(v)
     os.replace(ATSD + ".new", ATSD)
+
+
+def jack(v):                                         # the stand-in jack's switch: whole or not at all
+    with open(JACK + ".new", "w") as f: f.write(v)
+    os.replace(JACK + ".new", JACK)
 
 
 def uspd(v):                                         # what the stand-in sensor reports: whole or not at all
@@ -247,9 +254,33 @@ async def main(e):
     page.set(ambient_temperature="off")
     c, cby, st3 = await relist(c)
     check("ambient_temperature" not in cby and conf().get("ambient_temperature") == "off", "switched off: the entity gone, kept in the settings file")
+    # The audio jack (the Echo 4's ACCDET; here the stand-in): off by default; on, a binary sensor of device class plug,
+    # a plug in and out told, the device gone: unknown, back by itself; off, the entity gone
+    check("audio_jack" not in cby and pv("audio_jack") == 0 and conf().get("audio_jack") in (None, "off"),
+          "audio jack offered, off by default: no entity in Home Assistant")
+    jack("1")
+    page.set(audio_jack="on")
+    c, cby, st3 = await relist(c)
+    jbs = cby.get("audio_jack")
+    check(isinstance(jbs, BinarySensorInfo) and jbs.device_class == "plug" and jbs.name == "Audio jack"
+          and conf().get("audio_jack") == "on", f"audio jack switched on: a plug sensor, kept in the settings file: {jbs}")
+    jstate = lambda: ([x for x in st3 if isinstance(x, BinarySensorState) and x.key == jbs.key] or [None])[-1]
+    await until(lambda: jstate() and not jstate().missing_state and jstate().state)
+    check(jstate() and not jstate().missing_state and jstate().state, f"a plug in: on, {jstate()}")
+    jack("0"); await until(lambda: not jstate().missing_state and not jstate().state, 3)
+    check(not jstate().missing_state and not jstate().state and "audio jack: no plug" in e.log(), f"the plug out: off, {jstate()}")
+    jack("gone"); await until(lambda: jstate().missing_state, 3)
+    check(jstate().missing_state, f"the device gone: unknown, {jstate()}")
+    jack("1"); await until(lambda: not jstate().missing_state and jstate().state, 3)
+    check(not jstate().missing_state and jstate().state, f"the device back: on again by itself, {jstate()}")
+    page.set(audio_jack="off")
+    c, cby, st3 = await relist(c)
+    check("audio_jack" not in cby and conf().get("audio_jack") == "off", "switched off: the entity gone, kept in the settings file")
 
 wireless(199)
 atsd("21.5")
+jack("0")
 run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_SOUND_WINDOW": "3000", "HASSMIC_FAKE_ULTRASOUND": USPD,
                                                      "HASSMIC_PROC_WIRELESS": WIRELESS, "HASSMIC_WIFIRSSI_MS": "200:5000",
-                                                     "HASSMIC_FAKE_AMBTEMP": ATSD, "HASSMIC_AMBTEMP_TIMES": "200:200"}, log=True)
+                                                     "HASSMIC_FAKE_AMBTEMP": ATSD, "HASSMIC_AMBTEMP_TIMES": "200:200",
+                                                     "HASSMIC_FAKE_JACK": JACK}, log=True)
