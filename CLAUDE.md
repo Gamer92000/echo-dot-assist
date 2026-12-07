@@ -714,8 +714,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   the equalizer stay where their module keeps them. Loaded in `main()` whatever the protocol. Changes from elsewhere
   reach HA through `proto->settings_changed`. Features (`feature` in the table: arbitration, sound, whisper, plugins (the "Plugin" event entity), Wi-Fi
   motion, Wi-Fi signal (`wifirssi.c`: /proc/net/wireless's level as a diagnostic dBm sensor, off by default; the same
-  parser gives wifi.c's roaming row its signal, `HASSMIC_PROC_WIRELESS`; `HASSMIC_WIFIRSSI_MS=<poll>:<every>` for tests), audio jack (`jack.c`: `board.jack_input`'s insertion switch,
-  the Echo 4's ACCDET, as a plug binary sensor, off by default; `HASSMIC_FAKE_JACK`), light sensor (Illuminance + auto level), wake word events (`wake_events`: the "Wake word" event entity,
+  parser gives wifi.c's roaming row its signal, `HASSMIC_PROC_WIRELESS`; `HASSMIC_WIFIRSSI_MS=<poll>:<every>` for tests), audio jack (`jack.c`: MediaTek's accdet, the input device `ACCDET`,
+  else h2w, else `accdet_plugged`, as a plug binary sensor, every model with a jack, off by default; `HASSMIC_FAKE_JACK`), light sensor (Illuminance + auto level), wake word events (`wake_events`: the "Wake word" event entity,
   `core_wake_events`), request text (`request_text`: "Last heard"/"Last reply", cut to HA's 255 characters, `state_text`), Bluetooth proxy (no entities: `proto_esphome.c` `bt_proxy()` gates the device info's proxy fields and
   every proxy request), Bluetooth audio, Bluetooth speaker, Drop In, separate volumes): their entities are listed only while on (`proto_esphome.c` `listed()`,
   which also gates states); switching one closes the HA links (`proto->entities_changed`), HA re-lists on reconnect and

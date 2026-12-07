@@ -1,16 +1,29 @@
 /*
- * The audio jack (jack.h).  On the Echo 4 (laser NS6575/8349, 2026-12-07) /proc/bus/input/devices has "ACCDET" as
- * event0 with SW=2080: bit 7, SW_JACK_PHYSICAL_INSERT, and bit 13, SW_LINEIN_INSERT; the driver's own
- * /sys/bus/platform/drivers/Accdet_Driver/accdet_plugged says the same as 0/1 (the stock mixer reads that file).  There
- * is no /sys/class/switch/h2w on that model, unlike the Echo Dot 3's.
+ * The audio jack (jack.h).  Every model with a 3.5 mm jack has MediaTek's accessory detector, Amazon's build of it
+ * (platform driver "Accdet_Driver"; the Echo Dot 5 has no jack, and its kernel no such driver), which tells of a plug in
+ * up to three ways, by kernel (strings of each model's boot image, 2026-12-07):
  *
- * A thread while the sensor is on: the switch state read whole (EVIOCGSW) at the start and after every batch of events,
- * so a bounce or events dropped from a full queue settle to what the driver holds.  The device gone (an error, a hang
- * up): unknown, opened again every 5 s.  HASSMIC_FAKE_JACK=<file> stands in for the device (tests): "1" a plug, "0"
- * none, anything else or no file the device gone; read every 100 ms.
+ *   an input device "ACCDET" with insertion switches   laser and brownie (one kernel): SW=2080 on the Echo 4, bits 7
+ *       (SW_JACK_PHYSICAL_INSERT) and 13 (SW_LINEIN_INSERT); a cable in sets bit 7 alone (the Echo 4, 2026-12-07);
+ *       events, so no polling
+ *   the switch class's /sys/class/switch/h2w/state     biscuit, radar, donut, cupcake, checkers, cronos, crown, athena:
+ *       0 none, else the kind of plug (the Echo Dot 3: 1 with a plug in, PLAN.md); Android's WiredAccessoryManager
+ *       reads the same file on the Shows
+ *   /sys/bus/platform/drivers/Accdet_Driver/accdet_plugged   all ten, "0\n" without a plug, "1\n" with one (the Echo 4,
+ *       0664); the stock mixer of every Dot reads it.  A driver's attribute, there whenever the driver is built in, a
+ *       jack or not: taken only with a device bound to the driver (a link in its folder, "accdet" on the Echo 4)
+ *
+ * taken in that order: the first is the only one with events, the second is the interface Android itself uses, the
+ * third is there everywhere.  The two files are read every second (no uevents for them: sysfs attributes without
+ * sysfs_notify), a few bytes.
+ *
+ * A thread while the sensor is on.  The input device: the switch state read whole (EVIOCGSW) at the start and after
+ * every batch of events, so a bounce or events dropped from a full queue settle to what the driver holds; the device
+ * gone (an error, a hang up): unknown, opened again every 5 s.  A file that cannot be read: unknown, read again at the
+ * next second.  HASSMIC_FAKE_JACK=<file> stands in for the files (tests): read as they are, every 100 ms;
+ * HASSMIC_JACK_ROOT=<dir> goes in front of both files' paths and the driver's folder (tests: which source is taken).
  */
 #include "jack.h"
-#include "board.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -20,6 +33,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -30,13 +45,20 @@
 #define SW_LINEIN_INSERT 0x0d
 #endif
 
-#define RETRY_MS 5000
-#define FAKE_MS  100
-#define LONGS    ((SW_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long)))
+#define INPUT_NAME "ACCDET"
+#define H2W        "/sys/class/switch/h2w/state"
+#define DRIVER     "/sys/bus/platform/drivers/Accdet_Driver"
+#define PLUGGED    DRIVER "/accdet_plugged"
+#define RETRY_MS   5000
+#define FILE_MS    1000
+#define FAKE_MS    100
+#define LONGS      ((SW_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long)))
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
-static int present;                     /* set once by probe() */
-static const char *fake;                /* HASSMIC_FAKE_JACK */
+static int input;                       /* set once by probe(): the input device is the source */
+static const char *file;                /* else this file, read every file_ms; NULL: no jack */
+static char file_path[256];
+static int file_ms = FILE_MS;
 /* mu, a leaf (held for no call out): whether it is on and what Home Assistant is told; cv wakes the thread at a switch */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv;
@@ -48,21 +70,34 @@ static int bit(const unsigned long *b, unsigned n) { return (b[n / (8 * sizeof *
 
 int jack_state_from_bits(const unsigned long *sw, unsigned nbits)
 {
-    return (SW_LINEIN_INSERT < nbits && bit(sw, SW_LINEIN_INSERT)) ||
-           (SW_JACK_PHYSICAL_INSERT < nbits && bit(sw, SW_JACK_PHYSICAL_INSERT));
+    /* any insertion switch: the device is the jack's alone (headphones, a headset's mic, line out or in, the plug) */
+    static const unsigned plug[] = { SW_HEADPHONE_INSERT, SW_MICROPHONE_INSERT, SW_LINEOUT_INSERT, SW_JACK_PHYSICAL_INSERT,
+                                     SW_LINEIN_INSERT };
+    for (size_t i = 0; i < sizeof plug / sizeof plug[0]; i++)
+        if (plug[i] < nbits && bit(sw, plug[i])) return 1;
+    return 0;
 }
 
-/* As buttons.c's: a device by path, or "name:<its name>" (EVIOCGNAME), the event number depending on the probe order */
-static int open_input(const char *spec)
+int jack_state_from_text(const char *s, size_t n)
 {
-    if (strncmp(spec, "name:", 5)) return open(spec, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    /* a whole number, then a newline or the end: 0 none, more a plug of some kind (h2w: 1 headset, 2 headphones) */
+    size_t i = 0;
+    long v = 0;
+    if (!n || s[0] < '0' || s[0] > '9') return -1;
+    for (; i < n && s[i] >= '0' && s[i] <= '9' && i < 6; i++) v = v * 10 + (s[i] - '0');
+    if (i < n && s[i] != '\n') return -1;
+    return v > 0;
+}
+
+static int open_input(void)
+{
     const char *dir = getenv("HASSMIC_INPUT_DIR");
     for (int i = 0; i < 32; i++) {
         char path[160], name[128] = "";
         snprintf(path, sizeof path, "%s/event%d", dir ? dir : "/dev/input", i);
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
-        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, spec + 5)) return fd;
+        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, INPUT_NAME)) return fd;
         close(fd);
     }
     errno = ENOENT;
@@ -76,14 +111,30 @@ static int read_switches(int fd)
     return jack_state_from_bits(sw, SW_MAX + 1);
 }
 
-static int read_fake(void)
+static int read_file(const char *path)
 {
-    char c[2] = "";
-    FILE *f = fopen(fake, "r");
-    if (!f) return -1;
-    size_t n = fread(c, 1, 1, f);
-    fclose(f);
-    return n == 1 && (c[0] == '0' || c[0] == '1') ? c[0] - '0' : -1;
+    char b[16];
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, b, sizeof b);
+    close(fd);
+    return n > 0 ? jack_state_from_text(b, (size_t)n) : -1;
+}
+
+/* A device bound to the driver: a link in its folder (but "module", the driver's own) */
+static int driver_bound(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int bound = 0;
+    struct dirent *e;
+    while (!bound && (e = readdir(d))) {
+        struct stat st;
+        if (!strcmp(e->d_name, "module")) continue;
+        bound = fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode);
+    }
+    closedir(d);
+    return bound;
 }
 
 static void probe(void)
@@ -94,21 +145,35 @@ static void probe(void)
     pthread_cond_init(&cv, &a);
     pthread_condattr_destroy(&a);
 
-    fake = getenv("HASSMIC_FAKE_JACK");
-    if (fake) { present = 1; fprintf(stderr, "audio jack: the stand-in %s\n", fake); return; }
-    if (!board.jack_input) return;
-    int fd = open_input(board.jack_input);
-    if (fd < 0) { fprintf(stderr, "audio jack: %s not found\n", board.jack_input); return; }
-    unsigned long bits[LONGS] = { 0 };
-    present = ioctl(fd, EVIOCGBIT(EV_SW, sizeof bits), bits) >= 0 && jack_state_from_bits(bits, SW_MAX + 1);
-    close(fd);
-    fprintf(stderr, "audio jack: %s\n", present ? "available" : "the device has no insertion switch");
+    const char *fake = getenv("HASSMIC_FAKE_JACK");
+    if (fake) { file = fake; file_ms = FAKE_MS; fprintf(stderr, "audio jack: the stand-in %s\n", fake); return; }
+    int fd = open_input();
+    if (fd >= 0) {
+        unsigned long bits[LONGS] = { 0 };
+        input = ioctl(fd, EVIOCGBIT(EV_SW, sizeof bits), bits) >= 0 && jack_state_from_bits(bits, SW_MAX + 1);
+        close(fd);
+    }
+    if (!input) {
+        const char *root = getenv("HASSMIC_JACK_ROOT");
+        char dir[256];
+        if (!root) root = "";
+        snprintf(dir, sizeof dir, "%s" DRIVER, root);
+        snprintf(file_path, sizeof file_path, "%s" H2W, root);
+        if (access(file_path, R_OK) == 0) file = file_path;
+        else {
+            snprintf(file_path, sizeof file_path, "%s" PLUGGED, root);
+            if (access(file_path, R_OK) == 0 && driver_bound(dir)) file = file_path;
+        }
+    }
+    if (input) fprintf(stderr, "audio jack: input device %s\n", INPUT_NAME);
+    else if (file) fprintf(stderr, "audio jack: %s\n", file);
+    else fprintf(stderr, "audio jack: none on this model\n");
 }
 
 int jack_present(void)
 {
     pthread_once(&once, probe);
-    return present;
+    return input || file;
 }
 
 int jack_enable(int set)
@@ -145,7 +210,7 @@ static void put(unsigned on, int s)
     if (tell) state = s;
     pthread_mutex_unlock(&mu);
     if (!tell) return;
-    fprintf(stderr, "audio jack: %s\n", s > 0 ? "a plug in" : s == 0 ? "no plug" : "unknown, the device is gone");
+    fprintf(stderr, "audio jack: %s\n", s > 0 ? "a plug in" : s == 0 ? "no plug" : "unknown, nothing to read it from");
     if (on_change) on_change();
 }
 
@@ -163,14 +228,15 @@ static int still(unsigned on, int ms)
     return ok;
 }
 
-/* One start's looks at the device, until it is switched off or the device goes */
+/* One start's looks, until it is switched off or the input device goes */
 static void watch(unsigned on)
 {
-    if (fake) {
-        do put(on, read_fake()); while (still(on, FAKE_MS));
+    if (!input) {
+        /* a file: one that cannot be read or says nothing known is unknown, and read again at the next look */
+        do put(on, read_file(file)); while (still(on, file_ms));
         return;
     }
-    int fd = open_input(board.jack_input);
+    int fd = open_input();
     if (fd < 0) { put(on, -1); still(on, RETRY_MS); return; }
     put(on, read_switches(fd));
     for (;;) {

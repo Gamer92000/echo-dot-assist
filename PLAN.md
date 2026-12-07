@@ -2224,21 +2224,35 @@ Run in this order. Each step says what it proves.
       down, registered once it was back; atsd restarted by hand started from 0 °C and climbed ~0.22 °C a 15 s cycle
       (accuracy 1); after a reboot 22.0 °C from the snapshot at boot+61 s, accuracy 0 at first.
       `fake_ha_esphome_features.py` (HASSMIC_FAKE_AMBTEMP, a stand-in atsd) and `make unit-ambtemp` hold it on the PC.
-- [ ] Audio jack sensor (2026-12-07, PR #286 by Mongey; `jack.c`): the 3.5 mm jack's insertion switch as Home
+- [ ] Audio jack sensor (2026-12-07, PR #286 by Mongey; `jack.c`): whether a plug is in the 3.5 mm jack, as Home
       Assistant's "Audio jack" (binary sensor, device class plug), setting `audio_jack` (Features, off by default: a new
-      entity nobody asked for otherwise; ESPHome only), where `board.jack_input` names an input device with
-      SW_JACK_PHYSICAL_INSERT or SW_LINEIN_INSERT.  laser (Echo 4 80f66d, 2026-12-07, read only): `ACCDET` is event0,
-      `SW=2080` (bits 7 and 13: those two), `/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged` 0 without a plug,
-      no `/sys/class/switch/h2w`; the contributor's two Echos listed it, "off".  The state read whole (EVIOCGSW) at
-      the start and after every batch of events; the device gone: unknown, opened again every 5 s.  The contributor's
-      first version was on by default, named it "Line out" (the jack is line in and out, the switch says line in), and
-      crashed under HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (the bits, the thread against the
-      stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
-      Open: a plug in on an Echo 4, whether the sensor turns on (both bits) and what the stock mixer, which reads
-      `accdet_plugged` and has an `EnableLineout` path, does with the sound under hassmic (stock PuffinApp set the
-      jack's mode, line in or out, through AudioManager setAuxMode; nobody does here).  Other models: the Echo Dot 3
-      reports its jack as `/sys/class/switch/h2w` (and the HAL mutes the speaker, above), no input device of this kind;
-      the Echo Dot 4's mixer has the same `accdet_plugged` path, its input devices not looked at.
+      entity nobody asked for otherwise; ESPHome only), on every model with a jack.  Every one of them has Amazon's
+      build of MediaTek's accessory detector (platform driver `Accdet_Driver`, strings of each boot image); the Echo Dot
+      5 has no jack and no such driver (only ASoC's generic jack code).  Three ways it tells, taken in this order:
+      the input device `ACCDET` with an insertion switch (laser and brownie, one kernel: events), else
+      `/sys/class/switch/h2w/state` (switch_dev_register in biscuit, radar, donut, cupcake, checkers, cronos, crown,
+      athena; 0 none, else the kind of plug; read every second), else `/sys/bus/platform/drivers/Accdet_Driver/
+      accdet_plugged` (all ten, the attribute every Dot's stock mixer reads; every second).  No board field: the kernel
+      says.  Measured: laser (Echo 4 80f66d, 2026-12-07, read only and a trial of this build): `ACCDET` is event0,
+      `SW=2080` (bits 7, SW_JACK_PHYSICAL_INSERT, and 13, SW_LINEIN_INSERT), `accdet_plugged` "0\n" (0664) without a
+      plug, `/sys/class/switch` has extcon0 only; the trial chose the input device and said "no plug"; a cable
+      in (19:34:40): "a plug in" at once, SW_JACK_PHYSICAL_INSERT set and SW_LINEIN_INSERT not (a plain plug; line in
+      is a mode stock's app chose), `accdet_plugged` 1, the kernel's "accdet_report_status jack PlugIn", and the stock
+      mixer by itself: AuxPluggedState 1, "EnableLineout", "ChangeOutput: to primary hal:lineout", OutputDeviceChanged
+      AUX (the sound to the jack as on stock, hassmic not asked); out (19:39:20): "no plug" at once, the mixer
+      "Disabling Lineout", back to the speaker.  The final build again: the input device, "no plug".  The contributor's two Echos listed it, "off".  donut: h2w said 1 with a plug in (2026-09, the speaker gain above).
+      The input device's state read whole (EVIOCGSW) at the start and after every batch of events, the device gone:
+      unknown, opened again every 5 s; a file unreadable: unknown, read again the next second.  `accdet_plugged` is a
+      driver attribute, there with the driver built in whether or not a jack is: taken only with a device bound
+      (a link in the driver's folder, `accdet` on the Echo 4).  The Echo Dot 5's ramdisk labels the h2w and
+      accdet_plugged paths (Amazon's shared policy) and its mixer names them, but its kernel has no accdet driver.  The contributor's first version was the Echo 4's alone (a board field),
+      on by default, named "Line out" (the jack is line in and out, the switch says line in), and crashed under
+      HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (bits, text, which source a kernel's files make it take,
+      the thread against the stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
+      Open: a plug in on the other models (only the Echo 4's and the Dot 3's are seen; which source the others pick,
+      and that the input devices of the mt8163/mt8167 kernels have no insertion switch, is from strings); the Echo
+      4's jack as line in (stock PuffinApp set that mode through AudioManager setAuxMode; nobody does here, so it
+      stays line out).
 - [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
       (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
       as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for

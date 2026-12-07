@@ -1,18 +1,18 @@
-/* Unit tests for the audio jack (jack.c): the switch bits (SW_LINEIN_INSERT and SW_JACK_PHYSICAL_INSERT a plug, other
- * switches not; the Echo 4's ACCDET mask), and the thread against HASSMIC_FAKE_JACK's stand-in: off by default and
- * unknown while off, a plug in and out told, the device gone (unknown) and back, switched off and on (nothing of
- * before told again). */
+/* Unit tests for the audio jack (jack.c): the switch bits (every insertion switch a plug, others not; the Echo 4's
+ * ACCDET mask), the files' text (h2w's kinds of plug, accdet_plugged), and the thread against HASSMIC_FAKE_JACK's
+ * stand-in: off by default and unknown while off, a plug in and out told, the file gone (unknown) and back, switched
+ * off and on (nothing of before told again); which source a kernel's files make it take (HASSMIC_JACK_ROOT, each case
+ * in a child of its own: the probe is once a process). */
 #include "jack.h"
-#include "board.h"
 #include <assert.h>
 #include <linux/input.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
-
-const struct board board = { 0 };           /* no device: HASSMIC_FAKE_JACK stands in */
 
 static int fails;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -49,8 +49,57 @@ static int told(int want)
     return 0;
 }
 
+/* A kernel's files under root: h2w's state, accdet_plugged, and a link in the driver's folder (NULL: none of it) */
+static void tree(const char *root, const char *h2w, const char *plugged, const char *link)
+{
+    char p[512];
+    snprintf(p, sizeof p, "mkdir -p %s/sys/class/switch/h2w %s/sys/bus/platform/drivers/Accdet_Driver %s/input", root, root, root);
+    assert(system(p) == 0);
+    if (h2w) { snprintf(p, sizeof p, "%s/sys/class/switch/h2w/state", root); FILE *f = fopen(p, "w"); fputs(h2w, f); fclose(f); }
+    if (plugged) { snprintf(p, sizeof p, "%s/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged", root); FILE *f = fopen(p, "w"); fputs(plugged, f); fclose(f); }
+    if (link) { snprintf(p, sizeof p, "%s/sys/bus/platform/drivers/Accdet_Driver/%s", root, link); assert(symlink("/nowhere", p) == 0); }
+}
+
+/* In a child: the source the probe takes under root, and what it reads: 0 none, else 1 + the state read (so 1 = present,
+ * unknown; 2 none; 3 a plug) */
+static int source(const char *h2w, const char *plugged, const char *link)
+{
+    char root[] = "/tmp/hm_jack_root_XXXXXX";
+    assert(mkdtemp(root));
+    tree(root, h2w, plugged, link);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char in[600];
+        snprintf(in, sizeof in, "%s/input", root);
+        setenv("HASSMIC_JACK_ROOT", root, 1);
+        setenv("HASSMIC_INPUT_DIR", in, 1);                 /* no ACCDET there: the files decide */
+        if (!jack_present()) _exit(0);
+        jack_enable(1);
+        jack_start(on_changed);
+        for (int i = 0; i < 300 && jack_state() < 0; i++) usleep(10000);
+        _exit(1 + (jack_state() >= 0 ? 1 + jack_state() : 0));
+    }
+    int st;
+    waitpid(pid, &st, 0);
+    char rm[64];
+    snprintf(rm, sizeof rm, "rm -rf %s", root);
+    assert(system(rm) == 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
 int main(void)
 {
+    /* which source: nothing (the Echo Dot 5); the driver's attribute alone, no device bound (a kernel with the driver and
+     * no jack) or only its module link; bound (the Echo 4's "accdet"); h2w before it (the Dot 3, the Shows) */
+    CHECK(source(NULL, NULL, NULL) == 0);
+    CHECK(source(NULL, "0\n", NULL) == 0);
+    CHECK(source(NULL, "0\n", "module") == 0);
+    CHECK(source(NULL, "0\n", "accdet") == 2);
+    CHECK(source(NULL, "1\n", "accdet") == 3);
+    CHECK(source("2\n", "0\n", "accdet") == 3);                     /* h2w taken: a plug, though accdet_plugged says none */
+    CHECK(source("0\n", NULL, NULL) == 2);
+    CHECK(source("x", NULL, NULL) == 1);                              /* there, unreadable as a state: unknown */
+
     unsigned long sw[8] = { 0 };
     CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 0);
     setbit(sw, SW_LINEIN_INSERT);
@@ -60,10 +109,30 @@ int main(void)
     CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
     CHECK(jack_state_from_bits(sw, SW_JACK_PHYSICAL_INSERT) == 0);     /* bits past nbits are not looked at */
     memset(sw, 0, sizeof sw);
-    setbit(sw, SW_MICROPHONE_INSERT);                                   /* other switches are no plug here */
-    setbit(sw, SW_HEADPHONE_INSERT);
+    setbit(sw, SW_HEADPHONE_INSERT);                                    /* any insertion switch: a plug */
+    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    memset(sw, 0, sizeof sw);
     setbit(sw, SW_LINEOUT_INSERT);
+    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    memset(sw, 0, sizeof sw);
+    setbit(sw, SW_MICROPHONE_INSERT);
+    CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
+    memset(sw, 0, sizeof sw);
+    setbit(sw, SW_LID);                                                 /* other switches are no plug */
+    setbit(sw, SW_MUTE_DEVICE);
+    setbit(sw, SW_CAMERA_LENS_COVER);
     CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 0);
+
+    CHECK(jack_state_from_text("0\n", 2) == 0);                         /* accdet_plugged, h2w: none */
+    CHECK(jack_state_from_text("1\n", 2) == 1);                         /* h2w: a headset */
+    CHECK(jack_state_from_text("2", 1) == 1);                           /* h2w: headphones */
+    CHECK(jack_state_from_text("10\n", 3) == 1);
+    CHECK(jack_state_from_text("", 0) == -1);
+    CHECK(jack_state_from_text("\n", 1) == -1);
+    CHECK(jack_state_from_text("gone", 4) == -1);
+    CHECK(jack_state_from_text("1x", 2) == -1);
+    CHECK(jack_state_from_text("-1\n", 3) == -1);
+    CHECK(jack_state_from_text("1234567\n", 8) == -1);                  /* no number of that length */
     memset(sw, 0, sizeof sw);
     sw[0] = 0x2080;                                                     /* the Echo 4's ACCDET: SW=2080 */
     CHECK(jack_state_from_bits(sw, SW_MAX + 1) == 1);
