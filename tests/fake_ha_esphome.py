@@ -27,8 +27,9 @@ async def main(e):
     mp = [e for e in entities if isinstance(e, MediaPlayerInfo)]
     check(len(mp) == 1 and len(mp[0].supported_formats) == 2 and mp[0].supported_formats[1].sample_rate == 48000,
           f"media player entity with formats: {[(f.format, f.sample_rate, int(f.purpose)) for f in mp[0].supported_formats] if mp else None}")
-    # API 1.15: the media player's features are its own from 1.11 on, the ones 1.10 implied; the capabilities from 1.15
-    check(cli.api_version == APIVersion(1, 15), f"API version {cli.api_version}")
+    # API 1.19 (esphome_api.h): the media player's features are its own from 1.11 on, the ones 1.10 implied; the
+    # capabilities from 1.15, the Sendspin pairing token's request 1.19
+    check(cli.api_version == APIVersion(1, 19), f"API version {cli.api_version}")
     old = MediaPlayerInfo().feature_flags_compat(APIVersion(1, 10))
     check(mp[0].feature_flags_compat(cli.api_version) == old, f"media player features as before 1.11: {mp[0].feature_flags_compat(cli.api_version)} = {old}")
     caps = await cli.device_capabilities_compat(info)

@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — The device page names ESPHome 2026.11.2
+
+- **Home Assistant's device page now shows "ESPHome 2026.11.2"** beside hassmic's version (issue #304; 2026.8.2
+  before). hassmic now says it speaks version 1.19 of ESPHome's protocol (1.15 before). The versions between add
+  answers for serial-port, Z-Wave and infrared/radio proxies, which an Echo does not offer and Home Assistant never asks
+  it for, and the request for Music Assistant's pairing token, which hassmic has answered since November. Nothing
+  else changes.
+
 ## 2026-12-07 — The Wi-Fi signal in Home Assistant
 
 - **Home Assistant can show how strong the Wi-Fi is at each Echo**: switch on **Wi-Fi signal** on the settings page
