@@ -100,6 +100,7 @@
 #include "sendspin.h"
 #include "radio.h"
 #include "clock.h"
+#include "tz.h"
 #include "update.h"
 #include "wifirssi.h"
 #include "ultrasound.h"
@@ -391,6 +392,40 @@ static void state_text(char *out, size_t cap, const char *s)
 }
 /* what the text sensors say (lock held); set only while they are listed, so a switch on shows nothing from before */
 static char last_heard[STATE_CHARS * 4 + 4], last_reply[STATE_CHARS * 4 + 4];
+
+/* GetTimeResponse's ParsedTimezone (field 3; api.proto, ESPHome 2026.9): offsets and rule times sint32 (zigzag), the
+ * rest uint32.  1 if it came whole: present (track_presence) and empty is UTC without summer time */
+static uint32_t pb_unzig(uint64_t v) { return (uint32_t)(v >> 1) ^ (uint32_t)-(int32_t)(v & 1); }
+static int parsed_dst(const struct pbf *m, struct tz_dst *d)
+{
+    const unsigned char *p = m->data, *end = p + m->len; struct pbf f;
+    memset(d, 0, sizeof *d);
+    while (p < end) {
+        if (!pb_next(&p, end, &f)) return 0;
+        if (f.wire != 0) continue;
+        switch (f.field) {
+        case 1: d->time = (int32_t)pb_unzig(f.v); break;
+        case 2: d->day = (uint32_t)f.v; break;
+        case 3: d->type = (uint32_t)f.v; break;
+        case 4: d->month = (uint32_t)f.v; break;
+        case 5: d->week = (uint32_t)f.v; break;
+        case 6: d->wday = (uint32_t)f.v; break;
+        }
+    }
+    return 1;
+}
+static int parsed_tz(const struct pbf *m, struct tz_rule *r)
+{
+    const unsigned char *p = m->data, *end = p + m->len; struct pbf f;
+    memset(r, 0, sizeof *r);
+    while (p < end) {
+        if (!pb_next(&p, end, &f)) return 0;
+        if (f.field == 1 && f.wire == 0) r->std = (int32_t)pb_unzig(f.v);
+        else if (f.field == 2 && f.wire == 0) r->dst = (int32_t)pb_unzig(f.v);
+        else if ((f.field == 3 || f.field == 4) && f.wire == 2 && !parsed_dst(&f, f.field == 3 ? &r->start : &r->end)) return 0;
+    }
+    return 1;
+}
 
 /* Home Assistant's time as an offset to now_ms (GET_TIME_RESP): "Next timer" is a time of day, and the Echo's own clock
  * is wrong until root has set it from that answer (clock.c), then jumps, or never set where the link has no key (the
@@ -2042,12 +2077,16 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         core_plugin_held_flush();       /* `synced` events that waited for a link of Home Assistant's (core.h) */
         ask_time(c, 1); break;
     case GET_TIME_RESP: {
-        uint32_t epoch = 0; char tz[128] = "";
+        uint32_t epoch = 0; char tz[128] = ""; struct tz_rule rule; int parsed = 0, names = 1;
         while (pb_next(&p, end, &f)) {
             if (f.field == 1 && f.wire == 5) epoch = (uint32_t)f.v;
             else if (f.field == 2 && f.wire == 2) pbf_str(&f, tz, sizeof tz);
+            else if (f.field == 3 && f.wire == 2) parsed = parsed_tz(&f, &rule);
         }
-        if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz); }
+        /* field 2, the rule as text, is what the zone is found by; field 3 (the same as numbers, no names) only where
+         * it is missing: ESPHome deprecated 2 in 2026.9, aioesphomeapi 46 still sends both (tz.c) */
+        if (!tz[0] && parsed && tz_posix(&rule, tz, sizeof tz)) names = 0;
+        if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz, names); }
         if (c >= 0 && epoch && ha_time(epoch) && core_timer_next(NULL, 0, NULL, NULL)) send_setting(KEY_NEXT_TIMER);
         if (c >= 0 && clients[c].keyed && tz[0]) screen_tz(tz);
     } break;

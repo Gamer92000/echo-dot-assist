@@ -9,6 +9,11 @@ What changed for people using the Echo, newest first. Details and measurements a
   answers for serial-port, Z-Wave and infrared/radio proxies, which an Echo does not offer and Home Assistant never asks
   it for, and the request for Music Assistant's pairing token, which hassmic has answered since November. Nothing
   else changes.
+- **The Echo keeps finding its time zone should Home Assistant stop sending it as text.** ESPHome 2026.9 marked the
+  text form of the time zone as outdated in favour of a form in numbers; Home Assistant sends both today. Where only the
+  numbers come, the Echo takes those: within the country of Home Assistant's home (or the Wi-Fi's) it finds the same
+  zone as before; without either it can guess wrong more often (London and Lisbon look alike in numbers), which only
+  shows in the zone's name, never in the time.
 
 ## 2026-12-07 — The Wi-Fi signal in Home Assistant
 

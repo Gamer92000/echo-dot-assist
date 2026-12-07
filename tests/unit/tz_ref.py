@@ -2,7 +2,9 @@
 index, the TZif files as they are), then for every zone's rule (the POSIX TZ string Home Assistant sends,
 aioesphomeapi's timezone.py) the zone tz_lookup finds must have that very rule, and be one zone.tab lists; the zone
 set is kept when it has it;
-a rule no zone has finds none; a file that is not bionic's finds none."""
+a rule no zone has finds none; a file that is not bionic's finds none.  Field 3 of GetTimeResponse, the rule as numbers:
+tz_parse against aioesphomeapi's parse_posix_tz, tz_posix's string the same clock for glibc, and the lookup by numbers
+the zone the text finds wherever the country is known."""
 import os, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from tzdata_file import build
@@ -82,5 +84,55 @@ check(look("CET-1CEST,M3.5.0,M10.5.0/3") == "A" * 40, "a name of all 40 bytes, n
 long_rule = b"X" * 200
 make([(b"Europe/Long", None, tzif(long_rule))])
 check(look(long_rule.decode()) == "-", "a footer longer than tz.c reads: no match")
+
+# ---- GetTimeResponse field 3 (ParsedTimezone): the rule as numbers, as aioesphomeapi makes it of the string
+from aioesphomeapi.posix_tz import parse_posix_tz
+import time
+zones, zonetab, blob = build(path)
+def pyparsed(r):
+    try: t = parse_posix_tz(r)
+    except ValueError: return None
+    d = lambda x: (int(x.type), x.time_seconds, x.day, x.month, x.week, x.day_of_week)
+    return (t.std_offset_seconds, t.dst_offset_seconds) + d(t.dst_start) + d(t.dst_end)
+def cparsed(rs):
+    out = subprocess.run([tz_test, "-p"] + rs, capture_output=True, text=True, check=True).stdout.splitlines()
+    return [None if l == "-" else (tuple(int(x) for x in l.split()[:14]), l.split()[14]) for l in out]
+def same(a, b):                                       # tz_rule_eq: no summer time, its offset aside
+    if a is None or b is None: return a is b
+    if a[0] != b[0] or (a[2] != 0) != (b[2] != 0): return False
+    return a[2] == 0 or a == b
+edge = ["CET-1CEST,M3.5.0,M10.5.0/3", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", "EST5EDT,J60,300/1:30", "IST-5:30", "<+0545>-5:45",
+        "XX5", "CET-1,", "CET", "CET-1CEST", "CET-1CEST,M3.5.0", "CET-1CEST,M13.1.0,M10.5.0", "CET-1CEST,J0,J5", "EST5EDT4:30,M3.2.0,M11.1.0",
+        "<+00>0", "UTC0", "<-03>3 trailing", "EST+5EDT,M3.2.0/2:00:00,M11.1.0/02:00", "AAA25:59:59", "<x", ""]
+rules = sorted({rule(n) for n in zones if rule(n)})
+allr = rules + edge
+got = cparsed(allr)
+bad = [(r, g and g[0], pyparsed(r)) for r, g in zip(allr, got) if (g and g[0]) != pyparsed(r)]
+check(not bad, f"tz_parse = aioesphomeapi's parse_posix_tz on {len(rules)} zones' rules and {len(edge)} others {bad[:3]}")
+# tz_posix's string: the same numbers again, and the same clock for glibc through two years
+made = {r: g[1] for r, g in zip(allr, got) if g and g[1] != "-"}
+bad = [(r, m) for r, m in made.items() if not same(pyparsed(m), pyparsed(r))]
+check(not bad and all(r in made for r in rules), f"tz_posix of each: parsed again, the same rule {bad[:3]}")
+def offsets(tzs):
+    os.environ["TZ"] = tzs; time.tzset()
+    return [time.localtime(t).tm_gmtoff for t in range(1767225600, 1767225600 + 2 * 366 * 86400, 6 * 3600)]
+bad = [(r, made[r]) for r in rules if offsets(r) != offsets(made[r])]
+os.environ.pop("TZ"); time.tzset()
+check(not bad, f"tz_posix of each zone's rule: glibc's clock the same every 6 h through 2026 and 2027 {bad[:3]}")
+lookn = lambda posix, cur=None, cc=None: (lambda o: (o[0], o[1]) if len(o) == 2 else ("-", None))(
+    subprocess.run([tz_test, "-n", path, posix, cur or ""] + ([cc] if cc else []), capture_output=True, text=True, check=True).stdout.split())
+bad = [(r, z) for r in rules if (z := lookn(made[r])[0]) == "-" or not same(pyparsed(rule(z)), pyparsed(r))]
+check(not bad, f"by numbers: each of {len(rules)} rules finds a zone with that rule's numbers {bad[:3]}")
+# within the country, the numbers find the zone the text finds (that is what the names told apart: other countries)
+diff = [(cc, z, found(rule(z), None, cc)[0], lookn(made[rule(z)], None, cc)[0]) for cc, _, z, *_ in tab if z in zones and rule(z)
+        if found(rule(z), None, cc) != lookn(made[rule(z)], None, cc)]
+check(not diff, f"every zone.tab country, every rule of its zones: by numbers the zone the text finds {diff[:3]}")
+check(lookn(made[rule("Europe/London")], None, "GB") == ("Europe/London", "country") and
+      lookn(made[rule("Europe/London")], None, "PT") == ("Europe/Lisbon", "country"), "GMT0BST and WET0WEST as numbers: the country tells")
+check(lookn(made[rule("Europe/Berlin")], "Europe/Berlin") == ("Europe/Berlin", "kept"), "by numbers: the zone set kept")
+hk = rule("Asia/Hong_Kong")
+check(found(made[hk])[0] != "Asia/Hong_Kong" and lookn(made[hk], None, "HK")[0] == "Asia/Hong_Kong",
+      f"names 1 takes the numeric names as text ({found(made[hk])[0]}); names 0 by the numbers: HKT-8 in HK")
+check(lookn("XX5")[0] == "-" and lookn("<+1245>-12:45")[0] == "-", "by numbers: a rule that does not parse, or no zone has: none")
 os.unlink(path)
 sys.exit(1 if fails else 0)
