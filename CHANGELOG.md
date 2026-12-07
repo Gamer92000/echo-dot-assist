@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
+
+- **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
+  a binary sensor in Home Assistant that is on while a plug is in the jack and off while none is, for automations such as moving the music to another
+  speaker when the cable comes out. It only reports: with a plug in the Echo plays through the jack, as it always has. Contributed by Mongey.
+
 ## 2026-12-07 — The room's temperature in Home Assistant (Echo 4, Echo Dot 5)
 
 - **Ambient temperature** (pull request #287, Features, off by default): on the Echo 4 and the Echo Dot 5 a
