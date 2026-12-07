@@ -28,11 +28,12 @@ DEST=$OUT
 
 # locale [word]: acoustic model, dictionary, spelling (G2P) model
 models() {
-    # "alexa" for British English (and en-AU) from the US dictionary: with english_uk_mfa's pronunciations the aligner
-    # put the word's end early and left its tail in ("so", "sir" ahead of the command; issue #164).  Corpus
+    # "alexa" for British English (en-AU takes en-GB's files) from the US dictionary: english_uk_mfa has it as
+    # "a l ɛ ɡ z", without the last vowel, so the aligner put the word's end before "-xa" and left that in ("so", "sir"
+    # ahead of the command; PR #312, the German "Ja" of issue #164 is another matter).  Corpus
     # (tools/wakealign/corpus_eval.py, 2026-12-05), the en-GB and en-AU voices' 76 Alexas: right 23 -> 64, tail left in
     # 44 -> 5, command cut 9 -> 7; their other words 99 -> 102 right (the adaptation they share); nothing else changed
-    case "$1:$2" in en-GB:alexa|en-AU:alexa) echo english_mfa english_us_mfa english_us_mfa; return;; esac
+    case "$1:$2" in en-GB:alexa) echo english_mfa english_us_mfa english_us_mfa; return;; esac
     case "$1" in
     de-DE) echo german_mfa german_mfa german_mfa;;
     en-US|en-CA) echo english_mfa english_us_mfa english_us_mfa;;
