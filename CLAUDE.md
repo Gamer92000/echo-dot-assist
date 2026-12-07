@@ -56,7 +56,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                                    #   reduction, LEDs, light sensor
 .venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion,
                                                    #   ultrasound motion (HASSMIC_FAKE_ULTRASOUND), Wi-Fi signal
-                                                   #   (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS)
+                                                   #   (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS), ambient temperature
+                                                   #   (HASSMIC_FAKE_AMBTEMP: a stand-in atsd, HASSMIC_AMBTEMP_TIMES)
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart

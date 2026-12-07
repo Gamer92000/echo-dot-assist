@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — The room's temperature in Home Assistant (Echo 4, Echo Dot 5)
+
+- **Ambient temperature** (pull request #287, Features, off by default): on the Echo 4 and the Echo Dot 5 a
+  temperature sensor in Home Assistant, in °C, from Amazon's own temperature service, which takes the Echo's own warmth
+  out of what the sensor on its top board reads. It changes slowly, as a room does, and carries on by itself after a
+  restart of that service.
+
 ## 2026-12-07 — British English: no more "so" in front of the command
 
 - **With "Alexa" and British or Australian English as the language you speak, the end of the wake word no longer

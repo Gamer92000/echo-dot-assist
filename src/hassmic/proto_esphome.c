@@ -104,6 +104,7 @@
 #include "update.h"
 #include "wifirssi.h"
 #include "ultrasound.h"
+#include "ambtemp.h"
 #include "wifimotion.h"
 #include "net.h"
 #include "netio.h"
@@ -172,7 +173,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL };
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -498,6 +499,9 @@ static void send_setting(int key)       /* lock held */
     case KEY_ULTRASOUND_SENS:
         if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_sensitivity(-1)]); send_state(SELECT_STATE, &b); }
         break;
+    case KEY_AMBIENT_TEMP:              /* unknown while switched off or before first reading */
+        if (ambtemp_present()) { float c = ambtemp_celsius(); pb_float(&b, 2, isnan(c) ? 0.0f : c); pb_uint(&b, 3, isnan(c)); send_state(SENSOR_STATE, &b); }
+        break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
@@ -760,6 +764,7 @@ static int listed(int key)
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
     case KEY_WIFI_SIGNAL: return wifirssi_present() && settings_on("wifi_signal");
     case KEY_ULTRASOUND_MOTION: case KEY_ULTRASOUND_RANGE: case KEY_ULTRASOUND_SENS: return ultrasound_present() && settings_on("ultrasound_motion");
+    case KEY_AMBIENT_TEMP: return ambtemp_present() && settings_on("ambient_temperature");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -969,6 +974,12 @@ static void send_setting_entities(void)
           pb_str(&b, 3, "Ultrasound detection sensitivity"); pb_str(&b, 5, "mdi:tune");
           for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
           pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+    }
+    /* Ambient room temperature (ambtemp.c): Echo 4th gen's atsd/AMBTEMP virtual sensor */
+    if (listed(KEY_AMBIENT_TEMP)) {
+        PB(b, 192); pb_str(&b, 1, "ambient_temperature"); pb_fixed32(&b, 2, KEY_AMBIENT_TEMP);
+        pb_str(&b, 3, "Ambient temperature"); pb_str(&b, 5, "mdi:thermometer"); pb_str(&b, 6, "°C");
+        pb_uint(&b, 7, 1); pb_str(&b, 9, "temperature"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b);
     }
     /* The wake word engine is a plugin (plugin.h) and does not listen: it is missing and Amazon's wake word stands in,
      * or it is installed and down and no wake word is heard at all.  For an automation that tells someone: an Echo on
@@ -1602,6 +1613,7 @@ static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
 static void wifirssi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_SIGNAL); pthread_mutex_unlock(&core_lock); }
 static void ultrasound_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ULTRASOUND_MOTION); pthread_mutex_unlock(&core_lock); }
+static void ambtemp_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_AMBIENT_TEMP); pthread_mutex_unlock(&core_lock); }
 static void update_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_UPDATE); pthread_mutex_unlock(&core_lock); }
 
 static const struct ble_handler ble_handler = {
@@ -2015,6 +2027,7 @@ static void send_all_settings(void)
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);
         for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
+        send_setting(KEY_AMBIENT_TEMP);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
@@ -2313,7 +2326,7 @@ static void serve(int fd)
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
                                        adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
-                                       ultrasound_start(ultrasound_changed); update_start(update_changed);
+                                       ultrasound_start(ultrasound_changed); ambtemp_start(ambtemp_changed); update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
     if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }

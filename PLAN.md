@@ -2197,6 +2197,33 @@ Run in this order. Each step says what it proves.
       `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
       (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
       nothing).
+- [x] Ambient temperature through Amazon's atsd (2026-12-07, PR #287 by Mongey; `ambtemp.c`): atsd (init's, user
+      `ats`, at `sys.boot_completed`) reads the top board's TMP112 (2-004b) or AS6200 (2-0048), the thermistors and the
+      load every 15 s and runs `/system/etc/atsd/atsd_model.tflite`; hassmic is its client through
+      `libambienttemp.so` (AIPC service 204), as `libambtempsensor.so` in ace_sensorsd is (the "AMBTEMP" virtual
+      sensor, stream 0x0a, every 300 s: the contributor's first version used both, now atsd's own library only, so
+      ultrasound.c stays the one owner of the ace_sensors library, which it deinits after an ace_sensorsd restart).
+      From the library's code (laser): `ATS_RegisterClient(cbs, const double *threshold)` -2 NULL, -3 registered
+      already (one client a process), -4 no connection, `on_registered(status, id, double temp, accuracy)` called
+      before it returns; Deregister/GetCurrentTemperature -5 when not registered; Deregister closes the connection
+      only when its RPC worked (else `ats_rpc_deinit`, exported).  atsd's connection lost: the library's handler deinits
+      and registers again after 5 s with the callbacks it kept; if atsd is not back then, -5 from then on and the
+      worker registers again.  Echo 4 80f66d (2026-12-07, a trial of this build): registered, 24.3 °C, no denial
+      for atsd; `stop atsd`/`start atsd` (12 s): "server 204 is down", a poll in that time failed -21 (not -5), AIPC
+      connected again by itself and calls worked, but nothing registered us again (no on_registered, no callbacks):
+      the first answer after a failed call now registers anew (`ats_rpc_deinit`, register); a restart between two
+      polls is seen by no call, the 30 s polls carry on.  atsd restarted by hand starts from 0 °C and climbs 0.0625 °C
+      per 15 s cycle, accuracy 1 (1.3 °C after 5 min); after a reboot it reads `/data/atsd/snapshot` (22.6 °C at
+      boot+67 s; accuracy 0 until the clock is set, then 1): what atsd says is shown.  In the firmware: laser, cannoli (atsd, both libraries); donut, biscuit, radar, brownie
+      have `libambienttemp.so` without atsd: the feature goes by `/system/bin/atsd`.  laser: the contributor's two
+      Echos, 24.26 and 24.20 °C in Home Assistant, with `atsd` in laser's sepolicy connectto list (not checked whether
+      it is needed: the callbacks may come over hassmic's own connection, as ultrasound's do).  Echo Dot 5 fc66a9
+      (cannoli, 2026-12-07, a trial of this build, enforcing, no rule added): registered, 24.3 °C as atsd's log, no
+      denial.  Its `libambienttemp.so` is another build than laser's (atsd the same file) and acts otherwise on
+      `stop atsd`: a poll failed -1, the next -5 (the registration dropped), "registering again", -4 while atsd was
+      down, registered once it was back; atsd restarted by hand started from 0 °C and climbed ~0.22 °C a 15 s cycle
+      (accuracy 1); after a reboot 22.0 °C from the snapshot at boot+61 s, accuracy 0 at first.
+      `fake_ha_esphome_features.py` (HASSMIC_FAKE_AMBTEMP, a stand-in atsd) and `make unit-ambtemp` hold it on the PC.
 - [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
       (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
       as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for
