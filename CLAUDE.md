@@ -1402,7 +1402,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   Time zone: GetTimeResponse field 2 (a POSIX TZ string, aioesphomeapi's `timezone.py`; HA keeps the name; deprecated
   by ESPHome 2026.9 for field 3, ParsedTimezone, the same rule as numbers without names, which aioesphomeapi sends
   beside it: taken only where field 2 is missing, `proto_esphome.c` `parsed_tz` -> `tz_posix` (numeric names) and
-  `tz_lookup` with `names` 0, by `tz_parse`/`tz_rule_eq`, posix_tz.py's port, held to it by `tests/unit/tz_ref.py`) ->
+  `tz_lookup` with `names` 0, by `tz_parse`/`tz_rule_eq`, posix_tz.py's port, held to it by `tests/unit/tz_ref.py`;
+  field 2 too where no zone has its text: Ireland's IST-1GMT0 is the Echos' GMT0IST, `tz_rule_eq` takes it swapped) ->
   `clock_zone_from_ha` (with `core_lock` held: hands the rule to a thread of its own, `zone_thread`) -> `tz.c` `tz_lookup`: a zone of bionic's one-file `tzdata` whose TZif footer is that rule (a
   country's first by area, then zone.tab order: the country of Home Assistant's home, `zone.home`'s latitude/longitude
   subscribed on keyed links (`proto_esphome.c` `home_subscribe`, no permission needed; `clock_home`; 0,0 = never set)

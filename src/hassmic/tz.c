@@ -24,7 +24,7 @@
  * ESPHome 2026.9 deprecated field 2 for field 3, ParsedTimezone: the same rule as numbers, which aioesphomeapi makes of
  * the string (posix_tz.py) and sends beside it.  Should a Home Assistant send field 3 alone, the Echo takes that
  * (proto_esphome.c): tz_posix writes it as a rule with numeric names, and the lookup compares each zone's rule by its
- * numbers (tz_parse, tz_rule_eq).  The abbreviations are lost, and with them what told some zones apart (London's
+ * numbers (tz_parse, tz_rule_eq); Home Assistant's text too, where no zone has it as text (Ireland's, tz_rule_eq).  The abbreviations are lost, and with them what told some zones apart (London's
  * GMT0BST from Lisbon's WET0WEST, Perth's AWST-8 from Hong Kong's HKT-8: 88 rules of zone1970.tab's zones are 63 as
  * numbers, tzdata 2026f): within a country the zone is the same, without one the guess is wider.
  */
@@ -170,14 +170,20 @@ static int dst_eq(const struct tz_dst *a, const struct tz_dst *b)
     return a->type == TZ_DST_MWD ? a->month == b->month && a->week == b->week && a->wday == b->wday : a->day == b->day;
 }
 
+/* Also the same clock written the other way round: Ireland's IST-1GMT0,M10.5.0,M3.5.0/1 (tzdata's main form, "winter
+ * time" as the summer one: Python's tzdata, so what Home Assistant sends) is GMT0IST,M3.5.0/1,M10.5.0 (the rearguard
+ * form, every Echo's bionic data).  A start's time is in the time before it and an end's in the time it ends, so with
+ * the two offsets and the two rules exchanged the times stay as they are */
 int tz_rule_eq(const struct tz_rule *a, const struct tz_rule *b)
 {
     int sa = a->start.type != TZ_DST_NONE, sb = b->start.type != TZ_DST_NONE;
-    if (a->std != b->std || sa != sb) return 0;
-    return !sa || (a->dst == b->dst && dst_eq(&a->start, &b->start) && dst_eq(&a->end, &b->end));
+    if (sa != sb) return 0;
+    if (!sa) return a->std == b->std;
+    return (a->std == b->std && a->dst == b->dst && dst_eq(&a->start, &b->start) && dst_eq(&a->end, &b->end)) ||
+           (a->std == b->dst && a->dst == b->std && dst_eq(&a->start, &b->end) && dst_eq(&a->end, &b->start));
 }
 
-static int dst_ok(const struct tz_dst *d)               /* what tz_parse would have taken (RFC 8536: times within +-167 h) */
+static int dst_ok(const struct tz_dst *d)               /* a rule tz_parse takes, its time within RFC 8536's +-167 h */
 {
     if (d->time > 167 * 3600 + 3599 || d->time < -(167 * 3600 + 3599)) return 0;
     switch (d->type) {
@@ -240,7 +246,10 @@ int tz_posix(const struct tz_rule *r, char *out, size_t cap)
 int tz_lookup(const char *path, const char *posix, int names, const char *cur, const char *country, char *out, size_t cap, int *how)
 {
     struct tz_rule want, got;
-    if (!names && !tz_parse(posix, &want)) return 0;
+    /* by text first where the text is Home Assistant's; by numbers where it is not, and where no zone has that text:
+     * Python's tzdata (aioesphomeapi's timezone.py) and the Echos' bionic data write Ireland's rule two ways */
+    int by_text = names, numbers = tz_parse(posix, &want);
+    if (!names && !numbers) return 0;
     unsigned char h[24], e[ENTRY_LEN];
     char f[FOOTER_MAX + 1], best[NAME_LEN + 1] = "", ccbest[NAME_LEN + 1] = "", name[NAME_LEN + 1];
     int best_rank = 999, cc_line = -1, cc_rank = 999, found = 0, has_cur = 0, cur_in = 0;
@@ -258,13 +267,14 @@ int tz_lookup(const char *path, const char *posix, int names, const char *cur, c
         tab[n] = 0;
         if (!n) { free(tab); tab = NULL; }
     }                                                   /* none (or absurd): area order alone */
+again:
     for (uint32_t at = idx; at < data; at += ENTRY_LEN) {
         if (fseek(fp, (long)at, SEEK_SET) || fread(e, 1, sizeof e, fp) != sizeof e) break;
         memcpy(name, e, NAME_LEN); name[NAME_LEN] = 0;
         uint32_t start = be32(e + NAME_LEN), len = be32(e + NAME_LEN + 4);
         if (!name[0] || start > zt - data || len > zt - data - start) continue;
         if (!footer(fp, (long)(data + start), len, f)) continue;
-        if (names ? strcmp(f, posix) != 0 : !tz_parse(f, &got) || !tz_rule_eq(&got, &want)) continue;
+        if (by_text ? strcmp(f, posix) != 0 : !tz_parse(f, &got) || !tz_rule_eq(&got, &want)) continue;
         found = 1;
         int cl = cc && tab ? country_line(tab, cc, name) : -1, r = rank(tab, name);
         if (cur && !strcmp(name, cur)) { has_cur = 1; cur_in = cl >= 0; }
@@ -273,6 +283,7 @@ int tz_lookup(const char *path, const char *posix, int names, const char *cur, c
         if (cl >= 0 && (cc_line < 0 || r < cc_rank || (r == cc_rank && cl < cc_line))) { cc_line = cl; cc_rank = r; snprintf(ccbest, sizeof ccbest, "%s", name); }
         if (r < best_rank) { best_rank = r; snprintf(best, sizeof best, "%s", name); }
     }
+    if (!found && by_text && numbers) { by_text = 0; goto again; }
     fclose(fp); free(tab);
     if (!found) return 0;
     int h_ = TZ_GUESS;

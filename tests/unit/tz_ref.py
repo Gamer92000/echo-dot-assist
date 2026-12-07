@@ -21,6 +21,8 @@ def found(posix, cur=None, cc=None):
     out = subprocess.run([tz_test, path, posix, cur or ""] + ([cc] if cc else []), capture_output=True, text=True, check=True).stdout.split()
     return (out[0], out[1]) if len(out) == 2 else ("-", None)
 look = lambda posix, cur=None, cc=None: found(posix, cur, cc)[0]
+lookn = lambda posix, cur=None, cc=None: (lambda o: (o[0], o[1]) if len(o) == 2 else ("-", None))(
+    subprocess.run([tz_test, "-n", path, posix, cur or ""] + ([cc] if cc else []), capture_output=True, text=True, check=True).stdout.split())
 
 fails = 0
 def check(ok, what):
@@ -48,6 +50,7 @@ check(found(rule("Europe/Berlin"), None, "US") == ("Europe/Amsterdam", "guess"),
 check(found(rule("Europe/Berlin"), "Europe/Paris", "US") == ("Europe/Paris", "kept"), "and the zone set kept then")
 check(look(rule("America/Regina"), None, "MX") == "America/Mexico_City", "CST6 in Mexico: America/Mexico_City")
 check(look(rule("America/Regina"), None, "CA") == "America/Regina", "CST6 in Canada: America/Regina")
+check(found("XYZ5ABC,M3.2.0,M11.1.0", None, "US") == ("America/New_York", "country"), "no zone has the text: by its numbers, US Eastern's")
 check(look(rule("Australia/Sydney"), None, "AU").startswith("Australia/"), f"AU with Sydney's rule: an Australia/ zone, not Antarctica/Macquarie ({look(rule('Australia/Sydney'), None, 'AU')})")
 check(look(rule("America/Argentina/Buenos_Aires"), None, "AR") == "America/Argentina/Buenos_Aires", "<-03>3 in Argentina")
 check(look(rule("America/Sao_Paulo"), None, "BR") in ("America/Belem", "America/Fortaleza", "America/Sao_Paulo"), f"<-03>3 in Brazil: {look(rule('America/Sao_Paulo'), None, 'BR')}")
@@ -60,7 +63,7 @@ check(not wrong, f"every zone.tab country, every rule of its zones: a zone of th
 open(path, "wb").write(blob[:-len(zonetab)])
 check(look(rule("Europe/Berlin")) == "Europe/Amsterdam", "without zone.tab: area order alone")
 check(found(rule("Europe/Berlin"), None, "DE") == ("Europe/Amsterdam", "guess"), "without zone.tab: no country either")
-check(look("XYZ5ABC,M3.2.0,M11.1.0") == "-", "a rule no zone has: none")
+check(look("XYZ5:17ABC,M3.2.0,M11.1.0") == "-", "a rule no zone has: none")
 open(path, "wb").write(b"not tzdata" + blob[10:])
 check(look(rule("Europe/Berlin")) == "-", "not bionic's file: none")
 
@@ -75,6 +78,11 @@ def make(entries, misalign=0):
 tzif = lambda r: b"TZif2" + b"\0" * 40 + b"\n" + r + b"\n"
 make([(b"Europe/Berlin", None, tzif(b"CET-1CEST,M3.5.0,M10.5.0/3"))])
 check(look("CET-1CEST,M3.5.0,M10.5.0/3") == "Europe/Berlin", "hand-made file: found")
+# Ireland: Python's tzdata (what Home Assistant sends) has the main form, every Echo's bionic data the rearguard one
+make([(b"Europe/Dublin", None, tzif(b"GMT0IST,M3.5.0/1,M10.5.0")), (b"Europe/London", None, tzif(b"GMT0BST,M3.5.0/1,M10.5.0"))])
+check(look("IST-1GMT0,M10.5.0,M3.5.0/1") == "Europe/Dublin", "Ireland's main form finds the rearguard zone (by numbers, swapped)")
+check(lookn("<+01>-1<+00>0,M10.5.0,M3.5.0/1")[0] == "Europe/Dublin", "and as field 3's numbers")
+check(look("IST-1GMT0,M10.5.0,M3.5.0/2") == "-", "swapped with another time: none")
 make([(b"Europe/Berlin", None, tzif(b"CET-1CEST,M3.5.0,M10.5.0/3"))], misalign=4)
 check(look("CET-1CEST,M3.5.0,M10.5.0/3") == "-", "an index that is not whole entries: none")
 make([(b"Europe/Berlin", 1 << 30, tzif(b"CET-1CEST,M3.5.0,M10.5.0/3"))])
@@ -97,10 +105,11 @@ def pyparsed(r):
 def cparsed(rs):
     out = subprocess.run([tz_test, "-p"] + rs, capture_output=True, text=True, check=True).stdout.splitlines()
     return [None if l == "-" else (tuple(int(x) for x in l.split()[:14]), l.split()[14]) for l in out]
-def same(a, b):                                       # tz_rule_eq: no summer time, its offset aside
+def same(a, b):                                       # tz_rule_eq: no summer time, its offset aside; or swapped
     if a is None or b is None: return a is b
-    if a[0] != b[0] or (a[2] != 0) != (b[2] != 0): return False
-    return a[2] == 0 or a == b
+    if (a[2] != 0) != (b[2] != 0): return False
+    if a[2] == 0: return a[0] == b[0]
+    return a == b or (a[0], a[1]) == (b[1], b[0]) and a[2:8] == b[8:14] and a[8:14] == b[2:8]
 edge = ["CET-1CEST,M3.5.0,M10.5.0/3", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", "EST5EDT,J60,300/1:30", "IST-5:30", "<+0545>-5:45",
         "XX5", "CET-1,", "CET", "CET-1CEST", "CET-1CEST,M3.5.0", "CET-1CEST,M13.1.0,M10.5.0", "CET-1CEST,J0,J5", "EST5EDT4:30,M3.2.0,M11.1.0",
         "<+00>0", "UTC0", "<-03>3 trailing", "EST+5EDT,M3.2.0/2:00:00,M11.1.0/02:00", "AAA25:59:59", "<x", ""]
@@ -119,8 +128,6 @@ def offsets(tzs):
 bad = [(r, made[r]) for r in rules if offsets(r) != offsets(made[r])]
 os.environ.pop("TZ"); time.tzset()
 check(not bad, f"tz_posix of each zone's rule: glibc's clock the same every 6 h through 2026 and 2027 {bad[:3]}")
-lookn = lambda posix, cur=None, cc=None: (lambda o: (o[0], o[1]) if len(o) == 2 else ("-", None))(
-    subprocess.run([tz_test, "-n", path, posix, cur or ""] + ([cc] if cc else []), capture_output=True, text=True, check=True).stdout.split())
 bad = [(r, z) for r in rules if (z := lookn(made[r])[0]) == "-" or not same(pyparsed(rule(z)), pyparsed(r))]
 check(not bad, f"by numbers: each of {len(rules)} rules finds a zone with that rule's numbers {bad[:3]}")
 # within the country, the numbers find the zone the text finds (that is what the names told apart: other countries)

@@ -395,7 +395,7 @@ static char last_heard[STATE_CHARS * 4 + 4], last_reply[STATE_CHARS * 4 + 4];
 
 /* GetTimeResponse's ParsedTimezone (field 3; api.proto, ESPHome 2026.9): offsets and rule times sint32 (zigzag), the
  * rest uint32.  1 if it came whole: present (track_presence) and empty is UTC without summer time */
-static uint32_t pb_unzig(uint64_t v) { return (uint32_t)(v >> 1) ^ (uint32_t)-(int32_t)(v & 1); }
+static uint32_t pb_unzig(uint64_t v) { uint32_t u = (uint32_t)v; return u >> 1 ^ (uint32_t)-(int32_t)(u & 1); }   /* sint32: its low 32 bits, as protobuf */
 static int parsed_dst(const struct pbf *m, struct tz_dst *d)
 {
     const unsigned char *p = m->data, *end = p + m->len; struct pbf f;

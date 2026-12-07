@@ -14,6 +14,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   numbers come, the Echo takes those: within the country of Home Assistant's home (or the Wi-Fi's) it finds the same
   zone as before; without either it can guess wrong more often (London and Lisbon look alike in numbers), which only
   shows in the zone's name, never in the time.
+- **Ireland: the Echo now finds its time zone, Europe/Dublin.** Home Assistant writes Ireland's rule one way round
+  (Irish summer time as the standard), the Echo's own time zone data the other; the Echo matched neither, kept the
+  right time but no zone name, and so no language from it. Any rule the Echo finds no zone for by its text is now
+  also compared by its numbers.
 
 ## 2026-12-07 — The Wi-Fi signal in Home Assistant
 
