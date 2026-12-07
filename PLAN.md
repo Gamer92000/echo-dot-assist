@@ -701,6 +701,20 @@ Run in this order. Each step says what it proves.
       commands alone, opening the request: heard and ended within 3 s without the silence 87 %, with 800 ms 97 %
       (under 0.4 s 17 -> 57 %, 0.4-0.8 s 63 -> 93 %). The rest are too short for HA's 0.3 s of speech before a
       command starts; with the wake word in the request (wake_word_in_request) 334 of 335 commands under 0.6 s.
+      British English "alexa" (2026-12-05, PR #312; a Dot 3, en-GB, HA Cloud STT: "So relax 100.", "Sir, relax 100.",
+      "So what's the time?", 2 of 5 requests in one breath with the wake sound off). On the corpus the en-GB and en-AU
+      voices' Alexas were 23 of 76 right, 44 with the tail left in (en-gb-f-elderly 22 of 26, 340 ms of it: the whole
+      "-xa"; the US voices 0-3 of 25): english_uk_mfa's dictionary has "alexa" as "a l ɛ ɡ z", no last vowel, so the
+      aligner's word ended before "-xa" (the German "Ja" of issue #164 is not this). alexa-en-GB.wa (english_uk_mfa
+      dictionary and G2P) against alexa-en-US.wa (english_us_mfa) on the same voices: right 23 -> 64, tail 44 -> 5, cut
+      9 -> 7; their other Amazon words with en-US's files got worse (tail 14 -> 31), so only "alexa" changes
+      (`tools/wakealign/build.sh` `models`): all 4586 73.7 -> 74.6 %, the 4200 requests of other voices the same to the
+      sample, the en-GB/en-AU voices' other words 99 -> 102 right (the speaker adaptation they share). Measured with
+      corpus_eval.py's Pryon ends taken from the published docs/wake-word-end/corpus.jsonl (no firmware on that PC); the
+      published run came out again request for request (4586 of 4586) before the change; alexa-en-GB.wa remade by
+      build.sh with MFA 3.4.3 (2026-12-07) came out byte for byte. Tighter bounds on how far before Pryon's end the
+      aligner may put it (align_near, 400 ms) tried and dropped: 100 ms took en-US Alexa 65.8 -> 69.0 % but all 73.7 ->
+      70.8 %.
 - [~] Silence ahead of each request (2026-10-29, issue #80, PR #71; PC).
       HA's VAD (assist_pipeline MicroVadSpeexEnhancer, pymicro-vad 1.0.1, HA 2026.10.1) is a new one per run:
       `Process10ms` gives -1 for chunks 0-75 (from zeros: first value at chunk 76), the segmenter takes -1 as 0 and

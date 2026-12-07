@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — British English: no more "so" in front of the command
+
+- **With "Alexa" and British or Australian English as the language you speak, the end of the wake word no longer
+  reaches speech-to-text** (pull request #312). About one request in four came out as "So set a timer…" or "Sir,
+  relax…": the Echo put the end of "Alexa" too early, and the "-xa" was sent to Home Assistant with the command. Home
+  Assistant's own sentences then did not match, so the request went to the conversation agent or failed. The Echo now
+  finds the end of "Alexa" with the US English dictionary: the British one spells "Alexa" without its last sound, so
+  the Echo took the word to end before "-xa". Other wake words and languages are unchanged.
+
 ## 2026-12-07 — The wake sound only when you pause
 
 - **"Wake sound" has a third choice, Automatic** (issue #313): say the wake word and go straight on, and no tone plays,
