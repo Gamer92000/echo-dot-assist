@@ -4769,8 +4769,12 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       holding the session: ledcontroller.  So `libhmled.so` (src/ledshim/) preloaded into it, serving
       "@hassmic-led" ("<name>\0<data>", the daemon's uid, hassmic_ names, frames checked).  LD_PRELOAD was ignored
       for init's ledcontroller: its file capability (CAP_WAKE_ALARM, CapEff 0x800000000) makes the exec secure; root
-      runs a copy without it (main.sh ledc_start, its libraries ask for no alarm timers, the HAL came up and played as
-      stock's).  Our set: the listening ring turned 12 ways, the Assistant's volume steps, designs, and two light slots
+      runs a copy without it (main.sh ledc_start), the capability given as an ambient one (`runas -C WAKE_ALARM`,
+      which leaves the exec as it is: pull request #272, 2026-11-30).  Without it the HAL came up and played as stock's
+      here (2026-11-15), but on three units of a contributor's (their SCP put on 8349's image by hand, issue #271)
+      every pattern logged "PowerServiceTimer: Error while creating alarm timer" and the ring kept one frame of the
+      first pattern for good, patterns piling up as active; with it all three animate.  Not read back on an Echo yet:
+      the capability in the process's status and the log line gone.  Our set: the listening ring turned 12 ways, the Assistant's volume steps, designs, and two light slots
       (hassmic_light_a/b, auto-stop 0), 183 animations with stock's, ~43 kB; the light drawn as one animation (effect,
       fill, LED by LED) into the slot not shown, then shown, the old one unset.  On the Echo: shim guards (root: no
       answer; a stock name: -1001; ours: 0), and Home Assistant's light, effects, fill and the wake word's hand-off

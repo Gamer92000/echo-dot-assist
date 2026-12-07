@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-07 — Echo Dot 5: a light ring that froze, and Amazon's patterns on the Light ring page
+
+- **Echo Dot 5: the light ring no longer freezes on one frame** (pull request #272). On some units the ring stopped
+  on the first pattern it showed and stayed so until a reboot: identify, brightness and Home Assistant's light
+  changed nothing. The program that drives the ring now runs with the one permission Amazon's own copy has (alarm
+  timers).
+- **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
+  start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
+  always did). They are read now, the volume steps too.
+
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 
 - **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured
@@ -191,12 +201,6 @@ What changed for people using the Echo, newest first. Details and measurements a
   **Answer calls by voice** (Voice page, off by default): it counts only in a request the Echo's own wake word began,
   never in one Home Assistant opened. Home Assistant still turns your words into text, so with it on Home Assistant
   could answer such a call; the guide says what that means.
-
-## 2026-11-26 — Echo Dot 5: Amazon's patterns on the Light ring page
-
-- **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
-  start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
-  always did). They are read now, the volume steps too.
 
 ## 2026-11-26 — Wi-Fi: moving to a stronger access point
 

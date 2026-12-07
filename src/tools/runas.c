@@ -98,6 +98,11 @@ int main(int argc, char **argv)
          * ambient (it needs the bit permitted and inheritable).  Any failure ends here: a program that was meant to
          * have them must not start without them and fail in odd ways later */
         struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        for (int c = 0; c < 64; c++)            /* -C: one the bounding set lacks would fail the capset for all */
+            if (soft & (1ull << c) && prctl(PR_CAPBSET_READ, c, 0, 0, 0) != 1) {
+                fprintf(stderr, "runas: capability %d not in the bounding set: starts without it\n", c);
+                keep &= ~(1ull << c);
+            }
         uint32_t lo = (uint32_t)keep, hi = (uint32_t)(keep >> 32);
         struct __user_cap_data_struct d[2] = { { lo, lo, lo }, { hi, hi, hi } };
         if (syscall(SYS_capset, &h, d)) { perror("runas: capset"); return 1; }
