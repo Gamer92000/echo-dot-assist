@@ -1444,10 +1444,20 @@ Run in this order. Each step says what it proves.
       `WakeWordAccepted.wake_word_audio_ms`, "the verified boundary replaces the satellite detection time", whole 10 ms
       chunks): one earlier than ours leaves the word's tail ahead of the lead-in, one later shortens the lead-in by
       that much. The app's models are named by phrase (`normalize_wake_word`: "alexa", "okay_nabu"), so Amazon's words
-      are checked only once the app has a model of that name. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word" event `rejected`. The setting alone, unsubscribed:
-      unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags 189; with
-      `wake_word_audio=True`: id `alexa`, 572 ms = 18304 bytes, the word then 25600 bytes of silence, the same 24000 bytes
-      replayed; a rejected word ends the run); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
+      are checked only once the app has a model of that name. The word's bytes are made whole 10 ms by starting
+      the replay up to 9.9 ms earlier: Home Assistant floors them to ms, then to whole 10 ms chunks, and the rest of a
+      word of 572.5 ms went ahead of the lead-in. Phrase, id and `kw_begin` are taken at `pipeline_start` (`held_phrase`,
+      `held_id`, `run_kw_begin`): `on_wake` writes them at every detection, and one heard while the start was held (the
+      other slot's word, a command that begins with one) named that word to Home Assistant and moved the replay onto it
+      (review of #323; `run_kw_begin` also for the setting alone, where the replay moved the same way). Not changed: a
+      run ended while its start is held (button, mute, "stop") still sends end of audio and `start=false` for a run Home
+      Assistant never got; it has no task for it (or aborts the one a new start would have replaced), and `cancelled`
+      and `quiet_abort` are reset at the next start. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word"
+      event `rejected`, a new type (`no_speech` is the word taken and nothing said after it). The setting alone,
+      unsubscribed: unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags
+      189; with `wake_word_audio=True`: id `alexa`, 580 ms = 18560 bytes, the word then 25600 bytes of silence, the
+      setting's 24000 bytes replayed and the 256 put ahead), `fake_ha_esphome_buttons.py` (a refused word: `detected`,
+      `rejected`, no error ring, the next run's events its own); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
       lock limited to Linux (46.30 cannot be resolved for an Intel Mac). Echo Show 8 (2nd gen), unsubscribed: requests
       as before. Not done: a run with Home Assistant subscribed (needs the Voice support app with a model for the word)
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;

@@ -1705,8 +1705,9 @@ static void bt_device(const char *name, int on)
 
 static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000; }
 
-/* audio_bytes: the run opens on the wake word, this many bytes of it (start_wake); 0: as ever */
-static void start_run(unsigned audio_bytes, int wake)
+/* audio_bytes: the run opens on the wake word, this many bytes of it, which id names (start_wake); id NULL: as ever.
+ * phrase NULL: the run's wake word now (core_wake_phrase) */
+static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
 {
     PB(b, 160);
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
@@ -1719,15 +1720,18 @@ static void start_run(unsigned audio_bytes, int wake)
     { PB(as, 8); pb_float(&as, 3, 1.0f); pb_varint(&b, 4 << 3 | 2); pb_varint(&b, as.n); pb_raw(&b, as.p, as.n); }
     /* the wake word heard: Home Assistant's duplicate check keys on it, and it runs the assistant of the select showing
      * it ("Wake word 2" -> "Assistant 2") */
-    if (core_local_wake && *core_wake_phrase()) pb_str(&b, 5, core_wake_phrase());
+    if (!phrase) phrase = core_wake_phrase();
+    if (core_local_wake && *phrase) pb_str(&b, 5, phrase);
     /* the run opens on the wake word (main.c replay_whole): which one (6) and its bytes (7).  Home Assistant 2026.12
      * leaves those out of speech to text and its VAD and accepts the wake word by them (a WAKE_WORD_END follows);
      * aioesphomeapi builds the detection only with an id, so the bytes need it */
-    if (wake && core_local_wake && *core_wake_id()) { pb_str(&b, 6, core_wake_id()); pb_uint(&b, 7, audio_bytes); }
+    if (id && core_local_wake && *id) { pb_str(&b, 6, id); pb_uint(&b, 7, audio_bytes); }
     send_va(VA_REQUEST, &b);
 }
-static void start(void) { start_run(0, 0); }
-static void start_wake(unsigned audio_bytes) { start_run(audio_bytes, 1); }
+static void start(void) { start_run(0, NULL, NULL); }
+/* phrase and id as they were when the run began: the start goes out up to ~0.5 s later, and a wake word heard meanwhile
+ * (the other slot's, or a command that begins with one) has changed core_wake_phrase() by then */
+static void start_wake(unsigned audio_bytes, const char *phrase, const char *id) { start_run(audio_bytes, phrase, id); }
 static int wake_audio_wanted(void) { return va_fd >= 0 && va_wake_audio; }
 
 static void audio(const void *pcm, size_t len)

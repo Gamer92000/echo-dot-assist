@@ -178,18 +178,20 @@ async def main(e):
     await until(lambda: 1600 in chunks)
     phrase, wa = ww[-1] if ww else (None, None)
     n = wa.audio_bytes if wa else 0
-    check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 572 * 32,
-          f"asked for: the wake word's id and length in the start: {phrase}, {wa}")
+    # 572 ms from 100 ms ahead of the word to its end, made whole 10 ms (Home Assistant skips whole chunks) by 8 ms more
+    # audio ahead of it: 580 ms
+    check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 580 * 32,
+          f"asked for: the wake word's id and length in the start, whole 10 ms: {phrase}, {wa}")
     check(len(mic) > n + LEAD_IN and any(mic[:n]) and not any(mic[n:n + LEAD_IN]),
           f"the word first ({n} bytes, not silence), then the lead-in ({LEAD_IN} bytes of silence)")
     ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
-    check(ahead == 24000, f"the same replay as with the setting alone: {ahead} bytes ahead of the live stream")
+    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it: {ahead} bytes ahead of the live stream")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)     # Home Assistant took the word
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
-    # its check refused the word: no request, no error, the "Wake word" event says no_speech
+    # its check refused the word: the run ends (its event and the error ring: fake_ha_esphome_buttons.py)
     started.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)

@@ -1106,6 +1106,11 @@ static void req_end(void)
  * ring: wake sound removal holds audio back and releases it later, noise reduction by frames */
 static int start_held;
 static size_t wake_split;                           /* samples of the word still to go before the lead-in; 0: none */
+/* what the held start says, and where the replay of the word begins, as they were at pipeline_start: on_wake writes
+ * wake_phrase and kw_begin at every detection, and one heard while the start is held (the other slot's word, a command
+ * that begins with one) named the other word to Home Assistant and moved the replay onto it (a review of #323, 1) */
+static char held_phrase[64], held_id[64];
+static uint64_t run_kw_begin;
 static void lead_in(void);
 static void mic_put(const void *pcm, size_t len)
 {
@@ -1178,6 +1183,11 @@ static void pipeline_start(uint64_t from, int source)
     replay_whole = (wake_in_request || wanted) && from && from == kw_end && kw_begin < kw_end;
     start_held = replay_whole && wanted && proto->start_wake;
     wake_split = 0;
+    run_kw_begin = kw_begin;
+    if (start_held) {
+        snprintf(held_phrase, sizeof held_phrase, "%s", core_wake_phrase());
+        snprintf(held_id, sizeof held_id, "%s", core_wake_id());
+    }
     talker_from = 0;
     /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
      * end ended this one before any audio went out (heard_end in the capture thread) */
@@ -4692,7 +4702,7 @@ static void *capture_thread(void *arg)
                         talker_from = (uint64_t)from;
                         if (replay_whole) {                 /* or the word itself too, from a little ahead of it */
                             uint64_t lead = CAP_RATE / 10;
-                            from = (int64_t)(kw_begin > lead ? kw_begin - lead : 0);
+                            from = (int64_t)(run_kw_begin > lead ? run_kw_begin - lead : 0);
                             /* the command's start can lie before Pryon's end (the aligner's answer, taken from 400 ms
                              * ahead of it): signed, or a Dot 2's log read "the command from 1152921504606726 ms after it" */
                             fprintf(stderr, "wake: the wake word sent too, from %llu ms before its end (the command from %+lld ms after it)\n",
@@ -4700,9 +4710,14 @@ static void *capture_thread(void *arg)
                                     ((long long)talker_from - (long long)replay_from) * 1000 / CAP_RATE);
                             if (start_held) {           /* the start, with the word's length; the lead-in after the word */
                                 size_t word = talker_from > (uint64_t)from ? (size_t)(talker_from - (uint64_t)from) : 0;
+                                /* whole 10 ms: Home Assistant skips whole chunks only (bytes // 32 ms, then down to
+                                 * 10 ms, default_pipeline.py), so a word of 572.5 ms left its last 2.5 ms ahead of the
+                                 * lead-in.  The difference comes off the front: a little more audio before the word */
+                                size_t pad = word ? (CAP_RATE / 100 - word % (CAP_RATE / 100)) % (CAP_RATE / 100) : 0;
+                                if ((uint64_t)from >= pad) { from -= (int64_t)pad; word += pad; }
                                 start_held = 0;
                                 fprintf(stderr, "wake: Home Assistant told the first %zu ms are the wake word\n", word * 1000 / CAP_RATE);
-                                proto->start_wake((unsigned)(word * 2));
+                                proto->start_wake((unsigned)(word * 2), held_phrase, held_id);
                                 if (word) wake_split = word; else lead_in();
                             }
                         }

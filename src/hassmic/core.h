@@ -79,7 +79,7 @@ struct proto {
     /* may be NULL (Wyoming): start() for a run whose audio opens on the wake word itself (main.c replay_whole): its
      * first audio_bytes are the wake word, which the server leaves out of speech to text and its VAD (ESPHome's
      * VoiceAssistantRequest wake_word_id and wake_word_audio_bytes, Home Assistant 2026.12) */
-    void (*start_wake)(unsigned audio_bytes);
+    void (*start_wake)(unsigned audio_bytes, const char *phrase, const char *id);   /* phrase, id: the run's wake word */
     int (*wake_audio_wanted)(void);             /* may be NULL: the server asked for the wake word's audio (ESPHome's
                                                  * WAKE_WORD_AUDIO subscription flag) */
 };

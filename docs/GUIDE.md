@@ -100,7 +100,7 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   command just as without the word. So the start waits until the Echo has found the word's end (at most about half a
   second; the audio is held meanwhile and goes out at once). A word Home Assistant does not take ends the run quietly,
   as "nothing said" does (the "Wake word" event: `rejected`). Not with Home Assistant's wake word engine. The log says
-  `wake: Home Assistant told the first 572 ms are the wake word`.
+  `wake: Home Assistant told the first 580 ms are the wake word`.
 
 - **The end of a request heard on the Echo** ("End of request heard on the Echo" on the
   [settings page](#settings-page), Voice; experimental, off by default; ESPHome only). Home Assistant ends a request

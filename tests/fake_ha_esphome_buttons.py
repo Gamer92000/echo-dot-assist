@@ -165,6 +165,31 @@ async def main(e):
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
     await sync(c); await asyncio.sleep(0.3)
     check(wevs()[n0:] == ["detected"], f"a follow-up question, then nothing said: only the wake word before it ({wevs()[n0:]})")
+    # Home Assistant's own wake word check (2026.12, WAKE_WORD_AUDIO) refused the word: the run ends quietly, the event
+    # says "rejected" (not "no_speech", which is the word taken and nothing said after it), no error ring; and the next
+    # wake word's run reports as ever
+    va.unsub(); await sync(c)
+    ww = asyncio.Event()
+    async def start_ww(conv_id, flags, settings, phrase, wake_word_audio): start_ww.audio = wake_word_audio; ww.set(); return 0
+    unsub = c.subscribe_voice_assistant(handle_start=start_ww, handle_stop=va.handle_stop, handle_audio=va.handle_audio,
+                                        handle_announcement_finished=va.handle_finished, wake_word_audio=True)
+    await sync(c)
+    n0, r0 = len(wevs()), errs(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(ww.wait(), 5)
+    check(start_ww.audio is not None and start_ww.audio.wake_word_id == "alexa" and start_ww.audio.audio_bytes > 0,
+          f"Home Assistant asks for the wake word's audio: the start names it ({start_ww.audio})")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    refused = "pipeline: Home Assistant did not take the wake word"
+    await until(lambda: len(wevs()) >= n0 + 2 and refused in e.log()); await sync(c); await asyncio.sleep(0.3)
+    check(wevs()[n0:] == ["detected", "rejected"] and errs() == r0 and refused in e.log(),
+          f"a wake word Home Assistant's check refused: detected, rejected, no error ring ({wevs()[n0:]}, {errs() - r0})")
+    ww.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(ww.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
+    await until(lambda: len(wevs()) >= n0 + 4)
+    check(wevs()[n0 + 2:] == ["detected", "no_speech"], f"the next wake word's run: its own events ({wevs()[n0 + 2:]})")
+    unsub(); va = assistant(c); started = va.started; await sync(c)
 
     # "Last heard" and "Last reply" (issue #53): off by default; on, the transcript and the answer, both cleared when a
     # run starts (the same request twice is a change), a reply over Home Assistant's 255 characters cut on a character
