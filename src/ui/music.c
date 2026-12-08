@@ -1,4 +1,4 @@
-/* See ui.h: Music Assistant on the screen.  A rail on the left, five pages:
+/* See ui.h: Music Assistant on the screen.  A rail on the left, five pages (six with Party):
  *
  *   Now playing   the cover, title, artist, album, where in the track (seek), shuffle, previous, play/pause, next,
  *                 repeat, the group's volume.  From Sendspin (metadata@v1, artwork@v1, the controller): works with no
@@ -9,12 +9,15 @@
  *   Search        a keyboard and what Music Assistant finds, as you type
  *   Speakers      every player Music Assistant has: which are in this Echo's group (tap to add or take out), each one's
  *                 volume and the group's, what plays elsewhere moved here (long press)
+ *   Party         only while Music Assistant's Party plugin lets guests in: its QR code, big, for guests to scan with a
+ *                 phone's camera and add songs to the queue (no app, no account); the screen stays on while it shows
  *
  * The last four need Music Assistant's API (hassmic's mass.c, a token on the settings page): lists come as "ml"
  * requests and their answers (scene.h), a page of 60 at a time, more as the list scrolls towards its end.  A long press on
  * anything playable is a sheet of what to do with it (play now, next, add to the queue, start a radio from it).
  */
 #include "ui.h"
+#include "../third_party/qrcodegen/qrcodegen.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,10 +27,15 @@
 #define HDR     70
 #define ROW     64
 #define PAGE    60
-enum { T_NOW, T_QUEUE, T_LIBRARY, T_SEARCH, T_SPEAKERS, T_COUNT };
+enum { T_NOW, T_QUEUE, T_LIBRARY, T_SEARCH, T_SPEAKERS, T_PARTY, T_COUNT };   /* (Party last: on the rail only while
+                                                                   there is one, the others where they always are) */
 static const struct { const char *label; int icon; } tabs[T_COUNT] = {
     { "Playing", IC_NOTE }, { "Queue", IC_QUEUE }, { "Library", IC_LIBRARY }, { "Search", IC_SEARCH }, { "Speakers", IC_SPEAKERS },
+    { "Party", IC_QR },
 };
+#define PARTY_ASK_MS    60000           /* hassmic asked for the party's address again this often while the pages show */
+#define PARTY_ASK_ON_MS 10000           /* and while the Party tab does (guest access switched off: the code goes soon) */
+#define PARTY_BURN_MS   600000          /* the plugin's anti burn-in, as its own dashboard: code and words change sides */
 static const struct { const char *label, *what; char kind; } cats[] = {
     { "Artists", "artists", 'r' }, { "Albums", "albums", 'a' }, { "Playlists", "playlists", 'p' }, { "Tracks", "tracks", 't' },
     { "Radio", "radios", 'o' }, { "Podcasts", "podcasts", 'c' }, { "Audiobooks", "audiobooks", 'b' },
@@ -45,6 +53,7 @@ static const struct { const char *label, *what; char kind; } cats[] = {
 #define I_CARD  (ID_MUSIC + 6100)
 #define I_SHEET (ID_MUSIC + 6150)
 #define I_TOAST (ID_MUSIC + 6200)
+#define I_PARTY (ID_MUSIC + 6300)
 #define SLOT(i) (I_LIST + ((i) % 200) * 16)
 
 static const char *kind_name(char k)
@@ -66,6 +75,8 @@ static const char *kind_plural(char k)
 static int opens(char k) { return k == 'a' || k == 'r' || k == 'p' || k == 'c'; }       /* a tap shows what is in it */
 static int grid_kind(char k) { return k == 'a' || k == 'r' || k == 'p' || k == 'c' || k == 'b'; }
 static int up(const struct scene *s) { return s->m.ma == 2; }
+static int ntabs(const struct scene *s) { return up(s) && s->m.party ? T_COUNT : T_PARTY; }
+int music_party_shown(const struct scene *s) { return s->m.tab == T_PARTY && ntabs(s) == T_COUNT; }
 
 /* ---------------------------------------------------------------- lists */
 
@@ -168,7 +179,9 @@ static void item_open(struct scene *s, const struct mitem *from)
 static void tab_open(struct scene *s, int t)
 {
     struct music *m = &s->m;
+    if (t >= ntabs(s)) t = T_NOW;                               /* (Party gone meanwhile) */
     m->tab = t; m->sheet = 0;
+    if (t == T_PARTY) m->party_ask_at = 0;                      /* (asked again as it opens: the code may have changed) */
     if (t == T_QUEUE && up(s)) { scroll_to(&m->queue.sc, 0); m->q_goto = 1; list_load(s, &m->queue, 0); }
     if (t == T_LIBRARY && up(s) && (!m->depth || (m->depth == 1 && !m->stack[0]->arg[0] && stale(m->stack[0])))) cat_open(s, m->cat);
     if (t == T_SEARCH && !m->query[0]) m->kb = 1;
@@ -178,6 +191,7 @@ void music_show(struct scene *s, int tab)
 {
     if (tab < 0) tab = s->music && (s->title[0] || s->mstate) ? T_NOW : up(s) ? T_LIBRARY : T_NOW;
     go_home(s, V_MUSIC); ask_own(s);                            /* (asked for: the home app does not come over it) */
+    s->m.party_ask_at = 0;
     tab_open(s, tab);
     s->mp_auto = 0; s->mp_app[0] = 0;                           /* (opened by hand: left by hand, no app given back) */
 }
@@ -219,10 +233,11 @@ static void header(struct scene *s, const char *title, const char *sub, int back
 
 static void rail(struct scene *s)
 {
-    float rw = U(RAIL), h = s->h, th = (h - U(76)) / T_COUNT;
+    int n = ntabs(s);
+    float rw = U(RAIL), h = s->h, th = (h - U(76)) / n;
     fill(s, I_RAIL, (struct rect){ 0, 0, (int)rw, s->h }, 0x0B0D10);
     round_button(s, I_RAIL + 1, rw / 2, U(38), U(24), IC_FACE, BG, DIM, A_M_HOME, 0);
-    for (int i = 0; i < T_COUNT; i++) {
+    for (int i = 0; i < n; i++) {
         float y = U(76) + i * th, cy = y + th / 2 - U(9);
         int on = s->m.tab == i, p = pressed(s, A_M_TAB, i);
         if (on || p) rrect(s, I_RAIL + 10 + 10 * i, rw / 2 - U(28), cy - U(16), rw / 2 + U(28), cy + U(16), U(16), on ? 0x123D4F : SURF2, 255);
@@ -230,6 +245,30 @@ static void rail(struct scene *s)
         text(s, I_RAIL + 19 + 10 * i, tabs[i].label, U(14), on, rw - U(6), rw / 2, cy + U(22), 1, on ? FG : DIM, 255);
         hit(s, 0, y, rw, y + th, A_M_TAB, i);
     }
+}
+
+/* words on up to max lines of maxw, cut at words (a word longer than a line: where it fits); the y under the last */
+static float wrapped(struct scene *s, int id, const char *p, float px, float maxw, float x, float y, float lh, int max, uint32_t rgb)
+{
+    int line = 0;
+    while (*p && line < max) {                                  /* (measured, not drawn: the text cache keeps only lines) */
+        char ln[200]; int n = (int)strlen(p), hi = n < (int)sizeof ln - 1 ? n : (int)sizeof ln - 1, b[sizeof ln], nb = 0;
+        for (int i = 1; i <= hi; i++) if (i == n || ((unsigned char)p[i] & 0xC0) != 0x80) b[nb++] = i;   /* where a character
+                                                                   ends: never cut in one */
+        int lo = -1, top = nb - 1;                              /* the longest start that fits (an address: no spaces) */
+        while (lo < top) {
+            int mid = (lo + top + 1) / 2;
+            snprintf(ln, sizeof ln, "%.*s", b[mid], p);
+            if (text_measure(s, ln, px, 0) <= maxw) lo = mid; else top = mid - 1;
+        }
+        int cut = lo >= 0 ? b[lo] : 0;
+        if (cut < n && p[cut] != ' ') { int c = cut; while (c > 0 && p[c] != ' ') c--; if (c > 0) cut = c; }   /* at a word */
+        if (cut <= 0) break;
+        snprintf(ln, sizeof ln, "%.*s", cut, p);
+        text(s, id + line, ln, px, 0, maxw, x, y, 0, rgb, 255);
+        p += cut; while (*p == ' ') p++; y += lh; line++;
+    }
+    return y;
 }
 
 /* where Music Assistant's API is not there: what to do about it */
@@ -249,19 +288,7 @@ static void setup_card(struct scene *s, float y0)
     }
     icon(s, I_CARD, IC_LIBRARY, x0 + U(28), y + U(26), U(22), ACCENT, BG);
     text(s, I_CARD + 5, t, U(24), 1, w - U(80), x0 + U(76), y + U(10), 0, FG, 255);
-    /* the explanation on up to three lines, cut at words */
-    const char *p = b; float ly = y + U(52); int line = 0;
-    while (*p && line < 4) {
-        char ln[200]; int n = (int)strlen(p), cut = n;
-        while (cut > 0 && text_width(s, (snprintf(ln, sizeof ln, "%.*s", cut, p), ln), U(18), 0, 4096) > w - U(80)) {
-            int c = cut - 1; while (c > 0 && p[c] != ' ') c--;
-            cut = c > 0 ? c : cut - 1;
-        }
-        if (cut <= 0) break;
-        snprintf(ln, sizeof ln, "%.*s", cut, p);
-        text(s, I_CARD + 10 + line, ln, U(18), 0, w - U(80), x0 + U(76), ly, 0, DIM, 255);
-        p += cut; while (*p == ' ') p++; ly += U(27); line++;
-    }
+    wrapped(s, I_CARD + 10, b, U(18), w - U(80), x0 + U(76), y + U(52), U(27), 4, DIM);   /* the explanation, cut at words */
 }
 
 static struct mplayer *leader(struct scene *s);
@@ -635,6 +662,61 @@ static void speakers_view(struct scene *s)
     clip_pop(s, saved);
 }
 
+/* ---------------------------------------------------------------- party */
+
+/* the QR code of the party's address, made at the side it is drawn at: whole pixels a module (a code scaled between
+ * them blurs its edges, which phones read worse from across a room), the quiet zone's 4 modules inside, white.  Made
+ * again only for another address or side.  Low error correction, raised where it fits the same size (boost): the
+ * fewer modules, the bigger each one */
+static int party_qr(struct scene *s, int side)
+{
+    struct music *m = &s->m;
+    if (m->party_qr.px && m->party_qr_px == side && !strcmp(m->party_qr_for, m->party_url)) return 1;
+    if (m->party_qr_bad && m->party_qr_px == side && !strcmp(m->party_qr_for, m->party_url)) return 0;
+    static uint8_t qr[qrcodegen_BUFFER_LEN_MAX], tmp[qrcodegen_BUFFER_LEN_MAX];
+    snprintf(m->party_qr_for, sizeof m->party_qr_for, "%s", m->party_url); m->party_qr_px = side; m->party_qr_bad = 1;
+    free(m->party_qr.px); m->party_qr.px = NULL; m->party_qr.w = m->party_qr.h = 0; m->party_qr.ver++;
+    if (!qrcodegen_encodeText(m->party_url, tmp, qr, qrcodegen_Ecc_LOW, qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true)) return 0;
+    int n = qrcodegen_getSize(qr), cells = n + 8, k = side / cells;
+    if (k < 2) return 0;                                        /* (a module of one pixel: no phone reads that) */
+    int a = k * cells;
+    uint32_t *px = malloc((size_t)a * a * sizeof *px);
+    if (!px) return 0;
+    for (int y = 0; y < a; y++)
+        for (int x = 0; x < a; x++) px[(size_t)y * a + x] = qrcodegen_getModule(qr, x / k - 4, y / k - 4) ? 0xFF000000u : 0xFFFFFFFFu;
+    m->party_qr.px = px; m->party_qr.w = m->party_qr.h = a; m->party_qr.ver++; m->party_qr_bad = 0;
+    return 1;
+}
+
+static void party_view(struct scene *s, long long *due)
+{
+    struct music *m = &s->m;
+    float x0 = U(RAIL), pad = U(28), w = s->w - x0, h = s->h;
+    int side = (int)fminf(h - 2 * pad, w * 0.56f);
+    int swap = m->party_burn && (s->now / PARTY_BURN_MS) % 2;  /* (code and words change sides every 10 min) */
+    if (m->party_burn) { long long t = (s->now / PARTY_BURN_MS + 1) * PARTY_BURN_MS; if (!*due || t < *due) *due = t; }
+    float cx = swap ? s->w - pad - side : x0 + pad, cy = (h - side) / 2;
+    float tx = swap ? x0 + pad + U(8) : cx + side + U(36), tw = (swap ? cx - U(36) : s->w - pad) - tx;
+    if (party_qr(s, side)) {
+        float a = (float)m->party_qr.w, off = (side - a) / 2;
+        rrect(s, I_PARTY, cx, cy, cx + side, cy + side, U(14), 0xFFFFFF, 255);   /* (what whole modules leave: white too) */
+        image(s, I_PARTY + 1, &m->party_qr, cx + off, cy + off, a, a, 0);
+    } else {
+        rrect(s, I_PARTY, cx, cy, cx + side, cy + side, U(14), SURF2, 255);
+        wrapped(s, I_PARTY + 2, "This address is too long for a code here: open it on a phone", U(18), side - U(40), cx + U(20), cy + side / 2 - U(30), U(27), 3, DIM);
+    }
+    float y = cy + U(10);
+    icon(s, I_PARTY + 10, IC_QR, tx + U(14), y + U(14), U(13), ACCENT, BG);
+    text(s, I_PARTY + 19, "Party", U(16), 1, tw - U(40), tx + U(40), y + U(4), 0, ACCENT, 255);
+    y += U(44);
+    y = wrapped(s, I_PARTY + 20, m->party_name[0] ? m->party_name : "Add your songs", U(30), tw, tx, y, U(40), 2, FG) + U(10);
+    y = wrapped(s, I_PARTY + 30, m->party_words[0] ? m->party_words : "Scan the code with your phone's camera to add songs to the queue. "
+                "No app or account needed.", U(19), tw, tx, y, U(28), 5, 0xC8CDD3) + U(18);
+    /* the address itself, for a phone that does not read codes (without its scheme: what one types) */
+    const char *u = m->party_url; if (!strncmp(u, "https://", 8)) u += 8; else if (!strncmp(u, "http://", 7)) u += 7;
+    wrapped(s, I_PARTY + 40, u, U(15), tw, tx, fmaxf(y, cy + side - U(3 * 22 + 8)), U(22), 3, FAINT);
+}
+
 /* ---------------------------------------------------------------- the view */
 
 static const char *sheet_rows_play[] = { "Play now", "Play next", "Add to queue", "Start radio" };
@@ -647,14 +729,22 @@ void music_view(struct scene *s, float dt, int *moving, long long *due)
     struct music *m = &s->m;
     (void)dt;
     fill(s, ID_MUSIC + 99, (struct rect){ (int)U(RAIL), 0, s->w, s->h }, BG);
+    if (m->tab == T_PARTY && !music_party_shown(s)) m->tab = T_NOW;   /* (guest access gone: Playing) */
     switch (m->tab) {
     case T_QUEUE: queue_view(s); break;
     case T_LIBRARY: library_view(s); break;
     case T_SEARCH: search_view(s); if (m->kb) { long long b = s->now + 530 - s->now % 530; if (!*due || b < *due) *due = b; } break;
     case T_SPEAKERS: speakers_view(s); break;
+    case T_PARTY: party_view(s, due); break;
     default: now_playing(s, due);
     }
     rail(s);
+    /* the Party plugin's address, asked for again while these pages show (hassmic tells what changed) */
+    if (up(s) && s->now >= m->party_ask_at) {
+        send(s, "mparty");
+        m->party_ask_at = s->now + (music_party_shown(s) ? PARTY_ASK_ON_MS : PARTY_ASK_MS);
+    }
+    if (up(s) && (!*due || m->party_ask_at < *due)) *due = m->party_ask_at;
     /* the search goes out once the typing pauses */
     if (m->query_at && s->now >= m->query_at) {
         m->query_at = 0;
@@ -858,7 +948,7 @@ void music_msg(struct scene *s, const char *cmd, const char *a)
         int was = m->ma;
         m->ma = eq(st, "connecting") ? 1 : eq(st, "up") ? 2 : eq(st, "auth") ? 3 : eq(st, "error") ? 4 : 0;
         snprintf(m->ma_text, sizeof m->ma_text, "%s", n ? a + n : "");
-        if (m->ma != 2) { m->npl = 0; m->pl_all = 0; m->q_known = 0; }
+        if (m->ma != 2) { m->npl = 0; m->pl_all = 0; m->q_known = 0; m->party = 0; if (m->tab == T_PARTY) m->tab = T_NOW; }
         if (m->ma == 2 && was != 2) {                           /* (again): what the page shows, loaded anew */
             for (int i = 0; i < m->depth; i++) list_free(s, m->stack[i]);
             m->depth = 0; list_reset(&m->queue);
@@ -893,6 +983,12 @@ void music_msg(struct scene *s, const char *cmd, const char *a)
             if (i == idx && strlen(f) + 1 < sizeof m->queue.it[i].flags) strcat(f, "c");
         }
     } else if (eq(cmd, "pq-")) m->q_known = 0;
+    else if (eq(cmd, "party")) {                                /* <address>\t<name>\t<words>\t<anti burn-in> */
+        char burn[4] = "";
+        field(m->party_url, sizeof m->party_url, &a); field(m->party_name, sizeof m->party_name, &a);
+        field(m->party_words, sizeof m->party_words, &a); field(burn, sizeof burn, &a);
+        m->party = m->party_url[0] != 0; m->party_burn = !eq(burn, "0");
+    } else if (eq(cmd, "party-")) { m->party = 0; m->party_url[0] = 0; if (m->tab == T_PARTY) tab_open(s, T_NOW); }
     else if (eq(cmd, "merr")) { snprintf(m->toast, sizeof m->toast, "%s", a); m->toast_until = s->now + 3500; }
     else if (eq(cmd, "qc")) { if (s->view == V_MUSIC && m->tab == T_QUEUE) list_refresh(s, &m->queue); }
     else if (eq(cmd, "L")) {
@@ -967,5 +1063,6 @@ void music_free(struct scene *s)
     m->depth = 0;
     free(m->queue.it); free(m->search.it);
     m->queue.it = m->search.it = NULL;
+    free(m->party_qr.px); m->party_qr.px = NULL;
 }
 

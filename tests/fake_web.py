@@ -173,9 +173,9 @@ async def main():
               f"Home Assistant lists the lean set only: {sorted(set(by))}")
         check("sound" in by and "last_request_whispered" in by and "arbitration_peers" in by and "arbitration_key" in by,
               "features that are on: their entities (sound, whisper, arbitration)")
-        r = b.set(mic_level=-30, wake_sound="off"); await until(lambda: states.get(by["wake_sound"].key) is False)
+        r = b.set(mic_level=-30, wake_sound="off"); await until(lambda: states.get(by["wake_sound"].key) == "Off")
         check(r.get("applied") == 2 and cfg().get("mic_level") == "-30" and cfg().get("wake_sound") == "off", f"set two, saved: {r}")
-        check(states.get(by["wake_sound"].key) is False, f"Home Assistant shows it at once: {states.get(by['wake_sound'].key)}")
+        check(states.get(by["wake_sound"].key) == "Off", f"Home Assistant shows it at once: {states.get(by['wake_sound'].key)}")
         r = b.set(mic_level=5, nope=1, noise_reduction="loud")
         check(r["applied"] == 0 and r["errors"].count("\n") == 3 and cfg().get("mic_level") == "-30", f"out of range, unknown, wrong choice: refused: {r['errors']!r}")
 

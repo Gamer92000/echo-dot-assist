@@ -25,6 +25,7 @@
 #include <sys/system_properties.h>
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <math.h>
 #include <stdint.h>
@@ -83,6 +84,168 @@ static unsigned cap_filled, cap_taken;
 static int cap_held;
 static long long cap_full_ms;           /* when the last free block was filled (cap_lock): from then on audio is lost */
 static long long cap_lost_ms, cap_lost_said;    /* cap_read: lost since the last line, when that was */
+/* The recorder's source: VOICE_RECOGNITION (the HAL's ASR pipeline), or VOICE_COMMUNICATION (its "Voice" pipeline) for a
+ * call with Amazon's call processing (callmic_*, below).  Wanted by the call's side, switched by the capture thread,
+ * the recorder's only owner, at its next cap_read */
+enum { SRC_ASR, SRC_CALL, SRC_HOT };   /* want: the assistant's (SRC_ASR) or a call's switch; now: also SRC_HOT */
+static atomic_int cap_want = SRC_ASR, cap_now = -1;
+static int a9; static void tx_init(void);
+/* HOTWORD for the assistant's wherever a call has Amazon's call processing beside it (board call_mic), as stock's
+ * wake word; VOICE_RECOGNITION for good once HOTWORD failed here */
+static atomic_int hot_failed;           /* for good: this firmware has no such recorder, or refuses the source */
+static atomic_llong hot_later;          /* a failure of the moment (audioserver settling at boot, a dead recorder):
+                                           VOICE_RECOGNITION until then, HOTWORD again after it (now_ms) */
+#define HOT_RETRY_MS 10000
+#define HOT_STALLS 3                    /* HOTWORD reopened this often in a row with nothing read: a failure of the moment */
+int callmic_present(void);
+static long long now_ms(void);
+/* Another app's recording (Kiosk Satellite's microphone) does not take the input from a HOTWORD one here, as AOSP's
+ * would: Fire OS's startInput asks startInput_fosExt_supportMultipleInputStreams (1) before it preempts a HOTWORD
+ * input, then admits the newcomer beside it (checkers' libaudiopolicymanagerdefault.so, 2026-11-26) */
+/* HOTWORD only for a call (callmic_open to _close), as the one source a call's recorder may run beside: outside calls the
+ * assistant's records VOICE_RECOGNITION as it always did (the same ASR pipeline), so nothing changes for an Echo that
+ * makes no calls, and a model whose policy treats HOTWORD otherwise risks only its calls */
+static atomic_int hot_for_call;
+static int want_hot(void) { return atomic_load(&hot_for_call) && !atomic_load(&hot_failed) && now_ms() >= atomic_load(&hot_later) && callmic_present(); }
+#define HOT_TRIES 3                     /* failures of the moment in a row: then for good (each costs audio: a reopen) */
+static atomic_int hot_tries;            /* reset by a HOTWORD read that brought audio */
+static atomic_int cm_beside;            /* the call's recorder runs beside the HOTWORD capture (callmic_*) */
+static atomic_int beside_fails;         /* HOTWORD opens refused while it runs (cap_open) */
+static void beside_giveup(void);        /* three of them: the call's recorder goes, the one recorder switches (below) */
+static void beside_fail(void) { if (atomic_fetch_add(&beside_fails, 1) + 1 >= HOT_TRIES) beside_giveup(); }
+static void hot_later_by(const char *why)
+{
+    /* beside a call's VOICE_COMMUNICATION recorder the policy admits HOTWORD only: VOICE_RECOGNITION would be refused,
+     * so HOTWORD is opened again, HOT_TRIES times, then the one recorder takes the call (beside_giveup) */
+    if (atomic_load(&cm_beside)) { fprintf(stderr, "audio: HOTWORD %s beside a call's recorder\n", why); beside_fail(); return; }
+    if (atomic_fetch_add(&hot_tries, 1) + 1 >= HOT_TRIES) {
+        atomic_store(&hot_failed, 1);
+        fprintf(stderr, "audio: HOTWORD %s, %d times in a row: VOICE_RECOGNITION for this run\n", why, HOT_TRIES);
+        return;
+    }
+    atomic_store(&hot_later, now_ms() + HOT_RETRY_MS);
+    fprintf(stderr, "audio: HOTWORD %s: VOICE_RECOGNITION, HOTWORD again in %d s\n", why, HOT_RETRY_MS / 1000);
+}
+/* what runs fits what is wanted: the assistant's is VOICE_RECOGNITION or HOTWORD (one pipeline, "ASR"), whichever
+ * want_hot says */
+static int cap_fits(void)
+{
+    int n = atomic_load(&cap_now), w = atomic_load(&cap_want);
+    if (w == SRC_CALL) return n == SRC_CALL;
+    return n == (want_hot() ? SRC_HOT : SRC_ASR);
+}
+
+/* --- the assistant's recording as stock's wake word has it: source HOTWORD (1999), the HAL's ASR pipeline as
+ * VOICE_RECOGNITION's (getAspPipelineType: both 0), and the one Fire OS's policy lets a call's VOICE_COMMUNICATION run
+ * beside (docs/re-checkers.md "Calls").  OpenSL ES has no such preset on Android 7, so there the firmware's own
+ * android::AudioRecord (libmedia.so; one signature on checkers, cronos, crown, cupcake, SDK 25), found with dlsym:
+ * AudioRecord(const String16& opPackageName), set(source, rate, format, channel mask, frame count, callback, user,
+ * notification frames, threadCanCallJava, session, transfer, flags, uid, pid, attributes), start, read, stop, and
+ * RefBase's strong count (the object is freed by its last decStrong: malloc'd, as bionic's operator new does).  No
+ * callback (TRANSFER_SYNC), reads that never wait (a recorder the policy stopped would hold a waiting read for good).
+ * Android 9 (athena) has Amazon's presets in OpenSL ES: 6 = HOTWORD.  Either failing: VOICE_RECOGNITION as before */
+#define NAT_OBJ 4096                    /* sizeof(AudioRecord) is ~0x1c0 on SDK 25: room to spare */
+static struct {
+    int tried, ok;
+    void (*ctor)(void *self, const void *pkg);
+    int (*set)(void *self, int source, uint32_t rate, int format, uint32_t mask, size_t frames, void (*cbf)(int, void *, void *),
+               void *user, uint32_t notify, int can_java, int session, int transfer, int flags, int uid, int pid, const void *attr);
+    int (*start)(void *self, int event, int session);
+    void (*stop)(void *self);
+    long (*read)(void *self, void *buf, size_t n, int blocking);
+    void (*s16)(void *self, const char *s);
+    void (*s16_free)(void *self);
+    void (*inc)(const void *self, const void *id);
+    void (*dec)(const void *self, const void *id);
+} nat;
+static void *nrec;
+static size_t nat_have;                 /* what of the block filling came already (kept over a read that gave up) */
+static long long nat_t0, nat_got, nat_lost_said;   /* when it started, the samples read since, the last word of a loss */
+static short nbuf[CAP_BLOCK];
+
+static int nat_load(void)
+{
+    if (nat.tried) return nat.ok;
+    nat.tried = 1;
+    void *m = dlopen("libmedia.so", RTLD_NOW), *u = dlopen("libutils.so", RTLD_NOW);
+    if (!m || !u) { fprintf(stderr, "audio: no libmedia.so for a HOTWORD capture\n"); return 0; }
+    *(void **)&nat.ctor = dlsym(m, "_ZN7android11AudioRecordC1ERKNS_8String16E");
+    *(void **)&nat.set = dlsym(m, "_ZN7android11AudioRecord3setE14audio_source_tj14audio_format_tjjPFviPvS3_ES3_jb15audio_session_tNS0_13transfer_typeE19audio_input_flags_tiiPK18audio_attributes_t");
+    *(void **)&nat.start = dlsym(m, "_ZN7android11AudioRecord5startENS_11AudioSystem12sync_event_tE15audio_session_t");
+    *(void **)&nat.stop = dlsym(m, "_ZN7android11AudioRecord4stopEv");
+    *(void **)&nat.read = dlsym(m, "_ZN7android11AudioRecord4readEPvjb");
+    *(void **)&nat.s16 = dlsym(u, "_ZN7android8String16C1EPKc");
+    *(void **)&nat.s16_free = dlsym(u, "_ZN7android8String16D1Ev");
+    *(void **)&nat.inc = dlsym(u, "_ZNK7android7RefBase9incStrongEPKv");
+    *(void **)&nat.dec = dlsym(u, "_ZNK7android7RefBase9decStrongEPKv");
+    nat.ok = nat.ctor && nat.set && nat.start && nat.stop && nat.read && nat.s16 && nat.s16_free && nat.inc && nat.dec;
+    if (!nat.ok) fprintf(stderr, "audio: libmedia.so has not the AudioRecord this build knows: no HOTWORD capture\n");
+    return nat.ok;
+}
+
+static void nat_close(void)
+{
+    nat_have = 0;
+    if (!nrec) return;
+    nat.stop(nrec);
+    nat.dec(nrec, &nrec);
+    nrec = NULL;
+}
+
+static int nat_open(void)
+{
+    if (!nat_load()) return -1;
+    void *o = calloc(1, NAT_OBJ), *pkg = calloc(1, 16);
+    if (!o || !pkg) { free(o); free(pkg); return -1; }
+    nat.s16(pkg, "android");                    /* hassmic runs as system (device.conf): the package "android" */
+    nat.ctor(o, pkg);
+    nat.s16_free(pkg); free(pkg);
+    nat.inc(o, &nrec);
+    /* HOTWORD, 16 kHz, PCM 16 (1), AUDIO_CHANNEL_IN_MONO (0x10), 640 ms of frames as the OpenSL queue holds, no
+     * callback, TRANSFER_SYNC (3), no flags, the caller's uid and pid */
+    int st = nat.set(o, 1999, CAP_RATE, 1, 0x10, CAP_NBUF * CAP_BLOCK, NULL, NULL, 0, 0, 0, 3, 0, -1, -1, NULL);
+    if (st == 0) st = nat.start(o, 0, 0);
+    if (!st) { nat_t0 = now_ms(); nat_got = 0; }
+    if (st) {
+        /* PERMISSION_DENIED (-1) or BAD_VALUE (-22): the source is not this process's, for good; anything else (NO_INIT,
+         * DEAD_OBJECT: audioserver busy or restarting) is tried again later */
+        fprintf(stderr, "audio: HOTWORD capture refused (%d)\n", st); nrec = o; nat_close();
+        return st == -1 || st == -22 ? -2 : -1;
+    }
+    nrec = o;
+    return 0;
+}
+
+/* one block of CAP_BLOCK, polled (never a waiting read); 0 after 1.5 s without it */
+static int nat_read(const void **data)
+{
+    size_t have = nat_have; long long t0 = now_ms();
+    while (have < sizeof nbuf) {
+        long n = nat.read(nrec, (char *)nbuf + have, sizeof nbuf - have, 0);
+        /* nothing ready yet is WOULD_BLOCK (-EWOULDBLOCK), not an error (AudioRecord::read: obtainBuffer's
+         * TIMED_OUT of a read that does not wait; seen on the Show 5, 2026-11-26) */
+        if (n == -EWOULDBLOCK) n = 0;
+        else if (n < 0) {               /* a dead recorder: not at once again (cap_read's three then reopen it) */
+            static long said; if (n != said) { fprintf(stderr, "audio: HOTWORD read failed (%ld)\n", n); said = n; }
+            nat_have = have; usleep(500000); return 0;
+        }
+        have += (size_t)n;
+        if (have < sizeof nbuf) { if (now_ms() - t0 > 1500) { nat_have = have; return 0; } usleep(5000); }
+    }
+    nat_have = 0;
+    /* AudioRecord's ring (640 ms) overran while the caller held us up: more time went by than samples came, said as
+     * cap_read says it for the OpenSL queue (at most once a second; the count then starts anew) */
+    nat_got += CAP_BLOCK;
+    long long now = now_ms(), behind = (now - nat_t0) - nat_got * 1000 / CAP_RATE;
+    if (behind > CAP_NBUF * CAP_BLOCK * 1000 / CAP_RATE + 200 && now - nat_lost_said >= 1000) {
+        fprintf(stderr, "audio: HOTWORD capture held up: about %lld ms of the mic lost\n", behind - CAP_NBUF * CAP_BLOCK * 1000 / CAP_RATE);
+        nat_lost_said = now; nat_t0 = now; nat_got = 0;
+    }
+    *data = nbuf;
+    return sizeof nbuf;
+}
+static void cm_feed(const short *b, int n);
+static void mode_watch_start(void);           /* a run that ended inside a call left Android's call mode on */
 
 static void cap_cb(SLAndroidSimpleBufferQueueItf q, void *ctx)
 {
@@ -96,6 +259,19 @@ static void cap_cb(SLAndroidSimpleBufferQueueItf q, void *ctx)
 int cap_open(void)
 {
     if (!engine_ok()) return -1;
+    mode_watch_start();
+    tx_init();
+    int want = atomic_load(&cap_want);
+    if (want == SRC_ASR && !a9 && want_hot()) {
+        int r = nat_open();
+        if (r == 0) {
+            atomic_store(&cap_now, SRC_HOT);
+            fprintf(stderr, "audio: capture HOTWORD (as stock's wake word), %u Hz mono\n", CAP_RATE);
+            return 0;
+        }
+        if (atomic_load(&cm_beside)) { beside_giveup(); return -1; }   /* refused: VOICE_RECOGNITION would be too, beside it */
+        if (r == -2 || !nat.ok) atomic_store(&hot_failed, 1); else hot_later_by("failed");
+    }
     SLDataLocator_IODevice dev = { SL_DATALOCATOR_IODEVICE, SL_IODEVICE_AUDIOINPUT, SL_DEFAULTDEVICEID_AUDIOINPUT, NULL };
     SLDataSource src = { &dev, NULL };
     SLDataLocator_AndroidSimpleBufferQueue loc = { SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE, CAP_NBUF };
@@ -109,9 +285,32 @@ int cap_open(void)
         return -1;
     }
     SLAndroidConfigurationItf cfg;
-    SLuint32 preset = SL_ANDROID_RECORDING_PRESET_VOICE_RECOGNITION;
-    if ((*rec_obj)->GetInterface(rec_obj, SL_IID_ANDROIDCONFIGURATION, &cfg) == SL_RESULT_SUCCESS)
+    /* Android 9's own preset 6 (athena's libwilhelm: 6, 7, 8 = sources 1999, 2999, 3002): HOTWORD, else as before */
+    int hot6 = want == SRC_ASR && a9 && want_hot();
+    SLuint32 preset = want == SRC_CALL ? SL_ANDROID_RECORDING_PRESET_VOICE_COMMUNICATION : hot6 ? 6 : SL_ANDROID_RECORDING_PRESET_VOICE_RECOGNITION;
+    int got_cfg = (*rec_obj)->GetInterface(rec_obj, SL_IID_ANDROIDCONFIGURATION, &cfg) == SL_RESULT_SUCCESS;
+    int cfg_ok = got_cfg && (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_RECORDING_PRESET, &preset, sizeof preset) == SL_RESULT_SUCCESS;
+    if ((!got_cfg || !cfg_ok) && hot6 && atomic_load(&cm_beside)) {   /* VOICE_RECOGNITION would be refused beside it */
+        (*rec_obj)->Destroy(rec_obj); rec_obj = NULL;
+        beside_giveup();
+        return -1;
+    }
+    if (!got_cfg && (hot6 || want == SRC_CALL)) {      /* no preset can be set: neither HOTWORD nor a call's */
+        fprintf(stderr, "audio: the recorder has no configuration interface\n");
+        (*rec_obj)->Destroy(rec_obj); rec_obj = NULL;
+        if (hot6) { atomic_store(&hot_failed, 1); return cap_open(); }
+        return -1;
+    }
+    if (!cfg_ok && hot6) {
+        fprintf(stderr, "audio: no HOTWORD preset here, VOICE_RECOGNITION\n");
+        atomic_store(&hot_failed, 1); hot6 = 0; preset = SL_ANDROID_RECORDING_PRESET_VOICE_RECOGNITION;
         (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_RECORDING_PRESET, &preset, sizeof preset);
+    } else if (!cfg_ok && want == SRC_CALL) {
+        /* a recorder on the default preset is no call pipeline: call.c would send it without the assistant's gain */
+        fprintf(stderr, "audio: the VOICE_COMMUNICATION preset refused\n");
+        (*rec_obj)->Destroy(rec_obj); rec_obj = NULL;
+        return -1;
+    }
     /* Realize is where AudioFlinger decides about the recording rights (see the top) */
     if ((*rec_obj)->Realize(rec_obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
         (*rec_obj)->GetInterface(rec_obj, SL_IID_RECORD, &rec) != SL_RESULT_SUCCESS ||
@@ -119,6 +318,15 @@ int cap_open(void)
         (*rec_q)->RegisterCallback(rec_q, cap_cb, NULL) != SL_RESULT_SUCCESS) {
         fprintf(stderr, "audio: recorder refused (RECORD_AUDIO for this uid? another capture running?)\n");
         (*rec_obj)->Destroy(rec_obj); rec_obj = NULL;
+        if (hot6) {
+            /* beside a call's recorder VOICE_RECOGNITION would be refused too: cap_read tries HOTWORD again in a second */
+            if (atomic_load(&cm_beside)) {
+                fprintf(stderr, "audio: HOTWORD refused beside a call's recorder\n");
+                beside_giveup();
+                return -1;
+            }
+            hot_later_by("refused"); return cap_open();       /* VOICE_RECOGNITION for now (want_hot is 0 meanwhile) */
+        }
         return -1;
     }
     cap_filled = cap_taken = 0; cap_held = 0;
@@ -128,7 +336,8 @@ int cap_open(void)
         cap_close();
         return -1;
     }
-    fprintf(stderr, "audio: OpenSL ES capture, VOICE_RECOGNITION, %u Hz mono\n", CAP_RATE);
+    atomic_store(&cap_now, hot6 ? SRC_HOT : want);
+    fprintf(stderr, "audio: OpenSL ES capture, %s, %u Hz mono\n", want == SRC_CALL ? "VOICE_COMMUNICATION (a call)" : hot6 ? "HOTWORD (as stock's wake word)" : "VOICE_RECOGNITION", CAP_RATE);
     return 0;
 }
 
@@ -139,7 +348,23 @@ int cap_open(void)
 int cap_read(const void **data)
 {
     static int empty;
-    if (!rec_obj) { if (cap_open() < 0) { sleep(1); return 0; } }
+    if ((rec_obj || nrec) && !cap_fits()) cap_close();    /* a call's source, or back */
+    int w0 = atomic_load(&cap_want);                      /* (beside_giveup may ask for the call's source in cap_open) */
+    if (!rec_obj && !nrec && cap_open() < 0) {
+        /* a call's source refused: the assistant's again, and the call keeps micAsr (callmic_open is told) */
+        if (w0 == SRC_CALL && atomic_load(&cap_want) == SRC_CALL) { fprintf(stderr, "audio: no VOICE_COMMUNICATION capture, back to VOICE_RECOGNITION\n"); atomic_store(&cap_want, SRC_ASR); atomic_store(&cap_now, -1); return 0; }
+        sleep(1); return 0;
+    }
+    static int stalls;                          /* a HOTWORD capture reopened in a row with nothing read */
+    if (nrec) {
+        int n = nat_read(data);
+        if (n) { empty = 0; stalls = 0; atomic_store(&hot_tries, 0); atomic_store(&beside_fails, 0); return n; }
+        if (++empty >= STALL_READS) {
+            fprintf(stderr, "audio: capture delivers nothing, reopening\n"); cap_close(); empty = 0;
+            if (++stalls >= HOT_STALLS) { stalls = 0; hot_later_by("delivers nothing"); }
+        }
+        return 0;
+    }
     pthread_mutex_lock(&cap_lock);
     if (cap_held) {
         /* the block the caller had goes back to the recorder (were all of them full, it dropped audio meanwhile and
@@ -162,22 +387,28 @@ int cap_read(const void **data)
         pthread_mutex_unlock(&cap_lock);
         if (++empty >= STALL_READS) {
             fprintf(stderr, "audio: capture delivers nothing, reopening\n");
+            int hot = atomic_load(&cap_now) == SRC_HOT;       /* (Android 9's preset 6 counts as the native one does) */
             cap_close(); empty = 0;
+            if (hot && ++stalls >= HOT_STALLS) { stalls = 0; hot_later_by("delivers nothing"); }
         }
         return 0;
     }
     empty = 0;
+    if (atomic_load(&cap_now) == SRC_HOT) { stalls = 0; atomic_store(&hot_tries, 0); atomic_store(&beside_fails, 0); }
     *data = cap_buf[cap_taken % CAP_NBUF]; cap_held = 1;
     pthread_mutex_unlock(&cap_lock);
+    if (atomic_load(&cap_now) == SRC_CALL) cm_feed(cap_buf[cap_taken % CAP_NBUF], CAP_BLOCK);
     return sizeof cap_buf[0];
 }
 
 void cap_close(void)
 {
+    if (nrec) { nat_close(); atomic_store(&cap_now, -1); }
     if (!rec_obj) return;
     (*rec)->SetRecordState(rec, SL_RECORDSTATE_STOPPED);
     (*rec_obj)->Destroy(rec_obj);                   /* waits for a callback that is running */
     rec_obj = NULL; rec = NULL; rec_q = NULL; cap_held = 0;
+    atomic_store(&cap_now, -1);
 }
 
 /* --- playback: one OpenSL ES player per stream.  Our copy of what is queued lives in PLAY_NBUF slots of 20 ms; a
@@ -204,9 +435,16 @@ struct pstream {
     unsigned head, lens[PLAY_NBUF];             /* the oldest slot with the player, and each slot's bytes */
     long long written, consumed, last_cb;       /* bytes since open, bytes the player has taken, when it last took (ms) */
     char *buf;
+    int timed;                                  /* the queue from AudioTrack's timestamp where found (music: t_queued_us) */
+    void *track;                                /* the player's android::AudioTrack, inside libwilhelm's CAudioPlayer */
+    unsigned rate, fsz;
+    long long opened;                           /* when (now_ms) */
+    long long ts_pos, ts_ns;                    /* the last timestamp: frames presented, when (CLOCK_MONOTONIC ns); 0: none */
+    double d_sum; long d_n; long long d_from;   /* the timestamp's queue against the slots': behind_us */
+    long long d_first;                          /* the same at the first timestamp: waking_us */
 };
 static struct pstream voice = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &tts_q16 },
-                      music = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16 },
+                      music = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16, .timed = 1 },
                       earcon = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER },
                       voip = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &call_q16 },
                       bt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16 },
@@ -258,13 +496,14 @@ static int parcel_int(const char *out, int *v)
 /* the transaction numbers follow the Android release: Android 7.1 (SDK 25: checkers, crown) and 9 (SDK 28: athena) are the
  * ones verified; SDK 28 and newer take 9's, older ones 7's.  A wrong number is somebody else's method: a model on another
  * release checks them first (service call audio, as above) */
-static int a9;
-static void tx_init(void)
+static void tx_read(void)
 {
     char sdk[PROP_VALUE_MAX] = "";
     __system_property_get("ro.build.version.sdk", sdk);
     a9 = atoi(sdk) >= 28;
 }
+static pthread_once_t tx_once = PTHREAD_ONCE_INIT;
+static void tx_init(void) { pthread_once(&tx_once, tx_read); }     /* (asked from the capture, playout and mode threads) */
 
 static void *vol_thread(void *arg)
 {
@@ -384,6 +623,8 @@ static int policy_call(const char *code, int state, const char *addr, const char
 
 static int policy_state(const char *addr) { return policy_call("2", -1, addr, NULL); }
 
+static atomic_int a2dp_out;             /* every player of ours on a Bluetooth speaker (voip_open) */
+
 int audio_a2dp_route(int on, uint64_t addr, const char *name)
 {
     char a[18], n[64]; long long t = now_ms();
@@ -396,6 +637,7 @@ int audio_a2dp_route(int on, uint64_t addr, const char *name)
     }
     if (on) { char line[20]; snprintf(line, sizeof line, "%s\n", a); statefile_write(route_path(), 0666, line, strlen(line)); }
     else unlink(route_path());
+    atomic_store(&a2dp_out, on);                /* (as the policy confirmed it; audio_a2dp_lost clears it too) */
     pthread_mutex_lock(&vol_lock);
     vol_load();
     if (vols[VOL_MAIN] >= 0) vol_push(vols[VOL_MAIN]);
@@ -408,6 +650,7 @@ int audio_a2dp_lost(uint64_t addr)
 {
     char a[18]; addr_text(addr, a);
     int st = policy_state(a);
+    if (st == 0) atomic_store(&a2dp_out, 0);    /* the policy dropped the speaker: our players are back on the Echo */
     return st == 0 ? 1 : st == 1 ? 0 : -1;
 }
 int audio_a2dp_aipc(void) { return 0; }
@@ -439,6 +682,147 @@ static void play_cb(SLAndroidSimpleBufferQueueItf q, void *ctx)
 
 static void s_close(struct pstream *s, int drain);
 
+/* --- what plays before the next frame of music, from AudioTrack's presentation timestamp (music_ahead_us).  The slots
+ * (s_queued_us) count what the player has not taken back; AudioTrack's buffer and the HAL's behind them were taken as
+ * a steady latency.  They are not, from one stream to the next: the latency station (docs/sendspin-latency.md,
+ * 2026-12-02) found the Echo Show 5's six streams 7.7 ms apart, each steady within 0.2 ms.  The slots read in steps
+ * besides: AudioFlinger takes 24 ms a cycle there (1152 frames; the HAL 16 ms), the slots are 20 ms, so between the
+ * slots' count and what is presented lies a sawtooth of +-8 ms (src/tools/sltime: 162.1 ms on average, std 4.7), and
+ * sendspin.c reads it at the moments a slot came back, a pattern each stream starts at a phase of its own.
+ * AudioTrack::getTimestamp says which frame the HAL presents and when (CLOCK_MONOTONIC; Fire OS 5's libmedia), the
+ * frame presented now follows at the rate.  OpenSL ES has no timestamp: the AudioTrack is found inside libwilhelm's
+ * CAudioPlayer, whose start SLObjectItf points at, as the word that points at an object with AudioTrack's vtable
+ * (dladdr), a level deeper too (Android 9 keeps it in a TrackPlayerBase), every word probed readable before it is
+ * read.  Not found: the slots, as before.
+ *
+ * Only the timing: the writer paces itself by the slots (music_queued_us, sendspin.c MIXER_TARGET_US).  Paced by the
+ * timestamp's queue it starved AudioTrack where that held more than the target (a prime fed while the output left
+ * standby: 260 ms, every chunk a resync).  The first timestamp comes 5-200 ms after the start (the longer one from an
+ * output in standby, which the Show 5's is 3 s after a sound) and only while the track is fed.  Until then: the slots
+ * plus what the timestamp found behind them in the stream before (`behind`, 153-158 ms) and how much more it found at
+ * its first reading then (`waking`: the output's wake from standby, ~110 ms), so the first chunks are timed as the
+ * timestamp will time them (by the slots alone every stream resynced 57-75 ms as it took over).  Waiting for it with
+ * the track fed (prime silence) was no better: what was fed meanwhile stayed buffered for the stream, 80 ms more, and
+ * the first chunk still came too late for it.  No timestamp within TS_FIRST_MS: the slots plus `behind`. */
+#define TS_FIRST_MS  1000
+struct ats { uint32_t pos; struct timespec time; char spare[32]; };    /* android::AudioTimestamp, room to spare */
+static int (*ts_get)(void *track, struct ats *ts);
+static pthread_once_t ts_once = PTHREAD_ONCE_INIT;
+
+static void ts_load(void)                       /* Android 9 (athena) has AudioTrack in libaudioclient.so */
+{
+    static const char *const libs[] = { "libaudioclient.so", "libmedia.so" };
+    for (unsigned i = 0; i < 2 && !ts_get; i++) {
+        void *m = dlopen(libs[i], RTLD_NOW);
+        if (m) *(void **)&ts_get = dlsym(m, "_ZN7android10AudioTrack12getTimestampERNS_14AudioTimestampE");
+    }
+}
+
+static int readable(const void *p)              /* a write from it to a pipe: EFAULT where it is not mapped */
+{
+    static int fd[2] = { -1, -1 };
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    char b[sizeof(void *)];
+    pthread_mutex_lock(&mu);
+    if (fd[0] < 0 && pipe(fd)) { fd[0] = -1; pthread_mutex_unlock(&mu); return 0; }
+    int ok = write(fd[1], p, sizeof b) == (ssize_t)sizeof b;
+    if (ok && read(fd[0], b, sizeof b) != (ssize_t)sizeof b) ok = 0;
+    pthread_mutex_unlock(&mu);
+    return ok;
+}
+
+/* An AudioTrack, and this player's: libwilhelm hands its CAudioPlayer to AudioTrack as the callback's user data
+ * (android_audioPlayer_realize, N and P alike), so the player's address is among the track's words (AudioTrack's
+ * mUserData; searched, not at an offset: the class differs from SDK to SDK).  A deeper scan never takes another
+ * player's track, nor anything else that points at one */
+static int is_track(void *p, const void *owner)
+{
+    if (!p || ((uintptr_t)p & (sizeof(void *) - 1)) || !readable(p)) return 0;
+    void *vt = *(void **)p; Dl_info di;
+    if (!vt || !dladdr(vt, &di) || !di.dli_sname || strcmp(di.dli_sname, "_ZTVN7android10AudioTrackE")) return 0;
+    for (int off = 0; off < 1024; off += sizeof(void *)) {
+        if (!readable((char *)p + off)) return 0;
+        if (*(void **)((char *)p + off) == owner) return 1;
+    }
+    return 0;
+}
+
+static void *track_scan(char *base, int len, const void *owner, int deeper)
+{
+    for (int off = 0; off < len; off += sizeof(void *)) {
+        if (!readable(base + off)) return NULL;
+        void *c = *(void **)(base + off);
+        if (is_track(c, owner)) return c;
+        if (deeper && c && !((uintptr_t)c & (sizeof(void *) - 1)) && readable(c)) {
+            void *t = track_scan(c, 256, owner, 0);         /* athena: TrackPlayerBase's mAudioTrack at +52 */
+            if (t) return t;
+        }
+    }
+    return NULL;
+}
+
+static void *track_of(SLObjectItf obj)
+{
+    pthread_once(&ts_once, ts_load);
+    void *t = ts_get ? track_scan((char *)obj, 4096, obj, 0) : NULL;
+    if (!t && ts_get) t = track_scan((char *)obj, 4096, obj, 1);
+    static int said;
+    if (!t && !said++) fprintf(stderr, "audio: the music player's AudioTrack not found: its queue from the slots\n");
+    return t;
+}
+
+static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+
+static long long s_queued_us(struct pstream *s);
+
+static long long behind_us;                     /* the last stream's timestamp against its slots, mean (music) */
+static long long waking_us;                     /* how much later than behind_us said its first timestamp came */
+
+static long long t_queued_us(struct pstream *s)
+{
+    long long slots = s_queued_us(s);
+    if (!s->obj) return slots;
+    if (!s->track) return slots + behind_us;
+    struct ats ts; memset(&ts, 0, sizeof ts);
+    long long now = mono_ns();
+    if (!ts_get(s->track, &ts) && (ts.time.tv_sec || ts.time.tv_nsec) && ts.pos) {
+        pthread_mutex_lock(&s->lock);
+        long long w = s->written / s->fsz;
+        pthread_mutex_unlock(&s->lock);
+        s->ts_pos = w - (int32_t)((uint32_t)w - ts.pos);                   /* the 32-bit position unwrapped */
+        s->ts_ns = ts.time.tv_sec * 1000000000LL + ts.time.tv_nsec;
+    }
+    if (!s->ts_ns) {
+        if (now_ms() - s->opened >= TS_FIRST_MS) {
+            fprintf(stderr, "audio: music stream: no timestamp from AudioTrack in %d ms: timed by the slots\n", TS_FIRST_MS);
+            s->track = NULL;
+            return slots + behind_us;
+        }
+        return slots + behind_us + waking_us;
+    }
+    pthread_mutex_lock(&s->lock);
+    long long w = s->written / s->fsz;
+    pthread_mutex_unlock(&s->lock);
+    double presented = s->ts_pos + (now - s->ts_ns) * 1e-9 * s->rate;
+    long long q = llround((w - presented) * 1e6 / s->rate);
+    if (!s->d_from) {
+        s->d_from = now; s->d_first = q - slots;
+        fprintf(stderr, "audio: music stream: AudioTrack's first timestamp %+.1f ms against the guess\n",
+                (s->d_first - behind_us - waking_us) / 1000.0);
+    }
+    if (s->d_from > 0) {
+        s->d_sum += (double)(q - slots); s->d_n++;
+        if (now - s->d_from > 10000000000LL) {
+            behind_us = llround(s->d_sum / s->d_n);
+            waking_us = s->d_first > behind_us ? s->d_first - behind_us : 0;
+            fprintf(stderr, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots (mean of %ld; at its first "
+                    "%+.1f ms more), timed by it\n", behind_us / 1000.0, s->d_n, (s->d_first - behind_us) / 1000.0);
+            s->d_from = -1;
+        }
+    }
+    return q > 0 ? q : 0;
+}
+
 /* A player opened while the Bluetooth speaker's route moves waits for it (1.5 s at most).  AudioFlinger puts a track on
  * the output the policy names when it is created and moves it, from wherever it got to, when that output closes: a
  * sound started as the speaker went away began on the dead A2DP output and was moved to the Echo's speaker mid-sound,
@@ -467,8 +851,17 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
         return -1;
     }
     SLAndroidConfigurationItf cfg;
-    if ((*s->obj)->GetInterface(s->obj, SL_IID_ANDROIDCONFIGURATION, &cfg) == SL_RESULT_SUCCESS)
+    if ((*s->obj)->GetInterface(s->obj, SL_IID_ANDROIDCONFIGURATION, &cfg) == SL_RESULT_SUCCESS) {
         (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &stream_type, sizeof stream_type);
+        /* OpenSL ES defaults a buffer-queue player to PERFORMANCE_LATENCY (AUDIO_OUTPUT_FLAG_FAST).  On Android 9
+         * (athena, enforcing SELinux), AudioTrack asks system_server's SchedulingPolicyService to boost its callback
+         * thread to SCHED_FIFO; without setsched on u:r:su:s0 that fails with SecurityException and AudioTrack blocks
+         * ~633 ms waiting for the boost on every s_open() (cold or warm; 2026-11-29).  NONE takes the normal mixer
+         * path (4 ms to first callback) and fixes existing Echos over OTA without repatching /vendor's policy; older
+         * Android releases without this key ignore it. */
+        SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+    }
     if ((*s->obj)->Realize(s->obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
         (*s->obj)->GetInterface(s->obj, SL_IID_PLAY, &s->play) != SL_RESULT_SUCCESS ||
         (*s->obj)->GetInterface(s->obj, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &s->q) != SL_RESULT_SUCCESS ||
@@ -482,6 +875,8 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
     s->buf = malloc((size_t)s->slot * PLAY_NBUF);
     if (!s->buf) { (*s->obj)->Destroy(s->obj); s->obj = NULL; return -1; }
     s->busy = s->next = s->head = 0; s->written = s->consumed = 0; s->last_cb = now_ms(); s->g = gain_of(s->gain);
+    s->rate = rate; s->fsz = channels * 2; s->opened = now_ms(); s->ts_pos = s->ts_ns = 0; s->d_sum = 0; s->d_n = 0; s->d_from = 0;
+    s->track = s->timed ? track_of(s->obj) : NULL;
     (*s->play)->SetPlayState(s->play, SL_PLAYSTATE_PLAYING);
     return 0;
 }
@@ -553,7 +948,7 @@ static void s_close(struct pstream *s, int drain)
     (*s->obj)->Destroy(s->obj);
     s->obj = NULL; s->play = NULL; s->q = NULL;
     free(s->buf); s->buf = NULL;
-    s->busy = 0;
+    s->busy = 0; s->track = NULL; s->ts_ns = 0;
 }
 
 int  play_open(unsigned rate, unsigned channels) { return s_open(&voice, rate, channels, SL_ANDROID_STREAM_MEDIA); }
@@ -563,6 +958,7 @@ void play_close(int drain) { s_close(&voice, drain); }
 int       music_open(unsigned rate, unsigned channels) { return s_open(&music, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int       music_write(const void *data, size_t len) { return s_write(&music, data, len); }
 long long music_queued_us(void) { return s_queued_us(&music); }
+long long music_ahead_us(void) { return t_queued_us(&music); }
 void      music_close(void) { s_close(&music, 0); }
 /* A fresh player, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5: ~137 ms, Sendspin's
  * second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from then on, as a
@@ -584,17 +980,281 @@ int       plug_write(const void *data, size_t len) { return s_write(&plug, data,
 long long plug_queued_us(void) { return s_queued_us(&plug); }
 void      plug_close(void) { s_close(&plug, 0); }
 
-/* Drop In's call audio: the voice stream, its own volume and routing in Android */
-int       voip_open(unsigned rate, unsigned channels) { return s_open(&voip, rate, channels, SL_ANDROID_STREAM_MEDIA); }
+/* --- a call as stock's calls have it (2026-11-26, static: docs/re-checkers.md "Calls").  The calling app of every
+ * Android Echo (com.amazon.comms.multimodaltachyonarm, headlesstachyon on the Echo Input: AudioController, WebRTC's
+ * voiceengine with OpenSL ES disallowed) puts Android into MODE_IN_COMMUNICATION for a call (setMode(3), the earlier
+ * mode back after it), records AudioRecord source VOICE_COMMUNICATION (7) and plays on usage VOICE_COMMUNICATION (2).
+ * The HAL (getAspPipelineType) gives source 7 libasp's pipeline 1, "Voice" in AFE.cfg: the call path of the Dots'
+ * micHfp (echo canceller, residual echo suppressor, noise reduction, AGC), on all five models; VOICE_RECOGNITION and
+ * HOTWORD get 0, "ASR".  Taken over here wherever the board has it (call_mic):
+ *  - the mode through media.audio_policy's setPhoneState (transaction 3 on Android 7, 4 on 9: each firmware's
+ *    BnAudioPolicyService::onTransact, the case that calls the slot AudioSystem::setPhoneState does): AudioService's
+ *    setMode wants a binder of the caller's to watch, which a native daemon cannot hand it through the service tool.
+ *    Below AudioService, as audio_a2dp_route is; set back as the call's stream closes, and at the next start if a run
+ *    ended inside a call (state/call-mode);
+ *  - the call's player on the music stream, not stock's voice stream (voip_open says why: its volume curve);
+ *  - the recorder on VOICE_COMMUNICATION beside the assistant's, as stock's: Fire OS's policy
+ *    (startInput_fosExt_allowMultipleInputStreams) lets a second recorder start only where every one running is
+ *    HOTWORD (1999), 2999 or 3000, or the new one is, and stock's wake word records HOTWORD.  So does the assistant's
+ *    here (cap_open: the firmware's AudioRecord, or Android 9's preset 6).
+ *    Where HOTWORD cannot be had the one recorder changes source for the call and its blocks go to both: the wake
+ *    word and a request during the call hear the call's path then. */
+static int phone_state(int mode);
+static int voip_moded;                  /* voip_open set the mode (mode_mu) */
+/* The phone state is set from the playout thread (voip_open/_close) and settled from mode_watch's: one at a time,
+ * so a late settle never sends MODE_NORMAL into a call that has just set MODE_IN_COMMUNICATION */
+static pthread_mutex_t mode_mu = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int mode_settled; static atomic_llong mode_tried;
+static void mode_back(void)             /* mode_mu held: MODE_NORMAL after a call; failed, mode_settle_once tries again */
+{
+    if (phone_state(0) != 0) { atomic_store(&mode_settled, 0); atomic_store(&mode_tried, 0); }
+    voip_moded = 0;
+}
+
+static char mode_path[256];
+static pthread_once_t mode_path_once = PTHREAD_ONCE_INIT;
+static void mode_path_init(void) { const char *d = getenv("HASSMIC_STATE"); snprintf(mode_path, sizeof mode_path, "%s/call-mode", d ? d : "/data/local/hassmic/state"); }
+static const char *mode_mark(void) { pthread_once(&mode_path_once, mode_path_init); return mode_path; }   /* (two threads ask) */
+
+static int phone_state(int mode)        /* AUDIO_MODE_NORMAL 0, AUDIO_MODE_IN_COMMUNICATION 3; the status, -1000 none */
+{
+    struct afe_call c; char out[256]; uint32_t w[2];
+    /* the mark before the mode (a run that dies in between still finds it), gone again if the mode did not take */
+    if (mode && statefile_write(mode_mark(), 0666, "3\n", 2)) fprintf(stderr, "audio: cannot write %s\n", mode_mark());
+    tx_init();
+    svc_call_start(&c, "media.audio_policy", a9 ? "4" : "3");
+    if (svc_i32(&c, mode)) { if (mode) unlink(mode_mark()); return -1000; }   /* (the mark only for a mode that took) */
+    core_run(c.argv, out, sizeof out);
+    int r = svc_reply_words(out, w, 2) == 1 ? (int)w[0] : -1000;
+    /* the mark goes only once Android is back in MODE_NORMAL: else the next start (mode_settle) tries again */
+    /* the mark gone where it is known: MODE_NORMAL taken, or MODE_IN_COMMUNICATION refused with a status.  A reply that
+     * did not read (-1000) may have set it: kept, and taken for set (voip_open), so a reset follows */
+    if (mode ? r != 0 && r != -1000 : r == 0) unlink(mode_mark());
+    fprintf(stderr, "audio: phone state %s (%d)\n", mode ? "MODE_IN_COMMUNICATION" : "MODE_NORMAL", r);
+    return r;
+}
+
+/* A run that ended inside a call, or a reset that failed: MODE_NORMAL again, from mode_watch's thread, 10 s apart and
+ * then doubling up to 10 min until it took (audioserver may not answer yet at the start) */
+static atomic_int mode_wait = 10000;     /* between tries: doubled after each failure, up to 10 min */
+static void mode_settle_once(void)
+{
+    if (atomic_load(&mode_settled)) return;
+    long long now = now_ms();
+    if (atomic_load(&mode_tried) && now - atomic_load(&mode_tried) < atomic_load(&mode_wait)) return;
+    pthread_mutex_lock(&mode_mu);
+    /* only where the mark says a call of ours left it (another app's call keeps its mode); a factory reset, which
+     * empties state/, sets it back itself first (root's main.sh) */
+    if (!voip_moded && !atomic_load(&mode_settled)) {          /* (a call of ours holds the mode: its end sets it back) */
+        atomic_store(&mode_tried, now);
+        if (access(mode_mark(), F_OK)) atomic_store(&mode_settled, 1);
+        else {
+            if (atomic_load(&mode_wait) == 10000) fprintf(stderr, "audio: call mode left on (a run that ended in a call, or a failed reset)\n");
+            if (phone_state(0) == 0) { atomic_store(&mode_settled, 1); atomic_store(&mode_wait, 10000); }
+            else if (atomic_load(&mode_wait) < 600000) atomic_store(&mode_wait, atomic_load(&mode_wait) * 2);
+        }
+    }
+    pthread_mutex_unlock(&mode_mu);
+}
+
+/* a thread of its own: the service tool is a process (~0.1 s), and the capture thread must never wait (issue #77) */
+static void *mode_watch(void *arg) { (void)arg; for (;;) { mode_settle_once(); sleep(1); } return NULL; }
+static pthread_once_t mode_watch_once = PTHREAD_ONCE_INIT;
+static void mode_watch_go(void) { pthread_t t; if (!pthread_create(&t, NULL, mode_watch, NULL)) pthread_detach(t); }
+static void mode_watch_start(void) { pthread_once(&mode_watch_once, mode_watch_go); }
+
+/* the call's audio the stock way: wherever this model has Amazon's call processing */
+static int call_stock(void) { return callmic_present(); }
+
+int voip_open(unsigned rate, unsigned channels)
+{
+    /* Not while the Echo plays on a Bluetooth speaker (audio_a2dp_route): in a call AOSP's policy never routes the
+     * phone strategy to A2DP, and the call would leave the speaker (on the Echo Input, which has none of its own, for a
+     * line out with nothing in it).  The media stream follows the speaker; the call's recorder stays Amazon's.  Chosen
+     * as the call's stream opens and kept for the call: a speaker that comes or goes during it moves nothing */
+    int stock = call_stock() && !atomic_load(&a2dp_out);
+    pthread_mutex_lock(&mode_mu);
+    if (stock && !voip_moded) { int st = phone_state(3); if (st == 0 || st == -1000) voip_moded = 1; }
+    else if (!stock && voip_moded) mode_back();
+    pthread_mutex_unlock(&mode_mu);
+    /* The music stream, not stock's voice stream: Fire OS gives both one index, but not one curve (the Show 5's
+     * "dumpsys media.audio_policy", 2026-11-26: speaker VOICE_CALL -24..0 dB over the index, MUSIC -58..0), so at a low
+     * volume a call on the voice stream played far louder than the volume set, and board.volume_curve, measured on the
+     * music stream, no longer said what it plays at.  The echo reference is libasp's Playback pipeline, every stream's
+     * (asp_open: pipeline 3 whatever the stream), and the call path is the recorder's source: neither needs it */
+    int r = s_open(&voip, rate, channels, SL_ANDROID_STREAM_MEDIA);
+    /* no player: the playout never calls voip_close (call.c), so the mode is set back here */
+    if (r < 0) { pthread_mutex_lock(&mode_mu); if (voip_moded) mode_back(); pthread_mutex_unlock(&mode_mu); }
+    return r;
+}
 long long voip_queued_us(void) { return s_queued_us(&voip); }
 int       voip_write(const void *data, size_t len) { return s_write(&voip, data, len); }
-void      voip_close(void) { s_close(&voip, 0); }
+void      voip_close(void) { s_close(&voip, 0); pthread_mutex_lock(&mode_mu); if (voip_moded) mode_back(); pthread_mutex_unlock(&mode_mu); }
 
-/* No call stream of its own: the audio HAL's front end gives one input (call.c keeps the assistant's) */
-int  callmic_present(void) { return 0; }
-int  callmic_open(void) { return -1; }
-int  callmic_read(const void **data) { (void)data; return -1; }
-void callmic_close(void) {}
+/* The call microphone: what the capture thread reads while the recorder is on VOICE_COMMUNICATION, handed on in
+ * 50 ms blocks as the Dots' micHfp comes */
+#define CM_BLOCK 800
+#define CM_RING  (CAP_RATE)             /* 1 s */
+static pthread_mutex_t cm_lock = PTHREAD_MUTEX_INITIALIZER;
+/* on the monotonic clock: root sets the wall clock when Home Assistant's time comes, and a wait across a step back
+ * would outlast the call */
+static pthread_cond_t cm_cond;
+static pthread_once_t cm_once = PTHREAD_ONCE_INIT;
+static void cm_init(void)
+{
+    pthread_condattr_t a; pthread_condattr_init(&a); pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    pthread_cond_init(&cm_cond, &a); pthread_condattr_destroy(&a);
+}
+static void cm_deadline(struct timespec *ts, long ms)
+{
+    clock_gettime(CLOCK_MONOTONIC, ts);
+    ts->tv_sec += ms / 1000; ts->tv_nsec += (ms % 1000) * 1000000;
+    if (ts->tv_nsec >= 1000000000) { ts->tv_sec++; ts->tv_nsec -= 1000000000; }
+}
+static short cm_ring[CM_RING]; static unsigned cm_w, cm_r; static int cm_on;
+
+static void cm_feed(const short *b, int n)
+{
+    pthread_mutex_lock(&cm_lock);
+    if (cm_on) {
+        for (int i = 0; i < n; i++) cm_ring[cm_w++ % CM_RING] = b[i];
+        if (cm_w - cm_r > CM_RING) cm_r = cm_w - CM_RING;          /* a reader that fell behind: the newest second */
+        pthread_cond_signal(&cm_cond);
+    }
+    pthread_mutex_unlock(&cm_lock);
+}
+
+int callmic_present(void) { return board.call_mic; }
+float callmic_echo_cap(void) { return board.call_echo_cap_db; }
+
+/* Beside a HOTWORD capture, as stock's: a recorder of its own on VOICE_COMMUNICATION, its blocks into the ring from
+ * its buffer queue's callback (each queued again at once).  Else (VOICE_RECOGNITION: the policy would refuse a second)
+ * the one recorder changes source for the call and cap_read hands its blocks on (cm_feed) */
+#define CREC_NBUF 8
+static SLObjectItf crec_obj; static SLRecordItf crec; static SLAndroidSimpleBufferQueueItf crec_q;
+static short crec_buf[CREC_NBUF][CAP_BLOCK]; static unsigned crec_k;
+
+static void crec_cb(SLAndroidSimpleBufferQueueItf q, void *ctx)
+{
+    (void)ctx;
+    short *b = crec_buf[crec_k++ % CREC_NBUF];
+    pthread_mutex_lock(&cm_lock);
+    if (cm_on) { for (int i = 0; i < CAP_BLOCK; i++) cm_ring[cm_w++ % CM_RING] = b[i]; if (cm_w - cm_r > CM_RING) cm_r = cm_w - CM_RING; pthread_cond_signal(&cm_cond); }
+    pthread_mutex_unlock(&cm_lock);
+    (*q)->Enqueue(q, b, CAP_BLOCK * sizeof(short));
+}
+
+static void crec_close(void)
+{
+    if (!crec_obj) return;
+    (*crec)->SetRecordState(crec, SL_RECORDSTATE_STOPPED);
+    (*crec_obj)->Destroy(crec_obj);
+    crec_obj = NULL; crec = NULL; crec_q = NULL;
+}
+
+static int crec_open(void)
+{
+    SLDataLocator_IODevice dev = { SL_DATALOCATOR_IODEVICE, SL_IODEVICE_AUDIOINPUT, SL_DEFAULTDEVICEID_AUDIOINPUT, NULL };
+    SLDataSource src = { &dev, NULL };
+    SLDataLocator_AndroidSimpleBufferQueue loc = { SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE, CREC_NBUF };
+    SLDataFormat_PCM fmt = { SL_DATAFORMAT_PCM, 1, CAP_RATE * 1000, SL_PCMSAMPLEFORMAT_FIXED_16, SL_PCMSAMPLEFORMAT_FIXED_16,
+                             SL_SPEAKER_FRONT_CENTER, SL_BYTEORDER_LITTLEENDIAN };
+    SLDataSink sink = { &loc, &fmt };
+    const SLInterfaceID ids[] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION };
+    const SLboolean req[] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE };
+    SLAndroidConfigurationItf cfg; SLuint32 preset = SL_ANDROID_RECORDING_PRESET_VOICE_COMMUNICATION;
+    if (!engine_ok() || (*engine)->CreateAudioRecorder(engine, &crec_obj, &src, &sink, 2, ids, req) != SL_RESULT_SUCCESS) { crec_obj = NULL; return -1; }
+    /* the preset must take: a recorder on the default one is no call pipeline (call.c sends it without the gain) */
+    if ((*crec_obj)->GetInterface(crec_obj, SL_IID_ANDROIDCONFIGURATION, &cfg) != SL_RESULT_SUCCESS ||
+        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_RECORDING_PRESET, &preset, sizeof preset) != SL_RESULT_SUCCESS ||
+        (*crec_obj)->Realize(crec_obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
+        (*crec_obj)->GetInterface(crec_obj, SL_IID_RECORD, &crec) != SL_RESULT_SUCCESS ||
+        (*crec_obj)->GetInterface(crec_obj, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &crec_q) != SL_RESULT_SUCCESS ||
+        (*crec_q)->RegisterCallback(crec_q, crec_cb, NULL) != SL_RESULT_SUCCESS) {
+        (*crec_obj)->Destroy(crec_obj); crec_obj = NULL; return -1;
+    }
+    crec_k = 0;
+    for (int i = 0; i < CREC_NBUF; i++) (*crec_q)->Enqueue(crec_q, crec_buf[i], sizeof crec_buf[i]);
+    if ((*crec)->SetRecordState(crec, SL_RECORDSTATE_RECORDING) != SL_RESULT_SUCCESS) { crec_close(); return -1; }
+    return 0;
+}
+
+
+/* the call's recorder is closed by its owner (callmic_close) or by the capture thread giving up on it: one at a time */
+static pthread_mutex_t crec_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* the capture thread (cap_open): HOTWORD keeps being refused beside the call's recorder.  As where HOTWORD is not to be
+ * had: the call's recorder goes and the one recorder switches to VOICE_COMMUNICATION, its blocks to both (cm_feed);
+ * callmic_read goes on reading the ring */
+static void beside_giveup(void)
+{
+    pthread_mutex_lock(&crec_mu);
+    if (atomic_load(&cm_beside)) {
+        atomic_store(&cap_want, SRC_CALL);              /* first: callmic_read's cm_live stays true throughout */
+        atomic_store(&cm_beside, 0);
+        crec_close();
+        fprintf(stderr, "audio: HOTWORD refused %d times beside the call's recorder: one recorder on VOICE_COMMUNICATION for the call\n", HOT_TRIES);
+    }
+    pthread_mutex_unlock(&crec_mu);
+    atomic_store(&beside_fails, 0);
+}
+
+int callmic_open(void)
+{
+    if (!board.call_mic) return -1;
+    pthread_once(&cm_once, cm_init);
+    pthread_mutex_lock(&cm_lock); cm_on = 1; cm_w = cm_r = 0; pthread_mutex_unlock(&cm_lock);
+    /* the assistant's to HOTWORD for the call (the capture thread switches at its next read), then the call's beside */
+    atomic_store(&hot_for_call, 1);
+    for (int i = 0; i < 100 && want_hot() && atomic_load(&cap_now) != SRC_HOT; i++) usleep(20000);
+    if (atomic_load(&cap_now) == SRC_HOT) {
+        if (crec_open() == 0) {
+            /* a recorder the policy refused starts and delivers nothing: wait for its first block */
+            for (int i = 0; i < 50; i++) { pthread_mutex_lock(&cm_lock); unsigned w = cm_w; pthread_mutex_unlock(&cm_lock); if (w) break; usleep(20000); }
+            pthread_mutex_lock(&cm_lock); unsigned w = cm_w; pthread_mutex_unlock(&cm_lock);
+            if (w) { atomic_store(&beside_fails, 0); atomic_store(&cm_beside, 1); fprintf(stderr, "audio: call capture VOICE_COMMUNICATION beside HOTWORD\n"); return 0; }
+            crec_close();
+        }
+        fprintf(stderr, "audio: no VOICE_COMMUNICATION capture beside HOTWORD: the one capture switches for the call\n");
+    }
+    atomic_store(&cap_want, SRC_CALL);
+    for (int i = 0; i < 100 && atomic_load(&cap_now) != SRC_CALL && atomic_load(&cap_want) == SRC_CALL; i++) usleep(20000);
+    if (atomic_load(&cap_now) != SRC_CALL) {         /* refused (cap_read went back), or the capture thread is not reading */
+        callmic_close();
+        /* the call goes on micAsr (call.c): not in a call mode nobody measured that with; back with voip_close's rule */
+        pthread_mutex_lock(&mode_mu); if (voip_moded) mode_back(); pthread_mutex_unlock(&mode_mu);
+        return -1;
+    }
+    return 0;
+}
+
+static int cm_live(void) { return cm_on && (atomic_load(&cm_beside) || atomic_load(&cap_want) == SRC_CALL); }
+
+int callmic_read(const void **data)
+{
+    static short out[CM_BLOCK];
+    pthread_once(&cm_once, cm_init);
+    struct timespec ts; cm_deadline(&ts, 1500);
+    int rc = 0;
+    pthread_mutex_lock(&cm_lock);
+    while (cm_live() && cm_w - cm_r < CM_BLOCK && rc != ETIMEDOUT) rc = pthread_cond_timedwait(&cm_cond, &cm_lock, &ts);
+    if (!cm_live()) { pthread_mutex_unlock(&cm_lock); return -1; }   /* the source went back */
+    if (cm_w - cm_r < CM_BLOCK) { pthread_mutex_unlock(&cm_lock); return 0; }
+    for (int i = 0; i < CM_BLOCK; i++) out[i] = cm_ring[cm_r++ % CM_RING];
+    pthread_mutex_unlock(&cm_lock);
+    *data = out;
+    return (int)sizeof out;
+}
+
+void callmic_close(void)
+{
+    pthread_mutex_lock(&cm_lock); cm_on = 0; pthread_cond_broadcast(&cm_cond); pthread_mutex_unlock(&cm_lock);
+    pthread_mutex_lock(&crec_mu);
+    if (atomic_exchange(&cm_beside, 0)) crec_close();
+    pthread_mutex_unlock(&crec_mu);
+    atomic_store(&hot_for_call, 0);                     /* the assistant's back on VOICE_RECOGNITION */
+    atomic_store(&cap_want, SRC_ASR);
+}
 
 /* On the music stream with everything else of ours (the volume above).  go() says how long the sound is wanted: a
  * ringing timer ends when someone stops it, so what is left of the queue is dropped then, not drained.  Written a

@@ -75,6 +75,9 @@ scope request.text 1 "each request's transcript and reply"
 scope ha.entities 1 "entities in Home Assistant"
 scope ha.actions 1 "actions Home Assistant calls"
 scope button 1 "presses and holds of the Echo's buttons"
+scope net.listen 1 "TCP ports of its own that devices on the network connect to"
+scope net.announce 1 "services of its own announced on the network (mDNS)"
+scope net.ptp 1 "the Precision Time Protocol's own ports, UDP 319 and 320"
 
 const MAX_PACKET core 32768
 
@@ -95,7 +98,7 @@ enum FILE_BAD   files FORMAT=1 UNSUPPORTED=2 TOO_LARGE=3 MISSING=4 OTHER=5
 enum BUTTON_KEY button ACTION=1 VOLUME_UP=2 VOLUME_DOWN=3
 enum BUTTON_HOW button PRESS=1 HOLD=2
 # a capability's number: CONNECT's and UDP_OPEN's kind (WELCOME says what was granted as the scopes spoken)
-enum CAP        core STORAGE=0 FILES=1 STATE=2 LOG_READ=3 LOG_READ_FULL=4 NET_SERVER=5 NET_LAN=6 NET_INTERNET=7 NET_UDP=8 NET_DISCOVER=9 AUDIO_MUSIC=10 AUDIO_VOLUME=11 CALL=12 WAKE=13 REQUEST_AUDIO=14 REQUEST_TEXT=15 HA_ENTITIES=16 HA_ACTIONS=17 BUTTON=18
+enum CAP        core STORAGE=0 FILES=1 STATE=2 LOG_READ=3 LOG_READ_FULL=4 NET_SERVER=5 NET_LAN=6 NET_INTERNET=7 NET_UDP=8 NET_DISCOVER=9 AUDIO_MUSIC=10 AUDIO_VOLUME=11 CALL=12 WAKE=13 REQUEST_AUDIO=14 REQUEST_TEXT=15 HA_ENTITIES=16 HA_ACTIONS=17 BUTTON=18 NET_LISTEN=19 NET_ANNOUNCE=20 NET_PTP=21
 
 # ---------------------------------------------------------------- the manifest's keys (sdk/PROTOCOL.md "The manifest")
 # Where each stands (a context: the manifest itself, a setting, a capability's entry) and the scope version that
@@ -112,6 +115,7 @@ keys net.server         net.server setting proto ports
 keys net.discover       net.discover udp to
 keys net.lan            net.lan proto ports
 keys net.internet       net.internet proto ports
+keys net.announce       net.announce type listen udp
 keys ha.entities.binary_sensor ha.entities name kind label icon page
 keys ha.entities.sensor        ha.entities name kind label icon page unit decimals
 keys ha.entities.text_sensor   ha.entities name kind label icon page
@@ -260,7 +264,7 @@ msg BROADCAST 65 > net.discover "The search: one datagram from the net.discover 
 msg PROPOSE 66 > net.server "What the plugin found, offered to the owner for a host row its net.server names: shown on its card ('Found 192.168.1.20. Use it?'), written only by the owner's click.  A private or link-local IPv4 address as text; one per row at a time, a minute apart.  OK; ERR DENIED (not such a row, not such an address), BUSY (within the minute), BAD."
     str setting 32 ""
     str value 15 "a.b.c.d"
-msg NET 67 < net.server|net.lan|net.internet|net.udp|net.discover "The Echo's address on its network, to a plugin with a net capability: after READY and whenever it changes."
+msg NET 67 < net.server|net.lan|net.internet|net.udp|net.discover|net.listen "The Echo's address on its network, to a plugin with a net capability: after READY and whenever it changes."
     u32 address "as UDP_PEER's; 0 while it has none"
     u32 mask ""
     u8 up "1: on a network"
@@ -313,7 +317,7 @@ msg ACTION 93 < ha.actions "One of the plugin's actions, called by Home Assistan
 # ---------------------------------------------------------------- calls (call)
 msg CALL_INCOMING 100 > call "A call comes in: the Echo rings (its ringtone, its light, on a Show the plugin's name beside WHO) until a person answers here (CALL_ANSWER) or it ends.  OK: it rings; ERR BUSY: another call is on (a Drop In, another plugin's, this one's), or a ring asked faster than its looks at the line allow: each ring refused busy costs one, one a second come back and two at most kept, and with none left it is refused busy without a look; DENIED: do not disturb, or the microphones are off; LIMIT: three rings of this plugin unanswered in the last ten minutes; BAD: before READY."
     str who 64 "the caller as the plugin names it (a number, a name): shown, never interpreted"
-msg CALL_ANSWER 101 < call "A person here answered the ringing call (the action button, the Show's screen): answer it on the far side, then CALL_LIVE."
+msg CALL_ANSWER 101 < call "A person here answered the ringing call (the action button, the Show's screen, or \"<wake word>, answer\" where the owner turned on answer_by_voice): answer it on the far side, then CALL_LIVE."
 msg CALL_HANGUP 102 < call "hassmic ended the call (any state): end it on the far side.  No CALL_END is needed after it."
     u8 why enum:HANGUP "HANGUP_*"
 msg CALL_OUT 103 > call "Place a call: only with a token an ACTION marked calls just brought (a person asked for it).  The Echo shows the call going out.  OK; ERR DENIED: no such token, used, older than 10 s, or the microphones are off; BUSY: another call is on; BAD."
@@ -350,3 +354,37 @@ msg REQ_TEXT 112 < request.text "What speech to text understood of a request, or
 msg BUTTON 120 < button drop "A button of the Echo was pressed or held a second: exactly what Home Assistant's \"Button\" event entity hears (the same moment, the same exclusions): never a press that served a wait for the button (a login of the settings page, adb, a plugin's install, a withdrawn plugin run anyway, a phone's setup over Bluetooth), never a hold that served the settings page's note, never a skip of a double or triple press.  The plugin only hears: what the button does on the Echo happens all the same, and nothing it answers changes that.  Five a second, ten at once: more are dropped, and the log counts them."
     u8 key enum:BUTTON_KEY "BUTTON_KEY_*: the action button, volume up, volume down"
     u8 how enum:BUTTON_HOW "BUTTON_HOW_*: pressed (let go within a second), held a second (still down)"
+
+# ---------------------------------------------------------------- ports of its own that devices connect to (net.listen)
+msg LISTEN 130 > net.listen "Listen on a TCP port of the plugin's own (28940 to 28999, the same at every start): answered LISTENING (this id).  hassmic keeps the listening socket and accepts on it; each connection from a private or link-local address (never the Echo's own) comes as ACCEPTED with its socket.  Only devices on the network reach the port (the firewall, a filter on the socket and hassmic's look at each one).  Ten connections a second, twenty at once; more wait in the listening socket's queue (8), and the kernel holds back what does not fit.  The port stays the plugin's until it ends.  ERR DENIED: not the plugin's capability or entry; BUSY: it listens there already; LIMIT: no port left; FAILED: the port could not be opened; BAD: before READY."
+    u8 entry "of the manifest's net.listen count, from 0"
+msg LISTENING 131 < net.listen "The answer to LISTEN: the port it listens on."
+    u8 entry ""
+    u16 port ""
+msg ACCEPTED 132 < net.listen "A device on the network connected to a port of the plugin's (LISTEN): the connection's socket comes with this message, non-blocking, the plugin's to keep and close (hassmic keeps no copy)."
+    u8 entry "the net.listen entry it came to"
+    u32 address "the device's IPv4 address, as UDP_PEER's"
+    u16 port "its port"
+
+# ---------------------------------------------------------------- its services announced on the network (net.announce)
+const ANNOUNCE_TXT_MAX net.announce 1300
+msg ANNOUNCE 140 > net.announce "Announce a service of the manifest's net.announce entry on the network (mDNS, by the Echo's own responder): its type is the manifest's, its port the plugin's own that the entry names, which must be open (LISTEN, UDP_OPEN).  Again with other words: the announcement as now said.  Until WITHDRAW or the plugin's end.  Five at once, then one every ten seconds.  OK; ERR DENIED: not the plugin's capability or entry; BAD: before READY, the entry's port not open, a name or TXT item that is none (below), more than ANNOUNCE_TXT_MAX; BUSY: over the rate."
+    u8 entry "the entry's place in net.announce, from 0"
+    str name 63 "the service's instance name, as devices list it: 1 to 63 bytes of UTF-8, no control characters"
+    list txt 32 "its TXT record, in order: key=value or key alone, 1 to 255 bytes each, the key 1 to 32 printable ASCII characters but =, the value UTF-8 without control characters; ANNOUNCE_TXT_MAX bytes for all (each with a byte for its length)"
+        str item 255 ""
+msg WITHDRAW 141 > net.announce "The entry's announcement ends (goodbye packets go out).  OK; ERR DENIED: not the plugin's entry; NOT_FOUND: it was not announced."
+    u8 entry ""
+
+# ---------------------------------------------------------------- the Precision Time Protocol's ports (net.ptp)
+const PTP_EVENT_PORT net.ptp 319
+const PTP_GENERAL_PORT net.ptp 320
+msg PTP_OPEN 150 > net.ptp "A UDP socket bound to PTP's own port, 319 (event messages) or 320 (general messages), as AirPlay 2's clock (nqptp) needs them: answered PTP_OPENED (this id) with its descriptor.  It hears only private and link-local senders.  One plugin at a time has a port: hassmic keeps a copy until the plugin ends.  ERR DENIED: not the plugin's capability, or not 319 or 320; BUSY: open already (by it or another plugin); FAILED: the port could not be opened (hassmic's log says why); BAD: before READY."
+    u16 port "319 or 320"
+msg PTP_OPENED 151 < net.ptp "The answer to PTP_OPEN, with the socket (receive with recv or recvfrom; send by PTP_SEND)."
+    u16 port ""
+msg PTP_SEND 152 > net.ptp "One datagram from the plugin's PTP socket of that port to a device on the network, at its port 319 or 320; sent without waiting (dropped when the socket's queue is full).  A private or link-local unicast address the Echo routes out of its network interface, never the Echo's own.  Twenty a second.  An answer only to an id that is not 0: OK, or ERR DENIED (the address or its port), BAD (that port not open), BUSY (over the rate)."
+    u16 from "319 or 320: the socket it goes out of"
+    u32 address "IPv4: a.b.c.d as (a << 24) | (b << 16) | (c << 8) | d"
+    u16 port "319 or 320"
+    bytes data 1472 ""

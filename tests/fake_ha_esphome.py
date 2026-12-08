@@ -4,14 +4,15 @@ info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pai
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
 import asyncio, os, signal, subprocess
-from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, TextSensorInfo, TextSensorState, SensorInfo
+from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
+TLS12_PORT = 16968
 
 
 async def main(e):
@@ -20,14 +21,16 @@ async def main(e):
     await cli.connect(login=True)
     info = await cli.device_info()
     check(info.name == "echo-dot" and info.friendly_name == "Echo Dot", f"device info: {info.name!r} / {info.friendly_name!r}")
-    check(info.voice_assistant_feature_flags == 61, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
+    # VOICE_ASSISTANT, API_AUDIO, TIMERS, ANNOUNCE, START_CONVERSATION, WAKE_WORD_AUDIO (no SPEAKER: replies are fetched)
+    check(info.voice_assistant_feature_flags == 189, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
     check(info.webserver_port == WEB, f"device info: settings page port {info.webserver_port} (Home Assistant's \"Visit\" link)")
     entities, _ = await cli.list_entities_services()
     mp = [e for e in entities if isinstance(e, MediaPlayerInfo)]
     check(len(mp) == 1 and len(mp[0].supported_formats) == 2 and mp[0].supported_formats[1].sample_rate == 48000,
           f"media player entity with formats: {[(f.format, f.sample_rate, int(f.purpose)) for f in mp[0].supported_formats] if mp else None}")
-    # API 1.15: the media player's features are its own from 1.11 on, the ones 1.10 implied; the capabilities from 1.15
-    check(cli.api_version == APIVersion(1, 15), f"API version {cli.api_version}")
+    # API 1.19 (esphome_api.h): the media player's features are its own from 1.11 on, the ones 1.10 implied; the
+    # capabilities from 1.15, the Sendspin pairing token's request 1.19
+    check(cli.api_version == APIVersion(1, 19), f"API version {cli.api_version}")
     old = MediaPlayerInfo().feature_flags_compat(APIVersion(1, 10))
     check(mp[0].feature_flags_compat(cli.api_version) == old, f"media player features as before 1.11: {mp[0].feature_flags_compat(cli.api_version)} = {old}")
     caps = await cli.device_capabilities_compat(info)
@@ -46,7 +49,7 @@ async def main(e):
     by = {e.object_id: e for e in entities}
     check("noise_suppression_level" not in by and "auto_gain" not in by and "mic_volume_multiplier" not in by
           and "mic_level" not in by and "noise_reduction" not in by
-          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SwitchInfo), "settings entities listed: the lean set")
+          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SelectInfo), "settings entities listed: the lean set")
     ps = {x["name"]: x for x in page.state()["settings"]}
     check((ps["mic_level"]["min"], ps["mic_level"]["max"]) == (-35, -15) and ps["noise_reduction"]["choices"] == ["off", "low", "medium", "high"],
           "mic level and noise reduction on the settings page")
@@ -76,11 +79,11 @@ async def main(e):
     check(last(lauto.key, SwitchState) is True and last(lbright.key, NumberState) == 80,
           f"auto brightness on as in stock: auto {last(lauto.key, SwitchState)}, level {last(lbright.key, NumberState)}")
     page.set(mic_level=-20)
-    cli.switch_command(by["wake_sound"].key, False)
-    await until(lambda: last(by["wake_sound"].key, SwitchState) is False and pv("mic_level") == -20)
-    check(pv("mic_level") == -20 and any(isinstance(x, SwitchState) and x.key == by["wake_sound"].key and x.state is False for x in states),
+    cli.select_command(by["wake_sound"].key, "Off")
+    await until(lambda: last(by["wake_sound"].key, SelectState) == "Off" and pv("mic_level") == -20)
+    check(pv("mic_level") == -20 and any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in states),
           "setting commands reflected in state (page and Home Assistant)")
-    cli.switch_command(by["wake_sound"].key, True); await until(lambda: last(by["wake_sound"].key, SwitchState) is True)
+    cli.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     got = [x.state for x in states if isinstance(x, TextSensorState) and x.key == tok.key]
     check(got == [], f"no token state over plaintext (fake_ha_esphome_timers.py: over the keyed link): {len(got)} states")
     wu = by.get("web_ui_address")
@@ -108,8 +111,8 @@ async def main(e):
     async def handle_audio(data, *_): mic.extend(data); chunks.append(len(data))
     finished = []
     async def handle_finished(msg): finished.append(msg.success)
-    cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
-                                  handle_announcement_finished=handle_finished)
+    unsub_va = cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished)
     await sync(cli)
 
     proc.send_signal(signal.SIGUSR1)                                           # "wake word"
@@ -121,6 +124,8 @@ async def main(e):
     # 800 ms of silence first, for Home Assistant's VAD and STT (issue #80), at once: ahead of the ring's replay
     check(len(mic) > LEAD_IN and not any(mic[:LEAD_IN]), f"the request opens with {LEAD_IN} bytes of silence")
     # the PC's wake word ended 128 ms before it was heard (as Pryon's do): that much from the ring, then the live 50 ms blocks
+    # (the first live one waited for: speech() can return on the lead-in and half the replay, CI)
+    await until(lambda: 1600 in chunks)
     ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
     check(ahead == 4096, f"what was said between the wake word's end and its detection sent ahead of the live stream: {ahead} bytes")
     check(8000 < pk <= 29100, f"mic audio brought up to speech level, peaks limited below full scale: peak {pk}")
@@ -156,6 +161,47 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
     page.set(wake_word_in_request="off")
+
+    # Home Assistant asks for the wake word's audio (subscription flag WAKE_WORD_AUDIO, Home Assistant 2026.12 with its
+    # wake word check): the run opens on the word, from 100 ms ahead of it, its id and length in the start (wake_word_id,
+    # wake_word_audio_bytes), and the lead-in comes after the word, so that what Home Assistant keeps once it left the
+    # word out is what it got without it: the lead-in, then the command.  The start waits for the word's end
+    unsub_va(); await sync(cli)
+    ww = []
+    async def start_ww(conv_id, flags, settings, phrase, wake_word_audio):
+        ww.append((phrase, wake_word_audio)); started.set(); return 0
+    unsub_va = cli.subscribe_voice_assistant(handle_start=start_ww, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished, wake_word_audio=True)
+    await sync(cli)
+    started.clear(); chunks.clear(); mic.clear(); proc.send_signal(signal.SIGUSR1)
+    await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: 1600 in chunks)
+    phrase, wa = ww[-1] if ww else (None, None)
+    n = wa.audio_bytes if wa else 0
+    # 572 ms from 100 ms ahead of the word to its end, made whole 10 ms (Home Assistant skips whole chunks) by 8 ms more
+    # audio ahead of it: 580 ms
+    check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 580 * 32,
+          f"asked for: the wake word's id and length in the start, whole 10 ms: {phrase}, {wa}")
+    check(len(mic) > n + LEAD_IN and any(mic[:n]) and not any(mic[n:n + LEAD_IN]),
+          f"the word first ({n} bytes, not silence), then the lead-in ({LEAD_IN} bytes of silence)")
+    ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
+    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it: {ahead} bytes ahead of the live stream")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)     # Home Assistant took the word
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    # its check refused the word: the run ends (its event and the error ring: fake_ha_esphome_buttons.py)
+    started.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: stopped); await sync(cli)
+    check(stopped, f"a refused wake word ends the run: stops {stopped}")
+    unsub_va(); await sync(cli)
+    unsub_va = cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished)
+    await sync(cli)
 
     # another wake word, picked in Home Assistant: kept, and named in the pipeline request (HA's duplicate check keys on it)
     await cli.set_voice_assistant_configuration(["echo-de"]); await sync(cli)
@@ -199,11 +245,11 @@ async def main(e):
     async def stop2(*a): pass
     cli2.subscribe_voice_assistant(handle_start=start2, handle_stop=stop2)
     await sync(cli2); n1 = len(states)
-    cli2.switch_command(by["wake_sound"].key, False)
-    ws = lambda sts: any(isinstance(x, SwitchState) and x.key == by["wake_sound"].key and x.state is False for x in sts)
+    cli2.select_command(by["wake_sound"].key, "Off")
+    ws = lambda sts: any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in sts)
     await until(lambda: ws(states[n1:]) and ws(states2))
     check(ws(states[n1:]) and ws(states2), "a change made by one client reaches both")
-    cli2.switch_command(by["wake_sound"].key, True); await until(lambda: last(by["wake_sound"].key, SwitchState) is True)
+    cli2.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(not started2.is_set(), "the voice assistant stays with the first subscriber")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
@@ -288,11 +334,17 @@ async def main(e):
     res = await cli.send_voice_assistant_announcement_await_response("http://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success, "unreachable announcement URL reports failure")
 
-    # Home Assistant serving HTTPS itself (issue #30): its URLs are https://, played through libcurl (https.c)
+    # Home Assistant serving HTTPS itself (issue #30): its URLs are https://, played through http.c on hassmic's own TLS
+    # (https.c, tls.c); HTTPS_PORT offers TLS 1.3 alone, as Home Assistant's "Modern" SSL profile does (issue #236)
     check(pv("https_verify") == 1, f"HTTPS certificates are checked by default: {pv('https_verify')}")
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{HTTPS_PORT}/a.wav", 15, "tls")
-    check(res.success and os.path.getsize(play) - before == 48000, f"HTTPS announcement with a valid certificate played: {os.path.getsize(play) - before} bytes")
+    check(res.success and os.path.getsize(play) - before == 48000, f"HTTPS announcement over TLS 1.3 alone with a valid certificate played: {os.path.getsize(play) - before} bytes")
+    tls12 = https_server(TLS12_PORT, e.srv_pem, "1.2")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{TLS12_PORT}/a.wav", 15, "tls 1.2")
+    check(res.success and os.path.getsize(play) - before == 48000, f"... and over TLS 1.2 alone (the Intermediate profile): {os.path.getsize(play) - before} bytes")
+    tls12.shutdown()
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{HTTPS_PORT}/tts.mp3", 15, "tls mp3")
     got = os.path.getsize(play) - before

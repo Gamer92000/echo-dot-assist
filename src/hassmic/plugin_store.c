@@ -75,9 +75,9 @@ long ps_official_least(const char *id)
 
 static const char *const cap_names[] = { "storage", "files", "state", "log.read", "log.read.full", "net.server", "net.lan",
     "net.internet", "net.udp", "net.discover", "audio.music", "audio.volume", "call", "wake", "request.audio", "request.text",
-    "ha.entities", "ha.actions", "button" };
+    "ha.entities", "ha.actions", "button", "net.listen", "net.announce", "net.ptp" };
 #define NCAPS ((int)(sizeof cap_names / sizeof cap_names[0]))
-_Static_assert(PM_CAP_BUTTON == NCAPS - 1 && PM_CAP_WAKE == 13 && PM_CAP_FILES == 1, "cap_names in sdk/messages.def's order");
+_Static_assert(PM_CAP_NET_PTP == NCAPS - 1 && PM_CAP_NET_ANNOUNCE == 20 && PM_CAP_NET_LISTEN == 19 && PM_CAP_WAKE == 13 && PM_CAP_FILES == 1, "cap_names in sdk/messages.def's order");
 
 /* recursive: whoever uses what ps_find gave holds it over that use, and calls back in here meanwhile */
 static pthread_mutex_t lk;
@@ -791,6 +791,70 @@ static int discover_parse(const struct json *j, int v, struct ps_manifest *m, ch
     return 0;
 }
 
+/* What a plugin may announce (net.announce): a service type as RFC 6763 7 and RFC 6335 5.1 write one, "_<name>._tcp"
+ * or "._udp", the name 1 to 15 of a-z, 0-9 and -, a letter in it, no - first, last or twice in a row (lower case only:
+ * types compare without case, and one spelling keeps the list below whole).  Never a type the Echo announces itself
+ * or another daemon of its own does: an announcement of a plugin's that Home Assistant took for the Echo's ESPHome
+ * API, its Wyoming server, its Sendspin player or the Zigbee coordinator would hand that service's client to the
+ * plugin (Home Assistant offers what it discovers, Music Assistant connects to a Sendspin player it finds); the
+ * border router's (otbr-agent's own mDNS) and adb's (Android's adbd announces itself so) likewise.  Nor Home
+ * Assistant's own: its companion apps offer the instances they find, and sign in to the one picked; nor Music
+ * Assistant's server (`_mass._tcp`), which its apps and Home Assistant's integration find and hand a token to */
+int ps_mdns_type_ok(const char *type, char *why, size_t cap)
+{
+    static const char *const own[] = { "esphomelib", "wyoming", "sendspin", "sendspin-server", "zigbee-coordinator",
+        "meshcop", "meshcop-e", "trel", "srpl-tls", "adb", "adb-tls-connect", "adb-tls-pairing", "home-assistant", "mass" };
+    size_t n = strlen(type), k; int letter = 0;
+    if (n < 7 || type[0] != '_' || (strcmp(type + n - 5, "._tcp") && strcmp(type + n - 5, "._udp"))) { snprintf(why, cap, "a service type is \"_<name>._tcp\" or \"_<name>._udp\""); return 0; }
+    k = n - 6;                                                  /* the name's length */
+    if (k < 1 || k > 15) { snprintf(why, cap, "a service type's name is 1 to 15 characters"); return 0; }
+    for (size_t i = 1; i <= k; i++) {
+        char c = type[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) { snprintf(why, cap, "a service type's name is of a-z, 0-9 and - (lower case)"); return 0; }
+        letter |= c >= 'a' && c <= 'z';
+        if (c == '-' && (i == 1 || i == k || type[i + 1] == '-')) { snprintf(why, cap, "a service type's name has no - first, last or twice in a row"); return 0; }
+    }
+    if (!letter) { snprintf(why, cap, "a service type's name has a letter in it"); return 0; }
+    for (size_t i = 0; i < sizeof own / sizeof own[0]; i++)
+        if (strlen(own[i]) == k && !memcmp(own[i], type + 1, k)) { snprintf(why, cap, "\"%s\" is a service the Echo or Home Assistant announces, or that would pass for one", type); return 0; }
+    return 1;
+}
+
+/* `net.announce` (4.6): a list of 1 to PS_ANNOUNCE entries, each an object of exactly
+ *   "type": "_<name>._tcp" | "_<name>._udp"      what it announces (ps_mdns_type_ok)
+ *   "listen": <entry>                            a ._tcp type: on the port of that net.listen entry (from 0), or
+ *   "udp": <entry>                               a ._udp type: on the port of that net.udp entry
+ * The port is always one of its own, which only devices on the network reach: an announcement names nothing else.
+ * The name and the TXT record are the plugin's to say at run time (ANNOUNCE), as AirPlay's carry the device's
+ * features and state; what the owner accepts is that it announces such a service at all.  A key this version does
+ * not read refuses the manifest.  No rule for "less" (3.3): value for value, any change asks (wider()) */
+static int announce_parse(const struct json *j, int v, struct ps_manifest *m, char *err, size_t errsz)
+{
+    if (json_type(j, v) != J_ARR) { fail(err, errsz, "\"net.announce\" is a list of {\"type\", \"listen\" or \"udp\"}"); return -1; }
+    JSON_EACH(j, v, e) {
+        struct ps_announce *a = &m->announce[m->nannounce]; char why[120]; long entry; int tl, tu, kv;
+        if (m->nannounce == PS_ANNOUNCE) { fail(err, errsz, "\"net.announce\": %d entries at most", PS_ANNOUNCE); return -1; }
+        kv = json_type(j, e) == J_OBJ ? keys_versioned(j, e, "net.announce", m, 1, err, errsz) : -2;
+        if (kv == -1) return -1;
+        if (kv) { fail(err, errsz, "\"net.announce\": an entry is {\"type\": \"_<name>._tcp\", \"listen\": <entry>} or {\"type\": \"_<name>._udp\", \"udp\": <entry>}, and nothing else"); return -1; }
+        memset(a, 0, sizeof *a);
+        if (tstr(j, json_get(j, e, "type"), a->type, sizeof a->type)) { fail(err, errsz, "\"net.announce\": an entry's \"type\" is a service type, \"_<name>._tcp\" or \"._udp\""); return -1; }
+        if (!ps_mdns_type_ok(a->type, why, sizeof why)) { fail(err, errsz, "\"net.announce\": %s", why); return -1; }
+        a->udp = !strcmp(a->type + strlen(a->type) - 4, "_udp");
+        tl = json_get(j, e, "listen"); tu = json_get(j, e, "udp");
+        if ((tl >= 0) == (tu >= 0) || (a->udp ? tu : tl) < 0) { fail(err, errsz, "\"net.announce\": %s is announced on a port of %s (\"%s\": <entry>)", a->type, a->udp ? "net.udp" : "net.listen", a->udp ? "udp" : "listen"); return -1; }
+        if (whole(j, a->udp ? tu : tl, &entry) || entry < 0 || entry >= (a->udp ? m->udp_ports : m->listen_ports)) {
+            fail(err, errsz, "\"net.announce\": %s names an entry of %s it does not have (from 0, fewer than its count)", a->type, a->udp ? "net.udp" : "net.listen"); return -1;
+        }
+        a->entry = (int)entry;
+        for (int i = 0; i < m->nannounce; i++)
+            if (!strcmp(m->announce[i].type, a->type) && m->announce[i].entry == a->entry) { fail(err, errsz, "\"net.announce\": %s on the same port twice", a->type); return -1; }
+        m->nannounce++;
+    }
+    if (!m->nannounce) { fail(err, errsz, "\"net.announce\" has no entry"); return -1; }
+    return 0;
+}
+
 /* `net.lan` and `net.internet` (4.6): a list of 1 to PS_NET entries, each an object of exactly
  *   "proto": "tcp" | "udp"
  *   "ports": [<1..65535>, ...]       1 to PS_PORTS of them, never 5555; for net.lan never 53 or 853 (PS_PORT_RELAY:
@@ -963,7 +1027,7 @@ static int actions_parse(const struct json *j, int v, struct ps_manifest *m, cha
 /* capabilities that are a yes and nothing more (3.3's table: no parameters).  Their value is `true`:
  * "wake": 0 or "state": "no" read as asked for, by an author who may have meant the opposite */
 #define CAPS_PLAIN (PM_CAPBIT(PM_CAP_STATE) | PM_CAPBIT(PM_CAP_LOG_READ) | PM_CAPBIT(PM_CAP_LOG_READ_FULL) | PM_CAPBIT(PM_CAP_AUDIO_MUSIC) | PM_CAPBIT(PM_CAP_AUDIO_VOLUME) \
-                    | PM_CAPBIT(PM_CAP_CALL) | PM_CAPBIT(PM_CAP_WAKE) | PM_CAPBIT(PM_CAP_REQUEST_AUDIO) | PM_CAPBIT(PM_CAP_REQUEST_TEXT) | PM_CAPBIT(PM_CAP_BUTTON))
+                    | PM_CAPBIT(PM_CAP_CALL) | PM_CAPBIT(PM_CAP_WAKE) | PM_CAPBIT(PM_CAP_REQUEST_AUDIO) | PM_CAPBIT(PM_CAP_REQUEST_TEXT) | PM_CAPBIT(PM_CAP_BUTTON) | PM_CAPBIT(PM_CAP_NET_PTP))
 
 int ps_manifest_parse(const char *text, size_t len, struct ps_manifest *m, char *err, size_t errsz)
 {
@@ -1020,6 +1084,7 @@ int ps_manifest_parse(const char *text, size_t len, struct ps_manifest *m, char 
         if (bit == PM_CAP_STORAGE) { if (whole(&j, v, &n) || n < 1 || n > 1024) { fail(err, errsz, "\"storage\": 1 to 1024 kB, a whole number"); goto out; } m->storage_kb = (int)n; }
         if (bit == PM_CAP_FILES) { if (whole(&j, v, &n) || n < 1 || n > 64) { fail(err, errsz, "\"files\": 1 to 64 MB, a whole number"); goto out; } m->files_mb = (int)n; }
         if (bit == PM_CAP_NET_UDP) { if (whole(&j, v, &n) || n < 1 || n > PS_UDP_MAX) { fail(err, errsz, "\"net.udp\": 1 to %d ports, a whole number", PS_UDP_MAX); goto out; } m->udp_ports = (int)n; }
+        if (bit == PM_CAP_NET_LISTEN) { if (whole(&j, v, &n) || n < 1 || n > PS_LISTEN_MAX) { fail(err, errsz, "\"net.listen\": 1 to %d ports, a whole number", PS_LISTEN_MAX); goto out; } m->listen_ports = (int)n; }
         k = json_next(&j, caps, v);
     }
     /* requires is core and the capabilities' scopes, nothing else: a scope it names and does not ask for is a version
@@ -1038,6 +1103,7 @@ int ps_manifest_parse(const char *text, size_t len, struct ps_manifest *m, char 
     if (refs_ok(&j, caps, m, 0, err, errsz)) goto out;
     if ((m->caps & PM_CAPBIT(PM_CAP_NET_SERVER)) && net_parse(&j, json_get(&j, caps, "net.server"), m, err, errsz)) goto out;
     if ((m->caps & PM_CAPBIT(PM_CAP_NET_DISCOVER)) && discover_parse(&j, json_get(&j, caps, "net.discover"), m, err, errsz)) goto out;
+    if ((m->caps & PM_CAPBIT(PM_CAP_NET_ANNOUNCE)) && announce_parse(&j, json_get(&j, caps, "net.announce"), m, err, errsz)) goto out;
     if ((m->caps & PM_CAPBIT(PM_CAP_NET_LAN)) && reach_parse(&j, json_get(&j, caps, "net.lan"), "net.lan", 1, m, m->lan, &m->nlan, err, errsz)) goto out;
     if ((m->caps & PM_CAPBIT(PM_CAP_NET_INTERNET)) && reach_parse(&j, json_get(&j, caps, "net.internet"), "net.internet", 0, m, m->inet, &m->ninet, err, errsz)) goto out;
     if ((m->caps & PM_CAPBIT(PM_CAP_HA_ENTITIES)) && entities_parse(&j, json_get(&j, caps, "ha.entities"), m, err, errsz)) goto out;
@@ -1124,16 +1190,19 @@ static char eng_id[PS_ID_MAX];
 void ps_engine_set(const char *id) { pthread_mutex_lock(&eng_mu); snprintf(eng_id, sizeof eng_id, "%s", id ? id : ""); pthread_mutex_unlock(&eng_mu); }
 static void engine_get(char out[PS_ID_MAX]) { pthread_mutex_lock(&eng_mu); memcpy(out, eng_id, PS_ID_MAX); pthread_mutex_unlock(&eng_mu); }
 
-#define NET_ANY (PM_CAPBIT(PM_CAP_NET_SERVER) | PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_INTERNET) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER))
+#define NET_ANY (PM_CAPBIT(PM_CAP_NET_SERVER) | PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_INTERNET) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER) \
+                 | PM_CAPBIT(PM_CAP_NET_LISTEN) | PM_CAPBIT(PM_CAP_NET_ANNOUNCE) | PM_CAPBIT(PM_CAP_NET_PTP))
 int ps_second(const struct ps_manifest *m, char *line, size_t cap)
 {
     /* where it can send what it hears, in the owner's words (3.3): the internet (net.internet), your network (net.lan,
-     * net.udp: it sends to devices on it, net.discover: its search goes to every device), the server you enter
+     * net.udp: it sends to devices on it, net.discover: its search goes to every device, net.listen: any device that
+     * connects reads what it writes, net.announce: its TXT record goes to every device, net.ptp: it sends to devices
+     * on it), the server you enter
      * (net.server) */
     const char *to[3]; int n = 0;
     if (!(m->caps & PM_CAPBIT(PM_CAP_REQUEST_AUDIO)) || !(m->caps & NET_ANY)) { if (cap) line[0] = 0; return 0; }
     if (m->caps & PM_CAPBIT(PM_CAP_NET_INTERNET)) to[n++] = "the internet";
-    if (m->caps & (PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER))) to[n++] = "your network";
+    if (m->caps & (PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER) | PM_CAPBIT(PM_CAP_NET_LISTEN) | PM_CAPBIT(PM_CAP_NET_ANNOUNCE) | PM_CAPBIT(PM_CAP_NET_PTP))) to[n++] = "your network";
     if (m->caps & PM_CAPBIT(PM_CAP_NET_SERVER)) to[n++] = "the server you enter";
     if (cap) snprintf(line, cap, "This plugin hears every request and can send what it hears to %s%s%s%s%s.", to[0], n > 2 ? ", " : n > 1 ? " and " : "",
                       n > 1 ? to[1] : "", n > 2 ? " and " : "", n > 2 ? to[2] : "");
@@ -1219,6 +1288,8 @@ _Static_assert(40 + PS_ENTITIES * (64 + 22) < PS_CAP_LINE && 80 + PS_ACTIONS * (
 /* net.lan's and net.internet's line: WORDS, then each entry's protocol and ports ("(TCP, ports 80, 443; UDP, any
  * port)"); at its longest PS_NET entries of "; UDP, ports " and eight "65535, ", far within PS_CAP_LINE */
 _Static_assert(40 + PS_NET * (16 + PS_PORTS * 7) < PS_CAP_LINE, "net.lan's line fits PS_CAP_LINE");
+/* net.announce's: "Announces itself on your network, for devices to find (" and each type with "on its TCP port N; " */
+_Static_assert(64 + PS_ANNOUNCE * (PS_MDNS_TYPE + 24) < PS_CAP_LINE, "net.announce's line fits PS_CAP_LINE");
 static void reach_line(char *out, size_t cap, const char *words, const struct ps_reach *r, int n)
 {
     size_t k = (size_t)snprintf(out, cap, "%s (", words);
@@ -1265,6 +1336,19 @@ void ps_cap_line(const struct ps_manifest *m, int bit, char *out, size_t cap)
                                          m->discover_group >> 24, m->discover_group >> 16 & 255, m->discover_group >> 8 & 255, m->discover_group & 255);
         else snprintf(out, cap, "Searches your network for its server (UDP port %d, to every device on it), and can be reached from your network on a UDP port of its own, where the answers come", m->discover_port);
         break;
+    /* a TCP port of its own that only devices on the network reach (the firewall, the socket's filter and the broker's
+     * look at each connection); what comes in is the plugin's to read and answer */
+    case PM_CAP_NET_LISTEN: snprintf(out, cap, "Takes connections from devices on your network (%d TCP port%s of its own)", m->listen_ports, m->listen_ports == 1 ? "" : "s"); break;
+    /* every type by its name, and the port it is on: what devices on the network will offer (an AirPlay speaker in a
+     * phone's list).  The name and TXT record are the plugin's at run time, shown on its card */
+    case PM_CAP_NET_ANNOUNCE: {
+        size_t n = (size_t)snprintf(out, cap, "Announces itself on your network, for devices to find (");
+        for (int i = 0; i < m->nannounce && n < cap; i++)
+            n += (size_t)snprintf(out + n, cap - n, "%s%s on its %s port %d", i ? "; " : "", m->announce[i].type, m->announce[i].udp ? "UDP" : "TCP", m->announce[i].entry + 1);
+        if (n < cap) snprintf(out + n, cap - n, ")");
+        break; }
+    /* the ports themselves, fixed by the protocol: what an owner who knows them looks for, and what the firewall opens */
+    case PM_CAP_NET_PTP: snprintf(out, cap, "Keeps time with AirPlay 2 speakers and other devices on your network (PTP, UDP ports 319 and 320)"); break;
     case PM_CAP_AUDIO_MUSIC: snprintf(out, cap, "Plays sound on this Echo's speaker, whenever it likes"); break;
     case PM_CAP_AUDIO_VOLUME: snprintf(out, cap, "Changes this Echo's volume"); break;
     case PM_CAP_CALL: snprintf(out, cap, "Makes and takes calls: a call coming in is answered only at the Echo, one goes out only when Home Assistant or the settings page asks. Hears the room during a call"); break;
@@ -1527,6 +1611,8 @@ static void wider(const char *ot, size_t ol, const struct ps_manifest *om, const
         /* net.udp's own rule (3.3: a capability built brings its rule for less): its parameter is a count of ports
          * of its own, and fewer is less.  The ports it keeps are the first ones (ps_udp_ports): nothing new opens */
         if (bit == PM_CAP_NET_UDP) { if (nm->udp_ports > om->udp_ports) change(ch, PS_MORE, "%s, was %d", line, om->udp_ports); continue; }
+        /* net.listen's the same: a count of TCP ports of its own, the first ones kept (ps_tcp_ports) */
+        if (bit == PM_CAP_NET_LISTEN) { if (nm->listen_ports > om->listen_ports) change(ch, PS_MORE, "%s, was %d", line, om->listen_ports); continue; }
         to = json_get(&jo, co, cap_names[bit]); tn = json_get(&jn, cn, cap_names[bit]);
         if (jsame(&jo, to, &jn, tn, bit == PM_CAP_HA_ENTITIES ? X_ENTS : X_PLAIN, 0)) continue;
         /* Here goes a capability's own rule for what is less of its parameter, when the code that grants it is
@@ -2402,12 +2488,12 @@ int ps_develop(const char *id, int on)
 
 int ps_list(const struct ps_plugin **list) { *list = plugins; return nplugins; }
 
-/* ---------------------------------------------------------------- UDP ports of a plugin's own (net.udp, net.discover) */
+/* ---------------------------------------------------------------- ports of a plugin's own (net.udp, net.discover, net.listen) */
 
-static int ports_read(const char *id, unsigned short *out, int max)
+static int ports_read(const char *id, const char *file, unsigned short *out, int max)
 {
     char path[400], buf[200], *p, *e; int fd, n = 0; ssize_t k;
-    snprintf(path, sizeof path, "%s/%s/ports", ps_dir(), id);
+    snprintf(path, sizeof path, "%s/%s/%s", ps_dir(), id, file);
     if ((fd = open_reg(path)) < 0) return 0;
     k = read(fd, buf, sizeof buf - 1); close(fd);
     buf[k > 0 ? k : 0] = 0;
@@ -2419,17 +2505,20 @@ static int ports_read(const char *id, unsigned short *out, int max)
     return n;
 }
 
-int ps_udp_ports(const char *id, int need, unsigned short *out)
+/* the ports of one protocol (FILE: "ports" UDP, "tcp_ports" TCP), MAX of them at most: TCP and UDP are two spaces of
+ * ports, so a plugin's TCP port may be another's UDP one */
+static int own_ports(const char *id, const char *file, int max, int need, unsigned short *out)
 {
     unsigned short have[PS_UDP_MAX + 1]; char taken[PS_PORT_LAST - PS_PORT_FIRST + 1] = { 0 }, path[400], line[64]; size_t len = 0; int n;
-    if (need < 1 || need > PS_UDP_MAX + 1) return -1;
-    n = ports_read(id, have, need);
+    _Static_assert(PS_LISTEN_MAX <= PS_UDP_MAX + 1, "have[] holds net.listen's ports too");
+    if (need < 1 || need > max) return -1;
+    n = ports_read(id, file, have, need);
     if (n < need) {
         /* every other plugin's, installed now: a removed one's went with its folder */
         for (int i = 0; i < nplugins; i++) {
             unsigned short o[PS_UDP_MAX + 1]; int k;
             if (!strcmp(plugins[i].m.id, id)) continue;
-            k = ports_read(plugins[i].m.id, o, PS_UDP_MAX + 1);
+            k = ports_read(plugins[i].m.id, file, o, PS_UDP_MAX + 1);
             for (int x = 0; x < k; x++) taken[o[x] - PS_PORT_FIRST] = 1;
         }
         for (int x = 0; x < n; x++) taken[have[x] - PS_PORT_FIRST] = 1;
@@ -2437,12 +2526,14 @@ int ps_udp_ports(const char *id, int need, unsigned short *out)
         if (n < need) return -1;
         for (int x = 0; x < n; x++) len += (size_t)snprintf(line + len, sizeof line - len, "%s%u", x ? " " : "", have[x]);
         line[len++] = '\n';
-        snprintf(path, sizeof path, "%s/%s/ports", ps_dir(), id);
+        snprintf(path, sizeof path, "%s/%s/%s", ps_dir(), id, file);
         if (statefile_write(path, 0600, line, len)) return -1;
     }
     memcpy(out, have, sizeof have[0] * (size_t)need);
     return need;
 }
+int ps_udp_ports(const char *id, int need, unsigned short *out) { return own_ports(id, "ports", PS_UDP_MAX + 1, need, out); }
+int ps_tcp_ports(const char *id, int need, unsigned short *out) { return own_ports(id, "tcp_ports", PS_LISTEN_MAX, need, out); }
 
 /* ---------------------------------------------------------------- storage (4.4): the plugin's own data
  *

@@ -25,7 +25,7 @@ extern "C" {
 
 /* capabilities, for hm_granted(), in the manifest's names: storage (0), files, state, log.read,
  * log.read.full, net.server, net.lan, net.internet, net.udp, net.discover, audio.music, audio.volume, call, wake
- * (13), request.audio, request.text, ha.entities, ha.actions, button (18) */
+ * (13), request.audio, request.text, ha.entities, ha.actions, button (18), net.listen, net.announce (20) */
 #define HM_CAP_STORAGE    0
 #define HM_CAP_FILES      1
 #define HM_CAP_STATE      2
@@ -45,6 +45,9 @@ extern "C" {
 #define HM_CAP_HA_ENTITIES 16
 #define HM_CAP_HA_ACTIONS 17
 #define HM_CAP_BUTTON     18
+#define HM_CAP_NET_LISTEN 19
+#define HM_CAP_NET_ANNOUNCE 20
+#define HM_CAP_NET_PTP    21
 
 /* what a request was refused with (hm_connect's *why; ERR_* of the protocol).  HM_ERR_NOT_SPOKEN is the client's own,
  * never hassmic's (0xffff, which messages.def keeps out of ERR_*): the request was not sent, because its message is
@@ -162,8 +165,8 @@ struct hm_callbacks {
     /* ha.actions: one of its actions, from Home Assistant or its card's button (HM_FROM_*), with its arguments.  An
      * action the manifest marks "calls" brings a call token: hm_action_token() in here */
     void (*action)(void *ctx, const char *name, int from, const struct hm_arg *args, int n);
-    /* ---- call: a person here answered the call that rings (the action button, the Show's screen): answer
-     * it on the far side, then hm_call_live */
+    /* ---- call: a person here answered the call that rings (the action button, the Show's screen, or "<wake
+     * word>, answer" where the owner turned on answer_by_voice): answer it on the far side, then hm_call_live */
     void (*call_answer)(void *ctx);
     /* call: hassmic ended the call, in whatever state (HM_HANGUP_*: the button, "stop" or "hang up", the screen, a
      * ring nobody answered, no hm_call_live in time after an answer, the plugin stopped): end it on the far side.  The
@@ -195,6 +198,10 @@ struct hm_callbacks {
      * hold that served the settings page's note.  The plugin only hears: the button does on the Echo what it does
      * anyway.  Five a second, ten at once; more are dropped */
     void (*button)(void *ctx, int key, int how);
+    /* ---- net.listen: a device on the network connected to the plugin's port of ENTRY (hm_listen) from ADDRESS
+     * (a.b.c.d as (a << 24) | ...) and PORT: FD is the connection, non-blocking, the plugin's to keep (hm_watch it)
+     * and close.  Without this callback the client closes it */
+    void (*accepted)(void *ctx, int entry, int fd, uint32_t address, int port);
 };
 
 /* The plugin's life.  0 when hassmic said to stop, -1 when it refused the plugin or went away. */
@@ -324,6 +331,36 @@ int hm_call_ringing_there(void);
 int hm_call_live(const char *token, int *why);
 int hm_call_end(int result);
 int hm_call_audio(uint32_t seq, const int16_t *pcm);
+
+/* ---- net.listen, net.announce
+ * hm_listen: listen on the TCP port of the ENTRY'th of net.listen's count (from 0), a port of the plugin's own (*port,
+ * the same at every start) that only devices on the network reach; hassmic accepts on it and hands each connection
+ * to the accepted callback.  Only once the plugin runs (not in ready).  0, or -1 and *why (HM_ERR_BUSY: it listens
+ * there already; HM_ERR_LIMIT: no port left; HM_ERR_FAILED; HM_ERR_DENIED; HM_ERR_BAD: before READY).  The port is
+ * the plugin's until it ends.
+ * hm_announce: announce the ENTRY'th of net.announce's services on the network (mDNS: the manifest's type, on the
+ * port of the plugin's own that the entry names, which must be open first: hm_listen, hm_udp_open) as NAME (1 to 63
+ * bytes of UTF-8), with the TXT record's N items TXT (32 at most; "key=value" or "key": the key 1 to 32 printable ASCII
+ * characters but = and space, the value UTF-8; 1300 bytes for all of it).  Again: the announcement as now said.  Five
+ * at once, then one every ten seconds.  0, or -1 and *why (HM_ERR_BAD: before READY, the port not open, a name or
+ * item that is none; HM_ERR_BUSY: over the rate; HM_ERR_DENIED).
+ * hm_withdraw: the announcement ends.  Every announcement ends with the plugin */
+int hm_listen(int entry, int *port, int *why);
+int hm_announce(int entry, const char *name, const char *const *txt, int n, int *why);
+int hm_withdraw(int entry);
+
+/* net.ptp (the Precision Time Protocol's own ports, as AirPlay 2's clock needs them).
+ * hm_ptp_open: a UDP socket bound to PORT, 319 (event messages) or 320 (general messages), hearing only devices on
+ * the network: its descriptor (receive with recv or recvfrom, hm_watch it), or -1 and *why (HM_ERR_BUSY: open
+ * already, here or by another plugin; HM_ERR_FAILED: this Echo gives hassmic no port below 1024; HM_ERR_DENIED; HM_ERR_BAD:
+ * before READY).
+ * hm_ptp_send: one datagram out of the socket of port FROM (319 or 320, opened) to ADDRESS (a device on the network:
+ * a.b.c.d as (a << 24) | ...) at PORT, 319 or 320, at most 1472 bytes; twenty a second.  0 or -1 (HM_ERR_DENIED: the
+ * address or port, HM_ERR_BAD, HM_ERR_BUSY) */
+#define HM_PTP_EVENT_PORT   319
+#define HM_PTP_GENERAL_PORT 320
+int hm_ptp_open(int port, int *why);
+int hm_ptp_send(int from, uint32_t address, int port, const void *data, size_t len, int *why);
 
 /* Descriptors the loop polls for reading (up to 8: a socket from hm_connect or hm_udp_open): READABLE runs when one
  * has something.  hm_unwatch before closing it */

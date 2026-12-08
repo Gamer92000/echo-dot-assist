@@ -11,8 +11,11 @@ What protects an Echo running hassmic, and where that ends. Nobody has audited a
 | **In, TCP** | 16384–32767 only: 26053 ESPHome, 16700 Wyoming, 28928 Sendspin, 28929 updates, 28931 settings page; on the screen models that name a Kiosk Satellite package (`KIOSK_PACKAGE`), also 2324 (the app's remote administration) and 6053 (its ESPHome API), from private addresses only; with "Kiosk Satellite DLNA renderer" on (off by default), also its DLNA renderer's port (the one the app's own setting names, so any the app picks), from private addresses only and only while the app listens there; the renderer has no login (DLNA has none) |
 | **In, UDP** | 16384–32767 only (28930: arbitration between Echos, 28932: Drop In audio), and 2330 only while arbitration is in Kiosk Satellite mode (their fixed port); with "Kiosk Satellite DLNA renderer" on, 1900 (SSDP searches to 239.255.255.250, from private addresses) while the Kiosk Satellite app holds that port and nothing else on the Echo does (looked at every 5 s) |
 | **In, ICMP** | ping (echo request) from private and link-local addresses only; answers to the Echo's own traffic |
+| **Thread** (Echo 4, radio set to Thread) | in and out on the Thread interface (`ot0`), forwarding between the Thread network and the Wi-Fi both ways (Home Assistant's Matter server reaches Thread devices through the border router, and they it), mDNS on IPv6 for the border router's advertising proxy; the Thread devices' own traffic is forwarded wherever they send it |
 
 **Kiosk Satellite**, where you install it, is an app you trust like adb. Its update helper runs the app's own code as the shell user, every few minutes, so the app and each update of it can do what an adb shell can, `pm grant` included. It also gets storage and location without asking. The "microphone" and "camera" switches are Android's permissions, no wall against the app itself. Setup and `scripts/kiosk-install.sh` check who signed the APK against a pinned certificate on the PC, before it reaches the Echo; a copy you install by hand and the app's own updates are not checked by this project. The helper's provider is exported with no manifest permission, so another app on the Echo might reach it: install nothing else you do not trust. Ports 2324 and 6053 are open only while the app is installed, its DLNA renderer's only while you switch that on and the renderer listens. Its page on 2324 asks for a login once the app's remote admin password is set (seen on 2026.10.45): set one. Beyond that its pages are the app's own, and this project has not reviewed them.
+
+**The clock** comes from Home Assistant, over its encrypted link. With **Time from the internet** on (System page, off by default) an NTP server sets it while Home Assistant has not since the Echo started: hassmic sends one question at a time to the server you name (pool.ntp.org by default) and takes an answer only from that address, to the 64 random bits it asked with, from a synchronised server, and no earlier than 2026. NTP has no signature, so someone on the network path to the server can set the clock to a time of their choosing, and with it which certificates count as valid: one that expired, or one not valid yet. That matters only together with a certificate's key they hold; updates and plugins are signature-checked whatever the clock says. The plugin index's serials go by Home Assistant's time alone. Home Assistant's time replaces an NTP time whenever it comes, and root takes no NTP time after it.
 
 Put the Echo on a network without internet as a second layer.
 
@@ -23,6 +26,13 @@ Put the Echo on a network without internet as a second layer.
   **Until then anyone on the network can connect**, or set a key first (then see
   [When something is wrong](../README.md#when-something-is-wrong)). The key lives in `/data/local/hassmic/state/api_key`.
 - **Wyoming**: unencrypted and unauthenticated, like every Wyoming satellite.
+- **HTTPS out** (replies and media from a Home Assistant that serves HTTPS, online updates, the plugin index,
+  Amazon's downloads, a Music Assistant given as `https://`/`wss://`): hassmic's own TLS client (mbedTLS 3.6 LTS, TLS
+  1.2 and 1.3, `src/third_party/mbedtls`; not the firmware's 2016 BoringSSL any more, issue #236). Certificates are
+  checked against the authorities the firmware came with (`/system/etc/security/cacerts`): never updated, so a
+  server whose chain ends in a newer root is refused. "Check HTTPS certificates" off takes any certificate for
+  media and Music Assistant only; updates, plugins and Amazon are always checked. A redirect to another server
+  carries none of the request's own headers (Amazon's tokens, Music Assistant's).
 
 ## Settings page
 
@@ -204,6 +214,49 @@ can open adb over Wi-Fi for someone else on the network, though not use it itsel
 [Sources](#updates) for root to trust (state/update-key), and so get a bundle of its own installed as root: the one
 request root takes on hassmic's word alone, for the page's signing key of your own or no signature check.
 
+## Thread and Zigbee (Echo 4)
+
+The radio's processes are root's to start (`main.sh` `radio_watch`), never hassmic's: rcpbridge (Amazon's RCP for one
+client at a time), our border router (otbr-agent) and our Zigbee stack (zigbeed, docs/zigbee.md), all as the radio's
+own user `openthread` (the user stock's
+border router had), the border router with NET_ADMIN and NET_RAW only (its tun, routes and router advertisements),
+in a folder of that user's that hassmic may enter but not write: it reaches the sockets there through the group (the
+border router's REST, the radio, and the border router's own command socket, which can do what REST can), nothing
+else. They parse what comes over the air, so a flaw in them is a flaw on a radio anyone in range can reach;
+that is what the user and the two capabilities bound.
+
+zigbeed is new code that parses what anyone in radio range sends: its parsers are fuzzed (`make unit-zb_fuzz`, ASan
+and UBSan, 4 million inputs clean) and reviewed (2026-11-27; docs/zigbee.md "Security" says what each party can and
+cannot do), and it runs with no capability at all. As the coordinator it is the network's trust center: the network
+key goes to a device only while joining is open, or to a rejoining device whose own link key is proven (verified) or
+was never on the air (an install code's), sealed with that key; never under the global key with joining closed.
+Zigbee's well-known global key means that anyone who hears a join while joining is open learns the network key, as
+on every Zigbee network without install codes. Open joining only when you add a device. Every device of a Zigbee
+network holds the network key, so any of them can forge frames in another's name: a key rotation's broadcast and its
+switch key among them (Ember's and deCONZ's trust centers send both without APS security, so a router has to take
+them that way). That is Zigbee's model; what the stack bounds is what a member's frames can make it do.
+
+The Thread border router serves three UDP ports on the network itself, as every border router does: TREL (28936,
+Thread carried over the Wi-Fi to other border routers, secured by the network key as Thread's own frames), the border
+agent (28937, MeshCoP: DTLS, a commissioner proves the network's PSKc) and its ephemeral key (28938, only while a code
+from the page is open: DTLS under that code, 2 minutes). The code reaches the page sealed for the browser that asked
+(plain HTTP carries the answer). NAT64, off by default (`thread_nat64`), lets Thread devices reach IPv4 addresses
+through the Echo: their traffic is forwarded and masqueraded (FORWARD, never OUTPUT: the egress lock is the Echo's
+own processes'), so a Thread device can reach the internet while it is on. DHCPv6 prefix delegation, off by default
+(`thread_pd`), gives the Thread network a prefix as reachable as the home router lets it be.
+
+The border router's API (TCP 28933), the radio itself (TCP 28934) and the Zigbee coordinator (TCP 28935) are forwarded by hassmic, never served on the
+network by those processes: their sockets are on the Echo only. hassmic lets in Home Assistant's own address (the
+one its ESPHome connection to this Echo comes from: with the device key set, only a connection holding it; before
+Home Assistant set one, as with everything else on an Echo not adopted yet, any client that connected to the ESPHome
+port; with Wyoming, whichever client is connected) and one address the owner names on the page, and refuses everyone
+else before a byte goes either way. Not more than that: anything else on the same address (another container on Home
+Assistant's machine, a second program on the Zigbee2MQTT machine) is let in too. A browser on such a machine is
+not: the border router's answers name no origin a page could have (upstream's say any), and hassmic drops a request
+that carries a browser's Origin or Sec-Fetch headers before the border router sees it. The border router's API has no login of its own, and whoever reaches it reads
+the Thread network's key and can replace the network; the radio's port is the radio itself. The dataset the page
+sends to join a network is sealed as a Wi-Fi password is; the page never gets the key back.
+
 ## Plugins
 
 Experimental, off by default; [plugins.md](plugins.md) has the whole design and its threat table. A plugin index of
@@ -354,6 +407,32 @@ someone else's native code on the Echo, so what holds it matters:
     Echo's own, first in INPUT (chain `hassmic_self`, the addresses read again every 5 s: for up to 5 s after a new
     lease a broadcast to a port of Amazon's or avahi's could still come back; until 2026-11-21 the first address of
     wlan0 only, so a second one's broadcast came back past it).
+  - `net.listen` (2026-12-08, issue #206): up to four TCP ports of its own in 28940-28999 that devices connect to.
+    hassmic listens and accepts (the plugin's seccomp filter has no `accept`; its user still owns no socket) and hands
+    each connection over, keeping no copy. Inbound only from private and link-local addresses that are not the
+    Echo's own, three times: the firewall's chain `hassmic_in`, jumped to for TCP as for UDP (a SYN from outside is
+    never answered); the listener's socket filter, inherited by each connection, where the kernel takes one (a PC's
+    Linux 7.3 refuses it on TCP without `CAP_NET_ADMIN`; the Echos' kernels are not known to, not tried there); and
+    hassmic's look at each connection's source before the plugin gets it (else closed). Ten connections a second.
+    What a connected device sends, the plugin reads, and what it chooses to send goes to that device: so beside
+    `request.audio` it asks for the second press, as every way to the network does.
+  - `net.ptp` (2026-12-08, issue #206: AirPlay 2's clock): PTP's own ports, UDP 319 and 320, as sockets root binds
+    and hassmic hands over. hassmic has no right to ports below 1024; root's plugin launcher binds one of those two
+    when hassmic asks (`PLUGRUN_PTP`: which of the two is all hassmic says, never a port), in hassmic's SELinux
+    context, and passes the socket; a hassmic taken over gets those two ports out of root and nothing more. Inbound only
+    from private and link-local sources, twice: the firewall jumps UDP 319:320 to `hassmic_in` and accepts only what
+    returns (no stock rule admits a port below 16384), and the socket's locked filter. The plugin sends only through
+    hassmic (`PTP_SEND`: its seccomp filter has no `sendto` with an address), out of those two sockets, to a device on
+    the network at its 319 or 320, twenty datagrams a second. One plugin at a time has the ports. Beside
+    `request.audio` the second press, as every way to the network.
+  - `net.announce` (2026-12-08): mDNS announcements (avahi's service files, which hassmic writes; one a plugin's
+    entry) of the types its manifest names, each on one of its own ports and on no other, with a name and TXT record
+    of its choosing (every character written as XML text: it cannot add a service of its own making to the file).
+    Never a type the Echo or Home Assistant announces or that would pass for one (`_esphomelib._tcp`,
+    `_home-assistant._tcp`, `_sendspin._tcp`, Music Assistant's `_mass._tcp`, Thread's, adb's and the rest: Home Assistant, Music Assistant and the
+    companion apps connect to, and sign in to, what they find). Not closed: a name of its choosing may say what it
+    likes ("Living room TV"), and a device that trusts names more than the owner does may connect to it; the card shows
+    what it announces now. Five at once, then one every ten seconds; gone when the plugin stops.
   - Proposals: what a search found goes to the plugin's card; only the owner's click writes it into its server
     row, and only a private or link-local address is taken. So a plugin cannot point its `net.server` at a server
     of its choosing, which is what keeps the server the owner's (3.3).
@@ -382,6 +461,16 @@ someone else's native code on the Echo, so what holds it matters:
     link or from an approved browser, so the owner's Home Assistant can have the plugin call out: an automation there
     on such an action opens the room's microphone to the far side as a person's press would, and the call shows on
     the ring and the screen from its first moment to its end. The install says which actions can.
+  - "Answer calls by voice" (Voice, off by default, issue #240) lets "<wake word>, answer" answer a ringing plugin's
+    call or Drop In too. The words are Home Assistant's: its speech to text turns the request into them. So the
+    Echo takes them only in a request its own wake word engine began, from idle or cutting a reply (never one Home
+    Assistant opened: a question back, an announcement that listens, Home Assistant's wake word). With the setting
+    on, a Home Assistant that put "answer" into such a request's transcript answers the call; and the engine hears
+    the wake word from any sound, a TV's, or a reply or media Home Assistant plays on the Echo itself (its echo
+    canceller takes most of its own sound out, not all), so a Home Assistant set on it could also start that request.
+    That is the owner's choice to make: the settings page (an approved browser), an import or a preset switch it,
+    Home Assistant has no entity for it. A phone's call over Bluetooth answers by voice without it, in any request:
+    Home Assistant answers those anyway ("Answer phone call").
   - "Answered only at the Echo" holds in hassmic's terms: the Echo's own ring is answered only by a person here. What
     a call going out is on the far side is the plugin's to decide: a SIP plugin can take an action marked `"calls"`
     as "end my ring here, then `CALL_OUT` with the token" and have its server treat that as its accept of a call
@@ -878,7 +967,8 @@ calls travel signed with the network's key), Home Assistant only over its encryp
 an approved browser. Each call gets its own key from a fresh key exchange between the two Echos, so a recording stays
 closed even to someone who gets the network key later. The audio goes straight between the two Echos and nowhere else.
 Do not disturb and the microphone switches refuse calls; "Drop In answers: after the action button" makes every call
-wait for a press on the Echo called; "Drop In" off stops calls both ways.
+wait for a press on the Echo called (or, where "Answer calls by voice" is on, "<wake word>, answer" in a request
+that Echo's own wake word began: the words are Home Assistant's, see Plugins, calls); "Drop In" off stops calls both ways.
 A packet of a call sent again by someone else on the network decrypts as it did the first time, so each frame is
 taken once, and only a frame newer than all before it can move where the Echo sends its microphone or keep the call
 open (until 2026-11-22 a replayed packet could cut short bits of the other side's voice, have the Echo send its own

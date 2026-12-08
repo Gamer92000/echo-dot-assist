@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli]
+        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, brownie, laser]
         include:
           # where Wi-Fi motion's kernel module is built from, for the cache; what is downloaded is pinned in device.mk or
           # the Makefile (make kernel-tools)
@@ -97,6 +97,12 @@ jobs:
             kcc: aarch64-linux-android-4.9
           - device: cannoli
             ksrc: linux-5.4.86
+            kcc: arm-eabi-4.8
+          - device: brownie
+            ksrc: linux-4.9.77
+            kcc: arm-eabi-4.8
+          - device: laser
+            ksrc: linux-4.9.77
             kcc: arm-eabi-4.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -152,6 +158,30 @@ jobs:
         if: matrix.ksrc && steps.kernel.outputs.cache-hit != 'true'
         run: make -s kernel-tools DEVICE=${{ matrix.device }} STUBS=1
 
+      # Our own Thread border router where the model has the radio (device.mk THREAD := 1, the Echo 4): upstream's
+      # ot-br-posix from pinned archives (scripts/otbr-build.sh), cmake and ninja; the archives kept by their pins
+      - name: Thread pins
+        id: thread
+        run: |
+          grep -q '^THREAD *:= *1' devices/${{ matrix.device }}/device.mk || exit 0
+          echo "on=1" >> "$GITHUB_OUTPUT"
+          echo "key=$(sed -n '/^SOURCES="/,/^"/p' scripts/otbr-build.sh scripts/gprcp-build.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
+          # gprcp (our own RCP, scripts/gprcp-build.sh) is a static musl program by zig: this zig, pinned
+          z=zig-x86_64-linux-0.17.1
+          curl -fsSL --retry 3 -o /tmp/$z.tar.xz https://ziglang.org/download/0.17.1/$z.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/$z.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/$z.tar.xz -C "$HOME" && echo "$HOME/$z" >> "$GITHUB_PATH"
+      - name: Thread sources cache
+        if: steps.thread.outputs.on && !env.ACT
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: |
+            toolchain/src/otbr/*.tar.gz
+            toolchain/src/gp712/*.gz
+            toolchain/src/gp712/*.a
+          key: otbr-${{ steps.thread.outputs.key }}
+
       - name: Build
         run: |
           make -j"$(nproc)" DEVICE=${{ matrix.device }} STUBS=1 RELEASE=1 all build/otatool-host
@@ -173,17 +203,31 @@ jobs:
           done
           # the bundle's bytes do not depend on the key (the signature is the .sig): the release job's must be this one
           sha256sum build/${{ matrix.device }}/hassmic.bundle | cut -d' ' -f1 > build/${{ matrix.device }}.bundle-sha256
+          # the layer for firebreak of the models it roots (device.conf LAYER=1: the Echo Dot 5 and 4; scripts/overlay.py,
+          # devices/<codename>/README.md): from this same bundle, with the release key's public half as its update key,
+          # as a released bundle's layer has it
+          d=${{ matrix.device }}
+          if [ "$(. devices/$d/device.conf; echo "${LAYER:-}")" = 1 ]; then
+              . scripts/lib/device.sh; release_load
+              scripts/overlay.py pack build/$d/hassmic.bundle build/$d/overlay.zip "$RELEASE_PUB"
+              sha256sum build/$d/overlay.zip | cut -d' ' -f1 > build/$d.overlay-sha256
+          fi
       # what the bundle holds apart from its version: the release job publishes a beta only when it changed
+      # (on a model with firebreak's layer the layer's: the bundle's files and the policy files with them)
       - name: Content ID
         run: DEVICE=${{ matrix.device }} scripts/content-id.sh STUBS=1 > build/${{ matrix.device }}.content-id
       # beside build/<device>/, not in it: the artifact's root is then build/ and it holds <device>/ itself, which the
-      # release job needs (download-artifact puts a lone artifact's files straight into its path, without its name)
+      # release job needs (download-artifact puts a lone artifact's files straight into its path, without its name).
+      # NOTICE (bundle.sh wrote it: scripts/notice.py) goes with the binaries, as their licences ask
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: build-${{ matrix.device }}
           path: |
             build/${{ matrix.device }}.content-id
             build/${{ matrix.device }}.bundle-sha256
+            build/${{ matrix.device }}.overlay-sha256
+            build/${{ matrix.device }}/NOTICE
+            build/${{ matrix.device }}/overlay.zip
             build/${{ matrix.device }}/hassmic
             build/${{ matrix.device }}/runas
             build/${{ matrix.device }}/plugrun
@@ -195,32 +239,72 @@ jobs:
             build/${{ matrix.device }}/*.ko
             build/${{ matrix.device }}/libhmui.so
             build/${{ matrix.device }}/libhmled.so
+            build/${{ matrix.device }}/rcpbridge
+            build/${{ matrix.device }}/otbr-agent
+            build/${{ matrix.device }}/otbr-agent-csl
+            build/${{ matrix.device }}/ot-ctl
+            build/${{ matrix.device }}/zigbeed
+            build/${{ matrix.device }}/gprcp
           if-no-files-found: error
 
-  test:
+  # The tests: one runner gets their environment ready (packages, the PC builds), the shards take it from there and run
+  # the tests two at a time.  All at once on one runner's four cores (until 2026-12-08) half the runs had a test
+  # failing that passed alone afterwards, and a race only load showed could not be told from the load: of 70 such
+  # failures in 130 runs most were tests checking ahead of what they waited for, three were races of hassmic's own.
+  # Now a test that fails fails (tests/run.py --strict), with its Echos' files kept (test-logs/<name>.files).
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 30                 # apt has hung for over 20 minutes: fail instead of waiting out the 6 h default
+    timeout-minutes: 15                 # apt has hung for over 20 minutes: fail instead of waiting out the 6 h default
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
-      # uv fetches Python and installs the wheels in parallel.  No cache: setup-uv prunes downloaded wheels from it in
-      # CI anyway, since PyPI is as fast as restoring them.
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
+      # What the tests need of Ubuntu's packages: the programs (sbcenc/sbcdec for fake_hfp.py and the sbc unit tests,
+      # mksh, nc) and libraries (libopus: hassmic-host and the unit tests link it), as dpkg lists their files, under
+      # ci-root/ in the same layout; the build here and every shard take them from there (PATH, LD_LIBRARY_PATH,
+      # LIBRARY_PATH).  Kept in the cache per runner image (its OS and version: GitHub renews the image about weekly, and
+      # a new one is a miss), so apt runs only on a miss: the step took 15 s mostly and up to 4 minutes now and then.
+      # A new package: the apt line in Packages and the dpkg list in Pack together, and the key's last word one up
+      - name: Runner image
+        id: image
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Package cache
+        id: packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
-          python-version: '3.13'
+          path: ci-root
+          key: test-packages-${{ steps.image.outputs.id }}-1
       # No ffmpeg (hundreds of packages; the one MP3 a test needs is testdata/sine440_24k.mp3), no recommends, and no
-      # man-db trigger, which rebuilds the whole man database after an install.  This step took 1 to 10 minutes before.
+      # man-db trigger, which rebuilds the whole man database after an install
       - name: Packages
+        if: steps.packages.outputs.cache-hit != 'true'
         timeout-minutes: 8
         run: |
           echo 'man-db man-db/auto-update boolean false' | sudo debconf-set-selections
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libopus-dev libcurl4 netcat-openbsd sbc-tools mksh
-      - name: Python packages
-        timeout-minutes: 5
-        run: uv sync --locked           # .venv exactly as uv.lock says; fails if pyproject.toml changed without uv lock
+          sudo apt-get install -y --no-install-recommends libopus-dev netcat-openbsd sbc-tools mksh
+      # The same runner image here and in the shards, so the same libraries; tar keeps the symbolic links (libopus.so)
+      - name: Pack
+        if: steps.packages.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ci-root
+          # one package at a time, outside a pipe: a dpkg -L that failed there ended the list without a word
+          for p in libopus0 libopus-dev sbc-tools mksh netcat-openbsd; do dpkg -L "$p" > files.txt; while read -r f; do
+            case "$f" in /usr/bin/*|/bin/*|/usr/lib/*|/lib/*) if [ -f "$f" ] || [ -L "$f" ]; then cp -a --parents "$f" ci-root/; fi;; esac
+          done < files.txt; done
+          rm files.txt
+          # nc itself is a link of update-alternatives, which dpkg does not list
+          nco=$(find ci-root -name nc.openbsd | head -1); [ -n "$nco" ] && ln -sf nc.openbsd "$(dirname "$nco")/nc"
+          find ci-root | sort | sed 's/^/  /'
+      # What the tests need is there, from apt or the cache: a test without mksh falls back to bash, fake_hfp.py
+      # without sbc-tools leaves mSBC's audio out, each with a line in its log only
+      - name: Environment
+        run: |
+          r="$PWD/ci-root"
+          for c in mksh nc sbcenc sbcdec; do PATH="$r/usr/bin:$r/bin" command -v "$c"; done
+          ls "$r"/usr/lib/x86_64-linux-gnu/libopus.so "$r"/usr/lib/x86_64-linux-gnu/libopus.so.0
+          { echo "PATH=$r/usr/bin:$r/bin:$PATH"; echo "LD_LIBRARY_PATH=$r/usr/lib/x86_64-linux-gnu"; echo "LIBRARY_PATH=$r/usr/lib/x86_64-linux-gnu"; } >> "$GITHUB_ENV"
       # sdk/scopes.lock and messages.def keep every scope version any release carried (every tag v*: main's betas
       # and release's releases, which each lack what the other has) exactly as it carried it, nothing taken out or
       # added; one missing only where no release this commit descends from carried it.  --released fails where it
@@ -232,20 +316,111 @@ jobs:
         run: python3 tools/mkplugmsg.py --released && python3 tools/mkplugmsg.py --check
       - name: Build
         run: make -j"$(nproc)" host-tests     # make host without the ARM build for qemu (no NDK, no firmware here)
-      # tests/run.py starts every test at once, each in a network namespace of its own (unshare -rn: the tests' ports
-      # and hassmic's defaults would collide); they mostly wait on audio at real time and on hassmic's timers, so the
-      # job takes about as long as the slowest one; one that fails under that load runs again alone (a warning if it
-      # passes then, tests/run.py RETRY_MAX).  Ubuntu 24.04 lets only programs with an AppArmor profile make user
-      # namespaces unless this is off
+      - name: Hand on
+        run: |
+          tar -czf tests-env.tar.gz build ci-root
+          ls -l tests-env.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: tests-env
+          path: tests-env.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # tests/run.py --shard: the tests packed by how long each takes alone (tests/run.py DURATIONS), longest first, two
+  # at once on each runner's four cores (mostly waiting: audio at real time, hassmic's timers), so a shard ends with
+  # its longest test (plugins-request, 216 s).  Eight: more end no sooner, and the account's 20 jobs at once also
+  # hold the eleven builds.  More shards: SHARDS and the list together
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      SHARDS: 8
+    steps:
+      # The whole history, as prepare has it: the build id is git describe's, whose abbreviation git sizes by the
+      # objects it has (8 digits here, 7 in a clone of one commit), and tests compare make version with what
+      # hassmic-host reports (fake_plugins_selftest.py), and any make here would build again for another id
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+      # uv fetches Python and installs the wheels in parallel.  No cache: setup-uv prunes downloaded wheels from it in
+      # CI anyway, since PyPI is as fast as restoring them.
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: tests-env
+      # -m: the files dated now, after the checkout's sources, so make sees the builds as up to date
+      - name: Environment
+        run: |
+          tar -xzmf tests-env.tar.gz && rm tests-env.tar.gz
+          r="$PWD/ci-root"
+          { echo "PATH=$r/usr/bin:$r/bin:$PATH"; echo "LD_LIBRARY_PATH=$r/usr/lib/x86_64-linux-gnu"; echo "LIBRARY_PATH=$r/usr/lib/x86_64-linux-gnu"; } >> "$GITHUB_ENV"
+      - name: Python packages
+        timeout-minutes: 5
+        run: uv sync --locked           # .venv exactly as uv.lock says; fails if pyproject.toml changed without uv lock
+      # Zigbee2MQTT's library for tests/fake_zigbee_z2m.py, as package-lock.json pins it (no install scripts: its
+      # serial port binding is not needed for tcp://); only in the shard that has that test
+      - name: Node packages
+        run: |
+          .venv/bin/python tests/run.py -j 2 --skip unit --shard ${{ matrix.shard }}/$SHARDS -l | grep '^zigbee-z2m ' >/dev/null || exit 0
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests/zigbee-js
+      # Each test in a network namespace of its own (unshare -rn: the tests' ports and hassmic's defaults).  Ubuntu
+      # 24.04 lets only programs with an AppArmor profile make user namespaces unless this is off
       - name: User namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Tests
-        run: .venv/bin/python tests/run.py
+        run: .venv/bin/python tests/run.py -j 2 --strict --skip unit --shard ${{ matrix.shard }}/$SHARDS
       - name: Test logs
-        if: failure() || hashFiles('build/test-logs/*.first.log') != ''      # failed, or flaky (tests/run.py)
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: test-logs
+          name: test-logs-${{ matrix.shard }}
+          path: build/test-logs/
+
+  # make unit in two halves (every other test of UNIT_TESTS, tests/run.py --unit), four at once on each: most of it
+  # is compiling
+  unit:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0                # unit-plugmsg holds the scope lock to every release tag
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: tests-env
+      - name: Environment
+        run: |
+          tar -xzmf tests-env.tar.gz && rm tests-env.tar.gz
+          r="$PWD/ci-root"
+          { echo "PATH=$r/usr/bin:$r/bin:$PATH"; echo "LD_LIBRARY_PATH=$r/usr/lib/x86_64-linux-gnu"; echo "LIBRARY_PATH=$r/usr/lib/x86_64-linux-gnu"; } >> "$GITHUB_ENV"
+      - name: Python packages
+        timeout-minutes: 5
+        run: uv sync --locked
+      - name: User namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Tests
+        run: .venv/bin/python tests/run.py --strict --unit ${{ matrix.half }}/2 unit
+      - name: Test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: unit-logs-${{ matrix.half }}
           path: build/test-logs/
 
   # The Drop In voice blueprint in a real Home Assistant (tests/ha_real_dropin.py, which pins its version) against PC
@@ -267,7 +442,7 @@ jobs:
           echo 'man-db man-db/auto-update boolean false' | sudo debconf-set-selections
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libopus-dev libcurl4
+          sudo apt-get install -y --no-install-recommends libopus-dev
       - name: Python packages
         timeout-minutes: 5
         run: uv sync --locked
@@ -290,12 +465,14 @@ jobs:
         run: .venv/bin/python tests/ha_real_end.py
 
   release:
-    needs: [version, build, test]
+    needs: [version, build, test, unit]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: release                # the signing key; the environment admits main and release only
     permissions:
       contents: write
+    outputs:
+      published: ${{ steps.new.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -321,6 +498,7 @@ jobs:
           make -s build/otatool-host
           . scripts/lib/device.sh; release_load      # RELEASE_PUB: keys/release.pub, or a fork's (the step before)
           mkdir -p secrets dist
+          layers=0
           (umask 077; echo "$RELEASE_SIGNING_KEY" | base64 -d > secrets/release.key)
           for c in build/*.content-id; do
               d=${c#build/}; d=${d%.content-id}
@@ -339,9 +517,19 @@ jobs:
               done
               cp build/$d/hassmic.bundle dist/hassmic-$d.bundle; cp build/$d/hassmic.bundle.sig dist/hassmic-$d.bundle.sig
               cp $c dist/hassmic-$d.content-id
+              # the layer for firebreak (device.conf LAYER=1), from the same files and the same key: held to the build job's, as the bundle is
+              if [ "$(. devices/$d/device.conf; echo "${LAYER:-}")" = 1 ]; then
+                  layers=$((layers + 1))
+                  scripts/overlay.py pack build/$d/hassmic.bundle build/$d/overlay.zip "$RELEASE_PUB" > /dev/null
+                  [ "$(sha256sum build/$d/overlay.zip | cut -d' ' -f1)" = "$(cat build/$d.overlay-sha256 2>/dev/null)" ] ||
+                      { echo "::error::$d: its firebreak layer differs from the build job's, or the build artifact lacks it"; rm -f secrets/release.key; exit 1; }
+                  cp build/$d/overlay.zip dist/hassmic-$d-overlay.zip
+              fi
           done
           rm -f secrets/release.key
-          [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) )) ] || { echo "::error::a bundle is missing"; ls -l dist; exit 1; }
+          # three files per model, and the firebreak layer of each model that has one (cannoli and brownie: two)
+          [ "$layers" -ge 2 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
+              { echo "::error::a bundle, or a firebreak layer, is missing"; ls -l dist; exit 1; }
           ls -l dist
       # A beta only when the Echos get something new: a commit that changes only CI, tests or the docs builds bundles
       # with the content IDs of the newest release (beta or not), and a beta of it would only make every Echo on the
@@ -377,6 +565,8 @@ jobs:
               git log --no-merges --format='- %s' ${prev:+$prev..}HEAD | head -40
               echo
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
+              echo "Echo Dot 5th gen rooted with firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
+              echo "Echo Dot 4th gen rooted with firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
           } > notes.md
           cat notes.md; ls -l dist
       - name: Publish
@@ -408,3 +598,27 @@ jobs:
         run: |
           if [ "$NEW" = true ]; then echo "would create release $TAG (prerelease=$PRERELEASE) at $GITHUB_SHA with $(ls dist | tr '\n' ' ')"
           else echo "would publish nothing: same content as the newest release"; fi
+
+  # The issues a beta's commits name (#N, or the issues a pull request named there closes) are told it is out, and
+  # become the reporter's turn to test (.github/triage.py beta; DEVELOPMENT.md "Issues and pull requests").  A job of
+  # its own: the one with the signing key gets no right to write issues, and a failure here fails no build.
+  tell:
+    needs: [version, release]
+    if: needs.version.outputs.prerelease == 'true' && needs.release.outputs.published == 'true' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tell the issues
+        if: ${{ !env.ACT }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: python3 .github/triage.py beta "$TAG"

@@ -43,7 +43,13 @@ const struct board board = {
     /* micHfp in call mode, 300-3400 Hz (2026-11-17): a talker 22 dB over the room (micAsr 11), at -30 dBFS (micAsr -55);
      * the Echo's own speech 15 dB under micRaw's */
     .call_mic = 1,
+    .call_echo_cap_db = -30,                        /* (board.h: the echo measured well under it) */
     /* phone calls (docs/re-hfp.md): MediaTek's integrated Bluetooth (CONSYS behind WMT): no PCM pins, the air's CVSD
      * through BTCVSD's /dev/ebc (group media, device.conf), coded here as the HAL's libcvsd_mtk.so does */
     .sco = SCO_EBC,
+    /* Sendspin's output latency from the mixer's count (2026-12-03, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 23 C, 70 s of stream before the chirps): with 70 counted, six runs of 30
+     * chirps +24.58 ms late (run medians +24.09..+25.13; std 0.18-0.42 ms a run).  Before the count was followed the
+     * same station found runs 11 ms apart (2026-12-02).  70 + 24.6, so 95 */
+    .music_latency_ms = 95,
 };

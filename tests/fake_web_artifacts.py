@@ -19,6 +19,16 @@ def check(cond, what):
 check.failed = False
 
 
+def logged(path, text, secs=5):
+    """TEXT in the log within SECS: hassmic's lines reach the file through its log reader (clock.c), a process of its
+    own, a while after what they tell happened (an answer before its line: CI)"""
+    end = time.monotonic() + secs
+    while True:
+        if text in open(path).read(): return True
+        if time.monotonic() > end: return False
+        time.sleep(0.05)
+
+
 class Echo:
     def __init__(self, name, port):
         self.name, self.port, self.web = name, port, port + 10
@@ -109,7 +119,7 @@ def main():
 
         # a wake word set, in pieces (the big file takes four), from one Echo to the other
         st, r = copy(pa, pb, by["wake:echo-de-DE"])
-        check(st == 200 and r.get("ok") and "arrived whole" in open(b.log).read(), f"wake word set copied and checked: {r}")
+        check(st == 200 and r.get("ok") and logged(b.log, "arrived whole"), f"wake word set copied and checked: {r}")
         st, r = copy(pa, pb, by["whisper"], tamper=True)
         check(st == 400 and "digest" in r["error"] and not os.path.exists(os.path.join(b.state, "artifacts", "whisper")),
               f"a piece changed on the way: digest does not match, dropped: {r}")
@@ -233,7 +243,7 @@ def main():
         lb = {x["id"]: x for x in arts(pb)["artifacts"]}
         check(lb.get("wake:echo-de-DE", {}).get("digest") == by["wake:echo-de-DE"]["digest"] and lb.get("sound", {}).get("digest") == by["sound"]["digest"]
               and "wake:alexa-de-DE" in lb and "wake:echo-de" not in lb, "after the restart: the same sets on the target, under the long names")
-        check("wake word: alexa-de-DE \"Alexa (de-DE)\" (de), active" in open(b.log).read(), "the migrated wake word is the active one")
+        check(logged(b.log, "wake word: alexa-de-DE \"Alexa (de-DE)\" (de), active"), "the migrated wake word is the active one")
     finally:
         for e in (a, b):
             try: e.stop()

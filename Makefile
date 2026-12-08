@@ -115,14 +115,17 @@ ifneq ($(PLUGINS_PUB2_BAD),)
 $(error PLUGINS_PUB2 "$(PLUGINS_PUB2)": $(call key_why,$(PLUGINS_PUB2_BAD)) (keys/plugins.conf, secrets/fork.conf))
 endif
 endif
-ifeq ($(DEVICE),cannoli)
-# BUILD from the sources themselves (version.py), not git describe: two builds of one dirty tree must differ, since
+# The models whose bundle is baked into a firmware image by an offline builder (cannoli-os-builder, laser-os-builder, and
+# firebreak's layer: cannoli, brownie).
+SOURCE_ID := cannoli brownie laser
+ifneq ($(filter $(DEVICE),$(SOURCE_ID)),)
+# BUILD from the sources themselves (tools/source-id.py), not git describe: two builds of one dirty tree must differ, since
 # factory promotion compares the bundle's VERSION (VERSION+BUILD).  The version and build time stay the commit's, as for
 # every model: update.c reports VERSION to Home Assistant, which compares it with the releases (a fixed one had every
 # release show as an update, installed or not).  Fixed only where git gives none (a source archive).
-BUILD := $(shell python3 devices/cannoli/version.py)
+BUILD := $(shell python3 tools/source-id.py $(DEVICE))
 ifeq ($(strip $(BUILD)),)
-$(error cannot compute Cannoli source identity)
+$(error cannot compute $(DEVICE)'s source identity (tools/source-id.py))
 endif
 ifeq ($(VERSION),0)
 VERSION := 2026.11.13.000000
@@ -160,7 +163,7 @@ BIN := $(OUT)/hassmic $(OUT)/runas $(OUT)/plugrun $(OUT)/otatool $(if $(filter %
        $(if $(filter libpryon.so,$(LIBS)),$(OUT)/pryon_test $(OUT)/aed_test $(OUT)/whisper_test)
 
 .DEFAULT_GOAL := all
-all: $(BIN)
+all: $(BIN) $(if $(THREAD),$(OUT)/rcpbridge $(OUT)/otbr-agent $(OUT)/otbr-agent-csl $(OUT)/ot-ctl $(OUT)/zigbeed $(OUT)/gprcp)
 
 # Kernel module for Wi-Fi motion: the Wi-Fi driver's frame levels (device.mk: KMOD, e.g. hassmic_rcpi; src/kmod/).
 # Built against kernel.org's sources of the Echo's kernel version with its own config, by the compiler Amazon built that
@@ -181,15 +184,17 @@ KSRC_SHA256 ?= 3d80d3b8d98c3141d9e26f6c25d73575d688f1c1651b8076f0f2bfd76325b7c9
 KCC_URL     ?= https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8/+archive/26e93f6af47f7bd3a9beb5c102a5f45e19bfa38a.tar.gz
 KCC_DIGEST  ?= fcd6082697317cfa44c0b876e5ca8285a07a13c763c59c7a962e44273e0668a0
 KMAKE    = $(MAKE) -s ARCH=$(KARCH) CROSS_COMPILE=$(KCROSS) HOSTCFLAGS="-fcommon -std=gnu89 -w" KCFLAGS="$(KCFLAGS)"
-ifneq ($(KMOD),)
+# KMOD_RADIO: the radio's (the Echo 4's GP712 chip clock for timed transmit, hassmic_gptime; PLAN.md "Thread 1.4" 2b)
+KMODS := $(KMOD) $(KMOD_RADIO)
+ifneq ($(strip $(KMODS)),)
 ifneq ($(and $(wildcard $(KSRC)/Makefile),$(wildcard $(KCROSS)gcc)),)
-all: $(OUT)/$(KMOD).ko
+all: $(foreach k,$(KMODS),$(OUT)/$(k).ko)
 else
 all: kmod-missing
 endif
 endif
 kmod-missing:
-	@echo "note: $(OUT)/$(KMOD).ko not built (Wi-Fi motion on $(DEVICE)): needs $(KSRC) and $(KCROSS)gcc: make kernel-tools DEVICE=$(DEVICE)"
+	@echo "note: $(foreach k,$(KMODS),$(OUT)/$(k).ko) not built ($(DEVICE)): needs $(KSRC) and $(KCROSS)gcc: make kernel-tools DEVICE=$(DEVICE)"
 kernel-tools:
 	$(if $(KMOD),scripts/kernel-tools.sh $(KSRC) $(KCROSS) $(KSRC_URL) $(KSRC_SHA256) $(KCC_URL) $(KCC_DIGEST))
 
@@ -211,14 +216,14 @@ endif
 # Module.symvers: the kernel's own CRCs where it has CONFIG_MODVERSIONS (athena, cannoli: tools/kcrc.py), for modpost;
 # copied at every build of the module, so a changed list reaches it.  KMOD_INIT: where a kernel whose struct module is
 # not kernel.org's reads the init pointer (cannoli: Android's common kernel), tools/kmod-init.py
-$(OUT)/$(KMOD).ko: src/kmod/$(KMOD).c src/kmod/Kbuild $(OUT)/ktree/.config $(wildcard devices/$(DEVICE)/Module.symvers) \
-                   $(if $(KMOD_INIT),tools/kmod-init.py)
-	@mkdir -p $(OUT)/kmod
-	cp src/kmod/$(KMOD).c src/kmod/Kbuild $(OUT)/kmod/
+$(foreach k,$(KMODS),$(OUT)/$(k).ko): $(OUT)/%.ko: src/kmod/%.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/ktree/.config \
+                   $(wildcard devices/$(DEVICE)/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
+	@mkdir -p $(OUT)/kmod-$*
+	cp src/kmod/$*.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/kmod-$*/
 	$(if $(wildcard devices/$(DEVICE)/Module.symvers),cp devices/$(DEVICE)/Module.symvers $(OUT)/ktree/Module.symvers)
-	$(KMAKE) -C $(OUT)/ktree M=$(CURDIR)/$(OUT)/kmod HM_KMOD=$(KMOD) modules 2>&1 | grep -v -e 'Module.symvers' -e 'no dependencies and modversions' || true
-	$(if $(KMOD_INIT),python3 tools/kmod-init.py $(OUT)/kmod/$(KMOD).ko $(KMOD_INIT))
-	cp $(OUT)/kmod/$(KMOD).ko $@
+	$(KMAKE) -C $(OUT)/ktree M=$(CURDIR)/$(OUT)/kmod-$* HM_KMOD=$* modules 2>&1 | grep -v -e 'Module.symvers' -e 'no dependencies and modversions' || true
+	$(if $(KMOD_INIT),python3 tools/kmod-init.py $(OUT)/kmod-$*/$*.ko $(KMOD_INIT))
+	cp $(OUT)/kmod-$*/$*.ko $@
 
 ifeq ($(STUBS),1)
 # Written in the list's order, as assembly: the linker lists what it exports from the executable in the order it meets the
@@ -259,6 +264,43 @@ $(OUT)/runas: src/tools/runas.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) $< -o $@ -pie -fuse-ld=lld
 
+# The 802.15.4 radio (device.mk THREAD := 1, the Echo 4; docs/re-thread.md): rcpbridge serves Amazon's RCP on a unix
+# socket for a remote host (root runs it, main.sh radio_watch), otbr-agent is our own Thread border router, upstream's
+# ot-br-posix built by scripts/otbr-build.sh from pinned sources (cmake and ninja on the PC; nothing of Amazon's)
+$(OUT)/rcpbridge: src/tools/rcpbridge.c
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $< -o $@ -pie -fuse-ld=lld
+build/rcpbridge-host: src/tools/rcpbridge.c
+	@mkdir -p build
+	cc -O2 -Wall -Wextra $< -o $@
+# zigbeed: the Zigbee stack of our own on the same radio (src/zigbee/, docs/zigbee.md): a coordinator for ZHA and
+# Zigbee2MQTT (the deCONZ protocol), or a router of another's network.  Root runs it as rcpbridge's client
+ZIGBEE_SRC := $(wildcard src/zigbee/*.c)
+$(OUT)/zigbeed: $(ZIGBEE_SRC) src/zigbee/zb.h $(OUT)/libmbedtls.a
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(ZIGBEE_SRC) $(OUT)/libmbedtls.a -o $@ -pie -fuse-ld=lld
+# zigbeed's parsers fuzzed (tests/unit/zb_fuzz.c: frames from the air in every role, the deCONZ host's bytes; the
+# MIC check passes in this build only), FUZZ_SECS, clang; not in make unit
+unit-zb_fuzz: build/libmbedtls-host.a
+	@mkdir -p build/zb_fuzz-corpus
+	clang -O1 -g -Wall -Wextra -DZB_FUZZ -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(MBEDTLS_INC) tests/unit/zb_fuzz.c \
+		$(filter-out src/zigbee/spinel.c src/zigbee/zigbeed.c src/zigbee/store.c,$(ZIGBEE_SRC)) build/libmbedtls-host.a -o build/zb_fuzz
+	build/zb_fuzz -max_total_time=$(FUZZ_SECS) -max_len=1024 -print_final_stats=1 -artifact_prefix=build/zb_fuzz-crash- build/zb_fuzz-corpus
+build/zigbeed-host: $(ZIGBEE_SRC) src/zigbee/zb.h build/libmbedtls-host.a
+	@mkdir -p build
+	cc -O2 -g -Wall -Wextra $(MBEDTLS_INC) $(ZIGBEE_SRC) build/libmbedtls-host.a -o $@
+$(OUT)/otbr-agent $(OUT)/ot-ctl &: scripts/otbr-build.sh
+	scripts/otbr-build.sh $(OUT) $(TARGET) $(NDK)
+# the same with the CSL transmitter (OTBR_CSL=1): what root runs where the setting thread_csl is on and our module
+# hooked the GP712's driver (main.sh radio_csl); built in a folder of its own, its ot-ctl the same as the other's
+$(OUT)/otbr-agent-csl: scripts/otbr-build.sh
+	OTBR_CSL=1 scripts/otbr-build.sh $(OUT)/otbr-csl $(TARGET) $(NDK)
+	cp $(OUT)/otbr-csl/otbr-agent $@
+# gprcp: our own RCP for the GP712 in place of Amazon's ot-rcp (PLAN.md "Thread 1.4"; docs/re-gp712.md): OpenThread's
+# RCP on Qorvo's GP712 platform and public library, transmit security and timing in software; zig, static musl
+$(OUT)/gprcp: scripts/gprcp-build.sh $(shell find src/gprcp -type f)
+	scripts/gprcp-build.sh $(OUT) $(NDK)
+
 # The plugins' launcher (docs/plugins.md 2): root's, static, nothing of Amazon's; its system call filter is made
 # from the table the SDK also reads.  The PC's (hassmic's own tests) changes no user and has the x86_64 filter.
 build/plugfilter.h: sdk/filter.def tools/mkfilter.py
@@ -288,7 +330,7 @@ build/plugins/plugprobe: src/tools/plugprobe.c
 
 # The screen UI (src/ui/, scene.h): a JNI library for app_process, against the NDK's libandroid (ANativeWindow) and
 # libjnigraphics (AndroidBitmap); nothing of the firmware's.  The scene alone is make unit's ui_test on the PC.
-UI_SCENE := src/ui/scene.c src/ui/widgets.c src/ui/face.c src/ui/drawer.c src/ui/music.c src/ui/words.c src/ui/lang.c src/ui/gfx.c
+UI_SCENE := src/ui/scene.c src/ui/widgets.c src/ui/face.c src/ui/drawer.c src/ui/music.c src/ui/words.c src/ui/lang.c src/ui/gfx.c src/third_party/qrcodegen/qrcodegen.c
 UI := src/ui/android.c src/ui/touch.c $(UI_SCENE)
 # the Echo Dot 5's ledcontroller loads it (device.mk LEDSHIM, src/ledshim/ledshim.c says why)
 $(OUT)/libhmled.so: src/ledshim/ledshim.c build/.build-id
@@ -353,15 +395,35 @@ SOUND := $(if $(filter %wake_pryon.c,$(WAKE)),src/hassmic/sound_pryon.c,src/hass
 WHISPER := $(if $(filter %wake_pryon.c,$(WAKE)),src/hassmic/whisper_pryon.c,src/hassmic/whisper_none.c)
 
 RNNOISE := $(addprefix src/third_party/rnnoise/,denoise.c rnn.c rnn_data.c pitch.c kiss_fft.c celt_lpc.c)
+
+# mbedTLS (src/third_party/mbedtls, tools/mbedtls-vendor.sh; issue #236): hassmic's TLS client (tls.c), a library of
+# its own per target, so that its 55 files are compiled once and not with every link of hassmic (the Echo's build
+# compiles all of hassmic's own files in one cc; the PC's, build/host/, one object each).  AR is the NDK's for the Echo; D: no timestamps (reproducible).
+MBEDTLS_DIR   := src/third_party/mbedtls
+MBEDTLS_C     := $(sort $(wildcard $(MBEDTLS_DIR)/library/*.c))     # (sorted: make before 4.3 does not)
+MBEDTLS_H     := $(wildcard $(MBEDTLS_DIR)/*.h $(MBEDTLS_DIR)/include/*/*.h $(MBEDTLS_DIR)/library/*.h)
+MBEDTLS_INC   := -I$(MBEDTLS_DIR)/include -I$(MBEDTLS_DIR) -DMBEDTLS_CONFIG_FILE='"hassmic_config.h"'
+MBEDTLS_FLAGS := -O2 -fPIE $(MBEDTLS_INC) -I$(MBEDTLS_DIR)/library
+AR_ARM        := $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+$(OUT)/mbedtls/%.o: $(MBEDTLS_DIR)/library/%.c $(MBEDTLS_H)
+	@mkdir -p $(@D)
+	$(CC) $(MBEDTLS_FLAGS) -c $< -o $@
+build/mbedtls-host/%.o: $(MBEDTLS_DIR)/library/%.c $(MBEDTLS_H)
+	@mkdir -p $(@D)
+	cc $(MBEDTLS_FLAGS) -c $< -o $@
+$(OUT)/libmbedtls.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,$(OUT)/mbedtls/%.o,$(MBEDTLS_C))
+	rm -f $@; $(AR_ARM) rcsD $@ $^
+build/libmbedtls-host.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,build/mbedtls-host/%.o,$(MBEDTLS_C))
+	rm -f $@; ar rcsD $@ $^
 HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/proto_wyoming.c src/hassmic/proto_esphome.c src/hassmic/buttons.c $(RING) $(SCREEN) src/hassmic/ringdesign.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ledq.c \
-           src/hassmic/sendspin.c src/hassmic/mass.c src/hassmic/json.c src/hassmic/arb.c src/hassmic/dropin.c src/hassmic/call.c src/hassmic/duck.c src/hassmic/ringstop.c src/hassmic/ble.c src/hassmic/ble_crypto.c src/hassmic/a2dp.c src/hassmic/a2dp_codecs.c src/hassmic/hfp.c src/hassmic/scoaudio.c src/hassmic/cvsd.c src/hassmic/msbc.c src/hassmic/sbc.c src/hassmic/btout.c src/hassmic/ota.c src/hassmic/update.c src/hassmic/sources.c src/hassmic/fwcurl.c src/hassmic/https.c src/hassmic/adbwifi.c src/hassmic/wifi.c src/hassmic/netaddr.c src/hassmic/improv.c src/hassmic/wifimotion.c src/hassmic/spkgain.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.c src/hassmic/hash.c src/hassmic/sounds.c src/hassmic/soundpack.c src/hassmic/micgain.c src/hassmic/micend.c src/hassmic/afemeta.c src/hassmic/wordtail.c src/hassmic/wakealign.c src/hassmic/micdenoise.c src/hassmic/earsup.c src/hassmic/settings.c src/hassmic/web.c src/hassmic/artifacts.c src/hassmic/dha.c src/hassmic/afe_parcel.c src/hassmic/davs.c src/hassmic/diag.c src/hassmic/clock.c src/hassmic/tz.c src/hassmic/apcountry.c src/hassmic/geo.c build/geo_data.c src/hassmic/statefile.c src/hassmic/volcurve.c src/hassmic/resample.c build/web_assets.c \
+           src/hassmic/sendspin.c src/hassmic/mass.c src/hassmic/json.c src/hassmic/arb.c src/hassmic/dropin.c src/hassmic/call.c src/hassmic/duck.c src/hassmic/ringstop.c src/hassmic/ble.c src/hassmic/ble_crypto.c src/hassmic/a2dp.c src/hassmic/a2dp_codecs.c src/hassmic/hfp.c src/hassmic/scoaudio.c src/hassmic/cvsd.c src/hassmic/msbc.c src/hassmic/sbc.c src/hassmic/btout.c src/hassmic/ota.c src/hassmic/update.c src/hassmic/sources.c src/hassmic/tls.c src/hassmic/http.c src/hassmic/https.c src/hassmic/adbwifi.c src/hassmic/radio.c src/hassmic/wifi.c src/hassmic/netaddr.c src/hassmic/improv.c src/hassmic/wifimotion.c src/hassmic/wifirssi.c src/hassmic/ultrasound.c src/hassmic/ambtemp.c src/hassmic/jack.c src/hassmic/spkgain.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.c src/hassmic/hash.c src/hassmic/sounds.c src/hassmic/soundpack.c src/hassmic/micgain.c src/hassmic/micend.c src/hassmic/wakeauto.c src/hassmic/afemeta.c src/hassmic/wordtail.c src/hassmic/wakealign.c src/hassmic/micdenoise.c src/hassmic/earsup.c src/hassmic/settings.c src/hassmic/web.c src/hassmic/artifacts.c src/hassmic/dha.c src/hassmic/afe_parcel.c src/hassmic/davs.c src/hassmic/diag.c src/hassmic/clock.c src/hassmic/sntp.c src/hassmic/tz.c src/hassmic/apcountry.c src/hassmic/geo.c build/geo_data.c src/hassmic/statefile.c src/hassmic/volcurve.c src/hassmic/resample.c build/web_assets.c \
            src/hassmic/wake.c src/hassmic/wake_mww.c src/hassmic/mww_features.c src/hassmic/mww_model.c src/hassmic/mww_store.c \
            src/hassmic/plugin.c src/hassmic/plugin_store.c src/hassmic/plugin_fetch.c src/hassmic/plugin_index.c src/hassmic/plugin_net.c src/hassmic/logread.c \
            src/third_party/monocypher.c src/third_party/freeaptx.c $(RNNOISE)
 HASSMIC_H := $(wildcard src/hassmic/*.h src/include/*.h) sdk/plugmsg.h build/.build-id
 
 # The settings page (web.c), gzip'd into the binary
-WEB := web/index.html:/ web/app.js:/app.js web/crypto.js:/crypto.js web/tar.js:/tar.js web/loudness.js:/loudness.js web/matrix.js:/matrix.js web/ring.js:/ring.js web/plugins.js:/plugins.js
+WEB := web/index.html:/ web/app.js:/app.js web/crypto.js:/crypto.js web/tar.js:/tar.js web/loudness.js:/loudness.js web/matrix.js:/matrix.js web/ring.js:/ring.js web/plugins.js:/plugins.js web/radio.js:/radio.js
 # The countries' borders (geo.c; geo/README.md), built in as they are
 build/geo_data.c: tools/geo/embed.py geo/borders.bin
 	@mkdir -p build
@@ -373,24 +435,30 @@ build/web_assets.c: tools/embed.py $(foreach w,$(WEB),$(firstword $(subst :, ,$(
 
 # SYSLIBS (device.mk): NDK system libraries a backend needs beside the stock ones (-lOpenSLES on checkers): they come
 # with the NDK, so no stubs are needed for them.
-$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(addprefix $(STOCK)/,$(LIBS))
+$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS))
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS))
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS))
 
 # PC build for protocol tests: file audio backend, no wake word (SIGUSR1 triggers), fake sound and whisper detection, identity of $(DEVICE).
-build/hassmic-host: $(HASSMIC) $(BOARD) src/hassmic/audio_file.c src/hassmic/wake_none.c src/hassmic/sound_none.c src/hassmic/whisper_none.c $(HASSMIC_H) build/.device
-	@mkdir -p build
-	cc -O2 -Wall -Wextra $(DEFS) -Isrc/include -Isdk -Isrc/hassmic $(filter %.c,$^) -o $@ -lpthread -lm -ldl -lopus -lz
+# An object per file in build/host/, which both PC builds share: one cc over all files compiled them one after the
+# other, 42 s each, while make -j had nothing else to run (CI's prepare job: 51 s; now about 15).  The same flags as
+# that one cc had, every file; each object waits for every header and the build id, as the one cc did
+HOST_PC := $(BOARD) src/hassmic/audio_file.c src/hassmic/wake_none.c src/hassmic/sound_none.c src/hassmic/whisper_none.c
+host_obj = $(patsubst %.c,build/host/%.o,$(1))
+build/host/%.o: %.c $(HASSMIC_H) build/.device
+	@mkdir -p $(@D)
+	cc -O2 -Wall -Wextra $(DEFS) -Isrc/include -Isdk -Isrc/hassmic $(MBEDTLS_INC) -c $< -o $@
+build/hassmic-host: $(call host_obj,$(HASSMIC) $(HOST_PC)) build/libmbedtls-host.a
+	cc $(filter %.o,$^) -o $@ build/libmbedtls-host.a -lpthread -lm -ldl -lopus -lz
 
 # The same with a screen whatever $(DEVICE) has (screen.c, the band): tests/fake_screen.py, with a stand-in UI.
-build/hassmic-host-screen: $(filter-out $(RING) $(SCREEN),$(HASSMIC)) src/hassmic/ring_band.c src/hassmic/screen.c $(BOARD) src/hassmic/audio_file.c src/hassmic/wake_none.c src/hassmic/sound_none.c src/hassmic/whisper_none.c $(HASSMIC_H) build/.device
-	@mkdir -p build
-	cc -O2 -Wall -Wextra $(DEFS) -Isrc/include -Isdk -Isrc/hassmic $(filter %.c,$^) -o $@ -lpthread -lm -ldl -lopus -lz
+build/hassmic-host-screen: $(call host_obj,$(filter-out $(RING) $(SCREEN),$(HASSMIC)) src/hassmic/ring_band.c src/hassmic/screen.c $(HOST_PC)) build/libmbedtls-host.a
+	cc $(filter %.o,$^) -o $@ build/libmbedtls-host.a -lpthread -lm -ldl -lopus -lz
 
 # ARM build with file audio but the device's wake word engine, for running under qemu-arm (tools/qrun.sh).
-$(OUT)/hassmic-qemu: $(HASSMIC) $(BOARD) src/hassmic/audio_file.c $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(call STOCK_LIBS,libpryon.so libopus.so libz.so)
+$(OUT)/hassmic-qemu: $(HASSMIC) $(BOARD) src/hassmic/audio_file.c $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(call STOCK_LIBS,libpryon.so libopus.so libz.so)
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) -lm -ldl $(call STOCK_LIBS,libpryon.so libopus.so libz.so)
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(call STOCK_LIBS,libpryon.so libopus.so libz.so)
 
 # A stand-in wake word plugin for tests/fake_plugins.py, built for the PC as a plugin is built for an Echo: static,
 # against the SDK's client (sdk/hmplugin.c)
@@ -402,6 +470,17 @@ build/testwake: tests/plugins/testwake.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk
 build/testnet: tests/plugins/testnet.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/plugmsg.h
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testnet.c sdk/hmplugin.c -o $@
+
+# A stand-in receiver for tests/fake_plugins_listen.py: a TCP port of its own and its announcement (net.listen,
+# net.announce)
+build/testlisten: tests/plugins/testlisten.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/plugmsg.h
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testlisten.c sdk/hmplugin.c -o $@
+
+# A stand-in clock for tests/fake_plugins_listen.py: PTP's ports, 319 and 320 (net.ptp)
+build/testptp: tests/plugins/testptp.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/plugmsg.h
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testptp.c sdk/hmplugin.c -o $@
 
 # A stand-in music player for tests/fake_plugins_music.py: a tone as the newest music source, the volume, the Echo's
 # state, a UDP port of its own, a search, Home Assistant's entities and actions
@@ -425,17 +504,26 @@ build/testbutton: tests/plugins/testbutton.c sdk/hmplugin.c sdk/hassmic_plugin.h
 
 # What tests/run.py needs built (CI's test job builds exactly this: a stand-in plugin left out of a list of its own
 # there failed five tests on the runner only, where a PC had it from an earlier make host)
-HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton
+HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton build/testlisten build/testptp
 host-tests: $(HOST_TESTS)
 host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
-UNIT := src/hassmic/hash.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c
+UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
-	sbc web_crypto web_tar web_soundpack web_matrix web_loudness web_login ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff \
-	screen screen_peer_name ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+	sbc web_crypto web_tar web_soundpack web_matrix web_loudness web_login ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
+	screen screen_peer_name ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
+	zb_crypto notice triage esphome_version
 unit: $(addprefix unit-,$(UNIT_TESTS))
+unit-list:                              # CI splits make unit by these
+	@echo $(UNIT_TESTS)
+# zigbeed's cryptography (src/zigbee/crypto.c) against Python's AES-CCM and an MMO hash of its own, and the install
+# code example of Zigbee's spec
+unit-zb_crypto: build/zb_crypto_test
+	.venv/bin/python tests/unit/zb_crypto_ref.py | build/zb_crypto_test ref
+build/zb_crypto_test: tests/unit/zb_crypto_test.c src/zigbee/crypto.c src/zigbee/zb.h build/libmbedtls-host.a
+	cc -O2 -Wall -Wextra $(MBEDTLS_INC) tests/unit/zb_crypto_test.c src/zigbee/crypto.c build/libmbedtls-host.a -o $@
 # the plugins' launcher on the PC: the protocol, the sandbox as far as x86_64 shows it (a static test program)
 # and both seccomp programs, ARM's too, run in an interpreter against the table they were made from
 # A musl program beside the glibc one: plugins are musl (5.8), whose raise(), abort() and pthread_kill() send with
@@ -525,14 +613,19 @@ unit-plugmsg:
 	python3 tools/mkplugmsg.py --def tests/unit/plugmsg_scopes/demo.def --vectors build/plugmsg_demo/vectors
 	python3 tools/mkplugmsg.py --def tests/unit/plugmsg_scopes/demo.def --c build/plugmsg_demo/vectors.c
 	cc -O0 -g -Wall -Wextra -Ibuild/plugmsg_demo build/plugmsg_demo/vectors.c -o build/plugmsg_demo/vectors_test && build/plugmsg_demo/vectors_test build/plugmsg_demo/vectors
-unit-hash:
+unit-hash: build/libmbedtls-host.a
 	@mkdir -p build
 	cc -O2 -Wall -Isrc/hassmic -Isrc/include tests/unit/hash_test.c $(UNIT) -lpthread -o build/hash_test && build/hash_test
-unit-ws:
+# http.c and tls.c (issue #236) against Python's servers: TLS 1.3 and 1.2 alone, certificates, bodies, redirects, times
+unit-http: build/libmbedtls-host.a
+	@mkdir -p build
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include $(MBEDTLS_INC) tests/unit/http_test.c src/hassmic/http.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c build/libmbedtls-host.a -lpthread -o build/http_test
+	.venv/bin/python tests/unit/http_test.py build/http_test
+unit-ws: build/libmbedtls-host.a
 	@mkdir -p build
 	cc -O2 -Wall -D_GNU_SOURCE -Isrc/hassmic -Isrc/include -include stdlib.h tests/unit/ws_test.c $(UNIT) -lpthread -o build/ws_test
 	.venv/bin/python tests/unit/ws_ref.py build/ws_test
-unit-noise:
+unit-noise: build/libmbedtls-host.a
 	@mkdir -p build
 	cc -O2 -Wall -Isrc/hassmic -Isrc/include tests/unit/noise_test.c $(UNIT) -lpthread -o build/noise_test
 	.venv/bin/python tests/unit/noise_ref.py build/noise_test
@@ -545,6 +638,9 @@ unit-micgain:
 unit-micend:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/micend_test.c src/hassmic/micend.c -lm -o build/micend_test && build/micend_test
+unit-wakeauto:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/wakeauto_test.c src/hassmic/wakeauto.c -lm -o build/wakeauto_test && build/wakeauto_test
 unit-afemeta:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/afemeta_test.c src/hassmic/afemeta.c -o build/afemeta_test && build/afemeta_test
@@ -557,7 +653,19 @@ unit-wakealign:
 	.venv/bin/python tests/unit/wakealign_ref.py build/wakealign_test
 unit-wifimotion:
 	@mkdir -p build
-	cc -O2 -Wall -Isrc/hassmic tests/unit/wifimotion_test.c src/hassmic/wifimotion.c -lpthread -lm -o build/wifimotion_test && build/wifimotion_test
+	cc -O2 -Wall -Isrc/hassmic tests/unit/wifimotion_test.c src/hassmic/wifimotion.c src/hassmic/statefile.c -lpthread -lm -o build/wifimotion_test && build/wifimotion_test
+unit-wifirssi:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/wifirssi_test.c src/hassmic/wifirssi.c -lpthread -o build/wifirssi_test && build/wifirssi_test
+unit-ultrasound:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/include -Isrc/hassmic tests/unit/ultrasound_test.c src/hassmic/ultrasound.c -lpthread -ldl -o build/ultrasound_test && build/ultrasound_test
+unit-ambtemp:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/ambtemp_test.c src/hassmic/ambtemp.c -lpthread -lm -ldl -o build/ambtemp_test && build/ambtemp_test
+unit-jack:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/jack_test.c src/hassmic/jack.c -lpthread -o build/jack_test && build/jack_test
 unit-spkgain:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/spkgain_test.c src/hassmic/spkgain.c -lpthread -o build/spkgain_test && build/spkgain_test
@@ -575,6 +683,10 @@ unit-geo: build/geo_data.c
 unit-statefile:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/statefile_test.c src/hassmic/statefile.c -Wl,--wrap=fsync,--wrap=rename -lpthread -o build/statefile_test && build/statefile_test
+# an accept() error never ends a server: the listener kept, or opened again (issue #241)
+unit-netio:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/include tests/unit/netio_test.c -Wl,--wrap=accept -o build/netio_test && build/netio_test
 unit-ledq:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/ledq_test.c src/hassmic/ledq.c -lpthread -o build/ledq_test && build/ledq_test
@@ -604,6 +716,9 @@ unit-backlight:
 	.venv/bin/python tests/unit/backlight_test.py
 unit-alexaoff:
 	.venv/bin/python tests/unit/alexaoff_test.py
+# main.sh's test binary in /data: only until something newer is installed (issue #251)
+unit-trial:
+	python3 tests/unit/trial_test.py
 unit-web_soundpack:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_soundpack_test.py; else echo "web sound pack: node missing, skipped"; fi
 
@@ -642,6 +757,15 @@ unit-uninstall_boot:
 # the wake word aligners onto /system: the installers stage them, sysinstall.sh where they fit
 unit-sysinstall_aligners:
 	bash tests/unit/sysinstall_aligners_test.sh
+# NOTICE as each model's bundle carries it (scripts/notice.py), and the lists that ship it
+unit-notice:
+	python3 tests/unit/notice_test.py
+# the issue triage (.github/triage.py) against a stand-in GitHub: turns, commands, the version check, sweep, betas
+unit-triage:
+	python3 tests/unit/triage_test.py > build/triage_test.log || { cat build/triage_test.log; exit 1; }
+# tools/esphome-version.py (the ESPHome release DeviceInfoResponse names, esphome_api.h) against a stand-in GitHub
+unit-esphome_version:
+	python3 tests/unit/esphome_version_test.py
 unit-ring_pack:
 	if command -v node >/dev/null; then node tests/unit/ring_pack_test.js; else echo "ring packs: node missing, skipped"; fi
 unit-mww:
@@ -677,6 +801,7 @@ unit-ringviz: build/ringviz
 unit-ringlive:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/ringlive_test.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ringdesign.c src/hassmic/json.c src/hassmic/statefile.c -lm -lpthread -o build/ringlive_test && build/ringlive_test
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/ringlive_leds_test.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ringdesign.c src/hassmic/json.c src/hassmic/statefile.c -lm -lpthread -o build/ringlive_leds_test && build/ringlive_leds_test
 	python3 tests/unit/ringlive_conf.py
 unit-ring_band:
 	@mkdir -p build
@@ -767,4 +892,4 @@ version:
 clean:
 	rm -rf build
 
-.PHONY: all host host-tests unit $(addprefix unit-,$(UNIT_TESTS)) version clean kmod-missing kernel-tools FORCE
+.PHONY: all host host-tests unit unit-list $(addprefix unit-,$(UNIT_TESTS)) version clean kmod-missing kernel-tools FORCE

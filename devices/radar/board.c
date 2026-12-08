@@ -43,8 +43,19 @@ const struct board board = {
      * (from the firmware only, not tried on an Echo 2) */
     .speaker_gain = "HP Driver Gain Volume",
     .speaker_gain_stock = 6,
+    /* micHfp, from the firmware only (2026-11-26): stock's own calls (libpjmedia-audiodev.so) play on Voip and record
+     * micHfp, and AFE.cfg has the "Voice" path (VAEC, Frequency Masking Lite RES, NR, CNG, FB AGC -26 dBFS, +17
+     * constant, +12 at most).  The Dot 5's, taken from its firmware the same way, worked once measured; not measured
+     * here.  The call path wherever a model has one (no setting since 2026-11-26) */
+    .call_mic = 1,
     /* phone calls (docs/re-hfp.md): biscuit's hardware here (MT8163, Bluetooth integrated behind WMT, WMT_SOC.cfg; the
      * same audio.primary.mt8163_headless.so, AudDrv_BTCVSD in the kernel and mediatek,audio_bt_cvsd in its device
      * tree, /dev/ebc media:media): the air's CVSD through /dev/ebc as on biscuit.  From the firmware, not run here */
     .sco = SCO_EBC,
+    /* Sendspin's output latency from the mixer's count (2026-12-03, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 22 C, 70 s of stream before the chirps): with 70 counted, six runs of 30
+     * chirps +51.68 ms late (run medians +50.65..+52.58; std 0.18-0.42 ms a run, the first gliding 1.25 ms over its
+     * 30 s).  Some 76 ms more than the Dot 5's 46 on the same mixer count: the Echo 2's own processing behind it.
+     * 70 + 51.7, so 122 */
+    .music_latency_ms = 122,
 };

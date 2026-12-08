@@ -1,0 +1,5 @@
+{ "id": "testptp", "name": "Test clock", "version": 1, "version_name": "0.1", "requires": {"core": 1, "net.ptp": 1},
+  "author": "hassmic's tests", "description": "Keeps time with devices on your network.", "license": "MIT",
+  "memory_mb": 16, "threads": 2,
+  "capabilities": { "net.ptp": true },
+  "settings": [] }

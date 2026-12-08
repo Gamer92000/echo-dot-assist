@@ -295,7 +295,8 @@ async def part_linked(url, full):
               "replies at music + 20 = 60 the loudest: the mixer there, the music under it")
         mp = next(e for e in echo.ents if isinstance(e, MediaPlayerInfo))
         c.media_player_command(mp.key, volume=0.5)
-        await until(lambda: echo.prop("MainVolume") == 70 and near(gain("music"), g(50, 70)))
+        # the call's gain too: mix_apply logs it after the music's, and the log reader writes it later (CI)
+        await until(lambda: echo.prop("MainVolume") == 70 and near(gain("music"), g(50, 70)) and near(gain("call"), g(50, 70)))
         check(echo.prop("MainVolume") == 70 and echo.prop("TTSVolume") == 70 and near(gain("music"), g(50, 70)),
               "the media player moves the linked replies with the music (50 + 20 = 70)")
         check(near(gain("call"), g(50, 70)), f"calls follow the music by default, as before they had a volume ({gain('call'):.3f})")
