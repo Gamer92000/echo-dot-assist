@@ -206,9 +206,18 @@ def main(android=False):
             o, _ = p.communicate(timeout=60); rootlog.append(o)
             return r["id"], wifi(), seen, o
         on = lambda: W()["svc"] if not android else {}
+        def ipv6(reason):                          # HomeNet with IPv6: its events after dhcpcd's own reason (the Dots)
+            wd = W(); n = next(a for a in wd["air"] if a["hex"] == H("HomeNet"))
+            n.pop("reason_after_lease", None)
+            if reason: n["reason_after_lease"] = reason
+            json.dump(wd, open(world, "w"))
+        if not android: ipv6("ROUTERADVERT")
         rid, w, seen, o = addr_run("fixed 192.168.1.50 24 192.168.1.1 192.168.1.1 9.9.9.9",
                                    reach=[("192.168.1.20:28931", "192.168.1.77:50100", "06"), ("192.168.1.50:28931", "192.168.1.77:50102", "06")],
                                    reached=True)
+        if not android:
+            check(W()["props"]["reason"] == "ROUTERADVERT", "fixed on a network with IPv6: an RA's reason after STATIC, kept all the same")
+            ipv6(None)
         a = w["address_result"]; wd = W()
         check(a == {"id": rid, "state": "ok", "ip": "192.168.1.50", "reason": ""} and "waiting" in seen,
               f"fixed: on it, waited until a connection reached it (the page's, in TIME_WAIT), kept ({seen[-3:]})")
@@ -400,6 +409,27 @@ def main(android=False):
             adds = [c for c in wd["calls"] if c.startswith("app_process add")]
             check(res["state"] == "ok" and len(adds) >= 2 and adds[-1] == adds[-2],
                   f"a network root may not change: changed as the system user, on it ({res['state']})")
+
+        # ---- a network with IPv6: its hook's reason over the IPv4 lease's, the switch good all the same (the Dot 5)
+        if not android:
+            for reason in ("INFORM6", "BOUND6", "REBOOT6", "RENEW6", "REBIND6", "EXPIRE6", "ROUTERADVERT"):
+                wd = W(); next(a for a in wd["air"] if a["hex"] == H(KITCHEN))["reason_after_lease"] = reason
+                json.dump(wd, open(world, "w"))
+                join(KITCHEN, "f" * 64); root_run()
+                res = json.loads(b.call("GET", "/api/wifi")[2])["result"]
+                check(res["state"] == "ok" and W()["props"]["reason"] == reason, f"reason {reason} after the lease: on it ({res['state']})")
+            wd = W(); next(a for a in wd["air"] if a["hex"] == H(KITCHEN)).pop("reason_after_lease")
+            json.dump(wd, open(world, "w"))
+            # and the other way: result ok and the address there, but a reason that is no lease's nor IPv6's
+            for reason in ("TIMEOUT", "INFORM", "NOCARRIER"):
+                wd = W(); next(a for a in wd["air"] if a["hex"] == H(EXOTIC))["reason_after_lease"] = reason
+                json.dump(wd, open(world, "w"))
+                st, r = join(EXOTIC, None); root_run()
+                res = json.loads(b.call("GET", "/api/wifi")[2])["result"]
+                check(res["id"] == r["id"] and res["state"] == "failed" and res["reason"] == "noaddress" and res["back"] == KITCHEN,
+                      f"reason {reason} after the lease: no fresh lease, back on {KITCHEN} ({res['state']} {res.get('reason')})")
+            wd = W(); next(a for a in wd["air"] if a["hex"] == H(EXOTIC)).pop("reason_after_lease")
+            json.dump(wd, open(world, "w"))
 
         # ---- an open network with an odd name
         st, r = join(EXOTIC, None); root_run(); wd = W()

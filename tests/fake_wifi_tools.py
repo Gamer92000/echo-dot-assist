@@ -318,6 +318,7 @@ def main():
             addrs = w.setdefault("addrs", [])
             if n and pr.get("ipaddress") and pr["ipaddress"] not in addrs: addrs.append(pr["ipaddress"])
             pr.update(result="ok", reason="STATIC")
+            if n and air.get("reason_after_lease"): pr["reason"] = air["reason_after_lease"]   # dhcpcd with -S: IPv6 as with a lease
         elif tool == "ip":                          # Android's route tables: what the world says (none here)
             out = w.get("ip_route", "")
         elif tool == "dhcpcd" or (tool == "start" and args[:1] == ["dhcpcd-wlan0"]):   # -n: ask again, or init's service
@@ -328,8 +329,8 @@ def main():
             stale = tool == "dhcpcd" and "svc" in w and not w.get("carrier")
             if n and air.get("dhcp", True) and not stale:
                 w["props"].update(result="ok", reason="RENEW" if w["lease"]["ip"] == air["ip"] else "BOUND", ipaddress="", gateway="")
-                if air.get("ipv6_inform_after_lease"):
-                    w["props"]["reason"] = "INFORM6"
+                if air.get("reason_after_lease"):   # IPv6's hook writes over the reason of the IPv4 lease
+                    w["props"]["reason"] = air["reason_after_lease"]
                 if "svc" in w:                      # a dhcpcd started anew does not know what a killed one left (SIGKILL)
                     addrs = w.setdefault("addrs", [w["lease"]["ip"]] if w["lease"]["ip"] else [])
                     if tool == "dhcpcd" and w["lease"]["ip"] in addrs: addrs.remove(w["lease"]["ip"])
