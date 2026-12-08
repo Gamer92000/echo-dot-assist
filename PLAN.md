@@ -1654,6 +1654,14 @@ Run in this order. Each step says what it proves.
       wpa_supplicant restarts; wifi.sh then talks to the global one (`-g@android:wpa_wlan0 IFNAME=wlan0`, Android's
       way), checked on the Dot 2 with a scan and a failed switch. Not on a device: main.sh's dispatch and netwatch
       parts (an update brings them), the page in a real browser against the Echo.
+      IPv6 (issue #319, PR #320, 2026-12-08): on a network with router advertisements and DHCPv6 a Dot 5 went back
+      with "no address after 30 s" on its lease: `95-configured` (md5 the same on all ten models that have it) writes
+      `reason` at every event and `result`/`ipaddress` only at IPv4's (and STATIC), and `dhcp.wlan0.reason` read
+      BOUND6, REBOOT6, ROUTERADVERT after it (the contributor's Dot 5, 8349).  `online()` takes `*6|ROUTERADVERT`
+      beside the lease's own reasons (dhcpcd 6.8.2's IPv6 reasons all end in 6); freshness stays `result` (set to
+      `hassmic` before each start), the address and ARP.  `dhcpcd_static.sh` is dhcpcd with `-S` and no `-4`, so
+      `static_up()` takes them after STATIC too: by reading, not seen on a device.  Switch with REBOOT6 left: 7 s on
+      the Dot 5.  Fake: `reason_after_lease` per network, both ways (IPv6's taken; TIMEOUT, INFORM, NOCARRIER refused).
 - [x] Echos dropping out of each other's network (2026-10-07, seen on the settings page: the Echo Dot missing from
       the Echos list for seconds, then back). Watched from all three for 5 min: the Echo Dot heard both others' beacons
       every 30 s (max age 29 s), both others heard its beacons only every 90 s (max age 72/74 s, PEER_TTL_MS 75 s: out

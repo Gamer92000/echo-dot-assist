@@ -420,6 +420,16 @@ def main(android=False):
                 check(res["state"] == "ok" and W()["props"]["reason"] == reason, f"reason {reason} after the lease: on it ({res['state']})")
             wd = W(); next(a for a in wd["air"] if a["hex"] == H(KITCHEN)).pop("reason_after_lease")
             json.dump(wd, open(world, "w"))
+            # and the other way: result ok and the address there, but a reason that is no lease's nor IPv6's
+            for reason in ("TIMEOUT", "INFORM", "NOCARRIER"):
+                wd = W(); next(a for a in wd["air"] if a["hex"] == H(EXOTIC))["reason_after_lease"] = reason
+                json.dump(wd, open(world, "w"))
+                st, r = join(EXOTIC, None); root_run()
+                res = json.loads(b.call("GET", "/api/wifi")[2])["result"]
+                check(res["id"] == r["id"] and res["state"] == "failed" and res["reason"] == "noaddress" and res["back"] == KITCHEN,
+                      f"reason {reason} after the lease: no fresh lease, back on {KITCHEN} ({res['state']} {res.get('reason')})")
+            wd = W(); next(a for a in wd["air"] if a["hex"] == H(EXOTIC)).pop("reason_after_lease")
+            json.dump(wd, open(world, "w"))
 
         # ---- an open network with an odd name
         st, r = join(EXOTIC, None); root_run(); wd = W()

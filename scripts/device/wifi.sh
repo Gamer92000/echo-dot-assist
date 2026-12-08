@@ -132,8 +132,9 @@ online() {
     [ "$(getprop dhcp.$WLAN.result)" = ok ] && [ "$(getprop dhcp.$WLAN.ipaddress)" = "$ip" ] &&
         # The lease's own reason, or one of IPv6's events after it: Amazon's 95-configured (every Dot's) writes reason
         # at every event and result only at IPv4's, so on a network with IPv6 an RA or DHCPv6 event (BOUND6, REBOOT6,
-        # ROUTERADVERT on cannoli, issue #319) leaves result as the lease left it and reason as it says.  Not INFORM or
-        # TIMEOUT: result ok without a fresh lease.
+        # ROUTERADVERT on cannoli, issue #319) leaves result as the lease left it and reason as it says.  INFORM and
+        # TIMEOUT (result ok without a fresh lease) are refused only while no IPv6 event follows them; neither comes
+        # with Amazon's dhcpcd.conf and init's -AdLK (no lastlease, no inform), and the address and ARP below still hold.
         case "$(getprop dhcp.$WLAN.reason)" in BOUND|REBOOT|RENEW|REBIND|*6|ROUTERADVERT) true;; *) false;; esac || { ip=; return 1; }
     gw=$(getprop dhcp.$WLAN.gateway)
     [ -n "$gw" ] || return 0
