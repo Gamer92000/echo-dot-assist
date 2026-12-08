@@ -70,6 +70,11 @@ struct board {
      * ring_led_color then has a %s for the name before its %d, the first whose LED 0 is there is the one, and the
      * brightness file's tables are that driver's (ringlive.c).  NULL: ring_led_color names one */
     const char *const *ring_led_chips;
+    /* The clock display (the Dot 5 with clock's LED matrix, display.h): the three AW21036 chips' frame and brightness
+     * files, left, middle and right block in that order, root's main.sh display_frame() gave the daemon them (device.conf
+     * DISPLAY_FRAME).  {NULL}: the model has no display, display_none.c links (no settings, no entities) */
+    const char *const *display_frame;
+    const char *const *display_bright;
     /* The speaker's volume curve: dB under volume 100 at volumes 0..100, each `at` above the last (tests/unit/volcurve_test.c
      * checks it: the same one twice divides by 0), {-1} after the last (volcurve.c: separate volumes turn each kind down
      * by it, even volume steps put the mixer on its points).  Required, never NULL: every model has its own, measured on

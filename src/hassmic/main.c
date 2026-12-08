@@ -48,6 +48,7 @@
 #include "improv.h"
 #include "buttons.h"
 #include "ring.h"
+#include "display.h"
 #include "ringlive.h"
 #include "musiclight.h"
 #include "ringdesign.h"
@@ -4827,6 +4828,7 @@ int main(int argc, char **argv)
     term_start();                       /* (after ringlive_start: its SIGTERM handler is the one before ours) */
     rd_start();                         /* designs asked for before this start: still installing, or back */
     screen_start();                                 /* a model with a screen: its UI process (screen.h) */
+    display_start();                              /* the clock display's dots (display.h), the settings' after */
     /* Wi-Fi motion for the screen ("Motion keeps the screen on", "... wakes"): its changes to the UI as they come, not at
        the band's next look; the poller from here, whatever the protocol (proto_esphome.c starts it only with Home
        Assistant's first link, and Wyoming never did) */
@@ -4974,6 +4976,7 @@ int main(int argc, char **argv)
     cap_close();
     if (core_local_wake) wake_close(-1);
     ringlive_shutdown();                /* the live ring's frame dark, if it showed */
+    display_shutdown();                /* the clock display's dots off, if it showed */
     ledq_wait(1000);                    /* the Echo Dot 5: that is an unset in ledq's queue, run before we end */
     return 1;
 }
