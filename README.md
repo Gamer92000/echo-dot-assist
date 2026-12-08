@@ -120,8 +120,9 @@ by side to copy settings and wake words between them, the log. A press of the ac
   The setup offers to install what is missing. An Echo that is **unlocked already** (by hand, as its XDA thread
   says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `unzip` and `curl`), `adb`
   (platform-tools) and `python3`.
-- **Home Assistant** with a working Assist pipeline (speech to text, conversation agent, text to speech). Try it in the
-  app first. Optional: Music Assistant (tested with 2.10.4).
+- **Home Assistant** 2026.8 or later with a working Assist pipeline (speech to text, conversation agent, text to
+  speech). Try it in the app first. Older versions cannot give the Echo its encryption key, and then do not set its clock
+  ([The encryption key](docs/GUIDE.md#the-encryption-key)). Optional: Music Assistant (tested with 2.10.4).
 - **Wi-Fi** with a WPA2 password or none (no captive portal, no enterprise login) that reaches Home Assistant.
 
 ## Install

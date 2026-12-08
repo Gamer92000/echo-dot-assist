@@ -1043,7 +1043,8 @@ whose name may be another country's; that one never sets the language ("Language
 stays in UTC.
 
 **Time from the internet** (System page, card **Time**, off by default): a Dot has no battery for its clock, so after a
-power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome. Over Wyoming, or while
+power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome, once it has given the
+Echo its key ([The encryption key](#the-encryption-key)). Over Wyoming, or while
 Home Assistant cannot reach the Echo, nothing does, and every certificate then looks "not yet valid": online updates,
 the plugin index, Download from Amazon, `https://` media and Music Assistant over `https://` or `wss://` fail, and the
 log counts seconds since start. Switched on, the Echo asks an NTP server for the time whenever Home Assistant has not
@@ -1097,6 +1098,32 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 - Bluetooth announcements and their language, the online updates channel, debug access (adb over Wi-Fi), SoC
   temperature and CPU usage.
 - "Music Assistant without pairing": off by default, so only Sendspin servers paired with the token may play.
+
+### The encryption key
+
+Home Assistant gives the Echo its encryption key by itself, the first time it connects: from then on the link is
+encrypted and only Home Assistant gets in. That needs **Home Assistant 2026.8 or later**, which sends the key over an
+encrypted connection. Older versions send it over the plaintext link, where anyone on the network could read it, and
+the Echo refuses it (issue #310). Voice works all the same, but without the key:
+
+- the link stays unencrypted, and anyone on the network can connect to the Echo;
+- Home Assistant's time does not set the Echo's clock (only the keyed link may move it: the clock decides which
+  certificates count), so online updates, the plugin index and Download from Amazon fail with certificates "not yet
+  valid";
+- plugins' switches and actions and the Sendspin pairing token wait for it.
+
+The settings page says so on every page ("Home Assistant could not give this Echo its encryption key"), and the log
+`encryption: key change refused (plaintext connection)`.  Update Home Assistant and it gives the key at its next
+connection. Meanwhile **Time from the internet** (above) can set the clock. Or set a key by hand, with adb (USB,
+or [over Wi-Fi](#adb-over-wi-fi)):
+
+```sh
+KEY=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())'); echo "$KEY"
+adb shell "cd /data/local/hassmic/state && echo '$KEY' > api_key && chown \$(stat -c %u:%g .) api_key && chmod 600 api_key && reboot"
+```
+
+Then delete the device in Home Assistant and add it again (discovered, or ESPHome by hand: its IP, port 26053) with
+that key.
 
 ## Kiosk Satellite on the screen
 

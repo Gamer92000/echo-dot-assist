@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Home Assistant too old to give the encryption key: said, and why the clock is not set
+
+- **Home Assistant older than 2026.8 cannot give the Echo its encryption key** (issue #310): it sends the key
+  unencrypted, which the Echo refuses, and without the key Home Assistant's time does not set the Echo's clock, so
+  online updates and Download from Amazon then fail with certificates "not yet valid". The settings page now says so
+  on every page, and the clock's warning says why the clock is not set. Update Home Assistant to 2026.8 or later, or
+  set a key by hand ([The encryption key](docs/GUIDE.md#the-encryption-key)); Time from the internet sets the clock
+  meanwhile. The README names 2026.8 as the Home Assistant you need.
+
 ## 2026-12-08 — Plugins can take connections, announce themselves and keep time
 
 - **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices

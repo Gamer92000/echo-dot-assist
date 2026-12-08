@@ -773,6 +773,15 @@ Run in this order. Each step says what it proves.
       service file rewritten by hassmic (dir is 777, avahi republishes on change, both checked on the device). `fake_ha_esphome.py`:
       17 more checks with aioesphomeapi 46.4.1 (the version HA pins). Real HA (2026-09-23, pushed): plaintext -> zero-PSK -> key set ->
       old plaintext connection closed -> two plaintext retries refused -> encrypted, voice assistant subscribed; mDNS shows api_encryption.
+      Home Assistant before 2026.8 (2026-12-08, issue #310): core PR 176144 (merged 2026-07-15, first in 2026.8.0; not
+      in 2026.7.x) brought the zero-PSK flow; before it `_handle_dynamic_encryption_key` sent `NoiseEncryptionSetKeyRequest`
+      over the plaintext link it had, which we refuse (the key would cross the LAN readable), so such an Echo never gets a
+      key and, since the clock takes keyed links only (3135d40), never Home Assistant's time (reporter: 2026.7.2, clock at
+      2010, Download from Amazon failed on certificate dates).  Not taken over plaintext: refused, noted per link
+      (`plain_key`), `key_refused()` while a link subscribed to states has it -> `/api/state` `ha_key` {keyed, refused} ->
+      the page's warning on every page (app.js `keyCallout`) and `clockCallout`'s reason.  README asks for 2026.8;
+      GUIDE "The encryption key" has the manual key.  `fake_ha_esphome_timers.py`: a link that never subscribed does
+      not count, HA's does, gone once keyed.
       Found on the way: every push update left one more `lockdown.sh watch` running (18 on the device; `main.sh firewall` re-runs
       by exec without stopping the old one), and the satellite's one-shot `lockdown.sh` rebuilt the chain concurrently with the
       watcher (duplicate rules seen). Now `main.sh firewall` kills earlier watchers first and the satellite runs

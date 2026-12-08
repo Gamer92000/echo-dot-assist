@@ -771,6 +771,12 @@ int core_ha_keyed(void)
     return r;
 }
 
+int core_ha_key_refused(void)
+{
+    pthread_mutex_lock(&core_lock); int r = proto->key_refused ? proto->key_refused() : 0; pthread_mutex_unlock(&core_lock);
+    return r;
+}
+
 int core_wake_problem(char *why, size_t cap)
 {
     pthread_mutex_lock(&core_lock); int r = core_wake_problem_held(why, cap); pthread_mutex_unlock(&core_lock);
