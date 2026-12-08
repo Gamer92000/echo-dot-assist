@@ -82,6 +82,8 @@ int  mww_add(const char *id, const char *json, size_t jn, const void *model, siz
 /* "name=..", "cutoff=0.85", "window=5" lines: what changes */
 int  mww_edit(const char *id, const char *text, char *err, size_t errsz);
 int  mww_delete(const char *id, char *err, size_t errsz);
+/* waits for a change to the store that is under way (a delete's files going, an edit's renames) to have ended */
+void mww_settle(void);
 /* staged folder DIR (artifacts.c) becomes model ID */
 int  mww_install_dir(const char *dir, const char *id, char *err, size_t errsz);
 /* [{"id","name","langs","author","website","cutoff","window","size"}...] */

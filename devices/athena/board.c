@@ -76,7 +76,17 @@ const struct board board = {
     .light_sensor = { "tcs3400:/sys/devices/virtual/input" },
     .volume_steps = 100,                                            /* the light band (ring_band.c) shows the level in % */
     /* volume curve not measured on this model yet: the Echo Dot 2's stands in (devices/README.md: how to measure) */
+    /* Amazon's call processing (audio_android.c "a call as stock's calls have it"): stock's calls record
+     * VOICE_COMMUNICATION, which this HAL gives libasp's "Voice" pipeline (getAspPipelineType: 7 -> 1), in
+     * MODE_IN_COMMUNICATION, beside the wake word's HOTWORD (2026-11-26: the Show 5 ran it, the others by the same
+     * firmware code) */
+    .call_mic = 1,
     .volume_curve = board_vol_dot2,
+    /* Cold output (tools/cold-lead.py with USB mic, 2026-12-04): at 0 ms lead-in after 4, 8, 15 and 30 s idle (TAS5805m
+     * in deep sleep) tone A lost 4, 2, 0 and 0 ms (41-42 dB over the room; dmesg shows tas5805m unmuting ~89 ms before
+     * mtk_pcm_I2S0dl1_start clocks out PCM).  In logcat, AudioALSAPlaybackHandlerNormal() -> open() -> first write takes
+     * 93-110 ms (+ 85 ms = ~195 ms, well inside earsup.c's 400 ms D_MAX). */
+    .cold_lead_ms = -1,
     /* TI TAS5805m amplifier: its "Master TAS5805m Playback Volume" is a digital volume, 0..158, 100 at boot, no dB table
      * (0.5 dB steps assumed: the chip's own).  Listened to with music at full volume, 2026-10-15: 115 and 120 clean, 122
      * clean, 130 distorted ("gross"); a rap track's bass then clipped at 122, so 118 is the limit: +9 dB on that assumption.  The

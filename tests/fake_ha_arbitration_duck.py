@@ -93,9 +93,16 @@ async def main():
     ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "0"})
     ev(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP}/s1.wav"})
     ev(Ev.VOICE_ASSISTANT_RUN_END, None)
-    await listen(1.8)                               # the reply played (media meanwhile: "busy, dropped")
+    # the reply played (media meanwhile: "busy, dropped"): its run over once the kitchen Echo's music is back
+    end = time.monotonic() + 8
+    while time.monotonic() < end and len(ducks(a)) < na + 2: await listen(0.1)
+    await listen(0.5)
     b.cli.media_player_command(mp.key, media_url=f"http://127.0.0.1:{HTTP}/s8.wav")
-    msgs.clear(); p0 = size(); await listen(4)
+    # 3 s of it played, however late the fetch starts under load (CI: 1.06 s from the command to the first sample);
+    # "on" would go out as it starts, so the messages heard meanwhile say whether it ducked anybody
+    msgs.clear(); p0 = size(); end = time.monotonic() + 10
+    while time.monotonic() < end and size() - p0 <= 96000 * 3: await listen(0.1)
+    await listen(0.5)
     check(size() - p0 > 96000 * 3 and not [x for _, x in msgs if x == 1] and ducks(a)[na:] == [
           "echo-living-room answers what we heard too, music down until it is done", "echo-living-room is done, music back"],
           f"its media plays, no \"on\" for it, the kitchen Echo's music back: {ducks(a)[na:]}, {(size() - p0) / 96000:.1f} s played")
@@ -157,20 +164,21 @@ async def main():
     check(ok and not a.starts and ducks(a)[na:] == [], f"the bedroom Echo answers its own: its \"on\" not taken: {ducks(a)[na:]}")
     fduck(h2, 1); await asyncio.sleep(0.3)
     check(ducks(a)[na:] == [], "nor one from an Echo that never claimed in the round")
-    fduck(h1, 1); await asyncio.sleep(0.3)
+    fduck(h1, 1); await until(lambda: len(ducks(a)) > na, 3)
     check(ducks(a)[na:] == ["echo-hallway answers what we heard too, music down until it is done"], f"the winner's \"on\" taken: {ducks(a)[na:]}")
-    fduck(h1, 0); await asyncio.sleep(0.3)
+    fduck(h1, 0); await until(lambda: len(ducks(a)) > na + 1, 3)
     check(ducks(a)[-1] == "echo-hallway is done, music back", "and its \"off\"")
     c.end_pipeline(); await asyncio.sleep(2)
 
     # both members heard it and both answer: down until both are done
     na = len(ducks(a))
     a.wake(); await asyncio.sleep(0.05); answers(h1); answers(h2); await asyncio.sleep(1)
-    fduck(h1, 1); fduck(h2, 1); await asyncio.sleep(0.3); fduck(h1, 0); await asyncio.sleep(0.3)
+    fduck(h1, 1); fduck(h2, 1); await until(lambda: len(ducks(a)) >= na + 2, 3)
+    fduck(h1, 0); await until(lambda: len(ducks(a)) >= na + 3, 3)
     check(ducks(a)[na:] == ["echo-hallway answers what we heard too, music down until it is done",
                             "echo-office answers what we heard too, music down until it is done",
                             "echo-hallway is done, music stays down for echo-office"], f"two answer: one done, still down for the other: {ducks(a)[na:]}")
-    fduck(h2, 0); await asyncio.sleep(0.3)
+    fduck(h2, 0); await until(lambda: len(ducks(a)) >= na + 4, 3)
     check(ducks(a)[-1] == "echo-office is done, music back", "both done: music back")
 
     # a Drop In invite (44 bytes and more) sent to every member rather than to one: Drop In never sees it

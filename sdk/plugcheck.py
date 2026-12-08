@@ -42,7 +42,7 @@ ID = re.compile(r"(?=.{3,24}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
 ARCH = {"arm": (1, 40, "32-bit ARM"), "x86_64": (2, 62, "x86_64 (the PC build's test plugins)")}   # EI_CLASS, e_machine
 # the capabilities, each a scope of the plugin protocol (sdk/messages.def, CAP_*), and core beside them
 CAPS = ("storage", "files", "state", "log.read", "log.read.full", "net.server", "net.lan", "net.internet", "net.udp", "net.discover", "audio.music",
-        "audio.volume", "call", "wake", "request.audio", "request.text", "ha.entities", "ha.actions", "button")
+        "audio.volume", "call", "wake", "request.audio", "request.text", "ha.entities", "ha.actions", "button", "net.listen", "net.announce", "net.ptp")
 SCOPE = re.compile(r"[a-z0-9._]{1,24}")
 
 

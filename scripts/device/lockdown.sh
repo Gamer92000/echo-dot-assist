@@ -39,7 +39,7 @@ LOCAL6="fe80::/10 fc00::/7 ff02::/16"
 KSRC=; for d in $LOCAL4; do case $d in 224.*|255.*) ;; *) KSRC="$KSRC $d";; esac; done   # unicast: Kiosk Satellite's sources
 NET_GID=3990
 PLUGIN_UID=6900; PLUGIN_SLOTS=8         # plugins' users: src/include/plugrun.h PLUGRUN_UID, PLUGRUN_SLOTS
-PLUGIN_PORTS=28940:28999                # plugins' own UDP ports (net.udp, net.discover): plugin_store.h PS_PORT_FIRST/LAST
+PLUGIN_PORTS=28940:28999                # plugins' own UDP and TCP ports (net.udp, net.discover, net.listen): plugin_store.h PS_PORT_FIRST/LAST
 # Service names and the updaters' user: device.conf of this model, next to this script.  Without it the egress lock
 # still goes up (it needs none of that); only stopping services and the stock-online guard have nothing to work with.
 case $0 in */*) HERE=${0%/*};; *) HERE=.;; esac          # run by a bare name: this folder
@@ -61,13 +61,13 @@ KIOSK_IN="INPUT -i $WLAN -p udp -m udp --dport 2330 -j ACCEPT"
 # KSTCP, KSSDP: what of its DLNA renderer is admitted (kiosk_dlna below).
 kiosk_state() {
     local l net=on dlna= cf=/data/local/hassmic/state/config
-    KIOSK=; KSUID=; KSAPP=; KSTCP=; KSSDP=; KSSDP_BY=
+    KIOSK=; KSUID=; KSAPP=; KSTCP=; KSSDP=; KSSDP_BY=; THREAD=
     [ -z "$OTA_ONLY" ] || return 0
     # whole lines, as grep -x would (a last one without its newline too); read by the shell: no fork every 5 s.  The
     # error's redirection first: one for a missing file every 5 s would fill the log
     [ -f $cf ] && [ ! -L $cf ] || cf=/dev/null         # not through a link, nor a FIFO (it would hold this loop)
     while IFS= read -r l || [ -n "$l" ]; do
-        case $l in arbitration_mode=kiosk) KIOSK=1;; kiosk_internet=off) net=off;; kiosk_dlna=on) dlna=1;; esac
+        case $l in arbitration_mode=kiosk) KIOSK=1;; kiosk_internet=off) net=off;; kiosk_dlna=on) dlna=1;; radio=thread) THREAD=1;; esac
     done 2>/dev/null < $cf
     [ -n "$KIOSK_PACKAGE" ] || return 0
     u=$(while read -r p i _; do [ "$p" = "$KIOSK_PACKAGE" ] && { echo "$i"; break; }; done < /data/system/packages.list) 2>/dev/null
@@ -212,6 +212,10 @@ rules() {
     # loaded on every model: a range in the match (6900-6907) is untried on Android's xt_qtaguid
     u=$PLUGIN_UID; while [ $u -lt $((PLUGIN_UID + PLUGIN_SLOTS)) ]; do echo "-A hassmic_out -m owner --uid-owner $u -j DROP"; u=$((u + 1)); done
     echo "-A hassmic_out -o lo -j RETURN"
+    # Our Thread border router or router (main.sh radio_watch): the Thread network's realm-local multicast (ff03::, MLE
+    # and the like on ot0), which LOCAL6 does not name; its unicast (mesh-local, OMR: ULAs) is in LOCAL6 already.  Not
+    # all of ot0: a socket bound to it would reach whatever other border routers forward to (NAT64, the internet)
+    [ $1 = iptables ] || [ -z "$THREAD" ] || echo "-A hassmic_out -d ff03::/16 -o ot0 -j RETURN"
     if [ -n "$OTA_ONLY" ]; then u=$(update_uid); [ -n "$u" ] && echo "-A hassmic_out -m owner --uid-owner $u -j DROP"; return; fi
     for d in $loc; do echo "-A hassmic_out -d $d -j RETURN"; done
     for d in $DNS; do
@@ -223,12 +227,22 @@ rules() {
     echo "-A hassmic_out -j DROP"
 }
 
-# Plugins' own UDP ports (docs/plugins.md 4.6: net.udp "reachable from your network", net.discover's answers): every
-# port of ours is admitted from anywhere by stock's rule for 16384-32767 (keep), so a chain of ours ahead of it, jumped
-# to first in INPUT for that range, lets through what comes from a private or link-local source and drops the rest.
-# The socket hassmic hands a plugin drops such senders itself as well (plugin.c private_only, a socket filter); this
-# is the wall that holds before a packet reaches the Echo's stack.  IPv4 only: a plugin's sockets are (3.7)
+# Plugins' own ports (docs/plugins.md 4.6: net.udp "reachable from your network", net.discover's answers, net.listen's
+# TCP ports that devices connect to): every port of ours is admitted from anywhere by stock's rule for 16384-32767
+# (keep), so a chain of ours ahead of it, jumped to first in INPUT for that range, UDP and TCP, lets through what comes
+# from a private or link-local source and drops the rest.  The socket hassmic hands a plugin drops such senders itself
+# as well (plugin.c private_only, a socket filter), and the broker looks at each TCP connection's source before it
+# hands it on (accept_ready); this is the wall that holds before a packet reaches the Echo's stack: a SYN from
+# outside the network is never answered.  IPv4 only: a plugin's sockets are (3.7)
 IN_JUMP="INPUT -i $WLAN -p udp -m udp --dport $PLUGIN_PORTS -j hassmic_in"
+IN_TCP="INPUT -i $WLAN -p tcp -m tcp --dport $PLUGIN_PORTS -j hassmic_in"
+# net.ptp (4.6): the Precision Time Protocol's own ports, UDP 319 and 320, which AirPlay 2's clock cannot do without
+# (an iPhone sends its PTP there).  Below stock's range, so no stock rule admits them: the same chain drops what is not
+# from a private or link-local source, and the rule after it lets the rest in.  Always: while no plugin has them,
+# nothing listens and the kernel answers the network's devices "port unreachable"
+PTP_PORTS=319:320
+IN_PTP="INPUT -i $WLAN -p udp -m udp --dport $PTP_PORTS -j hassmic_in"
+PTP_OK="INPUT -i $WLAN -p udp -m udp --dport $PTP_PORTS -j ACCEPT"
 rules_in() {
     for d in $KSRC; do echo "-A hassmic_in -s $d -j RETURN"; done
     echo "-A hassmic_in -j DROP"
@@ -288,9 +302,31 @@ keep() {
         # nothing else admits the DHCP server's answers once INPUT drops (they come to a broadcast, not as a reply)
         [ -z "$FW_KEEP" ] || echo "$FW_KEEP" | tr ';' '\n' | while read -r r; do [ -n "$r" ] && echo "-A $r"; done
         if [ -n "$KIOSK" ]; then echo "-A $KIOSK_IN"; fi                   # only in Kiosk Satellite mode (kiosk_state)
+        # Thread: NAT64's IPv4 (main.sh radio_nat64: OpenThread's translator out of ot0, the Echo's MASQUERADE) is
+        # forwarded between ot0 and the Wi-Fi, FORWARD's policy dropping the rest; stock's firewall.sh has the two.
+        # (TREL and the border agent over IPv4 are in 16384:32767 above.)
+        if [ -n "$THREAD" ]; then
+            echo "-A FORWARD -i ot0 -j ACCEPT"
+            echo "-A FORWARD -o ot0 -j ACCEPT"
+        fi
     else
         echo "-A INPUT -p icmpv6 -j ACCEPT"                                # neighbour discovery: no IPv6 without it
         echo "-A INPUT -i $WLAN -p udp -m udp --dport 546 -j ACCEPT"       # DHCPv6
+        # Thread (main.sh radio_watch, radio=thread in state/config): stock's firewall.sh has these for its own border
+        # router (ot0 in and out, forwarding between the Thread network and the Wi-Fi both ways: Home Assistant's Matter
+        # server reaches the devices through the border router, and they it), and the border router's mDNS on IPv6:
+        # its advertising proxy answers for the Thread devices' services there (OpenThread's own mDNS, 5353)
+        if [ -n "$THREAD" ]; then
+            echo "-A INPUT -i ot0 -j ACCEPT"
+            echo "-A OUTPUT -o ot0 -j ACCEPT"
+            echo "-A FORWARD -i ot0 -j ACCEPT"
+            echo "-A FORWARD -o ot0 -j ACCEPT"
+            echo "-A INPUT -i $WLAN -p udp -m udp --dport 5353 -j ACCEPT"
+            # TREL: Thread over the Wi-Fi between border routers (otbr-build.sh fixes its port, 28936)
+            echo "-A INPUT -i $WLAN -p udp -m udp --dport 28936 -j ACCEPT"
+            # the border agent (MeshCoP: a phone's Thread app, commissioners) and its ephemeral key (otbr-build.sh)
+            echo "-A INPUT -i $WLAN -p udp -m udp --dport 28937:28938 -j ACCEPT"
+        fi
     fi
 }
 # Those of them that the listing $2 ("iptables -S") does not have
@@ -380,7 +416,11 @@ load_once() {
         echo "-I OUTPUT 1 -j hassmic_out"
         if [ $1 = iptables ]; then
             rules_in; rules_self
-            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"; done
+            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $IN_TCP" ] && echo "-D $IN_TCP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"
+                [ "$r" = "-A $IN_PTP" ] && echo "-D $IN_PTP"; [ "$r" = "-A $PTP_OK" ] && echo "-D $PTP_OK"; done
+            echo "-I INPUT 1 ${PTP_OK#INPUT }"
+            echo "-I INPUT 1 ${IN_PTP#INPUT }"
+            echo "-I INPUT 1 ${IN_TCP#INPUT }"
             echo "-I INPUT 1 ${IN_JUMP#INPUT }"
             echo "-I INPUT 1 ${SELF_JUMP#INPUT }"         # (first of all: then the plugins' ports' chain)
         fi
@@ -412,6 +452,13 @@ load_each() {
         $1 -w -N hassmic_in 2>/dev/null
         $1 -w -F hassmic_in
         rules_in | while read -r r; do $1 -w $r || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"; done
+        # (PTP's ACCEPT only behind its jump: without the jump, nothing of 319 and 320 is let in at all)
+        while $1 -w -D $PTP_OK 2>/dev/null; do :; done
+        while $1 -w -D $IN_PTP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_PTP#INPUT } && { $1 -w -I INPUT 2 ${PTP_OK#INPUT } || echo "!! PTP's ports not admitted ($1): net.ptp's plugin hears nothing"; } \
+            || echo "!! PTP's ports not admitted ($1): net.ptp's plugin hears nothing"
+        while $1 -w -D $IN_TCP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_TCP#INPUT } || echo "!! plugins' TCP ports admitted from anywhere ($1): the socket's own filter and hassmic's look hold them"
         while $1 -w -D $IN_JUMP 2>/dev/null; do :; done
         $1 -w -I INPUT 1 ${IN_JUMP#INPUT } || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"
         $1 -w -N hassmic_self 2>/dev/null
@@ -454,7 +501,7 @@ wrong() {
             [ "$($t -w -S hassmic_in 2>/dev/null)" = "-N hassmic_in$NL$(rules_in)" ] || { echo "$t: hassmic_in is not as loaded"; return 1; }
             [ "$($t -w -S hassmic_self 2>/dev/null)" = "$(echo "-N hassmic_self"; rules_self)" ] || { echo "$t: hassmic_self is not as loaded (the Echo's address)"; return 1; }
             o=$($t -w -S INPUT 2>/dev/null)
-            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports)"; return 1;; esac
+            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL-A $IN_TCP$NL-A $IN_PTP$NL-A $PTP_OK$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports, PTP's)"; return 1;; esac
         fi
         all=$($t -w -S 2>/dev/null)
         case "$NL$all" in *"$NL-P INPUT DROP$NL"*) ;; *) echo "$t: INPUT policy is not DROP"; return 1;; esac
@@ -491,7 +538,8 @@ fi
 # Everything that phones home.  mixer, shmd, ledcontroller, acebuttond, netmgrd, wifisvc stay.
 # perfmonitord stays too: every new micAsr stream makes the mixer connect to it over AIPC and wait up to 20 s for it
 # before opening the mic, so without it each hassmic (re)start was 20 s deaf.  Anything it sends out is dropped by the egress lock.
-for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND $CLOUD_SERVICES; do stop $s 2>/dev/null; done
+# MEMGUARD_SERVICES: Amazon's memory guardrail where it kills what we need (device.conf: the Android models' system_server).
+for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND $CLOUD_SERVICES $MEMGUARD_SERVICES; do stop $s 2>/dev/null; done
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 0
 [ "$1" = services ] && exit 0
 echo "egress limited to local addresses$([ -n "$HAVE6" ] || echo ", IPv6 off (no ip6tables)")"; iptables -w -S hassmic_out

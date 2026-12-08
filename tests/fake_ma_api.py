@@ -3,8 +3,8 @@
 with a stand-in UI (HASSMIC_SCREEN, as in tests/fake_screen.py) and a stand-in Music Assistant server (aiohttp: the
 websocket API at /ws, its imageproxy) that answers as Music Assistant 2.10 does (models from music-assistant-models):
   - the settings page (web.c /api/mass): address and token from a logged-in browser, the token sealed, never in
-    /api/state, kept in state/mass 0600; unsigned or unsealed: refused; the token kept for another address, https:
-    refused
+    /api/state, kept in state/mass 0600; unsigned or unsealed: refused; the token kept for another address (https://
+    of the same host is another) refused
   - the Screen page (/api/screen): the apps the UI listed, the home app picked there (state/screen_home) to the UI
   - a token refused (or a login answered false): "ma auth"; the right one: "ma up", the server's info first, "auth"
     before anything else; idle past the receive timeout on a server with no heartbeat: kept by the Echo's own pings
@@ -22,6 +22,8 @@ websocket API at /ws, its imageproxy) that answers as Music Assistant 2.10 does 
     set_members (add/remove, the older group/ungroup where set_members is unknown), ungroup, volume_set,
     group_volume, transfer
   - images: the key asked for at the UI's size comes from /imageproxy/<its proxy_id>?size=160&fmt=jpeg, with the token
+  - wss:// (issue #236): Music Assistant behind a proxy that offers TLS 1.3 alone, the session and its images over it,
+    the certificate checked (a self-signed one refused, said so), and back to plain ws://
   - a UI that hangs while the Echo is idle (nothing to write to it): its pings unanswered, it is started again
   - Sendspin's server suggests its address (the page's "found") once paired only, never unpaired (any host on the LAN,
     with unpaired access on); the page's address set, nothing at all goes to the suggested one, nor is the token logged
@@ -60,9 +62,10 @@ if len(sys.argv) > 1 and sys.argv[1] == "--ui":           # the stand-in UI, as 
             carry = buf[-24:]
     sys.exit(0)
 
-import io, stat
+import io, ssl, stat
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port, Browser, req
+from esphome_common import tls_files
 from aiohttp import web, WSMsgType
 from PIL import Image
 from aiosendspin import noise
@@ -73,6 +76,7 @@ from aiosendspin.server import SendspinServer, ClientAddedEvent
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MA_PORT, SS_PORT, WEB = 18095, 16978, 28941
+MA_TLS_PORT, MA_SELF_PORT = 18443, 18444                         # the same server behind a proxy that serves wss:// (issue #236)
 GOOD = "eyJhbGciOiJIUzI1NiJ9." + "x" * 300 + ".sig"              # long, as Music Assistant's JWTs are
 
 
@@ -124,9 +128,10 @@ def track(i, alb=None):
 
 class FakeMA:
     def __init__(self):
-        self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids = [], None, False, [], []
+        self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids, self.img_secure = [], None, False, [], [], []
         self.self_id, self.merged, self.stall, self.extra, self.no_queue = None, False, False, 0, False
         self.queue_delay, self.queue_stall = 0, False
+        self.party_url, self.party_cfg, self.party_err = None, {}, False   # the Party plugin: guest access off
         self.queue = {"queue_id": "", "active": True, "display_name": "Kitchen + 1", "available": True, "items": 12, "shuffle_enabled": False,
                       "repeat_mode": "off", "current_index": 3, "state": "playing", "elapsed_time": 42}
 
@@ -192,7 +197,7 @@ class FakeMA:
             if cmd == "player_queues/get_active_queue" and self.queue_stall: continue
             r = await self.answer(cmd, a)
             if cmd == "player_queues/get_active_queue" and self.queue_delay: await asyncio.sleep(self.queue_delay)   # (as it was asked)
-            if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 999, "details": str(r)}))
+            if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 12 if str(r).startswith("Invalid command") else 999, "details": str(r)}))
             elif cmd == "music/podcasts/podcast_episodes":            # an async generator: 500 a message, "partial", then the rest
                 while len(r) > 500: await ws.send_str(json.dumps({"message_id": mid, "result": r[:500], "partial": True})); r = r[500:]
                 await ws.send_str(json.dumps({"message_id": mid, "result": r}))
@@ -201,6 +206,10 @@ class FakeMA:
 
     async def answer(self, cmd, a):
         if cmd == "players/all": return self.players()
+        if cmd == "party/url":
+            if self.party_err: return Exception("Invalid command: party/url" if self.party_err is True else self.party_err)
+            return self.party_url
+        if cmd == "party/config": return self.party_cfg
         if cmd == "player_queues/get_active_queue":
             if self.no_queue: return None                # (its leader plays from a source: AirPlay into a sync group)
             self.queue["queue_id"] = a["player_id"]; return self.queue
@@ -229,6 +238,7 @@ class FakeMA:
 
     async def image(self, request):
         self.img_auth.append(request.headers.get("Authorization", "")); self.img_ids.append(request.match_info["id"])
+        self.img_secure.append(request.secure)
         size = int(request.query.get("size", "0"))
         if size not in (0, 80, 160, 256, 512, 1024): return web.Response(status=400)
         b = io.BytesIO(); Image.new("RGB", (size or 300, size or 300), (200, 30, 90)).save(b, "JPEG")
@@ -242,7 +252,9 @@ async def main():
     # the stand-in UI's command line names this run's state: a pkill of it never hits another test's (tests/run.py -j)
     me_ui = f"{os.path.abspath(__file__)} --ui {state}"
     open(runner, "w").write(f"#!/bin/sh\nexec {sys.executable} {me_ui}\n"); os.chmod(runner, 0o755)
+    ca_pem, srv_pem, self_pem = tls_files(state)
     env = dict(os.environ, HASSMIC_STATE=state, HASSMIC_MUSIC=os.path.join(state, "music.raw"), HASSMIC_SETTINGS=os.path.join(state, "settings"),
+               HASSMIC_CA_FILE=ca_pem,
                HASSMIC_SCREEN=runner, FAKE_UI_LOG=log, FAKE_UI_FIFO=fifo, HASSMIC_MASS_QUIET_S="8",   # (no server heartbeat here)
                HASSMIC_SCREEN_HUNG_MS="2000", HASSMIC_MASS_QUEUE_MS="3000:5000")
     open(os.path.join(state, "adopted"), "w").close()       # set up: no setup spinner, the band dark (an idle Echo)
@@ -250,6 +262,12 @@ async def main():
     ma = FakeMA()
     app = web.Application(); app.router.add_get("/ws", ma.handle); app.router.add_get(r"/imageproxy/{id}", ma.image)
     run = web.AppRunner(app); await run.setup(); site = web.TCPSite(run, "127.0.0.1", MA_PORT); await site.start()
+    def tls_ctx(pem, only13):
+        c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(pem)
+        if only13: c.minimum_version = ssl.TLSVersion.TLSv1_3
+        return c
+    await web.TCPSite(run, "127.0.0.1", MA_TLS_PORT, ssl_context=tls_ctx(srv_pem, True)).start()
+    await web.TCPSite(run, "127.0.0.1", MA_SELF_PORT, ssl_context=tls_ctx(self_pem, False)).start()
     errlog = []
 
     def start():
@@ -304,9 +322,9 @@ async def main():
         other = "http://127.0.0.2:8095".encode().hex()
         st, _, body = await asyncio.to_thread(b.call, "POST", "/api/mass", f"{other} =".encode())
         check(st == 409 and f"url=http://127.0.0.1:{MA_PORT}" in open(mf).read(), f"the token kept for another address: refused, nothing changed ({st})")
-        hu = "https://127.0.0.1:8095".encode().hex()
-        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/mass", lambda c: f"{hu} {b.seal(c, GOOD.encode() + bytes(64 - len(GOOD) % 64)).hex()}".encode())
-        check(st == 400, f"https: refused (the API is plain ws here) ({st})")
+        hu = f"https://127.0.0.1:{MA_PORT}".encode().hex()
+        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/mass", f"{hu} =".encode())
+        check(st == 409 and f"url=http://127.0.0.1:{MA_PORT}" in open(mf).read(), f"https:// of the same host is another address: the token not taken along ({st})")
 
         # the Screen page: the apps the UI listed, the home app picked there reaches the UI at once
         say("app me.jxl.kiosk_satellite\tKiosk Satellite\t0", "app com.android.music\tMusic\t1", "app org.fully.kiosk\tFully Kiosk\t0", "apps.")
@@ -324,6 +342,13 @@ async def main():
         st, _, body = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home -")
         await until(lambda: "home -" in text(log)[-5:], 5)
         check(st == 200 and json.loads(body)["home"] is None and not os.path.exists(os.path.join(state, "screen_home")), "none chosen again: the file gone")
+        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home @music")
+        await until(lambda: "home @music" in text(log), 5)
+        check(st == 200 and json.loads(body)["home"] == "@music" and "home @music" in text(log)
+              and open(os.path.join(state, "screen_home")).read().strip() == "@music", "the music page as home: kept, the UI told")
+        st, _, _ = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home @other")
+        check(st == 400, "another @ name: refused")
+        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home -")
         st, _, _ = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home ../etc")
         check(st == 400 and req(WEB, "POST", "/api/screen", b"home x")[0] == 401, "a bad package, an unsigned request: refused")
         t = text(log)
@@ -356,6 +381,42 @@ async def main():
         await ma.send({"event": "queue_items_updated", "object_id": ma.self_id, "data": q})
         await until(lambda: "qc" in text(log), 5)
         check("pq playing\t1\tall\t4\t12\tKitchen + 1" in text(log) and "qc" in text(log), "the queue's shuffle, repeat and place; its items changed")
+
+        # Music Assistant's Party plugin: the guests' join address for the screen's QR code, asked at login and as the
+        # UI asks ("mparty"), told only when it changes, never logged; none while guest access is off
+        since = lambda mark: text(log)[text(log).index(mark):]
+        np = lambda: len(cmds("party/url"))
+        check(np() >= 1 and "party-" in text(log), "at login: asked, guest access off: none")
+        open(log, "ab").write(b"#party\n"); n0 = np()
+        jurl = f"http://127.0.0.1:{MA_PORT}/?join=K7Q2M9XA"
+        ma.party_url, ma.party_cfg = jurl, {"party_name": "Summer\tparty", "qr_text": "Scan me", "anti_burn_in": False, "mode": "venue"}
+        say("mparty")
+        await until(lambda: any(l.startswith("party ") for l in since("#party")), 5)
+        pl_ = [l for l in since("#party") if l.startswith("party")]
+        check(pl_ == [f"party {jurl}\tSummer party\tScan me\t0"] and cmds("party/config"), f"the address, its words (a tab made a space): {pl_}")
+        check(not any("K7Q2M9XA" in l for l in errlog), "the guests' code never in the log")
+        say("mparty"); await until(lambda: np() == n0 + 2, 5); await asyncio.sleep(0.3)
+        check(len([l for l in since("#party") if l.startswith("party")]) == 1, "the same again: nothing told")
+        ma.party_err = "Something went wrong"; say("mparty"); await until(lambda: np() == n0 + 3, 5); await asyncio.sleep(0.3)
+        ma.party_err = False; say("mparty"); await until(lambda: np() == n0 + 4, 5); await asyncio.sleep(0.3)
+        check(len([l for l in since("#party") if l.startswith("party")]) == 1, "another error: what shows stays, asked again at once")
+        open(log, "ab").write(b"#party-off\n"); ma.party_url = None
+        say("mparty"); await until(lambda: "party-" in since("#party-off"), 5)
+        check("party-" in since("#party-off"), "guest access switched off: none")
+        # a server without the plugin: an error, asked again 10 min on (it logs each unknown command), at once when
+        # its providers change
+        ma.party_err = True; n1 = np()
+        say("mparty"); await until(lambda: np() == n1 + 1, 5)
+        say("mparty"); say("mparty"); await asyncio.sleep(0.5)
+        check(np() == n1 + 1, f"no plugin: not asked again at once ({np() - n1})")
+        open(log, "ab").write(b"#party-loaded\n"); ma.party_err = False; ma.party_url = jurl; ma.party_cfg = {}
+        await ma.send({"event": "providers_updated", "object_id": None, "data": []})
+        await until(lambda: any(l.startswith("party ") for l in since("#party-loaded")), 5)
+        check(f"party {jurl}\t\t\t1" in since("#party-loaded"), "providers changed: asked at once; no words: the UI's own, anti burn-in on")
+        open(log, "ab").write(b"#party-long\n"); ma.party_url = "http://x/?join=" + "A" * 600
+        say("mparty"); await until(lambda: "party-" in since("#party-long"), 5)
+        check("party-" in since("#party-long") and any("longer than the screen takes" in l for l in errlog), "an address too long for the line: none, said so")
+        ma.party_url = None; say("mparty"); await asyncio.sleep(0.3)
 
         # issue #222: AirPlay into a sync group this Echo plays in.  While it plays Music Assistant has no queue for this
         # Echo; as it ends it moves the players a few ms before it clears the source, so the answer to the move is
@@ -582,6 +643,32 @@ async def main():
         say("img 0123456789 80")
         await until(lambda: "img 0123456789 0 80" in text(log), 5)
         check("img 0123456789 0 80" in text(log), "an unknown key: none (at the size asked)")
+
+        # behind a proxy that serves wss:// with TLS 1.3 alone (issue #236): the session and the images over TLS
+        def set_url(u, tok):
+            h = u.encode().hex()
+            return b.call("POST", "/api/mass", lambda c: f"{h} {b.seal(c, tok.encode() + bytes(64 - len(tok) % 64)).hex()}".encode())
+        open(log, "ab").write(b"#wss\n"); ma.cmds.clear()
+        st, _, body = await asyncio.to_thread(set_url, f"wss://127.0.0.1:{MA_TLS_PORT}", GOOD)
+        await until(lambda: "pl." in text(log)[text(log).index("#wss"):] and getattr(ma, "req", None) is not None and ma.req.secure, 15)
+        ms = (await asyncio.to_thread(b.state))["mass"]
+        check(st == 200 and ms["state"] == "up" and ma.req.secure and cmds("auth") == [{"token": GOOD}],
+              f"wss:// over TLS 1.3 alone: up, logged in over TLS ({ms})")
+        n_img = len(ma.img_ids); say(f"img {key} 256")
+        await until(lambda: len(ma.img_ids) > n_img and any(l.startswith(f"img {key} ") and l.endswith(" 256") for l in text(log)[text(log).index("#wss"):]), 10)
+        got = lines(log); k = max((i for i, l in enumerate(got) if isinstance(l, str) and l.startswith(f"img {key} ") and l.endswith(" 256")), default=None)
+        jpg = got[k + 1][1] if k is not None and k + 1 < len(got) and isinstance(got[k + 1], tuple) else b""
+        check(ma.img_secure[-1] is True and ma.img_auth[-1] == f"Bearer {GOOD}" and jpg[:2] == b"\xff\xd8",
+              f"its images over https://, the token along: {ma.img_secure[-1:]} {len(jpg)} bytes")
+        open(log, "ab").write(b"#self\n")
+        st, _, body = await asyncio.to_thread(set_url, f"wss://127.0.0.1:{MA_SELF_PORT}", GOOD)
+        await until(lambda: (b.state() or {}).get("mass", {}).get("state") == "error", 15)
+        ms = (await asyncio.to_thread(b.state))["mass"]
+        check(ms["state"] == "error" and "certificate" in ms["text"], f"a self-signed certificate: refused, said so ({ms})")
+        open(log, "ab").write(b"#plain\n")
+        st, _, body = await asyncio.to_thread(set_url, f"http://127.0.0.1:{MA_PORT}", GOOD)
+        await until(lambda: "pl." in text(log)[text(log).index("#plain"):], 15)
+        check((await asyncio.to_thread(b.state))["mass"]["state"] == "up" and not ma.req.secure, "back on plain ws://")
 
         # idle longer than the receive timeout (8 s here, 90 s on the Echo), on a server that sends no pings: ours keep it
         open(log, "ab").write(b"#idle\n"); await asyncio.sleep(20)

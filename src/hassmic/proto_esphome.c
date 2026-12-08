@@ -91,14 +91,21 @@
 #include "screen.h"
 #include "board.h"
 #include "core.h"
+#include "esphome_api.h"
 #include "micgain.h"
 #include "hash.h"
 #include "https.h"
 #include "noise.h"
 #include "pb.h"
 #include "sendspin.h"
+#include "radio.h"
 #include "clock.h"
+#include "tz.h"
 #include "update.h"
+#include "wifirssi.h"
+#include "ultrasound.h"
+#include "ambtemp.h"
+#include "jack.h"
 #include "wifimotion.h"
 #include "net.h"
 #include "netio.h"
@@ -127,12 +134,7 @@ enum {
     LIST_LIGHT = 15, LIGHT_STATE = 24, LIGHT_COMMAND = 32,
     DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP, SENDSPIN_TOKEN_REQ = 159, SENDSPIN_TOKEN_RESP,
 };
-/* The API version we speak: 1.15 is the first with DeviceCapabilitiesRequest, which Home Assistant asks on every
- * connect from then on (aioesphomeapi device_capabilities_compat; below it the capabilities are made up from
- * DeviceInfoResponse, with no Sendspin in them).  What else changes from 1.10: 1.11 takes the media player's feature
- * flags from its ListEntities (MP_FEATURES, the set aioesphomeapi assumed before), 1.13 climate's, 1.14 lets object_id
- * be left out (we always send it).  1.16 would want acks for proxy subscriptions: stay below it. */
-enum { API_MINOR = 15 };
+/* The API version we speak and the ESPHome release we name: esphome_api.h */
 /* Media player features, given since 1.11: the ones aioesphomeapi's feature_flags_compat assumed for 1.10, unchanged:
  * play media, browse, stop, volume set, mute, announce.  No pause: MediaPlayerCommand only stops here. */
 enum { MP_FEATURES = 512 | 131072 | 4096 | 4 | 8 | 1048576 };
@@ -150,9 +152,15 @@ enum { UPDATE_CMD_INSTALL = 1, UPDATE_CMD_CHECK = 2 };
 enum { BLE_FEATURES = 1 | 2 | 4 | 8 | 32 | 64, BLE_IDLE = 0, BLE_RUNNING = 2, BLE_PASSIVE = 0, BLE_ACTIVE = 1 };
 enum { BLE_REQ_CONNECT = 0, BLE_REQ_DISCONNECT, BLE_REQ_PAIR, BLE_REQ_UNPAIR, BLE_REQ_CLEAR_CACHE = 6 };
 enum { EV_ERROR = 0, EV_RUN_START, EV_RUN_END, EV_STT_START, EV_STT_END, EV_INTENT_START, EV_INTENT_END, EV_TTS_START,
-       EV_TTS_END, EV_WAKE_START, EV_WAKE_END, EV_VAD_START, EV_VAD_END, EV_TTS_STREAM_START = 98, EV_TTS_STREAM_END = 99, EV_INTENT_PROGRESS = 100 };
-enum { FEAT_VOICE = 1, FEAT_SPEAKER = 2, FEAT_API_AUDIO = 4, FEAT_TIMERS = 8, FEAT_ANNOUNCE = 16, FEAT_START_CONVERSATION = 32 };
+       EV_TTS_END, EV_WAKE_START, EV_WAKE_END, EV_VAD_START, EV_VAD_END, EV_WAKE_REJECTED, EV_TTS_STREAM_START = 98, EV_TTS_STREAM_END = 99, EV_INTENT_PROGRESS = 100 };
+enum { FEAT_VOICE = 1, FEAT_SPEAKER = 2, FEAT_API_AUDIO = 4, FEAT_TIMERS = 8, FEAT_ANNOUNCE = 16, FEAT_START_CONVERSATION = 32,
+       FEAT_WAKE_WORD_AUDIO = 128 };
 enum { VA_FEATURES = FEAT_VOICE | FEAT_API_AUDIO | FEAT_TIMERS | FEAT_ANNOUNCE | FEAT_START_CONVERSATION };     /* no SPEAKER: see top */
+/* WAKE_WORD_AUDIO (API 1.15's VoiceAssistantFeature 1 << 7): a run started by a wake word heard here can open on the
+ * word itself, its length told in the start (main.c replay_whole); Home Assistant subscribes with the flag of that name
+ * when it wants it (its wake word check, voice_support).  Not with Home Assistant's wake word (-w remote): no word here */
+static unsigned va_features(void) { return VA_FEATURES | (core_local_wake ? FEAT_WAKE_WORD_AUDIO : 0); }
+enum { SUB_API_AUDIO = 4, SUB_WAKE_WORD_AUDIO = 8 };   /* SubscribeVoiceAssistantRequest flags */
 /* KEY_NOISE, KEY_MULT, KEY_UPDATE_CHANNEL and KEY_ARB_HANDOFF: retired entities (noise suppression, mic volume
  * multiplier, online updates channel (the settings page's now), arbitration handoff), kept so the others keep their keys */
 enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SENDSPIN_TOKEN, KEY_SOC_TEMP, KEY_CPU_USAGE, KEY_BT_PAIRING,
@@ -170,7 +178,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PLUGIN = KEY_LIVE_LED + RING_LEDS_MAX, KEY_MWW_DEPRECATED,
        /* a phone's calls over Bluetooth (hfp.h) */
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
-       KEY_PHONE_WAITING, KEY_PHONE_SWITCH };
+       KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
+       KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -185,13 +195,17 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
  * client that subscribed to the voice assistant (first come, first served - also like the firmware). */
 #define MAX_CLIENTS 4
 /* lock held.  enc: Noise frames (tx is used under the lock, rx by the client's reader only); keyed: with the device key;
- * actions: runs Home Assistant actions for us */
-static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
+ * actions: runs Home Assistant actions for us; plain_key: sent the key over plaintext, refused (key_refused) */
+static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states, plain_key; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
+static int va_wake_audio;               /* lock held: it subscribed with WAKE_WORD_AUDIO */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
+                                         * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
+                                         * PR #195 it was: the new run was stopped and asked for again, two starts each time */
 static int stt_run;                     /* lock held: the run asked for starts at STT (local wake word, a follow-up): the
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[1024];              /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
@@ -308,16 +322,20 @@ static void print_mdns_to(FILE *f)
     if (core_sendspin_port) sendspin_mdns(core_sendspin_port, ss, sizeof ss);
     fprintf(f, "<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
             "<service-group>\n  <name>%s</name>\n  <service><type>_esphomelib._tcp</type><port>%d</port>\n"
-            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=2025.5.0</txt-record>\n"
+            "    <txt-record>mac=%s</txt-record><txt-record>friendly_name=%s</txt-record><txt-record>version=" ESPHOME_VERSION "</txt-record>\n"
             "    <txt-record>platform=hassmic</txt-record><txt-record>network=wifi</txt-record>\n"
             /* with a key Home Assistant asks for it when the device is added; without, it adds the device and sets one */
-            "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s</service-group>\n",
-            node_name(), core_port, mac_plain(), core_name, have_key ? "api_encryption" : "api_encryption_supported", ss);
+            "    <txt-record>%s=" NOISE_NAME "</txt-record>\n  </service>\n%s%s</service-group>\n",
+            node_name(), core_port, mac_plain(), core_name, have_key ? "api_encryption" : "api_encryption_supported", ss,
+            radio_mdns_service());     /* the Zigbee coordinator, where it runs: ZHA discovers it (radio.c) */
 }
 
 static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
-/* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes (avahi notices). */
+/* The service file main.sh wrote at boot names the encryption state and the Zigbee coordinator: rewrite it when either
+ * changes (avahi notices). */
+static void mdns_refresh(void);
+void esphome_mdns_refresh(void) { mdns_refresh(); }
 static void mdns_refresh(void)
 {
     const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
@@ -384,6 +402,40 @@ static void state_text(char *out, size_t cap, const char *s)
 /* what the text sensors say (lock held); set only while they are listed, so a switch on shows nothing from before */
 static char last_heard[STATE_CHARS * 4 + 4], last_reply[STATE_CHARS * 4 + 4];
 
+/* GetTimeResponse's ParsedTimezone (field 3; api.proto, ESPHome 2026.9): offsets and rule times sint32 (zigzag), the
+ * rest uint32.  1 if it came whole: present (track_presence) and empty is UTC without summer time */
+static uint32_t pb_unzig(uint64_t v) { uint32_t u = (uint32_t)v; return u >> 1 ^ (uint32_t)-(int32_t)(u & 1); }   /* sint32: its low 32 bits, as protobuf */
+static int parsed_dst(const struct pbf *m, struct tz_dst *d)
+{
+    const unsigned char *p = m->data, *end = p + m->len; struct pbf f;
+    memset(d, 0, sizeof *d);
+    while (p < end) {
+        if (!pb_next(&p, end, &f)) return 0;
+        if (f.wire != 0) continue;
+        switch (f.field) {
+        case 1: d->time = (int32_t)pb_unzig(f.v); break;
+        case 2: d->day = (uint32_t)f.v; break;
+        case 3: d->type = (uint32_t)f.v; break;
+        case 4: d->month = (uint32_t)f.v; break;
+        case 5: d->week = (uint32_t)f.v; break;
+        case 6: d->wday = (uint32_t)f.v; break;
+        }
+    }
+    return 1;
+}
+static int parsed_tz(const struct pbf *m, struct tz_rule *r)
+{
+    const unsigned char *p = m->data, *end = p + m->len; struct pbf f;
+    memset(r, 0, sizeof *r);
+    while (p < end) {
+        if (!pb_next(&p, end, &f)) return 0;
+        if (f.field == 1 && f.wire == 0) r->std = (int32_t)pb_unzig(f.v);
+        else if (f.field == 2 && f.wire == 0) r->dst = (int32_t)pb_unzig(f.v);
+        else if ((f.field == 3 || f.field == 4) && f.wire == 2 && !parsed_dst(&f, f.field == 3 ? &r->start : &r->end)) return 0;
+    }
+    return 1;
+}
+
 /* Home Assistant's time as an offset to now_ms (GET_TIME_RESP): "Next timer" is a time of day, and the Echo's own clock
  * is wrong until root has set it from that answer (clock.c), then jumps, or never set where the link has no key (the
  * clock takes keyed answers only; a timer's end goes back to the Home Assistant that said the time, so any link's
@@ -410,6 +462,8 @@ static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock 
     strftime(out, cap, "%Y-%m-%dT%H:%M:%S+00:00", &tm);
 }
 
+/* Home Assistant's select "Wake sound", by core_wake_sound's value (settings.c's are off, on, auto) */
+static const char *const wake_sound_names[3] = { "Off", "On", "Automatic" };
 static int listed(int key);
 static void send_setting(int key)       /* lock held */
 {
@@ -419,7 +473,7 @@ static void send_setting(int key)       /* lock held */
     switch (key) {
     case KEY_MIC_LEVEL: pb_float(&b, 2, settings_mic_level()); send_state(NUMBER_STATE, &b); break;
     case KEY_MUTE:  pb_uint(&b, 2, core_muted()); send_state(SWITCH_STATE, &b); break;
-    case KEY_WAKE_SOUND: pb_uint(&b, 2, core_wake_sound(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_WAKE_SOUND: pb_str(&b, 2, wake_sound_names[core_wake_sound(-1)]); send_state(SELECT_STATE, &b); break;
     case KEY_BT_PAIRING: if (ble_present()) { pb_uint(&b, 2, a2dp_pairing()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_ANNOUNCE: if (ble_present()) { pb_uint(&b, 2, core_bt_announce(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_DND:   pb_uint(&b, 2, core_dnd(-1)); send_state(SWITCH_STATE, &b); break;
@@ -440,6 +494,24 @@ static void send_setting(int key)       /* lock held */
     case KEY_MWW_DEPRECATED: pb_uint(&b, 2, 1); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_WIFI_MOTION:               /* unknown while switched off */
         if (wifimotion_present()) { int m = wifimotion_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
+    case KEY_WIFI_SIGNAL:               /* unknown while switched off, before the first reading and without one */
+        if (wifirssi_present()) { int r = wifirssi_dbm(); pb_float(&b, 2, r == WIFIRSSI_UNKNOWN ? 0.0f : (float)r); pb_uint(&b, 3, r == WIFIRSSI_UNKNOWN); send_state(SENSOR_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_MOTION:         /* unknown while switched off or detached */
+        if (ultrasound_present()) { int m = ultrasound_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_RANGE:
+        if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_range(-1)]); send_state(SELECT_STATE, &b); }
+        break;
+    case KEY_ULTRASOUND_SENS:
+        if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_sensitivity(-1)]); send_state(SELECT_STATE, &b); }
+        break;
+    case KEY_AMBIENT_TEMP:              /* unknown while switched off or before first reading */
+        if (ambtemp_present()) { float c = ambtemp_celsius(); pb_float(&b, 2, isnan(c) ? 0.0f : c); pb_uint(&b, 3, isnan(c)); send_state(SENSOR_STATE, &b); }
+        break;
+    case KEY_AUDIO_JACK:                /* unknown while switched off, before the first look and without the device */
+        if (jack_present()) { int j = jack_state(); pb_uint(&b, 2, j > 0); pb_uint(&b, 3, j < 0); send_state(BINARY_SENSOR_STATE, &b); }
         break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
@@ -701,6 +773,10 @@ static int listed(int key)
     case KEY_WAKE_ENGINE: return core_local_wake && core_wake_engine(-1) >= WAKE_PLUGIN;     /* only while the engine is a plugin */
     case KEY_MWW_DEPRECATED: return core_local_wake && core_wake_engine(-1) == WAKE_MWW;      /* only while the built-in one listens */
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
+    case KEY_WIFI_SIGNAL: return wifirssi_present() && settings_on("wifi_signal");
+    case KEY_ULTRASOUND_MOTION: case KEY_ULTRASOUND_RANGE: case KEY_ULTRASOUND_SENS: return ultrasound_present() && settings_on("ultrasound_motion");
+    case KEY_AMBIENT_TEMP: return ambtemp_present() && settings_on("ambient_temperature");
+    case KEY_AUDIO_JACK: return jack_present() && settings_on("audio_jack");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -820,8 +896,11 @@ static void send_setting_entities(void)
       send_msg(LIST_SWITCH, &b); }
     if (listed(KEY_SENDSPIN_TOKEN)) { PB(b, 192); pb_str(&b, 1, "sendspin_pairing_token"); pb_fixed32(&b, 2, KEY_SENDSPIN_TOKEN); pb_str(&b, 3, "Sendspin pairing token");
       pb_str(&b, 5, "mdi:key-link"); pb_uint(&b, 6, 1); pb_uint(&b, 7, 2); send_msg(LIST_TEXT_SENSOR, &b); }
-    { PB(b, 128); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
-      pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+    /* A switch until 2026-12-07 (issue #313: "Automatic" made it three): Home Assistant has a new entity for it, the
+     * switch's went with its listing */
+    { PB(b, 160); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
+      for (int i = 0; i < 3; i++) pb_str(&b, 6, wake_sound_names[i]);
+      pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
     /* Sound detection (sound.h): one event entity whose event type names the sound; Home Assistant keeps each with its
      * time, automations trigger on the type. */
     if (listed(KEY_SOUND)) { PB(b, 384); pb_str(&b, 1, "sound"); pb_fixed32(&b, 2, KEY_SOUND); pb_str(&b, 3, "Sound"); pb_str(&b, 5, "mdi:waveform");
@@ -888,6 +967,36 @@ static void send_setting_entities(void)
           pb_str(&b, 3, "Wi-Fi motion sensitivity (experimental)"); pb_str(&b, 5, "mdi:tune");
           pb_float(&b, 6, WIFIMOTION_SENS_MIN); pb_float(&b, 7, WIFIMOTION_SENS_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2);
           send_msg(LIST_NUMBER, &b); }
+    }
+    /* Wi-Fi signal (wifirssi.c, /proc/net/wireless): a measurement, diagnostic as ESPHome's own wifi_signal */
+    if (listed(KEY_WIFI_SIGNAL)) {
+        PB(b, 192); pb_str(&b, 1, "wifi_signal"); pb_fixed32(&b, 2, KEY_WIFI_SIGNAL);
+        pb_str(&b, 3, "Wi-Fi signal"); pb_str(&b, 5, "mdi:wifi"); pb_str(&b, 6, "dBm");
+        pb_uint(&b, 7, 0); pb_str(&b, 9, "signal_strength"); pb_uint(&b, 10, 1); pb_uint(&b, 13, 2); send_msg(LIST_SENSOR, &b);
+    }
+    /* Ultrasound motion (ultrasound.c): the ACE USPD virtual sensor of the Echo 4, Dot 4 and Dot 5 */
+    if (listed(KEY_ULTRASOUND_MOTION)) {
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion"); pb_fixed32(&b, 2, KEY_ULTRASOUND_MOTION); pb_str(&b, 3, "Ultrasound motion");
+          pb_str(&b, 5, "motion"); send_msg(LIST_BINARY_SENSOR, &b); }
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion_range"); pb_fixed32(&b, 2, KEY_ULTRASOUND_RANGE);
+          pb_str(&b, 3, "Ultrasound detection range"); pb_str(&b, 5, "mdi:radar");
+          for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 192); pb_str(&b, 1, "ultrasound_motion_sensitivity"); pb_fixed32(&b, 2, KEY_ULTRASOUND_SENS);
+          pb_str(&b, 3, "Ultrasound detection sensitivity"); pb_str(&b, 5, "mdi:tune");
+          for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+    }
+    /* Ambient room temperature (ambtemp.c): Echo 4th gen's atsd/AMBTEMP virtual sensor */
+    if (listed(KEY_AMBIENT_TEMP)) {
+        PB(b, 192); pb_str(&b, 1, "ambient_temperature"); pb_fixed32(&b, 2, KEY_AMBIENT_TEMP);
+        pb_str(&b, 3, "Ambient temperature"); pb_str(&b, 5, "mdi:thermometer"); pb_str(&b, 6, "°C");
+        pb_uint(&b, 7, 1); pb_str(&b, 9, "temperature"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b);
+    }
+    /* The audio jack (jack.c): whether a plug is in the 3.5 mm jack */
+    if (listed(KEY_AUDIO_JACK)) {
+        PB(b, 192); pb_str(&b, 1, "audio_jack"); pb_fixed32(&b, 2, KEY_AUDIO_JACK); pb_str(&b, 3, "Audio jack");
+        pb_str(&b, 5, "plug"); send_msg(LIST_BINARY_SENSOR, &b);
     }
     /* The wake word engine is a plugin (plugin.h) and does not listen: it is missing and Amazon's wake word stands in,
      * or it is installed and down and no wake word is heard at all.  For an automation that tells someone: an Echo on
@@ -1017,7 +1126,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         snprintf(v, sizeof v, "%d", l); settings_set("mic_level", v, e, sizeof e); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_MUTE) { core_soft_mute(on); settings_save(); send_setting(KEY_MUTE); return; }
-    else if (type == SWITCH_COMMAND && key == KEY_WAKE_SOUND) core_wake_sound(on);
+    else if (type == SELECT_COMMAND && key == KEY_WAKE_SOUND) { for (int i = 0; i < 3; i++) if (!strcmp(opt, wake_sound_names[i])) core_wake_sound(i); }
     else if (type == SWITCH_COMMAND && key == KEY_BT_ANNOUNCE) core_bt_announce(on);
     else if (type == SWITCH_COMMAND && key == KEY_DND) core_dnd(on);
     else if (type == SWITCH_COMMAND && key == KEY_BT_PAIRING) { a2dp_pair(on); return; }     /* its state follows through bt_changed */
@@ -1036,10 +1145,20 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == SWITCH_COMMAND && key == KEY_SOUND_DETECTION) { core_sound(on); settings_save(); send_setting(key); return; }
     else if (type == SWITCH_COMMAND && key == KEY_WIFI_MOTION_ON && wifimotion_present()) {
-        wifimotion_enable(on); settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
+        int was = wifimotion_enable(-1);
+        wifimotion_enable(on); if (on && !was) wifimotion_switched_on();
+        settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
     }
     else if (type == NUMBER_COMMAND && key == KEY_WIFI_MOTION_SENS && wifimotion_present()) {
         wifimotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ULTRASOUND_RANGE && ultrasound_present()) {
+        for (int i = 0; i < ULTRASOUND_LEVELS; i++) if (!strcmp(opt, ultrasound_level_names[i])) ultrasound_range(i);
+        settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ULTRASOUND_SENS && ultrasound_present()) {
+        for (int i = 0; i < ULTRASOUND_LEVELS; i++) if (!strcmp(opt, ultrasound_level_names[i])) ultrasound_sensitivity(i);
+        settings_save(); send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_LED_AUTO && have_auto) {
         core_led_auto(on); settings_save(); send_setting(key); return;              /* the level follows through light_thread */
@@ -1509,6 +1628,10 @@ static void bt_changed(void)
 }
 static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ADB_WIFI); pthread_mutex_unlock(&core_lock); }
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
+static void wifirssi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_SIGNAL); pthread_mutex_unlock(&core_lock); }
+static void ultrasound_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ULTRASOUND_MOTION); pthread_mutex_unlock(&core_lock); }
+static void ambtemp_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_AMBIENT_TEMP); pthread_mutex_unlock(&core_lock); }
+static void jack_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_AUDIO_JACK); pthread_mutex_unlock(&core_lock); }
 static void update_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_UPDATE); pthread_mutex_unlock(&core_lock); }
 
 static const struct ble_handler ble_handler = {
@@ -1582,21 +1705,34 @@ static void bt_device(const char *name, int on)
 
 static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000; }
 
-static void start(void)
+/* audio_bytes: the run opens on the wake word, this many bytes of it, which id names (start_wake); id NULL: as ever.
+ * phrase NULL: the run's wake word now (core_wake_phrase) */
+static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
 {
-    PB(b, 96);
+    PB(b, 160);
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
-    /* audio settings: neutral.  Home Assistant ignores them today; the gain is applied here (micgain.h), and absent they
-     * would read as volume multiplier 0 should it ever start using them */
+    /* audio settings: neutral (no noise suppression, no auto gain, volume x1): the gain is applied here (micgain.h).
+     * Home Assistant applies them again from 2026.12.0 (core#190096), and absent they read as volume multiplier 0: a
+     * silent request (core#196524, the satellites that leave them out; tests/ha_real_end.py fails on 0) */
     { PB(as, 8); pb_float(&as, 3, 1.0f); pb_varint(&b, 4 << 3 | 2); pb_varint(&b, as.n); pb_raw(&b, as.p, as.n); }
     /* the wake word heard: Home Assistant's duplicate check keys on it, and it runs the assistant of the select showing
      * it ("Wake word 2" -> "Assistant 2") */
-    if (core_local_wake && *core_wake_phrase()) pb_str(&b, 5, core_wake_phrase());
+    if (!phrase) phrase = core_wake_phrase();
+    if (core_local_wake && *phrase) pb_str(&b, 5, phrase);
+    /* the run opens on the wake word (main.c replay_whole): which one (6) and its bytes (7).  Home Assistant 2026.12
+     * leaves those out of speech to text and its VAD and accepts the wake word by them (a WAKE_WORD_END follows);
+     * aioesphomeapi builds the detection only with an id, so the bytes need it */
+    if (id && core_local_wake && *id) { pb_str(&b, 6, id); pb_uint(&b, 7, audio_bytes); }
     send_va(VA_REQUEST, &b);
 }
+static void start(void) { start_run(0, NULL, NULL); }
+/* phrase and id as they were when the run began: the start goes out up to ~0.5 s later, and a wake word heard meanwhile
+ * (the other slot's, or a command that begins with one) has changed core_wake_phrase() by then */
+static void start_wake(unsigned audio_bytes, const char *phrase, const char *id) { start_run(audio_bytes, phrase, id); }
+static int wake_audio_wanted(void) { return va_fd >= 0 && va_wake_audio; }
 
 static void audio(const void *pcm, size_t len)
 {
@@ -1676,6 +1812,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START) error_ended = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -1703,9 +1840,16 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0); }
         break;
     case EV_RUN_END:
+        if (error_ended) { error_ended = 0; break; }
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
         break;
+    case EV_WAKE_REJECTED:
+        /* Home Assistant's wake word check (voice_support) refused the word whose audio opened the run: not a request,
+         * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped.  The "Wake word" event says so with
+         * a type of its own: "no_speech" is something else (the word taken, nothing said after it) */
+        fprintf(stderr, "pipeline: Home Assistant did not take the wake word\n");
+        tts_expected = 0; wake_event("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
@@ -1716,14 +1860,17 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             cancelled = 1; core_run_over(); break;
         }
         tts_expected = 0;
+        /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
+         * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
+         * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
         /* Another satellite reported the same wake word first (Home Assistant takes the first per phrase in 2 s): not
          * this Echo's turn, and nothing went wrong, so no error ring */
         if (!strcmp(code, "duplicate_wake_up_detected")) {
-            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); break;
+            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
         }
         /* nothing said: no failure to show (core_no_speech) */
-        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); core_no_speech(); break; }
-        log_private("pipeline error: %s", text); core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
+        if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); error_ended = core_no_speech(); break; }
+        log_private("pipeline error: %s", text); error_ended = core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
     }
 }
 
@@ -1811,14 +1958,14 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
 static void send_device_info(void)
 {
     PB(b, 512);
-    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, "2025.5.0"); pb_str(&b, 5, BUILD_TIME);
+    pb_str(&b, 2, node_name()); pb_str(&b, 3, mac()); pb_str(&b, 4, ESPHOME_VERSION); pb_str(&b, 5, BUILD_TIME);
     /* With a project name (8) Home Assistant ignores model (6) and manufacturer (12): it shows the project name's two
      * halves ("hassmic", "echo-dot-2") and project version (9) as firmware.  Match hassmic Echos by entities, not these */
     pb_str(&b, 6, board.model); pb_str(&b, 8, board.project); pb_str(&b, 9, VERSION);
     pb_str(&b, 12, "Amazon"); pb_str(&b, 13, core_name);
     if (core_web_port) pb_uint(&b, 10, core_web_port); /* webserver_port: HA links the device page to http://<host>:<it> */
     if (bt_proxy()) { pb_uint(&b, 11, 5); pb_uint(&b, 15, BLE_FEATURES); pb_str(&b, 18, ble_mac()); }    /* 11: legacy "active connections" */
-    pb_uint(&b, 17, VA_FEATURES);
+    pb_uint(&b, 17, va_features());
     pb_uint(&b, 19, 1);                                 /* api_encryption_supported */
     pb_uint(&b, 26, !have_key);                         /* api_encryption_provisionable: Home Assistant sets the key */
     send_msg(DEVICE_INFO_RESP, &b);
@@ -1832,7 +1979,7 @@ static void send_device_caps(void)
 {
     PB(b, 160); PB(s, 80);
     if (bt_proxy()) { pb_uint(&s, 1, BLE_FEATURES); pb_str(&s, 2, ble_mac()); pb_msg(&b, 1, &s); }
-    s.n = 0; s.over = 0; pb_uint(&s, 1, VA_FEATURES); pb_msg(&b, 2, &s);
+    s.n = 0; s.over = 0; pb_uint(&s, 1, va_features()); pb_msg(&b, 2, &s);
     if (core_sendspin_port) {
         s.n = 0; s.over = 0; pb_uint(&s, 1, SS_FEAT_PAIRING_TOKEN); pb_str(&s, 2, sendspin_client_id()); pb_msg(&b, 6, &s);
     }
@@ -1914,6 +2061,9 @@ static void send_all_settings(void)
         send_setting(KEY_SS_UNPAIRED); send_setting(KEY_ADB_WIFI);
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
+        send_setting(KEY_WIFI_SIGNAL);
+        for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
+        send_setting(KEY_AMBIENT_TEMP); send_setting(KEY_AUDIO_JACK);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
@@ -1938,7 +2088,7 @@ static void entities_changed(void)
 
 /* lock held.  The time, from Home Assistant (clock.c): asked on each link with the device key once it subscribes, and
  * again on its pings every 6 h (it pings every 20 s or so).  Only that link: the clock decides which certificates
- * curl takes, so nobody else on the network may move it */
+ * tls.c takes, so nobody else on the network may move it */
 #define TIME_ASK_MS (6LL * 3600 * 1000)
 static long long time_asked;
 static void ask_time(int c, int force)
@@ -1968,7 +2118,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         return 0;
     }
     switch (type) {
-    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
+    case HELLO_REQ: { PB(b, 128); pb_uint(&b, 1, 1); pb_uint(&b, 2, ESPHOME_API_MINOR); pb_str(&b, 3, "hassmic " VERSION); pb_str(&b, 4, node_name()); send_msg(HELLO_RESP, &b); } break;
     case CONNECT_REQ:      send_msg(CONNECT_RESP, NULL); break;                 /* no password */
     case DISCONNECT_REQ:   send_msg(DISCONNECT_RESP, NULL); keep = 0; break;
     case PING_REQ:         send_msg(PING_RESP, NULL); ask_time(c, 0); break;
@@ -1982,12 +2132,16 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         core_plugin_held_flush();       /* `synced` events that waited for a link of Home Assistant's (core.h) */
         ask_time(c, 1); break;
     case GET_TIME_RESP: {
-        uint32_t epoch = 0; char tz[128] = "";
+        uint32_t epoch = 0; char tz[128] = ""; struct tz_rule rule; int parsed = 0, names = 1;
         while (pb_next(&p, end, &f)) {
             if (f.field == 1 && f.wire == 5) epoch = (uint32_t)f.v;
             else if (f.field == 2 && f.wire == 2) pbf_str(&f, tz, sizeof tz);
+            else if (f.field == 3 && f.wire == 2) parsed = parsed_tz(&f, &rule);
         }
-        if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz); }
+        /* field 2, the rule as text, is what the zone is found by; field 3 (the same as numbers, no names) only where
+         * it is missing: ESPHome deprecated 2 in 2026.9, aioesphomeapi 46 still sends both (tz.c) */
+        if (!tz[0] && parsed && tz_posix(&rule, tz, sizeof tz)) names = 0;
+        if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz, names); }
         if (c >= 0 && epoch && ha_time(epoch) && core_timer_next(NULL, 0, NULL, NULL)) send_setting(KEY_NEXT_TIMER);
         if (c >= 0 && clients[c].keyed && tz[0]) screen_tz(tz);
     } break;
@@ -2103,12 +2257,14 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         arb_key(args[0], args[1]);
     } break;
     case SUBSCRIBE_VA: {
-        int sub = 0;
-        while (pb_next(&p, end, &f)) if (f.field == 1) sub = f.v != 0;
+        int sub = 0; unsigned flags = 0;
+        while (pb_next(&p, end, &f)) { if (f.field == 1) sub = f.v != 0; else if (f.field == 2) flags = (unsigned)f.v; }
         if (sub && va_fd >= 0 && va_fd != reply_fd) { fprintf(stderr, "voice assistant: a second client tried to subscribe, ignored\n"); break; }
         if (!sub && va_fd != reply_fd) break;
-        fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
+        fprintf(stderr, "voice assistant: %s%s\n", sub ? "subscribed" : "unsubscribed",
+                sub && (flags & SUB_WAKE_WORD_AUDIO) ? ", with the wake word's audio" : "");
         va_fd = sub ? reply_fd : -1;
+        va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         if (!sub) tts_expected = 0;
         core_link(1, sub);
     } break;
@@ -2143,7 +2299,13 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         const unsigned char *k = NULL; size_t kl = 0; int ok = 0;
         while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) { k = f.data; kl = f.len; }
         if (c >= 0 && (have_key ? clients[c].keyed : clients[c].enc)) { ok = key_set(k, kl); if (ok && have_key) clients[c].keyed = 1; }
-        else fprintf(stderr, "encryption: key change refused (%s connection)\n", have_key ? "unkeyed" : "plaintext");
+        else if (!have_key && c >= 0 && !clients[c].enc) {
+            /* Home Assistant before 2026.8 (core PR 176144) sends a new key over the plaintext link it has, where anyone
+             * on the network reads it; it never tries the zero-PSK way, so this Echo stays without a key, and its clock
+             * without Home Assistant's time (issue #310).  Kept per link, for the page (key_refused) */
+            if (!clients[c].plain_key) fprintf(stderr, "encryption: key change refused (plaintext connection; Home Assistant before 2026.8 sends the key that way: update it, or set a key by hand)\n");
+            clients[c].plain_key = 1;
+        } else fprintf(stderr, "encryption: key change refused (%s connection)\n", have_key ? "unkeyed" : "plaintext");
         PB(b, 8); pb_uint(&b, 1, ok); send_msg(SET_KEY_RESP, &b);
     } break;
     }
@@ -2207,10 +2369,12 @@ static void serve(int fd)
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
-                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); update_start(update_changed);
+                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
+                                       ultrasound_start(ultrasound_changed); ambtemp_start(ambtemp_changed); jack_start(jack_changed);
+                                       update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
-    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }
+    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; if (!n) core_link(1, 0); }
     int keyed = have_key;
     pthread_mutex_unlock(&core_lock);
     if (slot < 0) { fprintf(stderr, "client refused: %d connections already\n", MAX_CLIENTS); free(buf); free(pt); return; }
@@ -2249,7 +2413,7 @@ static void serve(int fd)
 done:
 
     pthread_mutex_lock(&core_lock);
-    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; n = 0;
+    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; n = 0;
     ble_update();
     if (!ble_subscribers()) {                           /* nobody left to use them */
         int users = 0;
@@ -2259,7 +2423,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     free(buf); free(pt);
@@ -2381,7 +2545,35 @@ static void dropin_result(const char *result)   /* lock held */
 static void phone_changed(void) { send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING); }
 
 static int keyed(void) { return have_key; }            /* lock held */
+
+/* lock held: 1 while a link of Home Assistant's (subscribed to states) is up that sent this Echo its key over
+ * plaintext and was refused: a Home Assistant older than 2026.8, which never gives the key the way it is taken */
+static int key_refused(void)
+{
+    if (have_key) return 0;
+    for (int c = 0; c < MAX_CLIENTS; c++) if (clients[c].fd >= 0 && clients[c].states && clients[c].plain_key) return 1;
+    return 0;
+}
+
+/* lock held: Home Assistant's own addresses, for the radio's ports (radio.c).  With a device key set only the links
+ * that hold it (a stranger on the LAN may connect to the API port, but not with the key); before that every link that
+ * subscribed to states, which is what Home Assistant's integration does first */
+static int peers(uint32_t *addr, int max)
+{
+    int n = 0;
+    for (int c = 0; c < MAX_CLIENTS && n < max; c++) {
+        struct sockaddr_in a; socklen_t l = sizeof a;
+        if (clients[c].fd < 0 || (have_key ? !clients[c].keyed : !clients[c].states)) continue;
+        if (getpeername(clients[c].fd, (struct sockaddr *)&a, &l) || a.sin_family != AF_INET) continue;
+        int dup = 0;
+        for (int i = 0; i < n; i++) dup |= addr[i] == a.sin_addr.s_addr;
+        if (!dup) addr[n++] = a.sin_addr.s_addr;
+    }
+    return n;
+}
+
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers, key_refused, start_wake,
+                                     wake_audio_wanted };

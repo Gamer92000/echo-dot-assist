@@ -237,13 +237,50 @@ static void pure(void)
     char file[300]; snprintf(file, sizeof file, "%s/t.json", dir); table(file, 102);
     FILE *f = fopen(file, "r"); char *js = calloc(1, 1 << 16); size_t n = fread(js, 1, (1 << 16) - 1, f); fclose(f);
     float pw[101];
-    check(!ringlive_table(js, n, 0, pw) && fabsf(pw[100] - 0.993f) < 1e-4f && fabsf(pw[50] - 0.697f) < 1e-4f, "table: black for cap colour 0");
-    check(!ringlive_table(js, n, 1, pw) && pw[100] < 0.6f, "table: white for cap colour 1");
-    float lo[101]; ringlive_table(js, n, -1, lo);
+    check(!ringlive_table(js, n, NULL, 0, pw) && fabsf(pw[100] - 0.993f) < 1e-4f && fabsf(pw[50] - 0.697f) < 1e-4f, "table: black for cap colour 0");
+    check(!ringlive_table(js, n, NULL, 1, pw) && pw[100] < 0.6f, "table: white for cap colour 1");
+    float lo[101]; ringlive_table(js, n, NULL, -1, lo);
     check(lo[100] == pw[100] && lo[0] <= pw[0], "table: the cap colour unknown, the dimmer of both at each level");
-    check(ringlive_table("{ \"rgbTable\": { \"black\": [ { \"pwm\": 0.5 } ] } }", 46, 0, pw) == -1, "table: too short refused");
-    check(ringlive_table("{ \"rgbTable\": 3 }", 17, 0, pw) == -1, "table: not one refused");
+    check(ringlive_table("{ \"rgbTable\": { \"black\": [ { \"pwm\": 0.5 } ] } }", 46, NULL, 0, pw) == -1, "table: too short refused");
+    check(ringlive_table("{ \"rgbTable\": 3 }", 17, NULL, 0, pw) == -1, "table: not one refused");
     free(js);
+
+    /* the Echo Dot 4's file: rgbTable holds a set of cap colours' tables per LED driver */
+    {
+        size_t cap = 1 << 16, o = 0; char *b = malloc(cap);
+        o += snprintf(b + o, cap - o, "{ \"cap_color\": [ { \"color\": \"black\", \"cap_color_number\": 0 } ], \"rgbTable\": {");
+        const char *chips[] = { "lp5036", "aw21036" }; const float at100[] = { 1.0f, 0.25f };
+        for (int c = 0; c < 2; c++) {
+            o += snprintf(b + o, cap - o, "%s \"%s\": { \"black\": [", c ? "," : "", chips[c]);
+            for (int i = 0; i < 102; i++) o += snprintf(b + o, cap - o, "%s { \"pwm\": %g, \"current\": 11 }", i ? "," : "", i ? at100[c] : 1.0);
+            o += snprintf(b + o, cap - o, " ] }");
+        }
+        o += snprintf(b + o, cap - o, " } }");
+        check(!ringlive_table(b, o, "aw21036", 0, pw) && fabsf(pw[100] - 0.25f) < 1e-6f, "table per driver: the driver's own");
+        check(!ringlive_table(b, o, "lp5036", 0, pw) && fabsf(pw[100] - 1) < 1e-6f, "table per driver: the other's its own");
+        check(ringlive_table(b, o, NULL, 0, pw) == -1 && ringlive_table(b, o, "is31fl3246", 0, pw) == -1,
+              "table per driver: none taken without the driver, or for one the file does not have");
+        free(b);
+    }
+    /* which driver's LEDs are there: the first of the list, as the HAL takes it */
+    {
+        const char *chips[] = { "lp5036", "is31fl3246", "aw21036", NULL };
+        char pat[300], color[300], chip[24] = "", f[340];
+        snprintf(color, sizeof color, "%s/%%s:ledmod_%%d/color", dir);
+        check(ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) == -1 && !chip[0], "LED driver: none there");
+        snprintf(f, sizeof f, "%s/aw21036:ledmod_0", dir); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/aw21036:ledmod_0/color", dir); put(f, "0 0 0");
+        char want[340]; snprintf(want, sizeof want, "%s/aw21036:ledmod_%%d/color", dir);
+        check(!ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) && !strcmp(chip, "aw21036") && !strcmp(pat, want),
+              "LED driver: the one there, its name in the pattern, the LED's %d left");
+        snprintf(f, sizeof f, "%s/is31fl3246:ledmod_0", dir); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/is31fl3246:ledmod_0/color", dir); put(f, "0 0 0");
+        check(!ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) && !strcmp(chip, "is31fl3246"), "LED driver: the first of the list that is there");
+        snprintf(color, sizeof color, "%s/%%d:ledmod_%%s/color", dir);
+        check(ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) == -1, "LED driver: a pattern with %d before %s refused");
+        snprintf(color, sizeof color, "%s/%%s:ledmod_%%d/%%s", dir);
+        check(ringlive_chip(chips, color, pat, sizeof pat, chip, sizeof chip) == -1, "LED driver: a conversion more refused");
+    }
 }
 
 int main(void)
@@ -378,10 +415,12 @@ int main(void)
                                                                          : "1:00FF00,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n");
     check(ringlive_animate(lines, strlen(lines), 0, 1, e, sizeof e) == 0, "an animation");
     msleep(100); w0 = ringlive_writes(); msleep(2000); int rate = (ringlive_writes() - w0) / 2;
-    char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && rate >= RINGLIVE_FPS / 2, w);
+    /* the bound is the point; the floor only says it moves (make -j unit beside ASan compiles saw 12, CI) */
+    char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && rate >= 3, w);
     check(ringlive_animate("1:FF0000\n", 9, 0, 1, e, sizeof e) == -1, "a frame for one LED refused");
     char nm[RD_NAME]; ringlive_playing(nm, sizeof nm); check(!strcmp(nm, "animation"), "  the one before plays on");
-    ringlive_stop(); msleep(200); get(t, sizeof t);
+    ringlive_stop();                    /* waited for, not a fixed 200 ms: the writer runs late under load (CI) */
+    for (int i = 0; i < 100; i++) { msleep(20); get(t, sizeof t); if (!strcmp(t + 66, "0000FD\n")) break; }
     check(!strcmp(t + 66, "0000FD\n"), "stopped: the LEDs' own frame again");
 
     /* twice, three frames 100 ms each: the animation's end said */
@@ -438,24 +477,25 @@ int main(void)
     msleep(150); get(t, sizeof t);
     check(!strncmp(t, "FD0000", 6) && !strncmp(t + 66, "00FD00", 6), "an LED light over it: red on its LED, the light around");
     one.on = 0; ringlive_led_set(1, &one);
-    /* a fade: the light off over 400 ms, through the levels in between, then dark and handed back.  Watched, not
+    /* a fade: the light off over 1 s, through the levels in between, then dark and handed back.  Watched, not
      * sampled at 200 ms: under make -j unit on CI's 4 cores the writer was seen at half its rate (15 frames a second)
-     * and the frame at 200 ms still the light's FD */
+     * and the frame at 200 ms still the light's FD; and 1 s, not 400 ms: a writer starved that long wrote nothing in
+     * between (CI: "through 00") */
     struct timespec f0, f1; clock_gettime(CLOCK_MONOTONIC, &f0);
-    ringlive_fade(400); light.on = 0;
+    ringlive_fade(1000); light.on = 0;
     unsigned g = 0, mid = 0; int dark_ms = -1;
-    for (int i = 0; i < 100 && dark_ms < 0; i++) {
+    for (int i = 0; i < 250 && dark_ms < 0; i++) {
         msleep(10); get(t, sizeof t);
         if (sscanf(t + 68, "%2x", &g) == 1 && g > 0x10 && g < 0xF0 && !mid) mid = g;
         clock_gettime(CLOCK_MONOTONIC, &f1);
         if (!strcmp(t, dark)) dark_ms = (int)((f1.tv_sec - f0.tv_sec) * 1000 + (f1.tv_nsec - f0.tv_nsec) / 1000000);
     }
     char fw[96]; snprintf(fw, sizeof fw, "a fade to dark: through %02X on the way (between 10 and F0)", mid); check(mid, fw);
-    /* not before its time (as seen, 0.1 of the light is 01 after gamma 2.2: dark from ~375 ms); a load only makes it later */
-    snprintf(fw, sizeof fw, "  then dark, after %d ms (the fade is 400)", dark_ms); check(dark_ms >= 300, fw);
+    /* not before its time (as seen, 0.1 of the light is 01 after gamma 2.2: dark from ~940 ms); a load only makes it later */
+    snprintf(fw, sizeof fw, "  then dark, after %d ms (the fade is 1000)", dark_ms); check(dark_ms >= 750, fw);
     light.on = 1; light.effect = RING_E_RAINBOW; light.fill = 100;
     msleep(200); w0 = ringlive_writes(); msleep(1000); rate = ringlive_writes() - w0;
-    snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate >= RINGLIVE_FPS / 2 && rate <= RINGLIVE_FPS + 1, w);
+    snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate >= 3 && rate <= RINGLIVE_FPS + 1, w);
     flashing = 1; light.r = 1; light.g = 0; light.b = 0; msleep(1100);
     flashing = 0; light.effect = RING_E_NONE;
     /* off: everything off, ring.c's palette back */

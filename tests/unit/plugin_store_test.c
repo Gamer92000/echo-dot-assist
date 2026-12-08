@@ -368,6 +368,13 @@ static const struct pairc rule[] = {
  { "max_items 4 left out: 16", ASKS, TOP, "\"files\": 8", FL0, TOP, "\"files\": 8", FLX("64", "true", "", LEVEL, "https://example.org/models/") },
  { "net.udp's count made smaller (its own rule: fewer ports of its own)", FREE, TOP, "\"net.udp\": 2", HOST, TOP, "\"net.udp\": 1", HOST },
  { "net.udp's count larger", ASKS, TOP, "\"net.udp\": 2", HOST, TOP, "\"net.udp\": 3", HOST },
+ { "net.listen's count made smaller (its own rule: fewer ports of its own)", FREE, TOP, "\"net.listen\": 2", HOST, TOP, "\"net.listen\": 1", HOST },
+ { "net.listen's count larger", ASKS, TOP, "\"net.listen\": 2", HOST, TOP, "\"net.listen\": 3", HOST },
+ { "net.announce added", ASKS, TOP, "\"net.listen\": 1", HOST, TOP, "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 } ]", HOST },
+ { "net.announce's type changed", ASKS, TOP, "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 } ]", HOST, TOP, "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_airplay._tcp\", \"listen\": 0 } ]", HOST },
+ { "net.announce on the other port", ASKS, TOP, "\"net.listen\": 2, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 } ]", HOST, TOP, "\"net.listen\": 2, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 1 } ]", HOST },
+ { "net.ptp added", ASKS, TOP, "\"net.listen\": 1", HOST, TOP, "\"net.listen\": 1, \"net.ptp\": true", HOST },
+ { "net.ptp taken away", FREE, TOP, "\"net.listen\": 1, \"net.ptp\": true", HOST, TOP, "\"net.listen\": 1", HOST },
  { "audio.volume added to audio.music", ASKS, TOP, "\"audio.music\": true", HOST, TOP, "\"audio.music\": true, \"audio.volume\": true", HOST },
  { "a list's entries in another order", ASKS, TOP, LAN2, HOST, TOP, "\"net.lan\": [ { \"proto\": \"udp\", \"ports\": \"any\" }, { \"proto\": \"tcp\", \"ports\": [ 514, 80 ] } ]", HOST },
  { "a list inside an entry made shorter", ASKS, TOP, LAN2, HOST, TOP, "\"net.lan\": [ { \"proto\": \"tcp\", \"ports\": [ 514 ] }, { \"proto\": \"udp\", \"ports\": \"any\" } ]", HOST },
@@ -1827,6 +1834,12 @@ int main(int argc, char **argv)
       CHECK(official(34, "\"request.audio\": true, \"net.discover\": { \"udp\": 3483, \"to\": \"broadcast\" }", "") == 1 && ps_stage_install("button", NULL, PS_PRESSED, err, sizeof err) == PS_NEEDS_SECOND
             && ps_stage_second(line, sizeof line) && strstr(line, "your network"), "a net.* added to a request.audio plugin: the button, and the second press");
       ps_remove("probe");
+      CHECK(official(36, "\"request.audio\": true, \"net.listen\": 1", "") == 1 && ps_stage_install("button", NULL, PS_PRESSED, err, sizeof err) == PS_NEEDS_SECOND
+            && ps_stage_second(line, sizeof line) && !strcmp(line, "This plugin hears every request and can send what it hears to your network."), "request.audio with net.listen (a device that connects reads it): the second press");
+      ps_remove("probe");
+      CHECK(official(36, "\"request.audio\": true, \"net.ptp\": true", "") == 1 && ps_stage_install("button", NULL, PS_PRESSED, err, sizeof err) == PS_NEEDS_SECOND
+            && ps_stage_second(line, sizeof line) && !strcmp(line, "This plugin hears every request and can send what it hears to your network."), "request.audio with net.ptp (it sends to the network): the second press");
+      ps_remove("probe");
       CHECK(official(35, "\"request.audio\": true, \"net.server\": [ { \"setting\": \"server\", \"proto\": \"tcp\", \"ports\": [ 80 ] } ], \"net.udp\": 1", "") == 1
             && ps_stage_second(line, sizeof line) && !strcmp(line, "This plugin hears every request and can send what it hears to your network and the server you enter."), "two ways out: both named");
       CHECK(ps_stage_install("button", NULL, PS_VOUCHED_PRESSED, err, sizeof err) == 0, "(a voucher and a press for an official one)");
@@ -1892,6 +1905,36 @@ int main(int argc, char **argv)
           { "\"ha.entities\": [ { \"name\": \"a\", \"kind\": \"button\", \"label\": \"A\", \"page\": true } ]", "no state to show" },
           { "\"ha.entities\": [ { \"name\": \"a\", \"kind\": \"event\", \"label\": \"A\", \"types\": [ \"p\" ], \"page\": true } ]", "no state to show" },
           { "\"ha.entities\": [ { \"name\": \"a\", \"kind\": \"sensor\", \"label\": \"A\", \"page\": true, \"page\": false } ]", "twice" },
+          /* net.listen, net.announce (issue #206): counts, types, and a port of its own for each announcement */
+          { "\"net.listen\": 0", "1 to 4 ports" },
+          { "\"net.listen\": 5", "1 to 4 ports" },
+          { "\"net.listen\": true", "1 to 4 ports" },
+          { "\"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 } ]", "an entry of net.listen it does not have" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 1 } ]", "an entry of net.listen it does not have" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": -1 } ]", "an entry of net.listen it does not have" },
+          { "\"net.listen\": 1, \"net.announce\": []", "has no entry" },
+          { "\"net.listen\": 1, \"net.announce\": { \"type\": \"_raop._tcp\", \"listen\": 0 }", "is a list" },
+          { "\"net.listen\": 1, \"net.udp\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"udp\": 0 } ]", "on a port of net.listen" },
+          { "\"net.listen\": 1, \"net.udp\": 1, \"net.announce\": [ { \"type\": \"_hmx._udp\", \"listen\": 0 } ]", "on a port of net.udp" },
+          { "\"net.listen\": 1, \"net.udp\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0, \"udp\": 0 } ]", "on a port of net.listen" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0, \"name\": \"x\" } ]", "nothing else" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"listen\": 0 } ]", "service type" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_RAOP._tcp\", \"listen\": 0 } ]", "lower case" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._sctp\", \"listen\": 0 } ]", "or \"_<name>._udp\"" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"raop._tcp\", \"listen\": 0 } ]", "or \"_<name>._udp\"" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_-raop._tcp\", \"listen\": 0 } ]", "no - first" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop-._tcp\", \"listen\": 0 } ]", "no - first" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_ra--op._tcp\", \"listen\": 0 } ]", "no - first" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_1234._tcp\", \"listen\": 0 } ]", "a letter" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_abcdefghijklmnop._tcp\", \"listen\": 0 } ]", "1 to 15" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_esphomelib._tcp\", \"listen\": 0 } ]", "Home Assistant announces" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_sendspin._tcp\", \"listen\": 0 } ]", "Home Assistant announces" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_home-assistant._tcp\", \"listen\": 0 } ]", "Home Assistant announces" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_mass._tcp\", \"listen\": 0 } ]", "Home Assistant announces" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_adb-tls-connect._tcp\", \"listen\": 0 } ]", "Home Assistant announces" },
+          { "\"net.listen\": 1, \"net.udp\": 1, \"net.announce\": [ { \"type\": \"_trel._udp\", \"udp\": 0 } ]", "Home Assistant announces" },
+          { "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 }, { \"type\": \"_raop._tcp\", \"listen\": 0 } ]", "same port twice" },
+          { "\"net.listen\": 4, \"net.announce\": [ { \"type\": \"_a._tcp\", \"listen\": 0 }, { \"type\": \"_b._tcp\", \"listen\": 0 }, { \"type\": \"_c._tcp\", \"listen\": 0 }, { \"type\": \"_d._tcp\", \"listen\": 0 }, { \"type\": \"_e._tcp\", \"listen\": 0 } ]", "4 entries at most" },
       };
       for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
           int r = (full(t3, sizeof t3, 1, TOP, bad[i].caps, HOST), ps_manifest_parse(t3, strlen(t3), &nm, err, sizeof err));
@@ -1933,6 +1976,41 @@ int main(int argc, char **argv)
       CHECK(!(full(t3, sizeof t3, 1, TOP, "\"net.discover\": { \"udp\": 1900, \"to\": \"239.255.255.250\" }", HOST), ps_manifest_parse(t3, strlen(t3), &nm, err, sizeof err))
             && nm.discover_group == 0xEFFFFFFAu && (ps_cap_line(&nm, PM_CAP_NET_DISCOVER, line, sizeof line), !strcmp(line, "Searches your network for its server (UDP port 1900, to the group 239.255.255.250), and can be reached from your network on a UDP port of its own, where the answers come")), "net.discover to a group: the line names it");
       CHECK((full(t3, sizeof t3, 1, TOP, "\"wake\": true, \"files\": 1, \"audio.music\": true", FL0), check_text(t3)) == -1 && strstr(err, "way out"), "wake with audio.music: refused (the seal, 3.3)");
+      /* net.listen and net.announce: read, their lines, the seal */
+      CHECK(!(full(t3, sizeof t3, 1, TOP, "\"net.listen\": 2, \"net.udp\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 }, { \"type\": \"_airplay._tcp\", \"listen\": 1 }, "
+                   "{ \"type\": \"_hmtest._udp\", \"udp\": 0 }, { \"type\": \"_raop-2._tcp\", \"listen\": 0 } ]", HOST), ps_manifest_parse(t3, strlen(t3), &nm, err, sizeof err))
+            && nm.listen_ports == 2 && nm.nannounce == 4 && !nm.announce[0].udp && nm.announce[1].entry == 1 && nm.announce[2].udp && !strcmp(nm.announce[2].type, "_hmtest._udp")
+            && nm.requires[PM_SCOPE_NET_LISTEN] == 1 && nm.requires[PM_SCOPE_NET_ANNOUNCE] == 1, "net.listen's count and net.announce's entries read, each on a port of its own");
+      ps_cap_line(&nm, PM_CAP_NET_LISTEN, line, sizeof line);
+      CHECK(!strcmp(line, "Takes connections from devices on your network (2 TCP ports of its own)"), line);
+      ps_cap_line(&nm, PM_CAP_NET_ANNOUNCE, line, sizeof line);
+      CHECK(!strcmp(line, "Announces itself on your network, for devices to find (_raop._tcp on its TCP port 1; _airplay._tcp on its TCP port 2; _hmtest._udp on its UDP port 1; _raop-2._tcp on its TCP port 1)"), line);
+      CHECK((full(t3, sizeof t3, 1, TOP, "\"wake\": true, \"files\": 1, \"net.listen\": 1", FL0), check_text(t3)) == -1 && strstr(err, "way out"), "wake with net.listen: refused (the seal, 3.3)");
+      ps_scope_set(PM_SCOPE_NET_ANNOUNCE, 0);
+      CHECK((full(t3, sizeof t3, 1, TOP, "\"net.listen\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 } ]", HOST), check_text(t3)) == -1 && !strcmp(err, "needs a newer hassmic: net.announce 1"),
+            "net.announce in a build without it: \"needs a newer hassmic: net.announce 1\"");
+      ps_scope_set(PM_SCOPE_NET_ANNOUNCE, 1);
+      /* net.ptp: parameterless, its line, the seal, a build without it */
+      CHECK(!(full(t3, sizeof t3, 1, TOP, "\"net.ptp\": true", HOST), ps_manifest_parse(t3, strlen(t3), &nm, err, sizeof err))
+            && (nm.caps & PM_CAPBIT(PM_CAP_NET_PTP)) && nm.requires[PM_SCOPE_NET_PTP] == 1, "net.ptp read");
+      ps_cap_line(&nm, PM_CAP_NET_PTP, line, sizeof line);
+      CHECK(!strcmp(line, "Keeps time with AirPlay 2 speakers and other devices on your network (PTP, UDP ports 319 and 320)"), line);
+      CHECK((full(t3, sizeof t3, 1, TOP, "\"net.ptp\": 1", HOST), ps_manifest_parse(t3, strlen(t3), &nm, err, sizeof err)) == -1 && strstr(err, "no parameters"), "net.ptp: 1: refused (true, or left out)");
+      CHECK((full(t3, sizeof t3, 1, TOP, "\"wake\": true, \"files\": 1, \"net.ptp\": true", FL0), check_text(t3)) == -1 && strstr(err, "way out"), "wake with net.ptp: refused (the seal, 3.3)");
+      ps_scope_set(PM_SCOPE_NET_PTP, 0);
+      CHECK((full(t3, sizeof t3, 1, TOP, "\"net.ptp\": true", HOST), check_text(t3)) == -1 && !strcmp(err, "needs a newer hassmic: net.ptp 1"), "net.ptp in a build without it: needs a newer hassmic");
+      ps_scope_set(PM_SCOPE_NET_PTP, 1);
+      /* TCP ports of its own: the lowest free, kept, the same again; a space apart from UDP's */
+      { unsigned short a[5], b[5]; const struct ps_plugin *l; FILE *f;
+        { char d2[400]; snprintf(d2, sizeof d2, "%s/plugins/probe", dir); mkdir(d2, 0700); }
+        ps_lock(); ps_scan(&l);
+        CHECK(ps_tcp_ports("probe", 2, a) == 2 && a[0] == PS_PORT_FIRST && a[1] == PS_PORT_FIRST + 1, "a plugin's TCP ports: the lowest of 28940..28999");
+        CHECK(ps_tcp_ports("probe", 2, b) == 2 && !memcmp(a, b, sizeof a[0] * 2) && ps_tcp_ports("probe", 4, b) == 4 && b[3] == PS_PORT_FIRST + 3, "the same again, and more after them");
+        CHECK(ps_tcp_ports("probe", 5, b) == -1 && ps_tcp_ports("probe", 0, b) == -1, "more than four, or none: none");
+        { char d2[400]; snprintf(d2, sizeof d2, "%s/plugins/probe/tcp_ports", dir); f = fopen(d2, "w"); fputs("28999\n", f); fclose(f); }
+        CHECK(ps_tcp_ports("probe", 2, b) == 2 && b[0] == 28999 && b[1] == PS_PORT_FIRST, "the one kept first, the lowest free one after it");
+        { char d2[400]; snprintf(d2, sizeof d2, "%s/plugins/probe/tcp_ports", dir); unlink(d2); }
+        ps_unlock(); }
       /* the ports: the lowest free, kept, the same again; past what a plugin may have, none (another installed plugin's are left out: tests/fake_plugins_music.py has two) */
       { unsigned short a[5], b[5]; const struct ps_plugin *l; FILE *f;
         { char d2[400]; snprintf(d2, sizeof d2, "%s/plugins/probe", dir); mkdir(d2, 0700); }

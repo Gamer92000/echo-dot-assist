@@ -27,6 +27,10 @@ void      music_close(void);
 /* Silence a freshly opened music output wants before music_queued_us says what is in front of the speaker: 0 where
  * the queue drains as it plays (the Dots' mixer); audio_android.c's player takes AudioTrack's buffer's worth at once */
 long long music_prime_us(void);
+/* What plays before the next frame written: music_queued_us where the backend knows nothing better (the Dots' model
+ * steered onto the mixer's count); audio_android.c from AudioTrack's presentation timestamp, the slots, which
+ * music_queued_us counts and the writer paces itself by, and whatever AudioTrack and the HAL hold behind them */
+long long music_ahead_us(void);
 /* How far the music queue's model was moved since its reference (audio_mixer.c, mixsteer.h: the mixer's own count
  * against the model), for the log; MUSIC_UNSTEERED where nothing steers it (other backends, before the reference) */
 #define MUSIC_UNSTEERED LLONG_MIN
@@ -75,9 +79,12 @@ int       voip_open(unsigned rate, unsigned channels);
  * front end is in call mode (a Voip stream open; AFE.cfg: VoIP echo canceller, residual echo suppressor, noise
  * reduction, comfort noise, AGC to -22 dBFS, a presence EQ, a limiter; no beamformer) and the bare mic otherwise
  * (2026-11-13, donut: speech -20 dBFS against -43 in its pauses, where micAsr had -48 and -65; little left over 4 kHz).
- * 16 kHz mono s16 in 50 ms blocks.  callmic_present: the backend has one (Android's HAL has no such stream: 0).
- * callmic_read: bytes, 0 nothing yet, -1 the stream is gone */
+ * 16 kHz mono s16 in 50 ms blocks.  callmic_present: the backend has one (board.call_mic; Android's: its HAL's call
+ * pipeline as stock's calls record it).  callmic_read: bytes, 0 nothing yet, -1 the stream is gone */
 int       callmic_present(void);
+/* the echo estimate's cap on that path (call.c), dB under what plays (board.call_echo_cap_db: measured, -30 on the
+ * Dots); 0: none, the estimate learns up to 0 dB as on micAsr */
+float     callmic_echo_cap(void);
 int       callmic_open(void);
 int       callmic_read(const void **data);
 void      callmic_close(void);

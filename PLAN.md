@@ -120,9 +120,10 @@ dozen daemons phone home within seconds.
       posting to `api.amazon.com`, plus DHCP hands out 8.8.8.8 as second DNS. Not covered: the boot window before `lockdown.sh`
       (router-side only)
 - [x] **(device)** Persistent: rules in `/system/bin/debug_firewall.sh` (stock `firewall.sh` runs it after its own flush) plus init service for `lockdown.sh watch` — solved differently: init service `hassmic_fw` runs `lockdown.sh watch` from `on boot`
-- [ ] Clock: no NTP once locked down. Nothing in hassmic needs wall-clock time (timers are Home Assistant's, hassmic only rings;
-      "Next timer" takes HA's time, not the Echo's clock;
-      the log carries no timestamps). Only if timestamps in `boot.log` are ever wanted: point `sntp` at the router
+- [x] Clock: no NTP once locked down; Home Assistant sets it (below, 2026-10-06).  Over Wyoming or without a link it stayed
+      at 1970 after every power cut (a Dot has no battery for it) and every certificate looked "not yet valid" (discussion
+      #268): setting `internet_time` (2026-12-02, off by default) asks an NTP server, hassmic's own SNTP client
+      (`sntp.c`), not stock's sntpd (one of the cloud services, stopped).  Below.
 
 ## Phase 3 — First contact **(device)**
 
@@ -181,6 +182,13 @@ Run in this order. Each step says what it proves.
       with the same chain (LIPC handler -> setter 0x18ce0 -> beam task -> onBeamIndex, LedDevice turn, one-animation
       pass-through); every libasp.so sends `beam_index`. Not yet seen with a real wake word: that Dot 2 was muted. Stock's limits stay: a second animation (a
       ringing timer, DND) leaves the ring unturned.
+      An Echo alone (2026-11-26, Dot 3): libasp sends `beam_index` only when it is told where the wake word was
+      (`LASP_CMD_SET_WAKEWORD_METADATA`, then a read of `LASP_CMD_REQUEST_ARBITRATION_JSON`), which hassmic did only in
+      an arbitration round. Without a peer BeamDirection was -1 after boot, then 1 for good (143 reads over 90 s, three
+      wake words from opposite sides, no lasp event). The two commands by hand: a `beam_index` each (5, 3, 3), the
+      mixer logging "Selected Beam Number" and "SNR at WW". Now also without a round and in Kiosk mode (`afe_beam`, not waited for:
+      `ring_tick` turns the open ring ~150 ms later); the ring then followed the talker. The four microphones
+      recorded raw from TDM_Capture (mixer stopped, 4 ch S32 16 kHz) were all alive, within 1.6 dB.
 - [x] Buttons: `getevent -l /dev/input/event3` works beside `acebuttond`; volume keys not handled twice — volume, action and mute buttons verified; mute comes from `/dev/input/event1`
 - [x] Barge-in acoustically: the detector hears "Alexa" while speech plays on the `TTS` stream (4/4 on the device, also during HA's own
       reply), so neither the mixer nor the AEC is in the way. It was ignored because `barge_in` doubled as "already being cut" and as
@@ -203,8 +211,24 @@ Run in this order. Each step says what it proves.
       Such a run has no WAKE_WORD_END, so "Last heard"/"Last reply" clear at its RUN_START (`stt_run` in proto_esphome.c). The
       30 s pipeline timeout now covers remote runs too (one waiting for the wake word stays IDLE, so it is never timed out).
       Verified by the author on a Dot 2; `tests/fake_ha_remote_followup.py` (fails on the old core: flags [3, 3, 3]).
-      Seen meanwhile, not fixed: with `-w remote` an ERROR outside a reply (e.g. nothing said) ends the run and asks for the
-      next, then its RUN_END finds that new run and asks again: two starts, HA cancels the first
+      Seen meanwhile, fixed with PR #195 (2026-11-29): with `-w remote` an ERROR outside a reply (e.g. nothing said) ended the
+      run and asked for the next, then its RUN_END found that new run and asked again: two starts, HA cancelled the first.
+      proto_esphome.c `error_ended` now drops the one RUN_END after such an ERROR (until the next RUN_START), only where
+      the core ended the run (`core_error`/`core_no_speech` return 1; not a complaint taken for a cancelled run's: set
+      for those too, the review found an Echo left with its stream open and no run after the button cancelled a request)
+- [x] A wait after a failed run with the wake word at Home Assistant (`-w remote`, PR #195 by tkone88, reworked in review,
+      2026-11-29): an Echo Dot 2 asked for 5289 runs in 170 s (up to 510 a second, each with the error ring) while the
+      openWakeWord app restarted and every run ended at once with `no_wake_word`, until HA's supervisor restarted its core;
+      on the PC's build with a stand-in HA, 131229 runs in 7.6 s.  `core_error` (outside a reply), for -w remote's own
+      stream (IDLE, `run_source` 0: no wake word, button or follow-up; `core_pipeline_finish` now passes 0 for that
+      restart, it said FOLLOW_UP), sets `retry_at`: 1 s doubling to 30 s, 1 s again after a run longer than 30 s, the
+      error ring once a series, none in do not disturb.  A request's failure: the ring as always, the next at once (each
+      needs a person).  `core_pipeline_finish` starts nothing while `retry_at` waits, `pipeline_start` clears it (a run
+      asked for meanwhile: the button, unmute, the link; the review found the Echo deaf for the rest of the wait after
+      such a run ended), `volume_led_thread` (200 ms ticks) starts the run when due, unless muted, unlinked or one
+      streams.  Muted: main's `mics_off`/`mics_on` (b294fa0's review), which the PR had in its own form.  Runs beside a
+      reply keep their bound (3 failures a reply, PR #134).  `tests/fake_ha_remote_retry.py` (the wait at 1 s to 4 s,
+      `HASSMIC_REMOTE_RETRY`); not tried on an Echo with a wake word engine taken away
 - [~] Bluetooth proxy latency (issue #167, 2026-11-12/13): the Idasen desk stutters through a Dot 2, not through an ESP32
       proxy (the report). HA's `idasen_desk` (idasen-ha 3.0, idasen 0.14) moves by a loop: write the target with response
       (bleak 3 picks with-response when the characteristic has it), sleep 100 ms, GATT read of height and speed; the desk
@@ -465,12 +489,43 @@ Run in this order. Each step says what it proves.
       word and reset the engine (= back to `sleep`) when a reply was cut: "stop" was lost, or opened a prompt after an alarm.
       Now: `STOP` never starts a pipeline; it silences an alarm, cuts a reply without listening again, or drops the pipeline
       the wake word opened up to 4 s before (HA's "nothing heard" for it stays quiet); no engine reset for 3 s after the wake
-      word. 4 cases in `tests/fake_ha_esphome.py` (SIGHUP = "stop"). Pushed 2026-09-22, user: "echo stop works".
+      word (Pryon has no reset at all since 2026-11-23, issue #218). 4 cases in `tests/fake_ha_esphome.py` (SIGHUP =
+      "stop"). Pushed 2026-09-22, user: "echo stop works".
       Open: bare "stop" with a changed `op.cfg.json` (loads; synthetic test inconclusive, not tried with a voice); the models
       lower the wake word threshold through client properties `AlarmState` / `AudioPlayerState` / `audio_playback`: set since
       2026-09-22 (`PryonDecoder_PushClientEvents`, reversed in `docs/re-pryon.md`; verified under qemu: ECHO threshold 0.751 → 0.452
       with `AlarmState`; `pryon_test -p name=value`). hassmic: alarm ringing, Sendspin stream, reply playing. Pushed 2026-09-22, user: works nicely
       The `pryon WARN ... Invalid bitmask frame indices` line in `boot.log` is one per wake word in every version since 0.0.2: harmless
+- [x] The decoder started again when the engine ends it (PR #243, 2026-11-26, Dot 3). After twelve detection events in
+      about a minute libpryon logs "Defensively restarting Pryon decoder due to too many detection events in a short
+      period of time. Accept count: 12" and ends the decoder; every push after fails ("Decoder thread hassmic-dec has
+      terminated in PryonDecoder_PushAudioEventSamples", 2729 of them in 1.5 minutes). The restart is the client's:
+      stock's libWakeWordManager.so "Restarting ape due to engine failure". hassmic ignored the push's status and stayed
+      deaf to its wake word until it was restarted, connected to Home Assistant all the while. Now `restart_decoder`
+      (wake_pryon.c): the decoder made again on the loaded model set, its client properties pushed again; a new one
+      that fails is tried once a second, nothing pushed meanwhile. Measured: the guard at 13:52:30.773, "wake: the
+      engine ended its decoder, started again" at .857, the next wake word heard at 13:52:34.5, none refused after.
+      Under qemu with donut's libpryon (an "Alexa" every 2.6 s, 110 s): accepts and near misses count alike, the guard
+      at 8 + 4 ("Accept count: 8, NearMiss count: 4"), every ~32 s; five restarts, each on the one push the guard
+      refused (no "Decoder thread ... has terminated" line), accepts after each. Not seen: a new decoder that fails
+      (then tried once a second, said once; whether a failed one keeps its name taken is not known).
+      The guard's text is in every model's libpryon. The sound detection's decoder (sound_pryon.c, a spotter decoder
+      too) is started again the same way; never seen to end there.
+- [~] A wake word begun while a reply ends was lost (issue #218, 2026-11-23). `core_pipeline_finish()` resets the
+      engines (`wake_reset()`) unless the wake word came in the last 3 s; on Pryon that was `PryonDecoder_SessionEnd`,
+      which drops the audio heard so far, while the capture thread feeds the engine through the reply. Echo Dot 2, log
+      of 16 days: 326 wake words while idle, none within 0.8 s of a run's end (a whole "Alexa" had to fit after it), 1
+      at 0.81 s, 16 at 1–2 s. Pryon has no reset any more (`wake_pryon.c`), so no path through `core_pipeline_finish()`
+      (replies, errors, cancels, a lost link, privacy) ends its session; stock ends one only on a gap in the audio
+      (`docs/re-pryon.md`). That the session end drops the audio is not from the disassembly but from that Dot 2, with a
+      first version (no `wake_reset()` in `core_pipeline_finish()` at all: the same for Pryon): 4 requests, one 0.22 s
+      after the reply (its wake word began ~0.4 s before the reply ended), no false wake; no `STOP` outside the awake
+      state without the session end (one came, 0.6 s after the wake word, while listening). This version runs there
+      since 2026-11-23, not measured yet. No PC test: the PC build has no Pryon (`wake_none.c`). microWakeWord keeps its
+      reset (the window emptied, ~1 s without detections): the same second after a run, not measured, left alone.
+      Open: a day's log for false wakes on a reply's tail (`audio_playback` lowers the threshold while it plays); other
+      models (radar's older engine); a session through many replies (before, most runs ended one); a reset where the
+      capture loses audio (`cap_read`).
 - [x] Latency wake → STT start; TTS playback glitch-free — replies start before TTS_START with streaming TTS; user verdict fine
 - [x] Nothing lost between the wake word's end and the stream (2026-10-12). Pryon accepts 116-128 ms after the keyword's
       end (`endSampleIndex` against samples fed at the callback: 6 accepts 116-128 ms, 11 type-2 results 116-144 ms, from
@@ -646,6 +701,20 @@ Run in this order. Each step says what it proves.
       commands alone, opening the request: heard and ended within 3 s without the silence 87 %, with 800 ms 97 %
       (under 0.4 s 17 -> 57 %, 0.4-0.8 s 63 -> 93 %). The rest are too short for HA's 0.3 s of speech before a
       command starts; with the wake word in the request (wake_word_in_request) 334 of 335 commands under 0.6 s.
+      British English "alexa" (2026-12-05, PR #312; a Dot 3, en-GB, HA Cloud STT: "So relax 100.", "Sir, relax 100.",
+      "So what's the time?", 2 of 5 requests in one breath with the wake sound off). On the corpus the en-GB and en-AU
+      voices' Alexas were 23 of 76 right, 44 with the tail left in (en-gb-f-elderly 22 of 26, 340 ms of it: the whole
+      "-xa"; the US voices 0-3 of 25): english_uk_mfa's dictionary has "alexa" as "a l ɛ ɡ z", no last vowel, so the
+      aligner's word ended before "-xa" (the German "Ja" of issue #164 is not this). alexa-en-GB.wa (english_uk_mfa
+      dictionary and G2P) against alexa-en-US.wa (english_us_mfa) on the same voices: right 23 -> 64, tail 44 -> 5, cut
+      9 -> 7; their other Amazon words with en-US's files got worse (tail 14 -> 31), so only "alexa" changes
+      (`tools/wakealign/build.sh` `models`): all 4586 73.7 -> 74.6 %, the 4200 requests of other voices the same to the
+      sample, the en-GB/en-AU voices' other words 99 -> 102 right (the speaker adaptation they share). Measured with
+      corpus_eval.py's Pryon ends taken from the published docs/wake-word-end/corpus.jsonl (no firmware on that PC); the
+      published run came out again request for request (4586 of 4586) before the change; alexa-en-GB.wa remade by
+      build.sh with MFA 3.4.3 (2026-12-07) came out byte for byte. Tighter bounds on how far before Pryon's end the
+      aligner may put it (align_near, 400 ms) tried and dropped: 100 ms took en-US Alexa 65.8 -> 69.0 % but all 73.7 ->
+      70.8 %.
 - [~] Silence ahead of each request (2026-10-29, issue #80, PR #71; PC).
       HA's VAD (assist_pipeline MicroVadSpeexEnhancer, pymicro-vad 1.0.1, HA 2026.10.1) is a new one per run:
       `Process10ms` gives -1 for chunks 0-75 (from zeros: first value at chunk 76), the segmenter takes -1 as 0 and
@@ -704,6 +773,15 @@ Run in this order. Each step says what it proves.
       service file rewritten by hassmic (dir is 777, avahi republishes on change, both checked on the device). `fake_ha_esphome.py`:
       17 more checks with aioesphomeapi 46.4.1 (the version HA pins). Real HA (2026-09-23, pushed): plaintext -> zero-PSK -> key set ->
       old plaintext connection closed -> two plaintext retries refused -> encrypted, voice assistant subscribed; mDNS shows api_encryption.
+      Home Assistant before 2026.8 (2026-12-08, issue #310): core PR 176144 (merged 2026-07-15, first in 2026.8.0; not
+      in 2026.7.x) brought the zero-PSK flow; before it `_handle_dynamic_encryption_key` sent `NoiseEncryptionSetKeyRequest`
+      over the plaintext link it had, which we refuse (the key would cross the LAN readable), so such an Echo never gets a
+      key and, since the clock takes keyed links only (3135d40), never Home Assistant's time (reporter: 2026.7.2, clock at
+      2010, Download from Amazon failed on certificate dates).  Not taken over plaintext: refused, noted per link
+      (`plain_key`), `key_refused()` while a link subscribed to states has it -> `/api/state` `ha_key` {keyed, refused} ->
+      the page's warning on every page (app.js `keyCallout`) and `clockCallout`'s reason.  README asks for 2026.8;
+      GUIDE "The encryption key" has the manual key.  `fake_ha_esphome_timers.py`: a link that never subscribed does
+      not count, HA's does, gone once keyed.
       Found on the way: every push update left one more `lockdown.sh watch` running (18 on the device; `main.sh firewall` re-runs
       by exec without stopping the old one), and the satellite's one-shot `lockdown.sh` rebuilt the chain concurrently with the
       watcher (duplicate rules seen). Now `main.sh firewall` kills earlier watchers first and the satellite runs
@@ -785,7 +863,7 @@ Run in this order. Each step says what it proves.
       (always sent); 1.16 (proxy acks) not taken. aioesphomeapi 46.4.1 -> 46.25.0 (HA 2026.11's) for the tests.
       Not implemented: PIN pairing (CPace: SHA-512 + Elligator2) → refused with `pair/abort method_not_supported`;
       metadata/artwork roles (no display). Installed and in daily use. Missing: listening test against another synced player in the
-      same room (trim with MA's static delay)
+      same room (trim with MA's static delay); an absolute measurement per model in place of the one 70 ms: the station and the results in `docs/sendspin-latency.md`; the station built (Pi 4 + INMP441, `tools/latency-station/`), its clock tie -0.03 ppm against CLOCK_MONOTONIC_RAW; first runs 2026-12-02: the Dot 5 plays 40.4 ms early at 20 cm (std 0.42 ms; the INMP441's group delay 17.2/fs = 358 µs from its datasheet taken off), its own latency ~30 ms against the 70 ms assumed (a 10 cm run's -18 ms was a peak inside a search window that began 20 ms early, after the direct sound); three more at 10 cm: -44.5, -46.4, -37.1 ms, each run's result minus its mixsteer reference -24.95 ± 0.55 ms at both distances: the reference moves by ~10 ms per stream and the sound with it, so the Dots' music queue should be the mixer's count (the reference a correction), and the Dot 5's output latency after that count is ~45 ms.  Built 2026-12-02: `board.music_latency_ms` (cannoli 45), mixsteer.h's `absolute` (the model steered onto the count from the reading that takes the mean, the same 20 s follower; held as before where unmeasured); `make unit-mixsteer` with the mixer's pickup 0/10/22 ms: held 0/10.3/22.1 ms off, onto the count 65.0/65.1/65.0 (K + half a block, whatever the pickup).  Checked on the Dot 5 with the station's page (2026-12-02, 6 runs x 30 chirps at 10 and 20 cm, 70 s of stream first): +0.88 ms, run medians +0.63..+0.90 and one +1.72 (before: -35.25 and -50.98 in one session), the distances +0.85/+0.90; cannoli's music_latency_ms 45 -> 46.  Pushed to the Dot 5 and the Dot 2 (unchanged there: not measured).  The Dot 2 the same day with the station (6 runs, 70 counted, the old mode): runs -28.43..-39.56 ms, 11 ms apart, each run's std 0.03-0.69: the same per-stream offset.  Then, the maintainer's decision: steered onto the count on every mixer model (audio_mixer.c ms_reset absolute 1), measured or not: one meaning for every measurement.  Not measured then, 70 standing in: biscuit, donut, radar, laser (the mixer; measured 2026-12-02/03, below); the Android models (checkers, cronos, crown, athena, cupcake) count from their AudioTrack model, also 70 standing in.  The Show 5 with the station (2026-12-02): 133 ms late with 70 counted, runs 7.7 ms apart, each steady: the slots' count against AudioFlinger's 24 ms cycle (a ±8 ms sawtooth, the phase each stream's own) plus whatever AudioTrack and the HAL hold.  `src/tools/sltime.c` (AudioTrack::getTimestamp of the OpenSL player's track, found by its vtable inside libwilhelm's CAudioPlayer and the player as its callback's user data): six streams 162.1 ms behind the slots, each within 0.14 ms of the others' means, std 4.7 (the sawtooth).  Built 2026-12-03: `music_ahead_us` (audio.h), audio_android.c `t_queued_us`: timing from the timestamp, pacing still by the slots (paced by the timestamp the writer starved AudioTrack, whose first timestamp comes 5-200 ms after the start and only while fed); until it comes the slots + what the last stream was behind them + what its first timestamp added (within ±8 ms of the first timestamp on the Show 5); none in 1 s: the slots alone, logged.  Tried: waiting for the first timestamp with silence (80 ms more queued and still a drop), dropped.  hassmic streams on the Show 5: 153-165 ms behind the slots per stream, now followed; each stream still resyncs ~100 ms at its start (the pipeline deeper than the server's first lead).  athena: libaudioclient.so's AudioTrack, TrackPlayerBase's mAudioTrack at +52, a scan one level deeper; cronos: checkers' libwilhelm; crown, cupcake: their own builds, the symbols there: untried.  Measured with the timestamp (2026-12-03, the station, 70 counted, 6 runs x 30 chirps at 10 and 20 cm): -32.50 ms, run medians -32.32..-33.04 (five within 0.21 ms; before: 7.7 ms apart), the timestamp 160.2-163.2 ms behind the slots per stream; only the first stream after the restart resynced (-28.8 ms), none of the five after it; checkers' music_latency_ms 38.  The Echo 2 with the station (2026-12-03, the count followed, 70 counted, 6 runs x 30 chirps at 10 and 20 cm, 22 C): +51.68 ms late, run medians +50.65..+52.58 (10 cm +50.65/+51.53/+52.28, 20 cm +52.05/+51.50/+52.58), std 0.18-0.42 a run, the first run gliding +1.25 ms over its 30 s; radar's music_latency_ms 122.  The Dot 2 the same way (2026-12-03, 23 C): +24.58 ms late, run medians +24.09..+25.13 (10 cm +25.13/+24.40/+24.99, 20 cm +24.29/+25.08/+24.09; before the count was followed 11 ms apart), std 0.18-0.42 a run; biscuit's music_latency_ms 95.  The Dot 3 the same way (2026-12-03, the test Dot, 23 C): -9.75 ms early, run medians -9.05..-10.24 (10 cm -9.42/-9.52/-10.24, 20 cm -9.05/-9.92/-9.88), std 0.07-0.25 a run; donut's music_latency_ms 60.  The Echo 4 with the station (2026-12-02, on the build that followed the count, 22 C): +20.02 ms late, run medians +20.09/+20.33/+20.21 at 10 cm, +19.78/+19.76 at 20 cm (a sixth run's chirps outside its recording), std 0.11-0.20 a run; laser's music_latency_ms 90: every mixer model measured (brownie later, 2026-12-06: 47, its section).  Not yet: the first stream after a start (nothing learnt: up to ~150 ms dropped at its start); cronos, crown, athena, cupcake untried, 70 standing in
       **Sendspin 1.0 beside the 9.1.1 dialect (2026-10-26, GitHub issue #64).** MA 2.10.8 pins aiosendspin 10.2.1 (2.10.4 and
       2.10.6: 9.1.1), which implements spec 1.0 and tolerates the old wire with a warning per difference ("non-compliant
       client ...: client/hello declared player supported_commands, superseded by client/state", list-shaped
@@ -1304,6 +1382,27 @@ Run in this order. Each step says what it proves.
       61 ms once per sound, under `core_lock` (77 -> 96 ms before log tables and 4 ms steps).
       Not done: anything on a device with the real sound and room (the delay and how much the canceller leaves, per
       model and output: jack, speaker), STT results with it, whether the 1 s held hurts with streaming STT
+- [~] Wake sound after a pause only (2026-12-07, issue #313; setting `wake_sound` off/on/auto, `wakeauto.c`): the
+      setting was a switch; "auto" starts a wake word's run without the sound and plays it only when nothing is said
+      within `WAKEAUTO_WAIT_MS` 1 s of the word's end (`talker_from`, the aligner's or wordtail's; `-w remote`: from
+      Home Assistant's detection, no ring to look back into).  The run is Home Assistant's throughout: nothing here ends
+      or holds back a request, so a miss costs a sound over quiet speech (as "on") or none in a pause (as "off"), never
+      words; Home Assistant's VAD waits `timeout_seconds` 15 s for speech to begin (assist_pipeline vad.py, 2026.12.0),
+      the sound after 1 s leaves the rest.  Leans to speech: 80 ms of frames within 15 dB of the talker (micend.c's
+      relaxed 12 + 3) or over the floor + 6 dB with Amazon's VAD saying speech, never under the floor + 6 dB (micgain's
+      floor tracker), our own sounds time only.  Button, follow-ups and a button's barge-in play at once as "on".
+      Home Assistant's entity: a select (Off, On, Automatic) in place of the switch, same object id: a new entity there,
+      automations on `switch.<echo>_wake_sound` break (the maintainer's choice over keeping both).  Exports: "on"/"off"
+      read as before, an older build refuses "auto" for that line only; `1`/`0`/`true`/`false` still taken.
+      On the Dot 4 (2026-12-07, first try): every run with the sound ended "nothing said" 1.6 s after it: its echo
+      (the gain holding the talker's +20 dB over it) passed Home Assistant's VAD as speech, then its 0.7 s of quiet
+      ended the run.  "on" never shows it, its sound falls in the lead-in's 800 ms, which that VAD cannot hear.  Now
+      Home Assistant gets silence while the sound "auto" played is in the audio (`wake_auto_quiet`, the sound's span
+      in `sound_in` to 250 ms past its end); people speak once it has played.
+      `tests/unit/wakeauto_test.c`, `tests/fake_ha_wake_sound.py` (a 2.5 s talker / 5 s room loop, each run judged by
+      what Home Assistant got after the lead-in; `HASSMIC_FAKE_ECHO`: none of the sound's echo after "auto"'s, some
+      after "on"'s).  Not done: on a device (the 1 s and the 15 dB in real rooms; with
+      RNNoise on a Dot 2 the replay can run up to ~2.6 s behind, and the sound with it)
 - [~] Noise reduction (2026-09-30): RNNoise 0.1.1 (`src/third_party/rnnoise`, BSD-3) in `micdenoise.c`, ahead of the gain,
       only on what goes to the pipeline; HA switch "Noise reduction", off by default, in the settings file's first
       field (superseded the same day: a select with three strengths and no level change around RNNoise, see "Noise
@@ -1331,6 +1430,36 @@ Run in this order. Each step says what it proves.
       off, 4096: the 128 ms, and the block in hand comes out as one 1600-byte chunk that passes for the first live one),
       `fake_ha_esphome_timers.py` ("Alexa, stop." stops a ring), `micend_test.c` (the word sent too, a 1 s wait, the
       command: ends after it; counted, it would end in the wait).
+- [~] Home Assistant's wake word audio (2026-12-08; Home Assistant 2026.12, ESPHome API `VoiceAssistantFeature`
+      `WAKE_WORD_AUDIO` 1 << 7). Home Assistant subscribes with the flag of that name (`SubscribeVoiceAssistantRequest`
+      field 2, 8) only while its `voice_support` (labs "next generation voice" and the Voice support app) can verify every
+      active wake word; aioesphomeapi hands `wake_word_audio` to Home Assistant only then, and only with a non-empty
+      `wake_word_id`. Advertised with a local wake word (`va_features`); while subscribed every wake word run is
+      `replay_whole`, the start held until the capture thread knows `talker_from` and sent there as `start_wake(bytes)`:
+      field 6 the active wake word's id (`core_wake_id`, the slot named as the phrase), field 7 the bytes from 100 ms
+      ahead of `kw_begin` to `talker_from`. The 800 ms lead-in goes after those bytes (`mic_out` `wake_split`, counted on
+      what goes out, so earsup and RNNoise holding audio do not move it): Home Assistant skips `wake_word_audio_ms`
+      ahead of its audio enhancement, VAD and STT (`default_pipeline.py` `_skip_audio`) and gets lead-in + command as
+      without the word. Where the app accepts the word Home Assistant skips to the app's own end of it instead (voice_support
+      `WakeWordAccepted.wake_word_audio_ms`, "the verified boundary replaces the satellite detection time", whole 10 ms
+      chunks): one earlier than ours leaves the word's tail ahead of the lead-in, one later shortens the lead-in by
+      that much. The app's models are named by phrase (`normalize_wake_word`: "alexa", "okay_nabu"), so Amazon's words
+      are checked only once the app has a model of that name. The word's bytes are made whole 10 ms by starting
+      the replay up to 9.9 ms earlier: Home Assistant floors them to ms, then to whole 10 ms chunks, and the rest of a
+      word of 572.5 ms went ahead of the lead-in. Phrase, id and `kw_begin` are taken at `pipeline_start` (`held_phrase`,
+      `held_id`, `run_kw_begin`): `on_wake` writes them at every detection, and one heard while the start was held (the
+      other slot's word, a command that begins with one) named that word to Home Assistant and moved the replay onto it
+      (review of #323; `run_kw_begin` also for the setting alone, where the replay moved the same way). Not changed: a
+      run ended while its start is held (button, mute, "stop") still sends end of audio and `start=false` for a run Home
+      Assistant never got; it has no task for it (or aborts the one a new start would have replaced), and `cancelled`
+      and `quiet_abort` are reset at the next start. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word"
+      event `rejected`, a new type (`no_speech` is the word taken and nothing said after it). The setting alone,
+      unsubscribed: unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags
+      189; with `wake_word_audio=True`: id `alexa`, 580 ms = 18560 bytes, the word then 25600 bytes of silence, the
+      setting's 24000 bytes replayed and the 256 put ahead), `fake_ha_esphome_buttons.py` (a refused word: `detected`,
+      `rejected`, no error ring, the next run's events its own); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
+      lock limited to Linux (46.30 cannot be resolved for an Intel Mac). Echo Show 8 (2nd gen), unsubscribed: requests
+      as before. Not done: a run with Home Assistant subscribed (needs the Voice support app with a model for the word)
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
@@ -1407,6 +1536,22 @@ Run in this order. Each step says what it proves.
       Dot 2: clock set 83082 s, RTC follows, stamps UTC from then on, viewer shows local time. Tests: fake_ha_esphome
       (state/clock only from the keyed link), fake_web (boot+ stamps), fake_ha_arbitration (UTC stamps); clock_set's
       branches run under the Echo's mksh with stubs
+- [x] Time from the internet (2026-12-02, discussion #268; setting `internet_time`, off).  `sntp.c`: SNTP (RFC 4330) to
+      pool.ntp.org or the owner's server (`state/ntp_server`, page `POST /api/time`; exported after the switch as
+      `internet_time_server=`, settings.c's one line that is no row of the table), each of up to 4 addresses 2 s, on a
+      connected `net_socket` (the egress lock: hassmic's real group; the answer by the firewall's RELATED,ESTABLISHED);
+      taken only to our 64 random bits as the originate time, mode 4, version 3-4, stratum 1-15, LI not 3 (Kiss-o'-Death:
+      its code on the page), from 2026 on and below 2^31 (mksh); the time at receipt is the transmit time plus half the
+      delay less the server's own time, handed as "<epoch> <boot clock less the fraction> ntp" (`clock_from_ntp`, never
+      within 30 s of Home Assistant's handoff nor once the clock is Home Assistant's).  Root's `clock_set` takes the third
+      word, ignores "ntp" while `hassmic.clock.from` is `ha`, sets that property before `hassmic.clock.synced` (an older
+      main.sh reads "<at> ntp" as not understood: the page says root did not take it after 30 s).  Again every 6 h,
+      after a failure 15 s doubling to 30 min.  `clock_ha()` (Home Assistant's since boot) for the plugin index's
+      serials (`pi_clock`); `clock_synced()` (anyone's) for certificates and log stamps.  Page: `/api/state` `clock`
+      (`warn`: not set past 2 min after start, `HASSMIC_CLOCK_GRACE_MS`), a red callout on every page linking to
+      `#/system/internet_time`, the System page's card Time (Clock, the switch, Time server).  Tests:
+      `tests/fake_web_time.py` (a stand-in server on loopback, `HASSMIC_NTP_PORT`, root played through
+      `HASSMIC_CLOCK_FROM`; clock_set cut out of main.sh with stubs).  Not run on an Echo yet.
 - [x] Log viewer on the settings page (2026-10-06): `GET /api/log/0|1`, signed, tail of 2 MB of `boot.log` / `.1`,
       Sendspin pairing token blanked (signed is not encrypted: a sniffer reads the answer); filter, older part, download.
       Kiosk claims logged once a second at most (unauthenticated, and `boot.log` is on flash: /data, mmcblk0p16 ext4).
@@ -1477,7 +1622,9 @@ Run in this order. Each step says what it proves.
       request itself); then a scan, every channel first and at most every 10 min, the network's own channels (learnt
       from every scan: the stand-in for a neighbor report) in between, one a minute, then 2, 4 and every 5 min while none
       is found (one router far away has nothing to move to; a level of -9999 or 0 counts as none); a candidate 8 dB stronger
-      and at least -67 dBm, pinned, roamed, unpinned; a target that does not take within 5 s left alone 10 min; 60 s of
+      and at least -67 dBm, pinned, roamed, unpinned; a target that does not take within 5 s: pinned back to the old AP
+      and roamed there at once (issue #282, below), then unpinned, the target left alone 10 min (doubling to 1 h, a hold
+      per target, 8 kept); 60 s of
       quiet after any change.  A pin a killed netwatch left (`wifi/roam-pin`) goes at the next round; a network the
       owner pinned is left alone; the setting `wifi_roaming` (System page, on, exported) off: nothing but the record.
       Every change of AP said in boot.log (ours, the AP's, the supplicant's own after a lost link) and kept for the
@@ -1492,6 +1639,25 @@ Run in this order. Each step says what it proves.
       [ ] the BTM query against an access point that offers it: none here takes it on the IoT SSID (UniFi's "BSS
       Transition" off), so only its decision and the fake were run; the radar not tried (same driver family as biscuit).
       [ ] 802.11r on cannoli, whose driver takes an FT association: needs an FT network whose key we have.
+      Issue #282 (2026-12-01, radar, FRITZ!Box 7590 + 6490 Cable + FRITZ!Repeater 1200 AX, one SSID, WPA2-PSK only): every
+      authentication to the repeater (both bands, -63..-65 dBm, the Echo on the 6490 at -73..-79) timed out, by roam.sh and
+      by a manual `wpa_cli roam` alike.  roam.sh unpinned after its 5 s; wpa_supplicant went on to its own 10 s, then
+      Amazon's picker tried every BSS of the SSID strongest first, ASSOC-REJECT status 16 after 9-10 s each, until one
+      took: 43-65 s off the network, 44 % of pings lost, every 2.5 min (one hold for all: the repeater's other band was
+      the next target).  The boot's 74 s to Wi-Fi looks the same (the picker starts at the repeater).  Now: back to the
+      old BSS pinned at once (`rm_go ... back`: `roam`, or `reassociate` when there is no current network to roam from),
+      within 10 s or left to wpa_supplicant; holds per target.  The fake's `hang`.
+      [ ] the way back on a device (radar), and why the repeater never answers the Echo 2 (dmesg, `wpa_cli bss` asked).
+- [~] No IPv4 address after a boot: wifisvc never started DHCP (issue #289, 2026-12-01, a user's second-hand Dot 5,
+      once in about six power cycles, one unit of four).  wpa_supplicant COMPLETED at boot+31 s, `init.svc.dhcpcd-wlan0`
+      never set, wifisvc `running` for 5+ minutes, only SLAAC's IPv6 on wlan0; logd's chatty throttling dropped
+      wifisvc's lines, so why it skipped DHCP is unknown.  `setprop ctl.start dhcpcd-wlan0` by hand: a lease within a
+      second, netwatch stopped wifisvc, Home Assistant connected.  netwatch started wifisvc only when it was not
+      running, so a running but stuck one was never helped.  Fix (main.sh `dhcp_nudge`, the reporter's patch reworked):
+      the fourth look in a row on the network with no address and neither of init's dhcpcd services running starts
+      `dhcpcd-wlan0`, as wifisvc does at every boot (every Dot's firmware has the service); a fixed address then goes
+      the usual way (keep, once the address stopped wifisvc).  `tests/fake_web_wifi.py`.  Not yet seen fire on an Echo
+      (the reporter's four Dots run the patch: every boot since got its lease the normal way).
 - [~] Wi-Fi switch on the settings page (2026-10-07, asked: scan plus a name typed by hand, password before or after
       picking, back to the old network if the new one fails, warn about the new address). hassmic (puffin) may not talk
       to wpa_supplicant: `state/wifi-request` for root (`main.sh` ota_watch, every 2 s) -> `scripts/device/wifi.sh` in the
@@ -1527,6 +1693,14 @@ Run in this order. Each step says what it proves.
       wpa_supplicant restarts; wifi.sh then talks to the global one (`-g@android:wpa_wlan0 IFNAME=wlan0`, Android's
       way), checked on the Dot 2 with a scan and a failed switch. Not on a device: main.sh's dispatch and netwatch
       parts (an update brings them), the page in a real browser against the Echo.
+      IPv6 (issue #319, PR #320, 2026-12-08): on a network with router advertisements and DHCPv6 a Dot 5 went back
+      with "no address after 30 s" on its lease: `95-configured` (md5 the same on all ten models that have it) writes
+      `reason` at every event and `result`/`ipaddress` only at IPv4's (and STATIC), and `dhcp.wlan0.reason` read
+      BOUND6, REBOOT6, ROUTERADVERT after it (the contributor's Dot 5, 8349).  `online()` takes `*6|ROUTERADVERT`
+      beside the lease's own reasons (dhcpcd 6.8.2's IPv6 reasons all end in 6); freshness stays `result` (set to
+      `hassmic` before each start), the address and ARP.  `dhcpcd_static.sh` is dhcpcd with `-S` and no `-4`, so
+      `static_up()` takes them after STATIC too: by reading, not seen on a device.  Switch with REBOOT6 left: 7 s on
+      the Dot 5.  Fake: `reason_after_lease` per network, both ways (IPv6's taken; TIMEOUT, INFORM, NOCARRIER refused).
 - [x] Echos dropping out of each other's network (2026-10-07, seen on the settings page: the Echo Dot missing from
       the Echos list for seconds, then back). Watched from all three for 5 min: the Echo Dot heard both others' beacons
       every 30 s (max age 29 s), both others heard its beacons only every 90 s (max age 72/74 s, PEER_TTL_MS 75 s: out
@@ -2043,6 +2217,110 @@ Run in this order. Each step says what it proves.
       `*Uspd.tflite` models, no ultrasound section in AFE.cfg. A `mixer` record stream `ultraSound` exists (reports
       2000 Hz x 9 ch x 32 bit) but the HAL refuses it (`Could not open input stream -22`), and **mixer retries every 10 ms
       for ever after the client has gone** (35 % CPU, logd 18 %) until `stop mixer; start mixer`: do not open it.
+- [x] Ultrasound motion through Amazon's USPD (2026-12-06, PR #288 by Mongey; `ultrasound.c`): where the firmware has
+      the whole chain it is one client of `ace_sensorsd`: the virtual sensor "USPD" (stream 0x33), fed by
+      `libaspevents.so` in `ace_sensorsd`, `libUSPDCatalog.so`, `/system/etc/sensors/uspd_wifi_csi.json`, ultrasound in
+      the DSP firmware (`dsp_firmware.bin`; cannoli `dsp_cancheese.bin`).  In the firmware: laser, brownie, cannoli
+      (NS6575/8349).  Not donut, biscuit, radar (libasp's `LASP_CMD_SET_ULTRASOUND*` names and the udss configs only:
+      the entry above), checkers, crown, cronos, athena, cupcake.  Attaching and starting the stream switches
+      ultrasound on (openAsp); range and sensitivity by LIPC `com.doppler.lasp` (0..2 each, read back with
+      `lipc-get-prop`).  laser: the contributor's two Echos.  brownie (2026-12-06): sensor 1, `detected` 0x1/0x2 and
+      `clear` 0x0 within seconds of walking past, range Low read back as 0; no denial with brownie's stock rules
+      (data comes back over hassmic's own connection to `/dev/aipc/43/ss`, not by a connection into hassmic).
+      `ace_sensorsd` restarted by hand: our client went with it and nothing more came, the sensor stuck on its last
+      state; attaching again was refused (-27) while the library kept the dead client.  Now the library's disconnect
+      handler (`aceSensors_registerDisconnectHandler`, `int (*)(void)`, one per process) marks it, the worker deinits
+      the library and attaches anew.  The handler outlives deinit: cannoli, two restarts each after streaming was
+      back, both seen.  The first sensor list after a restart blocks ~21 s and fails (-1); the retry 5 s later
+      streams: ~26 s unknown a restart.  Where the handler cannot be registered (another one in the process first):
+      the library is reset every 6th failed start (30 s).  Starts that keep failing leave LASP's ENABLE 1 behind
+      until the setting goes off, then 0 (`asp_on`).  Stock's own clients do not recover: ledcontroller's ambient
+      light loops "Duplicate attach rejected" every 2 s until ledcontroller restarts (brownie's init one, cannoli's
+      root's `ledcontroller-hm`).  cannoli (2026-12-06): sensor 1, `detected` 0x1/0x2 and `clear` 0x0 about 30 s
+      after, LASP 1/range 2 read back, no denial with its stock rules.  Mute (cannoli's button, 2026-12-06): no
+      event for minutes after a `detected` (no `clear`): the front end hears nothing; the sensor would have stood on
+      "detected".  Now unknown while `core_muted()` (`ultrasound_mute` from `mute_update`, soft mute too: the
+      microphones are not ours to use then), events dropped, clear again once unmuted; the stream stays.
+      `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
+      (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
+      nothing).
+- [x] Ambient temperature through Amazon's atsd (2026-12-07, PR #287 by Mongey; `ambtemp.c`): atsd (init's, user
+      `ats`, at `sys.boot_completed`) reads the top board's TMP112 (2-004b) or AS6200 (2-0048), the thermistors and the
+      load every 15 s and runs `/system/etc/atsd/atsd_model.tflite`; hassmic is its client through
+      `libambienttemp.so` (AIPC service 204), as `libambtempsensor.so` in ace_sensorsd is (the "AMBTEMP" virtual
+      sensor, stream 0x0a, every 300 s: the contributor's first version used both, now atsd's own library only, so
+      ultrasound.c stays the one owner of the ace_sensors library, which it deinits after an ace_sensorsd restart).
+      From the library's code (laser): `ATS_RegisterClient(cbs, const double *threshold)` -2 NULL, -3 registered
+      already (one client a process), -4 no connection, `on_registered(status, id, double temp, accuracy)` called
+      before it returns; Deregister/GetCurrentTemperature -5 when not registered; Deregister closes the connection
+      only when its RPC worked (else `ats_rpc_deinit`, exported).  atsd's connection lost: the library's handler deinits
+      and registers again after 5 s with the callbacks it kept; if atsd is not back then, -5 from then on and the
+      worker registers again.  Echo 4 80f66d (2026-12-07, a trial of this build): registered, 24.3 °C, no denial
+      for atsd; `stop atsd`/`start atsd` (12 s): "server 204 is down", a poll in that time failed -21 (not -5), AIPC
+      connected again by itself and calls worked, but nothing registered us again (no on_registered, no callbacks):
+      the first answer after a failed call now registers anew (`ats_rpc_deinit`, register); a restart between two
+      polls is seen by no call, the 30 s polls carry on.  atsd restarted by hand starts from 0 °C and climbs 0.0625 °C
+      per 15 s cycle, accuracy 1 (1.3 °C after 5 min); after a reboot it reads `/data/atsd/snapshot` (22.6 °C at
+      boot+67 s; accuracy 0 until the clock is set, then 1): what atsd says is shown.  In the firmware: laser, cannoli (atsd, both libraries); donut, biscuit, radar, brownie
+      have `libambienttemp.so` without atsd: the feature goes by `/system/bin/atsd`.  laser: the contributor's two
+      Echos, 24.26 and 24.20 °C in Home Assistant, with `atsd` in laser's sepolicy connectto list (not checked whether
+      it is needed: the callbacks may come over hassmic's own connection, as ultrasound's do).  Echo Dot 5 fc66a9
+      (cannoli, 2026-12-07, a trial of this build, enforcing, no rule added): registered, 24.3 °C as atsd's log, no
+      denial.  Its `libambienttemp.so` is another build than laser's (atsd the same file) and acts otherwise on
+      `stop atsd`: a poll failed -1, the next -5 (the registration dropped), "registering again", -4 while atsd was
+      down, registered once it was back; atsd restarted by hand started from 0 °C and climbed ~0.22 °C a 15 s cycle
+      (accuracy 1); after a reboot 22.0 °C from the snapshot at boot+61 s, accuracy 0 at first.
+      `fake_ha_esphome_features.py` (HASSMIC_FAKE_AMBTEMP, a stand-in atsd) and `make unit-ambtemp` hold it on the PC.
+- [ ] Audio jack sensor (2026-12-07, PR #286 by Mongey; `jack.c`): whether a plug is in the 3.5 mm jack, as Home
+      Assistant's "Audio jack" (binary sensor, device class plug), setting `audio_jack` (Features, off by default: a new
+      entity nobody asked for otherwise; ESPHome only), on every model with a jack.  Every one of them has Amazon's
+      build of MediaTek's accessory detector (platform driver `Accdet_Driver`, strings of each boot image); the Echo Dot
+      5 has no jack and no such driver (only ASoC's generic jack code).  Three ways it tells, taken in this order:
+      the input device `ACCDET` with an insertion switch (laser and brownie, one kernel: events), else
+      `/sys/class/switch/h2w/state` (switch_dev_register in biscuit, radar, donut, cupcake, checkers, cronos, crown,
+      athena; 0 none, else the kind of plug; read every second), else `/sys/bus/platform/drivers/Accdet_Driver/
+      accdet_plugged` (all ten, the attribute every Dot's stock mixer reads; every second).  No board field: the kernel
+      says.  Measured: laser (Echo 4 80f66d, 2026-12-07, read only and a trial of this build): `ACCDET` is event0,
+      `SW=2080` (bits 7, SW_JACK_PHYSICAL_INSERT, and 13, SW_LINEIN_INSERT), `accdet_plugged` "0\n" (0664) without a
+      plug, `/sys/class/switch` has extcon0 only; the trial chose the input device and said "no plug"; a cable
+      in (19:34:40): "a plug in" at once, SW_JACK_PHYSICAL_INSERT set and SW_LINEIN_INSERT not (a plain plug; line in
+      is a mode stock's app chose), `accdet_plugged` 1, the kernel's "accdet_report_status jack PlugIn", and the stock
+      mixer by itself: AuxPluggedState 1, "EnableLineout", "ChangeOutput: to primary hal:lineout", OutputDeviceChanged
+      AUX (the sound to the jack as on stock, hassmic not asked); out (19:39:20): "no plug" at once, the mixer
+      "Disabling Lineout", back to the speaker.  The final build again: the input device, "no plug".
+      donut (Echo Dot 3 dd7b93) and checkers (Echo Show 5 fdd111), a cable in each, 2026-12-07: `ACCDET` has keys
+      only (`EV=3`, no switches: skipped), h2w 1 (0444), accdet_plugged 1 on the Dot 3 but 0 on the Show 5 (h2w first
+      for that reason too), the driver's folder with its device's link (`1001b000.accdet`, `soc:accdet@`); a trial
+      of this build on each took h2w and said "a plug in" at its start.  The contributor's two Echos listed it, "off".  donut: h2w said 1 with a plug in (2026-09, the speaker gain above).
+      The input device's state read whole (EVIOCGSW) at the start and after every batch of events, the device gone:
+      unknown, opened again every 5 s; a file unreadable: unknown, read again the next second.  `accdet_plugged` is a
+      driver attribute, there with the driver built in whether or not a jack is: taken only with a device bound
+      (a link in the driver's folder, `accdet` on the Echo 4).  The Echo Dot 5's ramdisk labels the h2w and
+      accdet_plugged paths (Amazon's shared policy) and its mixer names them, but its kernel has no accdet driver.  Where the input device has SW_JACK_PHYSICAL_INSERT
+      only that bit counts (line in is a mode, not known never to be set without a plug).  The contributor's first
+      version crashed under HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (bits, text, which source a kernel's files make it take,
+      the thread against the stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
+      Open: the other seven models (biscuit, radar, cupcake, cronos, crown, athena, brownie: which source each takes
+      is from strings; the Echo Dot 4 with a cable is not on the network); a plug out on the Dot 3 and the Show 5; the Echo
+      4's jack as line in (stock PuffinApp set that mode through AudioManager setAuxMode; nobody does here, so it
+      stays line out).
+- [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
+      (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
+      as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for
+      otherwise; ESPHome only: the poll starts with its link).  laser: the contributor's two Echos showed -64 and -67
+      dBm in Home Assistant; `193.` = -63 dBm while `iw` said -63 (5 GHz, 2026-11-26).  The Dot 2's driver words it the
+      same way (`199.` = -57, 2026-11-25, the roaming row).  One parser for both (`wifirssi_parse`; wifi.c's own went):
+      a level over 63 is the unsigned byte, under -127 or 0 and above no reading (MediaTek's 0 while not associated:
+      unknown, never 0 dBm).  Read every 10 s.  Home Assistant's recorder writes every state it is sent, so it gets the
+      mean of the last six readings (`wifirssi_mean`; held against one reading, a level swinging 3 dB either side
+      would be told every other reading; how much an Echo's level swings is not measured), told once it moved 3 dB, a
+      smaller move once a minute at most (a 9 dB step after a report within the minute: -3 at the second reading, -6
+      at the fourth, all 9 at the sixth; after a quiet minute: -2 at the first, -5, -8, and the last dB a minute after
+      that).  No reading twice in a row: unknown at once; a single one is passed over (a reassociation or a scan may
+      leave one; not seen yet).  Present wherever the kernel has the file: the `wlan0` row comes with the Wi-Fi driver,
+      which the Android models' framework may load after hassmic started.  `fake_ha_esphome_features.py`
+      (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS), `make unit-wifirssi`.  Not seen on an Echo yet: donut, cannoli,
+      brownie and the Android models' rows (the parser takes either form).
 - [x] Wi-Fi motion's hook lost with the driver (2026-11-13): an Echo Show 5 showed the sensor unknown for 37 h with
       `hassmic_rcpi4m` loaded: `/proc/hassmic_rcpi4m` AGE 134762780 ms, FRAMES frozen at 75444, and `wlan_mt76x8_sdio`
       newer than our module in `/proc/modules`: there Android's Wi-Fi HAL rmmods and insmods the driver on Wi-Fi off/on
@@ -2810,6 +3088,21 @@ Run in this order. Each step says what it proves.
       reads, calibration per unit; then `ring_frame`/`LED_FRAME` for them); the band of the Shows and the Echo
       Input's one LED are not part of it; a theme pack applied from Home Assistant (root's install, as Apply) asked
       about, not built.
+- [x] A ringing call answered by voice (issue #240, 2026-11-26): "<wake word>, answer" (and "pick up", "accept",
+      "abnehmen", "décroche", "contesta", "rispondi", "opnemen", "răspunde", ...: main.c `core_transcript`'s
+      `answers[]`, whole transcripts only, beside `hangups[]`) while `call_was` is ringing.  A phone's call (HFP)
+      always: Home Assistant answers those anyway.  A Drop In ("ask") and a plugin's call only with setting
+      `answer_by_voice` (Voice, page only, exported, off) and only in a run this Echo's own engine began (`run_source`
+      PLUGIN_REQ_WAKE_WORD and `core_local_wake`, from idle or cutting a reply: barge_src): a follow-up
+      (continue_conversation), start_conversation and -w remote's wake word are runs Home Assistant opens itself; the
+      transcript is Home Assistant's in every run, and the engine also hears what Home Assistant plays on the Echo
+      (docs/SECURITY.md: residual, the owner's choice).  A phone's in any run, a question back included.  Not
+      answered: the words go on to Home Assistant, the log says why (also when the call stopped ringing meanwhile).  Tests: fake_plugins_call
+      5b (off, a follow-up refused, answered), fake_ha_dropin (off, "Réponds !" on), fake_hfp ("Abnehmen." without the
+      setting).  Not done (the issue's second half, declined: docs/plugins.md 1, "a plugin in Home Assistant's place"):
+      spoken commands declared by plugins; Home Assistant's sentence triggers on a plugin's `ha.actions` do that.
+      Open: arbitration does not favour the ringing Echo, so "<wake word>, answer" said where another Echo wins the
+      round answers nothing; Wyoming never asks `core_transcript` (neither "hang up" nor "answer" there).
 - [~] Phone calls over Bluetooth, the Echo as hands-free unit (HFP 1.7 HF, CVSD; issue #233, 2026-11-25): hfp.c,
       scoaudio.c, cvsd.c, setting `bluetooth_calls` (off).  docs/re-hfp.md has where each chip puts the audio and every
       measurement.  No chip moves SCO data over HCI; the audio goes as stock's HAL has it: cannoli DL6/UL5 through
@@ -2851,7 +3144,51 @@ Run in this order. Each step says what it proves.
       link table not read) set from their firmware, never run; cupcake donut's path (its bootloader's GPIO table muxes
       the 2nd I2S, its device tree does not), never run; rejecting a waiting call from the Echo (AT+CHLD=0: none of
       its controls does it yet).
-- [ ] Other stock features without a Home Assistant counterpart yet (survey 2026-10-01): offline alarm clock and
+      A real phone (2026-11-25/26, a user's Echo Dot 5 with a Redmi 12C, issue #233): SLC with features 0xf67, mSBC,
+      downlink clean (e.g. 4831 frames in, 4827 played, 0 lost, 0 late); the uplink (micAsr, the call's gain and gate)
+      heard but quiet from across the room, clearly better at 30 cm, WhatsApp worse than a cellular call; noise
+      reduction made no difference (it is the pipeline's, not the call's).  Talker -50..-58 dBFS in micAsr at a
+      normal distance, at NEAR_MIN_DB.  Then (2026-11-26): cannoli `call_mic` 2 (offered, micAsr by default: from
+      the firmware only, stock's libpjmedia-audiodev.so plays Voip and records micHfp as on donut and biscuit, and
+      its AFE.cfg "Voice" path is biscuit's: AEC, Frequency Masking RES, the same NR and CNG, FB AGC -23 dBFS, +20
+      constant, +12 at most, 16 kHz mono); "Call microphone" moved to the Voice page's Calls card and shown with Drop
+      In or HFP on (it was a child of Drop In: hidden without it); a `call: sent ...` line at every call's end
+      (microphone, talk share, level in/out, gain, unducked share).  An Android TV box (Mi Box, Android 14) paired
+      as a music source connected for calls first and kept the phone out: a phone (class of device major 0x02) now
+      takes the place from a gateway that is no phone and has no call (fake_hfp.py "two gateways").  Seen in the same
+      log: calls the user took for incoming came as callsetup 2/3 (the phone's own "outgoing"), no RING or +CLIP:
+      asked.  The same user then built `call_mic = 1` on cannoli and measured it (HASSMIC_DROPIN_TRACE, WhatsApp and
+      cellular): micHfp never stalled; speech -10..-30 dBFS (micAsr -50..-58), the room between words -88; a count at
+      30 cm, 1.5 m, 3 m: -27, -28, -29 dBFS median, all past the gate after the first second; the far end "a huge
+      difference".  cannoli `call_mic` 1 since.  Left: call.c's echo suppressor on micHfp.  The far end plays at
+      -6..-10 dBFS, micHfp's AGC brings speech near that, so a reply's first DOUBLE_TALK_N frames were learnt as echo,
+      `es_c` reached its 0 dB cap within seconds and no reply passed as double talk again; with the hold falling
+      20 dB/s, speech within 1 s of the far end went out at full level 7..36 %, 1-2.5 s 68..86 %, later 96..100 %.  Now
+      on micHfp where measured (`board.call_echo_cap_db` -30 on the Dots): `es_c` capped at -30 after 2 s, double talk after 2 frames, the hold falling 50 dB/s; unmeasured models keep micAsr's tuning.
+      `make unit-call` H1 (the user's pattern: 0 of 154 reply frames at full level before, 144 after) and H2 (an echo
+      28 dB under the playback left in micHfp stays ducked).  radar `call_mic` 2 (offered from its firmware: stock's
+      pjmedia records micHfp, AFE.cfg's "Voice" path VAEC + Lite RES, AGC -26).  The Shows and the Echo Input the way
+      their stock calls do it (static, docs/re-checkers.md "Calls"): MODE_IN_COMMUNICATION (media.audio_policy
+      setPhoneState, 3 on Android 7, 4 on 9), the call on the music stream (stock's voice stream has another volume
+      curve: speaker -24..0 dB against music's -58..0, Show 5), the recorder on VOICE_COMMUNICATION
+      (the HAL's libasp "Voice" pipeline), board `call_mic` 2 on checkers, cronos, crown, athena, cupcake.  Beside
+      the assistant's as stock's: Fire OS's policy lets a second recorder start only beside HOTWORD/2999/3000, so
+      the assistant's records HOTWORD while Amazon's call processing is chosen (the firmware's android::AudioRecord
+      by dlsym on SDK 25, OpenSL ES preset 6 on athena); where that fails, VOICE_RECOGNITION and the one recorder
+      switched for the call.  On the user's Show 5 (2026-11-26, a Drop In to a Dot 3, nobody talking): HOTWORD
+      capture 6 s in 6 s at the room's -62 dBFS (a read that does not wait answers WOULD_BLOCK: fixed after the first
+      try took it for an error and fell back), setPhoneState status 0 both ways, the VOICE_COMMUNICATION recorder
+      beside it carried 96 % of the call while the HOTWORD capture went on (5 s in 5 s), 0 frames missing.  Open: a
+      talker's levels and the wake word on HOTWORD.  Then (same day, the maintainer: "no reason to ever disable
+      it"): the setting `call_mic` removed (settings.c `retired`: an export's or config's line read without a word),
+      Amazon's call processing on every model that has it, `board.call_mic` 1 on radar and the Android five.
+      HOTWORD only for a call (`hot_for_call`, callmic_open to _close: a review's point, an Echo that makes no calls
+      records as before); on the Show 5 the switch at a call's start ~80 ms, both recorders, back after.  Reviewed in
+      22 rounds (code-review high); the last ones' findings were edge cases, most in the HTTPS client of #236.  Left
+      open from them: http.c tries a name's addresses one after another with the whole connect_s each (libcurl's happy
+      eyeballs tried IPv4 ~200 ms after IPv6), so a network with broken IPv6 waits or fails; the capture thread's
+      fatal end waits in main()'s accept() until a client comes (before this work too).  Open: a talker's levels and the wake word during a
+      call on a Show; radar, cronos, crown, athena, cupcake never run. (survey 2026-10-01): offline alarm clock and
       reminders (HA has timers only).
       Not worth mapping: Matter (`ace_chip_service`), Sidewalk/BLE mesh, calling outside the house (`commsd`), stereo pairs.
 - [~] Calls with Amazon's call microphone (2026-11-13, Echo Dot 3): a user's calls from a Dot 3 sounded dull and full of
@@ -3016,6 +3353,45 @@ Run in this order. Each step says what it proves.
       the blueprint with real Echos (it ran in a real HA against PC Echos, above), and whether 2 s is enough over a
       busy Wi-Fi for "calling" to reach HA (the blueprint then tries the second action name only where it differs:
       never on an Echo with its own name).
+- [x] Updates that installed and never ran (issues #251, #258, 2026-11-28; an Echo Dot 2): hassmic 2026.11.18.004106
+      (d712099) ran under main.sh of the update 2026.11.26.214508, `== factory copy: the self test that passed was
+      another build's than the installed update`, and an online update to the same beta again installed ("OK") and
+      came back as 2026.11.18.  Cause: a test binary in `/data/local/hassmic/hassmic` (scripts/deploy.sh; the guided
+      setup's network step, whose install step removes it: a setup left after that step, or deploy.sh run on an
+      installed Echo), which main.sh runs in place of any installed copy, for good.  Now (main.sh "trial") an update's
+      install removes it (ota_watch, `trial_drop`), and every start of either service removes it once the installed
+      update is another than the one deploy.sh wrote into `hassmic.over` beside it (no clock: a Dot's is the PC's or
+      a default until Home Assistant sets it; a review of 88818d2 found the first version, by change times alone,
+      removing a fresh test build pushed before that); without the mark (the Echos left so) its change time against
+      the VERSION of the copy that would run (adb push sets the modification time from the PC, never the change time;
+      no stat or no VERSION: kept).  The satellite loop moves one that exits 5 times within 20 s each to `hassmic.failed`
+      (the factory copy fallback ran it too) and falls back to the copy when an install took it away under it; the factory copy's
+      messages name it while it runs; deploy.sh says it on an installed Echo, by adb's output (Fire OS 5's adbd
+      answers 0 whatever the status; the first version also ended deploy.sh with 1 on an Echo not installed yet,
+      which failed the setup's network step).  An Echo in that state heals at the first update that brings this: the
+      old main.sh installs it, the new one's starts drop the binary.  `make unit-trial` (a stand-in stat); the block
+      and deploy.sh's adb line on the Dot 2's own mksh, toybox and adbd.
+
+- [~] Servers that stop listening (issue #241, 2026-11-26; an Echo Dot 2 on 2026.11.18): the satellite went
+      unavailable ~7 times a day at the same wall-clock times (05:15, 14:21, 14:30 local: something on the network or
+      Fire OS's side, not uptime), Home Assistant's reconnect refused (`[Errno 111]`) in the same millisecond, and
+      sometimes for hours, while hassmic ran on: settings page answering, mDNS announced again, the wake word heard
+      ("no Home Assistant link, nothing started").  Each time `client disconnected (0 left)`, then within ~15 ms
+      `micAsr delivers nothing (status 112)` and a reopen.  Found in the code: every accept loop (ESPHome in main.c,
+      web.c, sendspin.c, ota.c) ended at the first accept() error without a word; Linux hands a queued connection's
+      own failure out through accept() (ECONNABORTED, EHOSTUNREACH, ...: accept(2) says to retry), and a listener shut
+      down or destroyed answers EINVAL.  ESPHome's loop then ran main()'s end, whose `cap_close()` closes the capture
+      while the capture thread still reads it (whether that is the reopen seen right after the link: not shown).  Now `netio.h` `net_accept_kept`: such errors are said (once in 10 s) and the loop goes
+      on; EINVAL, EBADF, ENOTSOCK open a new listener on the port, also where the first listen at start failed (web,
+      Sendspin, push port; ESPHome still ends then, root restarts it) (`make unit-netio`).
+      Not shown: that this is #241.  main()'s end returns, and root's loop restarts hassmic 3 s later
+      (`hassmic exited rc=1, restart in 3 s`, main.sh; no `== satellite start`, which only the service's start says).
+      Hours of refusal by this path need main()'s end to hang as well (`cap_close()`'s `MixerClose` against the capture
+      thread's own reopen of the same handle is the candidate) and the listener to have stopped listening (a refusal,
+      not a timeout: a listener nobody accepts from fills its queue and drops SYNs).  Asked of the reporter: `hassmic
+      exited` in boot.log, `/proc/net/tcp` for a LISTEN on :65C5 and the main thread's wchan in the dead state.  Not
+      changed: `micAsr rate=4294967295` after a reopen is no sign of a dead stream (it shows on working starts, donut
+      and cannoli above).  What closes the link at those times is not known.
 - [~] A new IP address (2026-10-11, GitHub issue #17: new addresses from the router, Home Assistant lost the Echos
       until a power cycle, "sometimes it takes 2"). Home Assistant's ESPHome config flow moves an entry to the address
       in an mDNS announcement only while the entry is not connected (`config_flow.py`
@@ -3071,6 +3447,45 @@ Run in this order. Each step says what it proves.
       CA-signed certificate, self-signed refused, taken with the setting off (persisted), unreachable reports failure.
       Device (biscuit, 2026-10-13, announcements over its ESPHome API): raw.githubusercontent.com MP3 with checks on
       played; a self-signed server refused (curl 60), played with `https_verify=off`.  Open: a real HA over HTTPS.
+      (Since issue #236, below: no longer libcurl, the same behaviour on http.c and tls.c.)
+- [~] TLS 1.3 (issue #236, 2026-11-26; HA's SSL profile "Modern v6", TLS 1.3 alone: "SSL connect error" for every
+      reply's audio, "Intermediate v6" worked).  Every firmware's libcurl runs on its Android's BoringSSL: libssl.so of
+      donut, biscuit, radar, cannoli, checkers, cronos, crown, cupcake (Android 7, libcurl 7.50.1) has no TLS 1.3 code
+      at all, athena's (Android 9, libcurl 7.58) only the drafts (`SSL_set_tls13_variant`, `SSL_is_draft_downgrade`).
+      Every TLS user of hassmic's was exposed the same way where the server is the owner's: media (HA), online updates
+      from an update server of the owner's and the plugin index's site (Sources, #175); GitHub, github.io and Amazon
+      still offer 1.2.  Now hassmic's own: mbedTLS 3.6.8 LTS (`src/third_party/mbedtls`, `tools/mbedtls-vendor.sh`:
+      55 library files and 131 headers of the release, unchanged; `hassmic_config.h`: a TLS 1.2/1.3 client, ECDHE,
+      AES-GCM and ChaCha20-Poly1305, RSA (PKCS#1 v1.5 and PSS) and ECDSA, X25519/P-256/P-384/P-521, the kernel's
+      randomness for TLS and PSA alike), `tls.c` (non-blocking under a lock per connection: ws.c's reader and writers
+      share one; an address's certificate checked against its IP entries after the handshake, no SNI for it, RFC
+      6066), `http.c` (one HTTP/1.1 client: GET/POST, the caller's headers, redirects HTTPS-only where asked and none of
+      the caller's headers to another origin (7.50.1 sent Amazon's token along), Content-Length, chunks or the end,
+      connect/total times and the low speed limit as a moving window, a stop within 250 ms, `.local` by our mDNS,
+      `net_socket` or a plain socket), and https.c, update.c (with plugin_fetch.c), davs.c and mass.c on them;
+      `fwcurl.c` gone, no libcurl loaded.  Music Assistant over `wss://`/`https://` while at it (a proxy in front of it;
+      port 443 unless named; certificate as `https_verify`; the token pinned to the address, http:// and https:// two).
+      Missed at first: without `MBEDTLS_X509_RSASSA_PSS_SUPPORT` the ClientHello offers no `rsa_pss_rsae_*`, which
+      TLS 1.3 needs for RSA certificates: GitHub's release-assets CDN (RSA) answered with an unreadable record.
+      CAs: the firmware's folder, as before (donut and athena: 136 and 135 roots, ISRG X1, USERTrust, DigiCert G2,
+      Amazon's; parsed once at the first check, ~420 kB kept); a chain to a newer root fails as it did with
+      BoringSSL (1.1.1.1's SSL.com ECC root).  Cost: hassmic for donut +336 kB stripped (2.52 -> 2.85 MB).
+      Tests: `make unit-http` (58 cases under ASan/UBSan: TLS 1.3 and 1.2 alone with ECDSA and RSA, certificates for
+      a name, an address, another name, run out, self-signed, bodies, redirects, headers to another origin, POST,
+      the times, stops, refused addresses); fake_ha_esphome (HTTPS_PORT TLS 1.3 alone, a TLS 1.2-only server
+      beside it); fake_ma_api (wss:// with TLS 1.3 alone: session, login and images over TLS, a self-signed proxy
+      refused, back to ws://).  Against the real servers from the PC with the donut's and athena's CA folders:
+      api.github.com, the release-assets CDN, gamer92000.github.io, api.amazon.com, letsencrypt.org; the ARM build
+      under qemu-arm (TLS 1.3 and 1.2 against the PC's servers, ECDSA and RSA-PSS chains of GitHub's).
+      A review (two rounds) found: a write cut by its timeout sent again from the start; the reader flushing a
+      writer's pending record, which the writer then sent twice (and, after a failed write, credited to the next,
+      shorter one: a heap read sent to the server); time in the reader's callback counted as the server's silence; a
+      long Location followed cut; an address's certificate without serverAuth taken; a 307 taking Amazon's body to
+      another server.  All fixed (tls.c `wpend`/`wptr`, ws.c ends a connection after a frame not sent whole), each with
+      a case in `unit-http` (client-only certificates, a 3000-byte Location, a cross-origin 307, a reader that waits
+      3 s, 3 MB POSTed to a server that reads late).
+      Open: on an Echo, Amazon's login and download (davs.c) with the new client, an online update, a real HA on
+      "Modern".
 - [x] Frozen at the first wake word after 18.6 h (2026-10-13, GitHub issue #31; Echo Dot 3 on 2026.10.12.210015, up
       ~24 h): wake word, wake sound, listening ring, then nothing; buttons dead (action logged, not acted on), no
       pipeline timeout, power cycle needed. HA ran a whole pipeline meanwhile. The log's last hassmic lines: `whisper:
@@ -3515,6 +3930,28 @@ Run in this order. Each step says what it proves.
       (no "capture held up" line, the front end's ms); which model the reporter has (the code path cited is the
       Shows'); the Dots' mixer queue depth behind `MixerGetBufRec` is unknown, their 150 ms read may have lost audio
       too.
+- [~] Noise reduction lost audio after the wake word (2026-11-29, GitHub issue #261; Echo Dot 2 on a build of
+      2026.11.24 with a recorder of micRaw beside micAsr, microWakeWord, "Wake word in the request" on).  micRaw minus
+      micAsr over one request: 0, -256, 0 samples with noise reduction off, 2048, 3072, 1792 (128, 192, 112 ms) with
+      High; the envelopes line up until ~0.4 s after the word's end, then micAsr jumps ahead by 100-140 ms; follow-ups
+      (no replay) lost nothing.  The capture thread did RNNoise's warm-up (1 s of the ring) and the replay (from 100 ms
+      ahead of the word: mww's begin = end - 1 s, plus the tail) in one block: ~2.1-2.6 s of audio at 1.8 ms a 10 ms
+      frame (the Dot's 2755 ms for 15.1 s) = ~0.4 s, past what the mixer queues behind `MixerGetBufRec` (unknown, issue
+      #77 said so: by this ~0.25-0.3 s), which drops the rest.  Now (`tx_pump`): with a local wake word every sample
+      for the pipeline goes from the ring through one cursor (`tx_pos`; the warm-up `warm_pos`/`warm_end` first,
+      `mic_begin` sets it), as far as a token bucket of the capture thread's time allows (half of each block's time,
+      `TX_BURST_NS` 50 ms banked, measured by the monotonic clock: the mixer drains by it); the rest in the next blocks,
+      the live stream behind it in the ring (4 s).  On the Dot 2 that is 2.75 times real time, ~1.5 s to catch up
+      ("mic: the ring's audio caught up with the live stream after N ms"); pieces of 1024 from the stream's start as
+      before (the share stops between pieces only), so a PC sends what it did; without noise reduction no share (cheap,
+      all at once as before: a held-up CI runner split no replay); the debt no deeper than a burst (a blocking TCP
+      write is no work to pay back); past `TX_FAR` 3 s behind (a request starts up to ~2.6 s behind) the whole
+      block's time, said once a run; the pump stops at micend's end.  -w remote (no ring) as before.  Any
+      block the capture thread took 100 ms or more for is said (`CAP_HELD_MS`, a line a second: "capture: a block took
+      N ms to handle"); the mixer says nothing when it drops.  Test: fake_ha_esphome_timers.py with
+      `HASSMIC_FAKE_DENOISE_US=1800` (the Dot 2's cost slept per frame) and the wake word in the request: 326 ms in
+      one block before, under 150 after.  Open (device): the line on the reporter's Dot 2 and micRaw - micAsr again;
+      how long the catch-up takes there; the mixer's queue depth.
 - [x] Wake word turns that hear nothing (2026-10-19, GitHub issue #48; two Dot 2 on 2026.10.17.151309: 4
       `stt-no-text-recognized` in 5 days, each with `anim_start_error_short`).  That code (HA's STT returned no text)
       now goes to `core_no_speech`: the run ends as after RUN_END, no error ring, whoever started it (wake word,
@@ -3563,9 +4000,15 @@ Run in this order. Each step says what it proves.
 - [ ] A volume curve of its own for every model (2026-11-06; even volume steps lean on it as separate volumes do).
       `board.volume_curve` is required now: each board.c names one, `board_vol_dot2` (volcurve.c, measured on the Dot 2)
       standing in where none is measured, and `make unit-volcurve` prints a `todo` line per such model;
-      devices/README.md "Volume curve" makes it part of porting.  Measured: biscuit (2026-10-17), checkers (2026-10-27).
-      Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena, cupcake
-      (tools/vol-curve.py; cupcake through a speaker on its line out).
+      devices/README.md "Volume curve" makes it part of porting.  Measured: biscuit (2026-10-17), checkers (2026-10-27),
+      laser (2026-11-28), brownie (2026-12-06, one unit, through the speaker in its own micRaw: volcurve.c).
+      Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
+      (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
+      hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
+      Its output plateaus from ~80 up (within ~3 dB, peaking near 90 with libasp's top-end boost), flattened to
+      monotonic in board_vol_laser.
 - [x] Volumes per kind of audio (GitHub issue #32: several Dot 3 and a Dot 2; one volume for media and one for the
       assistant, the wake sound on a slider of its own).  Built 2026-10-17, after two tries the owner rejected.
       First: categories linked to the main volume with offsets (replies in volume points, sounds in dB under it,
@@ -3703,7 +4146,27 @@ Run in this order. Each step says what it proves.
       pair in the middle, never turned), Apply without root (`ring_designs_live`), the band's patterns as files for
       the page (`ring_stock`), the page's band drawing and designer; `hassmic_assist_NN` in cyan on the band.
       `ring_band_test.c` (with ringdesign.c), the page checked in headless Chromium on the PC build, the build on the
-      tester's Show (self test, factory copy).
+      tester's Show (self test, factory copy).  Smooth band (2026-11-18, an Echo Show 8 1st gen): the slots' blend is a
+      smoothstep over the whole gap (was the middle 40 %, which read as twelve blocks), the patterns that are not one
+      colour everywhere are drawn per pixel (`render_px`: listening's core follows the talker's level, thinking is two
+      glows at 1.7 s and 2.3 s, the volume bar has a soft end), every pixel eases over 40 ms (`SMOOTH_MS`), and
+      frames go out on a 60 Hz grid (was a 33 ms wait after each frame: ~30 and uneven).  Stock draws only listening,
+      thinking, mic off and calls on the band (Lottie, docs/re-checkers.md): its shapes were not read, so these are
+      our own; speeds, widths and the 40 ms are guesses.  `ring_band_test.c` waits for the fade (250 ms), the
+      page's band drawing still matches pixel for pixel (`band_map_test.py`).  Looks right on the Show 8 (owner).
+      Merged (2026-11-28) with three fixes: thinking's bright glow vanished after 4 to 6 s (`glow`'s wrap by
+      `fmodf`, negative once its centre passed u + 2.5; `ring_band_test.c` now checks it after 6 s), a plugin's
+      "wait" (main's, after the PR's base) drawn per pixel too (`seg_px`), and a frame woken early eases by the
+      time it was, not a whole frame.  After review: the easing and the talker's loudness in time, not per frame
+      (a moving band's frame counts the time it took, up to 100 ms: a Show that cannot keep 60 fades as fast; the
+      loudness was tuned per frame at 30 and rose twice as fast at 60), listening's intro shows the loop's own
+      picture (no step at 500 ms) and its core starts from quiet at each request, the end dark at 600 ms, the
+      timer a standing wave in draw()'s phase and colours, the incoming call's pairs as draw()'s, `eased` from the
+      wanted picture when a renderer starts, still patterns (mute, the volume bar) no longer drawn 60 times a
+      second (and a change that comes while a still band draws is not lost: `changes`); the played-once design's
+      check takes white within 0xf0 (exact white lands at ~250 ms of its 300).  Open: the 60 fps on the Show 5s
+      (checkers, cronos) and the Show 8 2nd gen (athena), the CPU and the screen UI's load at twice the frames
+      while listening and thinking; not measured.
       Screen UI (2026-10-14): not one frontend for everyone, a small fallback of our own and any app beside it.
       `src/ui/` (scene.c: face, music, switcher as a display list diffed per frame into one dirty rectangle; gfx.c:
       anti-aliased boxes and polygons by distance, fills inside; android.c: JNI) as libhmui.so, loaded by
@@ -3753,6 +4216,17 @@ Run in this order. Each step says what it proves.
       only at the next getTasks poll), so the last frame now stays until the app is in front.  Not yet on the device:
       the rest of this round (the drawer over an app, the screenshot's orientation, a fling with a real finger, image decoding
       off the UI thread, goToSleep/wakeUp, a real MA token).
+      Party tab (2026-11-29, PC only): Music Assistant's Party plugin (stable's `providers/party`, read: `party/url`
+      registered with scope providers read, null while guest access is off; `party/config` its party_name, qr_text,
+      anti_burn_in; the join URL `<external url|base url>/?join=<code>`, or app.music-assistant.io's with remote access;
+      no event for either, so asked: at login, as the music pages open and once a minute there, every 10 s on the tab,
+      at once on `providers_updated`, at most every 10 min where the command is unknown).  A sixth rail tab only while
+      there is an address; the code by Nayuki's qrcodegen 1.8.0 (MIT, vendored unchanged; NOTICE's part for the Shows),
+      low error correction boosted, whole pixels a module (the Show 5, 470 rows: 11 px, version 3 for a 40-byte address); "keep 1"
+      holds the screen on as timers do (ring_band.c's HOLD_MS).  ui_test.c: the image module for module against
+      qrcodegen and in the frame; fake_ma_api.py: the lines, nothing logged of the code, no plugin, too long;
+      uishot's music_party decoded by zxing-cpp.  Not yet: a real Music Assistant with the plugin, a phone scanning
+      the Show's screen.
       Open items, one list: docs/re-checkers.md "What a port needs".
 - [~] Echo Show 8 1st gen (`crown`, 2026-10-13; `docs/re-crown.md`). Same platform as checkers: MT8163, Android 7.1.2,
       kernel 4.9.77, RT5616, gating latch, MT7668; Fire OS 6.5.7.0 NS6570 (6074). `libpryon.so` 2.41 (newer than the
@@ -3889,6 +4363,21 @@ Run in this order. Each step says what it proves.
       apelul", "încheie apelul".  Blueprint: ro sentences and replies.  Checked on the PC: `ui_test` (each language's
       date, cut at the end, `lg`), `fake_screen_words.py` (`lg`), `fake_ha_dropin.py` ("Închide apelul!"),
       `blueprint_dropin.py` (ro-RO).  Open: seen on an Echo; the page and the screen's other words stay English.
+      Spanish-speaking America (2026-11-21): once the country came from HA's home location, an Echo in Buenos Aires
+      had its real zone, America/Argentina/Buenos_Aires, and that fell into "America/": an "Alexa" said in Spanish
+      aligned with English sounds (before, America/Araguaina had given pt-BR, skipped, and the word's own es-MX by
+      luck; a Dot 3 there, 2026-11-20: `alexa-es-MX aligned by .../alexa-es-MX.wa`).  `speech_locale` now names
+      Argentina (its folder), Bolivia, Chile, Colombia, Costa Rica, Cuba, the Dominican Republic, Ecuador, El
+      Salvador, Guatemala, Honduras, Nicaragua, Panama, Paraguay, Peru, Uruguay and Venezuela: es-MX, Latin American
+      Spanish (seseo; the aligner has only es-MX and es-ES).  Over every zone of tzdata 35 change, all of these (13
+      Argentina's); Spanish picked on the page there takes es-MX too (the zone's variety).  `fake_ha_wakealign.py`
+      (Buenos Aires on Automatic, Madrid and Bogota with es picked) and `fake_screen_words.py` (Buenos Aires: lg es)
+      fail on the code before.  The review (2026-11-29) added what still fell into "America/" or nowhere: every
+      other zone.tab line of those countries and Mexico (Mazatlan, Hermosillo, Bahia_Banderas, Matamoros, Ojinaga,
+      Ciudad_Juarez; Chile's Coyhaique, tzdata 2025b), Puerto Rico (Spanish at home for most), the old names linked to
+      them (America/Buenos_Aires, Cordoba, ..., Ensenada, Santa_Isabel, Mexico/: a zone set on the Echo is kept by
+      its name), and Spain's Africa/Ceuta (es-ES, missing since the table began).  `fake_screen_words.py`:
+      Bahia_Banderas is now Mexico's es (still never Brazil's pt by prefix), America/Chicago the "America/" case.
 - [~] Echo Show 5 2nd gen (`cronos`, 2026-10-26; `docs/re-cronos.md`).  checkers' platform and its pinned build: Fire OS
       6574.1 NS65741/8149 (same `ro.build.version.incremental`, cronos' own image), kernel 4.9.77 (20 config lines from
       checkers', 74 from crown's), `libpryon.so` byte-identical to checkers', stubs identical in symbols and order,
@@ -3947,8 +4436,16 @@ Run in this order. Each step says what it proves.
       Speaker: the TAS5805m's digital volume (control 84, 0..158, 100 at boot, no dB table).  Listened to with music at full
       volume: 115, 120 and 122 clean on a radio stream, 130 distorted, a rap track's bass clipped at 122, so
       `speaker_gain_limit` 118 and `speaker_gain_steps` 2 (0.5 dB assumed) = up to +9 dB.  The audio HAL did not rewrite it
-      after a voice reply or at a change of the setting.  Sounds: a cold output = ~575 ms until the HAL pulls the first
-      buffer (the amplifier unmuting) + the lead-in (`board.cold_lead_ms`: 350, as crown).
+      after a voice reply or at a change of the setting.  Sounds (updated 2026-11-29): the ~575-635 ms delay before the
+      first callback was not the TAS5805m unmute (which wakes from deep sleep in ~60 ms and unmutes in ~78 ms;
+      `AudioALSAStreamOut::open()` finishes at ~103 ms), but OpenSL ES defaulting to `AUDIO_OUTPUT_FLAG_FAST` and
+      `AudioTrack` blocking ~633 ms waiting for `SchedulingPolicyService` priority boost (`avc: denied { setsched }`
+      from `system_server` to `su`) on every `s_open()` (cold or warm).  `SL_ANDROID_PERFORMANCE_NONE` in
+      `audio_android.c` and `slplay.c` drops first-callback latency to 4 ms cold / 13 ms warm (and works over OTA);
+      `devices/athena/sepolicy.rules` also grants `setsched`.  Measured acoustically with `tools/cold-lead.py`
+      (2026-12-04, USB mic, 4/8/15/30 s waits after TAS5805m deep sleep): 0 ms lead-in lost 4/2/0/0 ms (`dmesg`:
+      TAS5805m unmutes ~89 ms before `mtk_pcm_I2S0dl1_start`), and cold HAL open takes 93-110 ms (+ 85 ms = ~195 ms,
+      under `earsup.c`'s 400 ms `D_MAX`), so `board.cold_lead_ms = -1` drops the 350 ms silence lead-in too.
       Mute button: `gpio-privacy` reports the latch 1.23/1.29 s after a press that mutes, 0.28 s unmuting
       (`enable-gpio-toggle-duration` 1000 ms); `board.privacy_button` (`gpio-privacy-button`, not grabbed) shows the press at
       once, the latch confirms it within `privacy_settle_ms` (2000) or it is taken back (`buttons_privacy_test`).
@@ -4264,6 +4761,21 @@ Run in this order. Each step says what it proves.
       dex looked through too).  cronos, crown, cupcake: setting and both broadcasts; athena's receiver has no
       SET_ENABLENETBOUNCE (mEnableNetBounce only from its config): setting and SET_ENABLEWIFIDIAGS.  **Open:** a day's
       run on each of them.
+- [x] Echo Input: Amazon's memory guardrail killed system_server every ~32 min (2026-12-02, issue #251, found by a
+      user from logcat on two Echo Inputs).  `perfrecoveryd`'s `perfrecoveryd_memory_guardrail.json`: system_server
+      soft limit 75000 kB (hard 128000); their system_server at 79600-81900 kB PSS (am_pss and the daemon's own
+      readings, ~4 h) from ~5 min after its start, level within a cycle.  The guardrail check (1800 s) queues it "to
+      kill on device idle"; Perfrecoveryd Helper then logs "No user activity for at least 15 mins" (Last User Activity
+      Elapsed Time ~1920000 ms, the time since system_server started: without Alexa nothing is user activity) and
+      SIGTERM follows within a second.  WifiService is in system_server: ~13 s from the kill to Wi-Fi connected, every
+      cycle.  `stop perfrecoveryd` by hand: no drops since (theirs).  Fix: device.conf `MEMGUARD_SERVICES=perfrecoveryd`
+      on every Android model, stopped by `lockdown.sh` with the cloud daemons (init's `class main`, never restarted
+      after a `stop`).  The Shows' lists (from their firmware) hold system_server too, 115000 kB on checkers and
+      cronos, 200000 kB on crown and athena, and `ndroid.systemui` (40000-54000), checkers' and cronos' `keystore`
+      (22000): what is left of each list once Alexa's apps are gone is what a satellite needs, and always idle, so
+      whether a Show is over today (not read on one) only decides when.  Lost: its reboot on critical memory pressure
+      (>= 7 days up, 15 min idle); lmkd stays.  The Dots' lists name only Alexa's daemons and wifisvc, which we
+      stop: they keep it.  **Open:** a day's run on a Show and an Echo Input with it stopped.
 - [x] Android models: captive portal DNS lookups (2026-11-17, issue #189).  A Show's owner saw DNS queries for
       mmechocaptiveportal.com and fireoscaptiveportal.com reach 8.8.8.8 (a resolver DHCP named, so the lock admits port
       53 to it) over and over, with no TCP after them.  Source from the firmware: boot-fosframework's
@@ -4369,6 +4881,37 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+- [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
+      arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
+      it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at
+      once on CI's four cores, `unit`'s compiles among them (228 s of the run's 278).  Now `unit` has a runner of its
+      own (the `test` job's matrix `part: [tests, unit]`, `tests/run.py --skip unit`).  Each failure's cause:
+      `fake_web_wifi.py` polled root's switch 200 times (~10 s; root's stand-ins are programs of their own, still
+      "applying" there in all three CI failures) and root then looked for the connection 8 times while the test saw
+      "waiting" only through the page (by the clock now, 120 s, and `WIFI_REACH_SECS` 600 where it is meant to
+      connect); `fake_radio.py` blocked its own event loop with the page's calls while zbair, zigbeed's RCP, runs on
+      it: zigbeed waited for spinel answers, radio.c's 3 s on its control socket said `up: false` (the calls in
+      threads now; reproduced with zbair slowed 0.15 s a read); `fake_ha_arbitration_duck.py` counted playback over a
+      fixed 4 s from the command while the media began 1.06 s late (waits for 3 s played now); `fake_improv.py` read
+      the log before clock.c's reader had written the line (waits 3 s for it), and its controller's one queue of
+      replies for every link let a leftover pass as a new phone's answer (a handle per link, replies matched by
+      opcode); screen-9 was hassmic's own: a "ready" read while the writer waited on a full pipe (the setup band fills
+      64 kB in ~0.3 s) left `ready_at` 0, so its hang counted as a start that failed: given up after 8, not 3
+      (screen.c takes it after the write; `fake_screen.py`'s hung UI says "ready" a second late at its second start,
+      8 hung on the old code).  Locally: the seven touched tests, `tests/run.py --skip unit` 68 of 68, `make unit`.
+- [x] CI's tests sharded, no reruns (2026-12-08).  The last 100 runs (re-runs included) all had tests fail under the
+      load of 70 at once on four cores, hidden as "flaky" by the rerun alone.  Read failure by failure: three were
+      hassmic's own races (microWakeWord's delete against its load, `mww_settle`; ring live's SIGTERM between a lit
+      frame and its mark; the Show's pattern age negative from a clock read outside the lock: commit a7a85a92), the
+      rest checks that ran ahead of what they checked, mostly a log line read before clock.c's reader wrote it
+      (8af9e966); left as load only: the Drop In window, plugins-call's 777 Hz, timer-sound, wakealign, arb-rounds,
+      sendspin's drift sign, which pass at two at a time.  Now `prepare` builds once and hands `build/` and the
+      packages on, eight shards run `tests/run.py -j 2 --strict --shard K/8` packed by `DURATIONS` (alone: 3298 s in
+      all, the longest shard 216 s), `unit` in two halves.  Locally `tests/run.py -j 8 --strict`: 75 of 75.
+      Then the path to the shards: the PC builds as one object per file in `build/host/`, shared by `hassmic-host`
+      and `hassmic-host-screen` (one cc over ~100 files was 42 s each, one file after another; `make -j4 host-tests`
+      22.6 s, binaries byte for byte the old ones), and `ci-root/` in the Actions cache per runner image (apt 15 s at
+      the median, 242 s at worst).  act: both the miss and the hit (no apt, the build against `ci-root/` alone).
 
 ## Cannoli local port — 2026-11-13
 
@@ -4487,7 +5030,10 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       Open:
       - the volume curve (the Dot 2's stands in): needs a measurement with a microphone beside it; ADC TLV320ADC5140
         (4-004c).
-      - Bluetooth audio both ways.
+      - Bluetooth audio both ways.  From a phone: works (2026-12-05, a user's Dot 5, issue #309, on
+        2026.11.19.221549: an iPhone over AAC, delay reporting and AVRCP; 19 minutes in two stretches with a pause
+        from the phone, 20 one-minute reports all "ran dry 0 times", longest packet gap 71 ms, buffer 142-169 ms,
+        source clock -32/+52 ppm; nothing heard).  To a speaker (`btout.c`, the mixer's `A2DPSourceConnect`): untried.
       - Wi-Fi motion: done (entry below), a walk past it and a night still to watch.
 
 - [x] **Cannoli's light ring: our animations and Home Assistant's light, 2026-11-15.**  The format (a background
@@ -4505,8 +5051,12 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       holding the session: ledcontroller.  So `libhmled.so` (src/ledshim/) preloaded into it, serving
       "@hassmic-led" ("<name>\0<data>", the daemon's uid, hassmic_ names, frames checked).  LD_PRELOAD was ignored
       for init's ledcontroller: its file capability (CAP_WAKE_ALARM, CapEff 0x800000000) makes the exec secure; root
-      runs a copy without it (main.sh ledc_start, its libraries ask for no alarm timers, the HAL came up and played as
-      stock's).  Our set: the listening ring turned 12 ways, the Assistant's volume steps, designs, and two light slots
+      runs a copy without it (main.sh ledc_start), the capability given as an ambient one (`runas -C WAKE_ALARM`,
+      which leaves the exec as it is: pull request #272, 2026-11-30).  Without it the HAL came up and played as stock's
+      here (2026-11-15), but on three units of a contributor's (their SCP put on 8349's image by hand, issue #271)
+      every pattern logged "PowerServiceTimer: Error while creating alarm timer" and the ring kept one frame of the
+      first pattern for good, patterns piling up as active; with it all three animate.  Not read back on an Echo yet:
+      the capability in the process's status and the log line gone.  Our set: the listening ring turned 12 ways, the Assistant's volume steps, designs, and two light slots
       (hassmic_light_a/b, auto-stop 0), 183 animations with stock's, ~43 kB; the light drawn as one animation (effect,
       fill, LED by LED) into the slot not shown, then shown, the old one unset.  On the Echo: shim guards (root: no
       answer; a stock name: -1001; ours: 0), and Home Assistant's light, effects, fill and the wake word's hand-off
@@ -4619,6 +5169,172 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       builder made then had no VERSION, libhmled.so, hassmic_rcpi4m.ko or latency (an update's files): on it the light
       ring has no Home Assistant light, no Wi-Fi motion, and the logs say "factory".  The builder's `--port` takes a
       bundle's files whole now, VERSION and update.pub included; this unit keeps the old copy until a reflash.
+- [x] Bluetooth chime apart from the words (2026-11-29): `core_bt_device` gated chime and words on "Bluetooth announcements"
+      though the chimes have switches of their own (`sound_bluetooth_on/off`, the Sounds card): the chime now always asks
+      `sound_request` (its switch decides), only the words follow the announcements setting.  An Echo that had the
+      announcements off for silence now chimes until its two sounds are off too (CHANGELOG says so; no migration:
+      the switches already say "on").  Test: `tests/fake_ha_bt_chime.py` (`HASSMIC_FAKE_PHONE` plays a2dp.c's report:
+      both on, announcements off, a sound off, the words alone).
+- [ ] **No USB serial at the install, 2026-11-30** (asked of the firebreak fork upstream, bboe/firebreak#202: no bundle built
+      for one unit, no serial typed at the install).  Only one line of one image ever carried a serial, the recovery's USB gadget
+      in `init.recovery.usb.rc`; it reports `ro.serialno` now.  `cannoli_twrp.pack`, `cannoli_os.build` and `laser_os.build` take
+      no `--serial` and their manifests carry none; firebreak reads the serial from the loader it starts in RAM (on Laser it also
+      finds the Echo by it over adb after the boot, as the one serial given on 2026-11-26 served both), records it in the Cannoli
+      backup and takes a bundle made for any serial.  Both device READMEs lose their "find the USB serial" step.  Tests and lint
+      pass in the four repositories (firebreak: 1758 on Python 3.12 and 3.14); nothing pushed.  Open: none of it has run on an
+      Echo — that the recovery's `ro.serialno` holds the Dot's serial is to be read at the next recovery build, and an install
+      with no serial given on each model.
+- [ ] **Firebreak builds nothing from the user, 2026-11-30** (the rest of bboe/firebreak#202: nothing to build, the pieces downloaded and
+      pinned as boot-root.zip is).  Measured, all on this machine: the TWRP tree builds end to end on Arch from an empty `work/` (26 GB
+      synced, recovery compiled in 1 min 43 s); the publishable recovery is its ramdisk and headless graphics library, which contain
+      nothing of Amazon's, as `cannoli_twrp.prebuilt` packs them (`twrp-cannoli-3.7.0_9-0-2026-11-30.zip`, 11,723,559 bytes,
+      `124f8820…579c`, the same from a second run); `boot_b.img` keeps Amazon's kernel and is never published.  Firebreak now makes the
+      five loaders and packs the recovery itself (`firebreak/cannoli_build.py`) and, given the 2026-11-20 bundle's own inputs, makes all
+      eight of its images byte for byte; `cannoli-upgrade` downloads the pinned 8349 OTA and reads the nine images out of it with
+      firebreak's own reader, the same bytes `payload_dump.py` writes.  `ubivol` rebuilt from its source with NDK r21e is the bundle's,
+      byte for byte.  The ramdisk differs from the 2026-11-14 build only in the build's date and the account and machine it names
+      (`ro.build.user`, `ro.build.host`); it has not run on a Dot.  Decided the same day (Julian): today's ramdisk is taken as working,
+      since nothing else differs; a published one names neither an account nor a machine; keyless adb stays.  So the TWRP tree's
+      `build.sh` tells the make a fixed pair, `firebreak` on `buildhost` (upstream's published recovery names `bboe` on `github`), and
+      the staged archive is that clean rebuild: `41316623…d55f`, 11,723,898 bytes, neither name anywhere in the ramdisk.  A rerun of
+      the build after a new commit in the tree had failed in `repo sync` (the shallow manifest checkout); `build.sh` takes that one
+      checkout whole now.  Open: where the keyless `adbd` comes from when no bundle is built, and `system_a`, which is to be repacked
+      on the Dot in TWRP from `/data` with a static `mksquashfs` and `magiskpolicy` and has not been tried.  The remaining route work
+      (the recovery and `ubivol` pins in Firebreak, the repack, the device plugin with its Unlock plan, the upgrade state, the
+      `brhgptlk` step) waits on those.
+- [ ] **The keyless `adbd` is ours to publish, 2026-11-30** (asked: may Google's emulator daemon be published, and if not, build it).  Google's SDK
+      terms pass a component under an open-source licence on under that licence, and Google's own notices name the daemon Apache-2.0.  Built here from
+      the public tag (`android-7.1.1_r58`, 29 commit-pinned projects, 3.6 GB), it differs from Google's in 32 bytes (the build ID and the commit hash in
+      its version string), so Google's is the public tag's code.  But Android 7.1.1's `adbd` statically links `external/fec`, Phil Karn's Reed-Solomon
+      code under the LGPL, through its verity services, and of Google's build there are neither the objects to relink nor the exact sources.  So
+      `cannoli-os-builder`'s `adbd/build.sh` builds it without the remount and verity services, and so without that library: 679,524 bytes,
+      `8c38b2eb…47e4`, the same from a clean rebuild and from a tree the committed script built from empty; the binary names no account or machine.
+      `cannoli_os.adbd_prebuilt` packs it with the notice file of every project linked in (`adbd-8c38b2eb.zip`, 423,866 bytes, `d1cf42b1…`, staged
+      beside the other two).  Found on the way: a rerun of the TWRP build in place left `{themeversion}` in the recovery's theme (TWRP finishes it in
+      the install step of a module a rerun does not reinstall), which the recovery reads as theme version 0; `build.sh` makes that step run again now,
+      pack and prebuilt refuse such a ramdisk, and the rerun then packs to the staged archive byte for byte.  The recovery archive carries GPL and
+      LGPL code of the TWRP tree's own build (bash, nano, e2fsprogs, the same Reed-Solomon library in its `adbd`); its release notes are to name the
+      tag as the source.  Tests and lint pass (OS builder 78, TWRP tree 53); nothing pushed, nothing published.  Open: this `adbd` has not run on a
+      Dot (what has is Google's, the same code with two services fewer); then the `system_a` repack and the rest of the route.
+- [ ] **The route without a bundle is written, 2026-11-30** (`system_a` and the rest; nothing pushed, nothing published).  The tools the Dot
+      repacks with are squashfs-tools 4.7.5 and zstd 1.6.0, cross-built static for ARM32 with NDK r21e (`cannoli-os-builder`,
+      `repack-tools/`), with a stand-in for `pthread_cancel`, which static bionic lacks (it returns ESRCH; mksquashfs cancels its writer
+      thread after the last block and never joins it); `unsquashfs -mem 32M` and `mksquashfs -mem 64M` change no byte of the output.  The
+      repack, proved without a Dot: TWRP extracts the stock image as root, so owners, modes and `security.selinux` labels survive (as a
+      user, unsquashfs applies the umask); the seven edited files are rewritten in place, which keeps each inode's attributes, and equal
+      `cannoli_os.system`'s byte for byte; `magiskpolicy` under qemu gives the builder's `sepolicy` byte for byte; the ARM `mksquashfs`
+      and the PC's build the same 119,918,592 bytes.  mksquashfs's append mode is no use (it leaves duplicate directory entries, the old
+      file first), so the image is built whole.  Firebreak: Cannoli is a device plugin now (`firebreak/devices/cannoli.py`) with a declared
+      plan (loader, TWRP to slot B, loader, reboot, the upgrade, the backup, the repack, three writes to slot A, loader, reboot), and
+      `unlock --device cannoli` and `stock --device cannoli` are its two targets; `--bundle`, `--serial`, `--check`, `--backup` and
+      `cannoli-upgrade` are gone for it (Laser keeps its options).  Found on the way: `brhgptlk_0..3` are raw MTD partitions, not UBI
+      volumes, so they are written with recovery's `flash_image` and read with `dump_image`, and only those that differ from 8349's.
+      Tests and lint pass (firebreak 1800 on Python 3.12 and 3.14, OS builder 86).  Open: none of it has run on a Dot (the published
+      recovery archive, the daemon built for publishing, the recovery without a serial, the repack on the Dot, the upgrade and the
+      bootloader step inside the install, `stock`), and the four releases firebreak's pins name are staged, not published.  And the port:
+      nothing puts it on a Dot rooted this way.  It went on only baked into the OS builder's bundle, `scripts/install-system.sh` refuses
+      `cannoli-ubi`, and bboe/firebreak#202 asks for nothing of this port in `/system`.  Two ways, not decided (Julian's call): a
+      separate, optional firebreak step that repacks this port's update bundle in as the builder did, which needs this checkout for its
+      policy rules; or a small hook in the rooted stock that starts the port from `/data` after boot, its policy rules baked in.  The
+      device page says so up front and keeps the old route's steps folded away.
+      Run afterwards against the real cached inputs, with no Dot: firebreak's own check stopped on `brhgptlk_0`, whose image starts with
+      MediaTek's `NANDCFG!` header and not with Android's boot image magic, as the check assumed (the test fixtures carried the same wrong
+      guess).  Every image the route writes is pinned by size and SHA-256 now (`STOCK` in `firebreak/cannoli.py`); the bootloader's is
+      `86e7da89…`, the one written by hand, and the others equal what `payload_dump.py` read out of the OTA.  From the published recovery's
+      ramdisk: it carries `flash_image`, `dump_image`, `sha256sum`, `stat`, `chcon`, `df` and `awk`, its own linker and Android 9's bionic,
+      which define all 75 symbols `magiskpolicy` imports; run under qemu against those libraries, the published `magiskpolicy` gives the
+      builder's `sepolicy` (`314d75e5…`) byte for byte.  The stock image's labels, read from its xattrs: the root files, `/sbin/adbd` and
+      `/sepolicy` included, `u:object_r:rootfs:s0`; `/system/etc/hosts` `u:object_r:system_file:s0`.  The repack insists on both now, so a
+      `/data` mounted with one label for all cannot pass; it drops the stock image once its tree is out (253 MB unpacked, so `/data` holds
+      about 385 MB at the peak); and `unsquashfs` and `mksquashfs` get half an hour where other recovery commands get three minutes, and
+      say what failed when they do.  The four staged files sit in firebreak's cache under their pinned names, hashes checked, so a Dot can
+      be tested before anything is published.  Then the data partition: recovery mounts none, since its mount table names
+      `/dev/storage/by-name/userdata`, a link only Amazon's own `init.nand.ubi.rc` makes (`ubi0_12`, per that script: `uboot_a` 0,
+      `uboot_b` 1, `tee1` 2, `tee2` 3, `idme_nand` 4, `persist` 5, `misc` 6, `boot_a` 7, `boot_b` 8, `system_a` 9, `system_b` 10,
+      `cache` 11, `userdata` 12, `mcupm_a` 13, `mcupm_b` 14, `scp_a` 15, `scp_b` 16).  Firebreak mounts it now, `ubifs` with stock's
+      `noatime,nosuid,nodev`, and asks for room from the stock image's own numbers: 131 MB beside the 253 MB tree unpacked from it, then
+      the tree beside the 120 MB image, a tenth for UBIFS: 415 MiB, where 800 MB was asked for before, which no Dot has.  That no volume
+      is larger than 512 MiB follows from the inventory firebreak ran on the unit on 2026-11-20 (`backups/cannoli-keyless-20261120`,
+      made through `Recovery.volumes()`), which refuses any volume above that and passed.  The check runs before the upgrade asks about
+      the eFuse.  **Read on the unit over adb (2026-11-30, `scripts/adb-wifi.sh`; the Echo Show's `/api/hello` lists the household's
+      Echos, the Dot at `192.168.103.82`; `secrets/ota.host` is the Show's): `/data` is `/dev/ubi0_12`, `ubifs
+      rw,seclabel,nosuid,nodev,noatime`, 183,688 KiB, 126,104 used, 57,584 free — 179 MiB as a filesystem.**  The volume is 791 erase
+      blocks of 252 KiB (194.7 MiB raw); the NAND is 2024 erase blocks, under 500 MB; 467 MiB of RAM.  The table is Amazon's own
+      (`ubi0_12` is `userdata`, as `init.nand.ubi.rc` says; `cache` and `persist` 20 blocks each, `system_a` and `system_b` 508,
+      `boot_a` and `boot_b` 53, `uboot_*` 4), and on this unit `system_b` is the 2022 launch image (2,834 inodes, made 2022-11-03),
+      not 8349's.  The data partition holds 83 MB of this port (`/data/local` 64 MB, `/data/hassmic-system` 19 MB) and 69 MB of `davs`.
+      So the repack on the Echo, as designed, cannot run on any Dot: the tree alone (253 MB) is larger than the data partition, and a
+      fresh Dot has no more of it.  Firebreak stops there before anything one-way and says so.  The ask of bboe/firebreak#202 (nothing
+      to build, no builder) still stands, so the image is to be made another way, not decided (Julian's call): on the PC, by firebreak
+      itself, in Python — the stock image's blocks copied as they are, only the metadata and the nine changed files written anew, the
+      one policy patch still run by `magiskpolicy` in recovery's RAM, the result pushed to `/tmp` and written as the old route wrote
+      its image — which needs no tool, no privilege and no room on the Dot, and runs on Windows too; or on the Echo, by a new static
+      binary that does the same from a stream of the stock image, which keeps to the letter of the ask at the price of a component
+      to publish.
+- [ ] **The image is built on the computer, and the port goes on as a layer, 2026-12-01** (decided, Julian's call: the best answer for firebreak and
+      for this port alike, complexity no object; nothing pushed, nothing published).  Firebreak reads the stock SquashFS image and writes the
+      rooted one in Python, on the PC (`firebreak/squashfs.py`: the layout of `mksquashfs`, checked against the reference tools on Amazon's
+      image and on one they made, `unsquashfs -pf` descriptions alike), with the seven edits the OS builder made; the one policy patch is still
+      `magiskpolicy`'s, run in recovery's RAM on the stock policy and then each step's rules; and before a byte goes to flash, recovery
+      loop-mounts the image it holds and the Dot's kernel reads the changed files back.  A port is an optional layer
+      (`unlock --overlay LAYER.zip`): a ZIP with `overlay.json` naming files (each taking the owner and label of a node the image holds), init
+      files to import and policy steps — rules for `magiskpolicy`, or a mirror script that is given the printed rules and runs on the computer
+      firebreak runs on.  This port ships one made from its own release bundle (`scripts/overlay.py pack`): `hassmic-cannoli-overlay.zip`
+      beside the bundle in every release, packed in CI's build job and held by the release job to that one's bytes; it holds what the OS
+      builder baked in — the bundle's files under `/system/hassmic`, `update.pub`, the key the bundle is signed with (the
+      release key's public half for a released one, which CI names; an owner's `secrets/update.pub` for one of their own, taken by
+      itself when it verifies the bundle's signature), `VERSION`, `/init.hassmic.rc`, and install-system.sh's chain for the Dot with the mirror script
+      after each rule file.  `scripts/content-id.sh` hashes that layer for cannoli, so a rule changed publishes too.  Without a layer the
+      Dot is plain rooted stock, as bboe/firebreak#202 asks.  Checked without a Dot (2026-12-01): the real stock image, the published `adbd`
+      and `magiskpolicy` under qemu-arm, and the layer of `build/cannoli/hassmic.bundle` (2026.11.26.115857) give 125,034,496 bytes in
+      7 s, under the 131,088,384 of the volume; with the rule files the OS builder's image of 2026-11-20 was built from, the chain gives
+      that image's policy rule for rule (27,881 printed lines alike once sorted; the binary differs in 1,158 bytes, the order of
+      entries: another build of `magiskpolicy`, NDK r29 against r21e); the port's files have the builder's modes and labels and
+      `system/bin`'s owner, root:shell, as `sysinstall.sh` writes them (the builder wrote root:root), and `/system/hassmic` carries
+      `system_file`'s label, which the builder's directory lacked; firebreak's `init.firebreak.rc` is imported before `/init.hassmic.rc`
+      and the builder's after it (both set the same three properties on boot).  Tests and lint pass on both sides (`tests/overlay_test.py`
+      here; firebreak's on 3.12 and 3.14).
+      Corrected the same day, on Julian's word: no personal key of his in git or in a public layer.  `keys/update.pub` is out of the
+      tree; a layer's `update.pub` is the key its bundle was signed with — the release key's public half in a released layer (CI names
+      `RELEASE_PUB`), the owner's `secrets/update.pub` in one packed from a bundle of their own, which `scripts/overlay.py` takes by
+      itself when it verifies the bundle's signature.  And the Dot runs nothing of the SquashFS tools now: they left the tools archive
+      with their build (`cannoli-os-builder`, `repack-tools/` gone), which holds `magiskpolicy` alone, the same bytes as before:
+      `cannoli-tools-0ff82b74.zip`, 163,912 bytes, `7a637662…`, staged and pinned in firebreak (`tools-0ff82b74`, unpublished).
+      Then, on Julian's word that only firebreak, this port and the TWRP tree's prebuilt archive are left: cannoli-os-builder is
+      retired.  Its three publishable artifacts moved to `twrp_device_amazon_cannoli` with their scripts — `adbd/`, the daemon's
+      manifest, patch and build, and `cannoli_twrp.adbd_prebuilt`; `cannoli_twrp.tools_prebuilt`, with the Magisk download it lacked
+      (`--fetch`); `ubivol/`, whose `build.sh` gives the staged `ubivol.img` byte for byte with echo-dot-assist's NDK — and firebreak's
+      pins name that tree's releases for all four files.  The hook's assembly (`uboot_buttons.S`) went to firebreak's assets, beside
+      the patch tables it explains.  The daemon's archive was not rebuilt: its notice still names cannoli-os-builder, whose script
+      built it, and the packer keeps that text so a rebuild gives the same bytes.  Open: none of it has run on a Dot — the image
+      built here, read back by recovery's kernel, the layer with it — and the four staged releases are still unpublished, now from
+      the TWRP tree's repository.  `stock` writes both slots from the OTA since the same day, slot A first: TWRP and the rooted
+      bootloaders gone, userdata kept, as the other devices' `stock` means it (Julian's ask).
+
+- [ ] **First run on a Dot, 2026-12-01.** Julian's Dot, in recovery over the soldered wires; nothing pushed, nothing published.  `stock` wrote
+      Amazon's 8349 to slot A, and slot A held the OTA's system, boot image and bootloader afterwards, by hash; the Dot came up in stock
+      Fire OS with adb off.  `unlock --device cannoli --overlay` then took firebreak's own loaders through the bootloader's USB loader
+      (the prompt had been hidden under a progress line, and `--device cannoli` had not named the route: both fixed that day), booted the
+      published recovery, which names no builder, backed up slot A, slot B and `misc`, patched the policy in recovery's memory with the
+      published `magiskpolicy`, built the image on the computer and pushed it — and stopped at the readback, twice, on things only a Dot
+      could show.  (1) The writer padded nothing: an image of 125,032,367 bytes is cut to 125,031,936 by a block device, which holds
+      whole 512-byte sectors, and the kernel refuses a filesystem whose `bytes_used` lies beyond its device.  `unsquashfs` reads files,
+      not block devices, so every check without a Dot had passed.  The writer pads to 4 KiB now, as mksquashfs does; the image is
+      125,034,496 bytes, and four small images by the reference tool and firebreak's, mounted through a loop device on the Dot, showed
+      which was which.  (2) This recovery's toybox 0.7.6 gives a loop device only to `losetup -fs` with the file in the same call; `-f`
+      alone fails on every free device, and says so on stderr, which the shell never brought back: it does now, with its last line.
+      With both fixed, firebreak's own readback read every changed file of the real image back through the Dot's kernel, alike, in 5 s.
+      The run again: slot A got the rooted image, the stock boot image and the rooted bootloader, read back and compared; select-a, and
+      the reboot; the new system started (logd's file of that boot is on /data, 14 s after the reboot).  Then the route, seeing
+      nothing on USB and the RAM loader's fastboot for a moment, went straight back into the bootloader stage 20 s into that first
+      boot, asked for a power cycle, and wrote TWRP to slot B again; in recovery it then had nothing left to do in that run and
+      waited its ten minutes in silence.  Slot A still holds the written image (the system and the bootloader not the OTA's, the
+      boot image its).  The route waits for the new system's adb now, for up to ten minutes, before it says so and stops.  Not yet:
+      the first boot seen through to its adb, and this port started from the new image.
+      Fourth run, 16:07: through.  Root adb over USB with no key, SELinux enforcing, slot A, `/system/hassmic` at
+      2026.11.26.115857 with 75 files, `init.rc` importing `/init.firebreak.rc` and `/init.hassmic.rc`, and the port answering a
+      voice request ten minutes after the boot.  The route has run on one Dot from end to end; the other Dots, an older unit's
+      firmware upgrade and bootloader step, and `stock`'s slot B have not been seen.
 
 ## Plugins — 2026-11-18
 
@@ -6161,4 +6877,662 @@ Open, in this order:
       test renames the folder to stand in for that hassmic); the main thread's work on a plugin's words at start
       is not marked (a fault there names nobody)
 - [ ] the cut (5.9)
+- [x] 2026-12-08: `net.listen`, `net.announce` (issue #206: what an AirPlay receiver as a plugin needs; docs/plugins.md
+      4.6 "As built").  TCP ports of its own (28940-28999, kept), the broker listens and accepts, the source looked at
+      (private or link-local, not the Echo's own), the connection handed over; `lockdown.sh` admits TCP to that range
+      from private sources only (`IN_TCP` into `hassmic_in`); mDNS by avahi's service files beside hassmic's own,
+      swept at start.  Measured on the PC: Linux 7.3 refuses a classic socket filter on a TCP socket to a process
+      without `CAP_NET_ADMIN` over its network namespace (`EPERM`; UDP takes it; `unshare -rn` as root takes it, the
+      user namespace that run.py enters after it does not): the listener goes on without the filter there, the firewall
+      and the broker's look hold.  `tests/fake_plugins_listen.py` all passed; the unit tests' new checks pass.
+      [ ] not tried on an Echo: avahi taking a plugin's service file and announcing it (hassmic's own and the Zigbee
+      coordinator's are taken so), a phone finding it, the TCP socket filter on the Echos' kernels (3.18 to 5.4).
+      The AirPlay plugin itself is not this tree's (docs/plugins.md 5.2).
+- [x] 2026-12-08: `net.ptp` (issue #206: AirPlay 2's clock on PTP's own ports; docs/plugins.md 4.6 "As built",
+      net.ptp).  hassmic binds UDP 319 and 320 (no `SO_REUSEADDR`, `private_only`) and hands the socket over; sends by
+      `PTP_SEND` to a device on the network at 319 or 320, twenty a second.  `lockdown.sh`: UDP 319:320 jumped to `hassmic_in`, then ACCEPT (`IN_PTP`,
+      `PTP_OK`).  The SDK's client did not take `PTP_OPENED` as an answer at first (`make unit-hmplugin` found it).
+      `tests/fake_plugins_listen.py` all passed (the namespace's `ip_unprivileged_port_start` lowered to 319); the
+      unit tests' new checks pass.
+      [x] 2026-12-08, the Echo Dot 4 (brownie, 4.9.77), the first way: hassmic started by `runas -r 3990 -C
+      NET_BIND_SERVICE` had CapAmb 0 (/proc/<pid>/status); `runas` without `-r`, 0x400.  A real group other than the
+      effective one makes the exec a set-id one, and the kernel clears the ambient set there: no capability for
+      hassmic on any Echo that way.  Built instead: root's launcher binds (`PLUGRUN_PTP`, launcher version 4: a UDP
+      socket in `u:r:hassmic:s0` by `/proc/self/attr/sockcreate`, handed over), hassmic tries its own bind first (the
+      PC's tests, a hassmic run as root); `runas -C` taken out of main.sh and run.sh again.  `make unit-plugrun`
+      (both ports, in an `unshare -rn` namespace that lets the user bind them, `EADDRINUSE` while held, bound again
+      after; the number echoed; the errno without one), `unit-plugin_broker` (an older launcher: `FAILED` and said; the
+      ask never waited for, a second one of that port `BUSY`, the launcher's socket handed over and filtered, an
+      answer of another number or after the 2 s dropped; `BUSY`; `FAILED` at 2 s; the plugin gone first: closed), `tests/fake_plugins_listen.py` with
+      `HASSMIC_PTP_SELF=0` (plugrun-host binds).  The Dot 2 and the Echo 2 need no ambient capability now either.
+      [ ] not tried on an Echo: root's bind in hassmic's context, an iPhone's PTP reaching the plugin.
+      [ ] not built: PTP over IPv6.
 
+
+## Laser port — 2026-11-26
+
+See `devices/laser/README.md`.  Started in a worktree of its own (branch `laser-port`, from 120b3f3).
+
+What one unit showed (stock 8349, rooted by Firebreak's laser route): laser's software is cannoli's
+build.  `libmixerAPI.so` and `libpryon.so` are byte-identical to cannoli's (`devices/laser/probe.md5`);
+the Alexa client is `puffin`, with aipc davs dbus inet ace_kvstore ace_group drmrpc system audio
+keystore cache shell ace_maplite, so `DAEMON_GROUPS` is cannoli's; `/dev/stpbt`, `btmanagerd`, the wake
+word manifest and the earcons sit at cannoli's paths; every service cannoli's device.conf names exists,
+and `PUFFIN_START=1 && audio_mixer.init=true` starts the Alexa client here too; the Wi-Fi driver is
+`wlan_mt76x3_sdio` and answers gen4m's `iwpriv wlan0 driver get_power_mode`.  Different: text LED
+animations (144 in `/system/etc/led-resources`, 30 volume steps), the SoC zone `mtktscpu`, a TSL2572
+light sensor (IIO `iio:device1` of 2-0039, `calibrated_lux`), a TI TAS5805M amplifier with a digital
+volume per channel ("Master TAS5805m Playback Volume A" and "B", 110 as vendor mixer_paths.xml sets
+them), and no Wi-Fi motion.
+
+- [x] **Builds.**  `make DEVICE=laser all` at the first try; with `STUBS=1` every binary byte-identical
+      (`devices/laser/stubs`, tools/mkstubs.sh).  `scripts/probe.sh` on the Echo: identical.
+- [x] **Trial run on the unit (2026-11-26).**  The live policy patched on the Echo with
+      devices/laser/sepolicy.rules, sepolicy-hassmic.rules and the mirror rules (magiskpolicy, the
+      installer's chain; no type missing), then `scripts/deploy.sh` and `run.sh`: hassmic as puffin in
+      u:r:hassmic:s0, "Echo 4 26e3f5"; the stock wake word engine loaded ("alexa "Alexa" (en), active");
+      `pryon_test` ran the stock model on testdata/alexa_espeak.raw; micAsr and micRaw 5 s each at
+      16 kHz, a room floor of -59 and -61 dBFS; `capture-test.sh -p` played that sample and the
+      microphones heard it; the daemon's own capture dump (SIGTTIN) held 6.0 s in 6 s; the Bluetooth
+      controller came up with the idme's address.  Two things seen there: the mixer's MixerGetRate,
+      MixerGetNumCh and MixerGetSampleSizeBits answered -1 (at a boot's start they answer 16000, 1,
+      16: the first boot from the install says so), and a Sendspin server on the LAN was connected,
+      unpaired.
+- [x] **The install (2026-11-26).**  laser-os-builder `--port` baked `build/laser/hassmic.bundle` into
+      the image; Firebreak's route ran end to end on the unit: its check (the window, the loader's
+      identity, the rescue rehearsal: the loader's `reboot` hung, the watchdog reset the Echo, the
+      next window was caught), then `boot_b`, `uboot_b`, `system_b` as ten pieces and `misc`, and its
+      checks of the booted Echo.  The route had a bug on its first run that day: `fastboot devices`
+      lists the loader in RAM as "SERIAL  Android Fastboot", and it looked for "fastboot"; fixed.
+      First boot: the overlay mounted, the lockdown applied, the ring's set installed (4221 files in
+      228 s through the overlay, boot+37 to boot+265: `sysinstall.sh leds` runs a chmod and a chcon a
+      file; the stock boot swirl ran until then), Alexa off at boot+270, hassmic up at boot+272 with
+      "improv: not set up and no network: advertising, open to any phone".
+- [x] **Setup from a phone (2026-11-27).**  Improv over BLE on the installed unit: the phone found it, sent the
+      Wi-Fi, the Echo joined; it worked as on the other Dots (the owner).
+- [x] **Without the unit (2026-11-27).**  `tools/sepolicy-check.sh laser` passes: laser's sepolicy.rules now
+      repeats laser-os-builder's root rules word for word (cannoli's repeats cannoli-os-builder's), so the check,
+      which starts from the stock policy, sees what the Echo runs (before: "no init -> su").  The build identity
+      of the models whose bundle is baked into an image (`tools/source-id.py <codename>`, was
+      devices/cannoli/version.py; Makefile `SOURCE_ID`): laser's too, so two builds of one dirty tree differ in
+      VERSION as factory promotion needs.  Calls from the firmware, not run: `call_mic` 1 (stock's calls record
+      micHfp, libpjmedia-audiodev.so byte for byte cannoli's, AFE.cfg's "Voice" path), `sco` cannoli's PCM path
+      (DL6/UL5, O00..O03; laser's own mixer_paths.xml sets those switches for bt-sco, the same MT7663 and
+      btmtksdio), `sco_msbc_chip` 1 (cannoli's chip); docs/re-hfp.md.  Found: the ring has 24 LEDs (24 lp5036
+      LED nodes in init.ledcontroller.rc, 24 pixels a frame in stock's animations), which ring.c, the designs and
+      the page take from the set; and no frame file (two LP5036 at 0-0030/0-0031, a `ledmod_N` class device a LED
+      with color/red/green/blue/brightness), so the ring live needs a writer of its own in ringlive.c.  The
+      kernel (the FIT's `kernel-1`, a zImage of 6.5 MB, its decompressor's strings gzip's) has no gzip, xz, lz4,
+      lzo or lzma header in its payload: its AFE routes and DAPM table are not read yet.
+- [x] **Home Assistant, the voice pipeline, the buttons, Amazon's downloads (2026-11-27, the owner, on the
+      installed unit).**  Adopted by Home Assistant; requests through the voice pipeline answered; every button
+      works; "Download from Amazon": the login and every model downloaded.
+- [x] **Push updates (2026-11-27).**  `scripts/ota-push.sh` to the installed unit twice: taken, run, self test
+      passed, promoted to the factory copy (`sysinstall factory`: 73 files, the copy before kept to roll back to).
+      The first push ran the trial build `scripts/deploy.sh` had left in /data/local/hassmic (main.sh: a binary
+      there wins), whose self test main.sh rightly did not take for the update's; moved aside, the update ran.
+- [x] **Volume curve (2026-11-28).**  `board_vol_laser` (volcurve.c), measured on the unit, `make unit-volcurve`
+      passes.  How, and why laser needed its own method, in the "Volume curve" note above.
+- [ ] The rollback, as on cannoli.  The ring set's install on a first boot (228 s of 4.5 minutes:
+      `sysinstall.sh leds` ran a chmod and a chcon a file, ~8400 processes through the overlay): now in batches by
+      toybox's xargs (2026-11-27), to be timed on the next install.
+- [x] **The beam on 24 LEDs (2026-11-27).**  The front end runs on the DSP; libasp passes its beam index on unchanged
+      (`lasp_onEvent`, `beam_index` over LIPC), and so does ledcontroller: LipcMonitor (0x1cd38) drops negatives and
+      calls 0x19260, which runs the store's beam task, `LaserAnimationStore::getBeamIndexTask` in libled_resources.so
+      (`onBeamIndex(v)` on `active-start` and `active-end`: v into each frame's +0x1c), then the setter (0x19350);
+      `LedDevice` (0x1eb40) writes LED i from pixel (i + n - turn) mod n with n the frame's 24.  The Echo reported
+      `BeamDirection` 18 at a start: the index is in LEDs of the 24, as on the Dots' 12, and ring.c's turn is right
+      as it was.  A first reading took AFE.cfg's `BeamInfos` (12 beams, indexes 0..11) for the device's and turned
+      ours by twice the index for a day (`ring_beam_step`, never released: the push of 2026-11-27 logged "beam is at
+      LED 36"); that table is the simulator's ("used in simulator only, when passing a position file").
+- [x] **The ring live, built from the firmware (2026-11-27).**  No frame file: two TI LP5036, a LED class device a
+      LED.  libacehal_led.so (read out of it): `aceLedHal_setMultiState` takes 24 x {on, brightness, R, G, B}, sets
+      the level from the first, hands a 72-byte frame to `setLedFrame`, whose writer writes "%d %d %d" (each
+      channel x its thermal table's factor) to `/sys/class/leds/lp5036:ledmod_<i>/color` through descriptors it
+      keeps (`initLedClassLed`: LED i = ledmod_i), then "1"/"0" into both chips' `ledhven` (i2c 0-0030, 0-0031)
+      as the ring goes lit or dark.  The level: each rgbTable entry is {pwm 1, current N}, N into `global_current`
+      at a level change and left there (43..255: never 0).  ringlive.c: `board.ring_led_color` (a %d pattern) and
+      `ring_led_power`, the frame written LED by LED (only what changed; all of it again after the Echo's own
+      pattern, a fight or a first frame: `leds_forget`), the supply as the HAL; read-back where the files read
+      (ledcontroller opens them write-only).  Root: `LED_FRAME` is a list with globs (main.sh `led_frame`).
+      `tests/unit/ringlive_leds_test.c` (stand-in files, HASSMIC_FAKE_RING_LEDS), `ringlive_conf.py` both ways.
+- [x] **Wi-Fi motion, built from the firmware (2026-11-27).**  The driver is cannoli's `wlan_mt76x3_sdio` (MT7663):
+      `nicRxProcessDataPacket` calls `nicRxFillRFB` once (+0x6c), ucGroupVLD at +16, group 3 at +32, RCPI in word 3
+      (`.part.4` reads it, 255 a chain not receiving): `hassmic_rcpi4m.c`'s 32-bit defaults.  Kernel 4.9.77+ with
+      MODVERSIONS (the stock modules' vermagic), no readable image (the zImage's payload has no gzip, xz, lz4, lzo
+      or lzma header), so no IKCONFIG and no `__kcrctab`: checkers' config (Amazon's 4.9.77 MediaTek tree) with
+      MODVERSIONS and LOCALVERSION "+"; struct module as laser's stock modules have it (0x200 bytes, init 0xdc, exit
+      0x1e4).  CRCs: genksyms on kernel.org's 4.9.77 gives laser's stock CRCs exactly for simple prototypes (40 of
+      69) and wrongly for everything reaching task_struct (29: mutex_*, seq_*, proc_*, module_layout, param_ops_*):
+      Amazon's/MediaTek's structs.  So `HM_KALLSYMS`: the module imports only what stock modules import (21 symbols,
+      `devices/laser/Module.symvers` by `tools/kcrc.py --modules`), finds probe_kernel_read, stop_machine,
+      register_module_notifier, sprint_symbol and v7_coherent_kern_range by `kallsyms_lookup_name` at load, has int
+      parameters (no param_ops_uint), no preempt_disable (no preempt_count_sub) and no struct mutex of its own (an
+      atomic and msleep).  main.sh's `kmod()`: a mark on the flash around insmod (`KMOD_TRY`), so a load the
+      kernel fell in is not tried at every boot after it (no USB on this Echo), every model.
+- [ ] The ring: ours among stock's text animations (ring.c) on 24 LEDs, the turn towards a talker
+      around the Echo (and LED 0's place against beam 0).  The ring live on the unit: tested (2026-11-28, the
+      owner) — `board.ring_led_color`/`ring_led_power`, a colour from Home Assistant, the Echo's own pattern
+      over it and back.
+- [x] **Wi-Fi motion's first load on the unit (2026-11-27): taken, hooked, then a panic.**  insmod took the module
+      (vermagic, every CRC) and `nicRxProcessDataPacket+0x6c (call to nicRxFillRFB) hooked in wlan_mt76x3_sdio`;
+      a second later hassmic's first read of /proc/hassmic_rcpi4m panicked the kernel (pstore console-ramoops:
+      NULL dereference at 0x30 in mutex_lock from seq_read): laser's struct file_operations has one pointer more
+      between read and open (the stock perf_cpu_info.ko: open at 0x34, release at 0x3c, 124 bytes; kernel.org's
+      0x30, 0x38, 120), so no open was called and seq_read found no seq_file.  The Echo rebooted, and main.sh's
+      KMOD_TRY did what it is for: "the last load ... never came back", not loaded again.  HM_FOPS lays the words
+      out as that stock module does.
+- [x] **KMOD_TRY's "off and on" (2026-11-27).**  Switched off and on within a second on the page, between two of
+      root's looks: the mark stayed and nothing was tried.  hassmic now writes state/wifi-motion-on when a person
+      switches it on (the page, an import, Home Assistant; never the start's load), and main.sh's kmod() takes a note
+      newer than the mark as the word to try once more.
+- [x] **Wi-Fi motion on the unit (2026-11-27).**  Switched on again: loaded, hooked, `/proc/hassmic_rcpi4m`
+      "RCPI RX0 = 98, AGE = 20, FRAMES = 206, KIND = 200d, HOOKED = 1" a few minutes on: 98 = -61 dBm, the level
+      netwatch reported for the access point; the owner: it works.
+- [ ] Wi-Fi motion's levels against wifimotion.c's over a longer time (cannoli's chip: RCPI1 where RCPI0 is 255).
+- [ ] The speaker gain (off: a digital volume, one control a channel), phone calls (the path above, set from the
+      firmware: tried with scoprobe and a phone; the echo cap `call_echo_cap_db` once micHfp is measured).  The
+      volume curve was here too: measured (2026-11-28, above).
+- [x] **The root README's table and the CHANGELOG (2026-11-28).**  The install is verified on a unit: the README's
+      table lists the Echo 4 as cannoli, by hand without a guided setup; the CHANGELOG has it under 2026-11-27.  The
+      Licence section and NOTICE name the radio programs' own licences and Qorvo's notice.
+
+## Thread and Zigbee — 2026-11-27
+
+The Echo 4's radio (docs/re-thread.md): a Qorvo GP712 on `/dev/gp`, Amazon's OpenThread RCP for it, stock running
+Thread (its otbr-agent with that RCP on a pty, Thread 1.x of Qorvo's fork) and Zigbee (Qorvo's host stack behind
+`libacehal_zigbee.so`) at once.  The ask: stock killed, the radio Home Assistant's, Thread or Zigbee picked on the page,
+as border router/coordinator and as a plain router extending a network.
+
+- [x] **The RCP alone (2026-11-27).**  ot-rcp takes a socket for its stdin/stdout (toybox `nc -L`, then rcpbridge):
+      Spinel 4.3, RCP API 11, min host 4, radio caps 0x1f (no transmit security, no timed transmit), channels 11-25,
+      Qorvo's OUI.  As root and as `openthread`.
+- [x] **Our border router (2026-11-27).**  ot-br-posix main (7d52ce8, OpenThread 27ded13) built with NDK r21e
+      (`scripts/otbr-build.sh`): 3.2 MB, libc only.  The current host refuses the RCP ("missing required
+      capabilities: tx-security tx-timing"); with `skip-rcp-compatibility-check` it does the MAC security itself
+      (SubMac), CSL transmitter and link metrics subject compiled out.  On the unit: as `openthread` with NET_ADMIN and
+      NET_RAW (runas `-c`: CapEff 0x3000), a client of rcpbridge; leader in 12 s, border routing running, OMR prefix
+      published, SRP server running (auto mode, seconds later), border agent active, `_meshcop._udp` seen from a PC
+      beside the Echo's `_esphomelib._tcp` (OpenThread's mDNS beside avahi on 5353).  python-otbr-api 3.1.0 (what
+      Home Assistant's OTBR integration is) against its REST: API version 0.6.0, coprocessor version, border agent id,
+      extended address, the dataset as TLVs and JSON, ePSKc state; its factory reset, then a new network "home-
+      assistant" on channel 15 and enabled, as the integration's config flow does for a border router without one.
+- [x] **Router role (2026-11-27).**  otbr-agent without `-B`: "Backbone interface is not specified", border routing
+      stopped, SRP server and border agent off.
+- [x] **Zigbee through the remote radio (2026-11-27).**  zigbee-herdsman 11.2.5 (Zigbee2MQTT's library), adapter zoh,
+      `tcp://<echo>:28934` from a PC over the Echo's Wi-Fi: driver started (RCP API 11 taken), network up on channel 25
+      in 441 ms, permit join on and off.
+- [x] **Who gets in (2026-11-27).**  The PC's address on 28933 refused on the unit ("neither Home Assistant nor the
+      address named on the page"); `tests/fake_radio.py` holds the rest.
+- [x] **Home Assistant's OTBR integration on a real Home Assistant (2026-11-27).**  Added with the URL (port 28933)
+      on the owner's Home Assistant (Docker): it found no network and formed its own ("ha-thread-fdde", channel 15);
+      the Echo on gprcp leader within 6 s of it, `_meshcop._udp` with the border agent's port 28937 seen from a PC.
+- [ ] A Thread device on the Echo's network; a Matter device commissioned through it (in Docker: the Matter server's
+      own container, no add-on); a second border router (Home Assistant's, Apple's, Google's) beside it; router mode
+      on another border router's network.
+- [ ] A Zigbee device joined through Zigbee2MQTT with the Echo as its remote radio, and how it holds over Wi-Fi for a day.
+- [x] **A Zigbee coordinator for ZHA and Zigbee2MQTT (2026-11-27).**  zigbeed (src/zigbee/, docs/zigbee.md): a Zigbee
+      PRO stack of our own on the RCP, the deCONZ serial protocol for its host (zigpy-deconz and zigbee-herdsman's
+      deconz adapter both speak it; Qorvo's HAL left alone: it cannot join a network, so the router needed a stack of
+      our own anyway).  PC: zigpy-deconz forms, interviews a router and a sleepy end device two hops away (key
+      tunnelled), reads, Mgmt_Lqi, energy scan, restart, leave (tests/fake_zigbee.py); zigbee-herdsman's deconz
+      adapter the same (tests/fake_zigbee_z2m.py); through hassmic's port and mDNS (tests/fake_radio.py).  Echo 4:
+      zigpy-deconz over Wi-Fi formed a network on the GP712 (channel 25, 0.5 s once resumed), energy scan one
+      channel a request (Amazon's RCP answers status 3, invalid argument, to a mask of sixteen), permit joining, the
+      network back by itself after an update; `_zigbee-coordinator._tcp` with radio_type=deconz seen from a PC.
+- [x] **The Echo as a Zigbee router of a network another coordinator runs (2026-11-27).**  zigbeed -r router:
+      scan, association, the network key, Zigbee 3.0's own link key (request, verify, confirm), device announce,
+      routing (route discovery, many-to-one, route records, source routes), link status, children (update device,
+      the tunnelled key passed on, indirect frames).  Against zigbee-on-host (Zigbee2MQTT's own stack, written by
+      others) as trust center: joined, key confirmed, interviewed; an end device that hears only our router joined
+      through it and was interviewed and read (tests/fake_zigbee_z2m.py).  Echo 4: joined the owner's ZHA network
+      (an EmberZNet coordinator) as a router at once with joining open, its own link key confirmed (2026-11-27;
+      before that every association response was dropped: zigbeed gave the RCP its EUI-64 in air order, Spinel's
+      is big-endian, and tests/zbair.py read it the same wrong way).
+- [ ] **Zigbee devices of other manufacturers on zigbeed** (coordinator and router): a bulb, a sleepy sensor
+      (IAS), a remote that binds, an Aqara device (they are particular about their parent), a Hue bulb's touchlink
+      left aside.  A network moved in by ZHA's backup restore from another coordinator's radio (from zigbeed's own
+      backup: done, below).  A Friends of Hue switch (PTM 215Z) through the router's Green Power proxy.
+- [x] **zigbeed's missing parts (2026-11-27).**  APS fragmentation both ways (1024 bytes, blocks of 64, window 1),
+      broadcasts held for sleeping children, a new network key from the coordinator (page button; unicast by each
+      device's key and broadcast, the switch 20 s later; a frame under the pending key switches; the key's number
+      learnt from the network after a deCONZ restore, which carries none), address conflicts (ours moves; a sleepy
+      child's changed by its parent; network status 0x0D), PAN ID conflicts (network report and update), the
+      router's choice of network (page: the networks heard), a Green Power basic proxy on the router (zigpy's sink:
+      commissioning, pairing, protected notifications), deCONZ MAC poll indications and its watchdog enforced, ZHA's
+      backup restored onto a wiped coordinator, the end device's rejoin when its parent goes.  All in
+      tests/fake_zigbee.py.  A review of the stack (2026-11-27) found and fixed: an unsecured rejoin that gave the
+      network key under the well-known key with joining closed, replay holes (no counter for unknown senders, 0 as
+      "anything", a wrap clause, counters lost at restart), address remaps from unsecured frames, the indirect queue
+      and its expiry starved by association requests, update device and key commands from any member, a blocking
+      energy scan that could hang the daemon, permit 0xFF for good, joiners filling the node table, three stack
+      overflows (source-routed frames, route record relays, a long ZCL read answer), route replies not hop by hop,
+      link status of 27+ entries never sent, multicast's control byte dropped when relayed, a radio source-match
+      entry left behind, a hop table reused while in flight, a late transmit confirm shifting every callback.
+      CI (2026-11-28): tests/fake_zigbee.py failed with the whole suite in 4 of 5 runs and once alone too; CI's
+      test-logs artifact (zigbee-failed.pcap, zigpy's log) showed three bugs, none of them the test's.  A route
+      reply for a node known by address alone made its entry by memset: next hop 0x0000, the coordinator itself, and
+      `route_at` 0 taken as fresh while the clock since boot was under ROUTE_MS (5 min): a fresh CI machine, or an
+      Echo just booted, sent ZHA's leave to the end device after a backup restore to its own address (MAC no ack),
+      a PC up for hours never did (`node_init`; `next_hop` never ours).  A restart within 9-12 s from fresh random
+      sequence numbers could repeat the last ones sent, which neighbours still held: the router dropped the route
+      request as seen (now carried over a clean stop, `seqs` in zb.state; random after a crash as before).  And a
+      route discovery held back every new one for its destination for 10 s, answered or not: a lost request failed
+      every retry (now only while it waits, PEND_MS, and unanswered).  Reproduced on the PC without load by
+      ZIGBEED_CLOCK_MS (zigbeed's clock from 30 s at each start), which both Zigbee tests now set.  A start with no
+      state (a wipe, ZHA's backup restored) still begins at random numbers and can lose its first request to a
+      neighbour's tables (46187355278's leave: R took the request id for one it held and never answered); the retry
+      asks anew now.  The review also found: route requests relayed twice by every router (the plain broadcast
+      relay's copy, cost unchanged, went first, and the next routers dropped command()'s with the cost: the cost
+      a request carried never counted past one hop; now command() alone, repeated as broadcasts are), a `heard` of 0 taken as
+      heard in the last 2 min (address conflicts), the conflict report's 0 for "none yet", and the clean stop's
+      numbers taken twice if zigbeed fell within seconds of a clean start (used up by a save at once).
+- [ ] **Zigbee: routes by cost.**  A route request now carries its path's cost, but every later copy of it is
+      dropped by the broadcast table (`btt_seen` in `nwk_rx`) before command()'s discovery table could compare
+      costs, so the first copy to arrive wins, not the cheapest.  Let route requests past the broadcast table to the
+      discovery table's own duplicate and cost check (the destination answers a cheaper one again); needs a test
+      with two paths of different cost (zbair links with different LQI).  Nothing depends on it in a two-hop network.
+- [ ] **Home Assistant's OTBR add-on with the Echo as its remote radio.**  It refuses Amazon's RCP and takes no skip
+      parameter: with our own radio program, which has both in software ("Thread 1.4" below, Phase 1).  Not on the
+      owner's Home Assistant (Docker, no add-ons): someone else's, or OTBR's own Docker image against port 28934.
+- [ ] NAT64, TREL and the rest of 1.3/1.4: "Thread 1.4" below.
+
+### Thread 1.4: our own radio program, and the rest (plan, 2026-11-27)
+
+The aim: everything Thread 1.4 has, on the Echo 4's own radio.  Thread 1.3 and 1.4 added nothing to the radio:
+their features are the border router's (our otbr-agent is OpenThread of 2026-11-26, a 1.4 stack).  The radio
+gap is 1.2's: transmit security, timed transmit, enhanced acks (secured), link metrics probing, CSL (a parent for
+synchronized sleepy end devices).
+
+What is known (2026-11-27, from the firmware and Qorvo's public code):
+- Amazon's ot-rcp is Qorvo's GP712 OpenThread platform: its RADIO_CAPS 0x1f are what Qorvo's public library
+  `libQorvoGP712_ftd.a` returns from `qorvoRadioGetCaps` (qpg-openthread, `gp712/lib`; the platform's sources in
+  openthread/ot-qorvo `src/gp712`, a Raspberry Pi with a GP712 board).  Its 1.2 functions are stubs there:
+  `qorvoRadioSetMacKey`/`SetMacFrameCounter` do nothing, `EnableCsl`, `ReceiveAt`, `ConfigureEnhAckProbing` return
+  "not implemented".  Qorvo never wired 1.2 to the GP712's OpenThread platform.
+- The kernel MAC under it (`gp712_mac.ko`, Qorvo's, `/dev/gp`) has what 1.2 needs but CSL's own: timed transmit
+  (`gpMacDispatcher_ScheduleTimedTx`, `gpHalMac_PrepareTimedTxPBM`, absolute events), enhanced acks and enhanced
+  frame pending, the ack's frame counter and key id (acks the chip secures), enhanced-ack probing
+  (`gpMacDispatcher_ConfigureEnhAckProbing`: link metrics), receive and transmit timestamps, MAC security tables.
+  No CSL symbol.  The public library's RPC client (`gpMacDispatcher_wrapper_client`, `gpCom_IoctlUser`, unstripped)
+  lacks ScheduleTimedTx: the driver is newer than it.
+- Upstream OpenThread's radio program does transmit security and timed transmit in software over any radio
+  (`OPENTHREAD_CONFIG_MAC_SOFTWARE_TX_SECURITY_ENABLE`, `OT_CONFIG_MAC_TARGET_TIME_TX_ENABLE`: SubMac's
+  `kSwEnabledCapabilities`), and reports them to the host.  It runs on the Echo's SoC next to the driver, so the
+  timing is Linux's (timerfd, SCHED_FIFO) plus the driver's RPC, not a UART's.
+- Qorvo's EULA: use, and distribution in products, only with Qorvo silicon (the Echo 4 is): fetched at build time,
+  pinned by SHA-256, never in git (as scripts/otbr-build.sh does with its sources); our own RPC client where it
+  does not fit.
+
+Phase 0, investigation (about a day; nothing to buy):
+- [x] **0.1 Qorvo's public library speaks to Amazon's driver (2026-11-27), with one byte changed.**  As it is, the
+      driver refuses it ("non matching API for module: 72": hex, gpMacDispatcher; the library offers API 2.8.0.0,
+      the driver, 2.10.3.2, serves 2.7.0.0 only, matched on all four bytes, as Amazon's ot-rcp announces it).  The
+      byte patched in the library's object (docs/re-gp712.md §0), a probe on it in place of Amazon's ot-rcp (static,
+      musl, hard float: the library is the Raspberry Pi's armhf; zig): init, the EUI-64, a beacon request on each
+      channel sent without error, beacons and traffic of nearby networks heard on 11, 20 and 25 with the driver's
+      timestamps.  Its energy scan answered values that are no dBm (+112, +127): open.  Gate A: passed.
+- [x] **0.2 The driver's RPC mapped (2026-11-27), docs/re-gp712.md** (the .ko has full symbols and DWARF): the ioctls
+      (0x40044703 write, 0x80044704 read, SIGIO a driver reset), the framing, gpVersion's negotiation, every
+      gpMacDispatcher command both sides have (ids and lengths alike in 2.7 and 2.8; 2.8 adds 133, 157
+      GetCurrentTimeUs, 167, which the driver does not serve: the RCP keeps away from them, otPlatTimeGet from
+      CLOCK_MONOTONIC_RAW, the driver's timestamps' own clock).  What it means for Phase 2: **no CSL in the driver**
+      (only an unused CSL IE finder), **enhanced-ack probing a stub** (0x9E always 0xE8: no link metrics), enhanced
+      frame pending real, timed transmit (ScheduleTimedTx 0x8E) timed on the chip's clock, which no command reads.
+      Our own client instead of Qorvo's library: 600 to 800 lines, all of it known now.
+- [ ] 0.3 What a second radio needs to show: an nRF52840 dongle (about 10 EUR) as OpenThread CLI (an SSED with CSL)
+      and as sniffer with timestamps; or a SkyConnect/ZBT-1 the owner has.
+- Gate A: the public library works with Amazon's driver: Phase 1 on it.  Else Phase 1 on our own RPC client
+  (a few days more).
+
+Phase 1, `gprcp`: our radio program (3 to 6 days):
+- [x] **gprcp (2026-11-27).**  scripts/gprcp-build.sh: OpenThread's RCP at otbr-agent's commit (27ded13, RCP API 12)
+      on our copy of ot-qorvo's gp712 platform (src/gprcp/: the chip's caps from Qorvo's library, otPlatTimeGet from
+      CLOCK_MONOTONIC_RAW, no settings, the microsecond alarm, a glibc shim) and Qorvo's library with the byte of 0.1;
+      software transmit security and timed transmit; zig, static musl hard float, 214 kB; the sources by checksum
+      (ot-qorvo, OpenThread, mbedtls, Qorvo's library), CI with a pinned zig.  Root's radio_watch runs it under
+      rcpbridge (setting `radio_program`, ours by default; Amazon's on request, and for the rest of the boot after
+      three zigbeed or otbr-agent starts on ours that did not live 30 s: /data/local/hassmic/radio-program, the page).
+- [x] **zigbeed on it (2026-11-27):** version, EUI-64, beacon requests sent, 4 networks nearby heard.
+- [x] **otbr-agent on it without `skip-rcp-compatibility-check` (2026-11-27):** leader within 20 s, border routing,
+      the border agent; through main.sh as shipped too (rcpbridge's child gprcp, otbr-agent's URL without the flag).
+- [ ] Home Assistant's OTBR add-on with the Echo as its remote radio (TCP 28934), on a real Home Assistant (not the
+      owner's: Docker, no add-ons).
+- [x] **Energy scan (2026-11-27):** the values that were no dBm (+122, +91, -114 beside -88; Amazon's ot-rcp +56,
+      -124) are the driver's 802.15.4 ED levels (0..255, 5.1 a dB from -89 dBm) that Qorvo's library, Amazon's
+      ot-rcp too, reads as int8 dBm (docs/re-gp712.md "Energy scan").  gprcp turns them back: on the unit -53 to
+      -79 dBm over channels 11 to 26.  Left: Amazon's program (the fallback) still reports them raw, and a scan the
+      driver refuses hands on the last value again (needs our own confirm handler).
+- [ ] Measured: timed transmit, scheduled against sent (the second radio's timestamps), its spread; latency.
+- Gate B: the spread, for Phase 2's CSL.
+
+Phase 2, Thread 1.2's radio features (3 to 5 days; the second radio).  After 0.2 mostly closed: the driver has no
+CSL and its enhanced-ack probing always fails; what is left is the RCP's software security and timing (Phase 1), and
+enhanced acks from the chip, to be held to the second radio:
+- [ ] 2.1 Enhanced acks from the chip for 2015 frames, secured (the driver's TxAckAfterRx), held to the second
+      radio's capture.  **Against a second radio (2026-11-27, tools/gp712/twoway.py: the owner's SLZB-06Mg26U on
+      SMLIGHT's Thread RCP firmware, SL-OPENTHREAD 2.7.2.0, for 4 minutes, then its Zigbee coordinator firmware
+      again):** 2006 data frames to the Echo heard 10 of 10, acked (Imm-Ack) 8 of 10; 2015 frames (frame version 2),
+      broadcast or to its short address, heard 0 of 10 and so never acked; promiscuous, the same 2015 frames 10 of
+      10.  The chip hears them and a receive filter of the driver's drops them: what a Thread 1.2 CSL child sends.
+      gpMacDispatcher_SetMacVersion(2) (Qorvo's qorvoRadioReset sets 1, 2006) made the driver reset itself
+      ("Driver reset detected"): not that way.  **Not possible on this chip (2026-11-27, docs/re-gp712.md §5):**
+      the chip's address filter takes 2003 and 2006 frames only (MACFILT 0x6a30, bit 2 never set); bit 2 would let
+      2015 frames in, but the driver has no enhanced ACK at all (every getter of one a stub, enhanced frame pending
+      `bx lr`) and this chip's register has no room for k8e's 2015 and CSL-IE switches: an Imm-Ack at best.
+      **Reopened (the owner's wish: real enhanced acks), 2026-11-27:** the chip runs programs from its own RAM, an
+      8051 (Qorvo's coex program) and a sequence processor (the MAC filter, which likely decides the ack too).  A
+      program of ours ran on the 8051 (src/kmod/hassmic_gp8051.c, docs/re-gp712.md "The chip's own programs"): ~3.5
+      instructions a microsecond, ~670 in the 192 us turnaround (more where the peer's ack wait allows: 864 us is
+      802.15.4's macAckWaitDuration).  What an Enh-Ack from it needs, each still to be found: (a) the filter
+      program taking 2015 frames and not answering them with the hardware's Imm-Ack (its bytecode, not decoded);
+      (b) the 8051 told at once that such a frame came in (int_ctrl's sources: unknown), its header read from the
+      packet buffer; (c) an ack frame built in a buffer and sent at the turnaround (the TX queue 0x480, as the host
+      does: no hardware "send as ack" path is known); (d) the AES engine (ssp) for a secured ack; (e) coex kept
+      (one core: ours merged with it).
+      **Enh-Acks from the chip's own ACK path (2026-11-27):** the filter program decoded (sequencer bytecode,
+      tools/gp712/dseq.py; docs/re-gp712.md "The MAC filter program"): it builds the ACK frame in the hardware's
+      ACK buffer (PBM 7: data 0x6900, options 0x60e0, +9 the length without FCS) and strobes 0x434 = 4, and the
+      hardware sends it at its turnaround.  tools/gp712/mkseq.py extends it in its free RAM (0x34ac-): hooks at
+      0x3020 (phase 1: the template reset) and 0x3420 (the ack): a 2015 frame (0x6a30 bit 2 set) gets an Enh-Ack
+      (FCF 0x2802 to a short source, 0x2c02 to an extended one, seq, the source's PAN and address), every other
+      frame the Imm-Ack as before.  Against the SLZB (tools/gp712/enhack.py, its Thread firmware for 3 minutes):
+      SLZB -> Echo 2015 frames: 9 of 10 answered `02 28 SS 57 7e 01 51`, every one taken as the ack by the
+      EFR32; Echo -> SLZB 2015 frames: 8 of 10 acked (the chip takes an Enh-Ack: 0 of 10 without the patch);
+      2006 frames: Imm-Acks as before (9 and 10 of 10).  OpenThread takes an unsecured Enh-Ack without IEs
+      for a secured frame too (`Mac::ProcessEnhAckSecurity`): a CSL parent's acks need no IEs.  Left: the patch
+      made at every start of the driver (a module of ours; today a test), the 2015 PAN ID compression rules
+      (the filter parses 2015 headers by 2006's: extended/extended frames, Thread's usual 2015 frame, put the
+      source 2 bytes off), secured frames from Thread devices, CSL with a CSL child (a Seeed XIAO nRF52840,
+      ordered 2026-11-27).
+      **The PAN ID compression (same day):** a parser of ours for frame version 2 (tools/gp712/mkseq.py; at
+      0x2c00, chip RAM the sequencer was measured to run code from) by 802.15.4-2015's table 7-2, hooked into
+      both of the filter's parsing places (0x30be header length, 0x3132 fields); 2003/2006 frames take the
+      filter's own code.  No dst PAN: the broadcast PAN; no src PAN: the dst's, else stack 0's (the Enh-Ack's
+      dst PAN).  Live on a Zigbee channel: 2006 traffic as before.  Not yet against a 2015 sender.
+      **Made at every start (same day):** hassmic_gptime hooks gpBaseComps_StackInit's one call to gpHal_Init
+      and patches the filter right after it on the driver's thread (src/kmod/hassmic_gpfilter.h, made by
+      mkseq.py; only where the 1196 bytes are the analysed program by FNV-1a and each hook's place holds its
+      original; `enhack=0` leaves it out; /proc FILTER, FILTER_REFUSED).  On the unit (as a test copy beside the
+      loaded module): applied at gprcp's start, every hook read back, 0x6a30 = 7, frames as before.
+      **In the product, off (2026-11-27):** setting `thread_csl` (experimental): root's main.sh radio_csl loads the
+      module (marked against a load the kernel fell in), and where it hooked all of it runs otbr-agent-csl (the
+      CSL transmitter, its frames to the RCP 4 ms ahead), else says why on the radio page; with CSL off or Zigbee
+      the module's patch is switched off for the driver's next start (it cannot be unloaded).  radio_csl's cases
+      tried in the Echo's mksh against stand-in files; the whole of it with the XIAO.
+      **On the unit, as shipped (same day):** this build pushed (ota-push), the Echo rebooted, radio thread with
+      thread_csl on through state/config: root loaded the module ("radio: CSL on"), the radio as br:gprcp:csl,
+      otbr-agent-csl on gprcp, the patch at gprcp's start (FILTER 1, none refused); thread_csl off: br:gprcp,
+      the plain otbr-agent, enhack 0, no patch at that start.  Found: root's status file outlived the switch off
+      (csl_said began as "", the off state's word): it begins as "-" now.  Then everything as it was.
+      **Enhanced frame pending (same day):** the filter looks the sender up in the data-pending tables for a data
+      request command only; Thread 1.2's sleepy devices also poll with 2015 data frames, answered by an Enh-Ack
+      whose frame pending bit says whether their parent holds something: a fifth hook (0x343e) lets 2015 data
+      frames through to that lookup.  Not tried with a device that polls so (the XIAO).
+      **What the GP712 misses, and the patch (same day, tools/gp712/rxloss.py, rxpatch.py):** promiscuous on a
+      Zigbee channel of the house, each sender's MAC sequence numbers: 16 to 18 % missed in all, nearly all of it
+      from the three weakest senders (-93 to -101 dBm, the edge of sensitivity); the strong ones 1 to 3 % (the
+      coordinator at -73 dBm 9 of ~320, a router at -55 dBm 2 of ~140).  With the Echo's Wi-Fi kept busy (2 MB/s of
+      UDP to it) the same, 17.4 %: its Wi-Fi is on 5 GHz here (5500 MHz), no 2.4 GHz coexistence to see; on a 2.4
+      GHz network untried, and Bluetooth (2.4 GHz too) is left as a cause of the misses against the SLZB.  The
+      whole patch, unpatched/patched/unpatched/patched for 30 s each: 19.0 % against 16.9 % missed (620 and 704
+      numbered frames), no driver reset: no cost to what the chip hears.
+- [-] 2.2 Link metrics: enhanced-ack probing through the driver; `OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE`.
+      Not possible: no enhanced ACK (2.1).
+- [-] 2.3 CSL transmitter: the driver's timed transmit where the RPC has it, else Phase 1's; an SSED on the nRF
+      dongle attached with CSL, delivery rate against period.  Not possible: a CSL child's frames are 2015 ones,
+      which the chip neither takes nor answers with an Enh-Ack (2.1).
+- **Gate C: CSL off, for good (2026-11-27).**  The timing was good enough (2b.2: a constant +425 us, sd 6 to 8 us);
+  the acks are what the chip lacks.  A CSL child picks another parent; every other Thread 1.4 feature stands.
+
+Phase 2b, the driver extended by a kernel module of ours (the owner's wish, 2026-11-27).  The GP712 has no firmware of
+its own to update: no request_firmware in Amazon's gp712_mac.ko, no image of one in the firmware; the chip is driven
+register by register from the kernel, whose MAC is that module.  So what the chip can do and the driver does not
+offer comes from a module beside it, as Wi-Fi motion's (devices/laser: MODVERSIONS, imports only what stock modules
+import, the rest by kallsyms_lookup_name; main.sh kmod()'s KMOD_TRY guard against a boot loop; off by default):
+- [x] **2b.1 The chip's clock beside the host's (2026-11-27).**  src/kmod/hassmic_gptime.c (device.mk KMOD_RADIO;
+      the Makefile builds every model's modules by one rule now): the driver's two calls to gpHal_GetTime
+      (gpPd_DataIndication+0x10c, gpPd_cbDataConfirm+0x74, one each) made calls to a wrapper that calls it and then
+      gpOsal_TimeGetCurrent as the driver does right after, the pair in /proc/hassmic_gptime.  Nothing called from
+      outside the driver's own context.  On the unit: both hooked, pairs with every frame and confirm, host - chip
+      2383064386 then 2383064408 us 1.8 s later (12 ppm), no oops.  Not loaded by main.sh yet (2b.2 needs it).
+- [x] 2b.2 Timed transmit on it: DataRequest with option 0x10 and ScheduleTimedTx (0x8E) at a chip time from 2b.1;
+      gprcp's timed transmit by it instead of Linux's timers.  Measured against the second radio.
+      **The chip's half works (2026-11-27, tools/gp712/gptimed.c, Qorvo's DataRequest wrapped at link time):** the
+      frame staged (txOptions | 0x10) with CSMA mode 0 around it (with CSMA the driver asserts, gpHal_MAC.c:1799,
+      and its thread starts again), then 0x8E [handle, chip time u32, stack] through gpCom_DataRequestAndWaitForAck
+      (module 0x72, the dispatcher's ack buffer and flag read from gpMacDispatcher_SetPanId's literals).  20 timed
+      frames 30 ms ahead on channel 26, the chip's own TX timestamp (hassmic_gptime's TX) against the target: all
+      +255 or +256 us, every 0x8E acked 0; the immediate frames beside them went 1.0 to 1.3 ms after the call.  So
+      the chip holds its time to 1 us with a constant +255 us (likely its SHR: preamble + SFD = 160 us, plus the
+      turnaround to TX, 192 us at most, less what the timestamp counts); in gprcp that is subtracted.
+      **gprcp on it (same day):** src/gprcp/timed.c reports OT_RADIO_CAPS_TRANSMIT_TIMING where hassmic_gptime is
+      loaded with its three hooks, and stages each frame with a target (mTxDelayBaseTime + mTxDelay: the end of the
+      SFD) at the chip time of the latest pair counted after its own start (the chip's clock begins again whenever
+      the library opens the driver: 0.7 s into a run with the host at 227 s), the drift followed between pairs 10 s
+      apart.  tools/gp712/timedtx.py (Spinel's STREAM_RAW with TxDelay, the RCP's RCP_TIMESTAMP): caps 0x7f, 20
+      frames 30 ms ahead mean +1 us, -9 .. +15 (the pairs' jitter: the driver reads the chip over SPI, then the
+      host clock).  A time already past is sent at once (measured with gptimed at 1 ms ahead: +282 .. +5963).
+      Staging and 0x8E take 0.6 to 1.4 ms together, so OpenThread's OPENTHREAD_CONFIG_MAC_CSL_REQUEST_AHEAD_US
+      (2000) leaves little for Spinel's way from otbr-agent: raise it in otbr-build.sh with 2b.3 (the short leads
+      over adb measured adb, not this).  Left: main.sh loading the module (with 2b.3: nothing sends timed frames
+      before CSL).
+      **The second radio's view (2026-11-27, tools/gp712/twoway.py, the SLZB above):** each radio sends a frame
+      timed 30 ms ahead on its own clock, the other timestamps it.  A = SLZB's arrival - Echo's target, B = Echo's
+      arrival - SLZB's target; the clocks' offset cancels in A + B, the Echo's transmit error plus its receive
+      timestamp's, which is what a CSL parent's schedule stands on.  A + B = +425 us, sd 6 to 8 (17, 14 and 10
+      frames; 17, 37 and 77 byte frames alike: both ends refer to the frame's start, the offset is a constant,
+      to be taken out in timed.c once it is known which end has it); A and B alone spread 30 to 70 us (the pairs'
+      jitter and the clocks' drift between the two halves).  The Echo missed 1 to 5 of every 15 of the SLZB's
+      frames (the Wi-Fi's coexistence: the driver is the FEM_COEX build).  Gate B: the spread passes; the offset is
+      a calibration.
+- [-] 2b.3 CSL transmitter in gprcp on 2b.2 (the chip's enhanced, secured acks and the driver's timestamps as they
+      are); an SSED on the nRF dongle as the child.  [-] Not possible (2.1, Gate C).  A CSL child
+      cannot be an RCP behind OpenThread's posix host (it has no CSL receiver: an SoC, the nRF dongle).  The test
+      build of the border router is ready: OTBR_CSL=1 scripts/otbr-build.sh (CSL transmitter on, frames handed to
+      the RCP 4 ms ahead).
+      **With the XIAO (2026-11-28, a second Echo 4 as the border router, thread_csl on as shipped):** upstream
+      Zephyr's XIAO firmware halted as it first slept, CSL or not: its 802.15.4 driver is built on the open source
+      service layer (no delayed receive, CSMA or timestamps), and OpenThread's software CSMA then asserts in it
+      (nrf_802154_trx_standalone_cca); the XIAO's firmware is now NCS v3.4.2's OpenThread CLI (Nordic's own
+      service layer; tools/gp712/xiao-build.sh), flashed over USB (xiao-flash.sh: a shell command, or devmem into
+      GPREGRET; the double press never brought the bootloader on this unit).  With it: the XIAO a child 1 to 2 s
+      after its start (version 5), the Echo synchronized to its CSL schedule (child table CSL 1), its polls taken
+      and acked (15 of 15).  The Echo's CSL transmissions to it fail: of 45 unicasts 9 acked, 20 indirect retries
+      ran out, 20 pings of 20 lost, then CSL 0 again.  The XIAO took 20 of the 45 (the rest outside its window)
+      and of those 9 as security errors: retransmissions of frames it had taken and acked (their frame counter
+      used), so the Echo missed its Enh-Acks too (a CSL child's are secured and carry a CSL IE: longer than the
+      SLZB's of the Enh-Ack test).
+      **The acks, measured (same day; tools/gp712/timedack.py, cslsweep.py, the XIAO's shell commands ackie and
+      acks):** the XIAO sent its Enh-Acks (counted at its driver's tx_ack_started: every one secured, with the CSL
+      IE, 23 and 31 bytes, e.g. FCF 2a4a, seq, dst 0400, aux 0d + counter + key index 1, CSL IE 040d phase period
+      0c35) and the Echo took none; the filter program saw them all up to its match (counters in it at 0x3530..,
+      mkseq_isa.py; at 0x2e40 a counter broke receiving, and the test module takes 32 bytes a write).  Unsecured
+      Enh-Acks the XIAO made longer (ackie, 16 bytes of IE at most, an address's first entry kept): 7, 13, 17 bytes
+      taken, 21 and 23 not, at once and timed: the chip's ack wait, register 0x408 = 32 x 32 us from gpHal_Init, to
+      the ack's end (docs/re-gp712.md "The ack wait"; an earlier "length is not it" had an IE the driver refused).
+      63 (2 ms, the 6-bit field's top; 64 took no ack at all) takes them: hassmic_gptime writes it with the filter
+      patch.  Tried on the way, wrong: 0x6a33 bit 2 (the filter's hand-up mask by frame type), 0x08a, the buffer's
+      acked_mode bit, an ack in software; the driver's gpHal_GetRxEnhancedAckFromTxPbm and ...FromTxAckAfterRx are
+      stubs on this chip (0, 0xff).  **CSL works (same day):** every CSL frame acked at the first try, pings 10 of 10
+      for timed frames shifted anywhere within +-1.5 ms (the child's window is wide: gprcp reports OpenThread's
+      worst CSL accuracy and uncertainty, so the +425 us of 2b.2 need no calibration); then as shipped (this build
+      pushed, the Echo started anew, thread_csl on, its own otbr-agent-csl): the XIAO a CSL child in 1 s,
+      synchronized, 20 pings of 20, round trip ~290 ms (half the 500 ms period).
+  Found on the way: the GP712 has channels 11 to 25 (otbr-agent: "Failed to
+      set PAN channel to 26", the network on the one it had): csltest.py's default is 20.  Tools: xiaobridge.py
+      (the XIAO's port held open by one process: the upstream firmware's halts first looked like a closed port's),
+      csltest.py on the Echo's own border router.
+- [-] 2b.4 Link metrics (enhanced-ack probing: the chip writing a Link Metrics IE into its acks within 192 us): only
+      if the chip's ack path can carry header IEs (DWARF of gpHal's ack templates); likely not on this older chip.
+      Not possible: no enhanced ACK at all (2.1).
+- 2b's outcome: gprcp times frames on the chip where hassmic_gptime is loaded, and nothing in Thread needs that
+  without CSL, so main.sh does not load the module; both stay for a radio that may need them.
+
+Phase 3, Thread 1.3 and 1.4's border router features (independent of 1 and 2; a day or two each):
+- [x] **3.1 NAT64 (2026-11-27).**  otbr's translator (OTBR_NAT64), setting `thread_nat64` (off by default): root's
+      radio_nat64, one MASQUERADE for 192.168.255.0/24 on the Wi-Fi and IPv4 forwarding while it is on (FORWARD's
+      policy drops all but ot0's, lockdown.sh keeps those two), ot-ctl `nat64 enable|disable` told to every
+      otbr-agent; cleared at every radio_watch start.  On the unit: from the Thread side 192.168.100.1 and 8.8.8.8
+      answered through it (`ot-ctl ping 8.8.8.8`: the synthesized fde3:…:2::808:808, translator counters, mapping).
+- [~] **3.2 Upstream DNS (2026-11-27).**  OTBR_DNS_UPSTREAM_QUERY; the resolver's file patched to
+      /data/local/hassmic/thread-resolv.conf (root's folder), written by radio_dns from the Wi-Fi's DNS servers on
+      the home network (the radio's user reaches only local addresses), before otbr-agent starts, read again by it.
+      Not shown to work: the Echo's own queries never reach OpenThread's DNS server (the CLI to itself, the host's
+      ot0 to an address of its own: both stay local); a Thread device's query is the test.
+- [x] **3.3 TREL (2026-11-27).**  OTBR_TREL, `trel://wlan0` beside the RCP for a border router, its port fixed at
+      28936 (lockdown.sh: IPv6 INPUT; IPv4's range has it), OpenThread's own mDNS.  On the unit: enabled, port 28936.
+      Another TREL border router on the LAN (an Apple TV, Home Assistant's add-on): not tried.
+- [x] **3.4 DHCPv6 prefix delegation (2026-11-27).**  OTBR_DHCP6_PD (OpenThread's own client), setting `thread_pd`
+      (off by default: a delegated prefix is routable as far as the home router routes), ot-ctl `br pd`.  A router
+      that delegates: not tried.
+- [x] **3.5 The backbone router (2026-11-27).**  Laser's kernel has IPV6_MROUTE (and IP NAT, MASQUERADE): OTBR on,
+      multicast across the home network (Matter groups).  On the unit: Primary.
+- [x] **3.6 The ephemeral key (2026-11-27).**  OTBR_EPSKC; REST `POST /node/ba-epskc/key` (lifetime 2 min, port
+      28938), radio.c `radio_share`, the code to the page sealed (seal2, "hassmic seal back 3", the answer's nonce),
+      the status only its time left; page "Share the network…".  The border agent's own port fixed at 28937
+      (OpenThread's default was ephemeral, above 32767, which the Echo's INPUT drops: no phone app reached it
+      before).  On the unit: the border agent active on 28937.  tests/fake_radio.py: the request, the seal, the
+      status, the end.  A phone's app taking the network: not tried.
+- [ ] 3.7 TCAT (commissioning over Bluetooth): OpenThread's TCAT on hassmic's BLE (ble.c's GATT server, as Improv).
+      The largest; last.
+- [x] **3.8 What Home Assistant reads (2026-11-27).**  Home Assistant's OTBR integration (python-otbr-api 3.0.0, the
+      version HA pins) against the Echo's otbr-agent on gprcp, every call HA makes: coprocessor version ("OPENTHREAD/
+      openthread-27ded13; GP712; gprcp"), extended address, border agent id, create/get the active dataset, enable,
+      the pending dataset after set_channel, factory reset (DELETE /node; HA's fallback delete_active_dataset gets a
+      405 from upstream's REST, never asked while factory reset works).  /diagnostics: 404 (upstream's REST at this
+      pin; HA does not ask).  mDNS: `_meshcop._udp` with the border agent's port 28937 while active (49152, its
+      placeholder, while not); a border router's record outlives a factory reset or a kill (its new extended address
+      is a new name) until its TTL: Home Assistant may list a stale one for that long.
+
+Phase 4, Zigbee with the new radio program:
+- [ ] 4.1 Green Power bidirectional commissioning: the commissioning reply in the GPD's receive window (gprcp's
+      timed transmit).
+- [ ] 4.2 zigbeed's open items above (manufacturers' devices, a backup of another coordinator).
+
+Phase 5, real devices and time: a Matter-over-Thread device commissioned through Home Assistant, a CSL device
+(Phase 2), the Echo beside another border router (Home Assistant's ZBT-1, an Apple TV), a week of each.
+
+Phase 6, the words: docs/re-thread.md (the driver's RPC), GUIDE, CHANGELOG, SECURITY (NAT64's forwarding,
+TREL's port, ePSKc).
+
+Risks, in order: the public library and Amazon's driver differ in version (Phase 1 on our own RPC client); CSL's
+timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel features NAT64 or the backbone router need
+(IPv6 multicast routing, NAT); Qorvo's EULA.
+
+## Brownie port — 2026-12-06
+
+See `devices/brownie/README.md`.  The Echo Dot 4 (B7W64E, the Kids Edition the same), worked out from the firmware
+alone (`update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin`, payload unpacked with
+tools/payload_dump.py, the SquashFS with unsquashfs, boot.img's FIT and its 14 device trees): no Dot 4 has run the
+port.  Since then firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
+Echo's TWRP with the layer, has put the port on it; then `stock` and the whole command from stock ran on it, and the
+port was set up there: all at the end of this section.
+
+What the firmware shows: laser's platform with cannoli's storage.  MT8512, kernel 4.9.77+ (its zImage a gzip stream,
+IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind btmtksdio v0.0.1.13 and
+`wlan_mt76x3_sdio`; `libmixerAPI.so` and `libpryon.so` byte-identical to laser's and cannoli's, the mixer daemon,
+`libasp.so` and PuffinApp builds of their own (`devices/brownie/probe.md5`); `fstab.mt8512` cannoli's but the names
+(NAND, UBI, a SquashFS system as root, A/B), U-Boot 2019.04 as a FIT with `hashed-nodes`: cannoli's route
+(firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
+
+- [x] **Builds.**  `make DEVICE=brownie all`; with `STUBS=1` every binary byte-identical (`devices/brownie/stubs`,
+      tools/mkstubs.sh).  Wi-Fi motion's module (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way): the driver is
+      laser's; `devices/brownie/kconfig` its IKCONFIG with LOCALVERSION "+", no stack protector and no trusted keys
+      (kernel.org's tree has no Amazon keys), vermagic `4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8` as the
+      stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
+      boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
+      kernel's.
+- [x] **The layer for any model firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
+      takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
+      `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
+      `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
+      `tests/overlay_test.py` packs a brownie bundle and refuses laser's, one without device.conf or LAYER=1, and an
+      unknown product.
+- [x] **The light ring on three drivers.**  The MP device tree has lp5036@31, is31fl3246@31 and aw21036@36, all
+      disabled: U-Boot enables the one the board has.  libacehal_led.so (`findLedDrvName`) takes the first of
+      led_mute_ring_config.json's `led_driver` list whose `ledmod_0/color` exists and writes "%d %d %d" per LED, as
+      laser's; `rgbTable` is per driver there.  `board.ring_led_chips` (the list, in stock's order) with a `%s` in
+      `ring_led_color`; ringlive.c `ringlive_chip` finds the one there, `ringlive_table` takes that driver's table
+      (`make unit-ringlive`).  No ledhven.
+- [x] **Calls from the firmware.**  The kernel's DAPM table (mt8512-afe-pcm, read out of the Image): DL6 -> I00/I01
+      -> O00/O01 -> PCM1 Playback, PCM1 Capture -> I02/I03 -> O02/O03 -> UL5, the machine driver's "HFP Out"/"HFP
+      In" on PCM1: cannoli's.  Stock's own calls record micHfp (libpjmedia-audiodev.so cannoli's).
+- [x] **Checked on the PC.**  The stock wake word: brownie's `pryon_test` under qemu-arm against its
+      own en-US ALEXA model (every file laser's byte for byte) took testdata/alexa_espeak.raw as Accept, 0.937 of
+      0.923, as on donut.  The light ring's set: `hassmic -G` (the host build with brownie's board.c) on brownie's
+      /system/etc made 2422 files (9.6 MB, into the overlay's upper folder on /data) and the layer config; its
+      led-resources are text animations of 12 LEDs (206 files; laser's are 24).  The MAX98396's "Speaker Volume A":
+      the kernel's TLV in the Image, DB_RANGE 0..0x11, DB_SCALE 400/100 (+4..+21 dB, 1 dB a step), cannoli's.
+- [x] **The USB pads, from a photo of a board.**  The owner's photo with the base off and the pads the
+      owner named: GND on TM92, D- (white) on TM49, D+ (green) on TM48, the right column of six round pads between the two
+      screws, above the amplifier (AR1); `docs/img/src/brownie-pads.typ` traced from it, the README's step 1.  Which
+      pad is which name is read off the photo (the stack of three names beside the right column, TM92's pad the one
+      of it without a cleared ring).  Wired since: an Echo Dot 4 answered on these pads, its boot loader caught by
+      firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
+      README says to tape over it first.
+- [x] **The second amplifier.**  The photographed board has the TAS5805M (TI's logo and "5805" on AR1): vendor
+      mixer_paths.xml's "speaker-ti" sets "Master TAS5805m Playback Volume A" 110, one channel.  `speaker_gain_alt`
+      as cronos': stock 110, 0.5 dB a step assumed, to 118 (+4 dB) until heard; spkgain.c takes whichever control
+      card 0 has.  The control's range is not in a table of the Image (Amazon's driver; athena measured 0..158).
+- [x] **Read off a Dot 4.**  One Echo Dot 4, on Fire OS 8149 as it came, its boot loader reached over the pads and
+      rooted by firebreak's route a stage at a time, through firebreak's own functions (TWRP from slot B, the backup,
+      the policy tool and the UBI helper in that TWRP, the rooted image built and read back by the Echo's kernel, slot
+      A written and read back, rooted Fire OS booted).  `devices/brownie/README.md`, "What a Dot 4 showed", has the
+      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree firebreak's recovery boots), not the MP tree
+      this port was read from, and every path board.c names is there: the mute switch's state, /dev/stpbt,
+      /proc/idme/bt_mac_addr, the wake word's manifest, the light sensor as iio:device1 with calibrated_lux, the
+      twelve lp5036 color files, /system/etc/led_mute_ring_config.json, 70 earcon files, DL6's and UL5's PCM devices.
+      A TAS5805M at 2c, the control at 110, no max98396 node; an LP5036 at 31; a tsl2572; three murata,ncp03wf104
+      thermistors with the tree's three ti,tmp108 nodes disabled (thermal_type mtktscpu is the SoC's zone either
+      way); gpio-keys with volume up, volume down and KEY_HELP, gpio-privacy-state and -button; wlan_mt76x3_sdio and
+      btmtksdio loaded, /system/bin/btmanagerd; /proc/mtd: brhgptlk_0..3 of 0x40000 each with reserve_0..2 between,
+      then ubi0 of 0x1fac0000; USB 0e8d:2000 (the boot loader, after power-on and not for long), 1949:02b0 (the
+      loader in the RAM), 18d1:d001 (TWRP), 1949:02b8 (rooted Fire OS).  With volume up held from before power-on
+      the rooted boot loader's hook started TWRP, whose ring fills in TWRP's orange; with it up, rooted Fire OS; out
+      of that TWRP, rooted Fire OS again.  Not read: the TEE volumes, left 8149's.
+- [x] **The image fits, on the PC.**  The stock `system_a` volume is 124,944,384 bytes, the stock image all of it;
+      firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
+      bytes) applied by firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
+      6,168,576 inside the volume, with the policy as the Echo runs it (the root rules; the port's own rules weigh
+      kilobytes, as the root rules do: 12,288 in the image).  The rooted image read and written back unchanged came
+      out alike.  No Dot involved.
+- [x] **On a Dot: put there by the command.**  The layer as the README builds it (`DEVICE=brownie STUBS=1 make all`,
+      `scripts/bundle.sh secrets/update.key`, `scripts/overlay.py pack`: 76 files, 6,849,461 bytes, the owner's update
+      key).  On a Dot in rooted Fire OS `firebreak unlock --device brownie --overlay` says it is rooted and writes
+      nothing.  With the Dot in TWRP (Volume Up held at power-on) the command carries out the second half: it found the
+      backup of the run through `stage_root` and validated it; `magiskpolicy` patched the policy in recovery with
+      Firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
+      layer 118,788,096 bytes; `system_a`, `boot_a` and `uboot_a` written and each read back; `select-a` started in the
+      loader (the boot loader 23 s into its listening); rooted Fire OS with the port starting.  Two runs: the first
+      wrote all three and stopped at the listening (no power cycle came in its three minutes), the second, from TWRP
+      again, wrote them again and went on.  First boot, read over adb: `/system` an OverlayFS over
+      `/data/hassmic-system` (upper `etc/`, 2424 files: the ring's set); `hassmic.storage.ready` 1; `hassmic` in
+      `u:r:hassmic:s0`, SELinux enforcing, with `plugrun` beside it; `hassmic_fw` running; `puffin` stopped;
+      `audio_mixer.init` true; ledcontroller listing the `hassmic_*` animations; AIPC clients (`ace_coex_metric`,
+      `amakit_server`) at hassmic as Puffin's server; sockets 26053, 28928, 28929, 28931; `/api/hello` "Echo Dot 4
+      (brownie)", version 2026.12.06.113342, `/api/state` wanting the action button's login; `calibrated_lux` 210;
+      no dropbox entry; `hassmic` about a third of a core, load average about 7.  Denials: `dbus-daemon`'s `search`
+      of hassmic's /proc entries (106), `wpa_cli` in `firewall` denied `unlink` of its control socket (1); one
+      `aipc_unlink: 700: real_path is (null)` at the start.  wlan0 down: not set up.
+- [x] **On a Dot: `stock`, the whole command from stock, set up.**  `firebreak stock --device brownie` put Amazon's
+      8349 back on the Echo, which came up in stock Fire OS.  From that stock Echo `firebreak unlock --device brownie
+      --overlay` ran in one go: TWRP to slot B through the boot loader's window, the backup, the image with the layer,
+      slot A written and selected, rooted Fire OS with the port running.  The recovery came from firebreak's cache (a
+      build of twrp_device_amazon_brownie on that PC), not from its download: that tree has released none, and
+      firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
+      Assistant took this Echo on`), clock and time zone from Home Assistant, Sendspin paired with Music Assistant
+      (`player role active (paired)`), the arbitration network of three other Echos joined (each key confirmed by
+      Home Assistant's tag scan), rollback's `reached from the network`.  Over adb: SELinux enforcing,
+      `calibrated_lux` 216, `mtktscpu` among eleven thermal zones, `speaker gain: "Master TAS5805m Playback Volume A"
+      0..118, stock 110`; `hassmic` 11 to 34 % of a core while idle (`top`), compare with laser.  Once at the start
+      `capture: a block took 133 ms`; whisper without its model (DAVS not tried here).
+- [x] **On a Dot: Sendspin's output latency** (2026-12-06, the latency station, the count followed, 70 counted, 6 runs
+      x 30 chirps at 10 and 20 cm, 22 C, 70 s of stream first): -23.44 ms early, run medians -22.56..-23.66 (10 cm
+      -22.56/-23.66/-23.64, 20 cm -23.51/-23.39/-22.76), std 0.07-0.11 a run; brownie's music_latency_ms 47.  A
+      session before it with 30 s of stream first: each run slid from -35 to -24 ms, an exponential of tau 19-21 s
+      (rms 0.02-0.08 ms): mixsteer's glide onto the count, still under way at the first chirp (~-14 ms of it left).
+- [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
+      use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
+      downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
+      mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.

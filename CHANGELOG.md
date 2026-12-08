@@ -2,6 +2,563 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Home Assistant can ask for the wake word's audio
+
+- **The wake word's audio for Home Assistant's own wake word check** (Home Assistant 2026.12): the Echo now says it can
+  send the audio of the wake word it heard, and sends it whenever Home Assistant asks for it. Home Assistant asks only
+  with its next generation voice preview on and a wake word its Voice support app can check. The request then opens on
+  the wake word, and Home Assistant is told how long the word is: it checks the word, leaves it out of speech to text
+  (so its own sentences still match), and goes on with the command as before. A word it does not take ends the run
+  quietly, as a wake word nothing was said after; the "Wake word" event then says `rejected`, a new type. Whatever listens to the request's audio before speech to text, a
+  speaker recognition for example, hears the word too. Without Home Assistant asking, nothing changes, "Wake word in
+  the request" included.
+
+## 2026-12-08 — Three small fixes found by the tests
+
+- **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**
+  while other models are still there: a model deleted while it was being loaded counted as one that does not load.
+- **Light ring live: hassmic stopped right after an LED came on leaves the ring dark**, as it does at any other time.
+- **Echo Show: a light pattern set at the moment the screen's UI was told about it no longer reaches the UI with a
+  negative age.**
+
+## 2026-12-08 — Home Assistant too old to give the encryption key: said, and why the clock is not set
+
+- **Home Assistant older than 2026.8 cannot give the Echo its encryption key** (issue #310): it sends the key
+  unencrypted, which the Echo refuses, and without the key Home Assistant's time does not set the Echo's clock, so
+  online updates and Download from Amazon then fail with certificates "not yet valid". The settings page now says so
+  on every page, and the clock's warning says why the clock is not set. Update Home Assistant to 2026.8 or later, or
+  set a key by hand ([The encryption key](docs/GUIDE.md#the-encryption-key)); Time from the internet sets the clock
+  meanwhile. The README names 2026.8 as the Home Assistant you need.
+
+## 2026-12-08 — Plugins can take connections, announce themselves and keep time
+
+- **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices
+  on your network* (TCP ports of its own that devices connect to; nothing from outside your network gets through) and
+  *Announces itself on your network, for devices to find* (it shows up in other devices' lists, for example a phone's
+  list of speakers, under a name of its own). Each is a line you accept at install, as every capability; the plugin's
+  card shows its ports, the connections it got and what it announces. Plugin authors: `hm_listen`, `hm_announce`,
+  `hm_withdraw` and the `accepted` callback in the SDK.
+- **A third: *Keeps time with AirPlay 2 speakers and other devices on your network*** (PTP, UDP ports 319 and 320, the
+  ports AirPlay 2's clock needs). Only devices on your network reach them, and the plugin sends from them only to
+  devices on your network. Plugin authors: `hm_ptp_open`, `hm_ptp_send`.
+
+## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
+
+- **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
+  on an Echo that had its address (pull request #320, issue #319; seen on the Echo Dot 5): IPv6's DHCP and router
+  advertisement events were taken for no lease.  A fixed address set on such a network is no longer taken back for the
+  same reason either.
+
+## 2026-12-07 — Echo Dot 5: a light ring that froze, and Amazon's patterns on the Light ring page
+
+- **Echo Dot 5: the light ring no longer freezes on one frame** (pull request #272). On some units the ring stopped
+  on the first pattern it showed and stayed so until a reboot: identify, brightness and Home Assistant's light
+  changed nothing. The program that drives the ring now runs with the one permission Amazon's own copy has (alarm
+  timers).
+- **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
+  start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
+  always did). They are read now, the volume steps too.
+
+## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
+
+- **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
+  a binary sensor in Home Assistant that is on while a plug is in the jack and off while none is, for automations such as moving the music to another
+  speaker when the cable comes out. It only reports: with a plug in the Echo plays through the jack, as it always has. Contributed by Mongey.
+
+## 2026-12-07 — The room's temperature in Home Assistant (Echo 4, Echo Dot 5)
+
+- **Ambient temperature** (pull request #287, Features, off by default): on the Echo 4 and the Echo Dot 5 a
+  temperature sensor in Home Assistant, in °C, from Amazon's own temperature service, which takes the Echo's own warmth
+  out of what the sensor on its top board reads. It changes slowly, as a room does, and carries on by itself after a
+  restart of that service.
+
+## 2026-12-07 — British English: no more "so" in front of the command
+
+- **With "Alexa" and British or Australian English as the language you speak, the end of the wake word no longer
+  reaches speech-to-text** (pull request #312). About one request in four came out as "So set a timer…" or "Sir,
+  relax…": the Echo put the end of "Alexa" too early, and the "-xa" was sent to Home Assistant with the command. Home
+  Assistant's own sentences then did not match, so the request went to the conversation agent or failed. The Echo now
+  finds the end of "Alexa" with the US English dictionary: the British one spells "Alexa" without its last sound, so
+  the Echo took the word to end before "-xa". Other wake words and languages are unchanged.
+
+## 2026-12-07 — The wake sound only when you pause
+
+- **"Wake sound" has a third choice, Automatic** (issue #313): say the wake word and go straight on, and no tone plays,
+  so none of its echo ends up in what speech-to-text hears; say it and wait, and the tone comes about a second after
+  the word, while the Echo goes on listening. Home Assistant still decides when you have finished, so nothing you say is
+  cut off; speech too quiet for the Echo to notice just gets the tone over it. The action button and follow-up
+  questions keep their tone. On the settings page under Voice, and in Home Assistant.
+- **In Home Assistant "Wake sound" is now a select (Off, On, Automatic), no longer a switch.** Home Assistant removes the
+  old switch and adds the select as a new entity: automations, scripts or dashboards that used
+  `switch.<echo>_wake_sound` need to use the select instead, and "turn off the wake sound" by voice no longer works.
+  Saved settings and exports keep their value.
+
+## 2026-12-07 — The device page names ESPHome 2026.11.2
+
+- **Home Assistant's device page now shows "ESPHome 2026.11.2"** beside hassmic's version (issue #304; 2026.8.2
+  before). hassmic now says it speaks version 1.19 of ESPHome's protocol (1.15 before). The versions between add
+  answers for serial-port, Z-Wave and infrared/radio proxies, which an Echo does not offer and Home Assistant never asks
+  it for, and the request for Music Assistant's pairing token, which hassmic has answered since November. Nothing
+  else changes.
+- **The Echo keeps finding its time zone should Home Assistant stop sending it as text.** ESPHome 2026.9 marked the
+  text form of the time zone as outdated in favour of a form in numbers; Home Assistant sends both today. Where only the
+  numbers come, the Echo takes those: within the country of Home Assistant's home (or the Wi-Fi's) it finds the same
+  zone as before; without either it can guess wrong more often (London and Lisbon look alike in numbers), which only
+  shows in the zone's name, never in the time.
+- **Ireland: the Echo now finds its time zone, Europe/Dublin.** Home Assistant writes Ireland's rule one way round
+  (Irish summer time as the standard), the Echo's own time zone data the other; the Echo matched neither, kept the
+  right time but no zone name, and so no language from it. Any rule the Echo finds no zone for by its text is now
+  also compared by its numbers.
+
+## 2026-12-07 — The Wi-Fi signal in Home Assistant
+
+- **Home Assistant can show how strong the Wi-Fi is at each Echo**: switch on **Wi-Fi signal** on the settings page
+  (Features; off by default) and Home Assistant gets a **Wi-Fi signal** sensor in dBm, among the diagnostic entities as
+  on ESPHome devices.  It is read every 10 seconds and shows the last minute's average: a large change starts to show
+  within 10 to 30 seconds, a small one within a minute or so, so the history stays small.  Contributed by Mongey.
+
+## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
+
+- **The Echo 4, the Echo Dot 4 and the Echo Dot 5 can tell Home Assistant when something moves in front of them**, with
+  Amazon's own ultrasound motion detection: the speaker plays a tone too high to hear and the microphones listen for
+  its echo.  Switch on **Ultrasound motion** on the settings page (Features; off by default, and shown only on these
+  three).  Home Assistant then has an **Ultrasound motion** sensor and two choices, **Ultrasound detection range** and
+  **Ultrasound detection sensitivity** (Low, Medium, High).  It sees the room in front of the Echo, where
+  [Wi-Fi motion](docs/GUIDE.md#wi-fi-motion) sees the way to your router; the Wi-Fi motion card says so on these
+  Echos.  While the microphones are off the sensor shows unknown.  Contributed by Mongey.
+
+## 2026-12-06 — Joining another Wi-Fi in the setup gets a new address
+
+- **An Echo Dot or Echo 4 that the setup moves to another Wi-Fi network takes an address on it**: it kept the old
+  network's address and router until a reboot, and could not be reached. Contributed by baudneo.
+
+## 2026-12-06 — The listening light turns to you on a single Echo
+
+- **The listening ring now points at whoever spoke on an Echo with no other Echos around** (issue #22). Before, it
+  turned only where several Echos arbitrated: an Echo alone pointed wherever it heard its first wake word after a
+  start, and stayed there. Measured on an Echo Dot 3.
+
+## 2026-12-06 — The ring can light while the Echos choose
+
+- **"Show the ring while choosing an Echo"** (settings page, under "Wake word arbitration"; off by default, not in
+  Kiosk Satellite mode): with several Echos in earshot, the ring stayed dark until they had agreed on which one
+  answers, up to a second, which looked like a wake word missed. With this on, every Echo that heard the wake word
+  lights its ring at once; the ones that do not answer turn it off again, without a sound and without a request.
+  Contributed by kolossboss.
+
+## 2026-12-06 — Echo Dot 4th gen: a port, running on one Echo
+
+- **The Echo Dot 4th gen (2020, `brownie`) has a port**, worked out from its firmware (Fire OS 8349): it has the Echo
+  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with firebreak
+  and this port's layer, `hassmic-brownie-overlay.zip`, published in every release from now on
+  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: firebreak's command rooted it from
+  stock with the layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
+  Assistant. Voice is not tried on a Dot 4 yet: expect things to need fixing.
+- **The Echo Dot 4 plays Music Assistant's music when it is due**: its output delay measured with the latency station
+  (docs/sendspin-latency.md), 47 ms. With the 70 ms that stood in, it played about 23 ms early.
+  Its page shows where the three USB wires go (test pads `TM92`, `TM49`, `TM48`: the pads that Echo answered on)
+  and which pad to tape over first, `TM91`, which carries 12 V.
+- **The light ring live finds the ring's LED driver** where a model is built with several (the Echo Dot 4: one of
+  three, by board), and uses that driver's own brightness table, as stock does.
+- **The Echo Dot 4 has its own volume curve**, measured on one unit by Max Boksem. With the Echo Dot 2's standing in,
+  the usual volumes played 10 to 13 dB louder than their number says, where the speaker distorts; now they follow it.
+
+## 2026-12-04 — Echo Show 8 (2nd gen): wake sound and replies start up to ~1 s sooner
+
+- **Every sound and reply on the Echo Show 8 2nd gen (`athena`) starts ~0.63 s sooner (and cold earcons ~0.98 s
+  sooner).** Android's OpenSL ES defaulted to a fast track (`AUDIO_OUTPUT_FLAG_FAST`), which asked `system_server` for
+  a real-time priority boost; under athena's enforcing SELinux policy `system_server` was denied `setsched` on
+  `hassmic` (`u:r:su:s0`), and every new audio stream stalled ~633 ms waiting for the boost before playing a single
+  sample (whether the speaker was cold or already warm). `audio_android.c` and `slplay` now request
+  `SL_ANDROID_PERFORMANCE_NONE` (fixing existing Echos over an update without repatching `/vendor`), and
+  `devices/athena/sepolicy.rules` also grants `setsched` for fresh installs.
+- **No 350 ms cold silence lead-in on `athena` (`board.cold_lead_ms = -1`).** Measured acoustically with
+  `tools/cold-lead.py` (4–30 s waits after TAS5805m deep sleep), the speaker loses nothing (0–4 ms) at 0 ms lead-in
+  and the HAL's cold open is 93–110 ms (well inside `earsup.c`'s 400 ms echo-delay window).
+
+## 2026-12-03 — The action button stops a ringing timer while music plays
+
+- **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music
+  Assistant (Sendspin) or a phone over Bluetooth, the press paused the music and the timer rang on, although the button
+  is one of the ways to stop a ring. Now the ring goes first, as it already did for "<wake word>, stop", and the music
+  plays on; the next press pauses it as before. Two or three presses ("Double and triple press of the action button")
+  act as one press while a timer rings, so they stop it too instead of skipping a track.
+
+## 2026-12-03 — Echo Shows: plugins start, the microWakeWord plugin too
+
+- **On the Echo Shows, hassmic now starts with the plugins' launcher, so plugins run.** The Shows' install
+  (`scripts/install-boot.sh`) left `plugrun` off `/system/hassmic`, which the Echo Dots' install (`install-system.sh`) puts
+  there. hassmic then started without it: switching the wake word engine to the microWakeWord plugin failed with "hassmic
+  was started without the plugins' launcher", and the Echo stayed on the built-in engine the settings page calls
+  deprecated. An Echo Show installed before this gets the launcher with its next update (online or pushed: an update
+  brings `plugrun` and runs from its own folder, and puts it on `/system/hassmic` once its self test passed), or when
+  `scripts/install-boot.sh` runs again.
+
+## 2026-12-03 — Echo Dots, Echo 2, Echo 4: an address after every boot
+
+- **An Echo that joins its Wi-Fi at boot but gets no IPv4 address now asks for one itself after 30 s.** Now and then
+  Amazon's Wi-Fi service joins the network and never starts asking for an address, and nothing woke it again: the
+  Echo was on the network but out of Home Assistant's reach until it was restarted (seen once in about six boots on
+  one Echo Dot 5). The Echo Shows and the Echo Input are not affected: Android gets their address.
+- **Echo Dot 5**: the install guide says a Dot whose buttons no longer work installs all the same.
+
+## 2026-12-03 — Echo 2, Echo 4, Echo Dot 2 and Echo Dot 3: music from Music Assistant in time with other speakers
+
+- **The Echo 2 now plays Music Assistant's music when it is due**, measured with a microphone against the server's clock.
+  It played about 52 ms late before: its sound takes longer to get through the Echo 2 than hassmic assumed. Six streams
+  measured lay within 2 ms of each other, so only that fixed delay was missing; it is now built in.
+- **The Echo Dot 2 the same**: it played about 25 ms late; its six streams now lie within 1.1 ms of each other (before
+  the fix of 2026-12-02, 11 ms apart), and its delay is built in.
+- **The Echo Dot 3 the same**: it played about 10 ms early; its six streams lie within 1.2 ms of each other, and its
+  delay is built in.
+- **The Echo 4 the same**: it played about 20 ms late; its streams lie within 0.6 ms of each other, and its delay is
+  built in. With this every Echo with Amazon's mixer (Echo Dot 2, 3, 5, Echo 2, Echo 4) is measured.
+
+## 2026-12-03 — Echo Show 5: music from Music Assistant in time with other speakers
+
+- **On the Android models (Echo Show 5 and its 2nd gen, Echo Show 8 and its 2nd gen, Echo Input), hassmic now times Music
+  Assistant's music by when Android says the sound leaves the speaker**, not by counting what it handed over. That count
+  missed what Android itself held, an amount that changed from one stream to the next: on the Show 5 the same setting
+  played up to 8 ms earlier or later each time a song or stream started.
+- **The Echo Show 5 now plays when it is due**, measured with a microphone against the server's clock: six streams
+  within 0.7 ms of each other (before: 7.7 ms apart), and its delay after Android's clock built in (it played about
+  133 ms late before).
+- The other Android models are not measured yet; they use the new timing, or fall back to the old way and say so in
+  the log where Android's clock is not found.
+
+## 2026-12-03 — The device page names the ESPHome protocol hassmic speaks
+
+- **Home Assistant's device page now shows "ESPHome 2026.8.2" beside hassmic's version** (issue #294). It said 2025.5.0, a
+  number left from hassmic's first ESPHome build, although hassmic has long spoken a newer version of ESPHome's protocol
+  (API 1.15). hassmic has no ESPHome code in it: the number says which ESPHome release's protocol it matches, and now
+  follows ESPHome's releases as long as their protocol stays the same. Nothing else changes; see the
+  [guide](docs/GUIDE.md#esphome-or-wyoming).
+
+## 2026-12-02 — Echo Dots, Echo 2, Echo 4: music no longer starts at a different moment each time
+
+- **On every Echo with Amazon's mixer (Echo Dot 2, 3, 5, Echo 2, Echo 4), Music Assistant's music now keeps the same
+  timing from one song or stream to the next.** Before, each stream started up to 10 ms earlier or later than the one
+  before, at random (measured on the Dot 2: six streams 11 ms apart). The fix below for the Dot 5 now applies to all of
+  them.
+- Until a model is measured the way the Dot 5 was, it may still play a fixed amount early or late next to other
+  speakers; the Music Assistant player's delay setting evens that out, and now stays right once set.
+
+## 2026-12-02 — Echo Dot 5: music from Music Assistant in time with other speakers
+
+- **The Echo Dot 5 now plays Music Assistant's music when it is due**, measured with a microphone against the server's clock
+  (docs/sendspin-latency.md). Before, it played about 40 ms early, and how early changed by up to 10 ms each time a song or
+  stream started: next to another speaker of the same group that is an audible echo. Two things were wrong: hassmic took the
+  Dot 5's output to be as slow as the Dot 3's (70 ms; it is about 46), and it kept whatever offset the Dot 5's mixer happened to
+  start a stream with. Now it follows the mixer's own count, and the Dot 5's measured delay is built in.
+- In the first minute of each stream it glides into place (a pitch change far too small to hear); after that it stays.
+  Measured with the fix: six streams within 1.1 ms of each other (five within 0.3), at 10 and 20 cm alike; before, 16 ms
+  apart.
+
+## 2026-12-02 — Echo Input: no more Wi-Fi drop every half hour
+
+- **The Echo Input no longer loses Wi-Fi for about 13 seconds every half hour** (issue #251). Amazon's memory watchdog
+  (`perfrecoveryd`) allows Android's core process less memory than it uses on an Echo running hassmic, and with Alexa gone it
+  always found the Echo idle, so it restarted that process every ~32 minutes, and Android's Wi-Fi with it. hassmic now stops the
+  watchdog on the Echo Input and the Echo Shows (whose watchdog watches the same process, with more room), as it stops Amazon's
+  cloud daemons. Thanks to the user who tracked it down in the logs.
+  Its reboot when memory runs critically low after a week up goes with it; Android's own low-memory killer stays.
+
+## 2026-12-02 — A move to a stronger access point that fails no longer costs a minute off Wi-Fi
+
+- **When "Move to a stronger access point" tries an access point that does not answer, the Echo goes straight back to the one
+  it was on** (issue #282). Before, it let go after 5 s and its Wi-Fi client went on trying that access point and then every other
+  one of the network, 10 s each: an Echo 2 whose FRITZ!Repeater never answered it was off Wi-Fi for about a minute every
+  2.5 minutes, Home Assistant and music cut off each time. Now it is sent back at once, held to that access point; only if that
+  one does not take it within 10 s either is the search left to the Wi-Fi client.
+- **Each access point that refused is left alone on its own**, 10 minutes, then 20, 40, up to an hour. Before, there was one hold
+  for all, so a repeater's other band was tried next and the first one again five minutes later.
+- The log line about 802.11v now says what happened: the Echo asked its access point for a better one (it was read as the access
+  point asking).
+
+## 2026-12-02 — Time from the internet, and a warning when the Echo does not know the time
+
+- **New: Time from the internet** (System page, card **Time**, off by default; discussion #268). A Dot has no battery for its
+  clock: after a power cut it starts at 1970, and only Home Assistant set it, over ESPHome. Over Wyoming, or while Home Assistant
+  cannot reach the Echo, every certificate then looked "not yet valid": online updates, the plugin index, Download from Amazon,
+  `https://` media and Music Assistant over `https://` failed. Switched on, the Echo asks an NTP server (`pool.ntp.org`, or one you
+  name under **Time server**, such as your router; both go with the settings file and Compare & copy) whenever Home Assistant has not given it the time since it started. Home
+  Assistant's time always wins. NTP has no signature: docs/SECURITY.md says what that means.
+- **The settings page warns on every page when the Echo does not know the time**, two minutes after it started: what does not work
+  without it, and a link to the switch. The **Clock** row says who set the time.
+
+## 2026-12-01 — Echo Dot 5: a Wi-Fi network picked from the list is joined
+
+- **On the Echo Dot 5, switching Wi-Fi to a network picked from the settings page's list works** (issue #252). The Dot 5's
+  `wpa_supplicant` lists each network's country before its name, and that went in front of every name picked: the Echo looked for a
+  network called "US" followed by a tab and the name, found none, and went back after 30 s. The name is now read as the last column,
+  as the roaming already did; the guided setup's list of networks the Echo hears and its WPA3 check had the same fault on a Dot 5 and
+  read it the same way now. Typing the name by hand had always worked. The other models print no country column.
+- **On the Echo Shows and the Echo Input, a network whose name has a backslash or a tab in it can be picked from the list, and the
+  page shows the name of the network the Echo is on as it is.** Their Wi-Fi tool did not escape names as the Dots' does, so a
+  backslash was taken for an escape: the Echo looked for another name, and the page showed the current one wrong.
+
+## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
+
+- **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
+  hassmic-cannoli-overlay.zip` roots the Dot with nothing to build and this port on it: firebreak makes the rooted system image on the
+  computer from Amazon's stock one, with the edits the OS builder made, and bakes the layer in as the builder baked the port in — every
+  file of this release's `hassmic-cannoli.bundle` under `/system/hassmic`, `hassmic.rc` as `/init.hassmic.rc`, and the SELinux chain
+  `install-system.sh` applies on the Dot. Without `--overlay` the Dot is plain rooted stock. `scripts/overlay.py pack` makes a layer
+  from a bundle. Its `update.pub` is the key the bundle is signed with: the release key's public half in a released layer, an owner's
+  own `secrets/update.pub` in one packed from a bundle of theirs. A change to a Dot 5 rule file or to the mirror script publishes a
+  beta again (its content ID is the layer's now). The page for the Dot 5 (`devices/cannoli/README.md`) says all of it; the old route's build steps
+  are gone from it, and so is the note that the Dot could not build the image on its data partition: nothing is built on the Dot.
+- **cannoli-os-builder is retired.** Firebreak needs no bundle, so the repository that assembled them is not needed: the three files it
+  published for firebreak, the adb daemon, the policy tool and the UBI helper, moved to the TWRP tree (`twrp_device_amazon_cannoli`) with
+  their scripts, and are published from its releases beside the recovery. For a Dot 5 there are two repositories now: firebreak, and this
+  one for the layer.
+- **The Dot 5's rooted image is not built on the Dot.** Firebreak builds it in Python on the computer, and the Dot's own kernel reads
+  the changed files back in recovery before a byte is written. That route stopped on every Dot yesterday, on the size of the data
+  partition.
+- **The route has run on one Dot from end to end (2026-12-01), this port started from the new image and answering.** `stock` put
+  Amazon's 8349 back; `unlock` with this port's layer did the bootloader handshake, booted the published recovery, backed up,
+  patched the policy in recovery, built the image on the computer, had the Dot's kernel read every changed file of it back, wrote
+  it, and the Dot booted it with root adb. Three runs that day stopped first, on things only a Dot could show, all fixed in
+  firebreak: the image has to be padded to 4 KiB, this recovery's toybox wants `losetup -fs`, and the route had gone back into the
+  bootloader instead of waiting for the first boot. What has run on a Dot for longer is the port as the OS builder baked it in.
+
+## 2026-11-30 — A Dot 5 is rooted with nothing to build; this port cannot yet go on it that way
+
+- **The Echo Dot 5's install needs no builder and no 26 GB source tree.** `devices/cannoli/README.md` has two steps now: wire USB to
+  the test pads, and `uv run firebreak unlock --device cannoli` from a firebreak checkout. Firebreak downloads a recovery, an adb daemon, the
+  tools the Dot repacks its system image with and a volume helper, each checked against its hash, besides Amazon's pinned 8349 update; the Dot
+  builds its own rooted system image in TWRP, with the edits the OS builder made on a PC (they equal its files, checked without a Dot). The
+  `cannoli-upgrade` command is gone: a Dot on older firmware is upgraded inside the install, after one question, and the boot loader that
+  leaves the light ring dark is written in the same install, with a question of its own. Back to stock: `uv run firebreak stock --device cannoli`.
+- **This port does not go on a Dot rooted that way.** It only ever went on baked into the OS builder's bundle (`--port`), firebreak takes no
+  bundle for cannoli any more, and `scripts/install-system.sh` still refuses this device. The page says so up front and keeps the old route's
+  build steps folded away; two ways out are noted there, none chosen.
+- **None of the new route has run on a Dot.** What has is the old route, with a bundle built on a PC; the firmware upgrade and the light-ring
+  fix have each run only in their older, manual form. It needs the firebreak, cannoli-os-builder and twrp_device_amazon_cannoli checkouts
+  that come with this change.
+- **The Dot cannot build the rooted image on its own data partition.** Measured on a Dot: the data partition is 179 MiB, with
+  56 MiB free on one that is set up and carries this port; the repack needs about 415 MiB. `unlock` stops there on every Dot, before
+  anything one-way happens, until the image is made another way. Recovery mounts no data volume by itself (its mount table names links
+  that only Amazon's own init makes), so firebreak mounts it, as the stock firmware does.
+
+## 2026-11-30 — The Echo Dot 5 and the Echo 4 install without a USB serial; a factory Dot 5 upgrades without unpacking
+
+- **A factory Echo Dot 5 on older firmware is upgraded without unpacking the update by hand.** Firebreak's
+  `cannoli-upgrade` downloads Amazon's pinned 8349 update itself and takes the nine images out of it, where the page
+  had the reader unpack it with `payload_dump.py` first. Unpacking is still shown, for the one step that needs it:
+  the light-ring fix's four boot loader images.
+- **No USB serial to find, write down or type.** The install pages of the Echo Dot 5 (`cannoli`) and the Echo 4 (`laser`) lose their
+  "find the USB serial" step: no image builder takes one, one recovery and one bundle serve every unit, and Firebreak reads the
+  Echo's serial from the loader it starts in the Echo. The Cannoli recovery now reports the serial of the Dot it runs on instead
+  of one substituted when it was packaged. It needs the Firebreak, cannoli-os-builder, laser-os-builder and
+  twrp_device_amazon_cannoli checkouts that come with this change; none of it has run on an Echo yet, and whether the recovery's
+  `ro.serialno` is set is to be checked at the next recovery build.
+
+## 2026-11-29 — Music Assistant's party code and the music page as home on the Echo Show
+
+- **The Echo Show can show Music Assistant's party QR code.** With Music Assistant's Party plugin letting guests in,
+  the music page gets a sixth tab, Party: the plugin's QR code, big, with the party's name and the address under it.
+  Guests scan it with their phone's camera and add songs to the queue, no app or account needed. The screen stays on
+  while the tab is in front, the plugin's anti burn-in moves code and words from side to side every 10 minutes as on
+  its own dashboard, and the tab goes away again once guest access is switched off. It needs the Music Assistant
+  token on the settings page, as the library does. Tested on the PC; not yet on an Echo Show with a real Music
+  Assistant.
+- **The music page as the Echo Show's home**: the settings page's Screen page offers "The music page" beside the face
+  and the apps. The face still comes for requests, timers and calls, and the page comes back on the tab it was on 15 s
+  after the face is idle again.
+- **Fewer speakers on an Echo Show**: the guide now says how. Give the Echo a Music Assistant user of its own, limited
+  to the speakers it should list, and make its token as that user.
+
+## 2026-11-29 — Noise reduction no longer loses the start of the command
+
+- **With noise reduction on, a command said right after the wake word arrives whole** (issue #261, found and measured
+  by PatrickGlet on an Echo Dot 2). Noise reduction first listens to the second before the request, and the Echo then
+  sends what was said since the wake word; on a Dot 2 that took about 0.4 s of the part of hassmic that reads the
+  microphone, longer than Amazon's audio service keeps the microphone's audio waiting, so 80 to 190 ms right after the
+  wake word were lost: with "Wake word in the request" on, the first sounds of the command ("wie spät" heard as "wie
+  wählst"). Now that work is spread over the next moments, half of the time at most, and catches up within a second or
+  two (tested on the PC at a Dot 2's cost; not yet on a Dot 2 itself). The log says when a block of the microphone's audio took long enough that some may have been
+  lost.
+
+## 2026-11-29 — The wake word keeps working after many in a row
+
+- **The Echo no longer stops hearing its wake word after a burst of them** (PR #243, by heyuhang0). Amazon's wake
+  word engine ends itself after about a dozen wake words in a short time, as a guard against running away, and
+  leaves starting it again to the program around it. hassmic did not, so the Echo stayed deaf to the wake word, while
+  still connected, until it was restarted. Now it starts again at once, as on a stock Echo, and the log says so. The
+  sound detection's decoder, which is the same kind, is started again the same way.
+
+## 2026-11-29 — Home Assistant's wake word: a wait after a failed run
+
+- **With Home Assistant's wake word, an Echo no longer floods Home Assistant when its wake word engine is down**
+  (PR #195, by tkone88). The Echo keeps a run open in Home Assistant that waits for the wake word; when Home Assistant
+  ended that run with an error at once (the openWakeWord app restarting, Home Assistant starting), the Echo asked for
+  the next at once: an Echo Dot 2 asked 5289 times in 170 s, up to 510 a second, each with the error ring, until Home
+  Assistant's supervisor restarted its core. Now it waits 1 s, then 2, 4, … up to 30 s, and asks at once again after
+  a run that went well. The error ring shows once for failures in a row, and not with do not disturb on. A request
+  you made that fails still shows the error ring as before. The Echo's own wake word engines are unchanged.
+
+## 2026-11-29 — Bluetooth: the chime without the voice
+
+- **Keep the chime when a phone connects, drop the spoken words.** "Bluetooth announcements" used to switch off the
+  chime as well as "Connected to …". Now it is only the words; the chimes are the sounds "Bluetooth connected" and
+  "Bluetooth disconnected" (settings page, Sounds), each with a switch of its own, so any combination works. If you had
+  the announcements off to have silence, the chimes now play: switch those two sounds off to keep it as quiet as
+  before.
+
+## 2026-11-29 — Echo Show: a hung screen given up sooner
+
+- **An Echo Show whose screen app came up and then hung gave up on it only after eight restarts**, not three as
+  meant, when the app took longer than a moment to start (as on a busy Echo). It now counts as a hang however late
+  it came up.
+
+## 2026-11-29 — Latin American Spanish across Spanish-speaking America
+
+- **An Echo in Argentina, Chile, Colombia, Peru and the rest of Spanish-speaking America finds where the wake word
+  ends with Spanish sounds.** Since the Echo takes its country from Home Assistant's home location (2026-11-18), it
+  knows its real time zone there, and "Language you speak" on Automatic took English for every one of them: only
+  Spain's and some of Mexico's zones were listed. Their zones now give Latin American Spanish (Mexico's sounds, the
+  closest the Echo has), as does picking Spanish on the page there: Argentina, Bolivia, Chile, Colombia, Costa Rica,
+  Cuba, the Dominican Republic, Ecuador, El Salvador, Guatemala, Honduras, Nicaragua, Panama, Paraguay, Peru, Puerto
+  Rico, Uruguay and Venezuela, and all of Mexico (Sinaloa, Sonora, Nayarit, Tamaulipas, Chihuahua's border took
+  English before). Ceuta goes with the rest of Spain. The Echo Show's date is in Spanish there too.
+
+## 2026-11-29 — Echo 4: Zigbee devices reachable right after a start
+
+- **In the first five minutes after the Echo 4 started, the Zigbee coordinator could lose its way to a device** it
+  had to look up anew (a device behind a router, after ZHA's backup was restored onto it): it sent to itself
+  instead, and Home Assistant's command failed. Fixed.
+- **Right after the Zigbee stack restarted, its first requests could go unanswered**: it could start its numbering
+  where it had just been, and the routers took the new requests for ones they had already seen. It now carries
+  on from where it stopped. A request that got lost no longer makes every retry in the next 10 seconds fail too.
+
+## 2026-11-28 — A smoother light band on the Echo Shows
+
+- **The light band along the bottom of the Echo Show's screen no longer steps.** It was the Dots' ring laid out in a
+  line, twelve lights blended across the width, with a hard edge between them, and every animation moved in whole
+  steps. The patterns that are not one colour everywhere (listening, thinking, the end of listening, timers, setup and
+  pairing, calls, the volume bar, identify, a plugin's install waiting for the button) are now drawn for the band
+  itself, pixel by pixel, with the same timings and colours (listening's blue a little dimmer until you speak).
+  Listening fills in from both ends and keeps a cyan core in the middle that swells and shrinks with how loud you
+  speak. Thinking is two wide soft glows drifting across the band at different speeds, in place of twelve lights
+  taking turns. The volume bar ends softly. Your own designs and Home Assistant's light keep the twelve-light layout,
+  blended smoothly across the whole gap between neighbours. The settings page still shows Amazon's patterns as twelve
+  lights, as a design starts from them.
+- **Changes fade quickly (within a quarter of a second), and the band runs at 60 frames a second** on an even beat (30
+  before, and each frame waited a fixed 33 ms after the last was drawn, so any late frame slowed all that followed). A
+  pattern ending, a blink or the next frame of a design is a quick fade, not a snap; your designs' steps soften the
+  same way on the band (not on a Dot's ring).
+
+## 2026-11-28 — Updates reach an Echo that had a test build left on it
+
+- **An Echo that kept running an old hassmic after updates now runs the update** (issue #251). The guided setup and
+  `scripts/deploy.sh` copy a test build to `/data/local/hassmic/hassmic`, which runs in place of the installed one.
+  Where it was left behind, every later update installed but never ran (the log said "the self test that passed was
+  another build's"). Now an update's install removes it, and so does a start that finds an update installed after
+  it, or a test build that keeps crashing. An Echo in that state heals itself with the first update that brings
+  this.
+
+## 2026-11-27 — Echo 4: Thread and Zigbee for Home Assistant
+
+- **The Echo 4 (4th gen, 2020) as a voice satellite, installed by hand** (like the Echo Dot 5, it works by hand;
+  phone calls and the rollback are not done yet). [Its page](devices/laser/README.md) has the steps,
+  with a diagram of the three test pads the USB wires go on, and `scripts/port-bundle.sh` builds and signs the bundle
+  the OS builder bakes in (taking GitHub's build where there is no Android NDK, and making the update key when there
+  is none).
+- **The Echo 4's Thread and Zigbee radio is Home Assistant's now.** Amazon's Thread border router, its Thread service
+  and its Zigbee hub are stopped. The settings page's new **Thread & Zigbee** page picks what the radio is for:
+  - **Thread, border router**: a Thread border router of its own on the Echo (OpenThread's). Add it in Home
+    Assistant as an **OpenThread Border Router** with the address the page shows; Matter devices on Thread then
+    commission through it. The page can start a new Thread network, join one (paste its dataset from Home
+    Assistant's Thread settings) or leave it.
+  - **Thread, router**: one more router for a Thread network another border router runs.
+  - **Zigbee, coordinator**: a Zigbee network of the Echo's own, for **ZHA** (which finds it by itself) or
+    **Zigbee2MQTT**: a Zigbee stack written for the Echo, which they use as they use a ConBee.
+  - **Zigbee, router**: the Echo joins your existing Zigbee network (one you pick from those it heard, or the first
+    that lets it) and extends it, also for battery-less **Green Power** switches (Friends of Hue, Hue Tap) in its
+    range.
+  - **Zigbee, remote radio**: the radio for Zigbee2MQTT's experimental zoh adapter: `tcp://<echo>:28934`.
+  - **Thread, remote radio**: the radio for a border router of your own elsewhere.
+- Only Home Assistant's own address (and one more you name on the page) may connect to the border router's API and
+  the radio.
+- The coordinator's page can give the Zigbee network a new key; ZHA's backup restores onto the Echo.
+- Thread's border router now has Thread 1.4's features: Thread over Wi-Fi to other border routers (TREL), multicast
+  across your network for Matter groups, **Share the network…** (a code for a phone's Thread app, 2 minutes), and,
+  off until you switch them on, IPv4 for Thread devices (NAT64) and your router's IPv6 prefix for the network.
+  Phone apps can now reach the Echo's border agent at all (its port was one the Echo's firewall drops).
+- The Echo 4's radio now runs a radio program of our own (OpenThread's, on Qorvo's library for the chip) instead of
+  Amazon's: it has the transmit security and timing newer Thread asks of a radio, so our border router no longer
+  works around their absence. **Radio program** on the Thread & Zigbee page switches back to Amazon's; the Echo does
+  that by itself, until the next restart, where ours keeps failing.  Its energy scan, which picks the quietest
+  channel for a new network, now reports the levels the chip measured; Amazon's program reports nonsense there.
+- **Sleepy devices on a schedule (CSL)** (experimental, off): Thread devices that sleep and wake at moments of their own
+  can use the Echo 4 as their parent. The radio chip cannot do it as Amazon set it up; with the switch on the Echo
+  loads a kernel module of its own that gives the chip the timing and the acknowledgements those devices need
+  (measured against a second radio), and its border router sends at their moments. Tried with a real sleepy device (a
+  Seeed XIAO nRF52840 on Nordic's OpenThread, a 500 ms schedule): it stays in step with the Echo and every message to it
+  arrives. The chip also lets the device's acknowledgements, which are longer than the ones it was built for, arrive
+  in time now.
+- The Zigbee stack is new and has not yet had other manufacturers' devices join it. Home Assistant's OpenThread Border
+  Router add-on refuses the radio with Amazon's program; with ours it has not been tried yet. Details in the
+  [guide](docs/GUIDE.md#thread-and-zigbee-echo-4).
+- **Every update and install now brings a `NOTICE` file** beside hassmic, on every model: the code of others in the
+  Echo's programs (and on the Echo 4 in its radio programs) with the notices and licences that have to go with it.
+
+## 2026-11-27 — Wi-Fi motion: no boot loop from its module
+
+- **Should loading Wi-Fi motion's kernel module ever bring an Echo down, it is not loaded again at every start
+  after.** The Echo writes down that it is loading the module and crosses it out once the load came back; a start that
+  finds it not crossed out leaves the module out, says so in the log, and tries again only once you switch Wi-Fi
+  motion off and on. Nothing changes where the module loads as it always did.
+
+## 2026-11-26 — Calls: Amazon's call processing on every Echo, quick replies, the phone before a TV box
+
+- **A phone gets the calls when a TV box connected first** (issue #233). An Android TV box paired for music also
+  connects for calls, at once and with no setting to stop it, and the phone that connected after it got music only.
+  Now a phone takes the place from a device that is not a phone and has no call.
+- **Calls from an Echo Dot 5 are clear from across the room** (issue #233). It now sends Amazon's call processing
+  (noise reduction, an even level, the echo canceller for calls), as the Dot 2 and Dot 3 do, in place of the
+  assistant's microphone, which came out quiet and full of the room. Measured by a user with a phone: the same level
+  at 30 cm, 1.5 m and 3 m, and on WhatsApp "a huge difference".
+- **The first words of a quick reply are no longer quiet** in a Drop In or phone call.
+  The Echo's own echo check, on top of Amazon's echo canceller, took a reply right after the
+  other side spoke for its echo and turned it down for up to 2.5 s.
+- **Every Echo sends Amazon's call processing in calls, the Echo Shows and the Echo Input too**, done as their own
+  calls did it: on the Shows and the Input Android's call mode and the call's own recording beside the wake word's. The setting "Call microphone" is gone: there was no reason to send the assistant's
+  stream instead. Run on an Echo Show 5; on the Echo 2, Echo Show 5 2nd gen, Echo Show 8 and Echo Input taken from
+  their firmware and not tried yet: if a call from one of them sounds wrong, please say so.
+- **The log says what a call sent**: at the end of every call a `call: sent ...` line names the microphone, how much
+  of the call this side talked, at what level in and out, the gain, and how much went out without being turned down.
+
+## 2026-11-26 — HTTPS with TLS 1.3
+
+- **Replies play from a Home Assistant on the "Modern" SSL profile** (issue #236). That profile allows TLS 1.3 only,
+  and the TLS the Echo's firmware has is from 2016 and stops at TLS 1.2: every spoken reply stayed silent with "SSL
+  connect error". hassmic now has a TLS client of its own (mbedTLS, TLS 1.2 and 1.3) for everything it fetches over
+  HTTPS: replies and media, online updates, the plugin index and Amazon's model downloads, so an update server or
+  plugin site of your own may be TLS 1.3 only too. Certificates are checked as before. A failed check now says "the
+  certificate of ... does not check out" in the log.
+- **Music Assistant behind an HTTPS proxy** for the Echo Show's music pages: give its address as `https://...`. The
+  token then goes over TLS, its certificate checked as for Home Assistant's media.
+
+## 2026-11-26 — The Echo keeps listening after a network error
+
+- **A network error no longer stops the Echo from taking connections** (issue #241, likely its cause). When a
+  connection failed just as it arrived, the Echo stopped listening on that port: for Home Assistant's port it then
+  shut its satellite down, and on one Echo Dot 2 Home Assistant could not reach it for hours. Now the Echo notes the
+  error and goes on listening. The settings page, Music Assistant's player and the update port had the same fault;
+  they also try again now when their port is taken at start.
+
+## 2026-11-26 — Answering a call by voice
+
+- **"<wake word>, answer" picks up a call that rings** (issue #240), as "hang up" ends one: also "pick up", "accept",
+  and in German, French, Spanish, Italian, Dutch and Romanian ("abnehmen", "décroche", "contesta", "rispondi",
+  "opnemen", "răspunde"). A phone's call over Bluetooth answers this way at once. A Drop In ("Drop In answers: after
+  the action button") and a plugin's call promise that only someone at the Echo connects them, so for those turn on
+  **Answer calls by voice** (Voice page, off by default): it counts only in a request the Echo's own wake word began,
+  never in one Home Assistant opened. Home Assistant still turns your words into text, so with it on Home Assistant
+  could answer such a call; the guide says what that means.
+
 ## 2026-11-26 — Timer progress on the light ring
 
 - **Timer ring progress** (Lights, off by default) lights the ring when a Home Assistant Assist timer starts, then
@@ -21,6 +578,9 @@ What changed for people using the Echo, newest first. Details and measurements a
   it off.
 - **The Wi-Fi row (System) shows the access point** the Echo is on, its band and signal, and the last move between
   access points. Every move is in the log too.
+- **Phone calls and plugins' calls have sound without Drop In** (issue #239). Where Drop In did not run (Wyoming, Home
+  Assistant's wake word, wake word arbitration off), a phone call over Bluetooth or a plugin's call connected but was
+  silent both ways.
 
 ## 2026-11-25 — Phone calls over Bluetooth
 
@@ -155,6 +715,15 @@ What changed for people using the Echo, newest first. Details and measurements a
   close the holes the unlocks use, an unlock that does not take can leave the Echo unusable, and the Echo must never
   update on the way (no Alexa app, no Wi-Fi until the install puts it there). Whether a version still unlocks is the
   unlock's XDA thread's to say.
+
+## 2026-11-23 — The wake word right after a reply
+
+- **"Alexa" said as a reply ends is heard (Amazon's wake words, every Echo; tried on an Echo Dot 2).** After most
+  requests the Echo ended the session of Amazon's wake word engine, which threw away what the engine had heard so far:
+  a wake word begun while the reply's last word still played was lost, and you had to wait a moment before the next
+  request (issue #218). The session now runs on. On the Echo Dot 2 the next request started 0.22 s after a reply;
+  before, none of 326 wake words in 16 days had come within 0.8 s of one. Wake words by microWakeWord are as they
+  were.
 
 ## 2026-11-23 — Plugins: an update that may do more asks first; room for any number of plugin features
 

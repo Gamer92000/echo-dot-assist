@@ -3,6 +3,7 @@
 #define CORE_H
 #include <pthread.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifndef VERSION
 #define VERSION "0"            /* the Makefile passes the commit's time in UTC, 2026.10.02.091530 */
@@ -70,6 +71,17 @@ struct proto {
     void (*phone_changed)(void);                /* may be NULL: a phone's call over Bluetooth changed (hfp_status), lock held */
     int (*keyed)(void);                         /* may be NULL (no such thing: Wyoming): 1 once Home Assistant set the
                                                  * device key (only its keyed link sets a plugin's entities), else 0 */
+    /* may be NULL: the IPv4 addresses (network order) of Home Assistant's links, at most max: the keyed ones where a
+     * device key is set, else every subscribed one (radio.c lets these in) */
+    int (*peers)(uint32_t *addr, int max);
+    int (*key_refused)(void);                   /* may be NULL: 1 while Home Assistant's link is up that sent the device
+                                                 * key over plaintext and was refused (before 2026.8: issue #310) */
+    /* may be NULL (Wyoming): start() for a run whose audio opens on the wake word itself (main.c replay_whole): its
+     * first audio_bytes are the wake word, which the server leaves out of speech to text and its VAD (ESPHome's
+     * VoiceAssistantRequest wake_word_id and wake_word_audio_bytes, Home Assistant 2026.12) */
+    void (*start_wake)(unsigned audio_bytes, const char *phrase, const char *id);   /* phrase, id: the run's wake word */
+    int (*wake_audio_wanted)(void);             /* may be NULL: the server asked for the wake word's audio (ESPHome's
+                                                 * WAKE_WORD_AUDIO subscription flag) */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 
@@ -78,6 +90,8 @@ extern const char *core_name;                   /* "Echo Dot 2 5695c4": the mode
 const char *core_node_name(void);               /* "echo-dot-2-5695c4": the ESPHome device (host) name */
 void core_node_of(const char *name, char node[64]);  /* any Echo's node from its name ("Echo Dot 2 5695c4"); a node stays */
 void core_identify(void);                       /* rainbow ring for 10 s and a sound: which Echo is this */
+int  core_ha_peers(uint32_t *addr, int max);    /* proto->peers under the lock (radio.c); no lock held */
+void core_mdns_refresh(void);                   /* the avahi service file written anew (ESPHome: radio.c's coordinator) */
 void core_sound_preview(int s);                 /* sounds.h's sound once (the page's Sounds card), lock or not */
 /* Setup (OOBE): 1 from an install or a reset until Home Assistant took the Echo on (its voice assistant subscribed:
  * state/adopted); the ring shows stock's setup spinner meanwhile.  Any thread */
@@ -112,20 +126,22 @@ int  core_follow_up(void);                       /* the pipeline being started a
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
-void core_error(void);
+int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
-void core_no_speech(void);
+int core_no_speech(void);               /* 1: it ended the run, as core_error */
 /* Mute.  The mute button drives a hardware latch that cuts the mics and lights the button red; software can set that latch
  * but never clear it (privacy guarantee of the gpio-privacy driver, verified on device).  So Home Assistant's switch is a
  * soft mute that can be undone remotely, its state shows latch OR soft mute, and unmuting with the button clears both. */
 int  core_soft_mute(int set);                    /* set: 0/1, or -1 to only read */
 int  core_muted(void);                           /* effective */
-int  core_wake_sound(int set);                   /* same convention: the wake sound only, one's own or Alexa's stays chosen */
+int  core_wake_sound(int set);                   /* 0 off, 1 on, 2 after a pause only (wakeauto.h), -1 reads: the wake sound only, one's own or Alexa's stays chosen */
 int  core_sound_on(int s, int set);              /* sounds.h's sound has its switch on: set 0/1, or -1 to only read */
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
-int  core_bt_announce(int set);                  /* same: chime and "Connected to <name>" when a phone connects */
+int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
+                                                    core_transcript; a phone's always), -1 reads */
+int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */
 int  core_bluetooth(int set);                   /* same; -B on the command line: leave the radio to the stock stack */
 int  core_dnd(int set);                          /* same: do not disturb, announcements are dropped (the protocol checks) */
 int  core_volume(void);
@@ -164,6 +180,7 @@ int  core_wake_set(const int *list, int n);      /* these active (duplicates and
                                                     none is left (nothing changes) */
 int  core_wake_max(void);                        /* how many may listen at once */
 const char *core_wake_phrase(void);              /* the name of the one that started the run (the button: the first) */
+const char *core_wake_id(void);                  /* its model id ("" when no wake word heard yet); lock held */
 /* The engine (lock held): Amazon's (the model's own), microWakeWord (models in state/mww, mww.h), or Home Assistant's
  * (the mic streams, it listens: needs a restart either way, asked for here); the wake word list is the engine's.  -1
  * reads; microWakeWord without a model, or a change while hassmic.conf says -w remote, is refused (the engine stays) */
@@ -182,6 +199,7 @@ void core_wake_engines_fresh(void);
  * Amazon's wake word stands in; 2: it is installed and down, and nothing listens for a wake word.  why: for the page */
 int  core_wake_problem(char *why, size_t cap);
 int  core_ha_keyed(void);                       /* proto->keyed, takes the lock: 1 keyed, 0 not yet, -1 no such thing */
+int  core_ha_key_refused(void);                 /* proto->key_refused, takes the lock: 1 = Home Assistant before 2026.8 */
 int  core_wake_plugin(char *id, size_t cap);           /* the engine is a plugin: 1 and which; no lock held */
 int  core_wake_problem_held(char *why, size_t cap);     /* the same with the lock held */
 const char *core_wake_refused(void);             /* lock held: why the last core_wake_engine(set) did not take */
@@ -318,7 +336,8 @@ void   core_bt_pairing(int on);                             /* the Bluetooth spe
  * core_dropin_result: what came of a Drop In call this Echo made (DROPIN_R_*; here: refused before it started, nothing
  * else told).  core_call_refusal: why a call cannot run right now (muted; incoming: do not disturb too), NULL if it can.
  * What a person here does to the call that runs, whoever carries it: core_call_button (the action button: answers a
- * ringing one, ends any other; 1 if there was one), core_call_answer (the screen's Answer: a ringing one only),
+ * ringing one, ends any other; 1 if there was one), core_call_answer (the screen's Answer: a ringing one only; a
+ * spoken "answer" is core_transcript's),
  * core_call_hangup (a "stop", "hang up", the screen; 1 if there was one).  core_call_status: the state shown, PEER */
 void   core_call(int who, int state, const char *peer, int outgoing);
 void   core_dropin_result(int result, const char *peer, int here);

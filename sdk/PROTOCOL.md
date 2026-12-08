@@ -706,8 +706,11 @@ Scopes, with the version this hassmic has of each:
 | `ha.entities` | 1 | entities in Home Assistant |
 | `ha.actions` | 1 | actions Home Assistant calls |
 | `button` | 1 | presses and holds of the Echo's buttons |
+| `net.listen` | 1 | TCP ports of its own that devices on the network connect to |
+| `net.announce` | 1 | services of its own announced on the network (mDNS) |
+| `net.ptp` | 1 | the Precision Time Protocol's own ports, UDP 319 and 320 |
 
-Constants: `MAX_PACKET` = 32768 (core), `WAKE_SAMPLES_MAX` = 4096 (wake), `REQ_SAMPLES_MAX` = 2048 (request.audio).
+Constants: `MAX_PACKET` = 32768 (core), `WAKE_SAMPLES_MAX` = 4096 (wake), `REQ_SAMPLES_MAX` = 2048 (request.audio), `ANNOUNCE_TXT_MAX` = 1300 (net.announce), `PTP_EVENT_PORT` = 319 (net.ptp), `PTP_GENERAL_PORT` = 320 (net.ptp).
 
 `ERR_*` (core): `UNKNOWN` = 1, `DENIED` = 2, `BAD` = 3, `BUSY` = 4, `LIMIT` = 5, `NOT_FOUND` = 6, `FAILED` = 7, `UNSET` = 8.
 
@@ -741,7 +744,7 @@ Constants: `MAX_PACKET` = 32768 (core), `WAKE_SAMPLES_MAX` = 4096 (wake), `REQ_S
 
 `BUTTON_HOW_*` (button): `PRESS` = 1, `HOLD` = 2.
 
-`CAP_*` (each the capability's own scope, from its version 1): `STORAGE` = 0, `FILES` = 1, `STATE` = 2, `LOG_READ` = 3, `LOG_READ_FULL` = 4, `NET_SERVER` = 5, `NET_LAN` = 6, `NET_INTERNET` = 7, `NET_UDP` = 8, `NET_DISCOVER` = 9, `AUDIO_MUSIC` = 10, `AUDIO_VOLUME` = 11, `CALL` = 12, `WAKE` = 13, `REQUEST_AUDIO` = 14, `REQUEST_TEXT` = 15, `HA_ENTITIES` = 16, `HA_ACTIONS` = 17, `BUTTON` = 18.
+`CAP_*` (each the capability's own scope, from its version 1): `STORAGE` = 0, `FILES` = 1, `STATE` = 2, `LOG_READ` = 3, `LOG_READ_FULL` = 4, `NET_SERVER` = 5, `NET_LAN` = 6, `NET_INTERNET` = 7, `NET_UDP` = 8, `NET_DISCOVER` = 9, `AUDIO_MUSIC` = 10, `AUDIO_VOLUME` = 11, `CALL` = 12, `WAKE` = 13, `REQUEST_AUDIO` = 14, `REQUEST_TEXT` = 15, `HA_ENTITIES` = 16, `HA_ACTIONS` = 17, `BUTTON` = 18, `NET_LISTEN` = 19, `NET_ANNOUNCE` = 20, `NET_PTP` = 21.
 
 The manifest's keys, by where they stand (a key of a later version than the manifest requires refuses it):
 
@@ -756,6 +759,7 @@ The manifest's keys, by where they stand (a key of a later version than the mani
 | `net.discover` | `udp` (net.discover 1), `to` |
 | `net.lan` | `proto` (net.lan 1), `ports` |
 | `net.internet` | `proto` (net.internet 1), `ports` |
+| `net.announce` | `type` (net.announce 1), `listen`, `udp` |
 | `ha.entities.binary_sensor` | `name` (ha.entities 1), `kind`, `label`, `icon`, `page` |
 | `ha.entities.sensor` | `name` (ha.entities 1), `kind`, `label`, `icon`, `page`, `unit`, `decimals` |
 | `ha.entities.text_sensor` | `name` (ha.entities 1), `kind`, `label`, `icon`, `page` |
@@ -1096,7 +1100,7 @@ What the plugin found, offered to the owner for a host row its net.server names:
 | `setting` | str (≤ 32) |  |
 | `value` | str (≤ 15) | a.b.c.d |
 
-#### 67 `NET` (broker → plugin, `net.server` 1 or `net.lan` 1 or `net.internet` 1 or `net.udp` 1 or `net.discover` 1)
+#### 67 `NET` (broker → plugin, `net.server` 1 or `net.lan` 1 or `net.internet` 1 or `net.udp` 1 or `net.discover` 1 or `net.listen` 1)
 
 The Echo's address on its network, to a plugin with a net capability: after READY and whenever it changes.
 
@@ -1226,7 +1230,7 @@ A call comes in: the Echo rings (its ringtone, its light, on a Show the plugin's
 
 #### 101 `CALL_ANSWER` (broker → plugin, `call` 1)
 
-A person here answered the ringing call (the action button, the Show's screen): answer it on the far side, then CALL_LIVE.
+A person here answered the ringing call (the action button, the Show's screen, or \"<wake word>, answer\" where the owner turned on answer_by_voice): answer it on the far side, then CALL_LIVE.
 
 No fields.
 
@@ -1311,5 +1315,78 @@ Marked `drop`: a peer whose version has no word for a value it holds (a value "n
 |---|---|---|
 | `key` | u8, `BUTTON_KEY_*` | BUTTON_KEY_*: the action button, volume up, volume down |
 | `how` | u8, `BUTTON_HOW_*` | BUTTON_HOW_*: pressed (let go within a second), held a second (still down) |
+
+#### 130 `LISTEN` (plugin → broker, `net.listen` 1)
+
+Listen on a TCP port of the plugin's own (28940 to 28999, the same at every start): answered LISTENING (this id).  hassmic keeps the listening socket and accepts on it; each connection from a private or link-local address (never the Echo's own) comes as ACCEPTED with its socket.  Only devices on the network reach the port (the firewall, a filter on the socket and hassmic's look at each one).  Ten connections a second, twenty at once; more wait in the listening socket's queue (8), and the kernel holds back what does not fit.  The port stays the plugin's until it ends.  ERR DENIED: not the plugin's capability or entry; BUSY: it listens there already; LIMIT: no port left; FAILED: the port could not be opened; BAD: before READY.
+
+| Field | Type | |
+|---|---|---|
+| `entry` | u8 | of the manifest's net.listen count, from 0 |
+
+#### 131 `LISTENING` (broker → plugin, `net.listen` 1)
+
+The answer to LISTEN: the port it listens on.
+
+| Field | Type | |
+|---|---|---|
+| `entry` | u8 |  |
+| `port` | u16 |  |
+
+#### 132 `ACCEPTED` (broker → plugin, `net.listen` 1)
+
+A device on the network connected to a port of the plugin's (LISTEN): the connection's socket comes with this message, non-blocking, the plugin's to keep and close (hassmic keeps no copy).
+
+| Field | Type | |
+|---|---|---|
+| `entry` | u8 | the net.listen entry it came to |
+| `address` | u32 | the device's IPv4 address, as UDP_PEER's |
+| `port` | u16 | its port |
+
+#### 140 `ANNOUNCE` (plugin → broker, `net.announce` 1)
+
+Announce a service of the manifest's net.announce entry on the network (mDNS, by the Echo's own responder): its type is the manifest's, its port the plugin's own that the entry names, which must be open (LISTEN, UDP_OPEN).  Again with other words: the announcement as now said.  Until WITHDRAW or the plugin's end.  Five at once, then one every ten seconds.  OK; ERR DENIED: not the plugin's capability or entry; BAD: before READY, the entry's port not open, a name or TXT item that is none (below), more than ANNOUNCE_TXT_MAX; BUSY: over the rate.
+
+| Field | Type | |
+|---|---|---|
+| `entry` | u8 | the entry's place in net.announce, from 0 |
+| `name` | str (≤ 63) | the service's instance name, as devices list it: 1 to 63 bytes of UTF-8, no control characters |
+| `txt` | list (≤ 32) | its TXT record, in order: key=value or key alone, 1 to 255 bytes each, the key 1 to 32 printable ASCII characters but =, the value UTF-8 without control characters; ANNOUNCE_TXT_MAX bytes for all (each with a byte for its length) |
+| &nbsp;&nbsp;↳ `item` | str (≤ 255) |  |
+
+#### 141 `WITHDRAW` (plugin → broker, `net.announce` 1)
+
+The entry's announcement ends (goodbye packets go out).  OK; ERR DENIED: not the plugin's entry; NOT_FOUND: it was not announced.
+
+| Field | Type | |
+|---|---|---|
+| `entry` | u8 |  |
+
+#### 150 `PTP_OPEN` (plugin → broker, `net.ptp` 1)
+
+A UDP socket bound to PTP's own port, 319 (event messages) or 320 (general messages), as AirPlay 2's clock (nqptp) needs them: answered PTP_OPENED (this id) with its descriptor.  It hears only private and link-local senders.  One plugin at a time has a port: hassmic keeps a copy until the plugin ends.  ERR DENIED: not the plugin's capability, or not 319 or 320; BUSY: open already (by it or another plugin); FAILED: the port could not be opened (hassmic's log says why); BAD: before READY.
+
+| Field | Type | |
+|---|---|---|
+| `port` | u16 | 319 or 320 |
+
+#### 151 `PTP_OPENED` (broker → plugin, `net.ptp` 1)
+
+The answer to PTP_OPEN, with the socket (receive with recv or recvfrom; send by PTP_SEND).
+
+| Field | Type | |
+|---|---|---|
+| `port` | u16 |  |
+
+#### 152 `PTP_SEND` (plugin → broker, `net.ptp` 1)
+
+One datagram from the plugin's PTP socket of that port to a device on the network, at its port 319 or 320; sent without waiting (dropped when the socket's queue is full).  A private or link-local unicast address the Echo routes out of its network interface, never the Echo's own.  Twenty a second.  An answer only to an id that is not 0: OK, or ERR DENIED (the address or its port), BAD (that port not open), BUSY (over the rate).
+
+| Field | Type | |
+|---|---|---|
+| `from` | u16 | 319 or 320: the socket it goes out of |
+| `address` | u32 | IPv4: a.b.c.d as (a << 24) | (b << 16) | (c << 8) | d |
+| `port` | u16 | 319 or 320 |
+| `data` | bytes (≤ 1472) |  |
 
 <!-- messages: end -->

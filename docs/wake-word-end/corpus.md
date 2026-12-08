@@ -1,28 +1,28 @@
 # Where the request starts after the wake word: the speech corpus
 
-Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 4586 wake words of 6337 clips. What it is and how to read it: [`../wake-word-end.md`](../wake-word-end.md). Right: from 40 ms before the wake word's end to 40 ms after the command's start (in a pause anywhere in it; the word alone: anywhere after its end). Columns: Pryon's end as it is, the release's rule (wordtail.c), the aligner alone (else the rule), with the household's adaptation, and the Echo (the aligner where it answers, else the rule).
+Made by `tools/wakealign/corpus_eval.py` at 9811219, 2026-12-06; 4586 wake words of 6337 clips. What it is and how to read it: [`../wake-word-end.md`](../wake-word-end.md). Right: from 40 ms before the wake word's end to 40 ms after the command's start (in a pause anywhere in it; the word alone: anywhere after its end). Columns: Pryon's end as it is, the release's rule (wordtail.c), the aligner alone (else the rule), with the household's adaptation, and the Echo (the aligner where it answers, else the rule).
 
 ## Right in all
 
 |  | n | pryon | release | aligner | adapted | echo | Echo: tail | Echo: cut | Pryon's end - word's, ms (median) |
 |---|---|---|---|---|---|---|---|---|---|
-| all | 4586 | 42 % | 47 % | 55 % | 74 % | 74 % | 426 | 782 | +0 |
+| all | 4586 | 42 % | 47 % | 55 % | 75 % | 75 % | 383 | 780 | +0 |
 
 ## Right by kind (joined: a pause of 0.23-0.68 s put in)
 
 |  | n | pryon | release | aligner | adapted | echo | Echo: tail | Echo: cut | Pryon's end - word's, ms (median) |
 |---|---|---|---|---|---|---|---|---|---|
-| alone | 210 | 55 % | 78 % | 56 % | 84 % | 85 % | 32 | 0 | -30 |
-| command | 2776 | 35 % | 30 % | 46 % | 64 % | 64 % | 244 | 761 | +20 |
-| joined | 1427 | 52 % | 77 % | 73 % | 90 % | 90 % | 136 | 0 | -40 |
-| stop | 173 | 45 % | 43 % | 43 % | 80 % | 80 % | 14 | 21 | +0 |
+| alone | 210 | 55 % | 78 % | 56 % | 85 % | 85 % | 31 | 0 | -30 |
+| command | 2776 | 35 % | 30 % | 47 % | 65 % | 65 % | 219 | 759 | +20 |
+| joined | 1427 | 52 % | 77 % | 74 % | 92 % | 92 % | 120 | 0 | -40 |
+| stop | 173 | 45 % | 43 % | 44 % | 80 % | 80 % | 13 | 21 | +0 |
 
 ## Right by language (proxy: Amazon's words in fr/es through de-DE Pryon)
 
 |  | n | pryon | release | aligner | adapted | echo | Echo: tail | Echo: cut | Pryon's end - word's, ms (median) |
 |---|---|---|---|---|---|---|---|---|---|
 | de | 1661 | 35 % | 45 % | 56 % | 75 % | 75 % | 166 | 254 | -30 |
-| en | 1866 | 39 % | 43 % | 49 % | 73 % | 73 % | 149 | 346 | +0 |
+| en | 1866 | 39 % | 43 % | 51 % | 76 % | 76 % | 106 | 344 | +0 |
 | es | 124 | 48 % | 47 % | 54 % | 78 % | 79 % | 6 | 20 | +120 |
 | es proxy | 365 | 58 % | 60 % | 58 % | 65 % | 65 % | 44 | 82 | +20 |
 | fr | 190 | 50 % | 51 % | 62 % | 79 % | 79 % | 9 | 30 | +55 |
@@ -32,13 +32,13 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 
 |  | n | pryon | release | aligner | adapted | echo | Echo: tail | Echo: cut | Pryon's end - word's, ms (median) |
 |---|---|---|---|---|---|---|---|---|---|
-| alexa | 764 | 39 % | 46 % | 45 % | 67 % | 67 % | 130 | 119 | -30 |
+| alexa | 764 | 39 % | 46 % | 49 % | 73 % | 73 % | 91 | 117 | -30 |
 | amazon | 369 | 50 % | 53 % | 64 % | 76 % | 76 % | 6 | 82 | +0 |
-| computer | 748 | 32 % | 46 % | 41 % | 67 % | 67 % | 121 | 126 | -60 |
-| echo | 684 | 44 % | 51 % | 59 % | 74 % | 74 % | 52 | 127 | +40 |
-| hey_jarvis | 385 | 54 % | 52 % | 72 % | 82 % | 82 % | 4 | 67 | +120 |
+| computer | 748 | 32 % | 46 % | 41 % | 67 % | 67 % | 120 | 126 | -60 |
+| echo | 684 | 44 % | 51 % | 59 % | 74 % | 74 % | 50 | 127 | +40 |
+| hey_jarvis | 385 | 54 % | 52 % | 72 % | 82 % | 82 % | 4 | 66 | +120 |
 | hey_mycroft | 758 | 27 % | 33 % | 51 % | 78 % | 78 % | 45 | 121 | -90 |
-| okay_nabu | 544 | 53 % | 51 % | 62 % | 77 % | 77 % | 46 | 80 | +150 |
+| okay_nabu | 544 | 53 % | 51 % | 62 % | 77 % | 77 % | 45 | 81 | +150 |
 | ziggy | 334 | 56 % | 58 % | 65 % | 75 % | 75 % | 22 | 60 | +20 |
 
 ## Right by voice
@@ -55,10 +55,10 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 | de-m-middle | 195 | 34 % | 33 % | 68 % | 75 % | 75 % | 8 | 40 | -30 |
 | de-m-whisper | 142 | 38 % | 55 % | 65 % | 80 % | 80 % | 4 | 24 | +20 |
 | de-m-young | 222 | 34 % | 44 % | 63 % | 77 % | 77 % | 18 | 32 | -20 |
-| en-au-f-middle | 103 | 30 % | 37 % | 40 % | 65 % | 65 % | 21 | 15 | +10 |
+| en-au-f-middle | 103 | 30 % | 37 % | 48 % | 80 % | 80 % | 6 | 15 | +10 |
 | en-ca-f-teen | 141 | 35 % | 38 % | 34 % | 72 % | 72 % | 8 | 31 | +10 |
-| en-gb-f-elderly | 147 | 32 % | 31 % | 43 % | 67 % | 67 % | 30 | 18 | -30 |
-| en-gb-m-young | 136 | 46 % | 51 % | 49 % | 75 % | 75 % | 10 | 24 | +35 |
+| en-gb-f-elderly | 147 | 32 % | 31 % | 50 % | 86 % | 86 % | 4 | 17 | -30 |
+| en-gb-m-young | 136 | 46 % | 51 % | 57 % | 77 % | 77 % | 8 | 23 | +35 |
 | en-in-m-young | 137 | 56 % | 62 % | 53 % | 69 % | 69 % | 10 | 32 | +10 |
 | en-ja-m-young | 148 | 31 % | 40 % | 64 % | 86 % | 86 % | 1 | 20 | -40 |
 | en-ru-m-middle | 145 | 49 % | 41 % | 59 % | 77 % | 77 % | 3 | 30 | +10 |
@@ -82,9 +82,9 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 |---|---|---|---|---|---|---|---|---|
 | pryon | 0.7 % | 3.0 % | 9.6 % | 9.5 % | 41.8 % | 16.2 % | 13.0 % | 6.3 % |
 | release | 11.1 % | 10.1 % | 8.4 % | 6.3 % | 47.1 % | 9.9 % | 5.3 % | 1.9 % |
-| aligner | 2.4 % | 3.2 % | 5.9 % | 10.8 % | 57.4 % | 5.3 % | 7.0 % | 8.1 % |
-| adapted | 0.5 % | 1.0 % | 3.6 % | 11.9 % | 73.7 % | 4.1 % | 3.5 % | 1.7 % |
-| echo | 0.5 % | 1.0 % | 3.6 % | 12.0 % | 73.7 % | 4.1 % | 3.5 % | 1.7 % |
+| aligner | 2.3 % | 3.2 % | 5.9 % | 10.8 % | 58.0 % | 5.4 % | 6.8 % | 7.6 % |
+| adapted | 0.5 % | 1.0 % | 3.6 % | 11.9 % | 74.6 % | 3.8 % | 3.1 % | 1.4 % |
+| echo | 0.4 % | 1.0 % | 3.6 % | 11.9 % | 74.6 % | 3.8 % | 3.1 % | 1.4 % |
 
 ## How far off, command (2776): the command cut or the wake word's tail left in, ms
 
@@ -92,9 +92,9 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 |---|---|---|---|---|---|---|---|---|
 | pryon | 1.0 % | 4.7 % | 15.5 % | 15.0 % | 35.2 % | 17.0 % | 10.4 % | 1.2 % |
 | release | 16.8 % | 16.1 % | 13.7 % | 9.8 % | 29.5 % | 8.9 % | 4.6 % | 0.5 % |
-| aligner | 4.0 % | 5.1 % | 8.9 % | 16.4 % | 45.8 % | 7.8 % | 6.7 % | 5.3 % |
-| adapted | 0.8 % | 1.5 % | 5.7 % | 19.4 % | 63.8 % | 5.5 % | 2.3 % | 0.9 % |
-| echo | 0.8 % | 1.5 % | 5.7 % | 19.4 % | 63.8 % | 5.5 % | 2.3 % | 0.9 % |
+| aligner | 3.7 % | 5.1 % | 8.9 % | 16.5 % | 46.7 % | 7.8 % | 6.5 % | 4.8 % |
+| adapted | 0.7 % | 1.6 % | 5.7 % | 19.3 % | 64.8 % | 4.9 % | 2.1 % | 0.9 % |
+| echo | 0.7 % | 1.5 % | 5.7 % | 19.4 % | 64.8 % | 4.9 % | 2.1 % | 0.9 % |
 
 ## How far off, joined (1427): the command cut or the wake word's tail left in, ms
 
@@ -102,9 +102,9 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 |---|---|---|---|---|---|---|---|---|
 | pryon | 0.0 % | 0.0 % | 0.0 % | 0.1 % | 52.3 % | 14.7 % | 17.5 % | 15.4 % |
 | release | 0.0 % | 0.2 % | 0.0 % | 0.1 % | 77.4 % | 11.7 % | 6.2 % | 4.3 % |
-| aligner | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 79.7 % | 0.6 % | 6.9 % | 12.8 % |
-| adapted | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 90.5 % | 1.3 % | 5.3 % | 3.0 % |
-| echo | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 90.5 % | 1.3 % | 5.3 % | 3.0 % |
+| aligner | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 80.0 % | 1.1 % | 6.8 % | 12.2 % |
+| adapted | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 91.6 % | 1.3 % | 4.7 % | 2.5 % |
+| echo | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 91.6 % | 1.3 % | 4.7 % | 2.5 % |
 
 ## How far off, alone (210): the command cut or the wake word's tail left in, ms
 
@@ -112,9 +112,9 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 |---|---|---|---|---|---|---|---|---|
 | pryon | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 54.8 % | 13.3 % | 16.7 % | 15.2 % |
 | release | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 77.6 % | 11.0 % | 6.2 % | 5.2 % |
-| aligner | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 71.0 % | 2.9 % | 11.4 % | 14.8 % |
-| adapted | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 84.8 % | 3.3 % | 9.0 % | 2.9 % |
-| echo | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 84.8 % | 3.3 % | 9.0 % | 2.9 % |
+| aligner | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 71.0 % | 3.3 % | 11.4 % | 14.3 % |
+| adapted | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 85.2 % | 4.3 % | 8.6 % | 1.9 % |
+| echo | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 85.2 % | 4.3 % | 8.6 % | 1.9 % |
 
 ## How far off, stop (173): the command cut or the wake word's tail left in, ms
 
@@ -122,9 +122,9 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 |---|---|---|---|---|---|---|---|---|
 | pryon | 0.6 % | 4.6 % | 5.8 % | 11.0 % | 44.5 % | 19.7 % | 12.1 % | 1.7 % |
 | release | 23.1 % | 7.5 % | 1.7 % | 8.1 % | 42.8 % | 9.2 % | 7.5 % | 0.0 % |
-| aligner | 0.6 % | 2.3 % | 13.9 % | 22.0 % | 42.8 % | 6.4 % | 5.8 % | 6.4 % |
-| adapted | 0.6 % | 1.7 % | 4.0 % | 5.8 % | 79.8 % | 4.6 % | 1.7 % | 1.7 % |
-| echo | 0.6 % | 1.7 % | 4.0 % | 5.8 % | 79.8 % | 4.6 % | 1.7 % | 1.7 % |
+| aligner | 0.6 % | 2.3 % | 13.9 % | 22.0 % | 43.9 % | 5.8 % | 5.8 % | 5.8 % |
+| adapted | 0.6 % | 1.7 % | 4.0 % | 5.8 % | 80.3 % | 5.2 % | 1.2 % | 1.2 % |
+| echo | 0.6 % | 1.7 % | 4.0 % | 5.8 % | 80.3 % | 5.2 % | 1.2 % | 1.2 % |
 
 ## Where the starts lie against the wake word's end, ms (percentiles)
 
@@ -132,21 +132,21 @@ Made by `tools/wakealign/corpus_eval.py` at b18c489 with changes, 2026-10-30; 45
 |---|---|---|---|---|---|---|
 | command pryon | 2776 | -110 | -60 | +20 | +100 | +180 |
 | command release | 2776 | -70 | +0 | +100 | +250 | +390 |
-| command aligner | 2716 | -130 | -20 | +30 | +100 | +190 |
-| command adapted | 2767 | -40 | +0 | +30 | +70 | +130 |
-| command echo | 2776 | -40 | +0 | +30 | +70 | +130 |
+| command aligner | 2716 | -120 | -20 | +30 | +90 | +180 |
+| command adapted | 2767 | -30 | +0 | +30 | +70 | +130 |
+| command echo | 2776 | -30 | +0 | +30 | +70 | +130 |
 | joined pryon | 1427 | -230 | -140 | -40 | +60 | +160 |
 | joined release | 1427 | -130 | -40 | +10 | +70 | +160 |
-| joined aligner | 1337 | -330 | +70 | +170 | +230 | +280 |
-| joined adapted | 1426 | +30 | +150 | +190 | +250 | +290 |
-| joined echo | 1427 | +30 | +150 | +190 | +250 | +290 |
+| joined aligner | 1331 | -300 | +80 | +170 | +230 | +280 |
+| joined adapted | 1426 | +50 | +150 | +200 | +250 | +290 |
+| joined echo | 1427 | +50 | +150 | +200 | +250 | +290 |
 | alone pryon | 210 | -220 | -137 | -30 | +60 | +160 |
 | alone release | 210 | -130 | -40 | +10 | +90 | +180 |
-| alone aligner | 178 | -370 | -150 | +150 | +270 | +330 |
-| alone adapted | 209 | -122 | +80 | +200 | +280 | +330 |
-| alone echo | 210 | -120 | +80 | +200 | +280 | +330 |
+| alone aligner | 177 | -370 | -150 | +150 | +270 | +330 |
+| alone adapted | 208 | -110 | +80 | +200 | +280 | +330 |
+| alone echo | 210 | -110 | +80 | +200 | +280 | +330 |
 | stop pryon | 173 | -120 | -70 | +0 | +80 | +164 |
 | stop release | 173 | -86 | -20 | +50 | +320 | +410 |
-| stop aligner | 173 | -120 | -10 | +90 | +140 | +190 |
-| stop adapted | 173 | -30 | -10 | +30 | +100 | +168 |
-| stop echo | 173 | -30 | -10 | +30 | +100 | +168 |
+| stop aligner | 173 | -118 | -10 | +90 | +140 | +190 |
+| stop adapted | 173 | -30 | -10 | +30 | +100 | +170 |
+| stop echo | 173 | -30 | -10 | +30 | +100 | +170 |

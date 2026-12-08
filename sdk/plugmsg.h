@@ -27,6 +27,9 @@
 #define PM_MAX_PACKET 32768
 #define PM_WAKE_SAMPLES_MAX 4096
 #define PM_REQ_SAMPLES_MAX 2048
+#define PM_ANNOUNCE_TXT_MAX 1300
+#define PM_PTP_EVENT_PORT 319
+#define PM_PTP_GENERAL_PORT 320
 /* each constant's scope and the version that brought it: PM_CONST_SPOKEN(NAME, VER), whether a peer that speaks
  * VER (NULL: this build) has it.  A constant of a later version applies only to a peer that speaks it */
 #define PM_SCOPE_OF_MAX_PACKET PM_SCOPE_CORE
@@ -35,6 +38,12 @@
 #define PM_SINCE_WAKE_SAMPLES_MAX 1
 #define PM_SCOPE_OF_REQ_SAMPLES_MAX PM_SCOPE_REQUEST_AUDIO
 #define PM_SINCE_REQ_SAMPLES_MAX 1
+#define PM_SCOPE_OF_ANNOUNCE_TXT_MAX PM_SCOPE_NET_ANNOUNCE
+#define PM_SINCE_ANNOUNCE_TXT_MAX 1
+#define PM_SCOPE_OF_PTP_EVENT_PORT PM_SCOPE_NET_PTP
+#define PM_SINCE_PTP_EVENT_PORT 1
+#define PM_SCOPE_OF_PTP_GENERAL_PORT PM_SCOPE_NET_PTP
+#define PM_SINCE_PTP_GENERAL_PORT 1
 #define PM_CONST_SPOKEN(name, ver) (pm_ver((ver), PM_SCOPE_OF_##name) >= PM_SINCE_##name)
 /* a version's words (pm_version_doc) are this many bytes at most; PM_WIDENING versions above 1 widen, of all scopes
  * (what an install dialog lists at most beside the capabilities' lines) */
@@ -60,16 +69,16 @@ enum { PM_WAKE_FAIL_NO_MODEL = 1, PM_WAKE_FAIL_BAD_MODEL = 2, PM_WAKE_FAIL_MEMOR
 enum { PM_FILE_BAD_FORMAT = 1, PM_FILE_BAD_UNSUPPORTED = 2, PM_FILE_BAD_TOO_LARGE = 3, PM_FILE_BAD_MISSING = 4, PM_FILE_BAD_OTHER = 5 };
 enum { PM_BUTTON_KEY_ACTION = 1, PM_BUTTON_KEY_VOLUME_UP = 2, PM_BUTTON_KEY_VOLUME_DOWN = 3 };
 enum { PM_BUTTON_HOW_PRESS = 1, PM_BUTTON_HOW_HOLD = 2 };
-enum { PM_CAP_STORAGE = 0, PM_CAP_FILES = 1, PM_CAP_STATE = 2, PM_CAP_LOG_READ = 3, PM_CAP_LOG_READ_FULL = 4, PM_CAP_NET_SERVER = 5, PM_CAP_NET_LAN = 6, PM_CAP_NET_INTERNET = 7, PM_CAP_NET_UDP = 8, PM_CAP_NET_DISCOVER = 9, PM_CAP_AUDIO_MUSIC = 10, PM_CAP_AUDIO_VOLUME = 11, PM_CAP_CALL = 12, PM_CAP_WAKE = 13, PM_CAP_REQUEST_AUDIO = 14, PM_CAP_REQUEST_TEXT = 15, PM_CAP_HA_ENTITIES = 16, PM_CAP_HA_ACTIONS = 17, PM_CAP_BUTTON = 18 };
+enum { PM_CAP_STORAGE = 0, PM_CAP_FILES = 1, PM_CAP_STATE = 2, PM_CAP_LOG_READ = 3, PM_CAP_LOG_READ_FULL = 4, PM_CAP_NET_SERVER = 5, PM_CAP_NET_LAN = 6, PM_CAP_NET_INTERNET = 7, PM_CAP_NET_UDP = 8, PM_CAP_NET_DISCOVER = 9, PM_CAP_AUDIO_MUSIC = 10, PM_CAP_AUDIO_VOLUME = 11, PM_CAP_CALL = 12, PM_CAP_WAKE = 13, PM_CAP_REQUEST_AUDIO = 14, PM_CAP_REQUEST_TEXT = 15, PM_CAP_HA_ENTITIES = 16, PM_CAP_HA_ACTIONS = 17, PM_CAP_BUTTON = 18, PM_CAP_NET_LISTEN = 19, PM_CAP_NET_ANNOUNCE = 20, PM_CAP_NET_PTP = 21 };
 /* a set of capabilities, 1 << PM_CAP_* each: 64 bits (hassmic's and the C client's own, never on the wire:
  * WELCOME names what was granted as the scopes spoken) */
 typedef uint64_t pm_caps_t;
 #define PM_CAPBIT(c) ((pm_caps_t)1 << (c))
-enum { PM_HELLO = 1, PM_WELCOME = 2, PM_REFUSED = 3, PM_CONFIG = 4, PM_READY = 5, PM_PING = 6, PM_PONG = 7, PM_STOP = 8, PM_TIME = 9, PM_OK = 10, PM_ERR = 11, PM_FILES = 20, PM_FILE_OPEN = 21, PM_FILE_CHECK = 22, PM_FILE_OK = 23, PM_FILE_BAD = 24, PM_WAKE_WORDS = 30, PM_WAKE_OPEN = 31, PM_WAKE_READY = 32, PM_WAKE_FAILED = 33, PM_WAKE_CLOSE = 34, PM_WAKE_RESET = 35, PM_WAKE_HEARD = 36, PM_STORE_GET = 40, PM_STORE_VALUE = 41, PM_STORE_PUT = 42, PM_STORE_DEL = 43, PM_LOG_FOLLOW = 50, PM_LOG = 51, PM_CONNECT = 60, PM_UDP_OPEN = 61, PM_UDP_OPENED = 62, PM_UDP_PEER = 63, PM_SENDTO = 64, PM_BROADCAST = 65, PM_PROPOSE = 66, PM_NET = 67, PM_MUSIC_OPEN = 70, PM_MUSIC_STATE = 71, PM_MUSIC_CLOSE = 72, PM_MUSIC_POS = 73, PM_MUSIC_CMD = 74, PM_VOLUME_SET = 75, PM_VOLUME = 76, PM_STATE = 80, PM_ENTITY_STATE = 90, PM_EVENT = 91, PM_ENTITY_SET = 92, PM_ACTION = 93, PM_CALL_INCOMING = 100, PM_CALL_ANSWER = 101, PM_CALL_HANGUP = 102, PM_CALL_OUT = 103, PM_CALL_RINGING_THERE = 104, PM_CALL_LIVE = 105, PM_CALL_END = 106, PM_REQ_START = 110, PM_REQ_END = 111, PM_REQ_TEXT = 112, PM_BUTTON = 120 };
+enum { PM_HELLO = 1, PM_WELCOME = 2, PM_REFUSED = 3, PM_CONFIG = 4, PM_READY = 5, PM_PING = 6, PM_PONG = 7, PM_STOP = 8, PM_TIME = 9, PM_OK = 10, PM_ERR = 11, PM_FILES = 20, PM_FILE_OPEN = 21, PM_FILE_CHECK = 22, PM_FILE_OK = 23, PM_FILE_BAD = 24, PM_WAKE_WORDS = 30, PM_WAKE_OPEN = 31, PM_WAKE_READY = 32, PM_WAKE_FAILED = 33, PM_WAKE_CLOSE = 34, PM_WAKE_RESET = 35, PM_WAKE_HEARD = 36, PM_STORE_GET = 40, PM_STORE_VALUE = 41, PM_STORE_PUT = 42, PM_STORE_DEL = 43, PM_LOG_FOLLOW = 50, PM_LOG = 51, PM_CONNECT = 60, PM_UDP_OPEN = 61, PM_UDP_OPENED = 62, PM_UDP_PEER = 63, PM_SENDTO = 64, PM_BROADCAST = 65, PM_PROPOSE = 66, PM_NET = 67, PM_MUSIC_OPEN = 70, PM_MUSIC_STATE = 71, PM_MUSIC_CLOSE = 72, PM_MUSIC_POS = 73, PM_MUSIC_CMD = 74, PM_VOLUME_SET = 75, PM_VOLUME = 76, PM_STATE = 80, PM_ENTITY_STATE = 90, PM_EVENT = 91, PM_ENTITY_SET = 92, PM_ACTION = 93, PM_CALL_INCOMING = 100, PM_CALL_ANSWER = 101, PM_CALL_HANGUP = 102, PM_CALL_OUT = 103, PM_CALL_RINGING_THERE = 104, PM_CALL_LIVE = 105, PM_CALL_END = 106, PM_REQ_START = 110, PM_REQ_END = 111, PM_REQ_TEXT = 112, PM_BUTTON = 120, PM_LISTEN = 130, PM_LISTENING = 131, PM_ACCEPTED = 132, PM_ANNOUNCE = 140, PM_WITHDRAW = 141, PM_PTP_OPEN = 150, PM_PTP_OPENED = 151, PM_PTP_SEND = 152 };
 /* the scopes, and the version of each this build has: what it speaks at most */
-#define PM_SCOPES 20
-enum { PM_SCOPE_CORE = 0, PM_SCOPE_STORAGE = 1, PM_SCOPE_FILES = 2, PM_SCOPE_STATE = 3, PM_SCOPE_LOG_READ = 4, PM_SCOPE_LOG_READ_FULL = 5, PM_SCOPE_NET_SERVER = 6, PM_SCOPE_NET_LAN = 7, PM_SCOPE_NET_INTERNET = 8, PM_SCOPE_NET_UDP = 9, PM_SCOPE_NET_DISCOVER = 10, PM_SCOPE_AUDIO_MUSIC = 11, PM_SCOPE_AUDIO_VOLUME = 12, PM_SCOPE_CALL = 13, PM_SCOPE_WAKE = 14, PM_SCOPE_REQUEST_AUDIO = 15, PM_SCOPE_REQUEST_TEXT = 16, PM_SCOPE_HA_ENTITIES = 17, PM_SCOPE_HA_ACTIONS = 18, PM_SCOPE_BUTTON = 19 };
-enum { PM_SCOPE_VERSION_CORE = 1, PM_SCOPE_VERSION_STORAGE = 1, PM_SCOPE_VERSION_FILES = 1, PM_SCOPE_VERSION_STATE = 1, PM_SCOPE_VERSION_LOG_READ = 1, PM_SCOPE_VERSION_LOG_READ_FULL = 1, PM_SCOPE_VERSION_NET_SERVER = 1, PM_SCOPE_VERSION_NET_LAN = 1, PM_SCOPE_VERSION_NET_INTERNET = 1, PM_SCOPE_VERSION_NET_UDP = 1, PM_SCOPE_VERSION_NET_DISCOVER = 1, PM_SCOPE_VERSION_AUDIO_MUSIC = 1, PM_SCOPE_VERSION_AUDIO_VOLUME = 1, PM_SCOPE_VERSION_CALL = 1, PM_SCOPE_VERSION_WAKE = 1, PM_SCOPE_VERSION_REQUEST_AUDIO = 1, PM_SCOPE_VERSION_REQUEST_TEXT = 1, PM_SCOPE_VERSION_HA_ENTITIES = 1, PM_SCOPE_VERSION_HA_ACTIONS = 1, PM_SCOPE_VERSION_BUTTON = 1 };
+#define PM_SCOPES 23
+enum { PM_SCOPE_CORE = 0, PM_SCOPE_STORAGE = 1, PM_SCOPE_FILES = 2, PM_SCOPE_STATE = 3, PM_SCOPE_LOG_READ = 4, PM_SCOPE_LOG_READ_FULL = 5, PM_SCOPE_NET_SERVER = 6, PM_SCOPE_NET_LAN = 7, PM_SCOPE_NET_INTERNET = 8, PM_SCOPE_NET_UDP = 9, PM_SCOPE_NET_DISCOVER = 10, PM_SCOPE_AUDIO_MUSIC = 11, PM_SCOPE_AUDIO_VOLUME = 12, PM_SCOPE_CALL = 13, PM_SCOPE_WAKE = 14, PM_SCOPE_REQUEST_AUDIO = 15, PM_SCOPE_REQUEST_TEXT = 16, PM_SCOPE_HA_ENTITIES = 17, PM_SCOPE_HA_ACTIONS = 18, PM_SCOPE_BUTTON = 19, PM_SCOPE_NET_LISTEN = 20, PM_SCOPE_NET_ANNOUNCE = 21, PM_SCOPE_NET_PTP = 22 };
+enum { PM_SCOPE_VERSION_CORE = 1, PM_SCOPE_VERSION_STORAGE = 1, PM_SCOPE_VERSION_FILES = 1, PM_SCOPE_VERSION_STATE = 1, PM_SCOPE_VERSION_LOG_READ = 1, PM_SCOPE_VERSION_LOG_READ_FULL = 1, PM_SCOPE_VERSION_NET_SERVER = 1, PM_SCOPE_VERSION_NET_LAN = 1, PM_SCOPE_VERSION_NET_INTERNET = 1, PM_SCOPE_VERSION_NET_UDP = 1, PM_SCOPE_VERSION_NET_DISCOVER = 1, PM_SCOPE_VERSION_AUDIO_MUSIC = 1, PM_SCOPE_VERSION_AUDIO_VOLUME = 1, PM_SCOPE_VERSION_CALL = 1, PM_SCOPE_VERSION_WAKE = 1, PM_SCOPE_VERSION_REQUEST_AUDIO = 1, PM_SCOPE_VERSION_REQUEST_TEXT = 1, PM_SCOPE_VERSION_HA_ENTITIES = 1, PM_SCOPE_VERSION_HA_ACTIONS = 1, PM_SCOPE_VERSION_BUTTON = 1, PM_SCOPE_VERSION_NET_LISTEN = 1, PM_SCOPE_VERSION_NET_ANNOUNCE = 1, PM_SCOPE_VERSION_NET_PTP = 1 };
 
 struct pm_hdr { uint16_t type, flags; uint32_t id; };
 struct pm_str { const char *s; uint16_t n; };
@@ -319,7 +328,7 @@ static inline void pm_put_broadcast(struct pm_w *w, uint32_t id, const struct pm
 struct pm_propose { struct pm_str setting; struct pm_str value; };
 static inline int pm_get_propose(const uint8_t *body, size_t len, struct pm_propose *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->setting = pm_rstr(r, 32); m->value = pm_rstr(r, 15); return r->bad || r->p != r->end ? -1 : 0; }
 static inline void pm_put_propose(struct pm_w *w, uint32_t id, const struct pm_propose *m) { pm_whead(w, PM_PROPOSE, id); pm_wstr(w, m->setting, 32); pm_wstr(w, m->value, 15); }
-/* NET (<; net.server 1, net.lan 1, net.internet 1, net.udp 1, net.discover 1): The Echo's address on its network, to a plugin with a net capability: after READY and whenever it changes. */
+/* NET (<; net.server 1, net.lan 1, net.internet 1, net.udp 1, net.discover 1, net.listen 1): The Echo's address on its network, to a plugin with a net capability: after READY and whenever it changes. */
 struct pm_net { uint32_t address; uint32_t mask; uint8_t up; };
 static inline int pm_get_net(const uint8_t *body, size_t len, struct pm_net *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->address = (uint32_t)pm_rn(r, 4); m->mask = (uint32_t)pm_rn(r, 4); m->up = (uint8_t)pm_rn(r, 1); return r->bad || r->p != r->end ? -1 : 0; }
 static inline void pm_put_net(struct pm_w *w, uint32_t id, const struct pm_net *m) { pm_whead(w, PM_NET, id); pm_wn(w, m->address, 4); pm_wn(w, m->mask, 4); pm_wn(w, m->up, 1); }
@@ -377,7 +386,7 @@ static inline void pm_put_action(struct pm_w *w, uint32_t id, const struct pm_ac
 struct pm_call_incoming { struct pm_str who; };
 static inline int pm_get_call_incoming(const uint8_t *body, size_t len, struct pm_call_incoming *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->who = pm_rstr(r, 64); return r->bad || r->p != r->end ? -1 : 0; }
 static inline void pm_put_call_incoming(struct pm_w *w, uint32_t id, const struct pm_call_incoming *m) { pm_whead(w, PM_CALL_INCOMING, id); pm_wstr(w, m->who, 64); }
-/* CALL_ANSWER (<; call 1): A person here answered the ringing call (the action button, the Show's screen): answer it on the far side, then CALL_LIVE. */
+/* CALL_ANSWER (<; call 1): A person here answered the ringing call (the action button, the Show's screen, or \"<wake word>, answer\" where the owner turned on answer_by_voice): answer it on the far side, then CALL_LIVE. */
 static inline void pm_put_call_answer(struct pm_w *w, uint32_t id) { pm_whead(w, PM_CALL_ANSWER, id); }
 /* CALL_HANGUP (<; call 1): hassmic ended the call (any state): end it on the far side.  No CALL_END is needed after it. */
 struct pm_call_hangup { uint8_t why; };
@@ -413,11 +422,47 @@ static inline void pm_put_req_text(struct pm_w *w, uint32_t id, const struct pm_
 struct pm_button { uint8_t key; uint8_t how; };
 static inline int pm_get_button(const uint8_t *body, size_t len, struct pm_button *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->key = (uint8_t)pm_rn(r, 1); m->how = (uint8_t)pm_rn(r, 1); return r->bad || r->p != r->end ? -1 : 0; }
 static inline void pm_put_button(struct pm_w *w, uint32_t id, const struct pm_button *m) { pm_whead(w, PM_BUTTON, id); pm_wn(w, m->key, 1); pm_wn(w, m->how, 1); }
+/* LISTEN (>; net.listen 1): Listen on a TCP port of the plugin's own (28940 to 28999, the same at every start): answered LISTENING (this id).  hassmic keeps the listening socket and accepts on it; each connection from a private or link-local address (never the Echo's own) comes as ACCEPTED with its socket.  Only devices on the network reach the port (the firewall, a filter on the socket and hassmic's look at each one).  Ten connections a second, twenty at once; more wait in the listening socket's queue (8), and the kernel holds back what does not fit.  The port stays the plugin's until it ends.  ERR DENIED: not the plugin's capability or entry; BUSY: it listens there already; LIMIT: no port left; FAILED: the port could not be opened; BAD: before READY. */
+struct pm_listen { uint8_t entry; };
+static inline int pm_get_listen(const uint8_t *body, size_t len, struct pm_listen *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->entry = (uint8_t)pm_rn(r, 1); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_listen(struct pm_w *w, uint32_t id, const struct pm_listen *m) { pm_whead(w, PM_LISTEN, id); pm_wn(w, m->entry, 1); }
+/* LISTENING (<; net.listen 1): The answer to LISTEN: the port it listens on. */
+struct pm_listening { uint8_t entry; uint16_t port; };
+static inline int pm_get_listening(const uint8_t *body, size_t len, struct pm_listening *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->entry = (uint8_t)pm_rn(r, 1); m->port = (uint16_t)pm_rn(r, 2); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_listening(struct pm_w *w, uint32_t id, const struct pm_listening *m) { pm_whead(w, PM_LISTENING, id); pm_wn(w, m->entry, 1); pm_wn(w, m->port, 2); }
+/* ACCEPTED (<; net.listen 1): A device on the network connected to a port of the plugin's (LISTEN): the connection's socket comes with this message, non-blocking, the plugin's to keep and close (hassmic keeps no copy). */
+struct pm_accepted { uint8_t entry; uint32_t address; uint16_t port; };
+static inline int pm_get_accepted(const uint8_t *body, size_t len, struct pm_accepted *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->entry = (uint8_t)pm_rn(r, 1); m->address = (uint32_t)pm_rn(r, 4); m->port = (uint16_t)pm_rn(r, 2); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_accepted(struct pm_w *w, uint32_t id, const struct pm_accepted *m) { pm_whead(w, PM_ACCEPTED, id); pm_wn(w, m->entry, 1); pm_wn(w, m->address, 4); pm_wn(w, m->port, 2); }
+/* ANNOUNCE (>; net.announce 1): Announce a service of the manifest's net.announce entry on the network (mDNS, by the Echo's own responder): its type is the manifest's, its port the plugin's own that the entry names, which must be open (LISTEN, UDP_OPEN).  Again with other words: the announcement as now said.  Until WITHDRAW or the plugin's end.  Five at once, then one every ten seconds.  OK; ERR DENIED: not the plugin's capability or entry; BAD: before READY, the entry's port not open, a name or TXT item that is none (below), more than ANNOUNCE_TXT_MAX; BUSY: over the rate. */
+struct pm_announce_txt { struct pm_str item; };
+struct pm_announce { uint8_t entry; struct pm_str name; struct pm_list txt; };
+static inline void pm_skip_announce_txt(struct pm_r *r) { struct pm_announce_txt e_; (&e_)->item = pm_rstr(r, 255); (void)e_; }
+static inline int pm_next_announce_txt(struct pm_list *l, struct pm_announce_txt *e) { if (!l->n) return 0; l->n--; e->item = pm_rstr((&l->r), 255); return !l->r.bad; }
+static inline void pm_add_announce_txt(struct pm_w *w, const struct pm_announce_txt *e) { pm_wstr(w, e->item, 255); }
+static inline int pm_get_announce(const uint8_t *body, size_t len, struct pm_announce *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->entry = (uint8_t)pm_rn(r, 1); m->name = pm_rstr(r, 63); m->txt.n = (uint16_t)pm_rn(r, 2); if (m->txt.n > 32) (r)->bad = 1; m->txt.r = *r; for (unsigned i_ = m->txt.n; i_ && !(r)->bad; i_--) pm_skip_announce_txt(r); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_announce(struct pm_w *w, uint32_t id, const struct pm_announce *m) { pm_whead(w, PM_ANNOUNCE, id); pm_wn(w, m->entry, 1); pm_wstr(w, m->name, 63); if (m->txt.n > 32) w->over = 1; pm_wn(w, m->txt.n, 2); }
+/* WITHDRAW (>; net.announce 1): The entry's announcement ends (goodbye packets go out).  OK; ERR DENIED: not the plugin's entry; NOT_FOUND: it was not announced. */
+struct pm_withdraw { uint8_t entry; };
+static inline int pm_get_withdraw(const uint8_t *body, size_t len, struct pm_withdraw *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->entry = (uint8_t)pm_rn(r, 1); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_withdraw(struct pm_w *w, uint32_t id, const struct pm_withdraw *m) { pm_whead(w, PM_WITHDRAW, id); pm_wn(w, m->entry, 1); }
+/* PTP_OPEN (>; net.ptp 1): A UDP socket bound to PTP's own port, 319 (event messages) or 320 (general messages), as AirPlay 2's clock (nqptp) needs them: answered PTP_OPENED (this id) with its descriptor.  It hears only private and link-local senders.  One plugin at a time has a port: hassmic keeps a copy until the plugin ends.  ERR DENIED: not the plugin's capability, or not 319 or 320; BUSY: open already (by it or another plugin); FAILED: the port could not be opened (hassmic's log says why); BAD: before READY. */
+struct pm_ptp_open { uint16_t port; };
+static inline int pm_get_ptp_open(const uint8_t *body, size_t len, struct pm_ptp_open *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->port = (uint16_t)pm_rn(r, 2); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_ptp_open(struct pm_w *w, uint32_t id, const struct pm_ptp_open *m) { pm_whead(w, PM_PTP_OPEN, id); pm_wn(w, m->port, 2); }
+/* PTP_OPENED (<; net.ptp 1): The answer to PTP_OPEN, with the socket (receive with recv or recvfrom; send by PTP_SEND). */
+struct pm_ptp_opened { uint16_t port; };
+static inline int pm_get_ptp_opened(const uint8_t *body, size_t len, struct pm_ptp_opened *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->port = (uint16_t)pm_rn(r, 2); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_ptp_opened(struct pm_w *w, uint32_t id, const struct pm_ptp_opened *m) { pm_whead(w, PM_PTP_OPENED, id); pm_wn(w, m->port, 2); }
+/* PTP_SEND (>; net.ptp 1): One datagram from the plugin's PTP socket of that port to a device on the network, at its port 319 or 320; sent without waiting (dropped when the socket's queue is full).  A private or link-local unicast address the Echo routes out of its network interface, never the Echo's own.  Twenty a second.  An answer only to an id that is not 0: OK, or ERR DENIED (the address or its port), BAD (that port not open), BUSY (over the rate). */
+struct pm_ptp_send { uint16_t from; uint32_t address; uint16_t port; struct pm_str data; };
+static inline int pm_get_ptp_send(const uint8_t *body, size_t len, struct pm_ptp_send *m) { struct pm_r r_ = { body, body + len, 0 }, *r = &r_; m->from = (uint16_t)pm_rn(r, 2); m->address = (uint32_t)pm_rn(r, 4); m->port = (uint16_t)pm_rn(r, 2); m->data = pm_rbytes(r, 1472); return r->bad || r->p != r->end ? -1 : 0; }
+static inline void pm_put_ptp_send(struct pm_w *w, uint32_t id, const struct pm_ptp_send *m) { pm_whead(w, PM_PTP_SEND, id); pm_wn(w, m->from, 2); pm_wn(w, m->address, 4); pm_wn(w, m->port, 2); pm_wbytes(w, m->data, 1472); }
 
 /* the version of scope S that VER speaks (NULL: this build's own) */
 static inline unsigned pm_ver(const uint16_t *ver, int s)
 {
-    static const uint16_t own[PM_SCOPES] = { PM_SCOPE_VERSION_CORE, PM_SCOPE_VERSION_STORAGE, PM_SCOPE_VERSION_FILES, PM_SCOPE_VERSION_STATE, PM_SCOPE_VERSION_LOG_READ, PM_SCOPE_VERSION_LOG_READ_FULL, PM_SCOPE_VERSION_NET_SERVER, PM_SCOPE_VERSION_NET_LAN, PM_SCOPE_VERSION_NET_INTERNET, PM_SCOPE_VERSION_NET_UDP, PM_SCOPE_VERSION_NET_DISCOVER, PM_SCOPE_VERSION_AUDIO_MUSIC, PM_SCOPE_VERSION_AUDIO_VOLUME, PM_SCOPE_VERSION_CALL, PM_SCOPE_VERSION_WAKE, PM_SCOPE_VERSION_REQUEST_AUDIO, PM_SCOPE_VERSION_REQUEST_TEXT, PM_SCOPE_VERSION_HA_ENTITIES, PM_SCOPE_VERSION_HA_ACTIONS, PM_SCOPE_VERSION_BUTTON };
+    static const uint16_t own[PM_SCOPES] = { PM_SCOPE_VERSION_CORE, PM_SCOPE_VERSION_STORAGE, PM_SCOPE_VERSION_FILES, PM_SCOPE_VERSION_STATE, PM_SCOPE_VERSION_LOG_READ, PM_SCOPE_VERSION_LOG_READ_FULL, PM_SCOPE_VERSION_NET_SERVER, PM_SCOPE_VERSION_NET_LAN, PM_SCOPE_VERSION_NET_INTERNET, PM_SCOPE_VERSION_NET_UDP, PM_SCOPE_VERSION_NET_DISCOVER, PM_SCOPE_VERSION_AUDIO_MUSIC, PM_SCOPE_VERSION_AUDIO_VOLUME, PM_SCOPE_VERSION_CALL, PM_SCOPE_VERSION_WAKE, PM_SCOPE_VERSION_REQUEST_AUDIO, PM_SCOPE_VERSION_REQUEST_TEXT, PM_SCOPE_VERSION_HA_ENTITIES, PM_SCOPE_VERSION_HA_ACTIONS, PM_SCOPE_VERSION_BUTTON, PM_SCOPE_VERSION_NET_LISTEN, PM_SCOPE_VERSION_NET_ANNOUNCE, PM_SCOPE_VERSION_NET_PTP };
     return s < 0 || s >= PM_SCOPES ? 0 : ver ? ver[s] : own[s];
 }
 /* the version of scope S this build has (0: none such) */
@@ -463,7 +508,7 @@ static inline int pm_spoken(uint16_t type, const uint16_t *ver)
     case PM_SENDTO: return pm_ver(ver, PM_SCOPE_NET_UDP) >= 1;
     case PM_BROADCAST: return pm_ver(ver, PM_SCOPE_NET_DISCOVER) >= 1;
     case PM_PROPOSE: return pm_ver(ver, PM_SCOPE_NET_SERVER) >= 1;
-    case PM_NET: return pm_ver(ver, PM_SCOPE_NET_SERVER) >= 1 || pm_ver(ver, PM_SCOPE_NET_LAN) >= 1 || pm_ver(ver, PM_SCOPE_NET_INTERNET) >= 1 || pm_ver(ver, PM_SCOPE_NET_UDP) >= 1 || pm_ver(ver, PM_SCOPE_NET_DISCOVER) >= 1;
+    case PM_NET: return pm_ver(ver, PM_SCOPE_NET_SERVER) >= 1 || pm_ver(ver, PM_SCOPE_NET_LAN) >= 1 || pm_ver(ver, PM_SCOPE_NET_INTERNET) >= 1 || pm_ver(ver, PM_SCOPE_NET_UDP) >= 1 || pm_ver(ver, PM_SCOPE_NET_DISCOVER) >= 1 || pm_ver(ver, PM_SCOPE_NET_LISTEN) >= 1;
     case PM_MUSIC_OPEN: return pm_ver(ver, PM_SCOPE_AUDIO_MUSIC) >= 1;
     case PM_MUSIC_STATE: return pm_ver(ver, PM_SCOPE_AUDIO_MUSIC) >= 1;
     case PM_MUSIC_CLOSE: return pm_ver(ver, PM_SCOPE_AUDIO_MUSIC) >= 1;
@@ -487,6 +532,14 @@ static inline int pm_spoken(uint16_t type, const uint16_t *ver)
     case PM_REQ_END: return pm_ver(ver, PM_SCOPE_REQUEST_AUDIO) >= 1;
     case PM_REQ_TEXT: return pm_ver(ver, PM_SCOPE_REQUEST_TEXT) >= 1;
     case PM_BUTTON: return pm_ver(ver, PM_SCOPE_BUTTON) >= 1;
+    case PM_LISTEN: return pm_ver(ver, PM_SCOPE_NET_LISTEN) >= 1;
+    case PM_LISTENING: return pm_ver(ver, PM_SCOPE_NET_LISTEN) >= 1;
+    case PM_ACCEPTED: return pm_ver(ver, PM_SCOPE_NET_LISTEN) >= 1;
+    case PM_ANNOUNCE: return pm_ver(ver, PM_SCOPE_NET_ANNOUNCE) >= 1;
+    case PM_WITHDRAW: return pm_ver(ver, PM_SCOPE_NET_ANNOUNCE) >= 1;
+    case PM_PTP_OPEN: return pm_ver(ver, PM_SCOPE_NET_PTP) >= 1;
+    case PM_PTP_OPENED: return pm_ver(ver, PM_SCOPE_NET_PTP) >= 1;
+    case PM_PTP_SEND: return pm_ver(ver, PM_SCOPE_NET_PTP) >= 1;
     }
     return 0;
 }
@@ -838,6 +891,9 @@ static inline int pm_cap_ok(uint64_t v, const uint16_t *ver)
     case PM_CAP_HA_ENTITIES: return 1;
     case PM_CAP_HA_ACTIONS: return 1;
     case PM_CAP_BUTTON: return 1;
+    case PM_CAP_NET_LISTEN: return 1;
+    case PM_CAP_NET_ANNOUNCE: return 1;
+    case PM_CAP_NET_PTP: return 1;
     }
     return 0;
 }
@@ -908,6 +964,14 @@ static inline int pm_check(uint16_t type, const uint8_t *body, size_t len, const
     case PM_REQ_END: { struct pm_req_end m; if (pm_get_req_end(body, len, &m)) return 1; if (!pm_reqend_ok(m.why, ver)) return 1;  return 0; }
     case PM_REQ_TEXT: { struct pm_req_text m; if (pm_get_req_text(body, len, &m)) return 1; if (!pm_reqtext_ok(m.kind, ver)) return 1;  return 0; }
     case PM_BUTTON: { struct pm_button m; if (pm_get_button(body, len, &m)) return 1; if (!pm_button_key_ok(m.key, ver)) return 1; if (!pm_button_how_ok(m.how, ver)) return 1;  return 0; }
+    case PM_LISTEN: { struct pm_listen m; if (pm_get_listen(body, len, &m)) return 1;   return 0; }
+    case PM_LISTENING: { struct pm_listening m; if (pm_get_listening(body, len, &m)) return 1;   return 0; }
+    case PM_ACCEPTED: { struct pm_accepted m; if (pm_get_accepted(body, len, &m)) return 1;   return 0; }
+    case PM_ANNOUNCE: { struct pm_announce m; if (pm_get_announce(body, len, &m)) return 1;  { struct pm_announce_txt e_txt; while (pm_next_announce_txt(&m.txt, &e_txt)) {   } } return 0; }
+    case PM_WITHDRAW: { struct pm_withdraw m; if (pm_get_withdraw(body, len, &m)) return 1;   return 0; }
+    case PM_PTP_OPEN: { struct pm_ptp_open m; if (pm_get_ptp_open(body, len, &m)) return 1;   return 0; }
+    case PM_PTP_OPENED: { struct pm_ptp_opened m; if (pm_get_ptp_opened(body, len, &m)) return 1;   return 0; }
+    case PM_PTP_SEND: { struct pm_ptp_send m; if (pm_get_ptp_send(body, len, &m)) return 1;   return 0; }
     }
     return -1;
 }
@@ -1001,6 +1065,14 @@ static inline const char *pm_name(uint16_t type)
     case PM_REQ_END: return "REQ_END";
     case PM_REQ_TEXT: return "REQ_TEXT";
     case PM_BUTTON: return "BUTTON";
+    case PM_LISTEN: return "LISTEN";
+    case PM_LISTENING: return "LISTENING";
+    case PM_ACCEPTED: return "ACCEPTED";
+    case PM_ANNOUNCE: return "ANNOUNCE";
+    case PM_WITHDRAW: return "WITHDRAW";
+    case PM_PTP_OPEN: return "PTP_OPEN";
+    case PM_PTP_OPENED: return "PTP_OPENED";
+    case PM_PTP_SEND: return "PTP_SEND";
     }
     return "?";
 }
@@ -1068,6 +1140,14 @@ static inline char pm_dir(uint16_t type)
     case PM_REQ_END: return '<';
     case PM_REQ_TEXT: return '<';
     case PM_BUTTON: return '<';
+    case PM_LISTEN: return '>';
+    case PM_LISTENING: return '<';
+    case PM_ACCEPTED: return '<';
+    case PM_ANNOUNCE: return '>';
+    case PM_WITHDRAW: return '>';
+    case PM_PTP_OPEN: return '>';
+    case PM_PTP_OPENED: return '<';
+    case PM_PTP_SEND: return '>';
     }
     return 0;
 }
@@ -1100,7 +1180,7 @@ static inline pm_caps_t pm_caps(uint16_t type)
     case PM_SENDTO: return PM_CAPBIT(PM_CAP_NET_UDP);
     case PM_BROADCAST: return PM_CAPBIT(PM_CAP_NET_DISCOVER);
     case PM_PROPOSE: return PM_CAPBIT(PM_CAP_NET_SERVER);
-    case PM_NET: return PM_CAPBIT(PM_CAP_NET_SERVER) | PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_INTERNET) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER);
+    case PM_NET: return PM_CAPBIT(PM_CAP_NET_SERVER) | PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_INTERNET) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER) | PM_CAPBIT(PM_CAP_NET_LISTEN);
     case PM_MUSIC_OPEN: return PM_CAPBIT(PM_CAP_AUDIO_MUSIC);
     case PM_MUSIC_STATE: return PM_CAPBIT(PM_CAP_AUDIO_MUSIC);
     case PM_MUSIC_CLOSE: return PM_CAPBIT(PM_CAP_AUDIO_MUSIC);
@@ -1124,6 +1204,14 @@ static inline pm_caps_t pm_caps(uint16_t type)
     case PM_REQ_END: return PM_CAPBIT(PM_CAP_REQUEST_AUDIO);
     case PM_REQ_TEXT: return PM_CAPBIT(PM_CAP_REQUEST_TEXT);
     case PM_BUTTON: return PM_CAPBIT(PM_CAP_BUTTON);
+    case PM_LISTEN: return PM_CAPBIT(PM_CAP_NET_LISTEN);
+    case PM_LISTENING: return PM_CAPBIT(PM_CAP_NET_LISTEN);
+    case PM_ACCEPTED: return PM_CAPBIT(PM_CAP_NET_LISTEN);
+    case PM_ANNOUNCE: return PM_CAPBIT(PM_CAP_NET_ANNOUNCE);
+    case PM_WITHDRAW: return PM_CAPBIT(PM_CAP_NET_ANNOUNCE);
+    case PM_PTP_OPEN: return PM_CAPBIT(PM_CAP_NET_PTP);
+    case PM_PTP_OPENED: return PM_CAPBIT(PM_CAP_NET_PTP);
+    case PM_PTP_SEND: return PM_CAPBIT(PM_CAP_NET_PTP);
     }
     return 0;
 }
@@ -1151,6 +1239,9 @@ static inline const char *pm_scope_name(int s)
     case PM_SCOPE_HA_ENTITIES: return "ha.entities";
     case PM_SCOPE_HA_ACTIONS: return "ha.actions";
     case PM_SCOPE_BUTTON: return "button";
+    case PM_SCOPE_NET_LISTEN: return "net.listen";
+    case PM_SCOPE_NET_ANNOUNCE: return "net.announce";
+    case PM_SCOPE_NET_PTP: return "net.ptp";
     }
     return "";
 }
@@ -1183,6 +1274,9 @@ static inline int pm_scope_cap(int s)
     case PM_SCOPE_HA_ENTITIES: return PM_CAP_HA_ENTITIES;
     case PM_SCOPE_HA_ACTIONS: return PM_CAP_HA_ACTIONS;
     case PM_SCOPE_BUTTON: return PM_CAP_BUTTON;
+    case PM_SCOPE_NET_LISTEN: return PM_CAP_NET_LISTEN;
+    case PM_SCOPE_NET_ANNOUNCE: return PM_CAP_NET_ANNOUNCE;
+    case PM_SCOPE_NET_PTP: return PM_CAP_NET_PTP;
     }
     return -1;
 }
@@ -1254,6 +1348,9 @@ static inline unsigned pm_key(const char *ctx, const char *key, int *scope)
         { "net.lan", "ports", PM_SCOPE_NET_LAN, 1 },
         { "net.internet", "proto", PM_SCOPE_NET_INTERNET, 1 },
         { "net.internet", "ports", PM_SCOPE_NET_INTERNET, 1 },
+        { "net.announce", "type", PM_SCOPE_NET_ANNOUNCE, 1 },
+        { "net.announce", "listen", PM_SCOPE_NET_ANNOUNCE, 1 },
+        { "net.announce", "udp", PM_SCOPE_NET_ANNOUNCE, 1 },
         { "ha.entities.binary_sensor", "name", PM_SCOPE_HA_ENTITIES, 1 },
         { "ha.entities.binary_sensor", "kind", PM_SCOPE_HA_ENTITIES, 1 },
         { "ha.entities.binary_sensor", "label", PM_SCOPE_HA_ENTITIES, 1 },

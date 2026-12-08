@@ -1,7 +1,9 @@
 /*
  * Music Assistant's own API, for the screen's music pages (src/ui/music.c).  Sendspin (sendspin.c) is how Music
  * Assistant plays here and says what plays; browsing the library, searching, the queue and grouping speakers are not
- * in it, and are the API Music Assistant's own frontend uses: a websocket on its port 8095 (ws://<server>:8095/ws).
+ * in it, and are the API Music Assistant's own frontend uses: a websocket on its port 8095 (ws://<server>:8095/ws), or
+ * over TLS where a proxy in front of it serves wss:// (an address given as https:// or wss://, port 443 unless named;
+ * tls.c, the certificate checked as for media, setting "https_verify"; never for the Sendspin server's address).
  *
  *   server     the address the page set (state/mass "url="; the page gives the one it found when none is typed), else,
  *              without a token, the one a Sendspin session came from (mass_peer: Music Assistant itself, its API on
@@ -18,16 +20,20 @@
  * What the UI gets is digested here into short lines (scene.h): "ma" (the API's state), "pl" (a player, written again
  * only when what it shows changes: Music Assistant sends player_updated for every second of play), "pq" (this Echo's
  * queue), "qc" (its items changed), lists as "L"/"I"/"E", images as "img" with the bytes (the server's imageproxy
- * scales them: sizes 80, 160, 256, 512).  Tested against a stand-in server by tests/fake_ma_api.py.
+ * scales them: sizes 80, 160, 256, 512), "party" (the Party plugin's join address, for the screen's QR code).  Tested
+ * against a stand-in server by tests/fake_ma_api.py.
  */
 #include "logread.h"
 #include "mass.h"
+#include "http.h"
+#include "https.h"
 #include "json.h"
 #include "net.h"
 #include "screen.h"
 #include "sendspin.h"
 #include "statefile.h"
 #include "ws.h"
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -56,7 +62,7 @@ static struct ws w; static int up, state;                   /* state: 0 off, 1 c
 /* w is sent on by any thread (the UI's requests) and closed by the session's: both under wslk, and only while wsopen
  * (ws_close destroys w's own lock, ws_connect makes it anew) */
 static pthread_mutex_t wslk = PTHREAD_MUTEX_INITIALIZER; static int wsopen;
-static char text_[200], host[200]; static int port, schema;
+static char text_[200], host[200]; static int port, secure, schema;    /* secure: the session's is TLS */
 static unsigned up_gen;                                     /* the gen the session up runs for: host and token belong together */
 static char self[96], queue[96], last_ma[260], last_pq[400];
 /* the queue's question: the one on its way (its message id, set as it is sent: the answer may come before send_how
@@ -77,7 +83,7 @@ static int q_ask, q_again, q_heldn; static unsigned q_n, q_held_n, q_put_n; stat
 static char q_held[Q_HELD][1100];       /* q_n: questions sent; q_held_n: those sent before the last tap was held */
 static int next_id;
 
-enum { K_LIST = 1, K_CMD, K_GROUP, K_PLAYERS, K_QUEUE, K_AUTH };
+enum { K_LIST = 1, K_CMD, K_GROUP, K_PLAYERS, K_QUEUE, K_AUTH, K_PARTY, K_PARTY_CFG };
 struct pend { int id, kind, ui_req, offset, paged, sent; unsigned n; char what[24]; char fallback[1300]; };   /* n: a queue question's number */   /* sent: items told of a listing in pieces */
 static struct pend pend[NPEND];
 
@@ -498,6 +504,38 @@ static long long mono_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTON
  * ms before the source (issue #222), so the answer to the first change can be "none" though the second gives one */
 static void no_queue_said(void) { ui("merr This Echo has no queue in Music Assistant yet"); }
 
+/* Music Assistant's Party plugin: guests scan a QR code and add songs to the queue, no account.  "party/url" (scope
+ * providers read, which every user has) is the join address, the guests' code in it (8 h by default, a new one once it
+ * ran out: the address changes then), or null while guest access is off; "party/config" the words for beside it.
+ * Error 12 (InvalidCommand: "Invalid command: party/url", a warning in the server's log; the words may come translated)
+ * is a server without the plugin (or older than it); any other error leaves what shows as it was.  The UI asks again ("mparty") as it shows the music pages,
+ * so a code that ran out or guest access switched off shows within a minute; a server without the plugin is asked at
+ * most every 10 min (it logs every unknown command), at once when its providers change.  The address is the guests'
+ * key to the queue: never logged.  One question at a time (a lost one is given up after 10 s) */
+#define PARTY_URL_MAX 512               /* the UI's line, and a QR code the screen still shows big enough to scan */
+#define PARTY_NONE_MS 600000
+#define MA_INVALID_COMMAND 12            /* music_assistant_models.errors.InvalidCommand */
+static char party_url[PARTY_URL_MAX + 1], last_party[PARTY_URL_MAX + 400];
+static int party_asking; static long long party_at, party_next;   /* (lk) when asked; not before (no plugin) */
+
+static void party_tell(const char *line)                    /* lk held: the UI told only what changed */
+{
+    if (!strcmp(line, last_party)) return;
+    snprintf(last_party, sizeof last_party, "%s", line);
+    screen_line(line);
+}
+
+static void party_ask(int now_too)                          /* now_too: whatever the last answer was (providers changed) */
+{
+    long long now = mono_ms();
+    pthread_mutex_lock(&lk);
+    if (now_too) party_next = 0;
+    int go = up && now >= party_next && (!party_asking || now - party_at > 10000);
+    if (go) { party_asking = 1; party_at = now; }
+    pthread_mutex_unlock(&lk);
+    if (go && send_cmd(K_PARTY, 0, "party/url", "{}") < 0) { pthread_mutex_lock(&lk); party_asking = 0; pthread_mutex_unlock(&lk); }
+}
+
 static void ask_queue(void)
 {
     char a[700], e[600]; long long now = mono_ms(); int none = 0;
@@ -596,7 +634,7 @@ static void on_partial(int id, struct json *j, int r)
     on_list(&p, j, r, 0);
 }
 
-static void on_result(int id, struct json *j, int r, const char *err)
+static void on_result(int id, struct json *j, int r, const char *err, int code)   /* code: Music Assistant's error_code */
 {
     pthread_mutex_lock(&lk);
     struct pend *pp = pend_of(id), p;
@@ -615,6 +653,35 @@ static void on_result(int id, struct json *j, int r, const char *err)
         } else if (err) ui("merr %s", err);
         break;
     case K_CMD: if (err) { char e[200]; snprintf(e, sizeof e, "%s", err); clean(e); ui("merr %s", e); } break;
+    case K_PARTY: {
+        char u[PARTY_URL_MAX + 2] = "";                         /* (one byte over: it was longer than that) */
+        if (!err && json_type(j, r) == J_STR) json_str(j, r, u, sizeof u);
+        clean(u);
+        size_t ul = strlen(u);
+        if (ul > PARTY_URL_MAX) fprintf(stderr, "mass: the party's join address is longer than the screen takes, not shown\n");
+        pthread_mutex_lock(&lk);
+        if (err && code != MA_INVALID_COMMAND) { party_asking = 0; pthread_mutex_unlock(&lk); break; }   /* (asked again
+                                                                   as the UI asks: a moment's error, not "no party") */
+        if (err) party_next = mono_ms() + PARTY_NONE_MS;
+        if (!ul || ul > PARTY_URL_MAX) { party_asking = 0; party_url[0] = 0; party_tell("party-"); pthread_mutex_unlock(&lk); break; }
+        snprintf(party_url, sizeof party_url, "%s", u);
+        pthread_mutex_unlock(&lk);
+        if (send_cmd(K_PARTY_CFG, 0, "party/config", "{}") < 0) { pthread_mutex_lock(&lk); party_asking = 0; pthread_mutex_unlock(&lk); }
+        break;
+    }
+    case K_PARTY_CFG: {                                         /* (none: the address alone, the UI's own words) */
+        char name[96] = "", words[200] = ""; int burn = 1;
+        if (!err) {
+            json_str(j, json_get(j, r, "party_name"), name, sizeof name); json_str(j, json_get(j, r, "qr_text"), words, sizeof words);
+            burn = json_bool(j, json_get(j, r, "anti_burn_in"), 1);
+        }
+        clean(name); clean(words);
+        pthread_mutex_lock(&lk);
+        party_asking = 0;
+        if (party_url[0]) { char l[sizeof last_party]; snprintf(l, sizeof l, "party %s\t%s\t%s\t%d", party_url, name, words, burn); party_tell(l); }
+        pthread_mutex_unlock(&lk);
+        break;
+    }
     case K_PLAYERS:
         if (err) break;
         pthread_mutex_lock(&lk);
@@ -688,7 +755,7 @@ static void on_event(struct json *j, int root)
     } else if (!strcmp(ev, "queue_items_updated")) {
         pthread_mutex_lock(&lk); int mine = queue[0] && !strcmp(obj, queue); pthread_mutex_unlock(&lk);
         if (mine) screen_line("qc");
-    }
+    } else if (!strcmp(ev, "providers_updated")) party_ask(1);   /* (the Party plugin loaded, or gone) */
 }
 
 /* ---------------------------------------------------------------- the connection */
@@ -698,12 +765,17 @@ static void on_event(struct json *j, int root)
  * to one a Sendspin session suggested, which any host on the network can) */
 static int stopped;                                         /* mass_stop: no session any more (lk) */
 
-static int target(char *h, size_t hn, int *p)               /* lk held */
+/* https:// or wss://: Music Assistant behind a proxy that serves TLS.  Lower case only, as stored (mass_set lowers a
+ * new address's scheme): an "HTTPS://" kept from a build before was plain ws:// on 8095, and its token stays there */
+static int tls_url(const char *u) { return !strncmp(u, "https://", 8) || !strncmp(u, "wss://", 6); }
+
+static int target(char *h, size_t hn, int *p, int *tls)     /* lk held */
 {
     const char *u = stopped ? "" : url[0] ? url : token[0] ? "" : peer;
-    if (!u[0] || !strncmp(u, "https://", 8) || !strncmp(u, "wss://", 6)) return -1;   /* (mass_set refuses them) */
+    if (!u[0]) return -1;
     const char *s = strstr(u, "://"); s = s ? s + 3 : u;
-    *p = 8095;
+    *tls = tls_url(u);
+    *p = *tls ? 443 : 8095;
     if (*s == '[') {                                           /* [v6]:port */
         const char *e = strchr(s, ']');
         if (!e) return -1;
@@ -714,7 +786,7 @@ static int target(char *h, size_t hn, int *p)               /* lk held */
     size_t n = strcspn(s, ":/");
     snprintf(h, hn, "%.*s", (int)n, s);
     if (s[n] == ':') *p = atoi(s + n + 1);
-    return h[0] && *p > 0 ? 0 : -1;
+    return h[0] && *p > 0 && *p < 65536 ? 0 : -1;
 }
 
 /* waits up to ms for a new configuration (or for ever, ms < 0); 1 if it came.  lk held, as every condition wait */
@@ -731,21 +803,26 @@ static int was_up;                                          /* the last session 
 
 static void session(unsigned seen)
 {
-    int op; uint8_t *d; size_t n; struct json j = { 0 }; char h[200], tok[2048]; int p;
+    int op; uint8_t *d; size_t n; struct json j = { 0 }; char h[200], tok[2048]; int p, t;
     pthread_mutex_lock(&lk);
-    int ok = !target(h, sizeof h, &p);
+    int ok = !target(h, sizeof h, &p, &t);
     snprintf(tok, sizeof tok, "%s", token);
-    if (ok) { snprintf(host, sizeof host, "%s", h); port = p; set_state(1, "%s:%d", h, p); }
+    if (ok) { snprintf(host, sizeof host, "%s", h); port = p; secure = t; set_state(1, "%s:%d", h, p); }
     pthread_mutex_unlock(&lk);
     if (!ok) { wipe(tok, sizeof tok); return; }
-    if (ws_connect(&w, h, p, "/ws")) {
+    char why[300] = "";
+    if (t ? ws_connect_tls(&w, h, p, "/ws", https_verify(-1), why, sizeof why) : ws_connect(&w, h, p, "/ws")) {
         wipe(tok, sizeof tok);
-        pthread_mutex_lock(&lk); set_state(4, "%s:%d does not answer", h, p); pthread_mutex_unlock(&lk);
+        if (why[0]) log_private("mass: %s", why);                 /* (the household's own name, maybe) */
+        pthread_mutex_lock(&lk);
+        if (t && http_cert_refused(why)) set_state(4, "%s:%d: its certificate does not check out", h, p);
+        else set_state(4, "%s:%d does not answer", h, p);
+        pthread_mutex_unlock(&lk);
         return;
     }
     /* Music Assistant pings every 25 s (aiohttp's heartbeat; ws.c answers), and so does the image thread (its own client
      * pings too: a server without a heartbeat, or a proxy between, answers): silence this long is a server gone */
-    struct timeval tv = { quiet_s(), 0 }; setsockopt(w.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    ws_timeout(&w, quiet_s());
     pthread_mutex_lock(&wslk); wsopen = 1; pthread_mutex_unlock(&wslk);
     /* the server's info first */
     if (ws_recv(&w, &op, &d, &n) != 1 || json_parse(&j, (char *)d, n) || json_get(&j, 0, "schema_version") < 0) {
@@ -794,6 +871,7 @@ static void session(unsigned seen)
     pthread_mutex_lock(&lk); up = 1; up_gen = seen; set_state(2, "Music Assistant %s", ver); pthread_mutex_unlock(&lk);
     was_up = 1;
     send_cmd(K_PLAYERS, 0, "players/all", "{}");
+    party_ask(1);
     int got;
     while ((got = ws_recv(&w, &op, &d, &n)) >= 1) {
         pthread_mutex_lock(&lk); int changed = gen != seen; pthread_mutex_unlock(&lk);
@@ -804,14 +882,14 @@ static void session(unsigned seen)
             const char *mi = strstr((char *)d, "\"message_id\"");
             int id = mi ? atoi(mi + 12 + strspn(mi + 12, " :\"")) : 0;
             fprintf(stderr, "mass: an answer too big for this Echo (message %d), left out\n", id);
-            if (id) on_result(id, &j, -1, "too long for this Echo");
+            if (id) on_result(id, &j, -1, "too long for this Echo", 0);
             continue;
         }
         json_free(&j);
         if (json_parse(&j, (char *)d, n)) {                     /* not JSON, or too much of it: that answer an error */
             const char *mi = strstr((char *)d, "\"message_id\""); int id = mi ? atoi(mi + 12 + strspn(mi + 12, " :\"")) : 0;
             fprintf(stderr, "mass: %zu bytes that are not JSON (or too many values) for message %d\n", n, id);
-            if (id) on_result(id, &j, -1, "too long for this Echo");
+            if (id) on_result(id, &j, -1, "too long for this Echo", 0);
             continue;
         }
         if (json_get(&j, 0, "event") >= 0) { on_event(&j, 0); continue; }
@@ -819,14 +897,15 @@ static void session(unsigned seen)
         if (!mid[0]) continue;
         if (json_get(&j, 0, "error_code") >= 0) {
             char e[200] = ""; json_str(&j, json_get(&j, 0, "details"), e, sizeof e);
-            on_result(atoi(mid), &j, -1, e[0] ? e : "error");
+            on_result(atoi(mid), &j, -1, e[0] ? e : "error", (int)json_int(&j, json_get(&j, 0, "error_code"), 0));
         } else if (json_bool(&j, json_get(&j, 0, "partial"), 0)) on_partial(atoi(mid), &j, json_get(&j, 0, "result"));
-        else on_result(atoi(mid), &j, json_get(&j, 0, "result"), NULL);
+        else on_result(atoi(mid), &j, json_get(&j, 0, "result"), NULL, 0);
     }
     json_free(&j);
     ws_shut();                                                  /* first: a request after this fails (send_how), none waits for ever */
     pthread_mutex_lock(&lk);
-    up = 0; self[0] = queue[0] = 0; last_pq[0] = 0; q_ask = q_again = q_heldn = 0; q_put_n = q_n;   /* (held taps: the UI hears "ma error") */
+    up = 0; self[0] = queue[0] = 0; last_pq[0] = 0; q_ask = q_again = q_heldn = 0; q_put_n = q_n;
+    party_url[0] = last_party[0] = 0; party_asking = 0;         /* (the UI drops it with "ma": not up) */   /* (held taps: the UI hears "ma error") */
     for (int i = 0; i < npl; i++) if (pl[i].told) ui("pl- %s", pl[i].id);
     npl = 0;
     for (int k = 0; k < NPEND; k++) if (pend[k].id && pend[k].kind == K_LIST) ui("E %d connection lost", pend[k].ui_req);
@@ -840,7 +919,7 @@ static void *thread_main(void *arg)
     (void)arg; int fails = 0;
     for (;;) {
         pthread_mutex_lock(&lk);
-        unsigned seen = gen; char h[200]; int p, have = !target(h, sizeof h, &p);
+        unsigned seen = gen; char h[200]; int p, t, have = !target(h, sizeof h, &p, &t); (void)t;
         if (!have) { set_state(0, "%s", ""); wait_change(seen, -1); pthread_mutex_unlock(&lk); continue; }
         pthread_mutex_unlock(&lk);
         long long t0 = time(NULL);
@@ -865,35 +944,38 @@ static void urlenc(char *out, size_t n, const char *in)
     out[o] = 0;
 }
 
-/* GET of the imageproxy, HTTP/1.0 (no chunks), the token along where the server wants one */
-static uint8_t *http_get(const char *h, int p, const char *path, const char *tok, size_t *len)
+/* GET of the imageproxy (http.c: plain, or TLS where the session is), the token along where the server wants one */
+struct img_buf { uint8_t *p; size_t n, cap; };
+static int img_head(void *arg, int status, long long length) { (void)arg; return status != 200 || length > IMG_MAX; }
+static int img_data(void *arg, const void *d, size_t n)
 {
-    char ps[8]; snprintf(ps, sizeof ps, "%d", p);
-    int fd = net_connect(h, ps, 5);
-    if (fd < 0) return NULL;
-    char *req = malloc(strlen(path) + strlen(tok) + 300);
-    if (!req) { close(fd); return NULL; }
-    int v6 = strchr(h, ':') != NULL;                            /* [v6]:port */
-    int rn = sprintf(req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%d\r\n%s%s%sUser-Agent: hassmic\r\n\r\n", path, v6 ? "[" : "", h, v6 ? "]" : "", p,
-                     tok[0] ? "Authorization: Bearer " : "", tok, tok[0] ? "\r\n" : "");
-    int bad = send(fd, req, (size_t)rn, MSG_NOSIGNAL) != rn;
-    wipe(req, (size_t)rn); free(req);
-    size_t cap = 65536, have = 0; uint8_t *b = malloc(cap);
-    while (!bad && b) {
-        if (have == cap) { if (cap >= IMG_MAX + 8192) { bad = 1; break; } uint8_t *nb = realloc(b, cap * 2); if (!nb) { bad = 1; break; } b = nb; cap *= 2; }
-        ssize_t r = recv(fd, b + have, cap - have, 0);
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) break;
-        have += (size_t)r;
+    struct img_buf *b = arg;
+    if (b->n + n > IMG_MAX) return 1;
+    if (b->n + n > b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 65536; while (cap < b->n + n) cap *= 2;
+        uint8_t *nb = realloc(b->p, cap); if (!nb) return 1;
+        b->p = nb; b->cap = cap;
     }
-    close(fd);
-    if (bad || !b || have < 12 || memcmp(b, "HTTP/1.", 7) || memcmp(b + 9, "200", 3)) { free(b); return NULL; }
-    uint8_t *body = NULL;
-    for (size_t i = 0; i + 3 < have; i++) if (!memcmp(b + i, "\r\n\r\n", 4)) { body = b + i + 4; break; }
-    if (!body) { free(b); return NULL; }
-    *len = have - (size_t)(body - b);
-    memmove(b, body, *len);
-    return b;
+    memcpy(b->p + b->n, d, n); b->n += n;
+    return 0;
+}
+
+static uint8_t *http_get(const char *h, int p, int tls, const char *path, const char *tok, size_t *len)
+{
+    char *u = malloc(strlen(path) + 300), *auth = malloc(strlen(tok) + 40), err[300];
+    struct img_buf b = { 0 };
+    if (!u || !auth) { free(u); free(auth); return NULL; }
+    int v6 = strchr(h, ':') != NULL;                            /* [v6]:port */
+    sprintf(u, "%s://%s%s%s:%d%s", tls ? "https" : "http", v6 ? "[" : "", h, v6 ? "]" : "", p, path);
+    sprintf(auth, "Authorization: Bearer %s", tok);
+    const char *hdrs[] = { auth, NULL };
+    struct http r = { .url = u, .headers = tok[0] ? hdrs : NULL, .agent = "hassmic", .verify = https_verify(-1),
+                      .connect_s = 5, .total_s = 30, .low_s = 15, .low_bytes = 1, .head = img_head, .data = img_data, .arg = &b };
+    int rc = http_run(&r, err, sizeof err);
+    wipe(auth, strlen(auth)); free(auth); free(u);
+    if (rc || r.status != 200 || !b.n) { free(b.p); return NULL; }
+    *len = b.n;
+    return b.p;
 }
 
 static void *image_thread(void *arg)
@@ -921,7 +1003,7 @@ static void *image_thread(void *arg)
         struct imgkey e; memset(&e, 0, sizeof e); struct imgkey *f = img_slot(key, 0); if (f) e = *f;
         /* host and token of one configuration: a new one (gen) may have a token for another host, and the session
          * still up is the old one's until it ends */
-        char h[200], tok[2048]; int p = port, ok = up && up_gen == gen && f;
+        char h[200], tok[2048]; int p = port, t = secure, ok = up && up_gen == gen && f;
         snprintf(h, sizeof h, "%s", host); snprintf(tok, sizeof tok, "%s", ok ? token : "");
         pthread_mutex_unlock(&lk);
         size_t n = 0; uint8_t *img = NULL;
@@ -930,7 +1012,7 @@ static void *image_thread(void *arg)
             if (e.proxy[0]) { urlenc(a, sizeof a, e.proxy); snprintf(path, sizeof path, "/imageproxy/%s?size=%d&fmt=jpeg", a, size); }
             else { urlenc(a, sizeof a, e.path); urlenc(b, sizeof b, a); urlenc(a, sizeof a, e.provider);   /* the path encoded twice, as the frontend does */
                    snprintf(path, sizeof path, "/imageproxy?path=%s&provider=%s&size=%d&fmt=jpeg", b, a, size); }
-            img = http_get(h, p, path, tok, &n);
+            img = http_get(h, p, t, path, tok, &n);
         }
         wipe(tok, sizeof tok);
         char head[64]; snprintf(head, sizeof head, "img %s %zu %d", key, img ? n : 0, size);   /* the size: which of the UI's wants */
@@ -1034,6 +1116,7 @@ void mass_ui(const char *line_in)
         return;
     }
     if (!strcmp(cmd, "img")) { int size = 0; if (sscanf(rest, "%127s %d", a1, &size) == 2) image_ask(a1, size); return; }
+    if (!strcmp(cmd, "mparty")) { party_ask(0); return; }      /* (not up: nothing, and nothing said) */
     if (!isup) { ui("merr Music Assistant is not connected"); return; }
     sscanf(rest, "%127s %599[^\n]", a1, a2);
     if (!strcmp(cmd, "mplay")) {
@@ -1109,7 +1192,7 @@ void mass_replay(void)
     pthread_mutex_lock(&lk);
     for (int k = 0; k < NPEND; k++) if (pend[k].kind == K_LIST) pend[k].id = 0;   /* the last UI's lists: not this one's */
     if (last_ma[0]) screen_line(last_ma);
-    if (up) { players_tell(1); screen_line("pl."); if (last_pq[0]) screen_line(last_pq); }
+    if (up) { players_tell(1); screen_line("pl."); if (last_pq[0]) screen_line(last_pq); if (last_party[0]) screen_line(last_party); }
     pthread_mutex_unlock(&lk);
 }
 
@@ -1123,17 +1206,19 @@ void mass_peer(const char *ip)
     pthread_mutex_unlock(&lk);
 }
 
-/* -2: a token and no address; -3: the token kept for another address; -4 https (the API is plain ws on 8095 here).  The page sends the address it showed (the
+/* -2: a token and no address; -3: the token kept for another address (http:// and https:// of one host are two).  The page sends the address it showed (the
  * server that played here, mass_status_json "found") when none was typed: never one that came after, which the user did
  * not see.  A token goes only to the address it was given with: a new address takes it again */
 int mass_set(const char *u, const char *t)
 {
     pthread_mutex_lock(&lk);
     char nu[sizeof url]; snprintf(nu, sizeof nu, "%s", u ? u : "");
+    { char *e = strstr(nu, "://"); if (e) for (char *c = nu; c < e; c++) *c = (char)tolower((unsigned char)*c); }   /* (tls_url) */
     int tok = t && !strcmp(t, "-") ? 0 : t && t[0] ? 1 : token[0] != 0;
     if (tok && !nu[0]) { pthread_mutex_unlock(&lk); return -2; }
+    /* against the stored address as written: an older build's "HTTPS://host" ran as ws:// 8095 (tls_url), and taken as
+     * "https://host" the kept token would go to wss:// 443, which it was never given for (a review of this, 2026-11-26) */
     if (tok && !(t && t[0]) && strcmp(nu, url)) { pthread_mutex_unlock(&lk); return -3; }
-    if (!strncmp(nu, "https://", 8) || !strncmp(nu, "wss://", 6)) { pthread_mutex_unlock(&lk); return -4; }   /* plain only */
     char ou[sizeof url], ot[sizeof token]; memcpy(ou, url, sizeof url); memcpy(ot, token, sizeof token);
     memcpy(url, nu, sizeof url);
     if (t && !strcmp(t, "-")) wipe(token, sizeof token);
