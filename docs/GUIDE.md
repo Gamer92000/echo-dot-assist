@@ -691,6 +691,9 @@ satellite of its own has to run without its microphone (as a display) while hass
   music starting. Music playing shows its bar under the clock. With an app or the music page in front the screen goes dark
   as before.
   Brightness follows the Brightness card: **Adaptive brightness** dims the clock at night.
+- **Requests wake the screen** (same card, on by default): a request, its reply and the ring's other patterns bring a dark
+  screen on to show what the Echo is doing. Off, a screen put out (the drawer's Screen off, the timeout, a "good night"
+  routine) stays dark while the Echo only speaks; a touch, a timer or motion still wake it.
 - **Motion keeps the screen on** and **Motion wakes the screen** (same card, experimental, off by default; shown
   while [Wi-Fi motion](#wi-fi-motion) is on): a presence sensor of sorts for the screen. With the first, motion counts
   as something happening: the screen goes dark, or shows the clock, only once nobody moved for **Screen sleeps after**

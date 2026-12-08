@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — A dark screen can stay dark through a request
+
+- **"Requests wake the screen"** (settings page, Screen; on by default, Echos with a screen only). The ring's patterns
+  (listening, thinking, the reply) brought a dark screen on, so "good night" or "turn my screen off" put it out and the
+  reply lit it again. Off, a request and its reply leave a dark screen dark and the Echo only speaks; a touch, a
+  timer, or motion (if you switched that on) still wake it. Found on an Echo Show 8 in a bedroom.
+
 ## 2026-12-06 — The listening light turns to you on a single Echo
 
 - **The listening ring now points at whoever spoke on an Echo with no other Echos around** (issue #22). Before, it

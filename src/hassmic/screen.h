@@ -67,6 +67,10 @@ int  screen_saver(void);
  * moving: 1, else 0), read by ring_band.c once a second; a change goes to the UI ("mo") */
 int  screen_motion_keep(int set);
 int  screen_motion_wake(int set);
+/* screen_request_wake, "Requests wake the screen" (on): the ring's patterns (listening, thinking, the reply) and the light bring a
+ * dark screen on (ring_band.c).  Off: it stays dark through a request, a reply or a "good night"; a touch, a timer or
+ * motion still wake it.  -1 where there is no screen (nothing to wake); set < 0 reads */
+int  screen_request_wake(int set);
 int  screen_motion(void);
 /* the drawer's Screen off put the screen out and it has not been on since (the UI's "slept"): "Motion wakes the
  * screen" leaves it dark, a person's choice; a touch, the power button or a pattern's wake ends it.  Kept in memory

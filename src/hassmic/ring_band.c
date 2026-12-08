@@ -755,7 +755,7 @@ static void *band_thread(void *arg)
             moved = mv; motion_held = hold;
             next_check = now + 1000;
         }
-        if (wake && now - last_wake >= WAKE_EVERY) { last_wake = now; screen_wake(); }
+        if (wake && screen_request_wake(-1) != 0 && now - last_wake >= WAKE_EVERY) { last_wake = now; screen_wake(); }
         if (want != have_rows && fails && want == failed && now < retry_at) {
             /* no renderer for these rows: again at retry_at, meanwhile a second at a time for the checks above (Wi-Fi
                motion's wake would be up to 30 s late); a new height ("Light band") tries again at once */
@@ -800,7 +800,7 @@ static void *band_thread(void *arg)
         int s = p < P_COUNT ? slot_of(p) : -1, designed = s >= 0 && des[s].nframes;
         if (designed) design_draw(s, p, led, now - at, arg_);      /* here: ring_reload frees the designs it replaces */
         pthread_mutex_unlock(&lock);
-        if (wake && now - last_wake >= WAKE_EVERY) { last_wake = now; screen_wake(); }
+        if (wake && screen_request_wake(-1) != 0 && now - last_wake >= WAKE_EVERY) { last_wake = now; screen_wake(); }
         if (fd == VIA_SCREEN && !screen_ui()) {     /* the screen UI given up (screen.c): ringbar.dex draws the band now */
             fprintf(stderr, "band: the screen UI was given up, the band's own renderer takes over\n");
             fd = -1; have_rows = -1; continue;

@@ -115,6 +115,7 @@ static int clock_big, sleep_min = 5;                            /* (lock) */
 /* Wi-Fi motion as the idle screen's (screen.h): moving and the settings, told as mo at mo_gen, and again after every ck
  * (a change of the settings is one of wo_gen's); moving not with ck: the UI takes a ck as the settings changing, which
  * ends the clock */
+static int request_wake = 1;                                   /* (lock) "Requests wake the screen" (screen.h), on as before */
 static int motion_keep, motion_wake, moving;                    /* (lock) */
 static unsigned mo_gen, mo_sent;
 static atomic_int ui_front;                                     /* the UI's "front": its face in front, the timeout the UI's */
@@ -307,6 +308,7 @@ int screen_clock(int set) { return setting(&clock_big, set, 0, 1); }
 int screen_sleep_min(int set) { return setting(&sleep_min, set, 0, 120); }
 int screen_motion_keep(int set) { return setting(&motion_keep, set, 0, 1); }
 int screen_motion_wake(int set) { return setting(&motion_wake, set, 0, 1); }
+int screen_request_wake(int set) { return setting(&request_wake, set, 0, 1); }
 
 int screen_slept(void) { return atomic_load(&slept) && !atomic_load(&gave_up); }
 
