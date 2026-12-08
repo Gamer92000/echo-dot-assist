@@ -2,7 +2,7 @@
  * Camera motion (experimental): the Echo Show's camera as a motion sensor.
  *
  * The camera is a HAL1 device that only Java's android.hardware.Camera reaches, so the picture comes from a child:
- * src/cam/android.c (libhmcam.so) in an app_process through screen.dex, which prints the preview (176 x 144, 6 frames a
+ * src/cammotion/android.c (libhmcammotion.so) in an app_process through screen.dex, which prints the preview (176 x 144, 6 frames a
  * second) as a 32 x 24 grid of luma averages, one "g <hex>" line a frame.  Nothing else leaves that process: no picture
  * is kept or sent anywhere, only the count of cells that changed.
  *
@@ -117,7 +117,7 @@ int cammotion_present(void)
     static int p = -1;
     if (p < 0) {
         char a[PATH_MAX], b[PATH_MAX];
-        p = getenv("HASSMIC_CAMHELPER") ? 1 : !access(next_to_me("screen.dex", a, sizeof a), R_OK) && !access(next_to_me("libhmcam.so", b, sizeof b), R_OK);
+        p = getenv("HASSMIC_CAMHELPER") ? 1 : !access(next_to_me("screen.dex", a, sizeof a), R_OK) && !access(next_to_me("libhmcammotion.so", b, sizeof b), R_OK);
     }
     return p;
 }
@@ -127,7 +127,7 @@ static pid_t spawn(int *out, int *in)
 {
     char dex[PATH_MAX], lib[PATH_MAX], cp[PATH_MAX + 16];
     const char *fake = getenv("HASSMIC_CAMHELPER");
-    next_to_me("screen.dex", dex, sizeof dex); next_to_me("libhmcam.so", lib, sizeof lib);
+    next_to_me("screen.dex", dex, sizeof dex); next_to_me("libhmcammotion.so", lib, sizeof lib);
     snprintf(cp, sizeof cp, "CLASSPATH=%s", dex);
     extern char **environ;
     size_t ne = 0; while (environ[ne]) ne++;

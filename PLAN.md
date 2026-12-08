@@ -7484,8 +7484,8 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
-- [~] Camera motion, experimental (2026-12-08, `cammotion.c`, `src/cam/android.c`): the Show's camera as a motion sensor.
-      crown's camera is HAL1 (device version 0x100, LEGACY): the NDK camera API does not list it, so `libhmcam.so` drives
+- [~] Camera motion, experimental (2026-12-08, `cammotion.c`, `src/cammotion/android.c`): the Show's camera as a motion sensor.
+      crown's camera is HAL1 (device version 0x100, LEGACY): the NDK camera API does not list it, so `libhmcammotion.so` drives
       android.hardware.Camera through JNI in an app_process of screen.dex, as uid system: the empty constructor plus the
       private native_setup with package "android" (app_process has no application: the public constructors would pass
       null), the hidden setPreviewSurface into an ImageReader (YUV_420_888, NV21 from the HAL accepted as flexible),

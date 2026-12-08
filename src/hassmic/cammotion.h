@@ -6,7 +6,7 @@
 #define CAMMOTION_SENS_MAX 10
 #define CAMMOTION_SENS_DEFAULT 5
 
-int   cammotion_present(void);                      /* libhmcam.so and screen.dex next to the binary (HASSMIC_CAMHELPER: a stand-in) */
+int   cammotion_present(void);                      /* libhmcammotion.so and screen.dex next to the binary (HASSMIC_CAMHELPER: a stand-in) */
 void  cammotion_start(void (*changed)(void));       /* changed(): motion or level changed, no locks held */
 int   cammotion_enable(int set);                    /* -1: query */
 int   cammotion_sensitivity(int set);               /* CAMMOTION_SENS_MIN..MAX, clamped; -1: query */

@@ -157,7 +157,7 @@ build/.device: FORCE
 FORCE:
 
 # A model without the Amazon mixer or Pryon has no use for the tools built on them: they drop out with the library.
-BIN := $(OUT)/hassmic $(OUT)/runas $(OUT)/plugrun $(OUT)/otatool $(if $(filter %screen.c,$(SCREEN)),$(OUT)/libhmui.so $(OUT)/libhmcam.so) $(if $(LEDSHIM),$(OUT)/libhmled.so) \
+BIN := $(OUT)/hassmic $(OUT)/runas $(OUT)/plugrun $(OUT)/otatool $(if $(filter %screen.c,$(SCREEN)),$(OUT)/libhmui.so $(OUT)/libhmcammotion.so) $(if $(LEDSHIM),$(OUT)/libhmled.so) \
        $(if $(filter libmixerAPI.so,$(LIBS)),$(OUT)/mixcap $(OUT)/mixplay $(OUT)/latency) \
        $(if $(filter -lOpenSLES,$(SYSLIBS)),$(OUT)/slplay) \
        $(if $(filter libpryon.so,$(LIBS)),$(OUT)/pryon_test $(OUT)/aed_test $(OUT)/whisper_test)
@@ -342,9 +342,9 @@ $(OUT)/libhmui.so: $(UI) src/ui/scene.h src/ui/ui.h src/ui/gfx.h build/.build-id
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/ui $(UI) -o $@ -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libhmui.so -landroid -ljnigraphics -lm
 
 # Camera motion's eye (cammotion.c): the Show's camera through JNI in an app_process of screen.dex; nothing of the firmware's
-$(OUT)/libhmcam.so: src/cam/android.c build/.build-id
+$(OUT)/libhmcammotion.so: src/cammotion/android.c build/.build-id
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fPIC -shared src/cam/android.c -o $@ -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libhmcam.so
+	$(CC) $(CFLAGS) -fPIC -shared src/cammotion/android.c -o $@ -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libhmcammotion.so
 
 # not part of "all": what the Echo Dot 5's LEDs show, read back through libhmled.so (see the file)
 $(OUT)/ledstate: src/tools/ledstate.c

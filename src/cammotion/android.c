@@ -1,8 +1,8 @@
 /*
- * The camera of the Echo Show as a motion sensor's eye (cammotion.c): libhmcam.so, run as hassmic's child through the
+ * The camera of the Echo Show as a motion sensor's eye (cammotion.c): libhmcammotion.so, run as hassmic's child through the
  * screen UI's loader (scripts/device/screen.dex loads any JNI library and waits on it):
  *
- *   CLASSPATH=<dir>/screen.dex app_process / Screen <dir>/libhmcam.so
+ *   CLASSPATH=<dir>/screen.dex app_process / Screen <dir>/libhmcammotion.so
  *
  * Why JNI: the Shows' camera is a HAL1 (LEGACY) device, which the NDK camera API does not list, so only the Java
  * android.hardware.Camera reaches it; and from JNI its hidden and private members are as reachable as its public ones.
@@ -35,12 +35,12 @@
 
 static JavaVM *vm;
 
-static void say(const char *s) { fprintf(stderr, "hmcam: %s\n", s); }
+static void say(const char *s) { fprintf(stderr, "hmcammotion: %s\n", s); }
 
 static int failed(JNIEnv *env, const char *what)
 {
     if (!(*env)->ExceptionCheck(env)) return 0;
-    fprintf(stderr, "hmcam: %s threw:\n", what);
+    fprintf(stderr, "hmcammotion: %s threw:\n", what);
     (*env)->ExceptionDescribe(env);
     (*env)->ExceptionClear(env);
     return 1;
@@ -75,7 +75,7 @@ static jobject camera_open(JNIEnv *env, int id)
     jint r = (*env)->CallIntMethod(env, cam, setup, weak, id, -2 /* CAMERA_HAL_API_VERSION_NORMAL_CONNECT */,
                                    (*env)->NewStringUTF(env, "android"));
     if (failed(env, "native_setup")) return NULL;
-    if (r) { fprintf(stderr, "hmcam: native_setup: %d\n", r); return NULL; }
+    if (r) { fprintf(stderr, "hmcammotion: native_setup: %d\n", r); return NULL; }
     return cam;
 }
 
