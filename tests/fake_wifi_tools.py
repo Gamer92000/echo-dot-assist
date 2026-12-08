@@ -318,6 +318,7 @@ def main():
             addrs = w.setdefault("addrs", [])
             if n and pr.get("ipaddress") and pr["ipaddress"] not in addrs: addrs.append(pr["ipaddress"])
             pr.update(result="ok", reason="STATIC")
+            if n and air.get("reason_after_lease"): pr["reason"] = air["reason_after_lease"]   # dhcpcd with -S: IPv6 as with a lease
         elif tool == "ip":                          # Android's route tables: what the world says (none here)
             out = w.get("ip_route", "")
         elif tool == "dhcpcd" or (tool == "start" and args[:1] == ["dhcpcd-wlan0"]):   # -n: ask again, or init's service

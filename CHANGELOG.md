@@ -2,10 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-07 — Echo Dot 5: switching Wi-Fi on a network with IPv6
+## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
 
 - **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
-  on an Echo that had its address: IPv6's DHCP and router advertisement events were taken for no lease.
+  on an Echo that had its address (pull request #320, issue #319; seen on the Echo Dot 5): IPv6's DHCP and router
+  advertisement events were taken for no lease.  A fixed address set on such a network is no longer taken back for the
+  same reason either.
 
 ## 2026-12-07 — Echo Dot 5: a light ring that froze, and Amazon's patterns on the Light ring page
 

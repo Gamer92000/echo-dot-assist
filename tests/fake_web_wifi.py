@@ -206,9 +206,18 @@ def main(android=False):
             o, _ = p.communicate(timeout=60); rootlog.append(o)
             return r["id"], wifi(), seen, o
         on = lambda: W()["svc"] if not android else {}
+        def ipv6(reason):                          # HomeNet with IPv6: its events after dhcpcd's own reason (the Dots)
+            wd = W(); n = next(a for a in wd["air"] if a["hex"] == H("HomeNet"))
+            n.pop("reason_after_lease", None)
+            if reason: n["reason_after_lease"] = reason
+            json.dump(wd, open(world, "w"))
+        if not android: ipv6("ROUTERADVERT")
         rid, w, seen, o = addr_run("fixed 192.168.1.50 24 192.168.1.1 192.168.1.1 9.9.9.9",
                                    reach=[("192.168.1.20:28931", "192.168.1.77:50100", "06"), ("192.168.1.50:28931", "192.168.1.77:50102", "06")],
                                    reached=True)
+        if not android:
+            check(W()["props"]["reason"] == "ROUTERADVERT", "fixed on a network with IPv6: an RA's reason after STATIC, kept all the same")
+            ipv6(None)
         a = w["address_result"]; wd = W()
         check(a == {"id": rid, "state": "ok", "ip": "192.168.1.50", "reason": ""} and "waiting" in seen,
               f"fixed: on it, waited until a connection reached it (the page's, in TIME_WAIT), kept ({seen[-3:]})")
@@ -403,7 +412,7 @@ def main(android=False):
 
         # ---- a network with IPv6: its hook's reason over the IPv4 lease's, the switch good all the same (the Dot 5)
         if not android:
-            for reason in ("INFORM6", "BOUND6", "REBOOT6", "RENEW6", "REBIND6", "ROUTERADVERT"):
+            for reason in ("INFORM6", "BOUND6", "REBOOT6", "RENEW6", "REBIND6", "EXPIRE6", "ROUTERADVERT"):
                 wd = W(); next(a for a in wd["air"] if a["hex"] == H(KITCHEN))["reason_after_lease"] = reason
                 json.dump(wd, open(world, "w"))
                 join(KITCHEN, "f" * 64); root_run()

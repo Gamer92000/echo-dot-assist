@@ -130,10 +130,11 @@ online() {
     [ -n "$ip" ] || return 1
     [ -n "$PROPS" ] || return 0
     [ "$(getprop dhcp.$WLAN.result)" = ok ] && [ "$(getprop dhcp.$WLAN.ipaddress)" = "$ip" ] &&
-        # Cannoli's DHCPv6 and router advertisement hooks can overwrite reason
-        # immediately after the successful IPv4 lease. Still require the fresh result, matching IPv4
-        # address and the gateway's ARP response below.
-        case "$(getprop dhcp.$WLAN.reason)" in BOUND|REBOOT|RENEW|REBIND|INFORM6|BOUND6|REBOOT6|RENEW6|REBIND6|ROUTERADVERT) true;; *) false;; esac || { ip=; return 1; }
+        # The lease's own reason, or one of IPv6's events after it: Amazon's 95-configured (every Dot's) writes reason
+        # at every event and result only at IPv4's, so on a network with IPv6 an RA or DHCPv6 event (BOUND6, REBOOT6,
+        # ROUTERADVERT on cannoli, issue #319) leaves result as the lease left it and reason as it says.  Not INFORM or
+        # TIMEOUT: result ok without a fresh lease.
+        case "$(getprop dhcp.$WLAN.reason)" in BOUND|REBOOT|RENEW|REBIND|*6|ROUTERADVERT) true;; *) false;; esac || { ip=; return 1; }
     gw=$(getprop dhcp.$WLAN.gateway)
     [ -n "$gw" ] || return 0
     ping -c 1 -W 1 $gw > /dev/null 2>&1
@@ -227,7 +228,9 @@ static_on() {   # ip prefix gateway dns dns2|-
 static_up() {   # ip gateway
     ip=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p') gw=$2
     [ "$ip" = "$1" ] || return 1
-    android || { [ "$(getprop dhcp.$WLAN.result)" = ok ] && [ "$(getprop dhcp.$WLAN.reason)" = STATIC ]; } || return 1
+    # dhcpcd_static.sh is dhcpcd with -S: IPv6's events come after STATIC as after a lease (online())
+    android || { [ "$(getprop dhcp.$WLAN.result)" = ok ] &&
+        case "$(getprop dhcp.$WLAN.reason)" in STATIC|*6|ROUTERADVERT) true;; *) false;; esac; } || return 1
     answers $2
 }
 # Android: the network's IP configuration, then the link made again so that the framework takes it: off the network
