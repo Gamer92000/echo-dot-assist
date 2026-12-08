@@ -7,6 +7,7 @@ main.sh starts it, with this script in hassmic's place on the socketpair.
 What it cannot show is the device's part: the user change, the SELinux domain, the CPU group, the ARM filter
 (scripts/plugin-probe.sh on an Echo)."""
 import array
+import errno
 import os
 import select
 import signal
@@ -17,7 +18,7 @@ import sys
 import time
 
 LAUNCHER, CHILD = sys.argv[1], sys.argv[2]
-READY, SPAWN, SPAWNED, FAILED, KILL, EXITED, USAGE, USED = range(1, 9)
+READY, SPAWN, SPAWNED, FAILED, KILL, EXITED, USAGE, USED, PTP, PTP_SOCKET = range(1, 11)
 MSG = struct.Struct("=6I")
 fails = 0
 
@@ -31,7 +32,7 @@ def check(what, ok, got=""):
 class Launcher:
     """plugrun -L -- <a stand-in hassmic>: the stand-in hands its descriptor back over a socket and sleeps"""
 
-    def __init__(self, env=None):
+    def __init__(self, env=None, wrap=()):
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         code = ("import os,socket,array,sys,time\n"
                 "s=socket.socket(fileno=%d)\n"
@@ -39,7 +40,7 @@ class Launcher:
                 "s.sendmsg([b'x'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[fd]))])\n"
                 "os.close(fd)\n"                       # only the test holds hassmic's end now
                 "time.sleep(600)\n") % b.fileno()
-        self.proc = subprocess.Popen([LAUNCHER, "-L", "--", sys.executable, "-c", code], pass_fds=[b.fileno()],
+        self.proc = subprocess.Popen([*wrap, LAUNCHER, "-L", "--", sys.executable, "-c", code], pass_fds=[b.fileno()],
                                      env={**os.environ, **(env or {})})
         b.close()
         _, anc, _, _ = a.recvmsg(1, socket.CMSG_SPACE(4))
@@ -116,7 +117,7 @@ def alive(pid):
 # ---- the start, a plugin, its sandbox
 L = Launcher()
 m = L.recv()
-check("READY: version 3, sandbox ok", m and m[0] == READY and m[2] == 3 and m[3] == 1, m)
+check("READY: version 4, sandbox ok", m and m[0] == READY and m[2] == 4 and m[3] == 1, m)
 ctl, err = L.spawn(2, mem=40)
 m = L.recv()
 check("SPAWNED for the slot, with a pid", m and m[0] == SPAWNED and m[1] == 2 and m[2] > 1, m)
@@ -227,6 +228,64 @@ L.s.send(MSG.pack(KILL, 3, 0, 0, 0, 0))
 m = L.recv(4)
 check("KILL: a plugin without a handler of its own ends on SIGTERM, at once", m and m[0] == EXITED and os.WIFSIGNALED(m[2]) and os.WTERMSIG(m[2]) == signal.SIGTERM and time.time() - t < 1, (m, time.time() - t))
 
+# ---- PTP (version 4): root binds UDP 319 or 320 for hassmic and hands the socket over.  Here as the user: the
+# kernel lets an unprivileged one bind below 1024 only where net.ipv4.ip_unprivileged_port_start says so, so either
+# the socket comes (bound to the port) or the bind's errno does, without one
+def ptp(k):
+    global ptp_n
+    ptp_n += 1
+    L.s.send(MSG.pack(PTP, 0, k, 0, ptp_n, 0))
+    r, _, _ = select.select([L.s], [], [], 5)
+    if not r:
+        return None, None
+    d, anc, _, _ = L.s.recvmsg(256, socket.CMSG_SPACE(4))
+    fds = array.array("i")
+    for lvl, typ, data in anc:
+        if lvl == socket.SOL_SOCKET and typ == socket.SCM_RIGHTS:
+            fds.frombytes(data[:len(data) - len(data) % 4])
+    m = MSG.unpack(d) if len(d) == MSG.size else d
+    if m and m[0] == PTP_SOCKET and m[4] != ptp_n:
+        m = ("not the number asked with", m)
+    return m, list(fds)
+
+
+ptp_n = 0
+
+
+# a network of its own where the user may bind 319 (user namespace's root sets the sysctl), where unshare can: the
+# socket's way whatever this machine allows
+NS = ("unshare", "-rn", "sh", "-c", 'echo 319 > /proc/sys/net/ipv4/ip_unprivileged_port_start && exec "$@"', "ns")
+try:
+    ns_ok = subprocess.run(NS + ("true",), capture_output=True, timeout=10).returncode == 0
+except (OSError, subprocess.TimeoutExpired):
+    ns_ok = False
+ptp_runs = [(L, "")]
+if ns_ok:
+    LN = Launcher(wrap=NS)
+    LN.recv()
+    ptp_runs.append((LN, " (a network where the user may)"))
+else:
+    print("skip PTP's socket: no unshare -rn here")
+for L, where in ptp_runs:
+  for k, port in ((0, 319), (1, 320)):
+    m, fds = ptp(k)
+    if m and m[0] == PTP_SOCKET and m[3] == 0 and len(fds) == 1:
+        s = socket.socket(fileno=fds[0])
+        check(f"PTP for {port}{where}: a UDP socket bound to it", m[2] == k and s.type == socket.SOCK_DGRAM and s.getsockname()[1] == port, (m, s))
+        m2, fds2 = ptp(k)
+        check(f"PTP for {port}{where} again while it is held: EADDRINUSE, no socket (no SO_REUSEADDR)", m2 and m2[0] == PTP_SOCKET and m2[2] == k and m2[3] == errno.EADDRINUSE and not fds2, (m2, fds2))
+        s.close()
+        m3, fds3 = ptp(k)
+        check(f"... let go of: the launcher kept no copy, it binds again", m3 and m3[0] == PTP_SOCKET and m3[3] == 0 and len(fds3) == 1, (m3, fds3))
+        for f in fds3:
+            os.close(f)
+    else:
+        check(f"PTP for {port}{where} (not allowed below 1024 here, or held): the errno, no socket", not where and m and m[0] == PTP_SOCKET and m[2] == k and m[3] in (errno.EACCES, errno.EPERM, errno.EADDRINUSE) and not fds, (m, fds))
+  check(f"... nothing else said{where}", L.recv(0.2) is None)
+L = ptp_runs[0][0]
+if ns_ok:
+    LN.close()
+
 # ---- the development flag (SPAWN's d, version 3): a refused call raises SIGSYS instead of answering EPERM.  The
 # child's first word is a refused open: with the flag it never says it
 ctl, err = L.spawn(4, raw=MSG.pack(SPAWN, 4, 32, 4, 0, 1))
@@ -277,6 +336,10 @@ for what, send in (
         ("USAGE with descriptors", lambda L: L.spawn(0, raw=MSG.pack(USAGE, 0, 0, 0, 0, 0))),
         ("USAGE for a slot out of range", lambda L: L.s.send(MSG.pack(USAGE, 8, 0, 0, 0, 0))),
         ("the launcher's own answer to it", lambda L: L.s.send(MSG.pack(USED, 0, 0, 0, 0, 0))),
+        ("PTP for a third port", lambda L: L.s.send(MSG.pack(PTP, 0, 2, 0, 0, 0))),
+        ("PTP for a slot", lambda L: L.s.send(MSG.pack(PTP, 3, 0, 0, 0, 0))),
+        ("PTP with descriptors", lambda L: L.spawn(0, raw=MSG.pack(PTP, 0, 0, 0, 0, 0))),
+        ("the launcher's own answer to PTP", lambda L: L.s.send(MSG.pack(PTP_SOCKET, 0, 0, 0, 0, 0))),
         ("a launcher's own message", lambda L: L.s.send(MSG.pack(EXITED, 0, 0, 0, 0, 0)))):
     L = Launcher(); L.recv()
     keep, e = L.spawn(6)

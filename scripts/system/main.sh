@@ -965,7 +965,7 @@ ota_watch() {
                 fi
                 for f in $st/* $st/.[!.]*; do [ -e "$f" ] || [ -L "$f" ] && rm -rf "$f"; done
                 rm -f $PAGE_PUB                     # (the settings page's Sources: gone with state/sources)
-                rm -f /data/misc/avahi/services/hassmic.service
+                rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service   # (plugins' announcements: plugin.c)
                 [ -z "$RADIO_RCP" ] || : > $RADIO_FORGET          # radio_watch stops the radio and forgets its network
                 start hassmic
                 say "== factory reset done, the satellite starts again"

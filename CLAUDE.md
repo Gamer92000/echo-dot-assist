@@ -44,11 +44,12 @@ Protocol/integration tests run `build/hassmic-host` against the real reference l
 aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 
 ```sh
-.venv/bin/python tests/run.py [-j N] [name]  # every test below at once (CI's way), each in a network namespace of its
+.venv/bin/python tests/run.py [-j N] [name]  # every test below, N at once, each in a network namespace of its
                                              # own (unshare -rn: fixed ports, hassmic's defaults, broadcasts); logs in
                                              # build/test-logs/, printed for those that fail; -l lists the names;
                                              # a failure under that load runs again alone (passing: flaky, a warning
-                                             # and <name>.first.log; --strict: no reruns)
+                                             # and <name>.first.log; --strict: no reruns, CI's way); --shard K/N the
+                                             # K-th of N packed by DURATIONS (keep it true: times.json), --unit K/N
 .venv/bin/python tests/fake_ha_esphome.py     # ESPHome native API, as Home Assistant: entities, settings, voice assistant,
                                              # replies, announcements (HTTP, HTTPS); the rest of the API in five parts
                                              # (shared setup tests/esphome_common.py), each with an Echo of its own:
@@ -194,6 +195,13 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # every CONNECT of both kinds against the other hosts, the whole log against
                                              # sentinels (never a sealed line), five plugins at once, one of 96 MB waiting
                                              # for its place (128 MB) and starting when others stop
+.venv/bin/python tests/fake_plugins_listen.py # net.listen, net.announce (issue #206; tests/plugins/testlisten.c, PEER
+                                             # test): the lines, refused types, the port, a device on the network
+                                             # answered, one outside it and the Echo itself never the plugin's, avahi's
+                                             # file (HASSMIC_MDNS_FILE's folder) written, renamed, withdrawn, swept, gone;
+                                             # net.ptp (tests/plugins/testptp.c): 319 and 320 heard and answered from,
+                                             # every refused send, free after it (the namespace's
+                                             # ip_unprivileged_port_start 319: tests/run.py LO_ADDRS)
 .venv/bin/python tests/fake_plugins_music.py  # phase 4 with a stand-in player (tests/plugins/testmusic.c, PEER test):
                                              # the install's lines, refusals of manifests, the plugin stream (rate, stereo,
                                              # level, HASSMIC_PLUG_MUSIC), ducking, button, "stop", HA's media player
@@ -292,7 +300,8 @@ tests/otatool_test.sh                         # scripts/otatool.py against the C
 ```
 
 `.venv` from `uv sync` (`pyproject.toml` + `uv.lock`; change a version, then `uv lock`). CI (`.github/workflows/build.yml`, DEVELOPMENT.md "CI and releases"): every model with
-`STUBS=1`, PC tests (`tests/run.py --skip unit`; `unit` and `ha_real_dropin.py` each in a job of its own), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
+`STUBS=1`, PC tests (job `prepare` builds `host-tests` (one object per file, `build/host/`) and hands `build/` and the test packages (`ci-root/`, cached per runner image) on as one artifact;
+eight `test` jobs run `tests/run.py -j 2 --strict --shard K/8`, two `unit` jobs `--unit K/2`, `ha_real_dropin.py` a job of its own; no reruns), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
 `v<version>` (a beta only when some model's `scripts/content-id.sh` differs from the newest release's: no betas for CI or doc
 changes); version = commit time in UTC, `2026.10.02.091530` (`make version`; local builds add `+<commit id>`, CI
 passes `RELEASE=1` for the bare one), bundles `hassmic-<codename>.bundle(.sig)`
@@ -477,7 +486,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   sent from the capture thread as `proto->start_wake(bytes)`: `wake_word_id` 6 and `wake_word_audio_bytes` 7 = the
   replay up to `talker_from`), and the lead-in goes after those bytes (`mic_out` `wake_split`, counted on what goes
   out: earsup and RNNoise hold audio), so HA, which skips them ahead of its VAD and STT, gets lead-in + command.
-  `EV_WAKE_REJECTED` (13, HA's check refused the word): a quiet end, the "Wake word" event `no_speech`.  The setting
+  `EV_WAKE_REJECTED` (13, HA's check refused the word): a quiet end, the "Wake word" event `rejected` (a type of
+  its own, appended to `core_wake_events`).  The setting
   alone streams as before (aioesphomeapi passes the bytes only to such a subscriber).  Tests: `fake_ha_esphome.py`
   (`wake_word_audio=True`).
   `wakeauto.c` (setting `wake_sound` off/on/auto, issue #313; a switch until 2026-12-07, HA's entity now a select):
@@ -846,6 +856,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   a static binary in a sandbox.  `main.sh` starts hassmic as `plugrun -L -- runas ...` (`PLUGINS=0` in hassmic.conf:
   without): plugrun leaves a root launcher behind (init's child) and becomes runas; hassmic finds the socketpair as
   `HASSMIC_PLUGIN_FD` (`src/include/plugrun.h`: READY, SPAWN with three descriptors, SPAWNED/FAILED, KILL, EXITED,
+  from version 4 PTP/PTP_SOCKET: net.ptp's ports bound by root,
   and from version 2 USAGE/USED: a plugin's CPU time, which only root can read on Android (hidepid); `cpu_watch`
   asks, `cpu_used` decides, never for the wake engine's; versions only add messages, and hassmic sends an older
   launcher none it does not know).
@@ -987,8 +998,28 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   Phase 2 (2026-11-21): capabilities `files`, `wake`, `storage`, `log.read`, `net.server`; phase 4 (same day) adds
   `state`, `net.udp`, `net.discover`, `audio.music`, `audio.volume`, `ha.entities`, `ha.actions` (below); phase 5
   `call`; phase 6 `request.audio`, `request.text` (below); then `net.lan`, `net.internet`, `log.read.full` (below),
-  `button` and an entity's `"page"` (below): every capability of 3.3's table, each a scope at version 1 (a name
-  the build does not know refuses the manifest; the index's `SCOPES` the same table).
+  `button` and an entity's `"page"` (below); 2026-12-08 `net.listen`, `net.announce`, `net.ptp` (below): every capability of
+  3.3's table, each a scope at version 1 (a name the build does not know refuses the manifest; the index's `SCOPES`
+  the same table).
+  `net.listen` (count) and `net.announce` (`[{type, listen|udp}]`; docs/plugins.md 4.6 "As built", issue #206):
+  `LISTEN` -> the broker's own listener on a TCP port of `ps_tcp_ports` (`state/plugins/<id>/tcp_ports`, 28940-28999,
+  a space apart from UDP's), polled in the broker's loop, `accept_ready` (`ACCEPT_PER_SEC`, the source private or
+  link-local and not the Echo's own, else closed) -> `ACCEPTED` with the socket, no copy kept; `private_only`'s filter
+  where the kernel takes it (a PC's 7.3 refuses it on TCP without `CAP_NET_ADMIN`: `EPERM`, gone on without it).
+  `ANNOUNCE` (name, TXT items; `ANNOUNCE_PER_SEC`, the entry's port open) -> `mdns_flush` on the broker's thread writes
+  `hassmic-plugin-<id>-<entry>.service` beside hassmic's own (`HASSMIC_MDNS_FILE`'s folder; `xml_text`), taken away
+  at WITHDRAW, the end, and by `mdns_sweep` at start; types the Echo or Home Assistant announce refused
+  (`ps_mdns_type_ok`, the index's the same).
+  `net.ptp` (parameterless; docs/plugins.md 4.6 "As built", net.ptp): AirPlay 2's clock on PTP's own ports.
+  `PTP_OPEN { port }` (319 or 320) -> `ptp_message` binds a plain UDP socket there (no `SO_REUSEADDR`: another's is
+  `BUSY`; `private_only`) and answers `PTP_OPENED` with a copy, the broker keeps its own; `PTP_SEND { from, address,
+  port, data }` out of it to `udp_dest_ok`'s addresses at 319 or 320 only, `PTP_SEND_PER_SEC` 20.  hassmic may not
+  bind below 1024 on an Echo (`runas -r` makes its exec a set-id one: no ambient capability survives, measured on the
+  Dot 4), so `ptp_own` tries and then root's launcher is asked (`PLUGRUN_PTP` with a number of hassmic's ->
+  `PLUGRUN_PTP_SOCKET` with the socket, launcher version 4: bound in hassmic's SELinux context, `sockcreate`, none
+  where that label cannot be set); never waited for: `ptp_ask[]`, one a port, answered by the broker loop's
+  `launcher_read` (`ptp_answer`) or FAILED by `ptp_timers` after `PTP_ASK_MS` 2 s; `HASSMIC_PTP_PORTS=<event>:<general>`,
+  `HASSMIC_PTP_SELF=0` (the launcher's way only) for tests.
   Places (`plugin.c` "Places"): `RUN_MAX` = the launcher's `PLUGRUN_SLOTS` (8, users 6900+slot, `lockdown.sh`
   `PLUGIN_SLOTS`), and the running ones' `memory_mb` (the launcher's RLIMIT_AS, 32 when left out) within `run_mem`
   (`RUN_MEM_MB` 128, a quarter of `/proc/meminfo`'s MemTotal rounded up to the next 128 MB where less, `run_mem_of`):
@@ -1902,19 +1933,23 @@ stock behaviour. `scripts/device/` holds on-device helpers (`lockdown.sh` firewa
 Firewall invariant: Amazon's daemons may only reach local addresses; hassmic itself may reach any address (it fetches
 TTS/media URLs from HA/MA). `otad`/`ace_otad` (firmware updates) must never get out. Inbound TCP and UDP are only admitted on
 16384–32767, so every listening port (26053 ESPHome, 16700 Wyoming, 28928 Sendspin, 28929 OTA, 28931 settings page, UDP 28930 arbitration)
-must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
+must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 319 and 320 (PTP's, net.ptp: from private and link-local sources, `IN_PTP`/`PTP_OK`), UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
 `state/config` says `arbitration_mode=kiosk` (`kiosk_state`), and, where device.conf has `KIOSK_PACKAGE` (and the board `kiosk`, for the settings), the app's own TCP 2324 and 6053 from private addresses while it is installed, and with `kiosk_dlna` on its DLNA renderer (`kiosk_dlna` in `lockdown.sh`: the TCP port of the app's own setting `flutter.ks.dlna.port`, read through `runas` as its user, while its uid listens there per `/proc/net/tcp*`; UDP 1900 to 239.255.255.250 only while its uid alone holds 1900; issue #109); its uid may also reach the internet unless `kiosk_internet` is off (`KSUID`). Ping (ICMP echo request) is admitted from the private
 and link-local ranges of `LOCAL4` only. A stock rule hassmic comes to depend on (INPUT or OUTPUT) goes into `keep`, worded as `iptables -S`
 prints it. Plugins' users (6900–6907, `PLUGIN_UID`/`PLUGIN_SLOTS`) get nothing out at all: one DROP rule a user, first in `hassmic_out`
 after adbd's and before `-o lo`; a plugin's sockets are hassmic's (plain = local only, `net_socket` = anywhere, for the server the owner entered).
-Plugins' own UDP ports (28940–28999, `PLUGIN_PORTS`, plugin_store.h `PS_PORT_FIRST/LAST`; net.udp, net.discover) are
-admitted from the private and link-local ranges only: chain `hassmic_in` (`rules_in`: `KSRC` RETURN, then DROP),
-jumped from INPUT's second rule (`IN_JUMP`, Wi-Fi interface), checked by `wrong()` as the rest; each socket's own
-locked BPF filter holds the same where the chain is missing (the PC).  What comes in from a plugin's port and the
+Plugins' own UDP and TCP ports (28940–28999, `PLUGIN_PORTS`, plugin_store.h `PS_PORT_FIRST/LAST`; net.udp, net.discover,
+net.listen) are admitted from the private and link-local ranges only: chain `hassmic_in` (`rules_in`: `KSRC` RETURN,
+then DROP), jumped from INPUT's second rule for UDP (`IN_JUMP`) and third for TCP (`IN_TCP`), Wi-Fi interface,
+checked by `wrong()` as the rest; each socket's own
+locked BPF filter holds the same where the chain is missing (the PC).  PTP's UDP 319 and 320 (net.ptp, hassmic's own
+sockets for a plugin) the same, jumped to `hassmic_in` after them (`IN_PTP`) and accepted right after (`PTP_OK`, only
+put in where the jump went in): no stock rule admits a port below 16384.  What comes in from a plugin's port and the
 Echo's own address (a broadcast the kernel hands back to the Echo's own sockets) is dropped by chain `hassmic_self`
 (`rules_self`: `-s <address>/32 -j DROP` for every address of the Echo's own, `own4`: `/proc/net/fib_trie`'s "/32 host
 LOCAL" entries but loopback's (no `ip` on the Dots, no `xt_addrtype` in any model's kernel), read at every look), jumped from INPUT's first rule (`SELF_JUMP`,
-`--sport 28940:28999`), checked by `wrong()` (both jumps the first two of INPUT, in that order).
+`--sport 28940:28999`), checked by `wrong()` (the three jumps the first three of INPUT, in that order, then
+`IN_PTP` and `PTP_OK`).
 
 `tools/speechcorpus/` makes a speech corpus of OmniVoice's designed voices into `testdata/corpus/` (Git LFS, CC BY-NC: its README;
 DEVELOPMENT.md "Speech corpus"): checked by STT, words timed by MFA; look there before making speech for a test.

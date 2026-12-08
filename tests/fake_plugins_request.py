@@ -121,6 +121,8 @@ async def main():
         fp.post(b, "/api/plugins/install"); proc.send_signal(signal.SIGUSR2)
         check(await until(lambda: (fp.plug(b, "testreq") or {}).get("accepted")), "one press installs it")
         check(await says("ready, capabilities 0000c000", 0, 15), f"it runs with request.audio and request.text: {plog()[-3:]}")
+        # "hears" once it runs, which hassmic marks at its READY: the SDK logs "ready" just before it sends that (CI)
+        await until(lambda: fp.plugins(b).get("hears") == ["testreq"], 5)
         pl = fp.plugins(b)
         check(pl.get("hears") == ["testreq"] and (fp.plug(b, "testreq") or {}).get("requests", {}).get("runs") == 0,
               f"the page's top names it (hears every request), its card: no request yet: {pl.get('hears')}")
@@ -181,7 +183,10 @@ async def main():
             await until(lambda: len(runs) > k and len(runs[-1][0]) > LEAD_IN + secs * 32000, max(8, secs + 3))
             return runs[-1] if len(runs) > k else None
 
-        def same(r, m, what, why=1):
+        async def same(r, m, what, why=1):
+            # Home Assistant's last block first: hassmic sends it before the plugin's copy, but aioesphomeapi hands each
+            # block to the test's handler as a task of its own, a turn of this loop later (CI: one 1600-byte block short)
+            if r is not None and m is not None: await until(lambda: len(r[0]) >= int(m[5]), 2)
             ok = r is not None and m is not None and int(m[5]) == len(r[0]) and m[7] == crc(r[0]) and int(m[4]) == 0 and int(m[9]) == 0 and int(m[10]) == 0 \
                  and int(m[3]) * 2 == len(r[0]) and int(m[2]) == why
             check(ok, f"{what}: the copy is what Home Assistant got, byte for byte ({m.group(0) if m else None}; Home Assistant {len(r[0]) if r else None} bytes, crc {crc(r[0]) if r else None})")
@@ -194,7 +199,7 @@ async def main():
         s = starts(n0)
         check(s and s[0][2] == "1" and s[0][3] == "0" and s[0][4] == r[2], f"REQ_START: the wake word, its slot and the phrase Home Assistant got: {s[0].group(0) if s else None}")
         check(r and len(r[0]) > LEAD_IN and not any(r[0][:LEAD_IN]), "Home Assistant's audio opens with the lead-in's zeros")
-        same(r, (ends(n0) or [None])[0], "the wake word")
+        await same(r, (ends(n0) or [None])[0], "the wake word")
         ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn on the lights"}); ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "0"})
         ev(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Done, the lights are on"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
         run_no = s[0][1] if s else "?"
@@ -212,7 +217,7 @@ async def main():
         check(await until(lambda: ends(n0)), "(ended)")
         s = starts(n0)
         check(s and s[0][2] == "2", f"REQ_START: the action button: {s[0].group(0) if s else None}")
-        same(r, (ends(n0) or [None])[0], "the button, ended by an error", why=5)
+        await same(r, (ends(n0) or [None])[0], "the button, ended by an error", why=5)
         await asyncio.sleep(1)
 
         # 3. a follow-up Home Assistant asked for (continue_conversation): a run of its own, the lead-in again
@@ -225,15 +230,15 @@ async def main():
         check(await until(lambda: len(ends(n0)) >= 2), "(both ended)")
         s = starts(n0)
         check(len(s) >= 2 and s[1][2] == "3", f"REQ_START of the follow-up: {[x.group(0) for x in s]}")
-        same(r, (ends(n0) or [None])[0], "the question's run")
-        same(runs[-1] if len(runs) > k else None, (ends(n0)[1:] or [None])[0], "the follow-up")
+        await same(r, (ends(n0) or [None])[0], "the question's run")
+        await same(runs[-1] if len(runs) > k else None, (ends(n0)[1:] or [None])[0], "the follow-up")
         ev(Ev.VOICE_ASSISTANT_RUN_END); await asyncio.sleep(1)
 
         # 4. noise reduction on: the copy is still what Home Assistant got (taken after it)
         b.set(noise_reduction="medium")
         n0 = len(plog()); r = await run_until_audio(lambda: proc.send_signal(signal.SIGUSR1))
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_VAD_END); await until(lambda: ends(n0))
-        same(r, (ends(n0) or [None])[0], "noise reduction on")
+        await same(r, (ends(n0) or [None])[0], "noise reduction on")
         ev(Ev.VOICE_ASSISTANT_RUN_END); b.set(noise_reduction="off"); await asyncio.sleep(1)
 
         # 4b. a request's start before the plugin reads: the lead-in, then a long replay in one go (the wake word sent
@@ -245,14 +250,14 @@ async def main():
         n0 = len(plog()); nl = len(text()); r = await run_until_audio(lambda: proc.send_signal(signal.SIGUSR1), 4)
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_VAD_END); await until(lambda: ends(n0))
         check("the aligner took over 1 s" in text()[nl:] and "the wake word sent too" in text()[nl:], "(the replay waited for the aligner past its window, the word sent too)")
-        same(r, (ends(n0) or [None])[0], "a long replay at the request's start")
+        await same(r, (ends(n0) or [None])[0], "a long replay at the request's start")
         ev(Ev.VOICE_ASSISTANT_RUN_END); b.set(wake_word_in_request="off"); open(slow, "w").write("0\n"); fp.post(b, "/api/plugins/testreq/set", "late=0"); await asyncio.sleep(1)
 
         # 5. cancelled: the button while it listens
         n0 = len(plog()); r = await run_until_audio(lambda: proc.send_signal(signal.SIGUSR1))
         proc.send_signal(signal.SIGUSR2)
         check(await until(lambda: ends(n0)), "(ended)")
-        same(r, (ends(n0) or [None])[0], "cancelled by the button", why=3)
+        await same(r, (ends(n0) or [None])[0], "cancelled by the button", why=3)
         await asyncio.sleep(1.5)
 
         # 6. the soft mute (the page's, as Home Assistant's switch): the copy stops with the microphones
@@ -453,7 +458,7 @@ async def main():
             await cl.write_event(Transcript(text="what time is it").event())
             check(await until(lambda: ends(n0)), "(ended)")
             await asyncio.sleep(0.5); rt.cancel()
-        same([audio], (ends(n0) or [None])[0], "Wyoming")
+        await same([audio], (ends(n0) or [None])[0], "Wyoming")
         check(await says("text heard: what time is it", n0), "Wyoming's transcript: REQ_TEXT heard")
         stop(proc)
 
@@ -599,7 +604,7 @@ async def main():
         await until(lambda: runs and len(runs[-1][0]) > LEAD_IN + 32000, 8)
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_VAD_END)
         check(await until(lambda: ends(n0)), "(the winner's request ended)")
-        same(runs[-1] if runs else None, (ends(n0) or [None])[0], "the round's winner")
+        await same(runs[-1] if runs else None, (ends(n0) or [None])[0], "the round's winner")
         await asyncio.sleep(1)
         check(not runsB and not starts(n0B, lg=logB), f"the other Echo streams nothing, and its plugin gets no copy: {len(runsB)} runs, {[x.group(0) for x in starts(n0B, lg=logB)]}")
         ev(Ev.VOICE_ASSISTANT_RUN_END)

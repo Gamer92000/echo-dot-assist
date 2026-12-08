@@ -99,7 +99,7 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   those bytes out of speech to text and its speech detector, and gets the silence ahead of the request (below) and the
   command just as without the word. So the start waits until the Echo has found the word's end (at most about half a
   second; the audio is held meanwhile and goes out at once). A word Home Assistant does not take ends the run quietly,
-  as "nothing said" (the "Wake word" event: `no_speech`). Not with Home Assistant's wake word engine. The log says
+  as "nothing said" does (the "Wake word" event: `rejected`). Not with Home Assistant's wake word engine. The log says
   `wake: Home Assistant told the first 572 ms are the wake word`.
 
 - **The end of a request heard on the Echo** ("End of request heard on the Echo" on the
@@ -1054,7 +1054,8 @@ whose name may be another country's; that one never sets the language ("Language
 stays in UTC.
 
 **Time from the internet** (System page, card **Time**, off by default): a Dot has no battery for its clock, so after a
-power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome. Over Wyoming, or while
+power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome, once it has given the
+Echo its key ([The encryption key](#the-encryption-key)). Over Wyoming, or while
 Home Assistant cannot reach the Echo, nothing does, and every certificate then looks "not yet valid": online updates,
 the plugin index, Download from Amazon, `https://` media and Music Assistant over `https://` or `wss://` fail, and the
 log counts seconds since start. Switched on, the Echo asks an NTP server for the time whenever Home Assistant has not
@@ -1077,7 +1078,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Wake word arbitration (on by default) | Arbitration peers |
 | [Sound detection](#sound-detection) | Sound (event) |
 | [Whisper detection](#whisper-detection) | Last request whispered |
-| Wake word events (off by default) | Wake word (event): `detected` (the Echo took it), `near_miss` (Amazon's engine heard something close, did not wake; none with microWakeWord), `answered_elsewhere` (another Echo or satellite answered), `no_speech` (woke, nothing said). A `detected` followed by `no_speech` is a false wake. Nothing while muted. Near misses can come often while the TV plays: an entry in Home Assistant's history each |
+| Wake word events (off by default) | Wake word (event): `detected` (the Echo took it), `near_miss` (Amazon's engine heard something close, did not wake; none with microWakeWord), `answered_elsewhere` (another Echo or satellite answered), `no_speech` (woke, nothing said), `rejected` (Home Assistant's own wake word check did not hear the word: below). A `detected` followed by `no_speech` or `rejected` is a false wake. Nothing while muted. Near misses can come often while the TV plays: an entry in Home Assistant's history each |
 | [Plugins](#plugins) (off by default, on the Plugins page) | Plugin (event): `installed`, `updated`, `removed`, `synced` |
 | Request and reply text (off by default) | Last heard (what speech-to-text understood), Last reply (what the assistant answered). Both are cleared when a request starts, so the same request twice is still a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…". Every request and reply goes into Home Assistant's history while this is on. ESPHome only |
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |
@@ -1108,6 +1109,32 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 - Bluetooth announcements and their language, the online updates channel, debug access (adb over Wi-Fi), SoC
   temperature and CPU usage.
 - "Music Assistant without pairing": off by default, so only Sendspin servers paired with the token may play.
+
+### The encryption key
+
+Home Assistant gives the Echo its encryption key by itself, the first time it connects: from then on the link is
+encrypted and only Home Assistant gets in. That needs **Home Assistant 2026.8 or later**, which sends the key over an
+encrypted connection. Older versions send it over the plaintext link, where anyone on the network could read it, and
+the Echo refuses it (issue #310). Voice works all the same, but without the key:
+
+- the link stays unencrypted, and anyone on the network can connect to the Echo;
+- Home Assistant's time does not set the Echo's clock (only the keyed link may move it: the clock decides which
+  certificates count), so online updates, the plugin index and Download from Amazon fail with certificates "not yet
+  valid";
+- plugins' switches and actions and the Sendspin pairing token wait for it.
+
+The settings page says so on every page ("Home Assistant could not give this Echo its encryption key"), and the log
+`encryption: key change refused (plaintext connection)`.  Update Home Assistant and it gives the key at its next
+connection. Meanwhile **Time from the internet** (above) can set the clock. Or set a key by hand, with adb (USB,
+or [over Wi-Fi](#adb-over-wi-fi)):
+
+```sh
+KEY=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())'); echo "$KEY"
+adb shell "cd /data/local/hassmic/state && echo '$KEY' > api_key && chown \$(stat -c %u:%g .) api_key && chmod 600 api_key && reboot"
+```
+
+Then delete the device in Home Assistant and add it again (discovered, or ESPHome by hand: its IP, port 26053) with
+that key.
 
 ## Kiosk Satellite on the screen
 
@@ -1738,6 +1765,17 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
     your network can reach while it runs. What a search finds is **proposed** on its card ("Found 192.168.1.20 … Use it?"): only
     your click writes it into the plugin's server, and the plugin then starts again. A plugin never sets its server
     itself, and only an address on your network can be proposed.
+  - *Takes connections from devices on your network*: TCP ports of its own (28940 to 28999, kept for it, shown on its
+    card with the connections it got), which devices on your network connect to, as a phone connects to a speaker it
+    plays to. Nothing from outside your network gets through, nor anything from the Echo itself. *Announces itself on
+    your network, for devices to find*: it shows up in other devices' lists under a name of its own (an AirPlay
+    receiver in a phone's list of speakers, say), always on one of its own ports; its card shows the name and the kind
+    of service. It cannot announce itself as Home Assistant, as this Echo's own services, or as another kind than
+    its install named.
+  - *Keeps time with AirPlay 2 speakers and other devices on your network*: the Precision Time Protocol's own ports,
+    UDP 319 and 320 (an AirPlay 2 receiver keeps in step with the phone and the other speakers by them), shown on its
+    card as "Keeps time (PTP)". Only devices on your network reach them, and the plugin sends from them only to
+    devices on your network, to those two ports. One plugin at a time has them.
   - *Shows in Home Assistant* and *Home Assistant can tell it to*: entities of its own on the Echo's device in Home
     Assistant (sensors, switches, numbers, choices, buttons, events), named "Plugin <length of its id> <id>: <label>",
     for example "Plugin 9 testmusic: Position" (entity id `sensor.echo_dot_3_5695c4_plugin_9_testmusic_position`):

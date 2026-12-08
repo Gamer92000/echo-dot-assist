@@ -195,8 +195,8 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
  * client that subscribed to the voice assistant (first come, first served - also like the firmware). */
 #define MAX_CLIENTS 4
 /* lock held.  enc: Noise frames (tx is used under the lock, rx by the client's reader only); keyed: with the device key;
- * actions: runs Home Assistant actions for us */
-static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
+ * actions: runs Home Assistant actions for us; plain_key: sent the key over plaintext, refused (key_refused) */
+static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states, plain_key; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
 static int va_wake_audio;               /* lock held: it subscribed with WAKE_WORD_AUDIO */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
@@ -1842,9 +1842,10 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_WAKE_REJECTED:
         /* Home Assistant's wake word check (voice_support) refused the word whose audio opened the run: not a request,
-         * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped */
+         * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped.  The "Wake word" event says so with
+         * a type of its own: "no_speech" is something else (the word taken, nothing said after it) */
         fprintf(stderr, "pipeline: Home Assistant did not take the wake word\n");
-        tts_expected = 0; wake_event("no_speech"); core_pipeline_finish(); error_ended = 1; break;
+        tts_expected = 0; wake_event("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
@@ -2294,7 +2295,13 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         const unsigned char *k = NULL; size_t kl = 0; int ok = 0;
         while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) { k = f.data; kl = f.len; }
         if (c >= 0 && (have_key ? clients[c].keyed : clients[c].enc)) { ok = key_set(k, kl); if (ok && have_key) clients[c].keyed = 1; }
-        else fprintf(stderr, "encryption: key change refused (%s connection)\n", have_key ? "unkeyed" : "plaintext");
+        else if (!have_key && c >= 0 && !clients[c].enc) {
+            /* Home Assistant before 2026.8 (core PR 176144) sends a new key over the plaintext link it has, where anyone
+             * on the network reads it; it never tries the zero-PSK way, so this Echo stays without a key, and its clock
+             * without Home Assistant's time (issue #310).  Kept per link, for the page (key_refused) */
+            if (!clients[c].plain_key) fprintf(stderr, "encryption: key change refused (plaintext connection; Home Assistant before 2026.8 sends the key that way: update it, or set a key by hand)\n");
+            clients[c].plain_key = 1;
+        } else fprintf(stderr, "encryption: key change refused (%s connection)\n", have_key ? "unkeyed" : "plaintext");
         PB(b, 8); pb_uint(&b, 1, ok); send_msg(SET_KEY_RESP, &b);
     } break;
     }
@@ -2363,7 +2370,7 @@ static void serve(int fd)
                                        update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
-    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }
+    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; if (!n) core_link(1, 0); }
     int keyed = have_key;
     pthread_mutex_unlock(&core_lock);
     if (slot < 0) { fprintf(stderr, "client refused: %d connections already\n", MAX_CLIENTS); free(buf); free(pt); return; }
@@ -2402,7 +2409,7 @@ static void serve(int fd)
 done:
 
     pthread_mutex_lock(&core_lock);
-    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; n = 0;
+    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; n = 0;
     ble_update();
     if (!ble_subscribers()) {                           /* nobody left to use them */
         int users = 0;
@@ -2535,6 +2542,15 @@ static void phone_changed(void) { send_setting(KEY_PHONE_DEVICE); send_setting(K
 
 static int keyed(void) { return have_key; }            /* lock held */
 
+/* lock held: 1 while a link of Home Assistant's (subscribed to states) is up that sent this Echo its key over
+ * plaintext and was refused: a Home Assistant older than 2026.8, which never gives the key the way it is taken */
+static int key_refused(void)
+{
+    if (have_key) return 0;
+    for (int c = 0; c < MAX_CLIENTS; c++) if (clients[c].fd >= 0 && clients[c].states && clients[c].plain_key) return 1;
+    return 0;
+}
+
 /* lock held: Home Assistant's own addresses, for the radio's ports (radio.c).  With a device key set only the links
  * that hold it (a stranger on the LAN may connect to the API port, but not with the key); before that every link that
  * subscribed to states, which is what Home Assistant's integration does first */
@@ -2555,5 +2571,5 @@ static int peers(uint32_t *addr, int max)
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed, peers, start_wake,
+                                     plugin_entity, music_changed, phone_changed, keyed, peers, key_refused, start_wake,
                                      wake_audio_wanted };

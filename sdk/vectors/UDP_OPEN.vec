@@ -11,9 +11,9 @@ entry u8 0
 packet 3d0000003d0001000000
 case long
 id 65597
-kind u8 18
+kind u8 21
 entry u8 255
-packet 3d0000003d00010012ff
+packet 3d0000003d00010015ff
 case full
 id 65597
 kind u8 1
@@ -22,4 +22,4 @@ packet 3d0000003d0001000101
 refuse short 3d0000003d0001
 refuse truncated 3d0000003d0001000a
 refuse trailing 3d0000003d0001000abd00
-refuse enum:kind 3d0000003d00010013bd
+refuse enum:kind 3d0000003d00010016bd

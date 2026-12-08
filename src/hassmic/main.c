@@ -771,6 +771,12 @@ int core_ha_keyed(void)
     return r;
 }
 
+int core_ha_key_refused(void)
+{
+    pthread_mutex_lock(&core_lock); int r = proto->key_refused ? proto->key_refused() : 0; pthread_mutex_unlock(&core_lock);
+    return r;
+}
+
 int core_wake_problem(char *why, size_t cap)
 {
     pthread_mutex_lock(&core_lock); int r = core_wake_problem_held(why, cap); pthread_mutex_unlock(&core_lock);
@@ -1191,9 +1197,10 @@ static void pipeline_start(uint64_t from, int source)
 
 /* Home Assistant's "Wake word" event entity (issue #48), listed while the feature is on (proto_esphome.c): every wake
  * word this Echo took, its near misses, the ones another device answered and the ones nothing was said after, so an
- * automation can count wakes per room and spot false ones (a "detected" followed by "no_speech").  Types stay as they
+ * automation can count wakes per room and spot false ones (a "detected" followed by "no_speech", or by "rejected": Home
+ * Assistant's own wake word check (2026.12, WAKE_WORD_AUDIO) did not hear the word in its audio).  Types stay as they
  * are: automations use them, a new kind is a new type.  None while muted: the Echo does not act on the wake word then */
-const char *const core_wake_events[] = { "detected", "near_miss", "answered_elsewhere", "no_speech" };
+const char *const core_wake_events[] = { "detected", "near_miss", "answered_elsewhere", "no_speech", "rejected" };
 const int core_wake_nevents = sizeof core_wake_events / sizeof core_wake_events[0];
 
 static void wake_told(const char *event)       /* lock held */
@@ -4546,7 +4553,24 @@ static void wake_load(void)
     } else
     if (wake_open_retry(0, &w) == 0) log_marked_f(mark, "wake word: now \"%s\"", w.name);
     else {
+        /* A model deleted while it loaded is not a broken one: the page's delete removes its files, then rescans, and a
+         * load between the two fell back to Amazon's engine with other models still there (two deleted one after the
+         * other: the second was the pick the first left; CI, fake_web_mww.py).  The delete let finish, the list read
+         * anew: gone from it, the next round loads the pick as it is now */
+        if (wake_is_mww(w.manifest)) mww_settle();
         pthread_mutex_lock(&core_lock);
+        if (wake_engine == WAKE_MWW) {
+            wake_words_scan();
+            int still = 0;
+            for (int i = 0; i < n_wake_words; i++) if (!strcmp(wake_words[i].manifest, w.manifest)) still = 1;
+            if (!still || wake_engine != WAKE_MWW) {
+                if (wake_engine != WAKE_MWW) settings_save();           /* the last one went: as core_wake_models_changed */
+                log_marked_f(mark, "wake word: %s went while it loaded, the list read anew", w.manifest);
+                wake_list_changed();
+                pthread_mutex_unlock(&core_lock);
+                return;
+            }
+        }
         if (wake_engine == WAKE_MWW) {          /* lists anew and raises wake_switch: the next round loads Amazon's pick */
             log_marked_f(mark, "wake word: cannot load %s, back to Amazon's engine", w.manifest);
             settings_set("wake_engine", "amazon", e, sizeof e);

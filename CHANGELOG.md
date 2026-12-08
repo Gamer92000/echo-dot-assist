@@ -9,9 +9,38 @@ What changed for people using the Echo, newest first. Details and measurements a
   with its next generation voice preview on and a wake word its Voice support app can check. The request then opens on
   the wake word, and Home Assistant is told how long the word is: it checks the word, leaves it out of speech to text
   (so its own sentences still match), and goes on with the command as before. A word it does not take ends the run
-  quietly, as a wake word nothing was said after. Whatever listens to the request's audio before speech to text, a
+  quietly, as a wake word nothing was said after; the "Wake word" event then says `rejected`, a new type. Whatever listens to the request's audio before speech to text, a
   speaker recognition for example, hears the word too. Without Home Assistant asking, nothing changes, "Wake word in
   the request" included.
+
+## 2026-12-08 — Three small fixes found by the tests
+
+- **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**
+  while other models are still there: a model deleted while it was being loaded counted as one that does not load.
+- **Light ring live: hassmic stopped right after an LED came on leaves the ring dark**, as it does at any other time.
+- **Echo Show: a light pattern set at the moment the screen's UI was told about it no longer reaches the UI with a
+  negative age.**
+
+## 2026-12-08 — Home Assistant too old to give the encryption key: said, and why the clock is not set
+
+- **Home Assistant older than 2026.8 cannot give the Echo its encryption key** (issue #310): it sends the key
+  unencrypted, which the Echo refuses, and without the key Home Assistant's time does not set the Echo's clock, so
+  online updates and Download from Amazon then fail with certificates "not yet valid". The settings page now says so
+  on every page, and the clock's warning says why the clock is not set. Update Home Assistant to 2026.8 or later, or
+  set a key by hand ([The encryption key](docs/GUIDE.md#the-encryption-key)); Time from the internet sets the clock
+  meanwhile. The README names 2026.8 as the Home Assistant you need.
+
+## 2026-12-08 — Plugins can take connections, announce themselves and keep time
+
+- **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices
+  on your network* (TCP ports of its own that devices connect to; nothing from outside your network gets through) and
+  *Announces itself on your network, for devices to find* (it shows up in other devices' lists, for example a phone's
+  list of speakers, under a name of its own). Each is a line you accept at install, as every capability; the plugin's
+  card shows its ports, the connections it got and what it announces. Plugin authors: `hm_listen`, `hm_announce`,
+  `hm_withdraw` and the `accepted` callback in the SDK.
+- **A third: *Keeps time with AirPlay 2 speakers and other devices on your network*** (PTP, UDP ports 319 and 320, the
+  ports AirPlay 2's clock needs). Only devices on your network reach them, and the plugin sends from them only to
+  devices on your network. Plugin authors: `hm_ptp_open`, `hm_ptp_send`.
 
 ## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
 

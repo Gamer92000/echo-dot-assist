@@ -773,6 +773,15 @@ Run in this order. Each step says what it proves.
       service file rewritten by hassmic (dir is 777, avahi republishes on change, both checked on the device). `fake_ha_esphome.py`:
       17 more checks with aioesphomeapi 46.4.1 (the version HA pins). Real HA (2026-09-23, pushed): plaintext -> zero-PSK -> key set ->
       old plaintext connection closed -> two plaintext retries refused -> encrypted, voice assistant subscribed; mDNS shows api_encryption.
+      Home Assistant before 2026.8 (2026-12-08, issue #310): core PR 176144 (merged 2026-07-15, first in 2026.8.0; not
+      in 2026.7.x) brought the zero-PSK flow; before it `_handle_dynamic_encryption_key` sent `NoiseEncryptionSetKeyRequest`
+      over the plaintext link it had, which we refuse (the key would cross the LAN readable), so such an Echo never gets a
+      key and, since the clock takes keyed links only (3135d40), never Home Assistant's time (reporter: 2026.7.2, clock at
+      2010, Download from Amazon failed on certificate dates).  Not taken over plaintext: refused, noted per link
+      (`plain_key`), `key_refused()` while a link subscribed to states has it -> `/api/state` `ha_key` {keyed, refused} ->
+      the page's warning on every page (app.js `keyCallout`) and `clockCallout`'s reason.  README asks for 2026.8;
+      GUIDE "The encryption key" has the manual key.  `fake_ha_esphome_timers.py`: a link that never subscribed does
+      not count, HA's does, gone once keyed.
       Found on the way: every push update left one more `lockdown.sh watch` running (18 on the device; `main.sh firewall` re-runs
       by exec without stopping the old one), and the satellite's one-shot `lockdown.sh` rebuilt the chain concurrently with the
       watcher (duplicate rules seen). Now `main.sh firewall` kills earlier watchers first and the satellite runs
@@ -1431,7 +1440,11 @@ Run in this order. Each step says what it proves.
       ahead of `kw_begin` to `talker_from`. The 800 ms lead-in goes after those bytes (`mic_out` `wake_split`, counted on
       what goes out, so earsup and RNNoise holding audio do not move it): Home Assistant skips `wake_word_audio_ms`
       ahead of its audio enhancement, VAD and STT (`default_pipeline.py` `_skip_audio`) and gets lead-in + command as
-      without the word. `WAKE_WORD_REJECTED` (event 13): a quiet end, `no_speech`. The setting alone, unsubscribed:
+      without the word. Where the app accepts the word Home Assistant skips to the app's own end of it instead (voice_support
+      `WakeWordAccepted.wake_word_audio_ms`, "the verified boundary replaces the satellite detection time", whole 10 ms
+      chunks): one earlier than ours leaves the word's tail ahead of the lead-in, one later shortens the lead-in by
+      that much. The app's models are named by phrase (`normalize_wake_word`: "alexa", "okay_nabu"), so Amazon's words
+      are checked only once the app has a model of that name. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word" event `rejected`. The setting alone, unsubscribed:
       unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags 189; with
       `wake_word_audio=True`: id `alexa`, 572 ms = 18304 bytes, the word then 25600 bytes of silence, the same 24000 bytes
       replayed; a rejected word ends the run); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
@@ -4876,6 +4889,19 @@ Run in this order. Each step says what it proves.
       64 kB in ~0.3 s) left `ready_at` 0, so its hang counted as a start that failed: given up after 8, not 3
       (screen.c takes it after the write; `fake_screen.py`'s hung UI says "ready" a second late at its second start,
       8 hung on the old code).  Locally: the seven touched tests, `tests/run.py --skip unit` 68 of 68, `make unit`.
+- [x] CI's tests sharded, no reruns (2026-12-08).  The last 100 runs (re-runs included) all had tests fail under the
+      load of 70 at once on four cores, hidden as "flaky" by the rerun alone.  Read failure by failure: three were
+      hassmic's own races (microWakeWord's delete against its load, `mww_settle`; ring live's SIGTERM between a lit
+      frame and its mark; the Show's pattern age negative from a clock read outside the lock: commit a7a85a92), the
+      rest checks that ran ahead of what they checked, mostly a log line read before clock.c's reader wrote it
+      (8af9e966); left as load only: the Drop In window, plugins-call's 777 Hz, timer-sound, wakealign, arb-rounds,
+      sendspin's drift sign, which pass at two at a time.  Now `prepare` builds once and hands `build/` and the
+      packages on, eight shards run `tests/run.py -j 2 --strict --shard K/8` packed by `DURATIONS` (alone: 3298 s in
+      all, the longest shard 216 s), `unit` in two halves.  Locally `tests/run.py -j 8 --strict`: 75 of 75.
+      Then the path to the shards: the PC builds as one object per file in `build/host/`, shared by `hassmic-host`
+      and `hassmic-host-screen` (one cc over ~100 files was 42 s each, one file after another; `make -j4 host-tests`
+      22.6 s, binaries byte for byte the old ones), and `ci-root/` in the Actions cache per runner image (apt 15 s at
+      the median, 242 s at worst).  act: both the miss and the hit (no apt, the build against `ci-root/` alone).
 
 ## Cannoli local port — 2026-11-13
 
@@ -6841,6 +6867,36 @@ Open, in this order:
       test renames the folder to stand in for that hassmic); the main thread's work on a plugin's words at start
       is not marked (a fault there names nobody)
 - [ ] the cut (5.9)
+- [x] 2026-12-08: `net.listen`, `net.announce` (issue #206: what an AirPlay receiver as a plugin needs; docs/plugins.md
+      4.6 "As built").  TCP ports of its own (28940-28999, kept), the broker listens and accepts, the source looked at
+      (private or link-local, not the Echo's own), the connection handed over; `lockdown.sh` admits TCP to that range
+      from private sources only (`IN_TCP` into `hassmic_in`); mDNS by avahi's service files beside hassmic's own,
+      swept at start.  Measured on the PC: Linux 7.3 refuses a classic socket filter on a TCP socket to a process
+      without `CAP_NET_ADMIN` over its network namespace (`EPERM`; UDP takes it; `unshare -rn` as root takes it, the
+      user namespace that run.py enters after it does not): the listener goes on without the filter there, the firewall
+      and the broker's look hold.  `tests/fake_plugins_listen.py` all passed; the unit tests' new checks pass.
+      [ ] not tried on an Echo: avahi taking a plugin's service file and announcing it (hassmic's own and the Zigbee
+      coordinator's are taken so), a phone finding it, the TCP socket filter on the Echos' kernels (3.18 to 5.4).
+      The AirPlay plugin itself is not this tree's (docs/plugins.md 5.2).
+- [x] 2026-12-08: `net.ptp` (issue #206: AirPlay 2's clock on PTP's own ports; docs/plugins.md 4.6 "As built",
+      net.ptp).  hassmic binds UDP 319 and 320 (no `SO_REUSEADDR`, `private_only`) and hands the socket over; sends by
+      `PTP_SEND` to a device on the network at 319 or 320, twenty a second.  `lockdown.sh`: UDP 319:320 jumped to `hassmic_in`, then ACCEPT (`IN_PTP`,
+      `PTP_OK`).  The SDK's client did not take `PTP_OPENED` as an answer at first (`make unit-hmplugin` found it).
+      `tests/fake_plugins_listen.py` all passed (the namespace's `ip_unprivileged_port_start` lowered to 319); the
+      unit tests' new checks pass.
+      [x] 2026-12-08, the Echo Dot 4 (brownie, 4.9.77), the first way: hassmic started by `runas -r 3990 -C
+      NET_BIND_SERVICE` had CapAmb 0 (/proc/<pid>/status); `runas` without `-r`, 0x400.  A real group other than the
+      effective one makes the exec a set-id one, and the kernel clears the ambient set there: no capability for
+      hassmic on any Echo that way.  Built instead: root's launcher binds (`PLUGRUN_PTP`, launcher version 4: a UDP
+      socket in `u:r:hassmic:s0` by `/proc/self/attr/sockcreate`, handed over), hassmic tries its own bind first (the
+      PC's tests, a hassmic run as root); `runas -C` taken out of main.sh and run.sh again.  `make unit-plugrun`
+      (both ports, in an `unshare -rn` namespace that lets the user bind them, `EADDRINUSE` while held, bound again
+      after; the number echoed; the errno without one), `unit-plugin_broker` (an older launcher: `FAILED` and said; the
+      ask never waited for, a second one of that port `BUSY`, the launcher's socket handed over and filtered, an
+      answer of another number or after the 2 s dropped; `BUSY`; `FAILED` at 2 s; the plugin gone first: closed), `tests/fake_plugins_listen.py` with
+      `HASSMIC_PTP_SELF=0` (plugrun-host binds).  The Dot 2 and the Echo 2 need no ambient capability now either.
+      [ ] not tried on an Echo: root's bind in hassmic's context, an iPhone's PTP reaching the plugin.
+      [ ] not built: PTP over IPv6.
 
 
 ## Laser port — 2026-11-26

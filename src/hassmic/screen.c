@@ -821,10 +821,12 @@ static void *writer(void *arg)
         if (tz_sent != tz_gen) { if (tz[0]) put(&o, "tz %s", tz); tz_sent = tz_gen; }
         if (lang_sent != lang_gen) { char l[16]; core_speech_language(l, sizeof l); put(&o, "lg %s", l[0] ? l : "-"); lang_sent = lang_gen; }
         /* with how long ago it came on: a new UI ends the timed ones (an error's flash, which nothing unsets) by
-         * themselves; one that came and went since the last write: on, then off */
+         * themselves; one that came and went since the last write: on, then off.  The age from a clock read under the
+         * lock: `now` is from before it, and a pattern set in between came out negative ("p+ setup-mode -3"; CI saw it) */
+        long long now_l = mono_ms();
         for (int i = 0; i < npats; i++) {
             if (pats[i].sent == pats[i].gen) continue;
-            if (pats[i].on || (pats[i].came && !pats[i].told)) put(&o, "p+ %s %lld", pats[i].name, now - pats[i].at);
+            if (pats[i].on || (pats[i].came && !pats[i].told)) put(&o, "p+ %s %lld", pats[i].name, now_l - pats[i].at);
             if (!pats[i].on && (pats[i].told || pats[i].came)) put(&o, "p- %s", pats[i].name);
             pats[i].told = pats[i].on; pats[i].came = 0; pats[i].sent = pats[i].gen;
         }

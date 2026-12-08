@@ -1494,6 +1494,10 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     /* the clock (sntp.c): who set it, "Time from the internet", and whether the page warns on every page (not set
      * from anywhere past the grace time: certificates, the plugin index, the log's times) */
     { char cj[1300]; sntp_json(cj, sizeof cj); n = app(o, n, cap, "\"clock\":%s,", cj); }
+    /* Home Assistant's key (issue #310): keyed 1/0 (-1: Wyoming, none), refused: its link sent the key over plaintext,
+     * a Home Assistant before 2026.8, which never gives it the way the Echo takes it: the page says so on every page,
+     * and why the clock is not set */
+    n = app(o, n, cap, "\"ha_key\":{\"keyed\":%d,\"refused\":%s},", core_ha_keyed(), core_ha_key_refused() ? "true" : "false");
     { char sj[1400]; sources_json(sj, sizeof sj); n = app(o, n, cap, "\"sources\":%s,\"diag\":{\"soc_temp\":", sj); }
     n = isnan(t) ? app(o, n, cap, "null") : app(o, n, cap, "%.1f", t);
     n = app(o, n, cap, ",\"cpu\":");

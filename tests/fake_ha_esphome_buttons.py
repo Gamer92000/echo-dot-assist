@@ -135,7 +135,7 @@ async def main(e):
     es, _ = await c.list_entities_services(); st3 = []; c.subscribe_states(st3.append)
     va = assistant(c); started = va.started; await sync(c)
     wev = next((x for x in es if x.object_id == "wake_word"), None)
-    check(isinstance(wev, EventInfo) and list(wev.event_types) == ["detected", "near_miss", "answered_elsewhere", "no_speech"]
+    check(isinstance(wev, EventInfo) and list(wev.event_types) == ["detected", "near_miss", "answered_elsewhere", "no_speech", "rejected"]
           and e.conf().get("wake_events") == "on", f"wake word events switched on on the page: the event entity, kept in the settings file: {wev}")
     wevs = lambda: [x.event_type for x in st3 if isinstance(x, Event) and x.key == wev.key]
     n0 = len(wevs()); started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)

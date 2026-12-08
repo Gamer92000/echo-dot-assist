@@ -151,7 +151,8 @@ async def main(e):
     check(ringing() == (False, "") and time.monotonic() - t0 < 3, f"rings out after the ring time: {time.monotonic() - t0:.1f} s")
     page.set(timer_ring=60)
 
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    # cleared first: still set from the run before, the wait returned at once and the error reached an idle Echo (CI)
+    started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "nothing heard"})
     await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
@@ -218,7 +219,17 @@ async def main(e):
     check(info.api_encryption_supported and info.api_encryption_provisionable, "device info: encryption supported and provisionable")
     check("api_encryption_supported=Noise_NNpsk0" in open(mdns).read() and "api_encryption=" not in open(mdns).read(), "mDNS without a key: api_encryption_supported only")
     key = base64.b64encode(os.urandom(32))
+    check(page.state().get("ha_key") == {"keyed": 0, "refused": False}, f"page: no key, nothing refused: {page.state().get('ha_key')}")
+    # Home Assistant before 2026.8 sends the key over its plaintext link (issue #310): refused, and the page says so,
+    # but only for a link of Home Assistant's (subscribed to states), not for anyone who connects and asks
+    other = APIClient("127.0.0.1", PORT, None); await asyncio.wait_for(other.connect(login=True), 5)
+    check(await asyncio.wait_for(other.noise_encryption_set_key(key), 5) is False and page.state()["ha_key"]["refused"] is False,
+          "a plaintext key from a link that never subscribed: refused, not Home Assistant's")
+    await other.disconnect()
     check(await asyncio.wait_for(cli.noise_encryption_set_key(key), 5) is False, "key refused over plaintext")
+    check(page.state()["ha_key"] == {"keyed": 0, "refused": True}, f"page: Home Assistant's plaintext key refused: {page.state()['ha_key']}")
+    await until(lambda: "Home Assistant before 2026.8" in echo_log(), 3)
+    check(echo_log().count("Home Assistant before 2026.8 sends the key that way") == 2, "log: names Home Assistant before 2026.8, once for each of the two links")
     try:
         bad = APIClient("127.0.0.1", PORT, None, noise_psk=base64.b64encode(os.urandom(32)).decode()); await asyncio.wait_for(bad.connect(), 5); ok = False
     except InvalidEncryptionKeyAPIError as e: ok = e.received_name == "echo-dot"
@@ -232,6 +243,7 @@ async def main(e):
     check(open(os.path.join(state, "api_key")).read().strip() == key.decode() and oct(os.stat(os.path.join(state, "api_key")).st_mode & 0o777) == "0o600",
           "key stored in state/api_key, mode 600")
     check("api_encryption=Noise_NNpsk0" in open(mdns).read(), "mDNS service file rewritten: api_encryption")
+    check(page.state()["ha_key"] == {"keyed": 1, "refused": False}, f"page: keyed, the warning gone: {page.state()['ha_key']}")
     try: await asyncio.wait_for(cli.device_info(), 3); ok = False
     except Exception: ok = True
     check(ok, "the plaintext connection from before is closed on its next request")
@@ -323,7 +335,8 @@ async def main(e):
     msg = GetTimeResponse(epoch_seconds=int(time.time()), parsed_timezone=ParsedTimezone(std_offset_seconds=pz.std_offset_seconds,
                           dst_offset_seconds=pz.dst_offset_seconds, dst_start=rule(pz.dst_start), dst_end=rule(pz.dst_end)))
     enc._connection.send_messages((msg,))
-    await until(lambda: read("zone").startswith("Europe/London "), 5)
+    # both files: hassmic writes state/zone, then state/timezone (clock.c), and the second came late under load (CI)
+    await until(lambda: read("zone").startswith("Europe/London ") and read("timezone") == "Europe/London\n", 5)
     check(read("timezone") == "Europe/London\n" and read("zone") == "Europe/London wifi GB DE GB\n",
           f"field 3 alone: its numbers matched, the Wi-Fi's GB tells London from Lisbon: {read('timezone')!r} {read('zone')!r}")
     await until(lambda: "time zone: Home Assistant's, Europe/London (<+00>0<+01>-1,M3.5.0/1,M10.5.0)" in echo_log(), 5)
