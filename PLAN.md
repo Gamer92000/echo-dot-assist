@@ -4869,6 +4869,19 @@ Run in this order. Each step says what it proves.
       64 kB in ~0.3 s) left `ready_at` 0, so its hang counted as a start that failed: given up after 8, not 3
       (screen.c takes it after the write; `fake_screen.py`'s hung UI says "ready" a second late at its second start,
       8 hung on the old code).  Locally: the seven touched tests, `tests/run.py --skip unit` 68 of 68, `make unit`.
+- [x] CI's tests sharded, no reruns (2026-12-08).  The last 100 runs (re-runs included) all had tests fail under the
+      load of 70 at once on four cores, hidden as "flaky" by the rerun alone.  Read failure by failure: three were
+      hassmic's own races (microWakeWord's delete against its load, `mww_settle`; ring live's SIGTERM between a lit
+      frame and its mark; the Show's pattern age negative from a clock read outside the lock: commit a7a85a92), the
+      rest checks that ran ahead of what they checked, mostly a log line read before clock.c's reader wrote it
+      (8af9e966); left as load only: the Drop In window, plugins-call's 777 Hz, timer-sound, wakealign, arb-rounds,
+      sendspin's drift sign, which pass at two at a time.  Now `prepare` builds once and hands `build/` and the
+      packages on, eight shards run `tests/run.py -j 2 --strict --shard K/8` packed by `DURATIONS` (alone: 3298 s in
+      all, the longest shard 216 s), `unit` in two halves.  Locally `tests/run.py -j 8 --strict`: 75 of 75.
+      Then the path to the shards: the PC builds as one object per file in `build/host/`, shared by `hassmic-host`
+      and `hassmic-host-screen` (one cc over ~100 files was 42 s each, one file after another; `make -j4 host-tests`
+      22.6 s, binaries byte for byte the old ones), and `ci-root/` in the Actions cache per runner image (apt 15 s at
+      the median, 242 s at worst).  act: both the miss and the hit (no apt, the build against `ci-root/` alone).
 
 ## Cannoli local port — 2026-11-13
 

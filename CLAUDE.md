@@ -44,11 +44,12 @@ Protocol/integration tests run `build/hassmic-host` against the real reference l
 aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 
 ```sh
-.venv/bin/python tests/run.py [-j N] [name]  # every test below at once (CI's way), each in a network namespace of its
+.venv/bin/python tests/run.py [-j N] [name]  # every test below, N at once, each in a network namespace of its
                                              # own (unshare -rn: fixed ports, hassmic's defaults, broadcasts); logs in
                                              # build/test-logs/, printed for those that fail; -l lists the names;
                                              # a failure under that load runs again alone (passing: flaky, a warning
-                                             # and <name>.first.log; --strict: no reruns)
+                                             # and <name>.first.log; --strict: no reruns, CI's way); --shard K/N the
+                                             # K-th of N packed by DURATIONS (keep it true: times.json), --unit K/N
 .venv/bin/python tests/fake_ha_esphome.py     # ESPHome native API, as Home Assistant: entities, settings, voice assistant,
                                              # replies, announcements (HTTP, HTTPS); the rest of the API in five parts
                                              # (shared setup tests/esphome_common.py), each with an Echo of its own:
@@ -299,7 +300,8 @@ tests/otatool_test.sh                         # scripts/otatool.py against the C
 ```
 
 `.venv` from `uv sync` (`pyproject.toml` + `uv.lock`; change a version, then `uv lock`). CI (`.github/workflows/build.yml`, DEVELOPMENT.md "CI and releases"): every model with
-`STUBS=1`, PC tests (`tests/run.py --skip unit`; `unit` and `ha_real_dropin.py` each in a job of its own), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
+`STUBS=1`, PC tests (job `prepare` builds `host-tests` (one object per file, `build/host/`) and hands `build/` and the test packages (`ci-root/`, cached per runner image) on as one artifact;
+eight `test` jobs run `tests/run.py -j 2 --strict --shard K/8`, two `unit` jobs `--unit K/2`, `ha_real_dropin.py` a job of its own; no reruns), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
 `v<version>` (a beta only when some model's `scripts/content-id.sh` differs from the newest release's: no betas for CI or doc
 changes); version = commit time in UTC, `2026.10.02.091530` (`make version`; local builds add `+<commit id>`, CI
 passes `RELEASE=1` for the bare one), bundles `hassmic-<codename>.bundle(.sig)`
