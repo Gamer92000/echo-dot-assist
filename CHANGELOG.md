@@ -7,6 +7,15 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
   on an Echo that had its address: IPv6's DHCP and router advertisement events were taken for no lease.
 
+## 2026-12-07 — Echo Dot 5: a light ring that froze, and Amazon's patterns on the Light ring page
+
+- **Echo Dot 5: the light ring no longer freezes on one frame** (pull request #272). On some units the ring stopped
+  on the first pattern it showed and stayed so until a reboot: identify, brightness and Home Assistant's light
+  changed nothing. The program that drives the ring now runs with the one permission Amazon's own copy has (alarm
+  timers).
+- **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
+  start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
+  always did). They are read now, the volume steps too.
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
 - **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
