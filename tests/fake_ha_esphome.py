@@ -123,6 +123,8 @@ async def main(e):
     # 800 ms of silence first, for Home Assistant's VAD and STT (issue #80), at once: ahead of the ring's replay
     check(len(mic) > LEAD_IN and not any(mic[:LEAD_IN]), f"the request opens with {LEAD_IN} bytes of silence")
     # the PC's wake word ended 128 ms before it was heard (as Pryon's do): that much from the ring, then the live 50 ms blocks
+    # (the first live one waited for: speech() can return on the lead-in and half the replay, CI)
+    await until(lambda: 1600 in chunks)
     ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
     check(ahead == 4096, f"what was said between the wake word's end and its detection sent ahead of the live stream: {ahead} bytes")
     check(8000 < pk <= 29100, f"mic audio brought up to speech level, peaks limited below full scale: peak {pk}")

@@ -151,7 +151,8 @@ async def main(e):
     check(ringing() == (False, "") and time.monotonic() - t0 < 3, f"rings out after the ring time: {time.monotonic() - t0:.1f} s")
     page.set(timer_ring=60)
 
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    # cleared first: still set from the run before, the wait returned at once and the error reached an idle Echo (CI)
+    started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "nothing heard"})
     await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
@@ -334,7 +335,8 @@ async def main(e):
     msg = GetTimeResponse(epoch_seconds=int(time.time()), parsed_timezone=ParsedTimezone(std_offset_seconds=pz.std_offset_seconds,
                           dst_offset_seconds=pz.dst_offset_seconds, dst_start=rule(pz.dst_start), dst_end=rule(pz.dst_end)))
     enc._connection.send_messages((msg,))
-    await until(lambda: read("zone").startswith("Europe/London "), 5)
+    # both files: hassmic writes state/zone, then state/timezone (clock.c), and the second came late under load (CI)
+    await until(lambda: read("zone").startswith("Europe/London ") and read("timezone") == "Europe/London\n", 5)
     check(read("timezone") == "Europe/London\n" and read("zone") == "Europe/London wifi GB DE GB\n",
           f"field 3 alone: its numbers matched, the Wi-Fi's GB tells London from Lisbon: {read('timezone')!r} {read('zone')!r}")
     await until(lambda: "time zone: Home Assistant's, Europe/London (<+00>0<+01>-1,M3.5.0/1,M10.5.0)" in echo_log(), 5)

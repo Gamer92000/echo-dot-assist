@@ -378,7 +378,10 @@ async def main():
         check(r == {"dismiss": "busy", "holds": "note"} and r2 == {"dismiss": "busy", "holds": "note"} and r3 == {"dismiss": "waiting", "holds": "note"},
               f"the browser whose wait is armed asks about the note that came after, or about all: not \"waiting\" (the hold will not take that one), busy with its own wait; about the one it was armed for: waiting ({r} {r2} {r3})")
         n0 = len(tgt.text()); tgt.hold()
-        check(until(lambda: [x["id"] for x in notes(bt)] == ["otherplug"]) and "testwake version 1 came here without this Echo's action button was dismissed with the action button held" in tgt.text()[n0:]
+        # the log line waited for too: the note leaves the page's list at once, its line comes through the log
+        # reader (clock.c) a while later (CI)
+        held_line = "testwake version 1 came here without this Echo's action button was dismissed with the action button held"
+        check(until(lambda: [x["id"] for x in notes(bt)] == ["otherplug"]) and until(lambda: held_line in tgt.text()[n0:], 5)
               and "button: action_hold" not in tgt.text()[n0:] and (time.sleep(1), bheard(n0))[1] == [],
               f"the button held: the note it was armed for is gone, the one that came after it stays, and Home Assistant's \"Button\" hears no hold, nor does the button plugin: {notes(bt)} {bheard(n0)}")
         # the note survives a restart of Tgt (and who came in on a voucher is still known)

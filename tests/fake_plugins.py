@@ -440,8 +440,10 @@ async def main():
         again = [(path, st, req(WEB, "POST", path, b"remove", hd)[0]) for path, hd, st in caught]
         check(all(st != 401 and st2 == 401 for _, st, st2 in again),
               f"writes whose path has \"/chunk/\" or \"upload/\" in it and are no piece of an upload: taken once, and not again after a restart: {again}")
+        # the port opens before hassmic's "esphome on" line, which the log reader (clock.c) writes a while later (CI)
+        until(lambda: f"esphome on {PORT}" in open(log, errors="replace").read()[n0:], 5)
         text = open(log, errors="replace").read()[n0:]
-        check("\"burst\" listens" in text and text.index("\"burst\" listens") < text.index(f"esphome on {PORT}"), "at the next start the plugin listens before hassmic's ports open")
+        check("\"burst\" listens" in text and f"esphome on {PORT}" in text and text.index("\"burst\" listens") < text.index(f"esphome on {PORT}"), "at the next start the plugin listens before hassmic's ports open")
         check("Amazon's" not in text, "and Amazon's engine was not opened in between")
         b = Browser(WEB, b.sk)
         check(plugins(b).get("wake_problem") == 0, "no problem after the start")
