@@ -19,16 +19,33 @@ as an ESPHome device, with no YAML and no add-on.
 
 ## Supported Echos
 
-|    | Echo                         | Model  | Codename                               | Way in                                           |
-|----|------------------------------|--------|----------------------------------------|--------------------------------------------------|
-| ✅ | Echo Dot 3rd gen (2018)      | D9N29T | [`donut`](devices/donut/README.md)     | open the case, wires on test pads                |
-| ✅ | Echo Dot 2nd gen (2016)      | RS03QR | [`biscuit`](devices/biscuit/README.md) | micro-USB, no soldering                          |
-| ✅ | Echo 2nd gen (2017)          | XC56PY | [`radar`](devices/radar/README.md)     | open the case, solder USB to the amplifier board |
-| ❌ | Echo Dot 3rd gen (2019–2020) | C78MP8 | `crumpet`                              | the Dot 3 unlock does not work on it             |
-| ❌ | Echo Dot 3rd gen with clock  | 36EBT3 | `doebrite`                             | thought to be `crumpet` hardware                 |
+|    | Echo                         | Model  | Codename                                 | Way in                                           |
+|----|------------------------------|--------|------------------------------------------|--------------------------------------------------|
+| ✅ | Echo Dot 3rd gen (2018)      | D9N29T | [`donut`](devices/donut/README.md)       | open the case, wires on test pads                |
+| ✅ | Echo Dot 2nd gen (2016)      | RS03QR | [`biscuit`](devices/biscuit/README.md)   | micro-USB, no soldering                          |
+| ✅ | Echo 2nd gen (2017)          | XC56PY | [`radar`](devices/radar/README.md)       | open the case, solder USB to the amplifier board |
+| ✅ | Echo Show 5 1st gen (2019)   | H23K37 | [`checkers`](devices/checkers/README.md) | micro-USB, no soldering; the ring as a band on screen |
+| ✅ | Echo Show 8 1st gen (2019)   | C7H6N3 | [`crown`](devices/crown/README.md)       | micro-USB, no soldering; as checkers |
+| ✅ | Echo Show 5 2nd gen (2021)   | C76N8S | [`cronos`](devices/cronos/README.md)     | micro-USB, no soldering; as checkers |
+| ✅ | Echo Show 8 2nd gen (2021)   | A8H3N2 | [`athena`](devices/athena/README.md)     | micro-USB, no soldering (a serial-port unlock); the ring as a band on screen |
+| ✅ | Echo Input (2018)            | C1125P | [`cupcake`](devices/cupcake/README.md)   | micro-USB, no soldering; no speaker (jack or Bluetooth), one LED |
+| 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build — not yet run on a Dot in that shape |
+| 🚧 | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | as the Echo Dot 5: test pads, `firebreak unlock --device brownie --overlay`; the port runs on one Echo Dot 4, put there by that command from stock and set up from a phone into Home Assistant; voice not tried there yet |
+| 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; manual install only, no guided setup yet; Thread and Zigbee radio |
 
-Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). Another model? What is known and
-how to add one: [`devices/`](devices/README.md).
+Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 from 2019–2020 (C78MP8) or
+with a clock (36EBT3) is another model, and not supported. Every other Echo, and which are being worked on:
+[all models](devices/MODELS.md); how to add one: [`devices/`](devices/README.md).
+✅ works, tried on one Echo of that model · 🧪 untested: builds and installs on paper, never run on a device · 🚧 works, but manual install only (no guided setup)
+
+> [!IMPORTANT]
+> **Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this project's.** Every model above
+> unlocks with their exploits for MediaTek's chips ([amonet](https://github.com/R0rt1z2/amonet),
+> [kamakiri](https://github.com/R0rt1z2/kamakiri), saiyaku), their bootloader payload
+> [kaeru](https://github.com/R0rt1z2/kaeru) and TWRP as they ported it to each model, and their XDA threads walk
+> through the unlock and root. Without them none of this would run on an Echo.
+> The unlock and boot-root you do by hand, as the model's thread says: R0rt1z2 asks that they are never run from an
+> installer or a script, so the setup sends you to the thread, waits, and checks the Echo before it goes on.
 
 ## What you get
 
@@ -40,12 +57,15 @@ how to add one: [`devices/`](devices/README.md).
 | Only the nearest Echo answers           | ✅ decided in the cloud        | ✅ decided on your network                            |
 | Timers, announcements, follow-ups       | ✅                             | ✅                                                    |
 | Drop In between Echos                   | ✅ through Amazon              | ✅ [on your network](docs/GUIDE.md#drop-in)           |
+| Hands-free for your phone's calls       | –                              | ✅ [over Bluetooth](docs/GUIDE.md#phone-calls-over-bluetooth) |
 | Multiroom music                         | Amazon speaker groups          | [Music Assistant](docs/GUIDE.md#music) (Sendspin)     |
 | Bluetooth speaker for your phone        | SBC                            | SBC, AAC, aptX, aptX HD                               |
 | Plays on a Bluetooth speaker            | ✅                             | ✅                                                    |
 | Bluetooth proxy for Home Assistant      | –                              | ✅                                                    |
 | Do not disturb, equalizer, ring brightness | Alexa app                   | [entities in Home Assistant](docs/GUIDE.md#in-home-assistant) |
 | Buttons and light ring in automations   | –                              | [an event and a light in Home Assistant](docs/GUIDE.md#buttons-and-light-ring) |
+| Light ring animations of your own       | –                              | [drawn on the settings page](docs/GUIDE.md#buttons-and-light-ring), for each of the Echo's |
+| Echo Show: your words, the reply and timers on screen | Alexa's screens | [large letters over the screen](docs/GUIDE.md#the-screen-echo-show), experimental |
 | Louder speaker (Echo Dot 2, Echo 2, Echo Dot 3) | –                      | [up to +12 dB](docs/GUIDE.md#settings-page) on the settings page (Echo Dot 3: +2 dB) |
 | Sound detection (smoke alarm, glass, …) | Alexa Guard, checked in the cloud | [on the Echo](docs/GUIDE.md#sound-detection), less reliable |
 | Whisper detection                       | answers in a whisper           | [a sensor](docs/GUIDE.md#whisper-detection) for your conversation agent |
@@ -64,7 +84,7 @@ buttons and Music Assistant work, most of the rest does not ([details](docs/GUID
   <img alt="The buttons: action (talk, pause, stop an alarm, cancel; approve a login; hold 10 s for a factory reset), volume up and down (10 % steps; both held 2 s pairs Echos), microphone off (hardware mute), and your voice." src="docs/img/buttons-light.svg">
 </picture>
 
-The light ring speaks stock Alexa's language:
+The light ring speaks stock Alexa's language, unless you [draw your own](docs/GUIDE.md#buttons-and-light-ring):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/ring-dark.svg">
@@ -80,17 +100,29 @@ Assistant and without a cloud; nothing to set up ([how](docs/GUIDE.md#several-ec
 </picture>
 
 Everything else is set on the Echo's own **settings page**, `http://<echo-ip>:28931/` ("Visit" on its device page in
-Home Assistant): every setting with what it does, the features to switch on and the entities each adds, other Echos to
-copy settings and wake words to, the log. A press of the action button lets your browser in. [More](docs/GUIDE.md#settings-page).
+Home Assistant): every setting with what it does, the features to switch on and the entities each adds, your Echos side
+by side to copy settings and wake words between them, the log. A press of the action button lets your browser in. [More](docs/GUIDE.md#settings-page).
 
 ## Requirements
 
-- A [supported Echo](#supported-echos), and a USB way into it (its page says what: a cable, or wires).
+- A [supported Echo](#supported-echos), and a USB way into it (its page says what: a cable, or wires). **The older
+  its firmware, the likelier the unlock works**: every unlock uses a hole in Amazon's software, and updates close such
+  holes. Which versions still unlock is not tracked here, and an unlock that does not take can leave the Echo
+  unusable. Never let the Echo update: do not set it up with the Alexa app, and keep it off Wi-Fi until the install
+  puts it there.
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
-  USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), `sqlite3`, ~5 GB free disk.
-  The setup offers to install what is missing.
-- **Home Assistant** with a working Assist pipeline (speech to text, conversation agent, text to speech). Try it in the
-  app first. Optional: Music Assistant (tested with 2.10.4).
+  USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
+  about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
+  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only firebreak's cache, under 1 GB
+  ([its page](devices/cannoli/README.md#what-you-need)), and an Echo 4 about 4 GB for laser-os-builder's inputs and
+  image ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
+  the session's own disk is RAM: keep the repository on a drive.
+  The setup offers to install what is missing. An Echo that is **unlocked already** (by hand, as its XDA thread
+  says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `unzip` and `curl`), `adb`
+  (platform-tools) and `python3`.
+- **Home Assistant** 2026.8 or later with a working Assist pipeline (speech to text, conversation agent, text to
+  speech). Try it in the app first. Older versions cannot give the Echo its encryption key, and then do not set its clock
+  ([The encryption key](docs/GUIDE.md#the-encryption-key)). Optional: Music Assistant (tested with 2.10.4).
 - **Wi-Fi** with a WPA2 password or none (no captive portal, no enterprise login) that reaches Home Assistant.
 
 ## Install
@@ -104,8 +136,9 @@ scripts/setup.sh
   <img alt="The setup's steps: on your PC (tools, downloads, USB access), into the Echo (USB cable, unlock, stock firmware, root; this wipes it and is skipped on a rooted Echo), build (or GitHub's build), onto your network (lock down and join Wi-Fi, install). Then add it in Home Assistant." src="docs/img/install-light.svg">
 </picture>
 
-One guided run for every supported model. It does everything itself and stops only when you have to act: download a
-file (it picks it up from `~/Downloads`), plug a cable or solder, hold a button, type the Wi-Fi password. It wipes the
+One guided run for every supported model. It does everything itself but the unlock, which you do by hand as the
+model's XDA thread says (it shows you the thread and checks the Echo afterwards), and stops only when you have to act:
+download a file (it picks it up from `~/Downloads`), plug a cable or solder, unlock, type the Wi-Fi password. It wipes the
 Echo, so it asks for a typed `yes` first.
 
 - **Stopped?** Ctrl-C any time; the next run continues where it left off. When a step fails it shows why and offers to
@@ -113,6 +146,9 @@ Echo, so it asks for a typed `yes` first.
 - **Nothing to compile** on a commit GitHub has built (every push to `main` and `release`): the setup takes that build,
   checked against the project's key, and skips the 1 GB Android NDK.
 - **Already rooted** on the right firmware? It offers a shortcut: no unlock, no wipe.
+- **Windows**: run `scripts/setup.sh` in Git Bash, with GitHub's build of a published commit. It takes an Echo
+  unlocked already (on adb, in Fire OS or TWRP) and does everything after the unlock. **New to command lines? [An Echo
+  from Windows, step by step](docs/WINDOWS.md)**, every command to paste and what each step asks of you.
 - **More Echos**: `--restart` starts over for the next one, `--preset hassmic-settings.conf` gives it the settings
   exported from another.
 - `--dry-run` shows every command without running one; `--from <step>` skips ahead.
@@ -131,10 +167,11 @@ names itself after its model and MAC address ("Echo Dot 3 5695c4"); give it your
   <img alt="An update comes from your PC (signed with your key) or from Home Assistant (a GitHub release, signed with the release key). Root checks the signature: a bad one is refused. The new version starts and tests itself within 30 seconds; if it passes it is kept for good, if it fails the Echo falls back to the last copy that worked." src="docs/img/update-light.svg">
 </picture>
 
-- **From Home Assistant**: pick a channel under "Online updates" on the settings page. `release` gets releases (the
+- **Online, installed from Home Assistant**: pick a channel under "Online updates" on the Echo's settings page. `release` gets releases (the
   `release` branch), `beta` also every build of `main` that changes the Echo's software, `off` (the default) nothing.
   The Echo's firmware entity then shows new versions and installs them. ESPHome mode only. The Echo downloads them
-  itself, so it needs internet access to GitHub; the page checks that before it takes a channel.
+  itself, so it needs internet access to GitHub; the page checks that before it takes a channel. A mirror on your
+  network, or a fork's releases on Forgejo or Gitea: [where software comes from](docs/GUIDE.md#where-software-comes-from).
 - **From your PC**: `git pull`, then `scripts/ota-push.sh <echo-ip>` (it remembers the address). It builds, or takes
   that commit's build from GitHub as the setup does, signs with your `secrets/update.key` and pushes over Wi-Fi
   (TCP 28929).
@@ -145,7 +182,7 @@ to the last one that worked. What changed: [CHANGELOG.md](CHANGELOG.md). What on
 
 ## When something is wrong
 
-The settings page's **Log** (System section) shows what the Echo did; over adb it is
+The settings page's **Log** (System page) shows what the Echo did; over adb it is
 `adb shell tail -30 /data/local/hassmic/boot.log`. Lines start with UTC once the Echo has the time from Home Assistant
 (the page shows your time zone), `boot+<seconds>` before that: behind the firewall only Home Assistant sets the clock,
 on connecting and every 6 hours.
@@ -169,6 +206,15 @@ failed (`net: cannot ...`). No button sounds either? Check the volume.
 </details>
 
 <details>
+<summary><b>An update installs, but the old version comes back</b></summary>
+
+The log says `== update ... installed`, then `hassmic <old version>` and `the self test that passed was another
+build's`: a test build from the setup or `scripts/deploy.sh` is left in `/data/local/hassmic/hassmic` and runs in place
+of the installed one. Since 2026-11-28 the Echo removes it by itself at the next update. Before that:
+`adb shell rm /data/local/hassmic/hassmic`, then `adb shell reboot`.
+</details>
+
+<details>
 <summary><b>"Invalid encryption key" in Home Assistant</b></summary>
 
 After a reset of the Echo, or when something else set a key first:
@@ -183,8 +229,10 @@ Open issues and measurements: [PLAN.md](PLAN.md).
 
 - **For now**: `adb shell rm /data/local/hassmic/hassmic.conf`, reboot. A stock, unregistered Echo, which updates itself
   if it gets internet.
-- **For good**: `scripts/install-system.sh --uninstall`.
-- **All of it**: reflash the stock firmware from TWRP, step 1 of the model's page.
+- **For good**: `scripts/install-system.sh --uninstall`. On the Echo Shows this also wipes the Echo's data, which
+  Amazon's apps need to start again: it starts at Amazon's setup.
+- **All of it**: reflash the stock firmware from TWRP, step 1 of the model's page (cannoli: its
+  page's [Going back to stock](devices/cannoli/README.md#going-back-to-stock)).
 - **Start over** but keep the install: [factory reset](docs/GUIDE.md#factory-reset) (hold the action button 10 s).
 
 ## Security
@@ -205,8 +253,24 @@ install only with a valid signature. The whole model, including what it does not
 
 [MIT](LICENSE), for everything written here. `src/third_party/` keeps its own licences, stated in each file: monocypher
 (BSD-2-Clause OR CC0-1.0), `dr_flac.h` (public domain or MIT-0), `minimp3.h` (CC0-1.0), `rnnoise/` (BSD-3-Clause,
-`COPYING` beside it), `freeaptx.c`/`.h` (LGPL-2.1-or-later; linked statically, and everything needed to rebuild and
-relink it is in this repository).
+`COPYING` beside it), `freeaptx.c`/`.h` (LGPL-2.1-or-later, `COPYING.LGPL-2.1`; linked statically, and everything needed to rebuild and
+relink it is in this repository), `mbedtls/` (Apache-2.0 OR GPL-2.0-or-later, `LICENSE` beside it), `qrcodegen/` (MIT). `wakealign/` is CC BY 4.0 (its README); `geo/` is made from Natural Earth's public
+domain borders.
+
+The Echo 4's radio programs are not all ours ([NOTICE](NOTICE) has each one's notices): `src/gprcp/` is ot-qorvo's
+GP712 platform for OpenThread (BSD-3-Clause, The OpenThread Authors, each file's header kept; ours are `timed.c`,
+`glibc_shim.c` and the edits to `radio.c`, `system.c`, `openthread-core-gp712-config.h` and `CMakeLists.txt`). The
+`gprcp` it builds links OpenThread and mbedTLS, and statically Qorvo's `libQorvoGP712_ftd.a`, which is fetched at
+build time, never in this repository, under [Qorvo's EULA](https://github.com/Qorvo/qpg-openthread/blob/2762d55db1d218be57f251a8c8eafbb1938c36a7/Qorvo_EULA.txt)
+(use only with Qorvo's chips, which the Echo 4's GP712 is): Copyright (c) 2017-2021, Qorvo Inc., a line `gprcp` also
+carries in itself (`gprcp --notice`); Zig links musl and its compiler_rt into it (MIT). `otbr-agent` and `ot-ctl` are
+ot-br-posix with the options and patches of `scripts/otbr-build.sh`: OpenThread (BSD-3-Clause) with its tcplp
+(BSD, much of it FreeBSD's), mbedTLS (Apache-2.0 OR GPL-2.0-or-later), cJSON and cpp-httplib (MIT), and the NDK's
+libc++ (Apache-2.0 with LLVM Exceptions, older parts MIT).
+
+[NOTICE](NOTICE) is what every model's programs contain of others' work, with the notices their licences ask to go
+with the binaries; each update bundle and install carries it as `NOTICE` beside them, cut to its model's parts
+(`scripts/notice.py`).
 
 Nothing of Amazon's is in this repository or covered by this licence: firmware, libraries and wake word models come
 from your own device and stay Amazon's. Not affiliated with or endorsed by Amazon, Home Assistant or Music Assistant;

@@ -25,6 +25,8 @@
  * to a Bluetooth speaker" below.
  */
 #include "a2dp.h"
+#include "logread.h"
+#include "musiclight.h"
 #include <errno.h>
 #include <math.h>
 #include <fcntl.h>
@@ -40,8 +42,12 @@
 #include "ble.h"
 #include "btout.h"
 #include "core.h"
+#include "duck.h"
 #include "hci.h"
+#include "settings.h"
 #include "a2dp_codec.h"
+#include "resample.h"
+#include "scoaudio.h"
 #include "statefile.h"
 
 #define MAX_LINKS 3                     /* a phone playing to us, the speaker we play to, one more */
@@ -60,11 +66,14 @@ enum { EV_INQUIRY_COMPLETE = 0x01, EV_CONN_COMPLETE = 0x03, EV_CONN_REQUEST, EV_
 enum { OP_INQUIRY = 0x0401, OP_INQUIRY_CANCEL, OP_CREATE_CONN = 0x0405, OP_DISCONNECT = 0x0406, OP_ACCEPT = 0x0409, OP_REJECT, OP_LINK_KEY_REPLY, OP_LINK_KEY_NEG, OP_PIN_REPLY, OP_PIN_NEG,
        OP_AUTH = 0x0411, OP_ENCRYPT = 0x0413, OP_REMOTE_NAME = 0x0419, OP_IO_CAP_REPLY = 0x042b, OP_CONFIRM_REPLY, OP_CONFIRM_NEG, OP_IO_CAP_NEG = 0x0434,
        OP_LINK_POLICY = 0x080f, OP_LOCAL_NAME = 0x0c13, OP_SCAN_ENABLE = 0x0c1a, OP_CLASS = 0x0c24, OP_INQUIRY_MODE = 0x0c45,
-       OP_EIR = 0x0c52, OP_SSP_MODE = 0x0c56, OP_READ_BUFFER = 0x1005 };
-enum { PSM_SDP = 0x0001, PSM_AVCTP = 0x0017, PSM_AVDTP = 0x0019 };
+       OP_EIR = 0x0c52, OP_SSP_MODE = 0x0c56, OP_READ_BUFFER = 0x1005, OP_ACCEPT_SYNC = 0x0429, OP_REJECT_SYNC = 0x042a };
+enum { EV_SYNC_COMPLETE = 0x2c, EV_SYNC_CHANGED = 0x2d };
+enum { PSM_SDP = 0x0001, PSM_RFCOMM = 0x0003, PSM_AVCTP = 0x0017, PSM_AVDTP = 0x0019 };
 
 static void (*notify)(void);
 static int started;
+static int hf_shown = -1;                       /* class of device and EIR as sent: with phone calls (1) or not, -1 not yet */
+static int class_eir(void);
 
 static long long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static unsigned u16(const unsigned char *p) { return p[0] | p[1] << 8; }
@@ -137,19 +146,23 @@ static void set_pairing(int on)
 
 /* ---------------------------------------------------------------- commands asked for by events (sent in upkeep) */
 
-static struct { unsigned op, n; unsigned char p[24]; } pend[16];
+/* p: the largest a command here takes, Enhanced Accept Synchronous Connection (address + 57 bytes, scoaudio.c) */
+static struct { unsigned op, n; unsigned char p[72]; } pend[16];
 static int npend;
 
-static void later(unsigned op, const void *p, unsigned n)
+static int later(unsigned op, const void *p, unsigned n)       /* 0 queued, -1 dropped */
 {
-    if (npend == (int)(sizeof pend / sizeof *pend) || n > sizeof pend[0].p) { fprintf(stderr, "a2dp: command %04x dropped\n", op); return; }
+    if (npend == (int)(sizeof pend / sizeof *pend) || n > sizeof pend[0].p) { fprintf(stderr, "a2dp: command %04x dropped\n", op); return -1; }
     pend[npend].op = op; pend[npend].n = n; memcpy(pend[npend].p, p, n); npend++;
+    return 0;
 }
 
-static void later_addr(unsigned op, const unsigned char *addr, const void *extra, unsigned n)
+static int later_addr(unsigned op, const unsigned char *addr, const void *extra, unsigned n)
 {
-    unsigned char b[24]; memcpy(b, addr, 6); if (n) memcpy(b + 6, extra, n);
-    later(op, b, 6 + n);
+    unsigned char b[sizeof pend[0].p];
+    if (6 + n > sizeof b) { fprintf(stderr, "a2dp: command %04x dropped\n", op); return -1; }
+    memcpy(b, addr, 6); if (n) memcpy(b + 6, extra, n);
+    return later(op, b, 6 + n);
 }
 
 /* ---------------------------------------------------------------- links, ACL, L2CAP */
@@ -164,7 +177,11 @@ static struct link {
     int avctp, av_label, vol_label, vol_pct;    /* AVRCP: our CID, 0 = none; next transaction label of ours; label of the
                                                    device's volume notification (-1: none registered), the volume it knows */
     char name[80]; int named, told;             /* the device's name (Remote Name Request), asked yet; connect announced */
+    unsigned cod;                               /* its class of device (Connection Request), 0 unknown: a link we paged */
 } links[MAX_LINKS];
+/* The class of device of the last connection requests, until the link is complete (hfp.c prefers a phone, issue #233) */
+static struct { uint64_t addr; unsigned cod; long long at; } req_cod[4]; static unsigned req_cod_n;
+#define REQ_COD_MS 30000                        /* a request whose link never completed: forgotten after this */
 
 static unsigned acl_len = 27, acl_num = 1; static int credits;
 struct frag { struct frag *next; int handle; size_t len; unsigned char b[]; };
@@ -242,7 +259,7 @@ static void conn_request(struct link *l, unsigned id, const unsigned char *d, si
 {
     if (n < 4) return;
     unsigned psm = u16(d), rcid = u16(d + 2); struct chan *c = NULL;
-    if (psm != PSM_SDP && psm != PSM_AVDTP && psm != PSM_AVCTP) { conn_response(l, id, 0, rcid, 2, 0); return; }  /* not supported */
+    if (psm != PSM_SDP && psm != PSM_AVDTP && psm != PSM_AVCTP && !(psm == PSM_RFCOMM && hfp_listed())) { conn_response(l, id, 0, rcid, 2, 0); return; }  /* not supported */
     for (int i = 0; i < MAX_CHANS && !c; i++) if (!l->ch[i].used) c = &l->ch[i];
     if (!c) { conn_response(l, id, 0, rcid, 4, 0); return; }                                           /* no resources */
     memset(c, 0, sizeof *c);
@@ -339,6 +356,7 @@ static void sig_rx(struct link *l, const unsigned char *p, size_t n)
 /* ---------------------------------------------------------------- SDP server */
 
 struct attr { unsigned id; const unsigned char *v; unsigned n; };
+static unsigned char hf_features[3] = { 0x09, 0x00, 0x05 };    /* the Hands-Free record's SupportedFeatures (uint16) */
 #define A(id, ...) { id, (const unsigned char[]){ __VA_ARGS__ }, sizeof (const unsigned char[]){ __VA_ARGS__ } }
 static const unsigned char a_browse[] = { 0x35, 0x03, 0x19, 0x10, 0x02 },                  /* PublicBrowseRoot */
     a_avctp[] = { 0x35, 0x10, 0x35, 0x06, 0x19, 0x01, 0x00, 0x09, 0x00, 0x17,               /* L2CAP, PSM AVCTP */
@@ -363,6 +381,12 @@ static const struct attr r_sink[] = {                  /* A2DP sink 1.3, speaker
     A(0x0004, 0x35, 0x10, 0x35, 0x06, 0x19, 0x01, 0x00, 0x09, 0x00, 0x19, 0x35, 0x06, 0x19, 0x00, 0x19, 0x09, 0x01, 0x03),
     { 0x0005, a_browse, sizeof a_browse }, A(0x0009, 0x35, 0x08, 0x35, 0x06, 0x19, 0x11, 0x0d, 0x09, 0x01, 0x03),
     A(0x0100, 0x25, 0x0c, 'A', 'u', 'd', 'i', 'o', ' ', 'S', 'o', 'u', 'r', 'c', 'e'), A(0x0311, 0x09, 0x00, 0x01),
+}, r_hf[] = {                                           /* Hands-Free 1.7 (hfp.c), RFCOMM channel HFP_CHANNEL; its features
+                                                           hfp_sdp_features(), written into hf_features at every look */
+    A(0x0000, 0x0a, 0x00, 0x01, 0x00, 0x05), A(0x0001, 0x35, 0x06, 0x19, 0x11, 0x1e, 0x19, 0x12, 0x03),
+    A(0x0004, 0x35, 0x0c, 0x35, 0x03, 0x19, 0x01, 0x00, 0x35, 0x05, 0x19, 0x00, 0x03, 0x08, HFP_CHANNEL),
+    { 0x0005, a_browse, sizeof a_browse }, A(0x0009, 0x35, 0x08, 0x35, 0x06, 0x19, 0x11, 0x1e, 0x09, 0x01, 0x07),
+    A(0x0100, 0x25, 0x0a, 'H', 'a', 'n', 'd', 's', '-', 'F', 'r', 'e', 'e'), { 0x0311, hf_features, 3 },
 };
 #undef A
 static const struct { unsigned handle; const struct attr *a; int n; unsigned uuids[6]; } records[] = {
@@ -370,8 +394,15 @@ static const struct { unsigned handle; const struct attr *a; int n; unsigned uui
     { 0x00010002, r_target, sizeof r_target / sizeof *r_target, { 0x110c, 0x0100, 0x0017, 0x1002, 0x110e } },
     { 0x00010003, r_control, sizeof r_control / sizeof *r_control, { 0x110e, 0x110f, 0x0100, 0x0017, 0x1002 } },
     { 0x00010004, r_source, sizeof r_source / sizeof *r_source, { 0x110a, 0x0100, 0x0019, 0x1002, 0x110d } },
+    { 0x00010005, r_hf, sizeof r_hf / sizeof *r_hf, { 0x111e, 0x1203, 0x0100, 0x0003, 0x1002 } },
 };
 #define NREC (int)(sizeof records / sizeof *records)
+#define REC_HF 4
+static int rec_mask(void)                               /* the records listed now (the controller thread) */
+{
+    unsigned f = hfp_sdp_features(); hf_features[1] = f >> 8; hf_features[2] = f;
+    return hfp_listed() ? (1 << NREC) - 1 : ((1 << NREC) - 1) & ~(1 << REC_HF);
+}
 
 /* data element header: type, length of the data; returns the header's length, 0 if malformed */
 static size_t de(const unsigned char *p, size_t n, unsigned *type, size_t *len)
@@ -401,7 +432,7 @@ static int sdp_match(const unsigned char **pp, size_t *np)
 {
     unsigned t; size_t len, h = de(*pp, *np, &t, &len), i;
     if (!h || t != 6) return -1;
-    const unsigned char *p = *pp + h; int all = (1 << NREC) - 1;
+    const unsigned char *p = *pp + h; int all = rec_mask();
     for (i = 0; i < len; ) {
         unsigned ut; size_t ul, uh = de(p + i, len - i, &ut, &ul);
         if (!uh || ut != 3) return -1;
@@ -491,7 +522,7 @@ static void sdp_rx(struct link *l, struct chan *c, const unsigned char *p, size_
     if (pdu == 0x04) {                                      /* ServiceAttribute: handle, max, IDs, continuation */
         if (qn < 4) { sdp_error(l, c, tid, 0x0003); return; }
         unsigned h = (unsigned)q[0] << 24 | q[1] << 16 | q[2] << 8 | q[3];
-        for (int i = 0; i < NREC; i++) if (records[i].handle == h) m = 1 << i;
+        for (int i = 0; i < NREC; i++) if (records[i].handle == h) m = 1 << i & rec_mask();
         if (!m) { sdp_error(l, c, tid, 0x0002); return; }
         q += 4; qn -= 4;
     } else if ((m = sdp_match(&q, &qn)) < 0) { sdp_error(l, c, tid, 0x0003); return; }
@@ -551,10 +582,12 @@ static void ring_push(const int16_t *pcm, unsigned frames, unsigned ch, unsigned
 static void *player(void *arg)
 {
     enum { MAXCHUNK = 48000 * CHUNK_MS / 1000 };
-    int16_t buf[MAXCHUNK * 2], in[(MAXCHUNK + 8) * 2], prev[2] = { 0, 0 };
+    int16_t buf[RS_OUT_MAX(MAXCHUNK + 7) * 2], in[(MAXCHUNK + 8) * 2];
     unsigned rate = 0; int open = 0, primed = 0, peak = 0; long long quiet = 0, stat = 0;
     double avg = 0, base = 1, acc = 0;                  /* buffer level (ms); drift estimate; fractional input frames */
+    struct resampler rs; float duck_g = 1;
     (void)arg;
+    rs_reset(&rs);
     for (;;) {
         pthread_mutex_lock(&r_lock);
         long wait_ns = open || atomic_load(&streaming) ? 20000000 : 500000000;
@@ -573,42 +606,37 @@ static void *player(void *arg)
             }
             continue;
         }
-        if (!primed) { primed = 1; avg = PREBUF_MS; acc = 0; prev[0] = ring[r_head * 2]; prev[1] = ring[r_head * 2 + 1]; }
+        if (!primed) { primed = 1; avg = PREBUF_MS; acc = 0; rs_reset(&rs); }
         quiet = 0;
         /* The source's clock against the mixer's (a phone was 0.2 % fast): play the input slightly faster or slower,
-         * resampled linearly, so the buffer stays near PREBUF_MS.  base follows the long-term drift, the error term the
-         * rest; both stay far below audible pitch changes. */
+         * resampled (resample.h: cubic, its position carried from block to block; linear dipped the treble by up to
+         * 1.3 dB at 8 kHz every few hundred frames at that drift), so the buffer stays near PREBUF_MS.  base follows the
+         * long-term drift, the error term the rest; both stay far below audible pitch changes. */
         avg = 0.98 * avg + 0.02 * ((double)have * 1000 / rr);
         double err = avg - PREBUF_MS, ratio;
         base += err * 1e-7; base = base < 0.99 ? 0.99 : base > 1.01 ? 1.01 : base;
         ratio = base + (err < -100 ? -100 : err > 100 ? 100 : err) * 2e-5;
         acc += chunk * ratio;
-        size_t n = (size_t)acc, out = chunk;
+        size_t n = (size_t)acc;                             /* input frames for a block of `chunk` out */
         if (n > MAXCHUNK + 7) n = MAXCHUNK + 7;
-        if (n > have) { n = have; out = (size_t)(n / ratio); acc = 0; if (!out) out = 1; } else acc -= n;
+        if (n > have) { n = have; acc = 0; } else acc -= n;
         for (size_t i = 0; i < n; i++) { size_t at = (r_head + i) % RING_FRAMES * 2; in[2 * i] = ring[at]; in[2 * i + 1] = ring[at + 1]; }
         r_head = (r_head + n) % RING_FRAMES; r_count -= n;
-        for (size_t j = 0; j < out; j++) {                  /* position in the input, prev being index -1 */
-            double pos = -1 + (j + 1) * (double)n / out; long i0 = (long)floor(pos); double f = pos - i0;
-            for (int c = 0; c < 2; c++) {
-                double x0 = i0 < 0 ? prev[c] : in[2 * i0 + c], x1 = in[2 * (i0 + 1 < (long)n ? i0 + 1 : (long)n - 1) + c];
-                buf[2 * j + c] = (int16_t)lrint(x0 + (x1 - x0) * f);
-            }
-        }
-        if (n) { prev[0] = in[2 * n - 2]; prev[1] = in[2 * n - 1]; }
         long dropped = r_dropped; r_dropped = 0;
         pthread_mutex_unlock(&r_lock);
         if (dropped) fprintf(stderr, "a2dp: buffer full, %ld frames dropped\n", dropped);
+        size_t out = rs_run(&rs, in, n, ratio, buf);       /* about chunk: n / ratio, give or take the frames held back */
 
         if (open && rate != rr) { bt_close(); open = 0; }
         if (!open) {
             if (bt_open(rr, 2)) { usleep(200000); continue; }
             open = 1; rate = rr; fprintf(stderr, "a2dp: output open, %u Hz\n", rr);
         }
-        if (core_state() != IDLE) for (size_t i = 0; i < 2 * out; i++) buf[i] /= 6;     /* duck under the voice assistant */
+        music_duck(buf, out, rr, &duck_g, duck_active() ? settings_duck_gain() : 1);       /* under the voice assistant, ours or another Echo's (duck.c) */
         while (bt_queued_us() > MIXER_US) usleep(5000);
         for (size_t i = 0; i < 2 * out; i++) { int v = buf[i] < 0 ? -buf[i] : buf[i]; if (v > peak) peak = v; }
-        if (bt_write(buf, out * 4) < 0) fprintf(stderr, "a2dp: mixer write failed\n");
+        musiclight_feed(buf, out, 2, rr, bt_queued_us());          /* the ring's music effects (ringlive.c), as heard */
+        if (out && bt_write(buf, out * 4) < 0) fprintf(stderr, "a2dp: mixer write failed\n");   /* 0: a frame or two held back */
         if (ms() - stat > 60000 && atomic_load(&streaming)) {     /* peak: whether the source sends more than silence */
             stat = ms();
             fprintf(stderr, "a2dp: buffer %.0f ms, source clock %+.0f ppm, peak %.0f dBFS; packets: longest gap %d ms, %d gaps > 100 ms; ran dry %d times\n",
@@ -634,11 +662,12 @@ static struct { struct link *l; int state, media, rseid, delay, label, sep; unsi
 
 static const struct a2dp_codec *sep_codec(int seid) { return seid >= 1 && seid <= nseps ? &a2dp_codecs[seps[seid - 1]] : NULL; }
 
+static int music_src = -1;              /* our number in the core's table of music sources (a2dp_music_join) */
 static void set_streaming(int on)
 {
     if (atomic_exchange(&streaming, on) == on) return;
     fprintf(stderr, "a2dp: %s\n", on ? "streaming" : "stream stopped");
-    core_music(MUSIC_BLUETOOTH, on);
+    core_music(music_src, on);
 }
 
 static void av_reset(void)
@@ -791,26 +820,30 @@ static void media_rx(const unsigned char *p, size_t n)
 enum { AVC_CONTROL = 0x00, AVC_STATUS = 0x01, AVC_NOTIFY = 0x03, AVC_NOT_IMPLEMENTED = 0x08, AVC_ACCEPTED, AVC_REJECTED, AVC_STABLE = 0x0c,
        AVC_CHANGED, AVC_INTERIM = 0x0f };
 enum { AVC_VENDOR = 0x00, AVC_UNIT_INFO = 0x30, AVC_SUBUNIT_INFO, AVC_PASS_THROUGH = 0x7c };
-enum { PDU_GET_CAPS = 0x10, PDU_REGISTER = 0x31, PDU_SET_VOLUME = 0x50, EVENT_VOLUME = 0x0d, KEY_PLAY = 0x44, KEY_PAUSE = 0x46 };
+enum { PDU_GET_CAPS = 0x10, PDU_REGISTER = 0x31, PDU_SET_VOLUME = 0x50, EVENT_VOLUME = 0x0d, KEY_PLAY = 0x44, KEY_PAUSE = 0x46, KEY_FORWARD = 0x4b, KEY_BACKWARD = 0x4c };
 #define PANEL 0x48                                      /* subunit type panel (9), ID 0 */
 
 static atomic_int echo_volume = -1, vol_dirty, key_req, avrcp_links;
+static atomic_int out_volume = -1;                      /* a2dp_speaker_volume; -1: echo_volume */
 
 /* Setting the Echo's volume runs helper programs (mixer property, LED ring) and takes core_lock: far too slow for the
  * controller thread, whose stalls empty the jitter buffer.  A thread of its own does it, latest request wins. */
 static pthread_mutex_t vol_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t vol_cond = PTHREAD_COND_INITIALIZER;
-static int vol_want = -1;                               /* vol_lock */
+static int vol_want = -1, spk_want = -1;                /* vol_lock: from a phone; from the speaker's own buttons */
 
 static void *volume_thread(void *arg)
 {
     (void)arg;
     for (;;) {
         pthread_mutex_lock(&vol_lock);
-        while (vol_want < 0) pthread_cond_wait(&vol_cond, &vol_lock);
-        int v = vol_want; vol_want = -1;
+        while (vol_want < 0 && spk_want < 0) pthread_cond_wait(&vol_cond, &vol_lock);
+        int v = vol_want, s = spk_want; vol_want = spk_want = -1;
         pthread_mutex_unlock(&vol_lock);
-        pthread_mutex_lock(&core_lock); core_set_volume(v); pthread_mutex_unlock(&core_lock);
+        pthread_mutex_lock(&core_lock);
+        if (v >= 0) core_set_volume(v);
+        if (s >= 0) core_speaker_volume(s);
+        pthread_mutex_unlock(&core_lock);
     }
     return NULL;
 }
@@ -819,12 +852,17 @@ static void volume_set_later(int pct)
 {
     pthread_mutex_lock(&vol_lock); vol_want = pct; pthread_cond_signal(&vol_cond); pthread_mutex_unlock(&vol_lock);
 }
+static void speaker_set_later(int pct)
+{
+    pthread_mutex_lock(&vol_lock); spk_want = pct; pthread_cond_signal(&vol_cond); pthread_mutex_unlock(&vol_lock);
+}
 
 static int volume_now(void)                             /* 0..100; read at start, then kept up to date by the core */
 {
     int v = atomic_load(&echo_volume);
     return v < 0 ? 50 : v;
 }
+static int out_volume_now(void) { int v = atomic_load(&out_volume); return v < 0 ? volume_now() : v; }
 
 static void avctp_send(struct link *l, unsigned label, int response, const unsigned char *avc, size_t n)
 {
@@ -854,7 +892,7 @@ static void avrcp_rx(struct link *l, const unsigned char *p, size_t n)
     }
     if (p[0] & 2) {                                         /* answers to our pass-through commands */
         if (n >= 7 && p[5] == AVC_PASS_THROUGH && !(p[6] & 0x80))
-            fprintf(stderr, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : "pause",
+            fprintf(stderr, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : (p[6] & 0x7f) == KEY_FORWARD ? "next" : (p[6] & 0x7f) == KEY_BACKWARD ? "previous" : "pause",
                     p[3] == AVC_ACCEPTED ? "accepted" : p[3] == AVC_NOT_IMPLEMENTED ? "not implemented" : "rejected");
         return;
     }
@@ -945,7 +983,7 @@ static void avrcp_upkeep(void)
             unsigned char a[5] = { AVC_CONTROL, PANEL, AVC_PASS_THROUGH, key | (release ? 0x80 : 0), 0 };
             avctp_send(l, l->av_label++ & 15, 0, a, 5);
         }
-        fprintf(stderr, "a2dp: %012llx: %s\n", (unsigned long long)l->addr, key == KEY_PLAY ? "play" : "pause");
+        fprintf(stderr, "a2dp: %012llx: %s\n", (unsigned long long)l->addr, key == KEY_PLAY ? "play" : key == KEY_FORWARD ? "next" : key == KEY_BACKWARD ? "previous" : "pause");
     }
     if (atomic_exchange(&vol_dirty, 0)) for (int i = 0; i < MAX_LINKS; i++) {
         l = &links[i]; int pct = volume_now();
@@ -975,7 +1013,7 @@ static void avrcp_upkeep(void)
 
 enum { O_IDLE, O_DISCOVER, O_CAPS, O_SETCONF, O_OPEN, O_ACP, O_MEDIA, O_READY, O_START, O_STREAMING, O_SUSPEND };
 enum { S_NONE, S_OFF, S_AWAY, S_CONNECTING, S_READY, S_PLAYING, S_STANDBY };     /* out_state, for Home Assistant */
-enum { A_NO = -1, A_UNKNOWN, A_ASKED, A_ON };                            /* out.absvol */
+enum { A_NO = -1, A_UNKNOWN, A_ASKED, A_PENDING, A_ON };                 /* out.absvol; A_PENDING: our level sent, not confirmed */
 
 static struct {
     uint64_t addr; char name[80]; int on;               /* the speaker (state/bt_speaker), whether to play on it */
@@ -1011,7 +1049,7 @@ static void speaker_load(void)                  /* address, play on it, latency 
         out.addr = a; out.on = on != 0; out.psrm = 1; atomic_store(&out_enabled, out.on);   /* page scan R1: most devices */
         atomic_store(&out_delay, d >= 0 && d <= 2000 ? d : OUT_DELAY_MS);
         snprintf(out.name, sizeof out.name, "%s", l + n);
-        fprintf(stderr, "a2dp: speaker %012llx \"%s\"%s\n", a, out.name, out.on ? ", playing on it" : "");
+        log_private("a2dp: speaker %012llx \"%s\"%s", a, out.name, out.on ? ", playing on it" : "");
         btout_route(out.on);
     }
     fclose(f);
@@ -1218,7 +1256,7 @@ static void out_found(const unsigned char *r, size_t n, int eir)
         memcpy(name, r + i + 2, k); name[k] = 0;
     }
     if (cand.addr && rssi <= cand.rssi && a != cand.addr) return;
-    if (a != cand.addr) fprintf(stderr, "a2dp: found speaker %012llx \"%s\", %d dBm\n", (unsigned long long)a, name, rssi);
+    if (a != cand.addr) log_private("a2dp: found speaker %012llx \"%s\", %d dBm", (unsigned long long)a, name, rssi);
     cand.addr = a; cand.rssi = rssi; cand.psrm = r[6]; cand.clock = u16(r + 11) | 0x8000;
     if (name[0] || !cand.name[0]) snprintf(cand.name, sizeof cand.name, "%s", name);
 }
@@ -1238,15 +1276,18 @@ static void out_inquiry_done(void)
     key_forget(cand.addr);                              /* in pairing mode: whatever it had with us is gone */
     out.addr = cand.addr; out_name(cand.name); out.on = 1; atomic_store(&out_enabled, 1); btout_route(1);
     out.pairing = 1; out.failures = 0; out.next_page = ms(); out.psrm = cand.psrm; out.clock = cand.clock;
-    fprintf(stderr, "a2dp: pairing with speaker %012llx \"%s\"\n", (unsigned long long)out.addr, cand.name);
+    log_private("a2dp: pairing with speaker %012llx \"%s\"", (unsigned long long)out.addr, cand.name);
     speaker_save();
     search_end();
 }
 
-/* The speaker's volume is the user's while we play on it (AVRCP absolute volume, we the controller): taken from it when
- * it connects (the ring and Home Assistant show it), the Echo's buttons and Home Assistant set it, its own buttons come
- * back; the mixer plays at full scale meanwhile and the Echo's own volume waits (btout_absvol, core_speaker).  Speakers
- * without it get their volume through the mixer, as stock did for all of them (persist.bluetooth.disableabsvol). */
+/* The speaker's volume is the user's while we play on it (AVRCP absolute volume, we the controller): the Echo's buttons
+ * and Home Assistant set it, its own buttons come back; the mixer plays at full scale meanwhile and the Echo's own volume
+ * waits (btout_absvol, core_speaker).  It starts at the Echo's volume, not at the speaker's: a PC (PipeWire) reported
+ * 100 % and then did not follow the Echo's buttons, so the Echo played at full scale into a speaker at full volume
+ * (the first Echo Show, 2026-10-13).  So the mixer keeps setting the volume until the speaker's answer to our level says
+ * it took it (A_PENDING); a refusal, another value or no answer leave it with the mixer, as stock had it for all
+ * speakers (persist.bluetooth.disableabsvol).  A speaker that confirms and then ignores it is beyond what we can see. */
 static void out_vendor(unsigned ctype, unsigned pdu, const unsigned char *par, size_t n)
 {
     struct link *l = out.l; unsigned char a[24] = { ctype, PANEL, AVC_VENDOR, 0x00, 0x19, 0x58, pdu, 0, n >> 8, n };
@@ -1261,23 +1302,33 @@ static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *p
 {
     if (pdu == PDU_REGISTER) {
         if (code == AVC_INTERIM && n >= 2 && par[0] == EVENT_VOLUME && out.absvol == A_ASKED) {
-            unsigned v = par[1] & 0x7f; int pct = (v * 100 + 63) / 127;
-            fprintf(stderr, "a2dp: speaker has absolute volume, at %d %%: it sets the volume\n", pct);
-            out.absvol = A_ON; out.sent_v = v; if (out.on) atomic_store(&echo_volume, pct);
-            btout_absvol(1, pct);
+            unsigned v = par[1] & 0x7f; int pct = (v * 100 + 63) / 127, want = out_volume_now();     /* the loudest kind (separate volumes) */
+            fprintf(stderr, "a2dp: speaker has absolute volume, at %d %%: asked to take the Echo's %d %%\n", pct, want);
+            out.absvol = A_PENDING; out.avol_at = ms() + 3000;
+            out_set_volume(want);
         } else if (code == AVC_CHANGED && n >= 2 && par[0] == EVENT_VOLUME) {
             unsigned v = par[1] & 0x7f;
             if (out.absvol == A_ON && (int)v != out.sent_v) {        /* its own buttons */
                 int pct = (v * 100 + 63) / 127;
                 out.sent_v = v;
                 /* standing by (or on the way there or back): the Echo keeps its own, the speaker's waits for the route */
-                if (btout_speaker_volume()) { atomic_store(&echo_volume, pct); volume_set_later(pct); }
+                if (btout_speaker_volume()) { atomic_store(&out_volume, pct); speaker_set_later(pct); }
                 else btout_absvol(1, pct);
             }
             out_register_volume();                      /* a notification is good for one change */
         } else if (code == AVC_REJECTED || code == AVC_NOT_IMPLEMENTED) {
             if (out.absvol == A_ASKED) fprintf(stderr, "a2dp: speaker has no absolute volume (0x%02x, error 0x%02x): the mixer sets the volume\n", code, n ? par[0] : 0);
             out.absvol = A_NO;
+        }
+    } else if (pdu == PDU_SET_VOLUME && out.absvol == A_PENDING) {
+        int got = code == AVC_ACCEPTED && n >= 1 ? par[0] & 0x7f : -1;
+        if (got >= 0 && abs(got - out.sent_v) <= 2) {          /* a step of rounding either way */
+            out.absvol = A_ON; out.sent_v = got;
+            fprintf(stderr, "a2dp: speaker took the Echo's volume: it sets the volume now\n");
+            btout_absvol(1, (got * 100 + 63) / 127);
+        } else {
+            out.absvol = A_NO;
+            fprintf(stderr, "a2dp: speaker did not take its volume (0x%02x, %d for %d): the mixer sets the volume\n", code, got, out.sent_v);
         }
     } else if (pdu == PDU_SET_VOLUME && out.absvol == A_ON && code != AVC_ACCEPTED) {
         out.absvol = A_NO; btout_absvol(0, 0);
@@ -1289,9 +1340,9 @@ static void out_volume_upkeep(long long now)
 {
     if (!out.l || !out.l->avctp || out.phase < O_READY) return;
     if (out.absvol == A_UNKNOWN) { out.absvol = A_ASKED; out.avol_at = now + 3000; out_register_volume(); }
-    else if (out.absvol == A_ASKED && now > out.avol_at) { out.absvol = A_NO; fprintf(stderr, "a2dp: speaker does not answer about its volume\n"); }
+    else if ((out.absvol == A_ASKED || out.absvol == A_PENDING) && now > out.avol_at) { out.absvol = A_NO; fprintf(stderr, "a2dp: speaker does not answer about its volume: the mixer sets it\n"); }
     /* only while the Echo's volume is the speaker's: standing by, it is the Echo's own */
-    else if (out.absvol == A_ON && btout_speaker_volume() && (volume_now() * 127 + 50) / 100 != out.sent_v) out_set_volume(volume_now());
+    else if (out.absvol == A_ON && btout_speaker_volume() && (out_volume_now() * 127 + 50) / 100 != out.sent_v) out_set_volume(out_volume_now());
 }
 
 static void out_link_up(struct link *l, int paged)
@@ -1386,6 +1437,7 @@ static void maybe_tell(struct link *l)
 
 static void chan_opened(struct link *l, struct chan *c)
 {
+    if (c->psm == PSM_RFCOMM) { hfp_rfcomm_up((int)(l - links), l->addr, l->cod); return; }
     if (c->psm == PSM_AVCTP && !l->avctp) { l->avctp = c->lcid; l->vol_label = -1; atomic_fetch_add(&avrcp_links, 1);
                                             fprintf(stderr, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr); }
     if (c->psm != PSM_AVDTP) return;
@@ -1402,6 +1454,7 @@ static void chan_opened(struct link *l, struct chan *c)
 
 static void chan_closed(struct link *l, struct chan *c)
 {
+    if (c->psm == PSM_RFCOMM) { hfp_rfcomm_down((int)(l - links)); return; }
     if (c->lcid == l->avctp) {
         l->avctp = 0; atomic_fetch_sub(&avrcp_links, 1);
         if (l == out.l && out.absvol != A_UNKNOWN) { out.absvol = A_UNKNOWN; btout_absvol(0, 0); }
@@ -1422,6 +1475,7 @@ static void l2_rx(struct link *l, const unsigned char *p, size_t n)
     if (cid == 0x0001) { sig_rx(l, p, n); return; }
     if (!(c = chan_by(l, cid)) || !c->cfg_in || !c->cfg_out) return;
     if (c->psm == PSM_SDP) sdp_rx(l, c, p, n);
+    else if (c->psm == PSM_RFCOMM) hfp_rfcomm_rx((int)(l - links), p, n);
     else if (cid == l->av_sig) { if (is_speaker(l)) out_rx(l, p, n); else av_rx(l, p, n); }
     else if (cid == l->avctp) avrcp_rx(l, p, n);
     else if (av.l == l && cid == av.media) media_rx(p, n);
@@ -1481,8 +1535,20 @@ int a2dp_event(const unsigned char *e, size_t n)
     case EV_CONN_REQUEST:                                   /* address, class of device, link type */
         if (qn < 10) return 1;
         {   uint64_t a = addr_of(q); int free_slot = 0;
+            if (q[9] == 0 || q[9] == 2) {                       /* SCO / eSCO: a phone's call audio (hfp.c), CVSD */
+                int codec = hfp_sco_request(a, q[9] == 2);
+                if (codec) {                                    /* (scoaudio.c knows what this model's chip takes) */
+                    unsigned char s[64]; int n; unsigned op = sco_accept_params(codec, q[9] == 2, s, &n);
+                    if (later_addr(op, q, s, n)) hfp_sco_unanswered();     /* (its end is then no link of ours) */
+                } else { unsigned char why = 0x0d; later_addr(OP_REJECT_SYNC, q, &why, 1); }
+                return 1;
+            }
             for (int i = 0; i < MAX_LINKS; i++) free_slot |= !links[i].used;
-            if (q[9] == 1 && free_slot && (pairing || key_for(a))) { unsigned char role = 0x01; later_addr(OP_ACCEPT, q, &role, 1); }
+            if (q[9] == 1 && free_slot && (pairing || key_for(a))) {
+                unsigned char role = 0x01; later_addr(OP_ACCEPT, q, &role, 1);
+                unsigned k = req_cod_n++ % 4;
+                req_cod[k].addr = a; req_cod[k].cod = q[6] | q[7] << 8 | q[8] << 16; req_cod[k].at = ms();
+            }
             else {
                 unsigned char why = q[9] != 1 || !free_slot ? 0x0d : 0x0f;        /* limited resources / unacceptable address */
                 fprintf(stderr, "a2dp: connection from %012llx refused\n", (unsigned long long)a);
@@ -1493,6 +1559,11 @@ int a2dp_event(const unsigned char *e, size_t n)
     case EV_CONN_COMPLETE: {                                /* status, handle, address, link type, encryption */
         if (qn < 11) return 1;
         int paged = 0;
+        unsigned req_class = 0;                         /* the request's class of device, whatever became of it */
+        for (int k = 0; k < 4; k++) if (req_cod[k].addr == addr_of(q + 3)) {
+            if (ms() - req_cod[k].at < REQ_COD_MS) req_class = req_cod[k].cod;
+            req_cod[k].addr = 0;
+        }
         if (out.addr && addr_of(q + 3) == out.addr && out.paging) {
             out.paging = 0; paged = 1;
             if (q[0]) {                                     /* page timeout (0x04) mostly: off, or out of reach */
@@ -1506,6 +1577,7 @@ int a2dp_event(const unsigned char *e, size_t n)
         for (int i = 0; i < MAX_LINKS; i++) if (!links[i].used) {
             l = &links[i]; memset(l, 0, sizeof *l);
             l->used = 1; l->handle = u16(q + 1) & 0x0fff; l->addr = addr_of(q + 3); l->enc = q[10];
+            l->cod = req_class;
             fprintf(stderr, "a2dp: %012llx connected\n", (unsigned long long)l->addr);
             { unsigned char r[4] = { 0x01, 0, 0, 0 }; later_addr(OP_REMOTE_NAME, q + 3, r, 4); }   /* page scan R1, clock offset unknown */
             if (is_speaker(l)) out_link_up(l, paged);
@@ -1513,7 +1585,12 @@ int a2dp_event(const unsigned char *e, size_t n)
         }
         { unsigned char d[3]; put16(d, u16(q + 1)); d[2] = 0x14; later(OP_DISCONNECT, d, 3); }  /* no room after all */
         return 1; }
+    case EV_SYNC_COMPLETE:                                  /* status, handle, address, link type, ... */
+        if (qn >= 9) hfp_sco_up(q[0], u16(q + 1) & 0x0fff, addr_of(q + 3), qn >= 17 ? q[16] : 2);   /* (air mode at 16) */
+        return 1;
+    case EV_SYNC_CHANGED: return 1;
     case EV_DISCONNECT:
+        if (qn >= 4 && !q[0] && !link_by(u16(q + 1) & 0x0fff) && hfp_sco_down(u16(q + 1) & 0x0fff)) return 1;
         if (qn < 4 || q[0] || !(l = link_by(u16(q + 1) & 0x0fff))) return 0;
         fprintf(stderr, "a2dp: %012llx disconnected (0x%02x)\n", (unsigned long long)l->addr, q[3]);
         link_gone(l);
@@ -1530,7 +1607,7 @@ int a2dp_event(const unsigned char *e, size_t n)
         for (size_t i = 0; i < nl; i++) if ((unsigned char)l->name[i] < 0x20) l->name[i] = ' ';
         if (is_speaker(l) && nl && strcmp(out.name, l->name)) { out_name(l->name); atomic_store(&out_save_req, 1); if (notify) notify(); }
         if (q[0]) fprintf(stderr, "a2dp: %012llx: no name (0x%02x)\n", (unsigned long long)a, q[0]);
-        else fprintf(stderr, "a2dp: %012llx is \"%s\"\n", (unsigned long long)a, l->name);
+        else log_private("a2dp: %012llx is \"%s\"", (unsigned long long)a, l->name);
         l->named = 1;
         maybe_tell(l);
         return 1; }
@@ -1592,8 +1669,14 @@ int a2dp_event(const unsigned char *e, size_t n)
 int a2dp_upkeep(void)
 {
     avrcp_upkeep();
+    if (hfp_upkeep() < 0 || class_eir() < 0) return -1;
     if (out_upkeep() < 0) return -1;
-    for (int i = 0; i < npend; i++) if (hci_cmd(pend[i].op, pend[i].p, pend[i].n) < 0) { npend = 0; return -1; }
+    for (int i = 0; i < npend; i++) {
+        int st = hci_cmd(pend[i].op, pend[i].p, pend[i].n);
+        if (st < 0) { npend = 0; return -1; }
+        /* a chip that refuses Enhanced Accept outright sends no Synchronous Connection Complete: hfp.c's fallback */
+        if (st && pend[i].op == 0x043e) { fprintf(stderr, "a2dp: Enhanced Accept refused (0x%02x)\n", st); hfp_sco_up(st, 0, addr_of(pend[i].p), 3); }
+    }
     npend = 0;
     int r = atomic_exchange(&pair_req, -1);
     if (r >= 0) set_pairing(r);
@@ -1624,15 +1707,34 @@ int a2dp_busy(void)
 {
     int b = pair_until != 0 || npend > 0 || atomic_load(&out_searching) || out.paging || (out.on && out.addr) || out.l;
     for (int i = 0; i < MAX_LINKS; i++) b |= links[i].used && (links[i].pend_until || links[i].avctp_at);
-    return b;
+    return b || hfp_busy() || hfp_listed() != hf_shown;
 }
 
 void a2dp_lost(void)
 {
+    hfp_lost();
     for (int i = 0; i < MAX_LINKS; i++) if (links[i].used) link_gone(&links[i]);
     for (struct frag *f = fhead, *n; f; f = n) { n = f->next; free(f); }
     fhead = NULL; ftail = &fhead; npend = 0; scan_mode = -1;
     out.paging = 0; inquiring = 0;
+}
+
+/* Class of device and extended inquiry response, as the phone call feature has it now (hf_shown: what was sent, -1
+ * nothing yet).  Audio + rendering, loudspeaker; telephony too with calls.  The EIR names the Echo and the A2DP sink
+ * (and Hands-Free) UUIDs, so phones show what it is before they connect */
+static int class_eir(void)
+{
+    int hf = hfp_listed();
+    if (hf == hf_shown) return 0;
+    const char *name = core_name; size_t nl = strlen(name) < 232 ? strlen(name) : 232;
+    unsigned char cod[3] = { 0x14, 0x04, 0x24 | (hf ? 0x40 : 0) }, b[241];
+    if (hci_cmd(OP_CLASS, cod, 3) < 0) return -1;
+    memset(b, 0, sizeof b); b[1] = nl + 1; b[2] = 0x09; memcpy(b + 3, name, nl);
+    { unsigned char *u = b + 3 + nl; u[0] = hf ? 5 : 3; u[1] = 0x03; u[2] = 0x0b; u[3] = 0x11; if (hf) { u[4] = 0x1e; u[5] = 0x11; } }
+    b[0] = 0;                                               /* FEC not required */
+    if (hci_cmd(OP_EIR, b, 241) < 0) return -1;
+    hf_shown = hf;
+    return 0;
 }
 
 int a2dp_setup(void)
@@ -1646,23 +1748,34 @@ int a2dp_setup(void)
     credits = acl_num;
     memset(b, 0, sizeof b); memcpy(b, name, nl);
     if (hci_cmd(OP_LOCAL_NAME, b, 248) < 0) return -1;
-    { unsigned char cod[3] = { 0x14, 0x04, 0x24 };          /* audio + rendering; audio/video, loudspeaker */
-      unsigned char one = 1, two = 2, pol[2] = { 0x05, 0x00 };   /* link policy: role switch, sniff */
-      if (hci_cmd(OP_CLASS, cod, 3) < 0 || hci_cmd(OP_SSP_MODE, &one, 1) < 0 || hci_cmd(OP_INQUIRY_MODE, &two, 1) < 0 ||
+    { unsigned char one = 1, two = 2, pol[2] = { 0x05, 0x00 };   /* link policy: role switch, sniff */
+      if (hci_cmd(OP_SSP_MODE, &one, 1) < 0 || hci_cmd(OP_INQUIRY_MODE, &two, 1) < 0 ||
           hci_cmd(OP_LINK_POLICY, pol, 2) < 0) return -1; }
-    /* extended inquiry response: the name and the A2DP sink UUID, so phones show a speaker before they connect */
-    memset(b, 0, 241); b[1] = nl + 1; b[2] = 0x09; memcpy(b + 3, name, nl);
-    { unsigned char *u = b + 3 + nl; u[0] = 3; u[1] = 0x03; u[2] = 0x0b; u[3] = 0x11; }
-    b[0] = 0;                                               /* FEC not required */
-    if (hci_cmd(OP_EIR, b, 241) < 0) return -1;
+    hf_shown = -1;
+    if (class_eir() < 0 || sco_chip_setup() < 0) return -1;
     fprintf(stderr, "a2dp: ready as \"%s\", ACL %u x %u\n", name, acl_num, acl_len);
     return 0;
 }
+
+/* ---------------------------------------------------------------- for hfp.c (hci.h) */
+
+void a2dp_rfcomm_send(int link, const void *frame, size_t n)
+{
+    if (link < 0 || link >= MAX_LINKS || !links[link].used) return;
+    struct link *l = &links[link];
+    for (int i = 0; i < MAX_CHANS; i++)
+        if (l->ch[i].used && l->ch[i].psm == PSM_RFCOMM && l->ch[i].cfg_in && l->ch[i].cfg_out) { l2_send(l, l->ch[i].rcid, frame, n); return; }
+}
+void a2dp_later(unsigned op, const void *par, unsigned n) { later(op, par, n); }
+unsigned a2dp_link_handle(int link) { return link >= 0 && link < MAX_LINKS && links[link].used ? (unsigned)links[link].handle : 0; }
+const char *a2dp_link_name(int link) { return link >= 0 && link < MAX_LINKS && links[link].used ? links[link].name : ""; }
+unsigned a2dp_link_cod(int link) { return link >= 0 && link < MAX_LINKS && links[link].used ? links[link].cod : 0; }
 
 /* ---------------------------------------------------------------- API */
 
 void a2dp_pair(int on) { atomic_store(&pair_req, on != 0); hci_poke(); }
 void a2dp_volume_changed(int percent) { atomic_store(&echo_volume, percent); atomic_store(&vol_dirty, 1); hci_poke(); }
+void a2dp_speaker_volume(int percent) { if (atomic_exchange(&out_volume, percent) != percent) hci_poke(); }
 
 int a2dp_button(int resume)
 {
@@ -1680,6 +1793,14 @@ int a2dp_button(int resume)
     return 1;
 }
 
+/* the action button pressed twice (+1) or three times (-1): the streaming device skips; 1 = sent */
+int a2dp_skip(int dir)
+{
+    if (!atomic_load(&avrcp_links) || !atomic_load(&streaming) || atomic_load(&yielded)) return 0;
+    atomic_store(&key_req, dir > 0 ? KEY_FORWARD : KEY_BACKWARD); hci_poke();
+    return 1;
+}
+
 void a2dp_pause(void)
 {
     if (!atomic_load(&streaming)) return;
@@ -1688,7 +1809,21 @@ void a2dp_pause(void)
     if (!atomic_exchange(&yielded, 1)) fprintf(stderr, "a2dp: no remote control: silent while the other source plays\n");
 }
 
+/* "<wake word>, stop": pause as the button does (the button resumes it); without AVRCP, play nothing until the
+ * device starts again */
+int a2dp_stop(void)
+{
+    if (!atomic_load(&streaming) || atomic_load(&yielded)) return 0;
+    if (atomic_load(&avrcp_links)) { atomic_store(&button_paused_at, ms()); atomic_store(&key_req, KEY_PAUSE); hci_poke(); }
+    else atomic_store(&yielded, 1);
+    fprintf(stderr, "a2dp: told to stop: %s\n", atomic_load(&avrcp_links) ? "paused" : "no remote control, silent");
+    return 1;
+}
+
 void a2dp_unyield(void) { if (atomic_exchange(&yielded, 0)) fprintf(stderr, "a2dp: audible again\n"); }
+
+static const struct music_source source = { "bluetooth", a2dp_pause, a2dp_stop, a2dp_button, a2dp_skip, a2dp_volume_changed, a2dp_unyield };
+void a2dp_music_join(void) { if (music_src < 0) music_src = music_register(&source); }
 
 void a2dp_out_search(int on) { atomic_store(&out_search_req, on != 0); hci_poke(); }
 int  a2dp_out_searching(void) { return atomic_load(&out_searching); }

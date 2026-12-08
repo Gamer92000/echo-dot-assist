@@ -25,6 +25,7 @@
  * frames a second from the access point.
  */
 #include "wifimotion.h"
+#include "statefile.h"
 #include <limits.h>
 #include <linux/wireless.h>
 #include <math.h>
@@ -40,6 +41,9 @@
 
 #define IFACE "wlan0"
 #define HOLD_MS 30000                   /* motion stays on this long after the last movement, as a PIR's */
+#define FROZEN_MS 60000                 /* the module's frame counter unchanged this long: no frame with a level reached
+                                         * the hook (an idle link: 13-17 frames/s from the access point, broadcasts ~2/s,
+                                         * PLAN.md; and without frames the detector sees nothing: unknown is what it knows) */
 #define POLL_MS 100
 #define BUF 4096                        /* the command's answer: iwpriv's buffer size; the driver declares 2000 */
 
@@ -47,7 +51,16 @@ static atomic_int enabled, sensitivity = WIFIMOTION_SENS_DEFAULT, motion = -1;
 static int present = -1, sock = -1, cmd = -1;
 static const char *file;                /* readings from a file instead of the ioctl: the module's, or HASSMIC_FAKE_WIFI's (tests) */
 static int fake;
-static void (*changed_cb)(void);
+/* who hears a change: Home Assistant's sensor (proto_esphome.c, from its first link) and the Echo Show's screen (main.c,
+ * at start, whatever the protocol); each slot written once before the count that publishes it */
+#define LISTENERS 4
+static void (*listeners[LISTENERS])(void);
+static atomic_int nlisteners;
+static void changed_cb(void)
+{
+    int n = atomic_load_explicit(&nlisteners, memory_order_acquire);
+    for (int i = 0; i < n; i++) listeners[i]();
+}
 
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 
@@ -129,14 +142,26 @@ static int rx_stat(char *buf)
     return 0;
 }
 
+static int probe(void);
 int wifimotion_present(void)
 {
-    if (present >= 0) return present;
-    present = 0;
+    /* probed once, under a lock: main() (the screen's listener), proto_esphome.c's first link and the settings' list may
+       ask first at the same moment */
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    if (present < 0) present = probe();
+    int p = present;
+    pthread_mutex_unlock(&mu);
+    return p;
+}
+
+static int probe(void)
+{
+    int ok = 0;
     char *buf = malloc(BUF);
     if (!buf) return 0;
-    if ((file = getenv("HASSMIC_FAKE_WIFI"))) { fake = 1; present = rx_stat(buf) == 0; }
-    else if ((file = getenv("HASSMIC_WIFI_KMOD"))) present = 1;                       /* loaded once switched on */
+    if ((file = getenv("HASSMIC_FAKE_WIFI"))) { fake = 1; ok = rx_stat(buf) == 0; }
+    else if ((file = getenv("HASSMIC_WIFI_KMOD"))) ok = 1;                       /* loaded once switched on */
     else if ((sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0)) >= 0) {
         /* the command's number from the driver's own table rather than a constant (donut: 0x8BEF) */
         static struct iw_priv_args args[256]; struct iwreq w;
@@ -144,47 +169,80 @@ int wifimotion_present(void)
         w.u.data.pointer = args; w.u.data.length = sizeof args / sizeof args[0];
         if (ioctl(sock, SIOCGIWPRIV, &w) == 0)
             for (int i = 0; i < w.u.data.length; i++) if (!strcmp(args[i].name, "driver")) cmd = args[i].cmd;
-        present = cmd >= 0 && rx_stat(buf) == 0 && wm_parse_rcpi(buf) >= 0;
-        if (!present) { close(sock); sock = -1; }
+        ok = cmd >= 0 && rx_stat(buf) == 0 && wm_parse_rcpi(buf) >= 0;
+        if (!ok) { close(sock); sock = -1; }
     }
     free(buf);
-    fprintf(stderr, "wifi motion (experimental): %s%s\n", present ? "available, off unless switched on" : "not available on this Wi-Fi driver",
-            present && file && !fake ? " (through the kernel module)" : "");
-    return present;
+    fprintf(stderr, "wifi motion (experimental): %s%s\n", ok ? "available, off unless switched on" : "not available on this Wi-Fi driver",
+            ok && file && !fake ? " (through the kernel module)" : "");
+    return ok;
 }
 
 static void *poll_thread(void *arg)
 {
     (void)arg;
-    char *buf = malloc(BUF); struct wm_det d; struct wm_kinds kinds; int fails = 0; long frames = -1; float v;
-    /* the PC test cannot wait 30 s for motion to clear */
-    int hold = fake ? 3000 : HOLD_MS;
+    char *buf = malloc(BUF); struct wm_det d; struct wm_kinds kinds; int fails = 0, frozen = 0; long frames = -1; float v;
+    long long same_ms = 0;
+    /* the PC test cannot wait 30 s for motion to clear, nor a minute for a frozen counter */
+    int hold = fake ? 3000 : HOLD_MS, frozen_ms = fake ? 3000 : FROZEN_MS;
     if (!buf) return NULL;
     wm_reset(&d); memset(&kinds, 0, sizeof kinds);
     for (;;) {
         if (!atomic_load(&enabled)) {
-            if (atomic_exchange(&motion, -1) != -1 && changed_cb) changed_cb();
-            wm_reset(&d); memset(&kinds, 0, sizeof kinds); fails = 0;
+            if (atomic_exchange(&motion, -1) != -1) changed_cb();
+            wm_reset(&d); memset(&kinds, 0, sizeof kinds); fails = 0; frozen = 0; same_ms = 0; frames = -1;
             usleep(200000);
             continue;
         }
         long long t = mono_ms();
-        int r = rx_stat(buf) == 0 ? wm_parse_rcpi(buf) : -1;
+        int ok = rx_stat(buf) == 0, r = ok ? wm_parse_rcpi(buf) : -1;
         const char *fr = r >= 0 ? strstr(buf, "FRAMES =") : NULL;     /* the module's counter: no new frame, no reading */
-        if (fr) { long n = strtol(fr + 8, NULL, 10); if (n == frames) r = -2; frames = n; }
+        if (fr) {
+            long n = strtol(fr + 8, NULL, 10);
+            /* The counter stuck for a minute: no frame with a level reaches the hook (it counts only those). Android
+             * unloaded the Wi-Fi driver on Wi-Fi off and on, and the hook went with it (an Echo Show 5, 2026-11-13:
+             * 37 h without a frame; a stuck counter is no reading, so the sensor kept its last state; unknown there,
+             * which it starts at, likely as hassmic had restarted after the freeze); the module hooks the driver
+             * again once it is back, and the readings resume on a fresh baseline (the levels may have moved with the
+             * new link). Said once, and unknown meanwhile: "still" from before the freeze would be a lie */
+            if (n == frames) {
+                r = -2;
+                if (!same_ms) same_ms = t;
+                else if (!frozen && t - same_ms >= frozen_ms) {
+                    frozen = 1;
+                    /* HOOKED: whether the driver loaded now carries the hook (hassmic_rcpi4m since 2026-11-17); an
+                     * older rcpi4m has no such line and never hooks a reloaded driver, hassmic_rcpi's driver is built in */
+                    const char *hk = strstr(buf, "HOOKED =");
+                    int h = hk ? atoi(hk + 8) : -1;
+                    fprintf(stderr, "wifi motion: no frame from the access point for %d s%s\n", frozen_ms / 1000,
+                            h == 1 ? " (Wi-Fi down?)"
+                            : h == 0 ? " (the Wi-Fi driver is unloaded or was not hooked again: kernel log, hassmic_rcpi4m)"
+                            : file && !fake && strstr(file, "rcpi4m") ? " (Wi-Fi down, or the Wi-Fi driver reloaded, which this older module does not hook again: restart the Echo if Wi-Fi is up)" : "");
+                    if (atomic_exchange(&motion, -1) != -1) changed_cb();
+                }
+            } else {
+                if (frozen) { fprintf(stderr, "wifi motion: frames again\n"); wm_reset(&d); memset(&kinds, 0, sizeof kinds); }
+                frozen = 0; same_ms = 0;
+            }
+            frames = n;
+        }
         /* the module's kind of that frame; RX_STAT has none: one level for all */
         const char *kd = r >= 0 ? strstr(buf, "KIND =") : NULL;
         if (r >= 0 && !wm_kind_norm(&kinds, r, kd ? (unsigned)strtoul(kd + 6, NULL, 16) : 0, t, &v)) r = -2;
         if (r == -2) ;
         else if (r < 0) {
-            if (++fails == 50) fprintf(stderr, "wifi motion: no readings for 5 s%s\n", file && !fake ? " (kernel module not loaded yet?)" : "");
+            /* the module's "no frame yet" carries HOOKED too: loaded, and whether the driver it found is hooked */
+            if (++fails == 50) fprintf(stderr, "wifi motion: no readings for 5 s%s\n",
+                                       ok && strstr(buf, "HOOKED = 0") ? " (the Wi-Fi driver is unloaded or was not hooked: kernel log, hassmic_rcpi4m)"
+                                       : ok && strstr(buf, "HOOKED = 1") ? " (no frame from the access point yet)"
+                                       : file && !fake ? " (kernel module not loaded yet?)" : "");
         } else {
             int m = wm_feed(&d, v, t, atomic_load(&sensitivity), hold);
             if (fails >= 50) fprintf(stderr, "wifi motion: readings again\n");
             fails = 0;
             if (atomic_exchange(&motion, m) != m) {
                 fprintf(stderr, "wifi motion: %s\n", m ? "moving" : "still");
-                if (changed_cb) changed_cb();
+                changed_cb();
             }
         }
         long long left = t + POLL_MS - mono_ms();
@@ -195,11 +253,19 @@ static void *poll_thread(void *arg)
 
 void wifimotion_start(void (*changed)(void))
 {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     static int started;
-    if (started || !wifimotion_present()) return;
-    started = 1; changed_cb = changed;
-    pthread_t t;
-    if (pthread_create(&t, NULL, poll_thread, NULL) == 0) pthread_detach(t);
+    if (!wifimotion_present()) return;
+    pthread_mutex_lock(&mu);
+    int n = atomic_load(&nlisteners);
+    if (changed && n < LISTENERS) { listeners[n] = changed; atomic_store_explicit(&nlisteners, n + 1, memory_order_release); }
+    else if (changed) fprintf(stderr, "wifi motion: a listener left out (%d already)\n", LISTENERS);
+    if (!started) {
+        started = 1;
+        pthread_t t;
+        if (pthread_create(&t, NULL, poll_thread, NULL) == 0) pthread_detach(t);
+    }
+    pthread_mutex_unlock(&mu);
 }
 
 int wifimotion_enable(int set)
@@ -207,6 +273,14 @@ int wifimotion_enable(int set)
     if (set >= 0 && atomic_exchange(&enabled, set != 0) != (set != 0))
         fprintf(stderr, "wifi motion (experimental): switched %s\n", set ? "on" : "off");
     return atomic_load(&enabled);
+}
+
+void wifimotion_switched_on(void)
+{
+    char p[300], t[32]; const char *e = getenv("HASSMIC_STATE");
+    snprintf(p, sizeof p, "%s/wifi-motion-on", e ? e : "/data/local/hassmic/state");
+    int n = snprintf(t, sizeof t, "%lld\n", (long long)time(NULL));
+    if (statefile_write(p, 0644, t, (size_t)n)) fprintf(stderr, "wifi motion: cannot write %s\n", p);
 }
 
 int wifimotion_sensitivity(int set)

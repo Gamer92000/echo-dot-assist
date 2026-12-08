@@ -38,7 +38,7 @@ int  ble_present(void);                 /* the radio exists and is ours (not -B;
 void ble_start(const struct ble_handler *h);    /* controller thread; takes the radio once btmanagerd has stopped.
                                                    Again to set the handler (NULL: none yet) */
 const char *ble_mac(void);              /* "AA:BB:CC:DD:EE:FF", "" if unknown */
-int  ble_scanning(void);                /* 1 while the controller scans */
+int  ble_scanning(void);                /* 1 while scanning, as HA was last told: brief pauses (ble_quiet, GATT) left out */
 int  ble_connections(uint64_t *addrs);  /* slots in use (connecting or connected), their addresses: BLE_MAX_CONN room */
 
 /* Requests: queued for the controller thread, never block.  Each is answered through the handler. */
@@ -46,6 +46,7 @@ void ble_scan(int on, int active);      /* wanted state */
 void ble_quiet(int ms);                 /* no scanning for the next ms (longer pauses win): Wi-Fi broadcasts get through */
 void ble_connect(uint64_t addr, unsigned addr_type);   /* -> connection(1, mtu) once the MTU is agreed, or (0, error) */
 void ble_disconnect(uint64_t addr);     /* -> connection(0, 0) */
+void ble_disconnect_all(void);          /* every proxy link, one still queued to connect included (not the peripheral's) */
 void ble_services(uint64_t addr);       /* -> services(), or error(addr, 0, e) */
 void ble_read(uint64_t addr, unsigned handle);         /* characteristic value or descriptor -> read() / error() */
 void ble_pair(uint64_t addr);          /* connected device: Just Works pairing + bond, or encrypt with the bond -> paired() */
@@ -64,11 +65,14 @@ struct ble_server {
     /* controller thread.  read: the value of characteristic chr (-1: the Generic Access device name), at most cap bytes */
     size_t (*read)(int chr, uint8_t *out, size_t cap);
     void (*write)(int chr, const uint8_t *data, size_t len);   /* a whole value: long writes arrive once executed */
-    void (*connection)(int up);
+    void (*connection)(int up, uint64_t addr);                 /* addr: the central's, as it gave it (up only) */
+    void (*heard)(void);                                       /* may be NULL: the central sent something, whatever it was (before read/write are called for it) */
 };
 void ble_serve(const struct ble_server *s);              /* once, before advertising */
 /* Any thread.  Legacy connectable advertising with this data (n = 0: none) and scan response; it pauses while the
- * phone is connected and resumes after */
+ * phone is connected and resumes after, the moment its link ends and before the server hears of anything else: a
+ * server that wants no further link takes the data away (n = 0) before it ends one (ble_server_drop), and ends
+ * any that comes all the same (the controller may have been told "on" just before): improv.c on_connection */
 void ble_advertise(const void *adv, size_t n, const void *rsp, size_t m);
 void ble_server_notify(int chr);                         /* any thread: the value changed, notify it if subscribed */
 void ble_server_drop(void);                              /* any thread: end the peripheral link */

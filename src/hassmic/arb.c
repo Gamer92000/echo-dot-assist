@@ -26,6 +26,26 @@
  * us: nothing can change the outcome then, so a wide window costs only when some Echo did not hear the wake word.
  * The setting arbitration_window_auto off: the arbitration_window setting's fixed window, the early end all the same.
  *
+ * Rivals: in a house with Echos at both ends, most members never hear what this one hears, or only faintly, and every
+ * round waited out the window for their claims (forum, 2026-10-25: six Echos, the wake sound later with each one).  A
+ * claim is only worth waiting for if it could beat ours, and whether it can depends on where the talker stands: one
+ * difference per pair (a running mean) mixes the sofa, where this Echo is 15 dB ahead, with the kitchen, where the
+ * other is, and says "could" always.  Our own score tells the two apart.  So each Echo keeps, per member, its last
+ * OBS_KEEP rounds: its own score and the member's claim against it (until MEASURE_MS, the decision long past: none,
+ * or the difference), and estimates how likely the member is to beat ours or come within RIVAL_DB at this score:
+ * every kept round weighs exp(-|its own score - ours| / KERN_DB) * DECAY^age, a close call CLOSE_W times that, plus a
+ * prior of PRIOR_CLOSE in PRIOR_N (a member little known, or at a score not seen yet, is waited for).  A round waits
+ * for it above RISK.  Nothing flips: a door opened shows at that score in the next rounds, one shut fades.
+ * A wrong guess: when the member heard it better, its claim beats ours if it comes in time, else this Echo answers and
+ * our "answers" stops it if it is still waiting; when it, too, waited for nobody, both answer and Home Assistant's
+ * cooldown takes the first (the other goes quiet).  Either round is kept as a close call (both answering: whatever the
+ * scores), so the next one like it waits.  Simulated (tools/arbsim.py: five rooms, six Echos, doors opening and
+ * shutting at random): the answer after 177 ms on average where waiting for everyone took 368, the best Echo not the
+ * one answering in 0.02 % of wake words, two answering in 0.11 %; a mean difference or a line fitted to the scores
+ * did no better than waiting for everyone.  A member listening for another wake word never claims ours, and is not
+ * waited for either.  Kept in state/arbitration, a line per member ("obs <id> <own>:<difference|-> ...", oldest
+ * first), written at most every SAVE_MS.
+ *
  * Network: the members share a key K; claims and beacons carry a MAC with it and a counter against replays (reserved in
  * blocks in the state file, so it keeps rising across restarts).  A member takes a counter only above the last it took
  * from that id, until it restarts itself, so a counter that went back has the sender's packets dropped for good:
@@ -52,11 +72,11 @@
  *   of an Echo since removed from HA never changes).  Both sides check: a member hands K (T_GIVE, sealed to the
  *   newcomer's key) only to an Echo whose tag HA confirmed, and the newcomer takes it only from an Echo whose tag HA
  *   confirmed, so a forger can neither get K nor push a network of its own.  No clock needed, nothing to configure.
- *   Action: with no tag confirmed after ATTEST_WAIT_MS (HA without the tag integration, an older Echo), the member
- *   has HA run the newcomer's own action, "esphome.<its node name>_arbitration_key", which HA delivers only over the
- *   encrypted API link of the device it adopted under that node name; the receiving Echo takes it only from a client
- *   holding the device's API key.  Needs "Allow the device to perform Home Assistant actions" on the member (HA raises
- *   a repair without it).
+ *   Action: with no tag confirmed ATTEST_WAIT_MS after the newcomer was heard and our link to HA was up (HA without
+ *   the tag integration, an older Echo), the member has HA run the newcomer's own action, "esphome.<its node
+ *   name>_arbitration_key", which HA delivers only over the encrypted API link of the device it adopted under that node
+ *   name; the receiving Echo takes it only from a client holding the device's API key.  Needs "Allow the device to
+ *   perform Home Assistant actions" on the member (HA raises a repair without it).
  *   Pairing (no Home Assistant at all): Volume up + Volume down held on both Echos.  For 2 min each broadcasts a pair
  *   request; a member hands K (T_GIVE) PAIR_SETTLE_MS after its own press, and only if exactly one Echo outside its
  *   network asked since 2 min before that press, and no Echo of an older network is pairing (that one gives).  Taking
@@ -103,6 +123,7 @@
  * outside the firewall's inbound 16384-32767: lockdown.sh admits it while state/config says arbitration_mode=kiosk.
  * The socket is the loop's own: opened and closed there as the mode changes, so no other thread ever polls a closed one.
  */
+#include "logread.h"
 #include "arb.h"
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -115,6 +136,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -135,39 +157,61 @@
 #define AUTO_PEER_MIN  3        /* a member's own samples before its own percentile counts */
 #define MEASURE_MS     1500     /* a member's claim this long after ours is still a sample */
 #define NDELAY         64
+#define OBS_KEEP       64       /* our rounds kept per member: its claim against ours (DECAY^64 = 0.53) */
+#define RIVAL_DB       300      /* dB x 100: a claim this far under ours still counts as close (the scores' spread
+                                 * between two detections is not measured yet: 3 dB, generous) */
+#define KERN_DB        400      /* dB x 100: a kept round this far from our score weighs 1/e */
+#define DECAY          0.99     /* per round of ours since */
+#define PRIOR_CLOSE    0.5      /* the prior: this many close calls in */
+#define PRIOR_N        2.0      /* this many rounds (0.25: a member nothing is known of is waited for; two rounds at
+                                 * a score without a close call and it is not; a stronger prior only waited longer
+                                 * for the same wrong answers as a lower RISK) */
+#define CLOSE_W        3.0      /* a close call weighs this many rounds: one after a run of quiet ones counts sooner */
+#define RISK           0.15     /* waited for above this share of close calls (tools/arbsim.py, CLOSE_W 3: 0.15 177 ms,
+                                 * 0.11 % two answering; 0.2 142 / 0.23 %; CLOSE_W 1, 0.12: 172 / 0.19 %) */
+#define D_NONE         INT_MIN  /* no claim from it in that round */
+#define D_PRIO         INT_MAX  /* its priority beat ours (a conversation) */
 /* A claim and an "answers" go out three times, these ms after the first: Wi-Fi broadcasts have no retries, and two copies
  * sent in the same ms were lost together (2026-10-06, biscuit missed radar's claim in 2 of 3 rounds while donut got it;
  * it got radar's "answers" 200 ms later).  The last copy still reaches a member whose detection came 60 ms before ours
  * (the spread seen, -17..+59 ms) before its decision.  Copies carry the same counter: receivers drop all but the first */
 static const int COPY_MS[] = { 30, 80 };
 #define LOOKBACK_MS  1000       /* claims this much older than our own detection still count: the engines report late by different amounts */
+/* The network's own pace (beacons, discovery, tags, key handoff, pairing) below, in PACE(): tests run it faster
+ * (HASSMIC_ARB_SCALE=0.1: a tenth of each time), where the real one has them wait out half a minute per step.  Rounds,
+ * the window and the rate limits keep their real times whatever it says: the tests measure those.  Read in arb_start */
+static long long pace = 1000;                          /* per mille */
+#define PACE(ms) ((long long)(ms) * pace / 1000)
 /* Beacons are broadcasts too, and an Echo misses 10-30 % of those (ble.c: the BLE scan's share of the antenna, plus what
  * Wi-Fi loses anyway).  At a fixed 30 s one Echo's beacons fell into the gaps two times in three, at both others, for
  * as long as we watched: it was out of their networks (their rounds, the settings page's list) for 15 s every 90 s
  * (2026-10-07, while a wired PC got every one).  A random interval keeps a sender from staying in such a phase, and a
  * member counts until it has been silent for 5 min, about ten beacons: an Echo that is really gone (unplugged) stays
  * in the list that long, and the others wait out the window for its claim in that time */
-#define BEACON_MIN_MS 20000
-#define BEACON_MAX_MS 40000
-#define LONER_MS     10000      /* beacon interval outside a network; members answer such a beacon at once */
+#define BEACON_MIN_MS PACE(20000)
+#define BEACON_MAX_MS PACE(40000)
+#define LONER_MS PACE(10000)        /* beacon interval outside a network; members answer such a beacon at once */
 /* ...but at most one a second (answer_at), and broadcasts get lost: in its first DISCOVER_MS an Echo outside a network
  * asks every LOOK_MS, or one missed answer had it start a network of its own beside the existing one */
-#define LOOK_MS      1200
-#define PEER_TTL_MS  300000     /* a member not heard of for this long no longer counts */
-#define DISCOVER_MS  5000       /* no member heard in this time: start a network */
-#define PUSH_MS      30000      /* hand our key to the same Echo at most this often */
+#define LOOK_MS PACE(1200)
+#define PEER_TTL_MS PACE(300000)    /* a member not heard of for this long no longer counts */
+/* The rounds' samples and rivals go to disk at most this often: a few KB with an fsync each time, and a wake word
+ * every few seconds in a conversation.  A stop loses at most that much (init kills hassmic: no last write) */
+#define SAVE_MS PACE(60000)
+#define DISCOVER_MS PACE(5000)      /* no member heard in this time: start a network */
+#define PUSH_MS PACE(30000)         /* hand our key to the same Echo at most this often */
 #define CTR_BLOCK    4096
-#define POLL_MS      3000       /* ask Home Assistant again for an Echo's tag, until it confirms the key */
-#define SCAN_MS      10000      /* scan our tag this often while another Echo may be waiting for it to change... */
+#define POLL_MS PACE(3000)          /* ask Home Assistant again for an Echo's tag, until it confirms the key */
+#define SCAN_MS PACE(10000)         /* scan our tag this often while another Echo may be waiting for it to change... */
 #define SCAN_N       12         /* ...this many times in a row, then every SCAN_SLOW_MS (an Echo HA never confirms, a
                                  * forger's beacons: no endless stream of scans in HA's logbook) */
-#define SCAN_SLOW_MS 300000
-#define GIVE_MS      5000       /* hand K on the LAN to an Echo HA confirmed this often, until it is in */
-#define ATTEST_WAIT_MS 30000    /* no tag confirmed for a newcomer by then: hand K through its action instead.  A tag
-                                 * takes a read, a scan (within SCAN_MS) and a read again; the action would raise a
-                                 * repair in HA for every owner who did not allow it */
-#define PAIR_MS      120000     /* the pairing gesture's window, and how far back a member looks for requests */
-#define PAIR_SETTLE_MS 2000     /* a member waits this long after its press for a second requester */
+#define SCAN_SLOW_MS PACE(300000)
+#define GIVE_MS PACE(5000)          /* hand K on the LAN to an Echo HA confirmed this often, until it is in */
+#define ATTEST_WAIT_MS PACE(30000)  /* no tag confirmed for a newcomer by then: hand K through its action instead.  A tag
+                                    * takes a read, a scan (within SCAN_MS) and a read again; the action would raise a
+                                    * repair in HA for every owner who did not allow it */
+#define PAIR_MS PACE(120000)        /* the pairing gesture's window, and how far back a member looks for requests */
+#define PAIR_SETTLE_MS PACE(2000)   /* a member waits this long after its press for a second requester */
 #define NPEER  16
 #define NCLAIM 16
 #define NLEN   64
@@ -196,7 +240,7 @@ static uint64_t net_id;
 static uint8_t net_key[32], mac_key[32];
 static uint64_t ctr, ctr_saved;
 static int ctr_known;                                  /* the state file had a counter */
-static long long started, beacon_at, answer_at, beacon_gap = BEACON_MIN_MS, hello_until;
+static long long started, beacon_at, answer_at, beacon_gap, hello_until;
 static int reported_peers = -1;
 static atomic_int notify;
 
@@ -217,20 +261,34 @@ static int npoll;
 static char self_tag[TLEN - 4];                         /* our tag id, "hassmic_<pub hex>" */
 static long long scan_at;
 static int scans, scan_due;                             /* scans in a row while someone may wait; one to send outside the lock */
+/* since when Home Assistant takes our tag requests (0: no link; arb's thread only).  The wait for a newcomer's tag runs
+ * from then, not from its first beacon: a tag takes the link of both and up to two of its scans, and HA connecting
+ * late (a restart, both Echos booting) would else see the action first, a repair for owners who did not allow it */
+static long long ha_since;
 static struct preq { uint8_t pub[32]; char node[NLEN]; uint64_t net; long long seen; } preqs[NPEER];   /* pair requests heard */
 static long long pair_at, pair_until, pair_sent, give_at;
 static int pair_gave, give_left;
 static atomic_int pair_event;
 static uint8_t give_pkt[5 + 32 + 8 + BLOB];
 /* open: claims are sampled for the window (until MEASURE_MS); got: members sampled in it, slot: where in delays[], when:
- * when their claim came; dirty: samples to save */
+ * when their claim came; dirty: samples to save; want: the members counted when it opened, waits: whether it waits for
+ * each; heard/hat/hs/hp/hw: who claimed in it ("answers" too), when, the best score and priority, whether it answered;
+ * won: we answered; cl/ncl: who claimed in it, kept until the next round (heard[] goes when sampling ends; duck.c) */
 static struct {
-    uint8_t kw[8]; int score, prio, kiosk, open, decided, dirty, ngot; long long at, due;
+    uint8_t kw[8], cl[NPEER][8]; int score, prio, kiosk, open, decided, won, dirty, ngot, nwant, nheard, ncl; long long at, due;
     uint8_t got[NPEER][8]; unsigned slot[NPEER]; long long when[NPEER];
+    uint8_t want[NPEER][8], heard[NPEER][8]; int waits[NPEER], hs[NPEER], hp[NPEER], hw[NPEER]; long long hat[NPEER];
 } round_;
+/* Rivals (above): o[] a ring, next ever taken, n kept; d = their score - ours, or D_* */
+static struct rival { uint8_t id[8]; unsigned n, next; long long at; struct obs { int own, d; } o[OBS_KEEP]; } rivals[NPEER];
+static int rivals_on = 1;       /* HASSMIC_ARB_RIVALS=0 (tests of what happens in a round): every member waited for */
+static struct rival *rival(const uint8_t id[8], int make);
+static void observe(struct rival *v, int own, int d, long long at);
 static struct delay { uint8_t id[8]; int ms; } delays[NDELAY];         /* the window's samples: a ring, ndelay ever taken; ms -1: withdrawn */
 static unsigned ndelay;
 static int wauto = 1, wlogged;                         /* wlogged: the learned window the log told last */
+static int unsaved;                                     /* rounds not on disk yet; saved_at: the last time they went */
+static long long saved_at;
 
 /* Kiosk Satellite mode.  kround.e and kclaims[].e: dB x 10, as on the wire */
 static int mode = ARB_HASSMIC, kwindow = 400, koffset;     /* koffset: dB */
@@ -244,7 +302,8 @@ static long long klogged;                               /* claims are logged onc
 static int kunlogged;                                   /* anyone on the LAN can send them, and boot.log is on flash */
 static struct { char p[KIOSK_PHRASE]; int e; } kround;
 static struct { uint8_t p[256]; size_t n; long long at; int left; } copies[2];    /* claims and "answers": copies still due */
-static struct msg { uint8_t from[8], p[ARB_MSG_MAX]; size_t n; char node[NLEN]; uint32_t ip; } msgs[8];   /* for hooks->message, */
+static const uint8_t to_all[8] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };    /* a T_MSG for every member */
+static struct msg { uint8_t from[8], p[ARB_MSG_MAX]; size_t n; char node[NLEN]; uint32_t ip; int all; } msgs[8];   /* for hooks->message, */
 static int nmsg;                                        /* handed over outside the lock */
 static int wake_fd[2] = { -1, -1 };                     /* a byte wakes the loop: copies are due before its next poll ends */
 static char kpkt[300];
@@ -278,6 +337,15 @@ static void save(void)
         char h[17]; if (delays[i % NDELAY].ms < 0) continue;
         hex8(h, delays[i % NDELAY].id); fprintf(f, "delay %s %d\n", h, delays[i % NDELAY].ms);
     }
+    for (int i = 0; i < NPEER; i++) if (rivals[i].n) {          /* oldest first */
+        char h[17]; const struct rival *v = &rivals[i]; hex8(h, v->id);
+        fprintf(f, "obs %s", h);
+        for (unsigned j = v->next - v->n; j != v->next; j++) {
+            const struct obs *o = &v->o[j % OBS_KEEP];
+            if (o->d == D_NONE) fprintf(f, " %d:-", o->own); else fprintf(f, " %d:%d", o->own, o->d);
+        }
+        fputc('\n', f);
+    }
     /* a hard reset leaves the old file or the new one ("Network") */
     if (statefile_commit(&s)) fprintf(stderr, "arbitration: cannot write %s\n", path);
 }
@@ -286,7 +354,7 @@ static void derive(void) { crypto_blake2b_keyed(mac_key, 32, net_key, 32, (const
 
 static void load(void)
 {
-    char path[300], line[160], k64[64]; unsigned long long v; int j; FILE *f;
+    char path[300], line[OBS_KEEP * 24 + 40], k64[64]; unsigned long long v; int j; FILE *f;
     char hx[17];
     snprintf(path, sizeof path, "%s/arbitration", state_dir());
     if (!(f = fopen(path, "r"))) return;
@@ -299,6 +367,19 @@ static void load(void)
             struct delay *d = &delays[ndelay++ % NDELAY];
             for (int i = 0; i < 8; i++) { unsigned b; sscanf(hx + 2 * i, "%2x", &b); d->id[i] = (uint8_t)b; }
             d->ms = j;
+        }
+        else if (sscanf(line, "obs %16[0-9a-f]%n", hx, &j) == 1 && strlen(hx) == 16) {
+            uint8_t id[8]; struct rival *rv; char *p = line + j, *e;
+            for (int i = 0; i < 8; i++) { unsigned b; sscanf(hx + 2 * i, "%2x", &b); id[i] = (uint8_t)b; }
+            rv = rival(id, 1);
+            for (;;) {                                  /* " <own>:<d|->" each */
+                long own = strtol(p, &e, 10), d;
+                if (e == p || *e != ':' || own < -100000 || own > 100000) break;
+                if (e[1] == '-' && (e[2] == ' ' || e[2] == '\n' || !e[2])) { d = D_NONE; p = e + 2; }
+                else { p = e + 1; d = strtol(p, &e, 10); if (e == p || d <= D_NONE || d > D_PRIO) break; p = e; }
+                observe(rv, (int)own, (int)d, 1);
+            }
+            if (!rv->n) memset(rv, 0, sizeof *rv);
         }
     }
     crypto_wipe(line, sizeof line); crypto_wipe(k64, sizeof k64);
@@ -400,7 +481,11 @@ static struct peer *peer(const uint8_t id[8])
     return old;
 }
 
-/* A packet that authenticated: 1 if its counter is new (not a replay, not the second copy) */
+/* A packet that authenticated: 1 if its counter is new (not a replay, not the second copy).  Against hosts without
+ * the network's key.  A member's id is its own word, signed only with the shared key: a member that sends one
+ * message under another member's id with a counter far ahead of that member's has every message of that member
+ * dropped here (claims, Drop In, ducking, the plugins' handover) until this Echo restarts or the place goes to a
+ * newcomer (peer()).  A member with the key is trusted for all of arbitration (docs/SECURITY.md) */
 static int fresh(const uint8_t id[8], uint64_t c, long long now)
 {
     struct peer *p = peer(id);
@@ -440,14 +525,100 @@ static int samples_of(const struct peer *p, int *v)
     return n;
 }
 
-/* The learned window for a round now.  n: samples of the members counted (they alone: an Echo unplugged or gone quiet
- * no longer holds the others up); q: their 95th percentile, -1 without any */
+/* ---------------------------------------------------------------- rivals (lk held) */
+
+static struct rival *rival(const uint8_t id[8], int make)
+{
+    struct rival *old = &rivals[0];
+    for (int i = 0; i < NPEER; i++) {
+        if (rivals[i].n && !memcmp(rivals[i].id, id, 8)) return &rivals[i];
+        if (!rivals[i].n || rivals[i].at < old->at) old = &rivals[i];
+    }
+    if (!make) return NULL;
+    memset(old, 0, sizeof *old); memcpy(old->id, id, 8);
+    return old;
+}
+
+static void observe(struct rival *v, int own, int d, long long at)
+{
+    v->o[v->next++ % OBS_KEEP] = (struct obs){ own, d }; v->at = at;
+    if (v->n < OBS_KEEP) v->n++;
+}
+
+static int close_call(int d) { return d != D_NONE && d > -RIVAL_DB; }
+
+/* Whether a round with our score s waits for this member (above) */
+static int rival_waits(const uint8_t id[8], int s)
+{
+    const struct rival *v = rival(id, 0);
+    if (!rivals_on) return 1;
+    double close = PRIOR_CLOSE, all = PRIOR_N, age = 1;
+    for (unsigned j = v ? v->next : 0; v && j != v->next - v->n; j--, age *= DECAY) {      /* the newest first */
+        const struct obs *o = &v->o[(j - 1) % OBS_KEEP];
+        double w = age * exp(-fabs((double)o->own - s) / KERN_DB);
+        if (close_call(o->d)) { all += w * CLOSE_W; close += w * CLOSE_W; } else all += w;
+    }
+    return close / all > RISK;
+}
+
+static int close_calls(const struct rival *v)
+{
+    int c = 0;
+    for (unsigned j = 0; v && j < v->n; j++) c += close_call(v->o[j].d);
+    return c;
+}
+
+static void heard(const uint8_t id[8], long long at, int score, int prio, int won)
+{
+    { int k = 0; while (k < round_.ncl && memcmp(round_.cl[k], id, 8)) k++;
+      if (k == round_.ncl && k < NPEER) memcpy(round_.cl[round_.ncl++], id, 8); }
+    for (int i = 0; i < round_.nheard; i++) if (!memcmp(round_.heard[i], id, 8)) {
+        if (score > round_.hs[i]) round_.hs[i] = score;
+        if (prio > round_.hp[i]) round_.hp[i] = prio;
+        round_.hw[i] |= won;
+        return;
+    }
+    if (round_.nheard < NPEER) {
+        int i = round_.nheard++; memcpy(round_.heard[i], id, 8);
+        round_.hat[i] = at; round_.hs[i] = score; round_.hp[i] = prio; round_.hw[i] = won;
+    }
+}
+
+/* The round is over: each member's claim against ours; claims after `cutoff` were for the next one */
+static void rivals_take(long long cutoff)
+{
+    for (int i = 0; i < round_.nwant; i++) {
+        int d = D_NONE;
+        for (int j = 0; j < round_.nheard; j++) if (!memcmp(round_.heard[j], round_.want[i], 8) && round_.hat[j] <= cutoff) {
+            const long long x = (long long)round_.hs[j] - round_.score;
+            /* our priority beating it says nothing of how it hears: the scores still count */
+            d = round_.hp[j] > round_.prio ? D_PRIO : x >= D_PRIO ? D_PRIO - 1 : x <= D_NONE ? D_NONE + 1 : (int)x;
+            /* both answered (each sure of itself, neither waiting): Home Assistant took one, the other went quiet.
+             * Kept as a close call, so the next such round waits */
+            if (round_.won && round_.hw[j] && d < 0) d = 0;
+        }
+        observe(rival(round_.want[i], 1), round_.score, d, cutoff);
+    }
+    if (round_.nwant) round_.dirty = 1;
+    round_.nwant = round_.nheard = 0;
+}
+
+/* A member this round waits for */
+static int waited(const struct peer *p, long long now)
+{
+    if (!ago(p->seen, now, PEER_TTL_MS) || p->quiet) return 0;
+    for (int i = 0; i < round_.nwant; i++) if (!memcmp(round_.want[i], p->id, 8)) return round_.waits[i];
+    return 1;
+}
+
+/* The learned window for a round now.  n: samples of the members waited for (they alone: an Echo unplugged, gone quiet
+ * or no rival at this score no longer holds the others up; outside a round all counted); q: their 95th percentile, -1 without any */
 static int learned(long long now, int *n, int *q)
 {
     int all[NDELAY], mine[NDELAY], na = 0, w = 0;
     for (int i = 0; i < NPEER; i++) {
         const struct peer *p = &peers[i];
-        if (!ago(p->seen, now, PEER_TTL_MS) || p->quiet) continue;
+        if (!waited(p, now)) continue;
         int nm = samples_of(p, mine);
         memcpy(all + na, mine, sizeof *mine * (size_t)nm); na += nm;
         if (nm >= AUTO_PEER_MIN) { int x = p95(mine, nm) + AUTO_MARGIN_MS; if (x > w) w = x; }
@@ -577,7 +748,8 @@ static void push(struct cand *c, long long now)
         crypto_wipe(&b, sizeof b); crypto_wipe(blob, sizeof blob);
         return;
     }
-    if (ago(c->pushed, now, PUSH_MS) || !c->node[0] || now - c->first < ATTEST_WAIT_MS || npush == NPEER) return;
+    if (ago(c->pushed, now, PUSH_MS) || !c->node[0] || !ha_since || now - (c->first > ha_since ? c->first : ha_since) < ATTEST_WAIT_MS
+        || npush == NPEER) return;
     if (seal(blob, c->pub)) return;
     c->pushed = now;
     b64_encode(blob, sizeof blob, k64, 0, 1);
@@ -659,10 +831,10 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
     case T_MSG: {
         uint64_t net = get64(&r); const uint8_t *from = take(&r, 8), *to = take(&r, 8); uint64_t c = get64(&r);
         const uint8_t *l = take(&r, 1), *q = l ? take(&r, *l) : NULL;
-        if (r.bad || r.end - r.p != 16 || !in_net || net != net_id || memcmp(to, pk, 8) || !memcmp(from, pk, 8) || *l > ARB_MSG_MAX
+        if (r.bad || r.end - r.p != 16 || !in_net || net != net_id || (memcmp(to, pk, 8) && memcmp(to, to_all, 8)) || !memcmp(from, pk, 8) || *l > ARB_MSG_MAX
             || !tag_ok(p, n) || !fresh(from, c, now) || nmsg == (int)(sizeof msgs / sizeof msgs[0])) return;
         struct msg *m = &msgs[nmsg++]; struct peer *pp = peer(from);
-        memcpy(m->from, from, 8); memcpy(m->p, q, *l); m->n = *l;
+        memcpy(m->from, from, 8); memcpy(m->p, q, *l); m->n = *l; m->all = !memcmp(to, to_all, 8);
         snprintf(m->node, NLEN, "%s", pp->node); m->ip = ip;       /* where it came from: its beacons may still be on the way */
     } break;
     case T_CLAIM: {
@@ -677,6 +849,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
         char late[48] = "";
         long long d = now - round_.at;
         if (round_.open && !memcmp(kw, round_.kw, 8) && d <= MEASURE_MS) {
+            heard(id, now, k->score, k->prio, k->won);
             if (!k->won) sample(id, d, now);
             snprintf(late, sizeof late, ", %+lld ms%s", d, round_.decided ? ", after the decision" : "");
         }
@@ -798,9 +971,9 @@ static void kiosk_packet(const char *t, long long now)
     c.at = now; kheard = now;
     kclaims[kclaim_next++ % NCLAIM] = c;
     if (ago(klogged, now, 1000)) { kunlogged++; return; }
-    fprintf(stderr, "arbitration: kiosk claim from %.16s: \"%s\", %.1f dB", c.id, c.p, c.e / 10.0);
-    if (kunlogged) fprintf(stderr, " (%d more since the last one logged)", kunlogged);
-    fprintf(stderr, "\n");
+    /* private: the phrase may be a model the owner named (a custom wake word); one line, one write (logread.h) */
+    if (kunlogged) log_private("arbitration: kiosk claim from %.16s: \"%s\", %.1f dB (%d more since the last one logged)", c.id, c.p, c.e / 10.0, kunlogged);
+    else log_private("arbitration: kiosk claim from %.16s: \"%s\", %.1f dB", c.id, c.p, c.e / 10.0);
     klogged = now; kunlogged = 0;
 }
 
@@ -907,15 +1080,16 @@ static void *loop(void *arg)
         for (int i = 0; i < 2; i++) if (copies[i].left && now >= copy_at(i)) {
             struct pkt b; memcpy(b.p, copies[i].p, copies[i].n); b.n = copies[i].n; send_pkt(&b); copies[i].left--;
         }
-        if (round_.open && now - round_.at >= MEASURE_MS) round_.open = 0;
-        if (!round_.open && round_.dirty) {             /* the round's samples on disk once, and the window if it moved */
+        if (round_.open && now - round_.at >= MEASURE_MS) { round_.open = 0; rivals_take(round_.at + MEASURE_MS); }
+        if (!round_.open && round_.dirty) {             /* the round's samples to disk, and the window if it moved */
             int ns, q, w = learned(now, &ns, &q);
-            round_.dirty = 0; save();
+            round_.dirty = 0; unsaved = 1;
             if (wauto && ns >= AUTO_LEARN && (w > wlogged + wlogged / 10 || w < wlogged - wlogged / 10)) {
                 fprintf(stderr, "arbitration: window learned: %d ms (95 %% of the last %d claims came within %d ms)\n", w, ns, q);
                 wlogged = w;
             }
         }
+        if (unsaved && !ago(saved_at, now, SAVE_MS)) { unsaved = 0; saved_at = now; save(); }
         {
             if (!in_net) {
                 int members = 0;
@@ -998,11 +1172,14 @@ static void *loop(void *arg)
             fprintf(stderr, "arbitration: %s network %s to %s through Home Assistant\n", r < 0 ? "cannot hand (no link)" : "handing", q[i].net, q[i].node);
         }
         crypto_wipe(q, sizeof q);
-        for (int i = 0; i < npq; i++) if (hooks->request) hooks->request(pq[i]);
+        for (int i = 0; i < npq; i++) if (hooks->request) {
+            if (hooks->request(pq[i]) < 0) ha_since = 0;
+            else if (!ha_since) ha_since = now;
+        }
         if (sd && hooks->scan) hooks->scan(self_tag);
         int pe = atomic_exchange(&pair_event, 0);
         if (pe && hooks->paired) hooks->paired(pe);
-        for (int i = 0; i < nm; i++) if (hooks->message) hooks->message(mq[i].from, mq[i].node, mq[i].ip, mq[i].p, mq[i].n);
+        for (int i = 0; i < nm; i++) if (hooks->message) hooks->message(mq[i].from, mq[i].node, mq[i].ip, mq[i].p, mq[i].n, mq[i].all);
         crypto_wipe(mq, sizeof mq);
         if (atomic_exchange(&notify, 0) && hooks->changed) hooks->changed();
     }
@@ -1049,7 +1226,7 @@ int arb_pair(void)
     pthread_mutex_lock(&lk);
     if (!running) { pthread_mutex_unlock(&lk); return -1; }
     pair_at = now; pair_until = now + PAIR_MS; pair_sent = 0; pair_gave = 0;
-    fprintf(stderr, "arbitration: pairing for %d s (%s)\n", PAIR_MS / 1000, in_net ? "a member: hands its network to the one Echo that asks"
+    fprintf(stderr, "arbitration: pairing for %d s (%s)\n", (int)(PAIR_MS / 1000), in_net ? "a member: hands its network to the one Echo that asks"
                                                                                     : "looking for a member to take a network from");
     atomic_store(&pair_event, 1);
     pthread_mutex_unlock(&lk);
@@ -1075,29 +1252,38 @@ long long arb_claim(const char *keyword, int score, int prio)
         if (round_.when[i] - round_.at > now - round_.when[i] && ndelay - round_.slot[i] <= NDELAY) {
             delays[round_.slot[i] % NDELAY].ms = -1; round_.dirty = 1;
         }
+    if (round_.open) rivals_take((round_.at + now) / 2);
     crypto_blake2b(round_.kw, 8, low, n);
-    round_.kiosk = mode == ARB_KIOSK; round_.at = now; round_.open = round_.decided = round_.ngot = 0;
+    round_.kiosk = mode == ARB_KIOSK; round_.at = now; round_.open = round_.decided = round_.won = round_.ngot = round_.ncl = 0;
     if (round_.kiosk) {
         due = kiosk_claim(keyword, score, now);
         snprintf(why, sizeof why, "%s", due ? " (Kiosk Satellite mode)" : !arbitrate ? ", arbitration off" : ", kiosk port not open");
     } else if (running && arbitrate && in_net && count_peers(now)) {
-        int ns, q, w = wauto ? learned(now, &ns, &q) : kwindow;
+        int nw = 0, nm = 0;
         round_.score = score; round_.prio = prio; round_.open = 1;
+        for (int i = 0; i < NPEER; i++) if (ago(peers[i].seen, now, PEER_TTL_MS) && !peers[i].quiet && round_.nwant < NPEER) {
+            memcpy(round_.want[round_.nwant], peers[i].id, 8);
+            nw += round_.waits[round_.nwant++] = rival_waits(peers[i].id, score); nm++;
+        }
+        int ns, q, w = wauto ? learned(now, &ns, &q) : kwindow;
         /* claims that came before ours: those members heard it first, their delay is none */
         for (int i = 0; i < NCLAIM; i++) {
             struct claim *k = &claims[i];
-            if (k->at && k->at >= now - LOOKBACK_MS && !k->won && !memcmp(k->kw, round_.kw, 8)) sample(k->id, 0, k->at);
+            if (k->at && k->at >= now - LOOKBACK_MS && !memcmp(k->kw, round_.kw, 8)) { heard(k->id, k->at, k->score, k->prio, k->won); if (!k->won) sample(k->id, 0, k->at); }
         }
         claim_pkt(&b, score, prio, 0); send_spread(&b, now);
+        /* nobody to wait for: decided with the next block, which still sends "answers" to whoever heard it late */
+        if (!nw) w = 0;
         due = round_.due = now + w;
-        snprintf(why, sizeof why, ", waits up to %d ms (%s)", w, !wauto ? "set" : ns < AUTO_LEARN ? "learning" : "learned");
+        if (!nw) snprintf(why, sizeof why, ", waits for nobody (no other Echo came close at this score)");
+        else snprintf(why, sizeof why, ", waits up to %d ms for %d of %d (%s)", w, nw, nm, !wauto ? "set" : ns < AUTO_LEARN ? "learning" : "learned");
     } else snprintf(why, sizeof why, "%s", !arbitrate ? ", arbitration off" : ", no other Echo to ask");
     pthread_mutex_unlock(&lk);
     fprintf(stderr, "arbitration: heard it, score %d%s%s\n", score, prio && !round_.kiosk ? " (in a conversation)" : "", why);
     return due;
 }
 
-/* Every member that takes part claimed this round (or one beat us): deciding now gives what the window's end would */
+/* Every member waited for claimed this round (or one beat us): deciding now gives what the window's end would */
 int arb_settled(void)
 {
     long long now = now_ms(); int r = 0;
@@ -1106,7 +1292,7 @@ int arb_settled(void)
         r = 1;
         for (int i = 0; i < NPEER && r; i++) {
             const struct peer *p = &peers[i]; int in = 0;
-            if (!ago(p->seen, now, PEER_TTL_MS) || p->quiet) continue;
+            if (!waited(p, now)) continue;
             for (int j = 0; j < NCLAIM && !in; j++)
                 in = claims[j].at && claims[j].at >= round_.at - LOOKBACK_MS && !memcmp(claims[j].id, p->id, 8) && !memcmp(claims[j].kw, round_.kw, 8);
             r = in;
@@ -1126,7 +1312,7 @@ int arb_decide(void)
         fprintf(stderr, "arbitration: %s\n", win ? "this Echo answers" : "another device answers");
         return win;
     }
-    win = !beaten(); round_.decided = 1;
+    win = !beaten(); round_.decided = 1; round_.won = win;
     if (win && in_net) { claim_pkt(&b, round_.score, round_.prio, 1); send_spread(&b, now); }
     const char *why = now >= round_.due ? "the window's end" : win ? "every other Echo's claim in" : "a better claim in";
     long long after = now - round_.at;
@@ -1195,7 +1381,6 @@ int arb_window_auto(int set)
     return r;
 }
 
-int arb_wait(void) { pthread_mutex_lock(&lk); int r = window_now(now_ms()); pthread_mutex_unlock(&lk); return r; }
 
 static size_t jstr(char *o, size_t cap, const char *s)          /* node names: [a-z0-9_.-] only */
 {
@@ -1223,10 +1408,12 @@ size_t arb_status_json(char *o, size_t cap)
     J("\"members\":[");
     for (int i = 0; i < NPEER; i++) if (ago(peers[i].seen, now, PEER_TTL_MS)) {
         struct in_addr a = { peers[i].ip }; inet_ntop(AF_INET, &a, ip, sizeof ip); jstr(t, sizeof t, peers[i].node);
-        int v[NDELAY], nv = samples_of(&peers[i], v);
-        /* quiet with the kiosk flag: it takes part, the kiosk way.  late_ms: 95 % of its claims came within it */
-        J("%s{\"node\":\"%s\",\"ip\":\"%s\",\"seen_s\":%lld,\"arbitrates\":%s,\"mode\":\"%s\",\"late_ms\":", k++ ? "," : "", t, peers[i].ip ? ip : "",
-          (now - peers[i].seen) / 1000, peers[i].quiet && !peers[i].kiosk ? "false" : "true", peers[i].kiosk ? "kiosk" : "hassmic");
+        int v[NDELAY], nv = samples_of(&peers[i], v); const struct rival *rv = rival(peers[i].id, 0);
+        /* quiet with the kiosk flag: it takes part, the kiosk way.  late_ms: 95 % of its claims came within it; rounds:
+         * of ours kept for it (OBS_KEEP at most), close: in how many it beat ours or came within RIVAL_DB */
+        J("%s{\"node\":\"%s\",\"ip\":\"%s\",\"seen_s\":%lld,\"arbitrates\":%s,\"mode\":\"%s\",\"rounds\":%u,\"close\":%d,\"late_ms\":",
+          k++ ? "," : "", t, peers[i].ip ? ip : "", (now - peers[i].seen) / 1000, peers[i].quiet && !peers[i].kiosk ? "false" : "true",
+          peers[i].kiosk ? "kiosk" : "hassmic", rv ? rv->n : 0, close_calls(rv));
         if (nv >= AUTO_PEER_MIN) J("%d}", p95(v, nv)); else J("null}");
     }
     J("],\"others\":["); k = 0;
@@ -1277,12 +1464,24 @@ int arb_member(const char *nd, unsigned char id[8], unsigned *ip)
     return r;
 }
 
+int arb_member_mode(const char *nd)
+{
+    int r = -1; long long now = now_ms();
+    pthread_mutex_lock(&lk);
+    for (int i = 0; running && in_net && i < NPEER; i++)
+        if (ago(peers[i].seen, now, PEER_TTL_MS) && peers[i].ip && !strcmp(peers[i].node, nd)) { r = peers[i].kiosk ? ARB_KIOSK : ARB_HASSMIC; break; }
+    pthread_mutex_unlock(&lk);
+    return r;
+}
+
 /* Broadcast like the rest: the member's address may have changed since its last beacon, and a copy to everyone costs
- * nothing on a LAN.  The caller repeats what must arrive (Wi-Fi drops broadcasts) */
+ * nothing on a LAN.  The caller repeats what must arrive (Wi-Fi drops broadcasts).  to NULL: every member (to_all;
+ * older builds drop it, it is not their id) */
 int arb_tell(const unsigned char to[8], const void *p, size_t n)
 {
     struct pkt b; uint8_t l = (uint8_t)n;
     if (n > ARB_MSG_MAX) return -1;
+    if (!to) to = to_all;
     pthread_mutex_lock(&lk);
     if (!running || !in_net) { pthread_mutex_unlock(&lk); return -1; }
     head(&b, T_MSG); put64(&b, net_id); put(&b, pk, 8); put(&b, to, 8); put64(&b, next_ctr()); put(&b, &l, 1); put(&b, p, n); tag(&b);
@@ -1290,6 +1489,15 @@ int arb_tell(const unsigned char to[8], const void *p, size_t n)
     pthread_mutex_unlock(&lk);
     crypto_wipe(&b, sizeof b);
     return 0;
+}
+
+int arb_round_claimed(const unsigned char id[8])
+{
+    int r = 0;
+    pthread_mutex_lock(&lk);
+    for (int i = 0; !round_.kiosk && i < round_.ncl; i++) if (!memcmp(round_.cl[i], id, 8)) r = 1;
+    pthread_mutex_unlock(&lk);
+    return r;
 }
 
 int arb_derive(const char *label, unsigned char out[32])
@@ -1305,11 +1513,15 @@ void arb_self(unsigned char id[8]) { memcpy(id, pk, 8); }
 
 int arb_running(void) { return running; }
 int arb_peers(void) { pthread_mutex_lock(&lk); int n = running ? count_peers(now_ms()) : 0; pthread_mutex_unlock(&lk); return n; }
+int arb_rounds(void) { pthread_mutex_lock(&lk); int r = running && arbitrate && in_net && mode != ARB_KIOSK && count_peers(now_ms()); pthread_mutex_unlock(&lk); return r; }
 
 int arb_start(int port, const char *nd, const struct arb_hooks *h)
 {
     int on = 1; struct sockaddr_in a; const char *addr = getenv("HASSMIC_ARB_ADDR");   /* tests: 127.255.255.255 */
-    pthread_t t;
+    pthread_t t; const char *sc = getenv("HASSMIC_ARB_SCALE");
+    if (sc && atof(sc) > 0) pace = (long long)(atof(sc) * 1000 + 0.5);
+    rivals_on = !(sc = getenv("HASSMIC_ARB_RIVALS")) || atoi(sc);
+    beacon_gap = BEACON_MIN_MS;
     snprintf(node, sizeof node, "%s", nd); hooks = h;
     load();
     if (identity(!ctr_known)) return -1;

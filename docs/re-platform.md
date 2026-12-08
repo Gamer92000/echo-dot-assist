@@ -19,6 +19,21 @@ service list          # Binder services (expect "LedController")
 - `ledcontroller` (`system/etc/init/start_animation_noart.rc:11`, user `ledcontroller`, started at `post-fs-data`)
   owns the LED driver at `/sys/bus/i2c/devices/0-003f/{frame,led_current,boot_animation}` and the mute-ring PWM
   (`/sys/class/pwm/pwmchip0/pwm1`). It runs independently of PuffinApp.
+- The driver (donut, measured 2026-11-12 with `scripts/led-probe.sh`; PLAN.md "Light ring live") is ISSI's
+  IS31FL3236 (`issi,is31fl3236`, DT `channel-offset` 3). `frame` is text: 12 x `RRGGBB` and a newline, LED 0 first in
+  the animation files' order; `libacehal_led.so` writes it `%02X%02X%02X` per LED, the file's colour x the brightness
+  table's `pwm` (`led_mute_ring_config.json` `rgbTable`, index = level 0..100, by idme alsparams `capcolor`). The
+  driver scales each channel by the unit's calibration as it takes a frame (`ledcalibenable` 1, `ledpwmscaling`
+  `586a55` = R/G/B of 127, `ledpwmmaxlimit` `dbffd6`, idme `ledparams`), and `frame` reads back the scaled values.
+  `led_current` 0/1/3 (Imax, /2, /4) follows the table too. ledcontroller writes `frame` only when its picture
+  changes (never while idle or static), so a frame written by someone else stays until its next change.
+- The Dot 2 (biscuit, measured 2026-11-13) has the same driver and `frame` text, chowned by the same
+  `init.ledcontroller.rc`, but no mute PWM (its mute is the red ring in `frame`) and one table (`default`, pwm 0.137 at
+  level 1 .. 0.875 at 100). `frame` reads back exactly what was written (no calibration seen): solid_blue at
+  100/50/25/10/1 reads `DF`/`C0`/`68`/`3C`/`22`, the table's pwm x 255 truncated. Idle, a frame written by someone else
+  stays; over a static pattern ledcontroller writes its own frame again within 0.4 s (the Dot 3 never did). The Echo
+  2's firmware matches the Dot 2's in all of it (kernel driver, device tree, the HAL's frame and scaling code,
+  libled_controller.so, the table: PLAN.md "Light ring live").
 - It exposes three front doors:
   1. **Binder** service `LedController` (`amazon::ILedController`, `libled_controller.so`). Client: `system/bin/ledctrl`.
   2. **AIPC** service (`LedCtrl/AipcService`). Client: `system/bin/ledctrl_aipc`, which connects as `com.util.ledctrl`.
@@ -129,6 +144,19 @@ lipc-send-event com.amazon.puffin set_animation -s active-talking
   show the lower ones; in one layer only the first listed active one shows, the rest wait. Every `layer_config*.json`
   becomes a compositor of its own, and two of them overwrite each other; ledcontroller loads all animations once, at
   its start (PLAN.md "Light ring as a Home Assistant light", where our own set is described).
+- How layers mix (disassembly of `ledcontroller`, donut and biscuit the same code, 2026-10-21, issue #57): per LED,
+  the active animations' frames top layer first (composer 0x19758 on donut); each pixel weighs what is left of 1
+  after the ones above, and takes its own brightest channel / 255 off what is left; channels are summed and
+  truncated. Black weighs nothing (transparent); a dark pixel covers almost nothing (`000001` over red leaves
+  254/255 of it). The HAL (`libacehal_led.so` `scaleDutyCycle`) then multiplies each channel by its brightness
+  table's `pwm` (< 1 at every level on both models, from `led_mute_ring_config.json`) and truncates: a channel of 1
+  never reaches the driver. 3-digit pixels are nibble-doubled (`001` = `000011`).
+- The layer config (parser 0x1b144): `numberOfLayers` is any int; each key "0".."N-1" must be an array of strings,
+  else the whole file fails and that compositor knows no animation. The number only orders the layers; within one,
+  the lowest index of the active ones shows. The joined name looked up before composing is "<lower>-<higher>-...",
+  once per change of the active set, not per frame. `ledctrl` takes repeated `-s`/`-u` in one run (getopt loop, one
+  Binder call each, in order) and starts with the flag that lets the layers below show; there is no call for several
+  patterns at once, nor for a raw frame or per-LED colours (ILedController codes 1-12).
 - ~~Does `ledcontroller` still follow `com.doppler.lasp beam_index` (published by `mixer`) when PuffinApp is down?~~
   Yes, but only for `active-start` and `active-end`, and only while that is the one active animation (issue #22,
   biscuit 2026-10-11; the chain and the measurement are in PLAN.md under "LED ring states"). The `ca-active-*`
@@ -168,6 +196,35 @@ lipc-send-event com.amazon.puffin set_animation -s active-talking
 - Change events on the same source: `MainVolumeChanged`, `DebouncedMainVolumeChanged`, `TTSVolumeChanged`,
   `AlarmVolumeChanged`, `MuteChanged`, `muteStateChanged`.
 - Volumes persist in `/data/mixer_meta/audiodVolumes` (`init.mt8516.rc:154`).
+- Which stream follows which volume (Echo Dot 2, 2026-10-17; a 1 kHz tone through `mixplay -t <type>` per stream,
+  recorded in micRaw, each property in turn 70 -> 30 with the others at 70; hassmic stopped with SIGSTOP):
+
+| Stream | `MainVolume` | `TTSVolume` | `AlarmVolume` |
+|---|---|---|---|
+| Music | −12.4 dB | 0 | 0 |
+| TTS | 0 | −10.9 dB | 0 |
+| Earcon | −12.0 dB | 0 | 0 |
+| Alarm | 0 | 0 | −12.0 dB (tops out early: below) |
+| Voip | about −12 dB | about −7 dB | 0 |
+
+  Voip is the call mode's: its tones were cut to ~200 ms and its level wandered ±2 dB from one to the next (noise
+  dependent volume), so its row is rough.  `NotificationVolume`, `SystemVolume`, `RingVolume`, `TelephonyVolume`,
+  `AccessibilityVolume`, `NavigationVolume` answer nothing on the Dot 2 (`audio_manager_get_prop` prints nothing).
+  The mixer itself ducks nothing: music held its level under Earcon, Alarm and TTS tones alike (hassmic ducks).
+  `audio_manager_set_prop` takes ~105 ms to return, and the mixer ramps to a new volume over ~150 ms more.
+- The volume curve (same tone at -30 dBFS, so speaker and mic stay linear; Music, Earcon and TTS within 0.5 dB of
+  each other), dB under volume 100: 90 -10.0, 80 -14.0, 70 -18.4, 60 -19.5, 50 -22.4, 40 -26.5, 30 -30.5, 20 -35.7,
+  10 -40.6, 5 -47.3, 0 silent.  The top of it is not the mixer's: libasp's speaker pipeline has a volume of its own
+  (`CurrentVolume` in `LASP_CMD_GET_ASP_DEBUG_INFO`, settable with `lipc-set-prop -i com.doppler.lasp
+  LASP_CMD_NOTIFY_CURRENT_VOLUME <n>`) and adds +7.6 dB to the whole output at 90 and +14.5 dB at 100, nothing at 70
+  or below (MainVolume fixed at 50, `CurrentVolume` stepped).  It follows whichever of `MainVolume` and `TTSVolume`
+  was set last; `AlarmVolume` does not move it, hence the Alarm stream's top end 12 dB under the others.
+- Voip's curve, with speech instead of tones (call mode cuts tones; Echo Dot 2, 2026-10-17: 4.5 s of
+  `testdata/alexa_espeak.raw` at 16 kHz through `mixplay -t Music` and `-t Voip` in turn, MainVolume and TTSVolume
+  both at 80, 50, 20, micRaw, each play aligned to the speech's own envelope and measured on its active frames): the
+  same shape as Music's, a constant ~6.5 dB under it (80: -6.5 dB, 50: -6.9, 20: -6.0; from 80 to 20 Voip falls
+  19.2 dB, Music 19.8).  So the curve above holds for calls too, and the 6.5 dB are call mode's processing, which a
+  stock call has as well.  `device-logs/volexp/callcurve.*`.
 
 ### Commands to try
 
@@ -184,7 +241,7 @@ lipc-wait-event -m com.doppler.audiod '*'               # watch volume/mute even
 ### Open questions
 
 - Exact argument order of `audio_manager_set_prop` (help text suggests `<prop> <value>`). **UNVERIFIED**
-- Does TTS played on the `TTS` stream follow `TTSVolume`, `MainVolume`, or both?
+- ~~Does TTS played on the `TTS` stream follow `TTSVolume`, `MainVolume`, or both?~~ `TTSVolume` alone (table above).
 - Note for the mixer work: `AllowMic` may default to 0 until PuffinApp sets it, which would give silent capture. Check it
   first if `micAsr` returns zeros. `CaptureRecordStart micAsr` is a built-in capture dump worth trying.
 
@@ -246,7 +303,10 @@ ace mw buttonmanager get_button_number
 - `healthcheck` (`init.mt8516.rc:442`) is a boot-time oneshot gated by `/proc/idme/dev_flags`; it checks the A/B slot, not Alexa.
 - `perfrecoveryd` (`system/etc/perfrecoveryd/perfrecoveryd_config.json`): reboots only on critical memory pressure after
   ≥ 7 days uptime and 15 min idle; kills named processes over a memory limit (`perfrecoveryd_memory_guardrail.json`).
-  It does not care whether PuffinApp exists. Our daemon is not in its list, so it has no limit.
+  It does not care whether PuffinApp exists. Our daemon is not in its list, so it has no limit.  The Dots' list is
+  Alexa's daemons and `wifisvc`, all stopped by us; on the Echo Input it named `system_server` with a limit a satellite's
+  is always over, so it is stopped there and on the Shows, whose lists name system_server too (`MEMGUARD_SERVICES`,
+  docs/re-cupcake.md).
 - Power: `system/etc/pwrsvc_config.json` has `"autosleep_forbidden": true`, and low-power mode is only switched on when
   PuffinApp sets `com.amazon.puffin.LPM_ELIGIBLE=1` (`system/etc/init/pwrsvcd.rc:24`). Without PuffinApp the device never autosleeps.
 - PuffinApp start chain: boot animation `anim_start_phase2` ends → `ledcontroller` sets

@@ -1,5 +1,6 @@
 #!/system/bin/sh
-# Egress lock: the Echo may talk to local addresses only, never to the internet (Amazon).  Local = private ranges
+# Egress lock: the Echo may talk to local addresses only, never to the internet (Amazon; hassmic's own sockets and, where
+# it is installed, Kiosk Satellite's uid are the exceptions below).  Local = private ranges
 # (RFC 1918), link-local, multicast, DHCP broadcast; IPv6: link-local, unique local, link multicast.  Home Assistant, media
 # URLs, other VLANs of the home network all stay reachable without naming a subnet.
 # Run BEFORE the first Wi-Fi join, and at every boot.
@@ -16,6 +17,10 @@
 # Besides its own chain the script keeps what the satellite needs of stock's firewall (see keep below): stock's rules can
 # be missing after a boot, and then the Echo is cut off with everything on it running.
 # It also closes adb over Wi-Fi (see adb_gate below): in every mode, and on every run except "services" and "check".
+# Plugins (docs/plugins.md 4.6) run as users of their own, PLUGIN_UID and the seven after it: whatever such a user owns
+# is dropped first thing (rules below).  The sockets a plugin uses are made by hassmic and handed over, and stay
+# hassmic's: to a private address as a plain socket (local only), to a server outside the network the owner entered
+# with NET_GID, as hassmic's own media fetches.
 # hassmic itself may connect anywhere: it creates its outgoing sockets with filesystem group NET_GID (runas -r in main.sh
 # and run.sh, setfsgid in net.c; the owner match checks that group) and only fetches what Home
 # Assistant (encrypted, paired connection) or Music Assistant send it.  That can be a public host name, a Tailscale address
@@ -31,10 +36,14 @@
 # well if "never" has to be strict.
 LOCAL4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 224.0.0.0/4 255.255.255.255/32"
 LOCAL6="fe80::/10 fc00::/7 ff02::/16"
+KSRC=; for d in $LOCAL4; do case $d in 224.*|255.*) ;; *) KSRC="$KSRC $d";; esac; done   # unicast: Kiosk Satellite's sources
 NET_GID=3990
+PLUGIN_UID=6900; PLUGIN_SLOTS=8         # plugins' users: src/include/plugrun.h PLUGRUN_UID, PLUGRUN_SLOTS
+PLUGIN_PORTS=28940:28999                # plugins' own UDP and TCP ports (net.udp, net.discover, net.listen): plugin_store.h PS_PORT_FIRST/LAST
 # Service names and the updaters' user: device.conf of this model, next to this script.  Without it the egress lock
 # still goes up (it needs none of that); only stopping services and the stock-online guard have nothing to work with.
-CONF="${0%/*}/device.conf"
+case $0 in */*) HERE=${0%/*};; *) HERE=.;; esac          # run by a bare name: this folder
+CONF="$HERE/device.conf"
 if [ -f "$CONF" ]; then . "$CONF"; else echo "!! $CONF missing: services not stopped, stock-online guard unavailable"; fi
 WLAN=${WLAN:-wlan0}
 NL='
@@ -44,29 +53,225 @@ NL='
 # state/config says arbitration_mode=kiosk, and taken out again when it does not.  hassmic reads nothing there but
 # those claims.  Not in stock-online mode: no hassmic runs then.
 KIOSK_IN="INPUT -i $WLAN -p udp -m udp --dport 2330 -j ACCEPT"
-kiosk_state() { KIOSK=; [ -z "$OTA_ONLY" ] && grep -qx 'arbitration_mode=kiosk' /data/local/hassmic/state/config 2>/dev/null && KIOSK=1; }
+# Kiosk Satellite itself (device.conf KIOSK_PACKAGE, an app of the user's choice) may reach the internet for its own
+# updates and the pages it shows, unless the setting "kiosk_internet" is off: one rule for its uid, nothing else gets out
+# by it (Amazon's daemons have other users and stay local).  Default on: hassmic writes the setting to state/config only
+# once somebody saved it, so "not there" has to mean on (looking for "=on" kept a fresh install's Kiosk Satellite offline).
+# KSUID is empty when the setting is off or it is not installed; KSAPP says it is installed, which is what admits its ports.
+# KSTCP, KSSDP: what of its DLNA renderer is admitted (kiosk_dlna below).
+kiosk_state() {
+    local l net=on dlna= cf=/data/local/hassmic/state/config
+    KIOSK=; KSUID=; KSAPP=; KSTCP=; KSSDP=; KSSDP_BY=; THREAD=
+    [ -z "$OTA_ONLY" ] || return 0
+    # whole lines, as grep -x would (a last one without its newline too); read by the shell: no fork every 5 s.  The
+    # error's redirection first: one for a missing file every 5 s would fill the log
+    [ -f $cf ] && [ ! -L $cf ] || cf=/dev/null         # not through a link, nor a FIFO (it would hold this loop)
+    while IFS= read -r l || [ -n "$l" ]; do
+        case $l in arbitration_mode=kiosk) KIOSK=1;; kiosk_internet=off) net=off;; kiosk_dlna=on) dlna=1;; radio=thread) THREAD=1;; esac
+    done 2>/dev/null < $cf
+    [ -n "$KIOSK_PACKAGE" ] || return 0
+    u=$(while read -r p i _; do [ "$p" = "$KIOSK_PACKAGE" ] && { echo "$i"; break; }; done < /data/system/packages.list) 2>/dev/null
+    case "$u" in *[!0-9]*) u=;; esac
+    [ -n "$u" ] || return 0
+    KSAPP=1
+    [ $net = off ] || KSUID=$u
+    [ -z "$dlna" ] || kiosk_dlna $u
+    return 0
+}
+# The app's DLNA renderer (issue #109), off in the app by default; no login (DLNA has none: anyone on a private address
+# can play on it and control it); admitted only while the setting "kiosk_dlna" is on
+# (off by default, so "=on" it has to be).  athena, 2026-10 (rmaffeo): device description, SOAP control and event
+# subscriptions on TCP 2326; discovery is SSDP, a controller's M-SEARCH to 239.255.255.250:1900.  From the app's source
+# (jxlarrea/kiosk-satellite, dlna_manager.dart, 2026-11): the renderer binds 0.0.0.0 at its port setting (2325 when
+# empty) or up to 3 above it, whichever is free first (its secure-context proxy holds 2325 on 127.0.0.1, hence 2326),
+# and writes the port it got back into that setting, flutter.ks.dlna.port in FlutterSharedPreferences.xml.  A range of
+# what the app listens on will not do: it also serves its voice chime on 0.0.0.0:2329 (sound_manager.dart) and an
+# intercom on a port of the kernel's.  So the port is the setting's, read as the app's own user (runas: a link or a
+# FIFO put there reaches only what the app could anyway, as main.sh's kiosk_prefs), and admitted only while the app's
+# uid listens on it beyond loopback (/proc/net/tcp*, state 0A): the rule goes when the renderer stops, and nothing else
+# that may listen there later is reached through it.  The preferences unreadable (no runas next to this script, another
+# format): the app's listeners in 2325-2328, the renderer's own range at the default.  INPUT cannot ask whose socket a
+# packet is for (-m owner is OUTPUT's), so 1900 is admitted only while the app holds a socket there and no other uid
+# does: nothing else on the Echo gets the network's searches through this rule.  The renderer's answers, announcements
+# and events leave as any local traffic does.  All of it is looked at every 5 s (wrong): another uid that binds 1900 in
+# between gets the searches until then.  Each look: four /proc reads, one runas while the app listens on anything but
+# 2324 and 6053, and the forks of kiosk_ports and its pipe.
+RUNAS=$HERE/runas
+kiosk_dlna() {
+    local f la st uid p own tcp want
+    own=; tcp=
+    for f in /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6; do
+        while read -r _ la _ st _ _ _ uid _; do
+            case ${la%:*} in ??????7F|0000000000000000FFFF0000??????7F|00000000000000000000000001000000) continue;; esac  # 127/8, ::1
+            case $f in
+            */tcp*) [ "$st" = 0A ] && [ "$uid" = "$1" ] || continue
+                    p=$((0x${la##*:}))
+                    case " 2324 6053 $tcp " in *" $p "*) ;; *) tcp="$tcp $p";; esac;;
+            *)      [ "${la##*:}" = 076C ] || continue                                  # 1900
+                    if [ "$uid" = "$1" ]; then own=1; else case "$KSSDP_BY " in *" $uid "*) ;; *) KSSDP_BY="$KSSDP_BY $uid";; esac; fi;;
+            esac
+        done < $f
+    done 2>/dev/null
+    if [ -n "$tcp" ]; then
+        want=$(kiosk_dlna_port "$1")
+        case " $tcp " in *" $want "*) [ -n "$want" ] && KSTCP=$want;; esac
+        # no setting, or one the app does not listen on (moved, its write not there yet): the default's range
+        if [ -z "$KSTCP" ]; then
+            for p in $tcp; do [ $p -ge 2325 ] && [ $p -le 2328 ] && KSTCP="$KSTCP $p"; done
+            KSTCP=${KSTCP# }
+        fi
+    fi
+    [ -n "$own" ] || KSSDP_BY=
+    [ -n "$own" ] && [ -z "$KSSDP_BY" ] && KSSDP=1
+    return 0
+}
+# The renderer's port from the app's preferences, as its user (u0_a<n> for uid 10000 + n), or nothing
+kiosk_dlna_port() {
+    [ -x "$RUNAS" ] && [ "$1" -ge 10000 ] && [ "$1" -le 19999 ] || return 0
+    "$RUNAS" u0_a$(($1 - 10000)) $1 sh -c 'p=/data/data/$0/shared_prefs/FlutterSharedPreferences.xml
+        [ -f "$p" ] && [ ! -L "$p" ] || exit 0
+        sed -n "s|^ *<string name=\"flutter.ks.dlna.port\">\([0-9]\{1,5\}\)</string> *$|\1|p" "$p"' "$KIOSK_PACKAGE" 2>/dev/null |
+        while read -r p; do [ "$p" -ge 1024 ] && [ "$p" -le 65535 ] && echo $p; break; done 2>/dev/null
+}
+# INPUT rules for the app: TCP to the ports $2..., and with $1 = 1 SSDP's multicast to 1900; from private addresses only.
+kiosk_rules() {
+    local s d p
+    s=$1; shift
+    for d in $KSRC; do
+        for p in "$@"; do echo "INPUT -s $d -i $WLAN -p tcp -m tcp --dport $p -j ACCEPT"; done
+        [ "$s" != 1 ] || echo "INPUT -s $d -d 239.255.255.250/32 -i $WLAN -p udp -m udp --dport 1900 -j ACCEPT"
+    done
+}
+# Those wanted now.  Its remote administration (its web page and API, TCP 2324) and its ESPHome API (TCP 6053: Home
+# Assistant's ESPHome integration connects to it; hassmic's own is 26053), both outside 16384-32767, from private
+# addresses only, and only with the app installed: what might listen there otherwise is not for the network.  Its DLNA
+# renderer's as kiosk_dlna found them.
+kiosk_ports() { [ -z "$KSAPP" ] || kiosk_rules "$KSSDP" 2324 6053 $KSTCP; }
+# Those rules of the listing $1 ("iptables -S") that kiosk_rules could have made (from a source of KSRC, TCP to a port of
+# 1024-65535: the renderer's setting may name any; or SSDP's) and that are not wanted now: to take out.  Every 5 s
+# (wrong), so no fork per rule: the shape is read with the shell's own patterns.  On the screen models no rule of
+# anyone else's has that shape (no stock firewall.sh, FW_KEEP is DHCP's).
+kiosk_stale() {
+    local w r s p g=$-
+    [ -n "$KIOSK_PACKAGE" ] || return 0                    # a model without the app never loads any
+    case "$1" in *"-A INPUT -s "*) ;; *) return 0;; esac    # ip6tables: none of them has a source
+    w=$NL$(kiosk_ports)$NL
+    # lines by IFS and no glob, so no pipe and its subshell (40 ms a table on checkers, 2026-11-11)
+    local IFS=$NL; set -f
+    for r in $1; do
+        case "$r" in "-A INPUT -s "*" -i $WLAN -p "*" -j ACCEPT") ;; *) continue;; esac
+        s=${r#"-A INPUT -s "}; s=${s%% *}
+        case " $KSRC " in *" $s "*) ;; *) continue;; esac
+        case "$r" in
+        "-A INPUT -s $s -i $WLAN -p tcp -m tcp --dport "*" -j ACCEPT")
+            p=${r#"-A INPUT -s $s -i $WLAN -p tcp -m tcp --dport "}; p=${p%" -j ACCEPT"}
+            case "$p" in ''|*[!0-9]*|??????*) continue;; esac
+            [ "$p" -ge 1024 ] && [ "$p" -le 65535 ] || continue;;
+        "-A INPUT -s $s -d 239.255.255.250/32 -i $WLAN -p udp -m udp --dport 1900 -j ACCEPT") ;;
+        *) continue;;
+        esac
+        r=${r#-A }
+        case "$w" in *"$NL$r$NL"*) ;; *) echo "$r";; esac
+    done
+    case $g in *f*) ;; *) set +f;; esac
+}
 
 HAVE6=; command -v ip6tables > /dev/null && HAVE6=1
 v6off() { for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 1 > $f || echo "!! IPv6 NOT OFF ($f): take the Echo offline"; done; }
 
-# DNS servers from DHCP (dhcp.<iface>.dnsN) and the system's own (net.dnsN), one per line, sorted
-resolvers() { getprop | sed -nE 's/^\[(dhcp\.[^.]+|net)\.dns[0-9]+\]: \[([^]]+)\]$/\2/p' | sort -u; }
+# DNS servers from DHCP (dhcp.<iface>.dnsN) and the system's own (net.dnsN), one per line, sorted, without a scope.
+# Android 7.1 writes net.dnsN with Java's getHostAddress, which names the interface of a link-local IPv6 resolver the
+# router announces ("fe80::1%wlan0"); ip6tables lists no scope (it refuses the rule, or loads it as fe80::1), so the
+# chain never matched its rules and was loaded again every 5 s (Echo Show 5, issue #100).
+resolvers() { getprop | sed -nE 's/^\[(dhcp\.[^.]+|net)\.dns[0-9]+\]: \[([^]%]+)(%[^]]*)?\]$/\2/p' | sort -u; }
+
+# The updaters' user as a number: UPDATE_UID (a user of the image, Dots), else the uid Android gave the updater app
+# (UPDATE_PACKAGES, checkers: packages.list, "<name> <uid> ...").  Nothing if neither is there: no rule then, and on
+# checkers the updater stays disabled in stock-online (alexa-on.sh keep-updates).
+update_uid() {
+    if [ -n "$UPDATE_UID" ]; then id -u "$UPDATE_UID"; return; fi
+    for p in $UPDATE_PACKAGES; do sed -n "s/^$p \([0-9][0-9]*\) .*/\1/p" /data/system/packages.list 2>/dev/null; done | head -1
+}
 
 # The chain as it has to be, for $1 = iptables or ip6tables: one rule per line, worded as "iptables -S" prints it (a
 # length on every address, "-m udp" after "-p udp", the updaters' user as a number), because the check compares that
 # text.  The chain is loaded from this list and checked against it.
 rules() {
     if [ $1 = iptables ]; then loc=$LOCAL4; else loc=$LOCAL6; fi
+    # adbd asks for no key and its shell is root, and loopback is open: while adb over Wi-Fi is open, hassmic could
+    # connect to it itself (127.0.0.1:5555, or its own address, which goes over lo too) and be root.  hassmic is the
+    # one that asks for adb to be opened, so one taken over would only have had to ask (issue #130).  No process on
+    # the Echo but root's reaches the port, however it opens the socket (another user's service included): the owner
+    # match on the user, first, before lo is let through.  The network's own connections are not this chain's.
+    echo "-A hassmic_out -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP"
+    # Plugins' users (docs/plugins.md 4.6; src/include/plugrun.h: 6900 + the launcher's slot) own no socket: the
+    # system call filter refuses socket and accept, and the sockets hassmic hands a plugin are hassmic's (the owner
+    # match sees hassmic's user and group, and the rules after these hold them as any of hassmic's).  If a plugin's
+    # user ever comes to own one, the sandbox failed, and this is what is left: nothing it sends leaves, not even to
+    # loopback, where hassmic's ports and Amazon's daemons are.  One rule a user, as the 5555 rule's owner match is
+    # loaded on every model: a range in the match (6900-6907) is untried on Android's xt_qtaguid
+    u=$PLUGIN_UID; while [ $u -lt $((PLUGIN_UID + PLUGIN_SLOTS)) ]; do echo "-A hassmic_out -m owner --uid-owner $u -j DROP"; u=$((u + 1)); done
     echo "-A hassmic_out -o lo -j RETURN"
-    if [ -n "$OTA_ONLY" ]; then echo "-A hassmic_out -m owner --uid-owner $(id -u "$UPDATE_UID") -j DROP"; return; fi
+    # Our Thread border router or router (main.sh radio_watch): the Thread network's realm-local multicast (ff03::, MLE
+    # and the like on ot0), which LOCAL6 does not name; its unicast (mesh-local, OMR: ULAs) is in LOCAL6 already.  Not
+    # all of ot0: a socket bound to it would reach whatever other border routers forward to (NAT64, the internet)
+    [ $1 = iptables ] || [ -z "$THREAD" ] || echo "-A hassmic_out -d ff03::/16 -o ot0 -j RETURN"
+    if [ -n "$OTA_ONLY" ]; then u=$(update_uid); [ -n "$u" ] && echo "-A hassmic_out -m owner --uid-owner $u -j DROP"; return; fi
     for d in $loc; do echo "-A hassmic_out -d $d -j RETURN"; done
     for d in $DNS; do
         case $d in *:*) [ $1 = iptables ] && continue; d=$d/128;; *) [ $1 = iptables ] || continue; d=$d/32;; esac
         for p in udp tcp; do echo "-A hassmic_out -d $d -p $p -m $p --dport 53 -j RETURN"; done
     done
+    [ -n "$KSUID" ] && echo "-A hassmic_out -m owner --uid-owner $KSUID -j RETURN"
     echo "-A hassmic_out -m owner --gid-owner $NET_GID -j RETURN"
     echo "-A hassmic_out -j DROP"
 }
+
+# Plugins' own ports (docs/plugins.md 4.6: net.udp "reachable from your network", net.discover's answers, net.listen's
+# TCP ports that devices connect to): every port of ours is admitted from anywhere by stock's rule for 16384-32767
+# (keep), so a chain of ours ahead of it, jumped to first in INPUT for that range, UDP and TCP, lets through what comes
+# from a private or link-local source and drops the rest.  The socket hassmic hands a plugin drops such senders itself
+# as well (plugin.c private_only, a socket filter), and the broker looks at each TCP connection's source before it
+# hands it on (accept_ready); this is the wall that holds before a packet reaches the Echo's stack: a SYN from
+# outside the network is never answered.  IPv4 only: a plugin's sockets are (3.7)
+IN_JUMP="INPUT -i $WLAN -p udp -m udp --dport $PLUGIN_PORTS -j hassmic_in"
+IN_TCP="INPUT -i $WLAN -p tcp -m tcp --dport $PLUGIN_PORTS -j hassmic_in"
+# net.ptp (4.6): the Precision Time Protocol's own ports, UDP 319 and 320, which AirPlay 2's clock cannot do without
+# (an iPhone sends its PTP there).  Below stock's range, so no stock rule admits them: the same chain drops what is not
+# from a private or link-local source, and the rule after it lets the rest in.  Always: while no plugin has them,
+# nothing listens and the kernel answers the network's devices "port unreachable"
+PTP_PORTS=319:320
+IN_PTP="INPUT -i $WLAN -p udp -m udp --dport $PTP_PORTS -j hassmic_in"
+PTP_OK="INPUT -i $WLAN -p udp -m udp --dport $PTP_PORTS -j ACCEPT"
+rules_in() {
+    for d in $KSRC; do echo "-A hassmic_in -s $d -j RETURN"; done
+    echo "-A hassmic_in -j DROP"
+}
+
+# A plugin's search (net.discover) goes out from its own port to the network's broadcast address, and the kernel hands
+# every broadcast it sends to the Echo's own sockets of that port as well, as if it had come in on wlan0 from the
+# Echo's own address: past stock's rules for 16384-32767, 5353 and the rest, to arbitration, Drop In, avahi, Kiosk
+# Satellite's 2330 (a forged claim a second kept the Echo's own wake word from answering) and other plugins' ports
+# (A1 of a review of efde36e).  hassmic sends no multicast of a plugin's back (IP_MULTICAST_LOOP 0), the manifest
+# names none of hassmic's ports, and this drops whatever comes from a plugin's port and an address of the Echo's own,
+# first in INPUT: nothing from the network has that source.  Every address of the Echo's own, not only the one
+# ifconfig shows: a second address on wlan0 (cannoli: wifi.sh's network switch left the old lease's beside the new
+# one) has a broadcast address of its own, the kernel hands what is sent to it back from that address, and that
+# copy got past a chain that named the first address alone (L2 of a review of 92ac2e1).  The kernel's own list of
+# them is /proc/net/fib_trie's "/32 host LOCAL" entries (every model's kernel has it; `ip` is not on the Dots and
+# xt_addrtype, which would say "LOCAL" in the rule itself, is in none of the models' kernels), loopback's left out.
+# Read at every look (the watcher's 5 s): a new lease is covered at the next.  No address: nothing to drop
+SELF_JUMP="INPUT -i $WLAN -p udp -m udp --sport $PLUGIN_PORTS -j hassmic_self"
+own4() {
+    a=
+    while read -r x y z; do
+        case "$x" in
+            "|--") a=$y;;
+            /32) [ "$y $z" = "host LOCAL" ] && case $a in 127.*|"") ;; *) echo "$a";; esac;;
+        esac
+    done < /proc/net/fib_trie 2>/dev/null | sort -u
+}
+rules_self() { for a in $(own4); do echo "-A hassmic_self -s $a/32 -j DROP"; done; }
 
 # Stock's rules that the satellite cannot do without, in the same wording.  firewall.sh loads them at sys.boot_completed
 # (INPUT and OUTPUT policy DROP, then these among a hundred others), but it calls iptables without -w, and a call that
@@ -91,11 +296,37 @@ keep() {
             case $d in 224.*|255.*) continue;; esac
             echo "-A INPUT -s $d -i $WLAN -p icmp -m icmp --icmp-type 8 -j ACCEPT"
         done
+        kiosk_ports | while read -r r; do echo "-A $r"; done                # with the app installed (kiosk_state)
         if [ -n "$ADB" ]; then echo "-A $ADB_IN"; fi                       # only while adb over Wi-Fi is open (adb_gate)
+        # what this model's stock lacks (device.conf FW_KEEP, rules separated by ";"): checkers has no firewall.sh, and
+        # nothing else admits the DHCP server's answers once INPUT drops (they come to a broadcast, not as a reply)
+        [ -z "$FW_KEEP" ] || echo "$FW_KEEP" | tr ';' '\n' | while read -r r; do [ -n "$r" ] && echo "-A $r"; done
         if [ -n "$KIOSK" ]; then echo "-A $KIOSK_IN"; fi                   # only in Kiosk Satellite mode (kiosk_state)
+        # Thread: NAT64's IPv4 (main.sh radio_nat64: OpenThread's translator out of ot0, the Echo's MASQUERADE) is
+        # forwarded between ot0 and the Wi-Fi, FORWARD's policy dropping the rest; stock's firewall.sh has the two.
+        # (TREL and the border agent over IPv4 are in 16384:32767 above.)
+        if [ -n "$THREAD" ]; then
+            echo "-A FORWARD -i ot0 -j ACCEPT"
+            echo "-A FORWARD -o ot0 -j ACCEPT"
+        fi
     else
         echo "-A INPUT -p icmpv6 -j ACCEPT"                                # neighbour discovery: no IPv6 without it
         echo "-A INPUT -i $WLAN -p udp -m udp --dport 546 -j ACCEPT"       # DHCPv6
+        # Thread (main.sh radio_watch, radio=thread in state/config): stock's firewall.sh has these for its own border
+        # router (ot0 in and out, forwarding between the Thread network and the Wi-Fi both ways: Home Assistant's Matter
+        # server reaches the devices through the border router, and they it), and the border router's mDNS on IPv6:
+        # its advertising proxy answers for the Thread devices' services there (OpenThread's own mDNS, 5353)
+        if [ -n "$THREAD" ]; then
+            echo "-A INPUT -i ot0 -j ACCEPT"
+            echo "-A OUTPUT -o ot0 -j ACCEPT"
+            echo "-A FORWARD -i ot0 -j ACCEPT"
+            echo "-A FORWARD -o ot0 -j ACCEPT"
+            echo "-A INPUT -i $WLAN -p udp -m udp --dport 5353 -j ACCEPT"
+            # TREL: Thread over the Wi-Fi between border routers (otbr-build.sh fixes its port, 28936)
+            echo "-A INPUT -i $WLAN -p udp -m udp --dport 28936 -j ACCEPT"
+            # the border agent (MeshCoP: a phone's Thread app, commissioners) and its ephemeral key (otbr-build.sh)
+            echo "-A INPUT -i $WLAN -p udp -m udp --dport 28937:28938 -j ACCEPT"
+        fi
     fi
 }
 # Those of them that the listing $2 ("iptables -S") does not have
@@ -119,6 +350,7 @@ missing() { keep $1 | while read -r r; do case "$NL$2$NL" in *"$NL$r$NL"*) ;; *)
 HCONF=/data/local/hassmic/hassmic.conf
 ADB_REQ=/data/local/hassmic/state/adb-request
 ADB_OPEN=/data/local/hassmic/adb-open
+ADB_REQ_TAKEN=/data/local/hassmic/adb-request.taken
 ADB_SECS=1800
 ADB_IN="INPUT -p tcp -m tcp --dport 5555 -j ACCEPT"          # stock's rule, as "iptables -S" prints it
 up() { read -r upt _ < /proc/uptime; echo ${upt%.*}; }
@@ -129,27 +361,39 @@ adb_state() {
     u=$(getprop hassmic.adb.until)
     if [ "${u:-0}" -gt "$(up)" ] 2>/dev/null; then ADB=1; ADB_WHY="asked for through hassmic, $(( (u - $(up) + 59) / 60 )) min left"; fi
 }
+# a socket listening on port 5555 (hex 15B3, state 0A), IPv4 or IPv6; no awk on the Echo
+adb_listening() { grep -qE '^ *[0-9]+: [0-9A-F]+:15B3 [0-9A-F]+:0000 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null; }
 # Take a request, then make adbd what it has to be.  True if that changed (the rules then have to follow).
 adb_gate() {
     req=; got=
-    if [ -f $ADB_REQ ] && [ ! -L $ADB_REQ ]; then
-        got=1; read -r req < $ADB_REQ
+    # taken into root's folder before it is read (a rename moves a link as a link: no FIFO that holds this loop), and
+    # only a plain file with one name, as main.sh's take()
+    rm -rf $ADB_REQ_TAKEN 2>/dev/null
+    if { [ -e $ADB_REQ ] || [ -L $ADB_REQ ]; } && mv -f $ADB_REQ $ADB_REQ_TAKEN 2>/dev/null &&
+            [ -f $ADB_REQ_TAKEN ] && [ ! -L $ADB_REQ_TAKEN ] && set -- $(ls -ld $ADB_REQ_TAKEN 2>/dev/null) && [ "$2" = 1 ]; then
+        got=1; read -r req < $ADB_REQ_TAKEN
         if [ "$req" = 1 ]; then setprop hassmic.adb.until $(($(up) + ADB_SECS)); else setprop hassmic.adb.until 0; fi
     fi
     adb_state
     port=$(getprop service.adb.tcp.port); changed=1
-    # an adbd that stock has not started is left that way; it reads the port if it ever starts
-    run=; [ "$(getprop init.svc.adbd)" = running ] && run="setprop ctl.restart adbd"
+    # an adbd that stock has not started is left that way; it reads the port if it ever starts.  The restart itself is
+    # apply's, after the rules (see there).
+    run=; [ "$(getprop init.svc.adbd)" = running ] && run=1
     if [ -n "$ADB" ] && [ "$port" != 5555 ]; then
-        setprop service.adb.tcp.port 5555; $run; changed=0
+        setprop service.adb.tcp.port 5555; ADB_RESTART=$run; changed=0
         echo "adb over Wi-Fi OPEN: a root shell for everyone on the network, no password ($ADB_WHY)"
     elif [ -z "$ADB" ] && [ "$port" = 5555 ]; then
-        setprop service.adb.tcp.port 0; $run; changed=0
+        setprop service.adb.tcp.port 0; ADB_RESTART=$run; changed=0
         echo "adb over Wi-Fi closed, USB only (uptime $(up)s)"
+    elif [ -z "$ADB" ] && [ -n "$run" ] && adb_listening; then
+        # the port says closed and adbd still listens: a restart that never came (apply's runs after its caller ended,
+        # and something may kill it first).  The rules drop 5555 meanwhile.
+        ADB_RESTART=1; changed=0
+        echo "adbd still listened on 5555 with adb over Wi-Fi closed: restarted"
     fi
-    # the answer hassmic reads, then the request: gone means answered
+    # the answer hassmic reads; the request is gone already (taken above, a few ms before: hassmic looks every 2 s)
     if [ -n "$ADB" ]; then [ -f $ADB_OPEN ] || : > $ADB_OPEN; else rm -f $ADB_OPEN; fi
-    [ -z "$got" ] || rm -f $ADB_REQ
+    [ -z "$got" ] || rm -f $ADB_REQ_TAKEN
     return $changed
 }
 
@@ -166,12 +410,24 @@ load_once() {
     all=$($1 -w -S 2>/dev/null)
     in=$(
         echo "*filter"; echo ":INPUT DROP [0:0]"; echo ":hassmic_out - [0:0]"
+        [ $1 = iptables ] && echo ":hassmic_in - [0:0]" && echo ":hassmic_self - [0:0]"
         rules $1
         echo "$all" | while read -r r; do [ "$r" = "-A OUTPUT -j hassmic_out" ] && echo "-D OUTPUT -j hassmic_out"; done
         echo "-I OUTPUT 1 -j hassmic_out"
+        if [ $1 = iptables ]; then
+            rules_in; rules_self
+            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $IN_TCP" ] && echo "-D $IN_TCP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"
+                [ "$r" = "-A $IN_PTP" ] && echo "-D $IN_PTP"; [ "$r" = "-A $PTP_OK" ] && echo "-D $PTP_OK"; done
+            echo "-I INPUT 1 ${PTP_OK#INPUT }"
+            echo "-I INPUT 1 ${IN_PTP#INPUT }"
+            echo "-I INPUT 1 ${IN_TCP#INPUT }"
+            echo "-I INPUT 1 ${IN_JUMP#INPUT }"
+            echo "-I INPUT 1 ${SELF_JUMP#INPUT }"         # (first of all: then the plugins' ports' chain)
+        fi
         missing $1 "$all"
         [ -n "$ADB" ] || echo "$all" | while read -r r; do [ "$r" = "-A $ADB_IN" ] && echo "-D $ADB_IN"; done
         [ -n "$KIOSK" ] || echo "$all" | while read -r r; do [ "$r" = "-A $KIOSK_IN" ] && echo "-D $KIOSK_IN"; done
+        kiosk_stale "$all" | while read -r r; do echo "-D $r"; done
         echo COMMIT
     )
     echo "$in" | $1-restore -w --noflush
@@ -183,6 +439,8 @@ load_each() {
     $1 -w -F hassmic_out
     rules $1 | while read -r r; do
         $1 -w $r || case "$r" in
+            "-A hassmic_out -m owner --uid-owner $KSUID -j RETURN") echo "!! Kiosk Satellite limited to local addresses ($1)";;
+            "-A hassmic_out -m owner --uid-owner "69??" -j DROP") echo "!! plugins' users not shut out ($1): the sandbox alone holds them";;
             *uid-owner*) echo "!! OTA GUARD NOT ACTIVE ($1): take the Echo offline";;
             *gid-owner*) echo "!! hassmic limited to local addresses ($1)";;
             *) echo "!! rule not loaded ($1): $r";;
@@ -190,33 +448,67 @@ load_each() {
     done
     while $1 -w -D OUTPUT -j hassmic_out 2>/dev/null; do :; done
     $1 -w -I OUTPUT 1 -j hassmic_out
+    if [ $1 = iptables ]; then
+        $1 -w -N hassmic_in 2>/dev/null
+        $1 -w -F hassmic_in
+        rules_in | while read -r r; do $1 -w $r || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"; done
+        # (PTP's ACCEPT only behind its jump: without the jump, nothing of 319 and 320 is let in at all)
+        while $1 -w -D $PTP_OK 2>/dev/null; do :; done
+        while $1 -w -D $IN_PTP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_PTP#INPUT } && { $1 -w -I INPUT 2 ${PTP_OK#INPUT } || echo "!! PTP's ports not admitted ($1): net.ptp's plugin hears nothing"; } \
+            || echo "!! PTP's ports not admitted ($1): net.ptp's plugin hears nothing"
+        while $1 -w -D $IN_TCP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_TCP#INPUT } || echo "!! plugins' TCP ports admitted from anywhere ($1): the socket's own filter and hassmic's look hold them"
+        while $1 -w -D $IN_JUMP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_JUMP#INPUT } || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"
+        $1 -w -N hassmic_self 2>/dev/null
+        $1 -w -F hassmic_self
+        rules_self | while read -r r; do $1 -w $r || echo "!! a plugin's search reaches the Echo's own sockets ($1)"; done
+        while $1 -w -D $SELF_JUMP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${SELF_JUMP#INPUT } || echo "!! a plugin's search reaches the Echo's own sockets ($1)"
+    fi
     missing $1 "$($1 -w -S)" | while read -r r; do $1 -w $r || echo "!! rule not loaded ($1): $r"; done
     [ -n "$ADB" ] || while $1 -w -D $ADB_IN 2>/dev/null; do :; done
     [ -n "$KIOSK" ] || while $1 -w -D $KIOSK_IN 2>/dev/null; do :; done
+    kiosk_stale "$($1 -w -S)" | while read -r r; do while $1 -w -D $r 2>/dev/null; do :; done; done
     $1 -w -P INPUT DROP
 }
 load() { load_once $1 2>/dev/null || load_once $1 || { echo "!! $1-restore failed twice: loading rule by rule"; load_each $1; }; }
 apply() {
     DNS=$(resolvers); kiosk_state
+    [ -z "$KSSDP_BY" ] || echo "Kiosk Satellite's DLNA renderer: UDP 1900 not admitted, uid$KSSDP_BY listens there too"
     load iptables
     if [ -n "$HAVE6" ]; then load ip6tables; else v6off; fi
+    # adbd last, and a second later in the background: its restart ends every adb shell, the one running this script
+    # too.  Stock opens port 5555 at every boot, so the first run over adb after a boot (setup.sh's lock-down step)
+    # closes it, and restarting adbd at once ended that run with exit 255 before a single rule was loaded (issue #49).
+    # HUP ignored: the restart must happen once the port is set.  If it does not all the same, adbd listens on 5555
+    # while the property says 0: adb_gate's next run (the watcher's, 5 s) sees the listener and restarts it.
+    [ -z "$ADB_RESTART" ] || { ADB_RESTART=; ( trap '' HUP; sleep 1; setprop ctl.restart adbd ) < /dev/null > /dev/null 2>&1 & }
 }
 
 # What is wrong with the rules, in words, and false; nothing and true when all is as it has to be.  Three listings per
-# table and hardly another process (this runs every 5 s): every rule of the chain and their order, the jump to it
-# first in OUTPUT, INPUT policy DROP, each of stock's rules we need, the adb port not admitted unless it is open, nor
-# Kiosk Satellite's unless in that mode; without ip6tables, IPv6 off on every interface.
+# table (five for IPv4) and hardly another process (this runs every 5 s): every rule of the chain and their order, the
+# jump to it first in OUTPUT, the chain for what a plugin's port sends the Echo itself and the plugins' ports' chain with their jumps first in INPUT, INPUT policy DROP, each of stock's rules we need, the adb port not admitted unless it is open, nor
+# 2330 unless in Kiosk Satellite mode, nor a port of the app's that is not wanted now; without ip6tables, IPv6 off on every interface.
 wrong() {
     kiosk_state
     for t in iptables ${HAVE6:+ip6tables}; do
         [ "$($t -w -S hassmic_out 2>/dev/null)" = "-N hassmic_out$NL$(rules $t)" ] || { echo "$t: hassmic_out is not as loaded"; return 1; }
         o=$($t -w -S OUTPUT 2>/dev/null)                   # policy line, then its rules (cutting them out of the whole
         case "${o#*"$NL"}$NL" in "-A OUTPUT -j hassmic_out$NL"*) ;; *) echo "$t: hassmic_out is not first in OUTPUT"; return 1;; esac   # listing took mksh 0.9 s)
+        if [ $t = iptables ]; then
+            [ "$($t -w -S hassmic_in 2>/dev/null)" = "-N hassmic_in$NL$(rules_in)" ] || { echo "$t: hassmic_in is not as loaded"; return 1; }
+            [ "$($t -w -S hassmic_self 2>/dev/null)" = "$(echo "-N hassmic_self"; rules_self)" ] || { echo "$t: hassmic_self is not as loaded (the Echo's address)"; return 1; }
+            o=$($t -w -S INPUT 2>/dev/null)
+            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL-A $IN_TCP$NL-A $IN_PTP$NL-A $PTP_OK$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports, PTP's)"; return 1;; esac
+        fi
         all=$($t -w -S 2>/dev/null)
         case "$NL$all" in *"$NL-P INPUT DROP$NL"*) ;; *) echo "$t: INPUT policy is not DROP"; return 1;; esac
         m=$(missing $t "$all"); [ -z "$m" ] || { echo "$t: missing:" $m; return 1; }
         [ -n "$ADB" ] || case "$NL$all$NL" in *"$NL-A $ADB_IN$NL"*) echo "$t: port 5555 (adb) admitted"; return 1;; esac
         [ -n "$KIOSK" ] || case "$NL$all$NL" in *"$NL-A $KIOSK_IN$NL"*) echo "$t: port 2330 (Kiosk Satellite) admitted"; return 1;; esac
+        s=$(kiosk_stale "$all"); [ -z "$s" ] || { echo "$t: Kiosk Satellite's ports admitted, not wanted now:" $(echo "$s" | sed 's/.*--dport \([0-9]*\).*/\1/' | sort -u); return 1; }
     done
     [ -n "$HAVE6" ] || for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do
         v=; { read v < $f; } 2>/dev/null; [ "$v" = 1 ] || { echo "IPv6 is on (${f%/*})"; return 1; }
@@ -246,7 +538,8 @@ fi
 # Everything that phones home.  mixer, shmd, ledcontroller, acebuttond, netmgrd, wifisvc stay.
 # perfmonitord stays too: every new micAsr stream makes the mixer connect to it over AIPC and wait up to 20 s for it
 # before opening the mic, so without it each hassmic (re)start was 20 s deaf.  Anything it sends out is dropped by the egress lock.
-for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND $CLOUD_SERVICES; do stop $s 2>/dev/null; done
+# MEMGUARD_SERVICES: Amazon's memory guardrail where it kills what we need (device.conf: the Android models' system_server).
+for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND $CLOUD_SERVICES $MEMGUARD_SERVICES; do stop $s 2>/dev/null; done
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 0
 [ "$1" = services ] && exit 0
 echo "egress limited to local addresses$([ -n "$HAVE6" ] || echo ", IPv6 off (no ip6tables)")"; iptables -w -S hassmic_out

@@ -9,7 +9,7 @@ from aioesphomeapi.model import UpdateInfo, UpdateState, UpdateCommand
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-from webclient import Browser
+from webclient import wait_port, Browser
 PORT, GH_PORT, WEB = 16963, 16964, 16965
 OTATOOL = f"{ROOT}/build/otatool-host"              # the Echo's, for root's installer
 PCTOOL = [sys.executable, f"{ROOT}/scripts/otatool.py"]    # the PC's, as CI signs releases
@@ -60,7 +60,8 @@ def release(tag, pre, body):
 
 
 def installer(state, pub, stop):
-    """main.sh's ota_watch, once per request: verify against the release key, unpack, answer"""
+    """main.sh's ota_watch, once per request: verify against the release key, unpack, answer (as an older main.sh:
+    no "nonce" line under it, which hassmic takes as before; tests/fake_plugins_update.py's echoes it)"""
     ota = os.path.join(state, "ota"); n = 0
     while not stop.is_set():
         if os.path.exists(os.path.join(ota, "request")):
@@ -103,7 +104,7 @@ async def main():
                HASSMIC_UPDATE_DOWNLOAD=f"http://127.0.0.1:{GH_PORT}/dl")
     start = lambda: subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(PORT), "-n", "Echo Dot", "-L", "-W", str(WEB)], env=env,
                                      stderr=open(os.path.join(tmp, "log"), "a"))
-    proc = start(); await asyncio.sleep(0.5)
+    proc = start(); wait_port(PORT, WEB)
     try:
         cli = APIClient("127.0.0.1", PORT, None); await cli.connect(login=True)
         ents, _ = await cli.list_entities_services(); by = {e.object_id: e for e in ents}
@@ -140,6 +141,12 @@ async def main():
         r = page.set(online_updates="beta")
         check(chan() == "off" and r.get("github_unreachable") and "GitHub cannot be reached" in r.get("errors", ""),
               f"GitHub not reachable: stays off, the page is told why: {r}")
+        r = page.set(online_updates="Beta")                 # a hand-edited import: the settings take any case
+        check(chan() == "off" and r.get("github_unreachable"), f"the same in capitals: stays off as well (it went on unchecked): {r}")
+        # settings_apply_text reads a line's first 199 bytes (SETTINGS_LINE_MAX): padded so that "beta" ends there, the
+        # gate read "betaxxxxxxxxxx" and let it through, the settings "beta"
+        r = page.set(**{" " * 180 + "online_updates": "beta" + "x" * 10})
+        check(chan() == "off" and r.get("github_unreachable"), f"a line padded past what the settings read of it: stays off as well: {r}")
         r = page.set(wake_sound="on", online_updates="release")
         check(chan() == "off" and r.get("applied") == 1 and r.get("github_unreachable"), f"import with GitHub out of reach: the rest applied: {r}")
         check("online_updates=off" in open(os.path.join(state, "config")).read() or "online_updates" not in open(os.path.join(state, "config")).read(),

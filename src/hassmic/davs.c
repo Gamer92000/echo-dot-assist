@@ -23,16 +23,17 @@
  * as a device under this satellite's name.  Deregistering a *stock* Echo factory-resets it; as a satellite nothing of
  * Amazon's listens for that, and the egress lock keeps the daemons from reaching Amazon anyway.
  */
+#include "logread.h"
 #include "davs.h"
 #include "artifacts.h"
 #include "core.h"
 #include "dha.h"
 #include "hash.h"
 #include "net.h"
+#include "http.h"
 #include "wake.h"
 #include "statefile.h"
 #include <ctype.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -71,6 +72,10 @@ static char busy_what[64], error_text[256], done_id[80];     /* lk */
 static int progress_pct;                                     /* lk */
 static char access_token[2048], refresh_token[2048];         /* lk: the account's device credentials */
 static long long access_until;                               /* lk: unix s */
+/* lk: artifact ids Amazon refuses to this device type, " id id " (the Echo Show 5 gets no whisper model: HTTP 403
+ * "Request not allowlisted for device Type A4ZP7ZC4PI6TO ..."), so the page stops offering what cannot arrive.  Kept
+ * with the tokens; a logout keeps it until the restart, since it is the model's and not the account's */
+static char refused[200] = " ";
 
 /* this Echo's own identity, read once */
 static char idme_serial[64], idme_type[24], idme_mac[32], idme_secret[32];
@@ -92,99 +97,46 @@ static void say_err(const char *fmt, ...)                     /* lk held */
     va_end(ap);
 }
 
-/* ---------------------------------------------------------------- libcurl, from the firmware (update.c has the GETs) */
-
-enum { OPT_WRITEDATA = 10001, OPT_URL = 10002, OPT_POSTFIELDS = 10015, OPT_USERAGENT = 10018, OPT_HTTPHEADER = 10023,
-       OPT_POSTFIELDSIZE = 60, OPT_TIMEOUT = 13, OPT_LOW_SPEED_LIMIT = 19, OPT_LOW_SPEED_TIME = 20, OPT_NOPROGRESS = 43,
-       OPT_FAILONERROR = 45, OPT_FOLLOWLOCATION = 52, OPT_MAXREDIRS = 68, OPT_CONNECTTIMEOUT = 78, OPT_NOSIGNAL = 99,
-       OPT_OPENSOCKETFUNCTION = 20163, OPT_OPENSOCKETDATA = 10164, OPT_PROTOCOLS = 181, OPT_REDIR_PROTOCOLS = 182,
-       OPT_WRITEFUNCTION = 20011, OPT_XFERINFODATA = 10057, OPT_XFERINFOFUNCTION = 20219,
-       INFO_RESPONSE_CODE = 0x200002, PROTO_HTTP_S = 1 | 2 };
-struct curl_sockaddr { int family, socktype, protocol; unsigned addrlen; };
-struct curl_slist;
-
-static struct {
-    struct curl_slist *(*slist_append)(struct curl_slist *, const char *);
-    void *(*init)(void);
-    int (*setopt)(void *, int, ...);
-    int (*perform)(void *);
-    void (*cleanup)(void *);
-    int (*getinfo)(void *, int, ...);
-    const char *(*strerror)(int);
-} curl;
-
-static int curl_load(void)
-{
-    static int done, ok; void *h;
-    if (done) return ok;
-    done = 1;
-    if (!(h = dlopen("libcurl.so", RTLD_NOW)) && !(h = dlopen("libcurl.so.4", RTLD_NOW)))
-    {
-        fprintf(stderr, "davs: no libcurl (%s)\n", dlerror());
-        return 0;
-    }
-    curl.slist_append = (struct curl_slist *(*)(struct curl_slist *, const char *))dlsym(h, "curl_slist_append");
-    curl.init = (void *(*)(void))dlsym(h, "curl_easy_init");
-    curl.setopt = (int (*)(void *, int, ...))dlsym(h, "curl_easy_setopt");
-    curl.perform = (int (*)(void *))dlsym(h, "curl_easy_perform");
-    curl.cleanup = (void (*)(void *))dlsym(h, "curl_easy_cleanup");
-    curl.getinfo = (int (*)(void *, int, ...))dlsym(h, "curl_easy_getinfo");
-    curl.strerror = (const char *(*)(int))dlsym(h, "curl_easy_strerror");
-    return ok = curl.slist_append && curl.init && curl.setopt && curl.perform && curl.cleanup && curl.getinfo
-             && curl.strerror;
-}
-
-static int on_socket(void *arg, int purpose, struct curl_sockaddr *a)
-{
-    (void)arg; (void)purpose;
-    return net_socket(a->family, a->socktype, a->protocol);   /* the egress lock lets this group out */
-}
+/* ---------------------------------------------------------------- the requests (http.c) */
 
 struct sink { char *p; size_t n, cap; };
 
-static size_t on_data(char *d, size_t size, size_t n, void *arg)
+static int on_data(void *arg, const void *d, size_t n)
 {
-    struct sink *o = arg; size_t len = size * n;
-    if (o->n + len > o->cap) len = o->cap - o->n;
+    struct sink *o = arg; size_t len = n;
+    if (o->n + len > o->cap) len = o->cap - o->n;       /* (the rest dropped: the answers we read are small) */
     memcpy(o->p + o->n, d, len); o->n += len;
-    return size * n;
-}
-
-static int on_progress(void *arg, int64_t total, int64_t now, int64_t ut, int64_t un)
-{
-    (void)arg; (void)ut; (void)un;
-    if (total <= 0) return 0;
-    pthread_mutex_lock(&lk);
-    progress_pct = (int)(100 * now / total);
-    pthread_mutex_unlock(&lk);
     return 0;
 }
 
 /* the downloads land in a file, not in memory: 24 MB and more */
-struct file_sink { FILE *f; long long n; int over; char full[160]; };
+struct file_sink { FILE *f; long long n, total; int over; char full[160]; };
 
-static size_t on_file(char *d, size_t size, size_t n, void *arg)
+static int on_file_head(void *arg, int status, long long length) { struct file_sink *o = arg; (void)status; o->total = length; return 0; }
+
+static int on_file(void *arg, const void *d, size_t len)
 {
     struct file_sink *o = arg;
-    size_t len = size * n;
-    if (o->n + (long long)len > MAX_TARB) { o->over = 1; return 0; }   /* stops the transfer */
-    if (art_room((long long)len, o->full, sizeof o->full)) return 0;   /* /data full would stop state/ writes too */
+    if (o->n + (long long)len > MAX_TARB) { o->over = 1; return 1; }   /* stops the transfer */
+    if (art_room((long long)len, o->full, sizeof o->full)) return 1;   /* /data full would stop state/ writes too */
     size_t w = fwrite(d, 1, len, o->f);
     o->n += (long long)w;
-    return w;
+    if (w != len) return 1;
+    if (o->total > 0) {
+        pthread_mutex_lock(&lk);
+        progress_pct = (int)(100 * o->n / o->total);
+        pthread_mutex_unlock(&lk);
+    }
+    return 0;
 }
 
-static void curl_common(void *h)
+/* What every request to Amazon has: HTTPS (a redirect to HTTPS only), its certificate checked, 3 redirects, no
+ * failure on an error's status (the answers' bodies say more than their codes), 20 s to connect */
+static void common(struct http *r, const char *url)
 {
-    curl.setopt(h, OPT_USERAGENT, "hassmic");
-    curl.setopt(h, OPT_PROTOCOLS, (long)PROTO_HTTP_S); curl.setopt(h, OPT_REDIR_PROTOCOLS, (long)PROTO_HTTP_S);
-    curl.setopt(h, OPT_FOLLOWLOCATION, 1L); curl.setopt(h, OPT_MAXREDIRS, 3L);
-    curl.setopt(h, OPT_FAILONERROR, 0L);                       /* the answers' bodies say more than their codes */
-    curl.setopt(h, OPT_NOSIGNAL, 1L);
-    curl.setopt(h, OPT_CONNECTTIMEOUT, 20L);
-    curl.setopt(h, OPT_OPENSOCKETFUNCTION, on_socket); curl.setopt(h, OPT_OPENSOCKETDATA, NULL);
-    curl.setopt(h, OPT_XFERINFOFUNCTION, on_progress); curl.setopt(h, OPT_XFERINFODATA, NULL);
-    curl.setopt(h, OPT_NOPROGRESS, 0L);
+    r->url = url; r->agent = "hassmic"; r->verify = 1;
+    r->redirects = 3; r->redirect_https = 1;
+    r->connect_s = 20;
 }
 
 /* one request.  BODY ("" = GET) is JSON; TOKEN and SST_HD ("" if none) become headers.  The answer lands in OUT (a
@@ -192,42 +144,33 @@ static void curl_common(void *h)
 static int request(const char *url, const char *body, const char *token, const char *sst_hd,
                    struct sink *out, long *code, char *err, size_t errsz)
 {
-    struct curl_slist *hdr = NULL;
-    static char post[8192];                    /* POSTFIELDS is not copied: the body must outlive setopt until perform */
-    void *h; size_t blen = strlen(body);
+    static char auth[2100], domain[240], sst[1300];
+    const char *hdr[6]; int nh = 0; size_t blen = strlen(body); char why[300];
+    struct http r = { 0 };
     *code = 0;
     out->n = 0;
     if (out->p) out->p[0] = 0;
-    if (!curl_load() || !(h = curl.init())) { snprintf(err, errsz, "no libcurl on this device"); return -1; }
-    curl.setopt(h, OPT_URL, url);
-    curl_common(h);
-    curl.setopt(h, OPT_TIMEOUT, 60L);
-    curl.setopt(h, OPT_LOW_SPEED_LIMIT, 256L); curl.setopt(h, OPT_LOW_SPEED_TIME, 30L);
-    hdr = curl.slist_append(hdr, "Content-Type: application/json");
-    hdr = curl.slist_append(hdr, "Accept-Language: en-US");
-    if (*token) { char a[2100]; snprintf(a, sizeof a, "Authorization: Bearer %s", token); hdr = curl.slist_append(hdr, a); }
+    if (blen >= 8192) { snprintf(err, errsz, "request too long"); return -1; }
+    common(&r, url);
+    r.total_s = 60; r.low_s = 30; r.low_bytes = 256;
+    hdr[nh++] = "Content-Type: application/json";
+    hdr[nh++] = "Accept-Language: en-US";
+    if (*token) { snprintf(auth, sizeof auth, "Authorization: Bearer %s", token); hdr[nh++] = auth; }
     {   /* the host, as MAP's connectivity manager sends it (secure-stream policy map_1p_post) */
-        char host[200], a[240];
+        char host[200];
         if (sscanf(url, "%*[^:]://%199[^/?]", host) != 1) host[0] = 0;
-        snprintf(a, sizeof a, "x-amzn-identity-auth-domain: %s", host);
-        hdr = curl.slist_append(hdr, a);
+        snprintf(domain, sizeof domain, "x-amzn-identity-auth-domain: %s", host);
+        hdr[nh++] = domain;
     }
-    if (*sst_hd) { char a[1300]; snprintf(a, sizeof a, "x-amzn-identity-secure-session-token: %s", sst_hd);
-                   hdr = curl.slist_append(hdr, a); }
-    curl.setopt(h, OPT_HTTPHEADER, hdr);
-    if (blen)
-    {
-        if (blen >= sizeof post) { curl.cleanup(h); snprintf(err, errsz, "request too long"); return -1; }
-        memcpy(post, body, blen + 1);
-        curl.setopt(h, OPT_POSTFIELDS, post);
-        curl.setopt(h, OPT_POSTFIELDSIZE, (long)blen);
-    }                                                          /* without POSTFIELDS the request is a GET */
-    curl.setopt(h, OPT_WRITEFUNCTION, on_data);
-    curl.setopt(h, OPT_WRITEDATA, out);
-    int rc = curl.perform(h);
-    curl.getinfo(h, INFO_RESPONSE_CODE, code);
-    curl.cleanup(h);
-    if (rc) { snprintf(err, errsz, "%s", curl.strerror(rc)); return -1; }
+    if (*sst_hd) { snprintf(sst, sizeof sst, "x-amzn-identity-secure-session-token: %s", sst_hd); hdr[nh++] = sst; }
+    hdr[nh] = NULL;
+    r.headers = hdr;
+    if (blen) { r.body = body; r.body_len = blen; }            /* without a body the request is a GET */
+    r.data = on_data; r.arg = out;
+    int rc = http_run(&r, why, sizeof why);
+    *code = r.status;
+    memset(auth, 0, sizeof auth); memset(sst, 0, sizeof sst);
+    if (rc) { snprintf(err, errsz, "%s", why); return -1; }
     if (out->p) out->p[out->n] = 0;                           /* n <= cap, and cap is one below the buffer's size */
     return 0;
 }
@@ -235,27 +178,23 @@ static int request(const char *url, const char *body, const char *token, const c
 /* GET URL into the file PATH (unlinked first; the caller unlinks it in the end).  0, or -1 with the reason in ERR. */
 static int download(const char *url, const char *path, long *code, char *err, size_t errsz)
 {
-    struct file_sink o = { 0, 0, 0, "" };
-    void *h; int rc; struct stat st;
+    struct file_sink o = { 0, 0, -1, 0, "" }; struct stat st; char why[240];
+    struct http r = { 0 };
     *code = 0;
-    if (!curl_load() || !(h = curl.init())) { snprintf(err, errsz, "no libcurl on this device"); return -1; }
-    if (!(o.f = fopen(path, "wb"))) { curl.cleanup(h); snprintf(err, errsz, "cannot write %.200s", path); return -1; }
-    curl.setopt(h, OPT_URL, url);
-    curl_common(h);
-    curl.setopt(h, OPT_TIMEOUT, 900L);                        /* 15 min: 12 MB over a slow link */
-    curl.setopt(h, OPT_LOW_SPEED_LIMIT, 512L); curl.setopt(h, OPT_LOW_SPEED_TIME, 60L);
-    curl.setopt(h, OPT_WRITEFUNCTION, on_file);
-    curl.setopt(h, OPT_WRITEDATA, &o);
-    rc = curl.perform(h);
-    curl.getinfo(h, INFO_RESPONSE_CODE, code);
-    curl.cleanup(h);
+    if (!(o.f = fopen(path, "wb"))) { snprintf(err, errsz, "cannot write %.200s", path); return -1; }
+    common(&r, url);
+    r.total_s = 900;                                           /* 15 min: 12 MB over a slow link */
+    r.low_s = 60; r.low_bytes = 512;
+    r.head = on_file_head; r.data = on_file; r.arg = &o;
+    int rc = http_run(&r, why, sizeof why);
+    *code = r.status;
     fclose(o.f);
     if (rc || o.over)
     {
         unlink(path);
         if (o.over) snprintf(err, errsz, "the download is bigger than %ld MB", MAX_TARB >> 20);
         else if (*o.full) snprintf(err, errsz, "%s", o.full);
-        else snprintf(err, errsz, "download failed: %s", curl.strerror(rc));
+        else snprintf(err, errsz, "download failed: %s", why);
         return -1;
     }
     if (*code != 200)
@@ -370,7 +309,7 @@ static void identity_read(void)
     idme_read("mac_sec", idme_secret, sizeof idme_secret);    /* 0400 system: only a root-run hassmic sees it */
     if (!*idme_serial) dha_serial(idme_serial, sizeof idme_serial);   /* no idme (a PC): the key's own serial */
     if (!*idme_type) fprintf(stderr, "davs: no device type (no idme): cannot register with Amazon\n");
-    else if ((dha_ok = !dha_jwt(idme_type, time(NULL), probe, sizeof probe, err, sizeof err)) == 0)
+    else if ((dha_ok = !dha_jwt(idme_type, idme_serial, time(NULL), probe, sizeof probe, err, sizeof err)) == 0)
         fprintf(stderr, "davs: no device attestation (%s)\n", err);
 }
 
@@ -383,6 +322,7 @@ static void tokens_save(void)                                 /* lk held */
     if (statefile_open(&s, p, 0600)) { fprintf(stderr, "davs: cannot write %s.tmp\n", p); return; }   /* 0600 from the start: tokens */
     fprintf(s.f, "domain %s\nname %s\nmarketplace %s\nrefresh %s\naccess %s\nexpires %lld\n",
             domain, device_name, marketplace, refresh_token, access_token, access_until);
+    if (refused[1]) fprintf(s.f, "refused%.*s\n", (int)strlen(refused) - 1, refused);
     if (statefile_commit(&s)) fprintf(stderr, "davs: cannot write %s\n", p);
 }
 
@@ -401,13 +341,34 @@ static void tokens_load(void)
         else if (!strcmp(k, "refresh")) snprintf(refresh_token, sizeof refresh_token, "%.2047s", v);
         else if (!strcmp(k, "access")) snprintf(access_token, sizeof access_token, "%.2047s", v);
         else if (!strcmp(k, "expires")) access_until = atoll(v);
+        else if (!strcmp(k, "refused")) snprintf(refused, sizeof refused, " %.*s ", (int)sizeof refused - 3, v);
     }
     fclose(f);
     if (*refresh_token)
     {
         state = D_ON;
-        fprintf(stderr, "davs: a registration is here (%s)\n", device_name[0] ? device_name : "unnamed");
+        log_private("davs: a registration is here (%s)", device_name[0] ? device_name : "unnamed");     /* (the name the account gave it) */
     }
+}
+
+/* lk held: whether Amazon refused artifact ID here; set or clear that (true if it changed: then save) */
+static int refused_has(const char *id)
+{
+    char k[90];
+    snprintf(k, sizeof k, " %s ", id);
+    return strstr(refused, k) != NULL;
+}
+
+static int refused_set(const char *id, int on)
+{
+    char k[90], *p;
+    size_t kl = (size_t)snprintf(k, sizeof k, " %s ", id) - 1;   /* without its trailing blank: refused keeps one */
+    p = strstr(refused, k);
+    if (on == (p != NULL)) return 0;
+    if (!on) { memmove(p, p + kl, strlen(p + kl) + 1); return 1; }
+    if (strlen(refused) + kl >= sizeof refused) return 0;
+    strcat(refused, k + 1);
+    return 1;
 }
 
 static void tokens_clear(void)                                /* lk held */
@@ -480,7 +441,7 @@ static void login_run(unsigned mine, const char *dom)
         state = *refresh_token ? D_ON : D_NONE;               /* an older registration survives a failed try */
         say_err("Amazon refused to start the login (HTTP %ld)", code);
         pthread_mutex_unlock(&lk);
-        fprintf(stderr, "davs: codepair: HTTP %ld %.120s %s\n", code, ans[0] ? ans : "", err);
+        log_private("davs: codepair: HTTP %ld %.120s %s", code, ans[0] ? ans : "", err);                /* (Amazon's answer may hold the code) */
         return;
     }
     if (json_find(ans, ans + strlen(ans), "secureSessionToken", sst, sizeof sst)) sst[sizeof sst - 1] = 0;
@@ -497,7 +458,7 @@ static void login_run(unsigned mine, const char *dom)
     code_until = until;
     snprintf(login_domain, sizeof login_domain, "%s", dom);
     pthread_mutex_unlock(&lk);
-    fprintf(stderr, "davs: login code %s shown, %lld s to enter it\n", pub_code, expires);
+    log_private("davs: login code %s shown, %lld s to enter it", pub_code, expires);                   /* (a live login code: a secret while it lasts) */
 
     while (time(NULL) < until)
     {
@@ -515,7 +476,7 @@ static void login_run(unsigned mine, const char *dom)
         if (abort) return;                                    /* a newer command takes over */
 
         char jwt[4096], jerr[160];                              /* drvV3: the certificate rides in it */
-        if (dha_jwt(idme_type, time(NULL), jwt, sizeof jwt, jerr, sizeof jerr))
+        if (dha_jwt(idme_type, idme_serial, time(NULL), jwt, sizeof jwt, jerr, sizeof jerr))
         {
             pthread_mutex_lock(&lk);
             state = *refresh_token ? D_ON : D_NONE;
@@ -560,7 +521,7 @@ static void login_run(unsigned mine, const char *dom)
                 error_text[0] = 0;
                 tokens_save();
                 pthread_mutex_unlock(&lk);
-                fprintf(stderr, "davs: registered as \"%s\"\n", device_name[0] ? device_name : "unnamed");
+                log_private("davs: registered as \"%s\"", device_name[0] ? device_name : "unnamed");
                 return;
             }
             fprintf(stderr, "davs: register answered 200 without tokens\n");
@@ -915,6 +876,12 @@ static void fetch_run(const char *key, const char *locale)
         pthread_mutex_lock(&lk);
         state = D_ON;
         if (code == 404) say_err("Amazon has no %s", what);
+        else if (code == 403 && strstr(ans, "not allowlisted"))
+        {   /* the device type's refusal, not the login's: logging in again changes nothing (issue #100) */
+            say_err("Amazon does not hand out %s to this model of Echo (device type %s): copy it from another Echo "
+                    "that has it (Copy models)", what, idme_type);
+            if (refused_set(id, 1)) tokens_save();
+        }
         else if (code == 401 || code == 403) say_err("the registration is not taken any more: log in again");
         else say_err("Amazon answered HTTP %ld to the %s request", code, what);
         pthread_mutex_unlock(&lk);
@@ -961,6 +928,7 @@ static void fetch_run(const char *key, const char *locale)
     state = D_ON;
     progress_pct = 100;
     snprintf(done_id, sizeof done_id, "%s", id);
+    if (refused_set(id, 0)) tokens_save();                    /* Amazon hands it out after all */
     pthread_mutex_unlock(&lk);
     fprintf(stderr, "davs: %s (%s) arrived whole, waits to be installed\n", what, id);
 }
@@ -1119,9 +1087,26 @@ size_t davs_status_json(char *out, size_t cap)
     if (left < 0) left = 0;
     n = (size_t)snprintf(out, cap, "{\"state\":\"%s\",\"dha\":%s,\"domain\":\"%s\",\"code\":\"%s\","
             "\"url\":\"https://www.amazon.%s/code\",\"left_s\":%lld,\"device\":\"%s\",\"busy\":\"%s\","
-            "\"progress\":%d,\"error\":\"%s\",\"done\":\"%s\"}",
+            "\"progress\":%d,\"error\":\"%s\",\"done\":\"%s\",\"refused\":[",
             names[state], dha_ok ? "true" : "false", dom, state == D_WAITING ? pub_code : "", dom,
             left, dn, w, progress_pct, e, di);
+    for (const char *p = refused + 1, *q; n < cap && (q = strchr(p, ' ')); p = q + 1)
+    {
+        char id[90], ej[180];
+        snprintf(id, sizeof id, "%.*s", (int)(q - p), p);
+        jesc(ej, sizeof ej, id);
+        n += (size_t)snprintf(out + n, cap - n, "%s\"%s\"", p == refused + 1 ? "" : ",", ej);
+    }
+    if (n < cap) n += (size_t)snprintf(out + n, cap - n, "]}");
     pthread_mutex_unlock(&lk);
     return n < cap ? n : cap - 1;
+}
+
+int davs_refused(const char *id)
+{
+    int r;
+    pthread_mutex_lock(&lk);
+    r = refused_has(id);
+    pthread_mutex_unlock(&lk);
+    return r;
 }

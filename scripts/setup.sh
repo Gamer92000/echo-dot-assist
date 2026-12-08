@@ -9,15 +9,27 @@
 #                 network install)
 #     --preset F  settings to start with: an export from another Echo's settings page (hassmic-settings.conf);
 #                 without it, the install step asks (Enter for none)
+# Windows (Git Bash), with GitHub's release build: any model once unlocked already (on adb, in Fire OS or TWRP; step by
+# step for beginners: docs/WINDOWS.md).
 # Only the Echo on USB is worked on, whatever else is on adb over Wi-Fi.  Keep the cable in to the end: the installed
 # Echo closes adb over Wi-Fi at its first boot.
 # The written instructions are the same steps: devices/<codename>/README.md.
 cd "$(dirname "$0")/.."
+# Nothing the setup runs gets the terminal as its stdin: every prompt reads /dev/tty, and live() hands it to the tools
+# that ask.  Issue #106, Git Bash (mintty and Windows Terminal): the prompts after adb shell calls (the drivers, the
+# Wi-Fi name) got no keys and ignored Ctrl-C until the window was closed, the ones before worked.  Likely why, not
+# reproduced: adb shell reads the stdin it is given, and the adb server, started by whichever adb call comes first,
+# keeps the handles it inherited.
+exec < /dev/null
 . scripts/lib/device.sh
 . scripts/lib/setup.sh
 . scripts/lib/build.sh
+# make splits paths at spaces (seen: a copy unpacked as "echo-dot-assist-checkers (1)", the build then wanted
+# "(1)/firmware/..."); pwd -P, as make's CURDIR: a link without spaces to such a folder does not help
+case $(pwd -P) in *[[:space:]]*) die "this folder's path has a space in it, which the build cannot handle: $(pwd -P)
+  move it (with firmware/, secrets/ and build/: the progress is kept) to a path without spaces and run it from there";; esac
 
-DRY= RESTART= PRESET= FROM= ROOTED_NOTE=
+DRY= RESTART= PRESET= FROM= ROOTED_NOTE= SCRATCH=
 while [ $# -gt 0 ]; do
     a=$1; shift
     case $a in
@@ -35,7 +47,6 @@ done
 
 bye() {
     [ -n "$TASK_PID" ] && kill $TASK_PID 2>/dev/null
-    [ -n "$TMP" ] && rm -rf "$TMP"
     [ -n "$TTY" ] && printf '\e[?25h\e[?7h\r\e[K'
     printf '\n  %sStopped. Run scripts/setup.sh%s again to go on from here.%s\n' "$DIM" "${DEVICE:+ $DEVICE}" "$N"
     exit 130
@@ -46,14 +57,30 @@ trap '[ -n "$TTY" ] && printf "\e[?25h\e[?7h"' EXIT
 # --- where it runs.  The unlocks talk to the Echo's bootrom and fastboot in the first second after power-up, through
 # timing-sensitive USB transfers: macOS failed in kamakiri's payload load ("status is 1d1a", forum, 2026-10-14), and USB
 # passed through to a VM or WSL re-enumerates too late or drops transfers.  sudo would look in root's ~/Downloads.
+# Windows (Git Bash, issue #49) for the rest: after the unlock it is all adb, and Google's adb works there.  Git Bash
+# turns arguments that look like paths into Windows paths for native programs, /data/local/... into C:/Program
+# Files/Git/data/local/... for adb.exe: MSYS_NO_PATHCONV keeps them as written.  A model's setup.sh may set
+# UNLOCK_WINDOWS when the Echo can be brought from stock to adb there (none does since 2026-11-09: firebreak, issue #60,
+# ran amonet on the Echo Dot 2 from the setup, and the unlocks are done by hand, scripts/lib/setup.sh unlock_thread).
+WINDOWS=
 case $(uname -s) in
 Linux) ;;
-*) die "This runs on Linux only, on the PC itself (not in a VM): the unlock needs direct USB access. A Linux live USB stick works." ;;
+MINGW*|MSYS*)
+    WINDOWS=1; export MSYS_NO_PATHCONV=1
+    # python.org's installer gives python (and py); python3 is often only the Store's stand-in, which fails
+    python3 -c '' 2>/dev/null || ! python -c '' 2>/dev/null || { python3() { python "$@"; }; export -f python3; }
+    ;;
+*) die "This runs on Linux only, on the PC itself (not in a VM): the unlock needs direct USB access. A Linux live USB stick works. (On Windows: Git Bash, for an Echo that is unlocked already.)" ;;
 esac
 [ "$(id -u)" = 0 ] && die "Run it as yourself, not as root or with sudo: it asks for sudo where it needs it, and looks for downloads in your ~/Downloads."
-virt=$(systemd-detect-virt --vm 2>/dev/null) || virt=
-command -v systemd-detect-virt >/dev/null || ! grep -qw hypervisor /proc/cpuinfo 2>/dev/null || virt=vm   # no systemd
-grep -qi microsoft /proc/version 2>/dev/null && virt=WSL
+# not on Windows: no systemd, and with Hyper-V or memory integrity on (Windows 11's default) the PC itself runs under a
+# hypervisor, so /proc/cpuinfo says so; the unlock does not run there anyway
+virt=
+[ -n "$WINDOWS" ] || {
+    virt=$(systemd-detect-virt --vm 2>/dev/null) || virt=
+    command -v systemd-detect-virt >/dev/null || ! grep -qw hypervisor /proc/cpuinfo 2>/dev/null || virt=vm   # no systemd
+    grep -qi microsoft /proc/version 2>/dev/null && virt=WSL
+}
 if [ -n "$virt" ] && [ -z "$DRY" ]; then
     warn "This PC is a virtual machine ($virt). Unlocking needs Linux on the PC itself: in a VM the Echo's bootrom drops off USB or answers too late."
     info "An Echo that is rooted already only needs adb, which works here. Otherwise use a Linux live USB stick on the PC."
@@ -94,6 +121,7 @@ STATE=$PWD/$OUT/setup.done LOG=$PWD/$OUT/setup.log
 touch $STATE
 # asked in the tools step; a rerun past it goes on as decided then
 [ -f $OUT/setup.build ] && build_mode_set "$(cat $OUT/setup.build)"
+[ -n "$WINDOWS" ] && build_mode_set prebuilt          # nothing else there (build_mode)
 [ -n "$DRY" ] && STATE=/dev/null LOG=/dev/null        # a dry run walks every step, and leaves the progress alone
 mapfile -t STEP_LIST < <(printf '%s\n' "$STEPS" | grep .)
 n=${#STEP_LIST[@]}
@@ -108,18 +136,35 @@ if [ -n "$FROM" ]; then
     mark_done "${ids[@]}"
 fi
 
+# --- Windows: an unlocked Echo on USB, or nothing to do here (scripts/lib/setup.sh, unlock_elsewhere), unless the
+# model's unlock runs there
+if [ -n "$WINDOWS" ] && [ -z "$UNLOCK_WINDOWS" ] && [ ! -s $STATE ] && [ -z "$DRY" ] && ! adb_is device 2>/dev/null && ! adb_is recovery 2>/dev/null; then
+    header 1 $n "${STEP_LIST[@]}"
+    unlock_elsewhere; exit 1
+fi
+
 # --- an Echo rooted already, by these steps before or some other way (issue #10): the unlock would reboot it into TWRP
-# and the firmware step wipe it, so offer to go straight on.  Only with the firmware this model's support is built for;
-# anything else needs the firmware step anyway.
+# and the firmware step wipe it, so offer to go straight on.  Only with a firmware hassmic may go onto (firmware_ok: the
+# pinned one, or the same stock libraries where nothing build-bound is flashed); anything else needs the firmware step
+# anyway, or, where there is none (athena), the person's answer before the install (firmware_accept).
 if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>/dev/null && [ "$(ashell id -u)" = 0 ]; then
     fwid=$(ashell getprop ro.build.display.id)
-    if [ "$fwid" = "$FIRMWARE_ID" ]; then
-        header 1 $n "${STEP_LIST[@]}"
-        ok "The $MODEL_NAME on USB is rooted already and runs $FIRMWARE_ID."
-        menu a "Keep it as it is: skip the unlock, firmware and root steps" "Start from scratch: unlock, wipe and reflash it"
-        [ "$a" = 0 ] && mark_done $ROOTED_SKIP rooted
+    # athena's setup has no firmware step: its zip patches the system in place, and nothing there wipes
+    if declare -F step_flash step_system | grep -q .; then
+        keep="skip the unlock, firmware and root steps" scratch="Start from scratch: unlock, wipe and reflash it"
+        wrongfw="the firmware step reflashes and wipes it"
     else
-        ROOTED_NOTE="The $MODEL_NAME on USB is rooted, but runs '$fwid', not $FIRMWARE_ID: the firmware step reflashes it."
+        keep="skip the unlock and root steps" scratch="Go through every step: a rooted Echo passes them, nothing is wiped"
+        wrongfw="no step here changes its firmware, and its stock libraries are not $FIRMWARE_ID's: the install asks before it goes on"
+    fi
+    if firmware_ok "$fwid"; then
+        header 1 $n "${STEP_LIST[@]}"
+        same=; [ "$fwid" = "$FIRMWARE_ID" ] || same=", with $FIRMWARE_ID's stock libraries"
+        ok "The $MODEL_NAME on USB is rooted already and runs $fwid$same."
+        menu a "Keep it as it is: $keep" "$scratch"
+        if [ "$a" = 0 ]; then mark_done $ROOTED_SKIP rooted; else SCRATCH=1; fi
+    else
+        ROOTED_NOTE="The $MODEL_NAME on USB is rooted, but runs '$fwid', not $FIRMWARE_ID: $wrongfw."
     fi
 fi
 
@@ -135,8 +180,12 @@ if [ ! -s $STATE ] && [ -z "$DRY" ]; then
     printf '\n'
     prompt a "Type yes to start:"
     [ "$a" = yes ] || { info "Nothing done."; exit 0; }
+    # only now: a progress file with anything in it skips the warning above
+    [ -z "$SCRATCH" ] || mark_done wipe
 fi
 
+# no udev rules on Windows: USB access there is a matter of the driver adb uses
+[ -n "$WINDOWS" ] && mark_done udev
 for ((i = 1; i <= n; i++)); do
     id=${STEP_LIST[i-1]%%|*}
     [[ " $DONE_IDS " == *" $id "* ]] && continue

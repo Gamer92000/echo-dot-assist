@@ -38,21 +38,46 @@ whole OS instead of keeping Amazon's audio front end).
 
 XDA thread with the full instructions: [UNLOCK][ROOT][TWRP][UNBRICK] Amazon Echo Dot 2nd gen (2016, biscuit)
 <https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/>. These files go into
-`firmware/biscuit/` (not in git):
+`firmware/biscuit/` (not in git); the unlock's and the root's own files (`boot-root.zip`) are the thread's: it says
+which, kept current with its procedure, and nothing here downloads or reads them.
+
+> **The older the Echo's firmware, the likelier the unlock works.** Every unlock uses a hole in Amazon's software,
+> and updates close such holes. Which versions still unlock is not tracked here (the XDA thread may know), and an
+> unlock that does not take can leave the Echo unusable. Never let the Echo update: do not set it up with the Alexa
+> app, and keep it off Wi-Fi until the install puts it there.
 
 | File | Source | sha256 |
 |---|---|---|
-| `amonet-biscuit-v2.0.0.zip` | the XDA thread | `98297293701082bc7272efe077f941c56fc7b6e1f27ef6f2e93b6e4c6fc7b62d` |
-| `boot-root.zip` | the XDA thread (byte-identical to donut's) | `de49cc88b27a8e77cf97cf0156bee50e4ddc0e116c41aaede06b494e38397be0` |
+| `magiskpolicy32` | `lib/armeabi-v7a/libmagiskpolicy.so` of `Magisk-v30.7.apk`, [Magisk v30.7](https://github.com/topjohnwu/Magisk/releases/tag/v30.7) (APK `e0d32d2123532860f97123d927b1bb86c4e08e6fd8a48bfc6b5bee0afae9ebd5`); `scripts/setup.sh` fetches it itself | `e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a` |
 | `update-kindle-biscuit_puffin-NS65741_user_8146_0013222531716.bin` | [FTVDB](https://ftvdb.com/echo/firmware/com.amazon.biscuit.android.os/8ca06ee4ef2806c974d2944b7fadd543-13222531716-fire-os-6574-1-ns65741-8146-2026-09-17/) | `90832e86498c5e803974c30359aea71c1129757be0ddc59d831a94b27f81487f` |
 
-The unlock is **one script**: unzip the package, run `./fastbrick.sh` (Linux), put the Echo into fastboot mode —
-unplug its power, reconnect while holding the **action button** (the one with the circle) until the ring shows a
-**green LED** (an Echo unlocked before shows a rainbow) — and type `YES` when the script asks. It runs the whole exploit (about a minute, the ring shows
-progress) and reboots the Echo into TWRP (white LED). **Do not interrupt it after the 10-second grace period — that
-can brick the device.** `amonet-biscuit` **v2.0.0 writes newer bootloaders and boots Fire OS 6** — the stream the
-pinned firmware belongs to (Fire OS 5 versions do not boot from v2.0.0 on). Flash `boot-root.zip` after every stock
-firmware flash: it gives root adb, as on donut.
+Use exactly this firmware version, also when the Echo already runs a newer one: hassmic works against its binaries,
+`scripts/setup.sh` only takes the file with this checksum (another version renamed to its name does not pass, issue
+#62), and `scripts/probe.sh` checks the Echo for it. Flashing it during the unlock replaces whatever the Echo ran before.
+
+Once, first: USB access without sudo (`scripts/setup.sh` does the same).
+
+```sh
+sudo cp scripts/51-echo-unlock.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+```
+
+Unlock the Echo **by hand, as the XDA thread says**, from its first post: which Echos it is for, its files, how to get
+the Echo ready and every command are there, kept up to date. R0rt1z2 asks (since kamakiri-donut v1.1.0) that the unlock
+is only ever run that way, never from an installer or a script, so this page does not repeat its steps and
+`scripts/setup.sh biscuit` (Linux) does not run them either: it names the thread, waits for Enter and then checks for
+TWRP on adb. **Stop once TWRP is running (white ring)**: the firmware is this project's step, and boot-root comes after
+it. Stuck, or the Echo does something the thread does not say? Ask in the thread, with what the Echo did, in your own
+words, and the tool's output or log as it is.
+
+Then flash the pinned firmware into both slots, as on donut (`scripts/setup.sh biscuit`, or
+[donut's README](../donut/README.md#1-unlock-flash-stock-firmware-root) by hand), and after it root by hand:
+`boot-root.zip` installed from TWRP as the thread says, after every stock firmware flash, until Fire OS has started with
+root adb (`adb shell id -u` says 0); the setup waits for Enter and checks.
+
+- From Windows (issue #60; for beginners step by step: [docs/WINDOWS.md](../../docs/WINDOWS.md)): an Echo unlocked
+  already, with the unlock and boot-root done as the thread says, on adb over USB; `scripts/setup.sh` in Git Bash does
+  the rest, as for every model. The guided setup no longer runs [firebreak](https://github.com/bboe/firebreak)
+  (2026-11-09): it ran amonet from the setup, and the unlocks are done by hand only.
 - No Magisk: this repo's daemon runs as the stock client's user; TWRP plus the system write is the whole root story.
 
 ## First contact (arrival checklist)
@@ -68,10 +93,12 @@ firmware flash: it gives root adb, as on donut.
 
 - Mute latch: the file is there and reads 0 with the mics on (2026-09-30); not yet read with the button lit, nor the
   ring and Home Assistant watched over a press with the build that reads it.
-- A spoken wake word and a spoken command with the current build (a simulated wake word runs the pipeline through Home
-  Assistant; the microphone stream is alive and hears the Echo's own wake sound).
-- A2DP with a phone and BLE pairing not tried on biscuit yet (the controller comes up; see the table). A phone paired
-  and played on the Echo 2 (radar), same MT8163 combo, 2026-10-10.
+- BLE pairing not tried on biscuit yet (the controller comes up; see the table).
+
+Answered (issue #106, 2026-11-02, build 2026.11.02.000053-beta): a spoken wake word and command reach Home Assistant
+with Amazon's engine ("Alexa", and "Echo" and "Ziggy" de-DE from the page's "Download from Amazon", through four
+Assist pipelines) and with microWakeWord ("Hey Jarvis" of ESPHome's collection, community models); a phone paired and
+played over A2DP; "Request and reply text" fills its sensors.
 
 `INSTALL=twrp-ab` and the policy patch (`magiskpolicy32` from donut's boot-root zip) worked unchanged on the first biscuit (2026-09-28):
 `scripts/install-system.sh` wrote `system_a`, the Echo booted into the satellite.

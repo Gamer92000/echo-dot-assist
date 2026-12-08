@@ -1,0 +1,20 @@
+# LISTEN: a sample and its packet, made by tools/mkplugmsg.py from sdk/messages.def (sdk/PROTOCOL.md, Test vectors)
+message LISTEN 130
+id 65666
+entry u8 171
+packet 8200000082000100ab
+case empty
+id 65666
+entry u8 0
+packet 820000008200010000
+case long
+id 65666
+entry u8 255
+packet 8200000082000100ff
+case full
+id 65666
+entry u8 1
+packet 820000008200010001
+refuse short 82000000820001
+refuse truncated 8200000082000100
+refuse trailing 8200000082000100ab00

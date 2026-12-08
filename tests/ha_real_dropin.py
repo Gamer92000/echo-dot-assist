@@ -23,7 +23,7 @@ every Echo of this build); HASSMIC_HA_REQUIRED=1 makes a skip a failure (CI)."""
 import asyncio, base64, json, os, shutil, signal, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HA_VERSION = "2026.10.1"
+HA_VERSION = "2026.12.0"
 HA_PY = os.environ.get("HASSMIC_HA_PYTHON") or os.path.join(ROOT, "build", "ha-venv", "bin", "python")
 OLD_REF = os.environ.get("HASSMIC_OLD_REF", "v2026.10.08.213741-beta")
 HA_PORT, ARB = 18123, 28996
@@ -70,6 +70,10 @@ def setup():
     req = os.path.join(venv, "requirements-integrations.txt")
     open(req, "w").write("\n".join(reqs) + "\n")
     subprocess.run([uv, "pip", "install", "--python", HA_PY, "-c", cons, "-r", req], check=True)
+    # uv leaves the bytecode to the first import: Home Assistant's first start took 18 s in CI (2 s here, compiled), in
+    # the test's own time.  Here it is 5 s on four cores, for every package of the venv; a file that does not compile
+    # only costs that time again
+    subprocess.run([HA_PY, "-m", "compileall", "-q", "-j0", os.path.dirname(os.path.dirname(cons))], stdout=subprocess.DEVNULL)
     print(f"Home Assistant {HA_VERSION} in {venv}, with {len(reqs)} requirements of its integrations")
 
 
@@ -314,6 +318,9 @@ async def run(tmp, old):
             check(r == "Ich verbinde mit Hall" and await until(lambda: _is(c, hsens, "connected"), 3),
                   f"German, the released build calling this one: {r!r} in {t:.2f} s")
             await hang_up(kd, ksens)
+            r, t = await c.say("drop it in the hall", od)        # speech to text's way of hearing "drop in"
+            check(r == "Calling Hall" and await until(lambda: _is(c, hsens, "connected"), 3), f"'drop it in the hall': {r!r}")
+            await hang_up(od, osens)
             r, t = await c.say("drop in office", od)
             check(r == "This is the Echo in Office", f"its own room: {r!r}")
 

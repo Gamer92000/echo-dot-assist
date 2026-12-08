@@ -2,9 +2,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
 #include <time.h>
 #include "board.h"
+#include "logread.h"
 #include "core.h"
+#include "plugin.h"
+#include "screen.h"
 #include "wyoming.h"
 
 #define TTS_RATE 22050      /* assumed when audio-start carries no rate */
@@ -59,13 +63,21 @@ static void handle(const struct wy_event *ev)
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
     else if (!strcmp(t, "describe")) send_info();
     else if (!strcmp(t, "run-satellite")) { fprintf(stderr, "satellite: running\n"); core_link(1, 1); }
-    else if (!strcmp(t, "pause-satellite")) core_link(1, 0);
-    else if (!strcmp(t, "detection")) core_set_state(LISTENING);
+    else if (!strcmp(t, "pause-satellite")) core_link_pause();
+    /* Home Assistant's wake word (-w remote): as ESPHome's WAKE_WORD_END, what the Echo does on one of its own (the
+     * sound, the ring, listening mode) and where a request begins, a plugin's copy with it (core_remote_wake).  Until
+     * a review of b294fa0 (M3) only the state: no copy under Wyoming, and the transcript went to the last request's
+     * number.  (With the wake word here no detection comes: the run starts at speech to text) */
+    else if (!strcmp(t, "detection")) { if (core_local_wake) core_set_state(LISTENING); else core_remote_wake(); }
     else if (!strcmp(t, "voice-stopped") || !strcmp(t, "transcript")) {
         if (!strcmp(t, "transcript")) {
             char text[256] = "";
             wy_json_str(strchr(ev->json, '\n') ? strchr(ev->json, '\n') : ev->json, "text", text, sizeof text);
-            fprintf(stderr, "transcript: %s\n", text);
+            log_private("transcript: %s", text);
+            screen_words(SCREEN_WORDS_HEARD, text);              /* Wyoming tells no reply text, only the words */
+            /* request.text (3.6): as the screen has it.  Wyoming's transcript is not asked of core_transcript (the
+             * satellite protocol has no cancel to stop a ring with): what Home Assistant heard, "stop" too, is passed */
+            plugin_request_text(PLUGIN_TEXT_HEARD, text);
             core_mic_off();
         }
         if (core_state() == LISTENING) core_set_state(THINKING);
@@ -73,9 +85,14 @@ static void handle(const struct wy_event *ev)
         long rate = TTS_RATE, ch = 1, width = 2;
         wy_json_int(ev->json, "rate", &rate); wy_json_int(ev->json, "channels", &ch); wy_json_int(ev->json, "width", &width);
         if (width != 2) fprintf(stderr, "play: unsupported sample width %ld, expect noise\n", width);
-        core_tts_begin(rate, ch);
+        core_tts_begin(rate, ch, 0);
     } else if (!strcmp(t, "audio-stop")) core_tts_end();
-    else if (!strcmp(t, "error")) { fprintf(stderr, "server error: %s\n", ev->json); core_error(); }
+    else if (!strcmp(t, "error")) {
+        char code[64] = "";
+        log_private("server error: %s", ev->json);           /* (its text may quote what was said) */
+        wy_json_str(ev->json, "code", code, sizeof code);
+        if (!strcmp(code, "stt-no-text-recognized")) core_no_speech(); else core_error();     /* nothing said: quietly */
+    }
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -104,4 +121,14 @@ static void print_mdns(void)
            "  <service><type>_wyoming._tcp</type><port>%d</port></service>\n</service-group>\n", core_name, core_port);
 }
 
-const struct proto proto_wyoming = { "wyoming", 16700, 0, serve, start, audio, NULL, NULL, played, NULL, NULL, print_mdns, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+/* lock held: the one client's address (radio.c): Wyoming has no key, whoever is connected is Home Assistant */
+static int peers(uint32_t *addr, int max)
+{
+    struct sockaddr_in a; socklen_t l = sizeof a;
+    if (client < 0 || max < 1 || getpeername(client, (struct sockaddr *)&a, &l) || a.sin_family != AF_INET) return 0;
+    addr[0] = a.sin_addr.s_addr;
+    return 1;
+}
+
+const struct proto proto_wyoming = { "wyoming", 16700, 0, serve, start, audio, NULL, NULL, played, NULL, NULL, print_mdns, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                                     .peers = peers };

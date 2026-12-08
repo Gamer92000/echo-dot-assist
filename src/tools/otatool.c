@@ -7,7 +7,9 @@
  *   otatool install PUBLIC BUNDLE SIG DESTDIR           verify, then unpack into DESTDIR (must not exist yet)
  *   otatool push    HOST PORT BUNDLE SIG                send to a running hassmic, print its answer (exit 0 on "OK ...")
  *   otatool adb     HOST PORT SECRET                    open adb over Wi-Fi on it for 30 min (sign its challenge)
+ *   otatool plugin  HOST PORT SECRET PACKAGE            an official plugin's .hmp to it (scripts/ota-push.sh --plugin)
  *   otatool remount rw|ro PATH                          remount the file system PATH lives on (device, root)
+ *   otatool chgrp   GID PATH                            a file's group by number (device, root: main.sh's light ring live)
  *
  * The device runs "install" as root from the read-only system partition, with the public key from there, so whatever
  * downloaded the bundle (an unprivileged, network-facing process) cannot get anything installed that the owner of
@@ -20,14 +22,18 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../third_party/monocypher.h"
+#include "../include/edkey.h"
 
 static uint8_t *slurp(const char *path, size_t *len)
 {
@@ -94,6 +100,7 @@ static int verify_install(const char *pubpath, const char *bundle, const char *s
 {
     size_t pl, bl, sl; uint8_t *pk = slurp(pubpath, &pl), *b = slurp(bundle, &bl), *sig = slurp(sigpath, &sl); char version[64] = "";
     if (!pk || !b || !sig || pl != 32 || sl != 64) { fprintf(stderr, "otatool: bad key, bundle or signature file\n"); return 1; }
+    if (ed_key_weak(pk)) { fprintf(stderr, "otatool: %s: a key under which any signature holds (small order): no key, nothing installed\n", pubpath); return 1; }
     if (crypto_eddsa_check(sig, pk, b, bl)) { fprintf(stderr, "otatool: SIGNATURE DOES NOT VERIFY, nothing installed\n"); return 1; }
 
     const char *p = (const char *)b, *end = p + bl;
@@ -124,6 +131,9 @@ static int verify_install(const char *pubpath, const char *bundle, const char *s
 static int connect_to(const char *host, const char *port)
 {
     struct addrinfo hints = { 0 }, *ai;
+    /* an Echo that refuses ("FAILED busy ...") closes while we still send: the write fails, and the line it left is
+     * read all the same (push, challenge) instead of dying of the signal without a word */
+    signal(SIGPIPE, SIG_IGN);
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(host, port, &hints, &ai)) { fprintf(stderr, "otatool: cannot resolve %s\n", host); return -1; }
     int fd = socket(ai->ai_family, SOCK_STREAM, 0);
@@ -146,16 +156,17 @@ static int push(const char *host, const char *port, const char *bundle, const ch
     int fd = connect_to(host, port);
     if (fd < 0) return 1;
     int hl = snprintf(line, sizeof line, "HMOTA-PUSH1 %zu\n", bl);
-    if (write(fd, line, hl) != hl || write(fd, sig, 64) != 64) return 1;
-    for (size_t off = 0; off < bl; ) { ssize_t w = write(fd, b + off, bl - off); if (w <= 0) { fprintf(stderr, "otatool: upload failed\n"); return 1; } off += w; }
+    int sent = write(fd, line, hl) == hl && write(fd, sig, 64) == 64;
+    for (size_t off = 0; sent && off < bl; ) { ssize_t w = write(fd, b + off, bl - off); if (w <= 0) sent = 0; else off += w; }
     size_t n = read_line(fd, line, sizeof line); close(fd);
-    printf("%s\n", n ? line : "FAILED no answer");
+    printf("%s\n", n ? line : sent ? "FAILED no answer" : "FAILED upload failed (the Echo closed the connection without an answer)");
     return strncmp(line, "OK", 2) != 0;
 }
 
 /* Send REQ (one line, with its \n), sign "REQ" + the nonce the Echo answers with, print its verdict.
+ * AFTER (may be NULL): what follows the signature, the package of "plugin".
  * The protocol is described in src/hassmic/ota.c. */
-static int challenge(const char *host, const char *port, const char *secret, const char *req)
+static int challenge(const char *host, const char *port, const char *secret, const char *req, const uint8_t *after, size_t al)
 {
     size_t skl, rl = strlen(req); uint8_t *sk = slurp(secret, &skl), msg[160], sig[64]; char line[300]; unsigned x;
     if (!sk || skl != 64) { fprintf(stderr, "otatool: bad secret key\n"); return 1; }
@@ -169,9 +180,26 @@ static int challenge(const char *host, const char *port, const char *secret, con
     for (int i = 0; i < 32; i++) { if (sscanf(line + 6 + 2 * i, "%2x", &x) != 1) return 1; msg[rl + i] = x; }
     crypto_eddsa_sign(sig, sk, msg, rl + 32);
     if (write(fd, sig, 64) != 64) return 1;
+    if (after) {                                        /* only once the Echo wants it: "SEND", or its refusal */
+        if (!read_line(fd, line, sizeof line) || strcmp(line, "SEND")) { printf("%s\n", line[0] ? line : "FAILED no answer"); return 1; }
+        for (size_t off = 0; off < al; ) { ssize_t w = write(fd, after + off, al - off); if (w <= 0) break; off += w; }      /* (cut off: its answer below says why) */
+    }
     size_t n = read_line(fd, line, sizeof line); close(fd);
     printf("%s\n", n ? line : "FAILED no answer");
     return strncmp(line, "OK", 2) != 0;
+}
+
+/* An official plugin's package to a running hassmic: the update key answers the port's challenge over the package's
+ * digest; what the Echo installs it for is the release key's listing inside it (src/hassmic/ota.c) */
+static int plugin(const char *host, const char *port, const char *secret, const char *package)
+{
+    size_t bl; uint8_t *b = slurp(package, &bl), dg[32]; char req[128]; int n;
+    if (!b) return 1;
+    crypto_blake2b(dg, 32, b, bl);
+    n = snprintf(req, sizeof req, "HMOTA-PLUG1 %zu ", bl);
+    for (int i = 0; i < 32; i++) n += sprintf(req + n, "%02x", dg[i]);
+    req[n++] = '\n'; req[n] = 0;
+    return challenge(host, port, secret, req, b, bl);
 }
 
 /* The system partition is mounted read-only at boot, and toybox cannot remount it: /proc/mounts names the device
@@ -179,6 +207,22 @@ static int challenge(const char *host, const char *port, const char *secret, con
  * needs neither for a remount, only the mount point: found here by walking up from PATH to where the device changes
  * (system-as-root on the supported Echos, so "/" for /system/hassmic).  Writable once remounted because boot-root
  * turned dm-verity off: dm-0 "system" maps the whole active slot, ro=0, ro.boot.veritymode=disabled (all three models). */
+/* A separate /system (checkers: no system-as-root, no A/B) is a plain block device once the boot image leaves verify out
+ * of its fstab, and the kernel refuses a writable remount while that device is marked read-only: clear the mark, as
+ * AOSP's adb remount does.  Returns 1 if it was cleared. */
+static int blk_writable(const char *dir)
+{
+    char line[1024], dev[512], mnt[512]; FILE *f = fopen("/proc/self/mounts", "r"); int done = 0;
+    if (!f) return 0;
+    while (!done && fgets(line, sizeof line, f))
+        if (sscanf(line, "%511s %511s", dev, mnt) == 2 && !strcmp(mnt, dir) && !strncmp(dev, "/dev/block/", 11)) {
+            int fd = open(dev, O_RDONLY | O_CLOEXEC), off = 0;
+            if (fd >= 0) { done = !ioctl(fd, BLKROSET, &off); close(fd); }
+        }
+    fclose(f);
+    return done;
+}
+
 static int remount(const char *how, const char *path)
 {
     char dir[512], up[512]; struct stat st, pst; int ro = !strcmp(how, "ro");
@@ -190,10 +234,24 @@ static int remount(const char *how, const char *path)
         if (stat(up, &pst) || pst.st_dev != st.st_dev) break;
         memcpy(dir, up, sizeof dir);
     }
-    if (mount(NULL, dir, NULL, MS_REMOUNT | (ro ? MS_RDONLY : 0), NULL)) {
-        fprintf(stderr, "otatool: remount %s %s: %s\n", how, dir, strerror(errno)); return 1;
-    }
+    int r = mount(NULL, dir, NULL, MS_REMOUNT | (ro ? MS_RDONLY : 0), NULL);
+    if (r && !ro && (errno == EACCES || errno == EROFS) && blk_writable(dir))
+        r = mount(NULL, dir, NULL, MS_REMOUNT, NULL);
+    if (r) { fprintf(stderr, "otatool: remount %s %s: %s\n", how, dir, strerror(errno)); return 1; }
     printf("%s\n", dir);
+    return 0;
+}
+
+/* The Echo's toybox chgrp takes group names only ("chgrp: group '3991': No such file or directory", Dot 3,
+ * 2026-11-12), and the light ring live's group (main.sh LED_GID) is a number no stock group has, on purpose: the file
+ * keeps its owner, only its group is set, never to 0, and only on a file that is there */
+static int chgrp(const char *gid_s, const char *path)
+{
+    char *end; unsigned long gid = strtoul(gid_s, &end, 10); struct stat st;
+    if (!*gid_s || *end || !gid || gid > 0x7fffffffUL) { fprintf(stderr, "otatool: chgrp: %s is not a group number\n", gid_s); return 2; }
+    if (stat(path, &st)) { fprintf(stderr, "otatool: chgrp: %s: %s\n", path, strerror(errno)); return 1; }
+    if (!S_ISREG(st.st_mode)) { fprintf(stderr, "otatool: chgrp: %s: not a file\n", path); return 1; }
+    if (chown(path, (uid_t)-1, (gid_t)gid)) { fprintf(stderr, "otatool: chgrp %lu %s: %s\n", gid, path, strerror(errno)); return 1; }
     return 0;
 }
 
@@ -204,8 +262,10 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[1], "verify")) return verify_install(argv[2], argv[3], argv[4], NULL);
     if (argc == 6 && !strcmp(argv[1], "push")) return push(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 6 && !strcmp(argv[1], "install")) return verify_install(argv[2], argv[3], argv[4], argv[5]);
-    if (argc == 5 && !strcmp(argv[1], "adb")) return challenge(argv[2], argv[3], argv[4], "HMOTA-ADB1\n");
+    if (argc == 5 && !strcmp(argv[1], "adb")) return challenge(argv[2], argv[3], argv[4], "HMOTA-ADB1\n", NULL, 0);
+    if (argc == 6 && !strcmp(argv[1], "plugin")) return plugin(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 4 && !strcmp(argv[1], "remount")) return remount(argv[2], argv[3]);
-    fprintf(stderr, "usage: otatool keygen SECRET PUBLIC | push HOST PORT BUNDLE SIG | adb HOST PORT SECRET | pack SECRET VERSION OUT FILE[:MODE]... | verify PUBLIC BUNDLE SIG | install PUBLIC BUNDLE SIG DESTDIR | remount rw|ro PATH\n");
+    if (argc == 4 && !strcmp(argv[1], "chgrp")) return chgrp(argv[2], argv[3]);
+    fprintf(stderr, "usage: otatool keygen SECRET PUBLIC | push HOST PORT BUNDLE SIG | adb HOST PORT SECRET | plugin HOST PORT SECRET PACKAGE | pack SECRET VERSION OUT FILE[:MODE]... | verify PUBLIC BUNDLE SIG | install PUBLIC BUNDLE SIG DESTDIR | remount rw|ro PATH | chgrp GID PATH\n");
     return 2;
 }

@@ -2,12 +2,16 @@
 firmware/
 re/
 *.bin
+# ... except ours: the countries' borders (geo/README.md, Natural Earth's, public domain)
+!geo/borders.bin
 device-logs/
 # local tooling and build output
 toolchain/
 build/
 .venv/
 testdata/*.wav
+testdata/corpus/.lock
+testdata/corpus/**/*.tmp
 kamakiri/
 boot-root/
 *.zip
@@ -17,3 +21,6 @@ secrets/
 xda_post.md
 __pycache__/
 *.pyc
+/kiosk-satellite-*.apk
+tests/zigbee-js/node_modules/
+tools/gp712/seq_hooks.txt

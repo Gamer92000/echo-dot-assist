@@ -173,11 +173,19 @@ def parse_result(r):                                     # helpers/template/__in
     return r
 
 
+# Each run has an environment of its own (its globals read that run's registries), but they are all made alike, so a
+# template compiles to the same code in each: compiled once, not once per run (that was most of this test's 7 s).
+_CODE = {}
+def template(env, source):                               # env.from_string, with the compiled code shared
+    if source not in _CODE: _CODE[source] = env.compile(source)
+    return env.template_class.from_code(env, _CODE[source], env.make_globals(None), None)
+
+
 def render(env, value, variables):                       # render_complex
     if isinstance(value, list): return [render(env, x, variables) for x in value]
     if isinstance(value, dict): return {render(env, k, variables): render(env, x, variables) for k, x in value.items()}
     if isinstance(value, str) and ("{{" in value or "{%" in value):
-        return parse_result(env.from_string(value).render(**variables))
+        return parse_result(template(env, value).render(**variables))
     return value
 
 
@@ -524,6 +532,16 @@ def main():
     check(r == "Ich verbinde mit Küche", f"de-CH: {r!r}")
     ha = house(); r, _ = ask(ha, "salle", "dev_office", lang="fr")
     check(r == "Je ne trouve pas d'Echo pour salle", f"fr, nobody there: {r!r}")
+    ha = house(); r, _ = ask(ha, "küche", "dev_office", lang="ro-RO")
+    check(r == "Mă conectez cu Küche", f"ro-RO: {r!r}")
+    ha = house(); ha.areas["kitchen"]["name"] = "Bucătărie"
+    r, _ = ask(ha, "bucătăria", "dev_office", lang="ro-RO")
+    check(r == "Mă conectez cu Bucătărie", f"ro-RO, the article on the noun ('bucătăria' for 'Bucătărie'): {r!r}")
+    ha = house(); ha.areas["kitchen"]["name"] = "Bucătărie"; r, _ = ask(ha, "bucătăria", "dev_office", lang="en")
+    check(r == "There is no Echo in bucătăria", f"  but only in Romanian: {r!r}")
+    ha = house(); ha.areas["bedroom"]["name"] = "Dormitor"; ha.entities["assist_satellite.echo_2_000001_assist_satellite"]["area_id"] = "bedroom"
+    r, _ = ask(ha, "dormitorul", "dev_office", lang="ro")
+    check(r == "Mă conectez cu Dormitor", f"ro, 'dormitorul' for 'Dormitor': {r!r}")
     ha = house(); r, _ = ask(ha, "küche", "dev_office", lang="pt-BR")
     check(r == "Calling Küche", f"a language with no replies: {r!r}")
     two = {"de": ["Ich verbinde mit {room}", "Kein Echo für {room}"], "en": ["Calling {room}", "No Echo in {room}"]}
