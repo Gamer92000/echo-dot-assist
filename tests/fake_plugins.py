@@ -37,8 +37,10 @@ def start(state, log, extra=(), env=None, launcher_fd=None):
     that says nothing, for one)"""
     e = dict(os.environ, HASSMIC_STATE=state, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(state, "play.raw"),
              HASSMIC_MDNS_FILE=os.path.join(state, "none"), HASSMIC_ARB_ADDR="127.255.255.255", HASSMIC_MODELS=os.path.join(state, "models"),
-             HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=os.path.join(state, "..", "index.pub"),
+             HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=os.path.join(state, "..", "index.pub"), HASSMIC_PLUGINS_LEAST="0:0",
              HASSMIC_PLUGIN_HEARD="6", HASSMIC_PLUGIN_RETRY="3000",
+             # (HASSMIC_PLUGINS_LEAST: the tests' index is a key of their own, whose listings carry serial 0: the least
+             # serials of keys/plugins.conf, raised before each release, are the published index's, not theirs)
              # (browsers log in one after the other here: web.c keeps others back 0.3 s after a press, not 30)
              HASSMIC_LOGIN_MS="60000:300")
     e.update(env or {})                         # (what a caller sets wins over the defaults above)

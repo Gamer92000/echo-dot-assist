@@ -100,7 +100,7 @@ class Echo:
         self.env = dict(os.environ, HASSMIC_STATE=self.state, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(self.state, "play.raw"),
                         HASSMIC_MDNS_FILE=os.path.join(self.state, "none"), HASSMIC_ARB_ADDR="127.255.255.255", HASSMIC_ARB_SCALE="0.1", HASSMIC_KIOSK_PORT=str(KIOSK),
                         HASSMIC_MODELS=os.path.join(self.state, "models"), HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=self.log, HASSMIC_CLOCK_SYNCED="0",
-                        HASSMIC_PLUGINS_PUB=os.path.join(top, "index.pub"), HASSMIC_PLUGIN_RETRY="3000",
+                        HASSMIC_PLUGINS_PUB=os.path.join(top, "index.pub"), HASSMIC_PLUGINS_LEAST="0:0", HASSMIC_PLUGIN_RETRY="3000",
                         HASSMIC_LOGIN_MS="60000:300",           # browsers log in right after a press here (web.c keeps other browsers back after one: 0.3 s, not 30)
                         HASSMIC_PLUGIN_NOTE_AGAIN="1",          # (waits for the hold that takes notes off: three in this time, so any number here; the hour is the last part's)
                         **env)
