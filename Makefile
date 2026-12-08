@@ -465,6 +465,17 @@ build/testnet: tests/plugins/testnet.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/p
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testnet.c sdk/hmplugin.c -o $@
 
+# A stand-in receiver for tests/fake_plugins_listen.py: a TCP port of its own and its announcement (net.listen,
+# net.announce)
+build/testlisten: tests/plugins/testlisten.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/plugmsg.h
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testlisten.c sdk/hmplugin.c -o $@
+
+# A stand-in clock for tests/fake_plugins_listen.py: PTP's ports, 319 and 320 (net.ptp)
+build/testptp: tests/plugins/testptp.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/plugmsg.h
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testptp.c sdk/hmplugin.c -o $@
+
 # A stand-in music player for tests/fake_plugins_music.py: a tone as the newest music source, the volume, the Echo's
 # state, a UDP port of its own, a search, Home Assistant's entities and actions
 build/testmusic: tests/plugins/testmusic.c sdk/hmplugin.c sdk/hassmic_plugin.h sdk/plugmsg.h
@@ -487,7 +498,7 @@ build/testbutton: tests/plugins/testbutton.c sdk/hmplugin.c sdk/hassmic_plugin.h
 
 # What tests/run.py needs built (CI's test job builds exactly this: a stand-in plugin left out of a list of its own
 # there failed five tests on the runner only, where a PC had it from an earlier make host)
-HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton
+HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton build/testlisten build/testptp
 host-tests: $(HOST_TESTS)
 host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 

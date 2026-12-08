@@ -1727,6 +1727,17 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
     your network can reach while it runs. What a search finds is **proposed** on its card ("Found 192.168.1.20 … Use it?"): only
     your click writes it into the plugin's server, and the plugin then starts again. A plugin never sets its server
     itself, and only an address on your network can be proposed.
+  - *Takes connections from devices on your network*: TCP ports of its own (28940 to 28999, kept for it, shown on its
+    card with the connections it got), which devices on your network connect to, as a phone connects to a speaker it
+    plays to. Nothing from outside your network gets through, nor anything from the Echo itself. *Announces itself on
+    your network, for devices to find*: it shows up in other devices' lists under a name of its own (an AirPlay
+    receiver in a phone's list of speakers, say), always on one of its own ports; its card shows the name and the kind
+    of service. It cannot announce itself as Home Assistant, as this Echo's own services, or as another kind than
+    its install named.
+  - *Keeps time with AirPlay 2 speakers and other devices on your network*: the Precision Time Protocol's own ports,
+    UDP 319 and 320 (an AirPlay 2 receiver keeps in step with the phone and the other speakers by them), shown on its
+    card as "Keeps time (PTP)". Only devices on your network reach them, and the plugin sends from them only to
+    devices on your network, to those two ports. One plugin at a time has them.
   - *Shows in Home Assistant* and *Home Assistant can tell it to*: entities of its own on the Echo's device in Home
     Assistant (sensors, switches, numbers, choices, buttons, events), named "Plugin <length of its id> <id>: <label>",
     for example "Plugin 9 testmusic: Position" (entity id `sensor.echo_dot_3_5695c4_plugin_9_testmusic_position`):

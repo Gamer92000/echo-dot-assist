@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Plugins can take connections, announce themselves and keep time
+
+- **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices
+  on your network* (TCP ports of its own that devices connect to; nothing from outside your network gets through) and
+  *Announces itself on your network, for devices to find* (it shows up in other devices' lists, for example a phone's
+  list of speakers, under a name of its own). Each is a line you accept at install, as every capability; the plugin's
+  card shows its ports, the connections it got and what it announces. Plugin authors: `hm_listen`, `hm_announce`,
+  `hm_withdraw` and the `accepted` callback in the SDK.
+- **A third: *Keeps time with AirPlay 2 speakers and other devices on your network*** (PTP, UDP ports 319 and 320, the
+  ports AirPlay 2's clock needs). Only devices on your network reach them, and the plugin sends from them only to
+  devices on your network. Plugin authors: `hm_ptp_open`, `hm_ptp_send`.
+
 ## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
 
 - **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**

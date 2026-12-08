@@ -302,6 +302,8 @@ static void handle(const uint8_t *pkt, size_t len, int fd)
         break; }
     case PM_REQ_TEXT: { struct pm_req_text m; pm_get_req_text(body, blen, &m); if (cb->request_text) cb->request_text(ctx, m.run, m.kind, keep(&pool, m.text)); break; }
     case PM_BUTTON: { struct pm_button m; pm_get_button(body, blen, &m); if (cb->button) cb->button(ctx, m.key, m.how); break; }
+    /* (a connection nobody takes is closed: the device sees it end) */
+    case PM_ACCEPTED: { struct pm_accepted m; pm_get_accepted(body, blen, &m); if (fd >= 0 && cb->accepted) { cb->accepted(ctx, m.entry, fd, m.address, m.port); fd = -1; } break; }
     case PM_OK: case PM_ERR: break;             /* an answer nobody waits for any more */
     default:                                    /* a type this client does not read: said so, never a reason to end */
         if (h.id) { struct pm_err e = { PM_ERR_UNKNOWN }; pm_put_err(&w, h.id, &e); put(&w); }
@@ -336,7 +338,7 @@ static int answer(uint32_t id, int write, int *fd, int *code, const uint8_t **an
          * later version than spoken, an OK with a body, a STORE_VALUE or UDP_OPENED that does not read is no answer,
          * and is dropped as handle() would drop it; finding 6 of a review of 60a8589: answer() took them unchecked) */
         if (pm_head(buf, (size_t)n, &h, &body, &blen) || pm_check(h.type, body, blen, ver)) { if (got >= 0) close(got); continue; }
-        if (h.id == id && (h.type == PM_OK || h.type == PM_ERR || h.type == PM_STORE_VALUE || h.type == PM_UDP_OPENED)) {
+        if (h.id == id && (h.type == PM_OK || h.type == PM_ERR || h.type == PM_STORE_VALUE || h.type == PM_UDP_OPENED || h.type == PM_LISTENING || h.type == PM_PTP_OPENED)) {
             *fd = got;
             if (code) { struct pm_err e = { 0 }; *code = h.type == PM_ERR && !pm_get_err(body, blen, &e) ? e.code : 0; }
             if (ans) { *ans = body; *alen = blen; }
@@ -532,7 +534,7 @@ static int ask(struct pm_w *w, uint32_t id, int *fd, int *why, const uint8_t **a
     if (put(w)) { if (why) *why = put_why; return -1; }
     r = answer(id, 0, &got, &code, ans, alen);
     if (fd) *fd = got; else if (got >= 0) close(got);
-    if (r == PM_OK || r == PM_UDP_OPENED) return 0;
+    if (r == PM_OK || r == PM_UDP_OPENED || r == PM_LISTENING || r == PM_PTP_OPENED) return 0;
     if (why) *why = r == PM_ERR ? code : stop_heard ? HM_ERR_FAILED : HM_ERR_UNKNOWN;
     if (fd && got >= 0) { close(got); *fd = -1; }
     return -1;
@@ -633,6 +635,59 @@ int hm_event(const char *name, const char *type)
     uint8_t out[128]; struct pm_w w; struct pm_event m = { pm_s(name), pm_s(type) };
     pm_winit(&w, out, sizeof out); pm_put_event(&w, 0, &m);
     return put(&w);
+}
+
+/* ---- net.listen, net.announce */
+
+int hm_listen(int entry, int *port, int *why)
+{
+    uint8_t out[16]; struct pm_w w; struct pm_listen m = { (uint8_t)entry }; uint32_t id = new_id(); const uint8_t *b; size_t bl; struct pm_listening o;
+    if (stopped_now(why)) return -1;
+    if (!running) { if (why) *why = HM_ERR_BAD; return -1; }
+    pm_winit(&w, out, sizeof out); pm_put_listen(&w, id, &m);
+    if (ask(&w, id, NULL, why, &b, &bl) || pm_get_listening(b, bl, &o)) return -1;
+    if (port) *port = o.port;
+    return 0;
+}
+
+int hm_announce(int entry, const char *name, const char *const *txt, int n, int *why)
+{
+    static uint8_t out[PM_MAX_PACKET]; struct pm_w w; struct pm_announce m = { (uint8_t)entry, pm_s(name ? name : ""), { { 0 }, (uint16_t)(n < 0 ? 0 : n) } }; uint32_t id = new_id();
+    if (stopped_now(why)) return -1;
+    if (!running || n < 0 || n > 32 || (n && !txt)) { if (why) *why = HM_ERR_BAD; return -1; }        /* (32: ANNOUNCE's list, sdk/messages.def) */
+    pm_winit(&w, out, sizeof out); pm_put_announce(&w, id, &m);
+    for (int i = 0; i < n; i++) { struct pm_announce_txt e = { pm_s(txt[i]) }; pm_add_announce_txt(&w, &e); }
+    return ask(&w, id, NULL, why, NULL, NULL);
+}
+
+int hm_withdraw(int entry)
+{
+    uint8_t out[16]; struct pm_w w; struct pm_withdraw m = { (uint8_t)entry }; uint32_t id = new_id();
+    if (stopped_now(NULL)) return -1;
+    pm_winit(&w, out, sizeof out); pm_put_withdraw(&w, id, &m);
+    return ask(&w, id, NULL, NULL, NULL, NULL);
+}
+
+/* ---- net.ptp */
+
+_Static_assert(HM_CAP_NET_PTP == PM_CAP_NET_PTP && HM_PTP_EVENT_PORT == PM_PTP_EVENT_PORT && HM_PTP_GENERAL_PORT == PM_PTP_GENERAL_PORT, "hassmic_plugin.h's net.ptp as sdk/plugmsg.h's");
+int hm_ptp_open(int port, int *why)
+{
+    uint8_t out[16]; struct pm_w w; struct pm_ptp_open m = { (uint16_t)port }; uint32_t id = new_id(); int fd = -1; const uint8_t *b; size_t bl; struct pm_ptp_opened o;
+    if (stopped_now(why)) return -1;
+    if (!running) { if (why) *why = HM_ERR_BAD; return -1; }
+    pm_winit(&w, out, sizeof out); pm_put_ptp_open(&w, id, &m);
+    if (ask(&w, id, &fd, why, &b, &bl) || fd < 0 || pm_get_ptp_opened(b, bl, &o)) { if (fd >= 0) close(fd); return -1; }
+    return fd;
+}
+
+int hm_ptp_send(int from, uint32_t address, int port, const void *data, size_t len, int *why)
+{
+    uint8_t out[1600]; struct pm_w w; struct pm_ptp_send m = { (uint16_t)from, address, (uint16_t)port, pm_b(data, len) }; uint32_t id = new_id();
+    if (stopped_now(why)) return -1;
+    if (len > 1472 || (len && !data)) { if (why) *why = HM_ERR_BAD; return -1; }
+    pm_winit(&w, out, sizeof out); pm_put_ptp_send(&w, id, &m);
+    return ask(&w, id, NULL, why, NULL, NULL);
 }
 
 /* ---- calls */

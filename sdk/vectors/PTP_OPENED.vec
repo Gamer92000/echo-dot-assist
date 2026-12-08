@@ -1,0 +1,20 @@
+# PTP_OPENED: a sample and its packet, made by tools/mkplugmsg.py from sdk/messages.def (sdk/PROTOCOL.md, Test vectors)
+message PTP_OPENED 151
+id 65687
+port u16 6624
+packet 9700000097000100e019
+case empty
+id 65687
+port u16 0
+packet 97000000970001000000
+case long
+id 65687
+port u16 65535
+packet 9700000097000100ffff
+case full
+id 65687
+port u16 1
+packet 97000000970001000100
+refuse short 97000000970001
+refuse truncated 9700000097000100e0
+refuse trailing 9700000097000100e01900

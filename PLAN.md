@@ -6825,6 +6825,36 @@ Open, in this order:
       test renames the folder to stand in for that hassmic); the main thread's work on a plugin's words at start
       is not marked (a fault there names nobody)
 - [ ] the cut (5.9)
+- [x] 2026-12-08: `net.listen`, `net.announce` (issue #206: what an AirPlay receiver as a plugin needs; docs/plugins.md
+      4.6 "As built").  TCP ports of its own (28940-28999, kept), the broker listens and accepts, the source looked at
+      (private or link-local, not the Echo's own), the connection handed over; `lockdown.sh` admits TCP to that range
+      from private sources only (`IN_TCP` into `hassmic_in`); mDNS by avahi's service files beside hassmic's own,
+      swept at start.  Measured on the PC: Linux 7.3 refuses a classic socket filter on a TCP socket to a process
+      without `CAP_NET_ADMIN` over its network namespace (`EPERM`; UDP takes it; `unshare -rn` as root takes it, the
+      user namespace that run.py enters after it does not): the listener goes on without the filter there, the firewall
+      and the broker's look hold.  `tests/fake_plugins_listen.py` all passed; the unit tests' new checks pass.
+      [ ] not tried on an Echo: avahi taking a plugin's service file and announcing it (hassmic's own and the Zigbee
+      coordinator's are taken so), a phone finding it, the TCP socket filter on the Echos' kernels (3.18 to 5.4).
+      The AirPlay plugin itself is not this tree's (docs/plugins.md 5.2).
+- [x] 2026-12-08: `net.ptp` (issue #206: AirPlay 2's clock on PTP's own ports; docs/plugins.md 4.6 "As built",
+      net.ptp).  hassmic binds UDP 319 and 320 (no `SO_REUSEADDR`, `private_only`) and hands the socket over; sends by
+      `PTP_SEND` to a device on the network at 319 or 320, twenty a second.  `lockdown.sh`: UDP 319:320 jumped to `hassmic_in`, then ACCEPT (`IN_PTP`,
+      `PTP_OK`).  The SDK's client did not take `PTP_OPENED` as an answer at first (`make unit-hmplugin` found it).
+      `tests/fake_plugins_listen.py` all passed (the namespace's `ip_unprivileged_port_start` lowered to 319); the
+      unit tests' new checks pass.
+      [x] 2026-12-08, the Echo Dot 4 (brownie, 4.9.77), the first way: hassmic started by `runas -r 3990 -C
+      NET_BIND_SERVICE` had CapAmb 0 (/proc/<pid>/status); `runas` without `-r`, 0x400.  A real group other than the
+      effective one makes the exec a set-id one, and the kernel clears the ambient set there: no capability for
+      hassmic on any Echo that way.  Built instead: root's launcher binds (`PLUGRUN_PTP`, launcher version 4: a UDP
+      socket in `u:r:hassmic:s0` by `/proc/self/attr/sockcreate`, handed over), hassmic tries its own bind first (the
+      PC's tests, a hassmic run as root); `runas -C` taken out of main.sh and run.sh again.  `make unit-plugrun`
+      (both ports, in an `unshare -rn` namespace that lets the user bind them, `EADDRINUSE` while held, bound again
+      after; the number echoed; the errno without one), `unit-plugin_broker` (an older launcher: `FAILED` and said; the
+      ask never waited for, a second one of that port `BUSY`, the launcher's socket handed over and filtered, an
+      answer of another number or after the 2 s dropped; `BUSY`; `FAILED` at 2 s; the plugin gone first: closed), `tests/fake_plugins_listen.py` with
+      `HASSMIC_PTP_SELF=0` (plugrun-host binds).  The Dot 2 and the Echo 2 need no ambient capability now either.
+      [ ] not tried on an Echo: root's bind in hassmic's context, an iPhone's PTP reaching the plugin.
+      [ ] not built: PTP over IPv6.
 
 
 ## Laser port — 2026-11-26

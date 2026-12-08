@@ -70,6 +70,7 @@ TESTS = [
     ("plugins-selftest", [PY, "tests/fake_plugins_selftest.py"]),
     ("plugins-net", [PY, "tests/fake_plugins_net.py"]),
     ("plugins-lan", [PY, "tests/fake_plugins_lan.py"]),
+    ("plugins-listen", [PY, "tests/fake_plugins_listen.py"]),
     ("plugins-music", [PY, "tests/fake_plugins_music.py"]),
     ("plugins-call", [PY, "tests/fake_plugins_call.py"]),
     ("plugins-request", [PY, "tests/fake_plugins_request.py"]),
@@ -109,10 +110,10 @@ SETUP = {"sendspin-9": [PY, "tests/fake_ma_sendspin.py", "--setup"],      # aios
 RETRY_MAX = 4           # more failing at once than load makes (at most 2 a run seen): something is broken, no reruns
 
 
-# Tests that need other hosts (tests/fake_plugins_net.py, fake_plugins_lan.py, fake_plugins_music.py: plugins' sockets): a namespace of theirs behind a veth pair
+# Tests that need other hosts (tests/fake_plugins_net.py, fake_plugins_lan.py, fake_plugins_music.py, fake_plugins_listen.py: plugins' sockets): a namespace of theirs behind a veth pair
 # (tests/peerhost.py), 10.250.0.2 private and 198.51.100.7 outside the local network, the Echo's side 10.250.0.1.  Not
 # addresses a "local" route delivers over lo, as before: hassmic refuses those now, as it must (a review of 08399dc)
-PEER_TESTS = ("plugins-net", "plugins-lan", "plugins-music")
+PEER_TESTS = ("plugins-net", "plugins-lan", "plugins-music", "plugins-listen")
 # their networks (names kept for the plugins' own repositories' tests, which may import them)
 OTHER_HOSTS = ("10.250.0.0/24", "198.51.100.0/24")
 
@@ -124,9 +125,13 @@ def other_socket(kind, host, port, backlog=4):
     return peerhost.peer_socket(kind, host, port, backlog)
 
 
-# An address on lo for a test that has to send from one that is not on a local network (plugins-sync: a member's word
-# from outside it, which plugin_fetch.c pf_message drops); made here, where the namespace's root still may
-LO_ADDRS = {"plugins-sync": "ip addr add 198.51.100.9/32 dev lo && "}
+# What a test needs of its namespace that only the namespace's root may do, done here before the caller's uid comes
+# back: an address on lo to send from one that is not on a local network (plugins-sync: a member's word from outside
+# it, which plugin_fetch.c pf_message drops)
+LO_ADDRS = {"plugins-sync": "ip addr add 198.51.100.9/32 dev lo && ",
+            # PTP's ports, 319 and 320, for the caller's uid: root's launcher binds them on an Echo, here
+            # plugrun-host does as the caller again (the sysctl is the namespace's own)
+            "plugins-listen": "echo 319 > /proc/sys/net/ipv4/ip_unprivileged_port_start && "}
 
 
 def netns(argv, peer=False, name=""):
