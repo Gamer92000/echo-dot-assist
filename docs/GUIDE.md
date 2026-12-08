@@ -91,6 +91,17 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   ringing timer or music, and "Alexa" with nothing after it still ends quietly. No effect with Home Assistant's wake word engine. The log says
   `wake: the wake word sent too, from 670 ms before its end`.
 
+- **The wake word's audio when Home Assistant asks for it** (Home Assistant 2026.12, nothing to set on the Echo): the
+  Echo tells Home Assistant it can send the audio of the wake word it heard (ESPHome's `WAKE_WORD_AUDIO`), and Home
+  Assistant asks for it while it can check that wake word itself (its next generation voice preview with the Voice
+  support app). Each such request then opens on the word, from 100 ms ahead of it, and its start names the wake word
+  and how many bytes of the audio are the word, up to where the command begins: Home Assistant checks the word, leaves
+  those bytes out of speech to text and its speech detector, and gets the silence ahead of the request (below) and the
+  command just as without the word. So the start waits until the Echo has found the word's end (at most about half a
+  second; the audio is held meanwhile and goes out at once). A word Home Assistant does not take ends the run quietly,
+  as "nothing said" does (the "Wake word" event: `rejected`). Not with Home Assistant's wake word engine. The log says
+  `wake: Home Assistant told the first 580 ms are the wake word`.
+
 - **The end of a request heard on the Echo** ("End of request heard on the Echo" on the
   [settings page](#settings-page), Voice; experimental, off by default; ESPHome only). Home Assistant ends a request
   when the room goes quiet, so with others talking it stays open and speech to text writes down their words after
@@ -1067,7 +1078,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Wake word arbitration (on by default) | Arbitration peers |
 | [Sound detection](#sound-detection) | Sound (event) |
 | [Whisper detection](#whisper-detection) | Last request whispered |
-| Wake word events (off by default) | Wake word (event): `detected` (the Echo took it), `near_miss` (Amazon's engine heard something close, did not wake; none with microWakeWord), `answered_elsewhere` (another Echo or satellite answered), `no_speech` (woke, nothing said). A `detected` followed by `no_speech` is a false wake. Nothing while muted. Near misses can come often while the TV plays: an entry in Home Assistant's history each |
+| Wake word events (off by default) | Wake word (event): `detected` (the Echo took it), `near_miss` (Amazon's engine heard something close, did not wake; none with microWakeWord), `answered_elsewhere` (another Echo or satellite answered), `no_speech` (woke, nothing said), `rejected` (Home Assistant's own wake word check did not hear the word: below). A `detected` followed by `no_speech` or `rejected` is a false wake. Nothing while muted. Near misses can come often while the TV plays: an entry in Home Assistant's history each |
 | [Plugins](#plugins) (off by default, on the Plugins page) | Plugin (event): `installed`, `updated`, `removed`, `synced` |
 | Request and reply text (off by default) | Last heard (what speech-to-text understood), Last reply (what the assistant answered). Both are cleared when a request starts, so the same request twice is still a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…". Every request and reply goes into Home Assistant's history while this is on. ESPHome only |
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |

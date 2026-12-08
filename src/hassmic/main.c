@@ -985,6 +985,17 @@ const char *core_wake_phrase(void)
     return wake_phrase[0] ? wake_phrase : n_wake_words ? wake_words[wake_act[0]].name : "";
 }
 
+/* Lock held: the model id of the run's wake word (what Home Assistant's wake word selects list, send_va_config), for
+ * ESPHome's wake_word_id: the active one of that name first, as the slot that fired holds it; the name itself when
+ * none has it (a list rescanned since) */
+const char *core_wake_id(void)
+{
+    const char *p = core_wake_phrase();
+    for (int s = 0; s < n_act && s < WAKE_SLOTS; s++) if (!strcmp(wake_words[wake_act[s]].name, p)) return wake_words[wake_act[s]].id;
+    for (int i = 0; i < n_wake_words; i++) if (!strcmp(wake_words[i].name, p)) return wake_words[i].id;
+    return p;
+}
+
 /* Lock held: the run's wake word as said, for arbitration: its name without the language and region it gets only when
  * this Echo has another set of that name.  With the name, Echos with different sets installed never competed:
  * 2026-10-12, the Echo 2 (only echo-de-DE) claimed "Echo", the Dot 2 (echo-de-DE and echo-en-US) "Echo (de-DE)", each
@@ -1086,10 +1097,39 @@ static void req_end(void)
     plugin_request_end(req_why ? req_why : PLUGIN_REQEND_HA);
     req_why = 0;
 }
-static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
+/* Lock held.  A run whose audio opens on the wake word with its length told (replay_whole and proto->start_wake):
+ * start_held, its start waits for the word's end (talker_from), found up to ~0.5 s after the wake word (word_tail_end),
+ * since the length goes in the start; then wake_split counts the word's samples still to go out, after which the
+ * lead-in comes.  So Home Assistant, which leaves the told bytes out of speech to text and its VAD (Home Assistant
+ * 2026.12, assist_pipeline _skip_audio, before its MicroVad), gets the lead-in and the command as without the word,
+ * and whatever hears the stream before it (a speaker recognition) the word too.  Counted on what goes out, not on the
+ * ring: wake sound removal holds audio back and releases it later, noise reduction by frames */
+static int start_held;
+static size_t wake_split;                           /* samples of the word still to go before the lead-in; 0: none */
+/* what the held start says, and where the replay of the word begins, as they were at pipeline_start: on_wake writes
+ * wake_phrase and kw_begin at every detection, and one heard while the start is held (the other slot's word, a command
+ * that begins with one) named the other word to Home Assistant and moved the replay onto it (a review of #323, 1) */
+static char held_phrase[64], held_id[64];
+static uint64_t run_kw_begin;
+static void lead_in(void);
+static void mic_put(const void *pcm, size_t len)
 {
     proto->audio(pcm, len);
     if (req_open) plugin_request_audio(pcm, len);
+}
+static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
+{
+    if (wake_split) {
+        size_t n = len / 2;
+        if (n < wake_split) { wake_split -= n; mic_put(pcm, len); return; }
+        size_t first = wake_split;
+        wake_split = 0;
+        if (first) mic_put(pcm, first * 2);
+        lead_in();
+        if (len > first * 2) mic_put((const char *)pcm + first * 2, len - first * 2);
+        return;
+    }
+    mic_put(pcm, len);
 }
 
 static void lead_in(void)
@@ -1136,7 +1176,18 @@ static void pipeline_start(uint64_t from, int source)
     mic_fresh = 1;
     replay_from = from;
     tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0; tx_far_said = 0;
-    replay_whole = wake_in_request && from && from == kw_end && kw_begin < kw_end;
+    /* the word too: the setting, or Home Assistant asked for it (ESPHome's WAKE_WORD_AUDIO: its wake word check).  Its
+     * length goes in the start only when asked: aioesphomeapi hands it on only to a subscriber with that flag, and
+     * the setting alone streams as it always did (the lead-in first, the word in the transcript) */
+    int wanted = proto->wake_audio_wanted && proto->wake_audio_wanted();
+    replay_whole = (wake_in_request || wanted) && from && from == kw_end && kw_begin < kw_end;
+    start_held = replay_whole && wanted && proto->start_wake;
+    wake_split = 0;
+    run_kw_begin = kw_begin;
+    if (start_held) {
+        snprintf(held_phrase, sizeof held_phrase, "%s", core_wake_phrase());
+        snprintf(held_id, sizeof held_id, "%s", core_wake_id());
+    }
     talker_from = 0;
     /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
      * end ended this one before any audio went out (heard_end in the capture thread) */
@@ -1144,21 +1195,22 @@ static void pipeline_start(uint64_t from, int source)
     run_wake = from != 0;
     run_source = source;
     whisper_run();
-    proto->start();
+    if (!start_held) proto->start();                    /* held: once the word's end is known (the capture thread) */
     atomic_store(&streaming, 1);
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
     else plugin_request_none();                          /* (its texts are no request's until its wake word) */
-    if (listen_now) lead_in();                 /* ahead of the capture thread's first block: it needs the lock */
+    if (listen_now && !start_held) lead_in();  /* ahead of the capture thread's first block: it needs the lock */
     listening(listen_now);
     if (listen_now) core_set_state(LISTENING);
 }
 
 /* Home Assistant's "Wake word" event entity (issue #48), listed while the feature is on (proto_esphome.c): every wake
  * word this Echo took, its near misses, the ones another device answered and the ones nothing was said after, so an
- * automation can count wakes per room and spot false ones (a "detected" followed by "no_speech").  Types stay as they
+ * automation can count wakes per room and spot false ones (a "detected" followed by "no_speech", or by "rejected": Home
+ * Assistant's own wake word check (2026.12, WAKE_WORD_AUDIO) did not hear the word in its audio).  Types stay as they
  * are: automations use them, a new kind is a new type.  None while muted: the Echo does not act on the wake word then */
-const char *const core_wake_events[] = { "detected", "near_miss", "answered_elsewhere", "no_speech" };
+const char *const core_wake_events[] = { "detected", "near_miss", "answered_elsewhere", "no_speech", "rejected" };
 const int core_wake_nevents = sizeof core_wake_events / sizeof core_wake_events[0];
 
 static void wake_told(const char *event)       /* lock held */
@@ -1676,6 +1728,7 @@ static void mic_stopped(void)
         mic_end.mode = MICEND_OFF;
     }
     wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = 0; wake_auto_quiet = 0;
+    start_held = 0; wake_split = 0;                         /* a run ended before its word's end: never started */
     listening(0);
     req_end();
     afe_done();
@@ -4649,12 +4702,24 @@ static void *capture_thread(void *arg)
                         talker_from = (uint64_t)from;
                         if (replay_whole) {                 /* or the word itself too, from a little ahead of it */
                             uint64_t lead = CAP_RATE / 10;
-                            from = (int64_t)(kw_begin > lead ? kw_begin - lead : 0);
+                            from = (int64_t)(run_kw_begin > lead ? run_kw_begin - lead : 0);
                             /* the command's start can lie before Pryon's end (the aligner's answer, taken from 400 ms
                              * ahead of it): signed, or a Dot 2's log read "the command from 1152921504606726 ms after it" */
                             fprintf(stderr, "wake: the wake word sent too, from %llu ms before its end (the command from %+lld ms after it)\n",
                                     (unsigned long long)((replay_from - (uint64_t)from) * 1000 / CAP_RATE),
                                     ((long long)talker_from - (long long)replay_from) * 1000 / CAP_RATE);
+                            if (start_held) {           /* the start, with the word's length; the lead-in after the word */
+                                size_t word = talker_from > (uint64_t)from ? (size_t)(talker_from - (uint64_t)from) : 0;
+                                /* whole 10 ms: Home Assistant skips whole chunks only (bytes // 32 ms, then down to
+                                 * 10 ms, default_pipeline.py), so a word of 572.5 ms left its last 2.5 ms ahead of the
+                                 * lead-in.  The difference comes off the front: a little more audio before the word */
+                                size_t pad = word ? (CAP_RATE / 100 - word % (CAP_RATE / 100)) % (CAP_RATE / 100) : 0;
+                                if ((uint64_t)from >= pad) { from -= (int64_t)pad; word += pad; }
+                                start_held = 0;
+                                fprintf(stderr, "wake: Home Assistant told the first %zu ms are the wake word\n", word * 1000 / CAP_RATE);
+                                proto->start_wake((unsigned)(word * 2), held_phrase, held_id);
+                                if (word) wake_split = word; else lead_in();
+                            }
                         }
                         tx_on = 1; tx_pos = (uint64_t)from; replay_from = 0; tx_pump(n / 2);
                     }

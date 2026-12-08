@@ -480,6 +480,17 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `kw_begin`/`kw_end` of the last detection; mww's begin is its end - 1 s); micend counts from the tail's end
   (`talker_from`); `core_transcript` drops a leading wake phrase ("Alexa, stop" = "stop"), and the wake word alone
   ends the run quietly as "nothing said" would have.
+  Home Assistant's wake word audio (2026.12): the voice assistant feature `WAKE_WORD_AUDIO` (1 << 7, local wake words
+  only, `proto_esphome.c` `va_features`), and while Home Assistant subscribed with that flag (`va_wake_audio`,
+  `proto->wake_audio_wanted`) every wake word run is `replay_whole`; its start waits for the word's end (`start_held`,
+  sent from the capture thread as `proto->start_wake(bytes)`: `wake_word_id` 6 and `wake_word_audio_bytes` 7 = the
+  replay up to `talker_from`, made whole 10 ms ahead; phrase, id and `kw_begin` as at `pipeline_start`: `held_phrase`,
+  `held_id`, `run_kw_begin`), and the lead-in goes after those bytes (`mic_out` `wake_split`, counted on what goes
+  out: earsup and RNNoise hold audio), so HA, which skips them ahead of its VAD and STT, gets lead-in + command.
+  `EV_WAKE_REJECTED` (13, HA's check refused the word): a quiet end, the "Wake word" event `rejected` (a type of
+  its own, appended to `core_wake_events`).  The setting
+  alone streams as before (aioesphomeapi passes the bytes only to such a subscriber).  Tests: `fake_ha_esphome.py`
+  (`wake_word_audio=True`), `fake_ha_esphome_buttons.py` (`rejected`).
   `wakeauto.c` (setting `wake_sound` off/on/auto, issue #313; a switch until 2026-12-07, HA's entity now a select):
   with auto a wake word's run starts without the sound (main.c `wake_sound_word`, armed in `pipeline_start`, started
   in `mic_begin` from `talker_from`; `-w remote`: in `core_remote_wake`), `send_out` feeds it the level as heard, 80 ms
