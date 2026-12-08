@@ -5,7 +5,7 @@ the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
 - [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
-- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) · [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) · [Audio jack](#audio-jack)
+- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Camera motion](#camera-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) · [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) · [Audio jack](#audio-jack)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
 
@@ -1070,6 +1070,7 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | [Plugins](#plugins) (off by default, on the Plugins page) | Plugin (event): `installed`, `updated`, `removed`, `synced` |
 | Request and reply text (off by default) | Last heard (what speech-to-text understood), Last reply (what the assistant answered). Both are cleared when a request starts, so the same request twice is still a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…". Every request and reply goes into Home Assistant's history while this is on. ESPHome only |
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |
+| [Camera motion](#camera-motion) (off by default; Echo Show) | Camera motion (motion sensor), Camera motion sensitivity, Camera motion level |
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
 | Wi-Fi signal (off by default) | Wi-Fi signal (diagnostic, in dBm: around -50 is excellent, -70 fair, under -80 poor): the average of the last minute, read every 10 s: a large change starts to show within 10 to 30 s, a small one within a minute or so, the last dB or two of a change at most a minute later. ESPHome only |
 | [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
@@ -1252,6 +1253,22 @@ Switch on **Audio jack** (Features), and Home Assistant has **Audio jack**, a bi
 while a plug is in, off while none is. On the Echo 4 a change is told at once, on most others within a second. For automations, such as moving the music to
 another speaker when the cable comes out. It only reports: the Echo's own audio system decides where the sound goes, and with a plug in it plays through the jack, not its speaker, as it did before this port (seen on the Echo 4 and the Echo Dot 3).
 Unknown while the feature is off. ESPHome only.
+
+## Camera motion
+
+**Experimental**, off by default, Echo Show only. The Show's camera as a motion sensor: "Camera motion (experimental)"
+goes on while something moves in front of it and off 30 s after; "Camera motion sensitivity (experimental)", 1 to 10
+(default 5), sets how much of the picture has to change; "Camera motion level (experimental)" shows how much did (cells
+of a 32 x 24 grid, 0-768), to tune it by. Tried on two Echo Show 8 (1st gen): someone walking past changes 150-768 cells,
+an empty room 0-5.
+
+- **The picture stays on the Echo**: the preview (176 x 144, 6 a second) is turned into 32 x 24 brightness values inside
+  the Echo and only compared; nothing is stored or sent.
+- **No light shows that the camera runs.** Closing the lens cover makes the sensor unknown, and is the sure way to stop it.
+- **Needs light**: in the dark (no infrared) the sensor is unknown, not off. A lamp going on is not motion.
+- **The camera is taken**: the camera app and Kiosk Satellite cannot use it while this is on.
+- About 5 % of one CPU core on an Echo Show 8 (mostly Android's camera service), 15 MB of memory.
+- ESPHome only.
 
 ## Settings page
 

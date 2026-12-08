@@ -107,6 +107,7 @@
 #include "ambtemp.h"
 #include "jack.h"
 #include "wifimotion.h"
+#include "cammotion.h"
 #include "net.h"
 #include "netio.h"
 #include "statefile.h"
@@ -174,7 +175,8 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK };
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
+       KEY_CAM_MOTION, KEY_CAM_MOTION_SENS, KEY_CAM_MOTION_LEVEL };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -479,6 +481,11 @@ static void send_setting(int key)       /* lock held */
     case KEY_ADB_WIFI: pb_uint(&b, 2, adbwifi_open()); send_state(SWITCH_STATE, &b); break;
     case KEY_SOUND_DETECTION: pb_uint(&b, 2, core_sound(-1)); send_state(SWITCH_STATE, &b); break;
     case KEY_WIFI_MOTION_ON: if (wifimotion_present()) { pb_uint(&b, 2, wifimotion_enable(-1)); send_state(SWITCH_STATE, &b); } break;
+    case KEY_CAM_MOTION_SENS: if (cammotion_present()) { pb_float(&b, 2, cammotion_sensitivity(-1)); send_state(NUMBER_STATE, &b); } break;
+    case KEY_CAM_MOTION_LEVEL: { float l = cammotion_level(); pb_float(&b, 2, isnan(l) ? 0 : l); pb_uint(&b, 3, isnan(l)); send_state(SENSOR_STATE, &b); } break;
+    case KEY_CAM_MOTION:                /* unknown while off or too dark to see */
+        if (cammotion_present()) { int m = cammotion_motion(); pb_uint(&b, 2, m > 0); pb_uint(&b, 3, m < 0); send_state(BINARY_SENSOR_STATE, &b); }
+        break;
     case KEY_WIFI_MOTION_SENS: if (wifimotion_present()) { pb_float(&b, 2, wifimotion_sensitivity(-1)); send_state(NUMBER_STATE, &b); } break;
     case KEY_WHISPERED:                 /* unknown until a request has been scored */
         { int w = core_whispered(); if (w != -2) { pb_uint(&b, 2, w == 1); pb_uint(&b, 3, w < 0); send_state(BINARY_SENSOR_STATE, &b); } }
@@ -766,6 +773,7 @@ static int listed(int key)
     case KEY_WAKE_ENGINE: return core_local_wake && core_wake_engine(-1) >= WAKE_PLUGIN;     /* only while the engine is a plugin */
     case KEY_MWW_DEPRECATED: return core_local_wake && core_wake_engine(-1) == WAKE_MWW;      /* only while the built-in one listens */
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
+    case KEY_CAM_MOTION: case KEY_CAM_MOTION_SENS: case KEY_CAM_MOTION_LEVEL: return cammotion_present() && settings_on("camera_motion");
     case KEY_WIFI_SIGNAL: return wifirssi_present() && settings_on("wifi_signal");
     case KEY_ULTRASOUND_MOTION: case KEY_ULTRASOUND_RANGE: case KEY_ULTRASOUND_SENS: return ultrasound_present() && settings_on("ultrasound_motion");
     case KEY_AMBIENT_TEMP: return ambtemp_present() && settings_on("ambient_temperature");
@@ -951,6 +959,17 @@ static void send_setting_entities(void)
           pb_str(&b, 5, "mdi:account-voice"); send_msg(LIST_TEXT_SENSOR, &b); }
         { PB(b, 128); pb_str(&b, 1, "last_reply"); pb_fixed32(&b, 2, KEY_LAST_REPLY); pb_str(&b, 3, "Last reply");
           pb_str(&b, 5, "mdi:message-reply-text"); send_msg(LIST_TEXT_SENSOR, &b); }
+    }
+    /* Camera motion (cammotion.c): experimental too; the level (cells changed of 768) is for tuning it */
+    if (listed(KEY_CAM_MOTION)) {
+        { PB(b, 192); pb_str(&b, 1, "camera_motion"); pb_fixed32(&b, 2, KEY_CAM_MOTION); pb_str(&b, 3, "Camera motion (experimental)");
+          pb_str(&b, 5, "motion"); send_msg(LIST_BINARY_SENSOR, &b); }
+        { PB(b, 192); pb_str(&b, 1, "camera_motion_sensitivity"); pb_fixed32(&b, 2, KEY_CAM_MOTION_SENS);
+          pb_str(&b, 3, "Camera motion sensitivity (experimental)"); pb_str(&b, 5, "mdi:tune");
+          pb_float(&b, 6, CAMMOTION_SENS_MIN); pb_float(&b, 7, CAMMOTION_SENS_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2);
+          send_msg(LIST_NUMBER, &b); }
+        { PB(b, 192); pb_str(&b, 1, "camera_motion_level"); pb_fixed32(&b, 2, KEY_CAM_MOTION_LEVEL); pb_str(&b, 3, "Camera motion level (experimental)");
+          pb_str(&b, 5, "mdi:motion-sensor"); pb_str(&b, 6, "cells"); pb_uint(&b, 7, 0); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b); }
     }
     /* Wi-Fi motion (wifimotion.c): experimental, and the names say so */
     if (listed(KEY_WIFI_MOTION)) {
@@ -1141,6 +1160,9 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         int was = wifimotion_enable(-1);
         wifimotion_enable(on); if (on && !was) wifimotion_switched_on();
         settings_save(); send_setting(key); return;       /* the sensor follows through wifi_changed */
+    }
+    else if (type == NUMBER_COMMAND && key == KEY_CAM_MOTION_SENS && cammotion_present()) {
+        cammotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
     }
     else if (type == NUMBER_COMMAND && key == KEY_WIFI_MOTION_SENS && wifimotion_present()) {
         wifimotion_sensitivity((int)lroundf(num)); settings_save(); send_setting(key); return;
@@ -1620,6 +1642,7 @@ static void bt_changed(void)
     pthread_mutex_unlock(&core_lock);
 }
 static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ADB_WIFI); pthread_mutex_unlock(&core_lock); }
+static void cam_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_CAM_MOTION); send_setting(KEY_CAM_MOTION_LEVEL); pthread_mutex_unlock(&core_lock); }
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
 static void wifirssi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_SIGNAL); pthread_mutex_unlock(&core_lock); }
 static void ultrasound_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ULTRASOUND_MOTION); pthread_mutex_unlock(&core_lock); }
@@ -2036,6 +2059,7 @@ static void send_all_settings(void)
         send_setting(KEY_SS_UNPAIRED); send_setting(KEY_ADB_WIFI);
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
+        for (int k = KEY_CAM_MOTION; k <= KEY_CAM_MOTION_LEVEL; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);
         for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
         send_setting(KEY_AMBIENT_TEMP); send_setting(KEY_AUDIO_JACK);
@@ -2336,7 +2360,7 @@ static void serve(int fd)
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
-                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
+                                       adbwifi_start(adb_changed); wifimotion_start(wifi_changed); cammotion_start(cam_changed); wifirssi_start(wifirssi_changed);
                                        ultrasound_start(ultrasound_changed); ambtemp_start(ambtemp_changed); jack_start(jack_changed);
                                        update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }

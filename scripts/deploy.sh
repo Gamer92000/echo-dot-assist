@@ -16,7 +16,7 @@ adb push $(ls $OUT/plugrun $OUT/rcpbridge $OUT/otbr-agent $OUT/otbr-agent-csl $O
 # the wake word aligners (src/hassmic/wakealign.h)
 adb push wakealign/*.wa wakealign/*.was $D/ >/dev/null
 [ -n "$ANDROID" ] && adb push scripts/device/wifictl.dex ${SCREEN_BAND:+scripts/device/ringbar.dex} $D/ >/dev/null
-[ -f $OUT/libhmui.so ] && adb push $OUT/libhmui.so scripts/device/screen.dex $D/ >/dev/null
+[ -f $OUT/libhmui.so ] && adb push $OUT/libhmui.so $(ls $OUT/libhmcam.so 2>/dev/null) scripts/device/screen.dex $D/ >/dev/null
 adb shell "chmod 755 $D/*; chmod 644 $D/NOTICE"
 echo "pushed $DEVICE build to $D"
 if [ "$inst" = installed ]; then

@@ -28,6 +28,7 @@
 #include "ambtemp.h"
 #include "jack.h"
 #include "wifimotion.h"
+#include "cammotion.h"
 #include "statefile.h"
 #include "buttons.h"
 #include "hfp.h"
@@ -127,7 +128,7 @@ static int colour_actual(void)
 /* ---------------------------------------------------------------- the table */
 
 enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
-          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
+          WIFI_SENS, CAM_MOTION, CAM_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
           VOL_EVEN, NSET };
@@ -238,6 +239,9 @@ static const struct setting table[NSET] = {
     [RING_LIVE]   = { "ring_live", "Light ring live", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [WIFI_MOTION] = { "wifi_motion", "Wi-Fi motion (experimental)", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [WIFI_SENS]         = { "wifi_motion_sensitivity", "Wi-Fi motion sensitivity", "Features", NULL, S_INT, WIFIMOTION_SENS_MIN, WIFIMOTION_SENS_MAX, 1, 0 },
+    /* the Echo Show's camera (cammotion.c): only a count of changed cells leaves its process */
+    [CAM_MOTION]        = { "camera_motion", "Camera motion (experimental)", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    [CAM_SENS]          = { "camera_motion_sensitivity", "Camera motion sensitivity", "Features", NULL, S_INT, CAMMOTION_SENS_MIN, CAMMOTION_SENS_MAX, 1, 0 },
     [ULTRASOUND_MOTION] = { "ultrasound_motion", "Ultrasound motion", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [ULTRASOUND_RANGE]  = { "ultrasound_motion_range", "Ultrasound detection range", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
     [ULTRASOUND_SENS]   = { "ultrasound_motion_sensitivity", "Ultrasound detection sensitivity", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
@@ -347,6 +351,7 @@ static int present(enum id i)
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
     case LED_AUTO: return core_led_has_auto();
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
+    case CAM_MOTION: case CAM_SENS: return cammotion_present();
     case WIFI_SIGNAL: return wifirssi_present();
     case ULTRASOUND_MOTION: case ULTRASOUND_RANGE: case ULTRASOUND_SENS: return ultrasound_present();
     case AMBIENT_TEMP: return ambtemp_present();
@@ -475,6 +480,8 @@ int settings_get(const struct setting *s)
     case SOUND: return core_sound(-1);
     case WIFI_MOTION: return wifimotion_enable(-1);
     case WIFI_SENS: return wifimotion_sensitivity(-1);
+    case CAM_MOTION: return cammotion_enable(-1);
+    case CAM_SENS: return cammotion_sensitivity(-1);
     case WIFI_SIGNAL: return wifirssi_enable(-1);
     case ULTRASOUND_MOTION: return ultrasound_enable(-1);
     case ULTRASOUND_RANGE: return ultrasound_range(-1);
@@ -578,6 +585,8 @@ static void put(enum id i, int v)
     case SOUND: core_sound(v); break;
     case WIFI_MOTION: if (!loading && v && !wifimotion_enable(-1)) { wifimotion_enable(v); wifimotion_switched_on(); } else wifimotion_enable(v); break;
     case WIFI_SENS: wifimotion_sensitivity(v); break;
+    case CAM_MOTION: cammotion_enable(v); break;
+    case CAM_SENS: cammotion_sensitivity(v); break;
     case WIFI_SIGNAL: wifirssi_enable(v); break;
     case ULTRASOUND_MOTION: ultrasound_enable(v); break;
     case ULTRASOUND_RANGE: ultrasound_range(v); break;

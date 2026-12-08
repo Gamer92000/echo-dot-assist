@@ -78,7 +78,7 @@ FILES="$OUT/hassmic $OUT/runas $OUT/NOTICE $(ls $OUT/plugrun $OUT/rcpbridge $OUT
 # Android models (the screen shows the light band, Wi-Fi is WifiService's): their dex programs, and the home screen
 [ -n "$ANDROID" ] && FILES="$FILES scripts/device/wifictl.dex ${SCREEN_BAND:+scripts/device/ringbar.dex} ${HOME_APK:+scripts/device/$HOME_APK}"
 # the screen's UI where the model has one (device.mk SCREEN: the build made libhmui.so), as bundle.sh ships it
-[ ! -f $OUT/libhmui.so ] || FILES="$FILES $OUT/libhmui.so scripts/device/screen.dex"
+[ ! -f $OUT/libhmui.so ] || FILES="$FILES $OUT/libhmui.so $(ls $OUT/libhmcam.so 2>/dev/null) scripts/device/screen.dex"
 # the wake word aligners, as bundle.sh ships them: hassmic reads them next to itself (sysinstall.sh leaves them out
 # where the partition has no room for them; TWRP's way has no such check)
 FILES="$FILES $(echo wakealign/*.wa wakealign/*.was)"

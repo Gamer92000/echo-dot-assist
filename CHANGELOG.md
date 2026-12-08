@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Camera motion on the Echo Show (experimental)
+
+- **Echo Show: the camera as a motion sensor (experimental).** New setting "Camera motion (experimental)" (off by
+  default) on the Echo Show 8 1st gen and the other Shows with hassmic's screen: Home Assistant then gets "Camera motion"
+  (on while something moves, off 30 s after; unknown in the dark or with the lens cover closed), its sensitivity (1-10)
+  and "Camera motion level" (how much of the picture changed, for tuning). The picture never leaves the Echo: only a
+  32 x 24 grid of brightness is compared. The camera runs all the time while this is on, with no light to show it, and
+  the camera app or Kiosk Satellite cannot use it meanwhile. About 5 % of one CPU core on an Echo Show 8.
+
 ## 2026-12-08 — Plugins can take connections, announce themselves and keep time
 
 - **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices

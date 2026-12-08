@@ -7484,3 +7484,17 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+- [~] Camera motion, experimental (2026-12-08, `cammotion.c`, `src/cam/android.c`): the Show's camera as a motion sensor.
+      crown's camera is HAL1 (device version 0x100, LEGACY): the NDK camera API does not list it, so `libhmcam.so` drives
+      android.hardware.Camera through JNI in an app_process of screen.dex, as uid system: the empty constructor plus the
+      private native_setup with package "android" (app_process has no application: the public constructors would pass
+      null), the hidden setPreviewSurface into an ImageReader (YUV_420_888, NV21 from the HAL accepted as flexible),
+      polled; no callbacks, so no class of ours.  Preview 176x144, fixed 6 fps (49 frames in 10 s), luma averaged into
+      32x24, a "g <hex>" line a frame.  Detector in hassmic: background per cell (0.1 a frame, 0.02 where off), the frame
+      scaled by the median ratio to it first (exposure), a cell off at |d| > 10 + 10 % of it, motion at 20 cells
+      (sensitivity 5, x1.3 a step) two frames running, 30 s hold; mean < 8 = unknown (dark, lens cover).
+      Measured (crown, white, daylight): frame to frame 0-5 cells of 768 over 12 with the room empty, 144-768 walking
+      past, 754 a hand; the user saw it work in HA.  Load (60 s): helper 0.8 % of a core, cameraserver 4.6 %, helper PSS
+      15 MB.  No camera LED on crown.  On white and black.  `tests/unit/cammotion_test.c`.  Open: cronos/checkers/athena
+      (same setPreviewSurface path expected, untried), the dark and sunlight over a day, distance, and the camera shared
+      with Kiosk Satellite or an IP camera app (the newer client evicts the older on HAL1?).
