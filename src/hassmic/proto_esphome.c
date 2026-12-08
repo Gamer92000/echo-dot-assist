@@ -152,9 +152,15 @@ enum { UPDATE_CMD_INSTALL = 1, UPDATE_CMD_CHECK = 2 };
 enum { BLE_FEATURES = 1 | 2 | 4 | 8 | 32 | 64, BLE_IDLE = 0, BLE_RUNNING = 2, BLE_PASSIVE = 0, BLE_ACTIVE = 1 };
 enum { BLE_REQ_CONNECT = 0, BLE_REQ_DISCONNECT, BLE_REQ_PAIR, BLE_REQ_UNPAIR, BLE_REQ_CLEAR_CACHE = 6 };
 enum { EV_ERROR = 0, EV_RUN_START, EV_RUN_END, EV_STT_START, EV_STT_END, EV_INTENT_START, EV_INTENT_END, EV_TTS_START,
-       EV_TTS_END, EV_WAKE_START, EV_WAKE_END, EV_VAD_START, EV_VAD_END, EV_TTS_STREAM_START = 98, EV_TTS_STREAM_END = 99, EV_INTENT_PROGRESS = 100 };
-enum { FEAT_VOICE = 1, FEAT_SPEAKER = 2, FEAT_API_AUDIO = 4, FEAT_TIMERS = 8, FEAT_ANNOUNCE = 16, FEAT_START_CONVERSATION = 32 };
+       EV_TTS_END, EV_WAKE_START, EV_WAKE_END, EV_VAD_START, EV_VAD_END, EV_WAKE_REJECTED, EV_TTS_STREAM_START = 98, EV_TTS_STREAM_END = 99, EV_INTENT_PROGRESS = 100 };
+enum { FEAT_VOICE = 1, FEAT_SPEAKER = 2, FEAT_API_AUDIO = 4, FEAT_TIMERS = 8, FEAT_ANNOUNCE = 16, FEAT_START_CONVERSATION = 32,
+       FEAT_WAKE_WORD_AUDIO = 128 };
 enum { VA_FEATURES = FEAT_VOICE | FEAT_API_AUDIO | FEAT_TIMERS | FEAT_ANNOUNCE | FEAT_START_CONVERSATION };     /* no SPEAKER: see top */
+/* WAKE_WORD_AUDIO (API 1.15's VoiceAssistantFeature 1 << 7): a run started by a wake word heard here can open on the
+ * word itself, its length told in the start (main.c replay_whole); Home Assistant subscribes with the flag of that name
+ * when it wants it (its wake word check, voice_support).  Not with Home Assistant's wake word (-w remote): no word here */
+static unsigned va_features(void) { return VA_FEATURES | (core_local_wake ? FEAT_WAKE_WORD_AUDIO : 0); }
+enum { SUB_API_AUDIO = 4, SUB_WAKE_WORD_AUDIO = 8 };   /* SubscribeVoiceAssistantRequest flags */
 /* KEY_NOISE, KEY_MULT, KEY_UPDATE_CHANNEL and KEY_ARB_HANDOFF: retired entities (noise suppression, mic volume
  * multiplier, online updates channel (the settings page's now), arbitration handoff), kept so the others keep their keys */
 enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SENDSPIN_TOKEN, KEY_SOC_TEMP, KEY_CPU_USAGE, KEY_BT_PAIRING,
@@ -192,6 +198,7 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
  * actions: runs Home Assistant actions for us */
 static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
+static int va_wake_audio;               /* lock held: it subscribed with WAKE_WORD_AUDIO */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
@@ -1698,9 +1705,10 @@ static void bt_device(const char *name, int on)
 
 static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000; }
 
-static void start(void)
+/* audio_bytes: the run opens on the wake word, this many bytes of it (start_wake); 0: as ever */
+static void start_run(unsigned audio_bytes, int wake)
 {
-    PB(b, 96);
+    PB(b, 160);
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
@@ -1712,8 +1720,15 @@ static void start(void)
     /* the wake word heard: Home Assistant's duplicate check keys on it, and it runs the assistant of the select showing
      * it ("Wake word 2" -> "Assistant 2") */
     if (core_local_wake && *core_wake_phrase()) pb_str(&b, 5, core_wake_phrase());
+    /* the run opens on the wake word (main.c replay_whole): which one (6) and its bytes (7).  Home Assistant 2026.12
+     * leaves those out of speech to text and its VAD and accepts the wake word by them (a WAKE_WORD_END follows);
+     * aioesphomeapi builds the detection only with an id, so the bytes need it */
+    if (wake && core_local_wake && *core_wake_id()) { pb_str(&b, 6, core_wake_id()); pb_uint(&b, 7, audio_bytes); }
     send_va(VA_REQUEST, &b);
 }
+static void start(void) { start_run(0, 0); }
+static void start_wake(unsigned audio_bytes) { start_run(audio_bytes, 1); }
+static int wake_audio_wanted(void) { return va_fd >= 0 && va_wake_audio; }
 
 static void audio(const void *pcm, size_t len)
 {
@@ -1825,6 +1840,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
         break;
+    case EV_WAKE_REJECTED:
+        /* Home Assistant's wake word check (voice_support) refused the word whose audio opened the run: not a request,
+         * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped */
+        fprintf(stderr, "pipeline: Home Assistant did not take the wake word\n");
+        tts_expected = 0; wake_event("no_speech"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
@@ -1940,7 +1960,7 @@ static void send_device_info(void)
     pb_str(&b, 12, "Amazon"); pb_str(&b, 13, core_name);
     if (core_web_port) pb_uint(&b, 10, core_web_port); /* webserver_port: HA links the device page to http://<host>:<it> */
     if (bt_proxy()) { pb_uint(&b, 11, 5); pb_uint(&b, 15, BLE_FEATURES); pb_str(&b, 18, ble_mac()); }    /* 11: legacy "active connections" */
-    pb_uint(&b, 17, VA_FEATURES);
+    pb_uint(&b, 17, va_features());
     pb_uint(&b, 19, 1);                                 /* api_encryption_supported */
     pb_uint(&b, 26, !have_key);                         /* api_encryption_provisionable: Home Assistant sets the key */
     send_msg(DEVICE_INFO_RESP, &b);
@@ -1954,7 +1974,7 @@ static void send_device_caps(void)
 {
     PB(b, 160); PB(s, 80);
     if (bt_proxy()) { pb_uint(&s, 1, BLE_FEATURES); pb_str(&s, 2, ble_mac()); pb_msg(&b, 1, &s); }
-    s.n = 0; s.over = 0; pb_uint(&s, 1, VA_FEATURES); pb_msg(&b, 2, &s);
+    s.n = 0; s.over = 0; pb_uint(&s, 1, va_features()); pb_msg(&b, 2, &s);
     if (core_sendspin_port) {
         s.n = 0; s.over = 0; pb_uint(&s, 1, SS_FEAT_PAIRING_TOKEN); pb_str(&s, 2, sendspin_client_id()); pb_msg(&b, 6, &s);
     }
@@ -2232,12 +2252,14 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         arb_key(args[0], args[1]);
     } break;
     case SUBSCRIBE_VA: {
-        int sub = 0;
-        while (pb_next(&p, end, &f)) if (f.field == 1) sub = f.v != 0;
+        int sub = 0; unsigned flags = 0;
+        while (pb_next(&p, end, &f)) { if (f.field == 1) sub = f.v != 0; else if (f.field == 2) flags = (unsigned)f.v; }
         if (sub && va_fd >= 0 && va_fd != reply_fd) { fprintf(stderr, "voice assistant: a second client tried to subscribe, ignored\n"); break; }
         if (!sub && va_fd != reply_fd) break;
-        fprintf(stderr, "voice assistant: %s\n", sub ? "subscribed" : "unsubscribed");
+        fprintf(stderr, "voice assistant: %s%s\n", sub ? "subscribed" : "unsubscribed",
+                sub && (flags & SUB_WAKE_WORD_AUDIO) ? ", with the wake word's audio" : "");
         va_fd = sub ? reply_fd : -1;
+        va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         if (!sub) tts_expected = 0;
         core_link(1, sub);
     } break;
@@ -2390,7 +2412,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     free(buf); free(pt);
@@ -2533,4 +2555,5 @@ static int peers(uint32_t *addr, int max)
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed, peers };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers, start_wake,
+                                     wake_audio_wanted };

@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Home Assistant can ask for the wake word's audio
+
+- **The wake word's audio for Home Assistant's own wake word check** (Home Assistant 2026.12): the Echo now says it can
+  send the audio of the wake word it heard, and sends it whenever Home Assistant asks for it. Home Assistant asks only
+  with its next generation voice preview on and a wake word its Voice support app can check. The request then opens on
+  the wake word, and Home Assistant is told how long the word is: it checks the word, leaves it out of speech to text
+  (so its own sentences still match), and goes on with the command as before. A word it does not take ends the run
+  quietly, as a wake word nothing was said after. Whatever listens to the request's audio before speech to text, a
+  speaker recognition for example, hears the word too. Without Home Assistant asking, nothing changes, "Wake word in
+  the request" included.
+
 ## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
 
 - **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
@@ -18,6 +29,7 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
   start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
   always did). They are read now, the volume steps too.
+
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
 - **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)

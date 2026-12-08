@@ -21,7 +21,8 @@ async def main(e):
     await cli.connect(login=True)
     info = await cli.device_info()
     check(info.name == "echo-dot" and info.friendly_name == "Echo Dot", f"device info: {info.name!r} / {info.friendly_name!r}")
-    check(info.voice_assistant_feature_flags == 61, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
+    # VOICE_ASSISTANT, API_AUDIO, TIMERS, ANNOUNCE, START_CONVERSATION, WAKE_WORD_AUDIO (no SPEAKER: replies are fetched)
+    check(info.voice_assistant_feature_flags == 189, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
     check(info.webserver_port == WEB, f"device info: settings page port {info.webserver_port} (Home Assistant's \"Visit\" link)")
     entities, _ = await cli.list_entities_services()
     mp = [e for e in entities if isinstance(e, MediaPlayerInfo)]
@@ -110,8 +111,8 @@ async def main(e):
     async def handle_audio(data, *_): mic.extend(data); chunks.append(len(data))
     finished = []
     async def handle_finished(msg): finished.append(msg.success)
-    cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
-                                  handle_announcement_finished=handle_finished)
+    unsub_va = cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished)
     await sync(cli)
 
     proc.send_signal(signal.SIGUSR1)                                           # "wake word"
@@ -158,6 +159,45 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
     page.set(wake_word_in_request="off")
+
+    # Home Assistant asks for the wake word's audio (subscription flag WAKE_WORD_AUDIO, Home Assistant 2026.12 with its
+    # wake word check): the run opens on the word, from 100 ms ahead of it, its id and length in the start (wake_word_id,
+    # wake_word_audio_bytes), and the lead-in comes after the word, so that what Home Assistant keeps once it left the
+    # word out is what it got without it: the lead-in, then the command.  The start waits for the word's end
+    unsub_va(); await sync(cli)
+    ww = []
+    async def start_ww(conv_id, flags, settings, phrase, wake_word_audio):
+        ww.append((phrase, wake_word_audio)); started.set(); return 0
+    unsub_va = cli.subscribe_voice_assistant(handle_start=start_ww, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished, wake_word_audio=True)
+    await sync(cli)
+    started.clear(); chunks.clear(); mic.clear(); proc.send_signal(signal.SIGUSR1)
+    await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: 1600 in chunks)
+    phrase, wa = ww[-1] if ww else (None, None)
+    n = wa.audio_bytes if wa else 0
+    check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 572 * 32,
+          f"asked for: the wake word's id and length in the start: {phrase}, {wa}")
+    check(len(mic) > n + LEAD_IN and any(mic[:n]) and not any(mic[n:n + LEAD_IN]),
+          f"the word first ({n} bytes, not silence), then the lead-in ({LEAD_IN} bytes of silence)")
+    ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
+    check(ahead == 24000, f"the same replay as with the setting alone: {ahead} bytes ahead of the live stream")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)     # Home Assistant took the word
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    # its check refused the word: no request, no error, the "Wake word" event says no_speech
+    started.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: stopped); await sync(cli)
+    check(stopped, f"a refused wake word ends the run: stops {stopped}")
+    unsub_va(); await sync(cli)
+    unsub_va = cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished)
+    await sync(cli)
 
     # another wake word, picked in Home Assistant: kept, and named in the pipeline request (HA's duplicate check keys on it)
     await cli.set_voice_assistant_configuration(["echo-de"]); await sync(cli)

@@ -1421,6 +1421,22 @@ Run in this order. Each step says what it proves.
       off, 4096: the 128 ms, and the block in hand comes out as one 1600-byte chunk that passes for the first live one),
       `fake_ha_esphome_timers.py` ("Alexa, stop." stops a ring), `micend_test.c` (the word sent too, a 1 s wait, the
       command: ends after it; counted, it would end in the wait).
+- [~] Home Assistant's wake word audio (2026-12-08; Home Assistant 2026.12, ESPHome API `VoiceAssistantFeature`
+      `WAKE_WORD_AUDIO` 1 << 7). Home Assistant subscribes with the flag of that name (`SubscribeVoiceAssistantRequest`
+      field 2, 8) only while its `voice_support` (labs "next generation voice" and the Voice support app) can verify every
+      active wake word; aioesphomeapi hands `wake_word_audio` to Home Assistant only then, and only with a non-empty
+      `wake_word_id`. Advertised with a local wake word (`va_features`); while subscribed every wake word run is
+      `replay_whole`, the start held until the capture thread knows `talker_from` and sent there as `start_wake(bytes)`:
+      field 6 the active wake word's id (`core_wake_id`, the slot named as the phrase), field 7 the bytes from 100 ms
+      ahead of `kw_begin` to `talker_from`. The 800 ms lead-in goes after those bytes (`mic_out` `wake_split`, counted on
+      what goes out, so earsup and RNNoise holding audio do not move it): Home Assistant skips `wake_word_audio_ms`
+      ahead of its audio enhancement, VAD and STT (`default_pipeline.py` `_skip_audio`) and gets lead-in + command as
+      without the word. `WAKE_WORD_REJECTED` (event 13): a quiet end, `no_speech`. The setting alone, unsubscribed:
+      unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags 189; with
+      `wake_word_audio=True`: id `alexa`, 572 ms = 18304 bytes, the word then 25600 bytes of silence, the same 24000 bytes
+      replayed; a rejected word ends the run); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
+      lock limited to Linux (46.30 cannot be resolved for an Intel Mac). Echo Show 8 (2nd gen), unsubscribed: requests
+      as before. Not done: a run with Home Assistant subscribed (needs the Voice support app with a model for the word)
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
