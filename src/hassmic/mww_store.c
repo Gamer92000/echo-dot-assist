@@ -371,6 +371,8 @@ int mww_edit(const char *id, const char *text, char *err, size_t errsz)
     return 0;
 }
 
+void mww_settle(void) { pthread_mutex_lock(&lk); pthread_mutex_unlock(&lk); }
+
 int mww_delete(const char *id, char *err, size_t errsz)
 {
     char d[300]; struct stat st;

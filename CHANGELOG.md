@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Three small fixes found by the tests
+
+- **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**
+  while other models are still there: a model deleted while it was being loaded counted as one that does not load.
+- **Light ring live: hassmic stopped right after an LED came on leaves the ring dark**, as it does at any other time.
+- **Echo Show: a light pattern set at the moment the screen's UI was told about it no longer reaches the UI with a
+  negative age.**
+
 ## 2026-12-08 — Home Assistant too old to give the encryption key: said, and why the clock is not set
 
 - **Home Assistant older than 2026.8 cannot give the Echo its encryption key** (issue #310): it sends the key

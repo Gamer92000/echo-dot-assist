@@ -4510,7 +4510,24 @@ static void wake_load(void)
     } else
     if (wake_open_retry(0, &w) == 0) log_marked_f(mark, "wake word: now \"%s\"", w.name);
     else {
+        /* A model deleted while it loaded is not a broken one: the page's delete removes its files, then rescans, and a
+         * load between the two fell back to Amazon's engine with other models still there (two deleted one after the
+         * other: the second was the pick the first left; CI, fake_web_mww.py).  The delete let finish, the list read
+         * anew: gone from it, the next round loads the pick as it is now */
+        if (wake_is_mww(w.manifest)) mww_settle();
         pthread_mutex_lock(&core_lock);
+        if (wake_engine == WAKE_MWW) {
+            wake_words_scan();
+            int still = 0;
+            for (int i = 0; i < n_wake_words; i++) if (!strcmp(wake_words[i].manifest, w.manifest)) still = 1;
+            if (!still || wake_engine != WAKE_MWW) {
+                if (wake_engine != WAKE_MWW) settings_save();           /* the last one went: as core_wake_models_changed */
+                log_marked_f(mark, "wake word: %s went while it loaded, the list read anew", w.manifest);
+                wake_list_changed();
+                pthread_mutex_unlock(&core_lock);
+                return;
+            }
+        }
         if (wake_engine == WAKE_MWW) {          /* lists anew and raises wake_switch: the next round loads Amazon's pick */
             log_marked_f(mark, "wake word: cannot load %s, back to Amazon's engine", w.manifest);
             settings_set("wake_engine", "amazon", e, sizeof e);
