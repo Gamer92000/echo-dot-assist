@@ -4,6 +4,15 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 
 
+
+## Native alert audio ducking
+
+- Native alarms and timers use the existing smooth music ducking
+  mechanism, including silent intervals between alert tones.
+- Native alarms no longer pause and restart music sources.
+- Reminders retain the existing speech-based ducking behavior.
+
+
 ## 2026-12-09 — Native countdown timers
 
 - Countdown timers now run directly on the Echo, independently of

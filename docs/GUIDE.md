@@ -2127,3 +2127,14 @@ Native countdowns replace HA-owned Assist timers. Voice sentence
 integration requires separate configuration.
 
 See [native timer management](native-timers.md) for commands.
+
+
+### Music during native alerts
+
+Native alarms and timers use the existing smooth music ducking
+mechanism rather than stopping and restarting music sources.
+Reminders use the existing speech ducking behavior.
+
+Music attenuation remains active while an alarm or timer is ringing,
+including intervals between tones. Music returns to its normal level
+when the shared ducking conditions clear.

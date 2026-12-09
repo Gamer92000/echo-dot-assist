@@ -354,6 +354,7 @@ int core_native_alarm_web_list(char *out,size_t cap);
 int core_native_alarm_list(char *out, size_t cap);
 int core_native_alarm_change(const char *body);
 int core_native_alarm_ringing(void);
+int core_alert_ducking(void); /* lock-free: ringing native alarm or timer */
 /* Reminder transport: core_lock held; native scheduler owns its own lock. */
 int core_reminder_ready(void);
 int core_reminder_cache_path(uint64_t id, char *out, size_t cap);

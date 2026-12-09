@@ -7590,3 +7590,11 @@ See [reminder management](docs/native-reminder-management.md) and
 - [ ] Notification-only local voice dismissal.
 
 See [native timers](docs/native-timers.md).
+
+
+## Shared native alert ducking
+
+- [x] Reuse shared PCM ducking for native alarms and timers.
+- [x] Remove alarm-specific music pause/resume handling.
+- [x] Preserve reminder speech ducking.
+- [ ] Validate overlapping alerts and music restoration on hardware.

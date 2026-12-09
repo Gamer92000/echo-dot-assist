@@ -3935,6 +3935,11 @@ int core_native_alarm_list(char *out,size_t cap){return native_alarm_list_format
 int core_native_alarm_web_list(char *out,size_t cap){return native_alarm_list_format(out,cap,1);}
 
 int core_native_alarm_ringing(void){return atomic_load(&native_ringing);}
+int core_alert_ducking(void)
+{
+    return atomic_load(&native_ringing) ||
+           (atomic_load(&alarm_on) && mono_ms() <= atomic_load(&alarm_until));
+}
 int core_native_alarm_summary(int next, char *out,size_t cap)
 {
     if(!cap)return -1;
@@ -4444,7 +4449,7 @@ static void mix_apply(void)                  /* lock held: the mixer's volumes a
     spk_was = spk;
     a2dp_speaker_volume(loudest());
     atomic_store(&native_q16, (int)lroundf(mix_gain(alarm_volume_now())*65536));
-    audio_music_gain(atomic_load(&native_ringing) ? 0.0f : mix_gain(core_volume()));
+    audio_music_gain(mix_gain(core_volume())); /* alert attenuation uses the music streams' shared duck gain */
     audio_tts_gain(mix_gain(tts_media==TTS_MEDIA ? core_volume() : kind_now(tts_media==TTS_REMINDER?VOL_REMINDERS:VOL_ASSISTANT)));
     atomic_store(&sounds_q16, (int)lroundf(mix_gain(kind_now(VOL_SOUNDS)) * 65536));
     atomic_store(&timers_q16, (int)lroundf(mix_gain(kind_now(VOL_TIMERS)) * 65536));
@@ -4978,33 +4983,17 @@ static void *volume_led_thread(void *arg)
         if(proto==&proto_esphome)esphome_reminder_poll();
         pthread_mutex_unlock(&core_lock);
         if(tick%25==0){pthread_mutex_lock(&core_lock); if(connected && proto->timers_changed)proto->timers_changed(); pthread_mutex_unlock(&core_lock);}
-        /* Remember only sources actually playing and successfully paused. */
-        static unsigned native_paused;
-        extern int sendspin_alarm_resume(void);
+        /* Native alarms use the same smooth PCM ducking as reminders and timers.
+         * Never pause or restart a music source on an alert transition. */
         static int native_was;
         int native_now=atomic_load(&native_ringing);
         if(native_now!=native_was){
             if(ringlive_available()) ringlive_alarm(native_now);
             else if(native_now || !atomic_load(&alarm_on)) led(native_now ? "-s" : "-u", "ready-timer");
-            if(native_now){
-                unsigned playing=atomic_load(&music_on);
-                native_paused=0;
-                for(int i=0;i<atomic_load(&nsources);i++)
-                    if((playing&(1u<<i)) && sources[i]->stop && sources[i]->stop())
-                        native_paused|=1u<<i;
-            }
             pthread_mutex_lock(&core_lock);
             mix_apply();
             atomic_store(&native_mix_ready,native_now);
             pthread_mutex_unlock(&core_lock);
-            if(!native_now){
-                if(!atomic_load(&music_on) && !atomic_load(&in_call))
-                    for(int i=0;i<atomic_load(&nsources);i++) if(native_paused&(1u<<i)){
-                        if(!strcmp(sources[i]->id,"sendspin")) sendspin_alarm_resume();
-                        else if(sources[i]->button) sources[i]->button(1);
-                    }
-                native_paused=0;
-            }
             native_was=native_now;
         }
         ring_tick();

@@ -223,6 +223,8 @@ void duck_message(const unsigned char from[8], const char *node, const unsigned 
 
 int duck_active(void)
 {
-    if (core_state() != IDLE) return 1;
+    /* A local ringing alarm or timer remains ducked even while the assistant
+     * is idle between tones. Reminders already duck throughout SPEAKING. */
+    if (core_state() != IDLE || core_alert_ducking()) return 1;
     return atomic_load(&on) && mono_ms() < atomic_load(&until);
 }
