@@ -1399,6 +1399,25 @@ Run in this order. Each step says what it proves.
       ended the run.  "on" never shows it, its sound falls in the lead-in's 800 ms, which that VAD cannot hear.  Now
       Home Assistant gets silence while the sound "auto" played is in the audio (`wake_auto_quiet`, the sound's span
       in `sound_in` to 250 ms past its end); people speak once it has played.
+      The word's tail (2026-12-09, a reporter's micAsr, German "Alexa" from 3 m, talker -50, floor -69 dBFS, 12
+      runs): after the aligned end the level stays over the line (the floor + 6 dB there) for 90-150 ms, Amazon's VAD
+      says speech for 130-210 ms, so the tail alone made `SPEECH_FRAMES` and every run was "speech followed" at 80 ms,
+      0 of 5 pauses (also after 10 s).  Now counting starts after `TAIL_QUIET` 30 ms under the line or `TAIL_MAX`
+      400 ms (the wait still from the word's end): their replay 4 -> 12 of 12; real speech came 230 ms or more after
+      the word.  The tail's length does not tell it from a command said in one breath (a vowel 5 dB over the talker,
+      RT60 1 s: 333 ms over the line; a first try that took 300 ms over the line for the talker took that for speech,
+      and dropped commands under ~230 ms, review), its shape does: a tail only falls, the next syllable rises.
+      `RISE_FRAMES` 2 frames `RISE_DB` 8 over the tail's lowest frame end it as the talker, counted from there.
+      Synthetic probes (not in the tree; wakeauto_test.c's `tail()` tone with a new random level every 10 ms, 200 runs
+      a setting, seeds varied; review's and ours): a loud vowel's tail (talker -40, -35 -> -71 dB over 0.6 s) taken
+      for speech at +-2..4 dB ripple never, +-5 about once, +-6 16-25 %, +-7.5 65-73 %; a short one (talker -50, -50
+      -> -75 over 0.3 s) +-6 4 %, +-7.5 16 % (the unit test runs +-3 20 times); a command after an 8 dB dip at +-3 dB
+      ripple, rising 10 dB: 100 ms missed 41 of 200, 200-400 ms 1-4;
+      rising 14 dB: none.  The limit (review): one syllable glued to the word, at its peak as the word ends and only
+      falling, is a tail by its level, the sound after it (as "on", the request whole; a unit test pins it), and with
+      `-w remote` a command under way at the detection that ends within 400 ms without another syllable the same.  No
+      cue in the level separates those; Amazon's VAD says speech on the tail too.  Own sound in the tail is neither
+      speech nor quiet.  Not done: real rooms' tails and ripple (the reporter offered per-frame levels).
       `tests/unit/wakeauto_test.c`, `tests/fake_ha_wake_sound.py` (a 2.5 s talker / 5 s room loop, each run judged by
       what Home Assistant got after the lead-in; `HASSMIC_FAKE_ECHO`: none of the sound's echo after "auto"'s, some
       after "on"'s).  Not done: on a device (the 1 s and the 15 dB in real rooms; with

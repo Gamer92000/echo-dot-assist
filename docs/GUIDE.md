@@ -36,7 +36,10 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   comes about a second after the word, while the Echo goes on listening for what you say next (Home Assistant hears
   silence while the tone plays: speak once it has). It goes by your level:
   80 ms of sound within about 15 dB of how loud you said the wake word (or speech by Amazon's own detector, on the Echo
-  Dots) within that second counts as you going on. Quiet speech it misses gets the tone over it; nothing is cut off,
+  Dots) within that second counts as you going on, once the wake word itself has died away (30 ms of quiet, or 0.4 s
+  after it: its last vowel and the room's echo are not you going on; the level rising again, your next syllable,
+  is). A single short syllable run straight into the wake word sounds like its echo and gets the tone after it, as
+  with On. Quiet speech it misses gets the tone over it; nothing is cut off,
   because Home Assistant still decides when you have finished (it waits 15 seconds for speech to begin). The action
   button's tone and the one before a follow-up question play at once as with On; only the wake word has a word to go
   straight on from. With "Wake word engine" set to Home Assistant the second starts when Home Assistant reports the word.

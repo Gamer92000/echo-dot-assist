@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-09 — Wake sound Automatic: the tone after a pause again
+
+- **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
+  wake word itself, its last vowel and the room's echo of it, counted as you going on, so in a reverberant room or
+  from across it the tone never came, however long you waited. The Echo now lets the word die away first (until it
+  hears 30 ms of quiet, 0.4 s at most) and only then listens for you. Going straight on still means no tone: the word's echo only
+  fades, while your next syllable makes the level rise again, and that counts as you going on. One exception: a
+  single short syllable run straight into the wake word ("Alexa-stop") sounds to the Echo like the word's echo, and
+  gets the tone after it, as with On; the request reaches Home Assistant whole all the same.
+
 ## 2026-12-08 — Home Assistant can ask for the wake word's audio
 
 - **The wake word's audio for Home Assistant's own wake word check** (Home Assistant 2026.12): the Echo now says it can

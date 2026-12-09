@@ -1259,7 +1259,10 @@ void core_remote_wake(void)
     if (!quiet && use_earcon != WAKE_SOUND_AUTO) sound_request(SND_WAKE);
     else if (!quiet && !no_earcons) {
         /* the stream runs already and has no ring to look back into: the wait starts now, Home Assistant's word some
-         * way behind (its detection's own delay), so a command said straight on is in it from the start */
+         * way behind (its detection's own delay), so a command said straight on is in it from the start.  The word's
+         * tail may be in it too (a detection quicker than the reverb): passed over as after a local word.  A command
+         * already under way counts from its next syllable (a rise), or from 400 ms on: one that ends within that
+         * without another syllable gets the sound after it (wakeauto.c: as one glued to a local word) */
         wakeauto_start(&wake_auto, micgain_talker_db(&mic_gain), mic_gain.noise_db, 0, 0, WAKEAUTO_WAIT_MS, NULL);
         fprintf(stderr, "wake sound: after a pause only\n");
     }

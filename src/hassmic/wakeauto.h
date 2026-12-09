@@ -13,7 +13,9 @@
  * vowels peak ~5 dB over the keyword's rms, a command 6 dB quieter than its wake word still gets there), or 6 dB
  * over the room's floor where Amazon's VAD says speech (afemeta.h; none on the PC or where a HAL drops it); never
  * under the floor + 6 dB (a far talker's keyword can be 5 dB over the room: -62 over -67).  Frames with our own
- * sounds in them count as time, not speech. */
+ * sounds in them count as time, not speech.  The word's tail (its last vowel, the room's reverb) is passed over
+ * first: counting starts after 30 ms under the line or 400 ms after the word's end, and at once where the level rises
+ * 8 dB over the tail's low for two frames (the next syllable: a tail only falls). */
 #ifndef WAKEAUTO_H
 #define WAKEAUTO_H
 #include <stddef.h>
@@ -27,6 +29,8 @@ struct wakeauto {
     int state;
     float level_db, floor_db;           /* a frame at or over level_db is speech; over floor_db with the VAD's yes too */
     int frames, wait, heard;            /* 10 ms frames after from; the wait in frames; speech frames among them */
+    int tail, quiet, rise;              /* still in the word's tail (wakeauto.c); frames under the line, risen, in a row */
+    float low_db;                       /* the tail's lowest frame so far */
     double acc; int acc_n;              /* the frame being summed */
     uint64_t at, from;                  /* the stream's sample index of the next sample; where the word ended */
     int (*speech)(uint64_t from, uint64_t to);   /* may be NULL: speech in samples [from, to)? 1, 0, -1 not known */
