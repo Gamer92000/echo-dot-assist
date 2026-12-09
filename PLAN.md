@@ -7555,3 +7555,46 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+### Native alarms
+
+Implemented device-owned alarm scheduling, persistent storage, recurring
+and dated one-time alarms, snooze, suspension, expiration, independent
+volume, web management and ESPHome actions and status entities.
+Local voice dismissal and shared notification ducking remain separate work.
+
+
+## Native reminders
+
+- [x] Persistent one-time and recurring reminder scheduling and delivery state.
+- [x] Authenticated management API, web settings and keyed ESPHome actions.
+- [x] HA speech delivery, retry and playback acknowledgment.
+- [x] Independent reminder volume and repeated chime/speech playback.
+- [x] Bounded recurring speech cache and reminder summary entities.
+- [x] PC regression tests: scheduling, storage, runtime and management.
+- [ ] Full target build and hardware regression of the extracted contribution.
+- [ ] Voice sentence integration and notification-only voice dismissal.
+
+See [reminder management](docs/native-reminder-management.md) and
+[speech transport](docs/native-reminder-speech.md).
+
+
+## Native countdown timers
+
+- [x] Device-owned monotonic countdowns.
+- [x] Dynamic countdown and ringing storage.
+- [x] Named timers, pause, resume, cancellation and adjustment.
+- [x] Authenticated web management and keyed ESPHome action.
+- [x] Timer count and ringing status entities.
+- [ ] Dedicated timer regression tests and extracted target build.
+- [ ] Notification-only local voice dismissal.
+
+See [native timers](docs/native-timers.md).
+
+
+## Shared native alert ducking
+
+- [x] Reuse shared PCM ducking for native alarms and timers.
+- [x] Remove alarm-specific music pause/resume handling.
+- [x] Preserve reminder speech ducking.
+- [ ] Validate overlapping alerts and music restoration on hardware.

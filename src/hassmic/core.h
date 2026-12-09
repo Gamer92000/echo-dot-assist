@@ -148,7 +148,7 @@ int  core_volume(void);
 void core_set_volume(int percent);
 /* Separate volumes (main.c says how; -1 reads): on/off, and per kind beside the music's (core_volume): its own volume
  * 0..100, whether it follows the music's instead, and by how many points above or below.  Off, all of it is core_volume */
-enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_KINDS };
+enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_ALARMS, VOL_REMINDERS, VOL_KINDS };
 #define VOL_OFFSET_MAX 100
 int  core_separate_volumes(int set);
 int  core_even_volume(int set);           /* setting even_volume: the same dB per point (main.c vol_even) */
@@ -251,25 +251,21 @@ int  core_plugin_told(char *id, size_t cap);
 /* no lock needed */
 /* lock held for this one: switches to SPEAKING.  media: Home Assistant's media, which plays at the main volume (not a
  * reply or an announcement: the Assistant's, with separate volumes) */
+enum { TTS_VOICE=0, TTS_MEDIA=1, TTS_REMINDER=2 };
 void   core_tts_begin(unsigned rate, unsigned channels, int media);
 void   core_tts_data(const void *pcm, size_t len);
+void   core_tts_pause(unsigned ms);                         /* drain, then pause without ending the reply */
 void   core_tts_end(void);                                  /* drains, then played() and core_pipeline_finish() */
 void   core_tts_abandoned(void);                            /* lock held: a reply that began ends without core_tts_end() */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);
 size_t core_tts_queued(void);                               /* bytes not yet played: for back pressure */
-/* Timers (lock held): Home Assistant's finished and cancelled events, by its timer id; a finished one rings until
- * stopped (button, "<wake word>, stop", media stop, HA's "Stop ringing", any request with core_timer_stop_any; not the
- * wake word alone) or the ring time (core_timer_ring) is up */
-void   core_timer_finished(const char *id, const char *name, unsigned total);
-void   core_timer_cancelled(const char *id);
-/* Running timers (lock held): Home Assistant's started and updated events (a pause, a resume, time added) with the
- * seconds left, so the Echo can say which ends next; finished and cancelled ones go, and so does one Home Assistant
- * never finished (it restarted and forgot it) a while after its end.  core_timer_next: 1 and the one that ends first
- * among those not paused (left_ms: until it ends; total: the length it was set for, without time added; name: "" for
- * "a timer for 5 minutes"); 0 when none runs */
-void   core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active);
+/* Native timers (core_lock held). */
 int    core_timer_next(char *name, size_t cap, unsigned *total, long long *left_ms);
+/* Native countdown management, core_lock held. */
+int core_native_timer_change(const char *body);
+int core_native_timer_list(char *out, size_t cap);
+int core_timer_count(void);
 /* every running timer (lock held), up to max, for the screen (screen.c): its name, or its length where it has none
  * ("5 min", as a ringing one is called), its length, paused or not, and its end on the monotonic clock (ms, active)
  * or what is left (paused).  The count */
@@ -354,4 +350,21 @@ void   core_spawn(char *const argv[]);                      /* the same, without
 void   core_run(char *const argv[], char *out, size_t n);   /* runs a stock tool the way the core does, until it closes its
                                                                stdout, which lands in out, or 20 s have passed (then it is
                                                                killed; any thread, not the lock) */
+int core_native_alarm_web_list(char *out,size_t cap);
+int core_native_alarm_list(char *out, size_t cap);
+int core_native_alarm_change(const char *body);
+int core_native_alarm_ringing(void);
+int core_alert_ducking(void); /* lock-free: ringing native alarm or timer */
+/* Reminder transport: core_lock held; native scheduler owns its own lock. */
+int core_reminder_ready(void);
+int core_reminder_cache_path(uint64_t id, char *out, size_t cap);
+int core_reminder_cache_current(uint64_t id, const char *message);
+int core_native_reminder_change(const char *body);
+int core_native_reminder_list(char *out,size_t cap);
+int core_native_reminder_summary(int mode,char *out,size_t cap);
+int core_reminder_claim(uint64_t *id,char *text,size_t cap,int *recurring);
+int core_reminder_finish(uint64_t id,int delivered);
+void esphome_reminder_poll(void);
+int core_tts_playback_ok(void); /* valid from proto->played, core_lock held */
+int core_native_alarm_summary(int next, char *out, size_t cap);
 #endif
