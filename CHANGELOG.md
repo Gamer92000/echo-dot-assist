@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-09
+
+- **Crumpet: LED resource overlay.** Generated light ring resources
+  can be installed through a labeled data-partition overlay without
+  modifying the read-only system partition.
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
