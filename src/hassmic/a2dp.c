@@ -45,6 +45,7 @@
 #include "duck.h"
 #include "hci.h"
 #include "settings.h"
+#include "web.h"
 #include "a2dp_codec.h"
 #include "resample.h"
 #include "scoaudio.h"
@@ -1724,35 +1725,47 @@ void a2dp_lost(void)
  * (and Hands-Free) UUIDs, so phones show what it is before they connect */
 static int class_eir(void)
 {
+    static char shown[233];                         /* controller thread; hf_shown is reset on setup */
+    char name[249];
+    web_bluetooth_name(name, sizeof name);
+    size_t nl = strlen(name);
+    if (nl > 232) {
+        nl = 232;
+        while (((unsigned char)name[nl] & 0xc0) == 0x80) nl--;
+        name[nl] = 0;
+    }
     int hf = hfp_listed();
-    if (hf == hf_shown) return 0;
-    const char *name = core_name; size_t nl = strlen(name) < 232 ? strlen(name) : 232;
+    if (hf == hf_shown && !strcmp(name, shown)) return 0;
+    if (hf_shown < 0 || strcmp(name, shown)) {
+        unsigned char local[248] = {0};
+        memcpy(local, name, nl);
+        if (hci_cmd(OP_LOCAL_NAME, local, sizeof local) < 0) return -1;
+    }
     unsigned char cod[3] = { 0x14, 0x04, 0x24 | (hf ? 0x40 : 0) }, b[241];
     if (hci_cmd(OP_CLASS, cod, 3) < 0) return -1;
     memset(b, 0, sizeof b); b[1] = nl + 1; b[2] = 0x09; memcpy(b + 3, name, nl);
     { unsigned char *u = b + 3 + nl; u[0] = hf ? 5 : 3; u[1] = 0x03; u[2] = 0x0b; u[3] = 0x11; if (hf) { u[4] = 0x1e; u[5] = 0x11; } }
     b[0] = 0;                                               /* FEC not required */
     if (hci_cmd(OP_EIR, b, 241) < 0) return -1;
+    memcpy(shown, name, nl + 1);
     hf_shown = hf;
     return 0;
 }
 
 int a2dp_setup(void)
 {
-    unsigned char b[248]; const char *name = core_name; size_t nl = strlen(name) < 232 ? strlen(name) : 232;
     a2dp_lost();
     if (hci_cmd(OP_READ_BUFFER, NULL, 0) == 0) { const unsigned char *r = hci_ret(); acl_len = u16(r); acl_num = u16(r + 3); }
     if (acl_len < 27) acl_len = 27;
     if (acl_len > 1021) acl_len = 1021;
     if (!acl_num) acl_num = 1;
     credits = acl_num;
-    memset(b, 0, sizeof b); memcpy(b, name, nl);
-    if (hci_cmd(OP_LOCAL_NAME, b, 248) < 0) return -1;
     { unsigned char one = 1, two = 2, pol[2] = { 0x05, 0x00 };   /* link policy: role switch, sniff */
       if (hci_cmd(OP_SSP_MODE, &one, 1) < 0 || hci_cmd(OP_INQUIRY_MODE, &two, 1) < 0 ||
           hci_cmd(OP_LINK_POLICY, pol, 2) < 0) return -1; }
     hf_shown = -1;
     if (class_eir() < 0 || sco_chip_setup() < 0) return -1;
+    char name[249]; web_bluetooth_name(name, sizeof name);
     fprintf(stderr, "a2dp: ready as \"%s\", ACL %u x %u\n", name, acl_num, acl_len);
     return 0;
 }
