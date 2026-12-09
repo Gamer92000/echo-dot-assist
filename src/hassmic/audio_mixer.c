@@ -55,6 +55,53 @@ void cap_close(void)
     cap = NULL; cap_held = 0;
 }
 
+/* Crumpet privacy monitor: independent mixer handle, owned by one thread.
+ * Format getters may return -1; exact digital silence is format-independent.
+ * Activity uses the observed little-endian 16-bit words, not channel counts. */
+static MixerHandle privacy_raw;
+static int privacy_misses;
+
+void privacy_raw_close(void)
+{
+    if (privacy_raw) MixerClose(privacy_raw);
+    privacy_raw = NULL;
+    privacy_misses = 0;
+}
+
+int privacy_raw_block(void)
+{
+    if (!privacy_raw) {
+        privacy_raw = MixerOpenRecCh(MIXER_REC_RAW, 4);
+        if (!privacy_raw) { fprintf(stderr, "privacy: micRaw open failed, retrying\n"); sleep(1); return -1; }
+        fprintf(stderr, "privacy: micRaw monitor opened\n");
+    }
+    unsigned n = 0;
+    int status = 0;
+    const unsigned char *p = MixerGetBufRec(privacy_raw, &status, &n);
+    if (!p || !n) {
+        if (p) MixerReleaseBufRec(privacy_raw);
+        if (++privacy_misses >= STALL_READS) {
+            fprintf(stderr, "privacy: micRaw stalled (status %d), reopening\n", status);
+            privacy_raw_close();
+        }
+        usleep(20000);
+        return -1;
+    }
+    privacy_misses = 0;
+    int zero = 1, active = 0;
+    for (unsigned i = 0; i < n; ++i) if (p[i]) { zero = 0; break; }
+    for (unsigned i = 0; i + 1 < n; i += 2) {
+        int v = p[i] | (p[i+1] << 8);
+        if (v >= 32768) v -= 65536;
+        if (v > 4 || v < -4) { active = 1; break; }
+    }
+    if (MixerReleaseBufRec(privacy_raw) < 0) {
+        privacy_raw_close();
+        return -1;
+    }
+    return zero ? 1 : active ? 0 : -1;
+}
+
 static atomic_int music_q16 = 65536, tts_q16 = 65536, call_q16 = 65536;     /* audio_*_gain; 1 = 65536 */
 static int q16(float g) { return (int)lroundf((g < 0 ? 0 : g > 1 ? 1 : g) * 65536); }
 void audio_music_gain(float g) { atomic_store(&music_q16, q16(g)); }

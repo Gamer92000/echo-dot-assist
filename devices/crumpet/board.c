@@ -12,6 +12,7 @@ const struct board board = {
     .privacy_state = "/sys/devices/platform/gpio-privacy/state",
     .privacy_input = "name:gpio-privacy",
     .privacy_latch = 1,
+    .privacy_raw = 1,
 
     .wake_id = "alexa",
     .wake_manifest = "/system/local/models/keyword/en-US/ALEXA/pryon.manifest",

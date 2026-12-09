@@ -28,6 +28,7 @@ struct board {
                                        stand in for it (buttons.c); held 2 s they still pair (arbitration) */
     int grab_keys;                  /* 1: the keypad is hassmic's alone (EVIOCGRAB): Android's framework, where there is one,
                                        would act on the volume keys too and take its own volume off on top of ours */
+    int privacy_raw; /* infer hardware mute from micRaw */
     int privacy_latch;              /* 1: the sysfs state is the truth (read at start, on the mute key and once a second);
                                        0: nothing to read, presses of the keypad's mute key are counted from "unmuted" */
     const char *privacy_button;     /* input device of the mute button itself, where the driver reports the latch late (athena:

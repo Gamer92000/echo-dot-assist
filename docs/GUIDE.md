@@ -2061,3 +2061,16 @@ components) is for ESP32 boards; none of it would reach an Echo, whatever the nu
 ## Echo Dot 5 (Cannoli) development
 
 For Cannoli NS6575/build 8349, follow the [device instructions](../devices/cannoli/README.md). This port requires the separate NAND/UBI installation workflow and isn't part of the upstream guided setup or release matrix yet. The remaining work is tracked in [PLAN.md](../PLAN.md).
+
+## Crumpet microphone privacy
+
+On the Echo Dot 3 Refresh (C78MP8), hassmic monitors an independent
+raw microphone stream to detect the physical microphone cutoff.
+
+The physical mute button remains authoritative over microphone
+hardware. The inferred state is combined with the existing hardware
+and software mute states, including Drop In refusal.
+
+The monitor does not record, retain or transmit raw microphone audio.
+Missing or ambiguous capture blocks do not release an inferred mute.
+Other Echo models retain their existing privacy behavior.

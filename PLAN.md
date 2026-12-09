@@ -7555,3 +7555,13 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Crumpet microphone privacy
+
+- [x] Monitor hardware microphone cutoff through an independent micRaw stream.
+- [x] Detect sustained digital silence for 40 ms and activity for 100 ms.
+- [x] Preserve mute state during missing or ambiguous capture blocks.
+- [x] Integrate inferred mute with existing mute and Drop In controls.
+- [x] Recover from stalled mixer reads.
+- [x] Verify behavior on physical Crumpet hardware using the development build.
+- [ ] Validate the upstream-adapted build separately.
