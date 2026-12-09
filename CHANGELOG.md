@@ -3,6 +3,19 @@
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
 
+
+## 2026-12-09 — Native countdown timers
+
+- Countdown timers now run directly on the Echo, independently of
+  Home Assistant connectivity.
+- Concurrent named timers, pause, resume, cancellation and duration
+  adjustment through the web interface and keyed ESPHome actions.
+- Dynamically allocated countdown and ringing storage replaces fixed slots.
+- Home Assistant exposes a whole-number Timers text sensor.
+- Native timers replace HA-owned Assist timers; the previous Next timer
+  summary entities are retired.
+
+
 ## 2026-12-09 — Native reminders
 
 - Device-owned one-time and recurring reminders, with persistent schedules,

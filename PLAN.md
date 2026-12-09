@@ -7577,3 +7577,16 @@ Local voice dismissal and shared notification ducking remain separate work.
 
 See [reminder management](docs/native-reminder-management.md) and
 [speech transport](docs/native-reminder-speech.md).
+
+
+## Native countdown timers
+
+- [x] Device-owned monotonic countdowns.
+- [x] Dynamic countdown and ringing storage.
+- [x] Named timers, pause, resume, cancellation and adjustment.
+- [x] Authenticated web management and keyed ESPHome action.
+- [x] Timer count and ringing status entities.
+- [ ] Dedicated timer regression tests and extracted target build.
+- [ ] Notification-only local voice dismissal.
+
+See [native timers](docs/native-timers.md).

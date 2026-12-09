@@ -260,18 +260,12 @@ void   core_tts_abandoned(void);                            /* lock held: a repl
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);
 size_t core_tts_queued(void);                               /* bytes not yet played: for back pressure */
-/* Timers (lock held): Home Assistant's finished and cancelled events, by its timer id; a finished one rings until
- * stopped (button, "<wake word>, stop", media stop, HA's "Stop ringing", any request with core_timer_stop_any; not the
- * wake word alone) or the ring time (core_timer_ring) is up */
-void   core_timer_finished(const char *id, const char *name, unsigned total);
-void   core_timer_cancelled(const char *id);
-/* Running timers (lock held): Home Assistant's started and updated events (a pause, a resume, time added) with the
- * seconds left, so the Echo can say which ends next; finished and cancelled ones go, and so does one Home Assistant
- * never finished (it restarted and forgot it) a while after its end.  core_timer_next: 1 and the one that ends first
- * among those not paused (left_ms: until it ends; total: the length it was set for, without time added; name: "" for
- * "a timer for 5 minutes"); 0 when none runs */
-void   core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active);
+/* Native timers (core_lock held). */
 int    core_timer_next(char *name, size_t cap, unsigned *total, long long *left_ms);
+/* Native countdown management, core_lock held. */
+int core_native_timer_change(const char *body);
+int core_native_timer_list(char *out, size_t cap);
+int core_timer_count(void);
 /* every running timer (lock held), up to max, for the screen (screen.c): its name, or its length where it has none
  * ("5 min", as a ringing one is called), its length, paused or not, and its end on the monotonic clock (ms, active)
  * or what is left (paused).  The count */

@@ -3064,8 +3064,8 @@ static long long mono_ms(void);
  * (intent/timers.py pops it before the finished event), so a cancel never names a ringing one: it is for a timer that
  * still runs, and must not silence the others.  One ring for all of them; each new one gives the ring its full time
  * again; one press stops them all (the Echo cannot ask which).  Home Assistant sees "Timer ringing" and their names. */
-#define RINGING_MAX 4
-static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
+static struct { char id[40], name[64]; } *ringing;
+static size_t ringing_cap;
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
 static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
@@ -3076,17 +3076,10 @@ static atomic_llong preview_until;
 #define PREVIEW_MS 10000
 static const enum sound timer_sounds[] = { [TIMER_SOUND_TIMER] = SND_TIMER, [TIMER_SOUND_ALARM] = SND_ALARM, [TIMER_SOUND_CUSTOM] = SND_CUSTOM };
 
-/* Timers that run (core_timer_running): Home Assistant tells a satellite of each of its timers as it starts and changes,
- * with the seconds left, and nobody else (an Assist timer is no entity), so the Echo is where they can be read.  The end
- * is kept on the monotonic clock: Home Assistant's time moves the wall clock under it (clock.c).  One Home Assistant
- * never finished (it restarted: its timers live in memory only) goes TIMER_STALE_MS after its end, from the earcon
- * thread (timers_prune); a paused one stays until it is resumed or cancelled, or the table is full: the oldest paused
- * one goes first (one Home Assistant forgot while paused would hold a slot for good), else the oldest */
-#define RUNNING_MAX 8
-#define TIMER_STALE_MS 10000
-static struct { char id[40], name[64]; unsigned total; int active; long long end, left; } running[RUNNING_MAX];  /* lock held */
-static int nrunning;                                            /* lock held; end: mono_ms (active), left: ms (paused) */
-static atomic_llong timers_stale_at = LLONG_MAX;                /* mono_ms the first active one is overdue */
+/* Native countdowns, owned by core_lock and timed on the monotonic clock. */
+static struct { char id[40], name[64]; unsigned total; int active; long long end, left; } *running;
+static int nrunning;
+static size_t running_cap;
 
 static void running_drop(int i)         /* lock held */
 {
@@ -3098,33 +3091,6 @@ static int running_find(const char *id) /* lock held: its index, or -1 */
 {
     for (int i = 0; i < nrunning; i++) if (!strcmp(running[i].id, id)) return i;
     return -1;
-}
-
-static void running_stale_at(void)      /* lock held */
-{
-    long long at = LLONG_MAX;
-    for (int i = 0; i < nrunning; i++) if (running[i].active && running[i].end + TIMER_STALE_MS < at) at = running[i].end + TIMER_STALE_MS;
-    atomic_store(&timers_stale_at, at);
-}
-
-void core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active)
-{
-    int i = running_find(id);
-    if (i < 0) {
-        if (nrunning == RUNNING_MAX) {
-            int old = 0;
-            while (old < nrunning && running[old].active) old++;
-            running_drop(old < nrunning ? old : 0);
-        }
-        i = nrunning++;
-        snprintf(running[i].id, sizeof running[i].id, "%s", id);
-    }
-    snprintf(running[i].name, sizeof running[i].name, "%s", name);
-    running[i].total = total; running[i].active = active;
-    running[i].left = left * 1000LL; running[i].end = mono_ms() + running[i].left;
-    running_stale_at();
-    screen_timers_changed();
-    if (connected && proto->timers_changed) proto->timers_changed();
 }
 
 /* "set a timer for 5 minutes" has no name: its length stands in (the ringing sensor, the screen) */
@@ -3160,18 +3126,6 @@ int core_timer_next(char *name, size_t cap, unsigned *total, long long *left_ms)
     return 1;
 }
 
-static void timers_prune(void)          /* lock held */
-{
-    int gone = 0; long long now = mono_ms();
-    for (int i = 0; i < nrunning; ) if (running[i].active && running[i].end + TIMER_STALE_MS <= now) {
-        log_private("timer: %s never finished, forgotten", running[i].name[0] ? running[i].name : running[i].id);
-        running_drop(i); gone = 1;
-    } else i++;
-    running_stale_at();
-    if (gone) screen_timers_changed();
-    if (gone && connected && proto->timers_changed) proto->timers_changed();
-}
-
 static void alarm_set(int on)          /* lock held */
 {
     if (atomic_exchange(&alarm_on, on) == on) return;
@@ -3185,13 +3139,12 @@ static void alarm_set(int on)          /* lock held */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 
-void core_timer_finished(const char *id, const char *name, unsigned total)
+static void timer_finished(const char *id, const char *name, unsigned total)
 {
     int i = running_find(id);
-    if (i >= 0) { running_drop(i); running_stale_at(); }
+    if (i >= 0) running_drop(i);
     i = 0;
     while (i < nringing && strcmp(ringing[i].id, id)) i++;
-    if (i == RINGING_MAX) { memmove(ringing, ringing + 1, sizeof ringing[0] * --i); nringing = i; }    /* the oldest goes */
     if (i == nringing) nringing++;
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
     timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
@@ -3200,23 +3153,6 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     alarm_set(1);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
-}
-
-void core_timer_cancelled(const char *id)
-{
-    int r = running_find(id);
-    if (r >= 0) {
-        running_drop(r); running_stale_at();
-        screen_timers_changed();
-        if (connected && proto->timers_changed) proto->timers_changed();
-    }
-    for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) {
-        memmove(ringing + i, ringing + i + 1, sizeof ringing[0] * (size_t)(nringing - i - 1));
-        if (!--nringing) alarm_set(0);
-        screen_timers_changed();
-        if (connected && proto->timers_changed) proto->timers_changed();
-        return;
-    }
 }
 
 void core_alarm_stop(const char *why)
@@ -3228,6 +3164,134 @@ void core_alarm_stop(const char *why)
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
 }
+
+/* Local countdowns use the existing display and ring path and
+ * own their expiration. The caller holds core_lock; web wrappers take it.
+ * IDs are stable for this process. Duration is bounded to seven days. */
+#define LOCAL_TIMER_MAX_SECONDS (7 * 86400LL)
+static unsigned local_timer_seq;
+static void local_timer_changed(void)
+{
+    screen_timers_changed();
+    if (connected && proto->timers_changed) proto->timers_changed();
+}
+static void local_timer_tick(void)
+{
+    long long now = mono_ms();
+    for (int i = 0; i < nrunning; ) {
+        if (!running[i].active || running[i].end > now) { i++; continue; }
+        char id[40], name[64];
+        unsigned total = running[i].total;
+        snprintf(id, sizeof id, "%s", running[i].id);
+        snprintf(name, sizeof name, "%s", running[i].name);
+        log_private("native timer: %s expired", id);
+        timer_finished(id, name, total); /* removes this entry, starts the existing ring */
+    }
+}
+static int local_timer_target(const char *target)
+{
+    int found = -1;
+    for (int i = 0; i < nrunning; i++) {
+        if (*target && strcmp(target, running[i].id) && strcasecmp(target, running[i].name)) continue;
+        if (found >= 0) return -1; /* ambiguous name or more than one timer */
+        found = i;
+    }
+    return found;
+}
+int core_native_timer_change(const char *body) /* core_lock held */
+{
+    if (!body || strlen(body) >= 256) return -1;
+    char cmd[16], arg[240] = "";
+    int off = 0;
+    if (sscanf(body, "%15s%n", cmd, &off) != 1) return -1;
+    const char *p = body + off;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strlen(p) >= sizeof arg) return -1;
+    snprintf(arg, sizeof arg, "%s", p);
+    size_t n = strlen(arg);
+    while (n && isspace((unsigned char)arg[n-1])) arg[--n] = 0;
+    for (size_t j = 0; j < n; j++) if ((unsigned char)arg[j] < 32 || (unsigned char)arg[j] == 127) return -1;
+    if (!strcmp(cmd, "start")) {
+        char *end; errno = 0;
+        long long sec = strtoll(arg, &end, 10);
+        if (errno || end == arg || (*end && *end != ' ') || sec <= 0 || sec > LOCAL_TIMER_MAX_SECONDS) return -1;
+        while (*end == ' ') end++;
+        if (strlen(end) >= sizeof running[0].name) return -1;
+        /* Reserve both tables before accepting a timer, so expiry cannot fail allocation. */
+        size_t need=(size_t)nrunning+1, ring_need=(size_t)nringing+need;
+        if(need>running_cap){
+            if(need>SIZE_MAX/sizeof *running)return -1;
+            void *v=realloc(running,need*sizeof *running);
+            if(!v)return -1;
+            running=v;running_cap=need;
+        }
+        if(ring_need>ringing_cap){
+            if(ring_need>SIZE_MAX/sizeof *ringing)return -1;
+            void *v=realloc(ringing,ring_need*sizeof *ringing);
+            if(!v)return -1;
+            ringing=v;ringing_cap=ring_need;
+        }
+        int i = nrunning++;
+        memset(&running[i], 0, sizeof running[i]);
+        snprintf(running[i].id, sizeof running[i].id, "local-%u", ++local_timer_seq);
+        snprintf(running[i].name, sizeof running[i].name, "%s", end);
+        running[i].active = 1;
+        running[i].total = (unsigned)sec;
+        running[i].left = sec * 1000;
+        running[i].end = mono_ms() + running[i].left;
+        log_private("native timer: %s started (%lld s)", running[i].id, sec);
+    } else if (!strcmp(cmd, "dismiss") && !*arg) {
+        core_alarm_stop("native timer dismiss");
+        return 0;
+    } else {
+        int i;
+        long long delta = 0;
+        const char *target = arg;
+        if (!strcmp(cmd, "adjust")) {
+            char *end; errno = 0;
+            delta = strtoll(arg, &end, 10);
+            if (errno || end == arg || (*end && *end != ' ') || !delta ||
+                delta < -LOCAL_TIMER_MAX_SECONDS || delta > LOCAL_TIMER_MAX_SECONDS) return -1;
+            while (*end == ' ') end++;
+            target = end;
+        }
+        i = local_timer_target(target);
+        if (i < 0) return -1;
+        long long now = mono_ms(), left = running[i].active ? running[i].end - now : running[i].left;
+        if (left <= 0) return -1;
+        if (!strcmp(cmd, "cancel")) running_drop(i);
+        else if (!strcmp(cmd, "pause") && running[i].active) {
+            running[i].left = left; running[i].active = 0;
+        } else if (!strcmp(cmd, "resume") && !running[i].active) {
+            running[i].end = now + left; running[i].active = 1;
+        } else if (!strcmp(cmd, "adjust")) {
+            left += delta * 1000;
+            if (left <= 0 || left > LOCAL_TIMER_MAX_SECONDS * 1000) return -1;
+            running[i].left = left;
+            if (running[i].active) running[i].end = now + left;
+        } else return -1;
+        log_private("native timer: %s", cmd);
+    }
+    local_timer_changed();
+    return 0;
+}
+int core_native_timer_list(char *out, size_t cap) /* core_lock held */
+{
+    if (!cap) return -1;
+    size_t used = 0; out[0] = 0;
+    long long now = mono_ms();
+    for (int i = 0; i < nrunning; i++) {
+        long long left = running[i].active ? running[i].end - now : running[i].left;
+        if (left < 0) left = 0;
+        int k = snprintf(out + used, cap - used, "%s\t%d\t%u\t%lld\t%s\n",
+                         running[i].id, running[i].active, running[i].total, (left + 999) / 1000, running[i].name);
+        if (k < 0 || (size_t)k >= cap - used) return -1;
+        used += (size_t)k;
+    }
+    return 0;
+}
+
+int core_timer_count(void) { return nrunning; }
 
 /* What core_transcript compares: lower case, without spaces, punctuation and hyphens ("drop-in"), and the letters of
  * U+00C0..U+017F and Romanian's ș ț without their marks.  Speech to text writes a word with its marks or without them
@@ -3374,7 +3438,11 @@ int core_timers_ringing(char *names, size_t cap)
 {
     size_t n = 0;
     if (cap) names[0] = 0;
-    for (int i = 0; i < nringing && n < cap; i++) n += (size_t)snprintf(names + n, cap - n, "%s%s", i ? ", " : "", ringing[i].name);
+    for (int i=0; i<nringing && n<cap; i++) {
+        size_t len=strlen(ringing[i].name)+(i?2:0);
+        if(len>=cap-n)break;
+        n+=(size_t)snprintf(names+n,cap-n,"%s%s",i?", ":"",ringing[i].name);
+    }
     return nringing;
 }
 
@@ -4022,9 +4090,6 @@ static void *earcon_thread(void *arg)
         beep[i] = (short)(BEEP_PEAK * env * sin(2 * M_PI * f * i / RATE));
     }
     for (;;) {
-        if (mono_ms() > atomic_load(&timers_stale_at)) {               /* a timer Home Assistant forgot; first: a Drop In's ring continues */
-            pthread_mutex_lock(&core_lock); timers_prune(); pthread_mutex_unlock(&core_lock);
-        }
         /* Amazon's own sounds where the image has them; the generated blip stands in for the wake and touch sounds otherwise */
         for (int p = atomic_exchange(&sounds_pending, 0), s = 0; p && s < SND_COUNT; s++) {
             const short *pcm; size_t n; unsigned rate;
@@ -4909,6 +4974,7 @@ static void *volume_led_thread(void *arg)
         native_tick();
         native_reminder_tick();
         pthread_mutex_lock(&core_lock);
+        local_timer_tick();
         if(proto==&proto_esphome)esphome_reminder_poll();
         pthread_mutex_unlock(&core_lock);
         if(tick%25==0){pthread_mutex_lock(&core_lock); if(connected && proto->timers_changed)proto->timers_changed(); pthread_mutex_unlock(&core_lock);}

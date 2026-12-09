@@ -2107,3 +2107,23 @@ Reminders Paused Until. The full schedule is managed through the web page.
 
 See [reminder management](native-reminder-management.md) for API commands
 and [speech transport](native-reminder-speech.md) for delivery behavior.
+
+
+## Native countdown timers
+
+The Timers page manages countdowns that run directly on the Echo.
+Multiple timers can run concurrently, with optional names. Timers can
+be paused, resumed, adjusted or cancelled.
+
+Countdowns continue without a Home Assistant connection but are not
+persistent across device restarts. Each timer uses the monotonic clock
+rather than the wall clock.
+
+Existing timer sound, volume and ringing controls remain available.
+Home Assistant exposes Timers, Timer ringing, Ringing timers and
+Stop ringing.
+
+Native countdowns replace HA-owned Assist timers. Voice sentence
+integration requires separate configuration.
+
+See [native timer management](native-timers.md) for commands.

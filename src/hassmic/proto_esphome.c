@@ -21,7 +21,7 @@
  *                    another Echo.  Listed while the feature is on
  *   light ring       a light with RGB, brightness and effects, steps aside while the Echo shows something of its own
  *                    (ring.h); listed where root installed the ring's animations
- *   timers           finished timers ring (core_timer_finished); "Timer ringing" and "Ringing timers" (their names)
+ *   timers           device-owned countdown timers ring on expiry; "Timer ringing" and "Ringing timers" (their names)
  *                    say so until stopped or rung out, for automations; the button "Stop ringing" and the media
  *                    player's stop stop them.  "Next timer" (when the one that ends first ends), "Next timer name" and
  *                    "Next timer length" show a running one elsewhere (core_timer_next): Assist timers are no entities
@@ -156,7 +156,7 @@ enum { EV_ERROR = 0, EV_RUN_START, EV_RUN_END, EV_STT_START, EV_STT_END, EV_INTE
        EV_TTS_END, EV_WAKE_START, EV_WAKE_END, EV_VAD_START, EV_VAD_END, EV_WAKE_REJECTED, EV_TTS_STREAM_START = 98, EV_TTS_STREAM_END = 99, EV_INTENT_PROGRESS = 100 };
 enum { FEAT_VOICE = 1, FEAT_SPEAKER = 2, FEAT_API_AUDIO = 4, FEAT_TIMERS = 8, FEAT_ANNOUNCE = 16, FEAT_START_CONVERSATION = 32,
        FEAT_WAKE_WORD_AUDIO = 128 };
-enum { VA_FEATURES = FEAT_VOICE | FEAT_API_AUDIO | FEAT_TIMERS | FEAT_ANNOUNCE | FEAT_START_CONVERSATION };     /* no SPEAKER: see top */
+enum { VA_FEATURES = FEAT_VOICE | FEAT_API_AUDIO | FEAT_ANNOUNCE | FEAT_START_CONVERSATION };     /* no SPEAKER: see top */
 /* WAKE_WORD_AUDIO (API 1.15's VoiceAssistantFeature 1 << 7): a run started by a wake word heard here can open on the
  * word itself, its length told in the start (main.c replay_whole); Home Assistant subscribes with the flag of that name
  * when it wants it (its wake word check, voice_support).  Not with Home Assistant's wake word (-w remote): no word here */
@@ -190,7 +190,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_NATIVE_ALARM_PAUSED_UNTIL,
        KEY_REMINDER_PUT, KEY_REMINDER_IN, KEY_REMINDER_DELETE,
        KEY_REMINDER_ENABLE, KEY_REMINDER_PAUSE, KEY_REMINDER_RESUME,
-       KEY_REMINDER_LIST, KEY_REMINDER_PENDING, KEY_REMINDER_PAUSED, KEY_REMINDER_NEXT, KEY_REMINDING };
+       KEY_REMINDER_LIST, KEY_REMINDER_PENDING, KEY_REMINDER_PAUSED, KEY_REMINDER_NEXT, KEY_REMINDING, KEY_NATIVE_TIMER_MANAGE, KEY_TIMER_COUNT };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -472,16 +472,6 @@ static int ha_time(uint32_t epoch)      /* lock held: 1 when "Next timer" moves 
     ha_wall_off = off; ha_wall_set = 1;
     return 1;
 }
-static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock held: "2026-11-04T10:15:30+00:00" */
-{
-    long long wall;
-    if (ha_wall_set) wall = now_ms() + ha_wall_off;
-    else { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); wall = (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
-    time_t s = (time_t)((wall + left_ms + 500) / 1000); struct tm tm;
-    gmtime_r(&s, &tm);
-    strftime(out, cap, "%Y-%m-%dT%H:%M:%S+00:00", &tm);
-}
-
 /* Home Assistant's select "Wake sound", by core_wake_sound's value (settings.c's are off, on, auto) */
 static const char *const wake_sound_names[3] = { "Off", "On", "Automatic" };
 static int listed(int key);
@@ -543,16 +533,10 @@ static void send_setting(int key)       /* lock held */
         int rc=core_native_alarm_summary(key==KEY_NATIVE_ALARM_PAUSED_UNTIL?2:key==KEY_NATIVE_ALARM_NEXT,value,sizeof value);
         pb_fixed32(&t,1,key); pb_str(&t,2,rc?"":value); pb_uint(&t,3,rc!=0);
         send_state(TEXT_SENSOR_STATE,&t); } break;
+    case KEY_TIMER_COUNT: { char count[24]; snprintf(count,sizeof count,"%d",core_timer_count()); pb_str(&b,2,count); send_state(TEXT_SENSOR_STATE,&b); } break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
-    case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
+    case KEY_TIMER_NAMES: { PB(t, 320); char names[256]; core_timers_ringing(names, sizeof names);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
-    case KEY_NEXT_TIMER: case KEY_NEXT_TIMER_NAME: {    /* unknown while none runs (paused ones do not) */
-        PB(t, 128); char tname[64], end[32] = ""; long long left; int on = core_timer_next(tname, sizeof tname, NULL, &left);
-        if (on && key == KEY_NEXT_TIMER) timer_end_text(end, sizeof end, left);
-        pb_fixed32(&t, 1, key); pb_str(&t, 2, !on ? "" : key == KEY_NEXT_TIMER ? end : tname); pb_uint(&t, 3, !on);
-        send_state(TEXT_SENSOR_STATE, &t); } break;
-    case KEY_NEXT_TIMER_LENGTH: { unsigned total = 0; int on = core_timer_next(NULL, 0, &total, NULL);
-        pb_float(&b, 2, (float)total); pb_uint(&b, 3, !on); send_state(SENSOR_STATE, &b); } break;
     case KEY_PHONE_STATE: case KEY_PHONE_CALLER: case KEY_PHONE_DEVICE: { PB(t, 160); char caller[64], phone[80];
         int st = hfp_status(caller, sizeof caller, phone, sizeof phone);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, key == KEY_PHONE_STATE ? hfp_states[st] : key == KEY_PHONE_CALLER ? caller : phone);
@@ -1041,21 +1025,11 @@ static void send_setting_entities(void)
     /* Timers: "binary_sensor.<node>_timer_ringing" still on a minute after it came on = nobody heard it, for an
      * automation that announces it elsewhere.  The names (or the length of a timer without one) are a diagnostic beside
      * it, set before the ring goes on so a trigger on it can read them */
+    { PB(b,128); pb_str(&b,1,"timer_count"); pb_fixed32(&b,2,KEY_TIMER_COUNT); pb_str(&b,3,"Timers"); pb_str(&b,5,"mdi:timer-outline"); send_msg(LIST_TEXT_SENSOR,&b); }
     { PB(b, 128); pb_str(&b, 1, "timer_ringing"); pb_fixed32(&b, 2, KEY_TIMER_RINGING); pb_str(&b, 3, "Timer ringing");
       pb_str(&b, 8, "mdi:timer-alert"); send_msg(LIST_BINARY_SENSOR, &b); }
     { PB(b, 128); pb_str(&b, 1, "ringing_timers"); pb_fixed32(&b, 2, KEY_TIMER_NAMES); pb_str(&b, 3, "Ringing timers");
-      pb_str(&b, 5, "mdi:timer-outline"); pb_uint(&b, 7, 2); send_msg(LIST_TEXT_SENSOR, &b); }
-    /* The running timer that ends first, for a display elsewhere (an Assist timer is no entity): when it ends (a
-     * timestamp, so the countdown is "{{ as_timestamp(states('sensor.<node>_next_timer')) - now().timestamp() }}" and
-     * nothing has to be sent each second), its name ("" for "a timer for 5 minutes") and the length it was set for (a
-     * progress ring).  Unknown while none runs; paused ones are left out.  Name and length before the end, so a
-     * trigger on "Next timer" finds them set */
-    { PB(b, 128); pb_str(&b, 1, "next_timer_name"); pb_fixed32(&b, 2, KEY_NEXT_TIMER_NAME); pb_str(&b, 3, "Next timer name");
       pb_str(&b, 5, "mdi:timer-outline"); send_msg(LIST_TEXT_SENSOR, &b); }
-    { PB(b, 128); pb_str(&b, 1, "next_timer_length"); pb_fixed32(&b, 2, KEY_NEXT_TIMER_LENGTH); pb_str(&b, 3, "Next timer length");
-      pb_str(&b, 5, "mdi:timer-cog-outline"); pb_str(&b, 6, "s"); pb_uint(&b, 7, 0); pb_str(&b, 9, "duration"); send_msg(LIST_SENSOR, &b); }
-    { PB(b, 128); pb_str(&b, 1, "next_timer"); pb_fixed32(&b, 2, KEY_NEXT_TIMER); pb_str(&b, 3, "Next timer");
-      pb_str(&b, 5, "mdi:timer-sand"); pb_str(&b, 8, "timestamp"); send_msg(LIST_TEXT_SENSOR, &b); }
     /* ends the ring and nothing else (issue #21): the media player's stop does too, but it also stops what the media
      * player plays, so an automation had to start the music again */
     { PB(b, 128); pb_str(&b, 1, "stop_ringing"); pb_fixed32(&b, 2, KEY_TIMER_STOP); pb_str(&b, 3, "Stop ringing");
@@ -2125,22 +2099,6 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     }
 }
 
-static void on_timer(const unsigned char *p, const unsigned char *end)
-{
-    /* VoiceAssistantTimerEventResponse: event_type, timer_id, name, total_seconds, seconds_left, is_active */
-    struct pbf f; unsigned type = 0, total = 0, left = 0, active = 0; char tname[64] = "", id[40] = "";
-    while (pb_next(&p, end, &f)) {
-        if (f.field == 1) type = f.v; else if (f.field == 2 && f.data) pbf_str(&f, id, sizeof id);
-        else if (f.field == 3 && f.data) pbf_str(&f, tname, sizeof tname); else if (f.field == 4) total = f.v;
-        else if (f.field == 5) left = f.v; else if (f.field == 6) active = f.v != 0;
-    }
-    static const char *const names[] = { "started", "updated", "cancelled", "finished" };
-    if (type < 2) log_private("timer %s: %s (%u s, %u s left%s)", names[type], tname, total, left, active ? "" : ", paused");
-    else log_private("timer %s: %s (%u s)", type < 4 ? names[type] : "?", tname, total);
-    if (type == 3) core_timer_finished(id, tname, total); else if (type == 2) core_timer_cancelled(id);
-    else if (type < 2) core_timer_running(id, tname, total, left, active);
-}
-
 static void on_announce(const unsigned char *p, const unsigned char *end)
 {
     struct pbf f; static char media[1024], pre[1024]; char message[512]=""; int conv = 0;
@@ -2282,6 +2240,7 @@ static void send_entities(void)
     { PB(b,128); pb_str(&b,1,"native_reminder_next"); pb_fixed32(&b,2,KEY_REMINDER_NEXT); pb_str(&b,3,"Next Reminder"); send_msg(LIST_TEXT_SENSOR,&b); }
     { PB(b,128); pb_str(&b,1,"native_reminding"); pb_fixed32(&b,2,KEY_REMINDING); pb_str(&b,3,"Reminding"); send_msg(LIST_BINARY_SENSOR,&b); }
     static const struct { const char *name; unsigned key; const char *arg; const char *desc; } alarm_actions[]={
+        {"timer_manage",KEY_NATIVE_TIMER_MANAGE,"command","start SECONDS [NAME]; pause/resume/cancel [ID or NAME]; adjust SIGNED_SECONDS [ID or NAME]; dismiss"},
         {"reminder_put",KEY_REMINDER_PUT,"reminder","ID H M MASK ENABLED DAY TEXT; ID 0 creates; DAY 0 next occurrence"},
         {"reminder_in",KEY_REMINDER_IN,"reminder","MINUTES TEXT"},
         {"reminder_delete",KEY_REMINDER_DELETE,"id","Delete by persistent ID"},
@@ -2355,7 +2314,7 @@ static void send_all_settings(void)
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
     send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL);
     send_setting(KEY_REMINDER_PENDING);send_setting(KEY_REMINDER_PAUSED); send_setting(KEY_REMINDER_NEXT); send_setting(KEY_REMINDING);
-        send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
+        send_setting(KEY_TIMER_COUNT);
         send_setting(KEY_DROPIN_PEER); send_setting(KEY_DROPIN_STATE);
         send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING);
         send_setting(KEY_LAST_HEARD); send_setting(KEY_LAST_REPLY);
@@ -2431,7 +2390,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
          * it is missing: ESPHome deprecated 2 in 2026.9, aioesphomeapi 46 still sends both (tz.c) */
         if (!tz[0] && parsed && tz_posix(&rule, tz, sizeof tz)) names = 0;
         if (c >= 0 && clients[c].keyed && epoch) { clock_from_ha(epoch); clock_zone_from_ha(tz, names); }
-        if (c >= 0 && epoch && ha_time(epoch) && core_timer_next(NULL, 0, NULL, NULL)) send_setting(KEY_NEXT_TIMER);
+        if (c >= 0 && epoch) ha_time(epoch);
         if (c >= 0 && clients[c].keyed && tz[0]) screen_tz(tz);
     } break;
     case SELECT_COMMAND: case NUMBER_COMMAND: case SWITCH_COMMAND: if (!plugin_command(type, p, end, c)) on_setting(type, p, end); break;
@@ -2518,6 +2477,12 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         free(lines);
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }
+        if(key==KEY_NATIVE_TIMER_MANAGE){
+            if(c>=0 && clients[c].keyed && argn==1 && isstr[0] &&
+               strlen(args[0])<sizeof args[0]-1 && !core_native_timer_change(args[0])) break;
+            fprintf(stderr,"native timer: Home Assistant action rejected\n");
+            break;
+        }
         if(key>=KEY_REMINDER_PUT&&key<=KEY_REMINDER_RESUME){
             if(c<0||!clients[c].keyed)break;
             static const char *const verbs[]={"put","in","delete","enable","pause","resume"};
@@ -2596,7 +2561,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) { fprintf(stderr, "pipeline refused\n"); core_error(); }
         break;
     case VA_EVENT:         on_event(p, end); break;
-    case VA_TIMER_EVENT:   on_timer(p, end); break;
+    case VA_TIMER_EVENT:   break; /* legacy HA timers are not owned by this device */
     case VA_ANNOUNCE:      on_announce(p, end); break;
     case VA_CONFIG_REQ:    send_va_config(); break;
     case VA_SET_CONFIG:    if (core_local_wake) on_va_set_config(p, end); break;
@@ -2848,7 +2813,7 @@ static void timers_changed(void)        /* lock held: names first, the next time
     send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
     send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL);
     send_setting(KEY_REMINDER_PENDING);send_setting(KEY_REMINDER_PAUSED); send_setting(KEY_REMINDER_NEXT); send_setting(KEY_REMINDING);
-    send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
+    send_setting(KEY_TIMER_COUNT);
 }
 /* lock held: whom first.  Each state as dropin.c's loop passed it, not the one it is in now: a refusal that came at once
  * still shows calling, then idle */

@@ -4061,6 +4061,26 @@ static void handle(int fd)
             free(out);
         } else respond_json(fd,405,"{\"error\":\"method\"}");
     }
+    else if (!strcmp(r.path, "/api/timers")) {
+        int write=!strcmp(r.method,"POST");
+        if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");
+        else if(write){
+            pthread_mutex_lock(&core_lock);
+            int rc=r.body?core_native_timer_change(r.body):-1;
+            pthread_mutex_unlock(&core_lock);
+            if(rc) respond_sjson(fd,&r,400,"{\"error\":\"timer change refused\"}");
+            else respond_sjson(fd,&r,200,"{\"ok\":true}");
+        } else if(!strcmp(r.method,"GET")){
+            pthread_mutex_lock(&core_lock);
+            size_t cap=(size_t)core_timer_count()*160+1;
+            char *out=malloc(cap);
+            int rc=out?core_native_timer_list(out,cap):-1;
+            pthread_mutex_unlock(&core_lock);
+            if(rc) respond_sjson(fd,&r,503,"{\"error\":\"timers unavailable\"}");
+            else respond_s(fd,&r,200,"text/plain; charset=utf-8",NULL,out,strlen(out));
+            free(out);
+        } else respond_json(fd,405,"{\"error\":\"method\"}");
+    }
     else if (!strcmp(r.path, "/api/reminders")) {
         int write=!strcmp(r.method,"POST");
         if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");

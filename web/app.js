@@ -203,6 +203,7 @@ const PAGES = [
   { id: 'overview', title: 'Overview', icon: 'home', always: true, intro: 'How this Echo is doing, and what you reach for most.' },
   { id: 'alarms', title: 'Alarms', icon: 'timer', always: true, nav: 'This Echo' },
   { id: 'reminders', title: 'Reminders', icon: 'timer', always: true, nav: 'This Echo' },
+  { id: 'timers', title: 'Timers', icon: 'timer', always: true, nav: 'This Echo' },
   { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
   { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
@@ -1484,7 +1485,50 @@ function buildNativeReminders(el) {
   const poll=setInterval(()=>{if(!el.isConnected||target!==echo){clearInterval(poll);return;}if(curPage==='reminders'&&!polling){polling=true;run(load).finally(()=>{polling=false;});}},1000);
 }
 
+function buildNativeTimers(el) {
+  const target=echo, status=h('div',{class:'help'},'Loading timers…'), list=h('div',{class:'alarm-list'});
+  const name=h('input',{type:'text',maxlength:63,placeholder:'Optional name'});
+  const hours=h('input',{type:'number',min:0,max:168,value:0});
+  const minutes=h('input',{type:'number',min:0,max:59,value:5});
+  const seconds=h('input',{type:'number',min:0,max:59,value:0});
+  let queue=Promise.resolve(), polling=false;
+  const run=fn=>{queue=queue.then(fn).catch(e=>{status.textContent=errText(e);});return queue;};
+  const btn=(label,fn,cls='small')=>h('button',{class:cls,type:'button',onclick:fn},label);
+  const field=(label,input)=>h('label',{class:'alarm-field'},h('span',{},label),input);
+  function change(body){return run(async()=>{await target.call('POST','/api/timers',body);await load();});}
+  function duration(s){return [Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(v=>String(v).padStart(2,'0')).join(':');}
+  function start(){
+    const parts=[Number(hours.value),Number(minutes.value),Number(seconds.value)], text=name.value.trim();
+    const total=parts[0]*3600+parts[1]*60+parts[2];
+    if(parts.some((v,i)=>!Number.isInteger(v)||v<0||v>(i?59:168))||total<1||total>604800||
+       new TextEncoder().encode(text).length>63||/[\x00-\x1f\x7f]/.test(text)){
+      status.textContent='Enter a valid duration and name (63 UTF-8 bytes maximum).';return;
+    }
+    change('start '+total+(text?' '+text:''));
+  }
+  function card(a){
+    const active=a[1]==='1', left=Number(a[3]);
+    return h('div',{class:'card alarm-card'},h('strong',{},a[4]||'Timer'),h('div',{},duration(left)),
+      h('div',{class:'help'},active?'Running':'Paused'),
+      h('div',{class:'btns'},btn(active?'Pause':'Resume',()=>change((active?'pause ':'resume ')+a[0])),
+        btn('+1 min',()=>change('adjust 60 '+a[0])),btn('-1 min',()=>change('adjust -60 '+a[0])),
+        btn('Cancel',()=>change('cancel '+a[0]),'small danger')));
+  }
+  async function load(){
+    const rows=(await target.call('GET','/api/timers')).text().split('\n').filter(Boolean).map(x=>x.split('\t'));
+    if(rows.some(a=>a.length!==5))throw Error('Invalid timer list');
+    status.textContent=rows.length?rows.length+' native timer'+(rows.length===1?'':'s'):'No active timers';
+    const signature=JSON.stringify(rows);
+    if(list.dataset.signature!==signature){list.dataset.signature=signature;list.replaceChildren(...rows.map(card));}
+  }
+  el.append(h('div',{class:'card alarm-card'},status,field('Name',name),h('div',{class:'btns'},field('Hours',hours),field('Minutes',minutes),field('Seconds',seconds)),
+    h('div',{class:'btns'},btn('Start timer',start,'primary'),btn('Dismiss ringing timers',()=>change('dismiss')),btn('Refresh',()=>run(load)))),list);
+  run(load);
+  const poll=setInterval(()=>{if(!el.isConnected||target!==echo){clearInterval(poll);return;}if(curPage==='timers'&&!polling){polling=true;run(load).finally(()=>{polling=false;});}},1000);
+}
+
 const PAGE_BUILD = {
+  timers: (el) => buildNativeTimers(el),
   reminders: (el) => buildNativeReminders(el),
   alarms: (el) => buildNativeAlarms(el),
   overview: (el) => buildOverview(el),
