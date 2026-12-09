@@ -148,7 +148,7 @@ int  core_volume(void);
 void core_set_volume(int percent);
 /* Separate volumes (main.c says how; -1 reads): on/off, and per kind beside the music's (core_volume): its own volume
  * 0..100, whether it follows the music's instead, and by how many points above or below.  Off, all of it is core_volume */
-enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_KINDS };
+enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_ALARMS, VOL_KINDS };
 #define VOL_OFFSET_MAX 100
 int  core_separate_volumes(int set);
 int  core_even_volume(int set);           /* setting even_volume: the same dB per point (main.c vol_even) */
@@ -354,4 +354,9 @@ void   core_spawn(char *const argv[]);                      /* the same, without
 void   core_run(char *const argv[], char *out, size_t n);   /* runs a stock tool the way the core does, until it closes its
                                                                stdout, which lands in out, or 20 s have passed (then it is
                                                                killed; any thread, not the lock) */
+int core_native_alarm_web_list(char *out,size_t cap);
+int core_native_alarm_list(char *out, size_t cap);
+int core_native_alarm_change(const char *body);
+int core_native_alarm_ringing(void);
+int core_native_alarm_summary(int next, char *out, size_t cap);
 #endif

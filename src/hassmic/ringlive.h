@@ -59,6 +59,7 @@ int  ringlive_animate(const char *lines, size_t n, int repeat, float brightness,
 /* A design of the library by its name (case does not matter), as drawn; repeat 0: as the design says (its loop for
  * ever, or once).  0, or -1 with why */
 int  ringlive_design(const char *name, int repeat, float brightness, char *err, size_t cap);
+void ringlive_alarm(int on); /* temporary alarm overlay; normal privacy arbitration applies */
 void ringlive_stop(void);               /* the animation; the LEDs' own colours show again */
 void ringlive_clear(void);              /* everything: the LEDs off, the animation stopped */
 int  ringlive_active(void);             /* any LED on or an animation playing */

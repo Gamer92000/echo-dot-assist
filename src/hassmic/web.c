@@ -4048,6 +4048,19 @@ static void handle(int fd)
         if (!signed_ok(&r, 0) || unhex(pub, r.pub, 32)) respond_json(fd, 401, "{\"error\":\"not logged in\"}");
         else state_json(fd, &r, pub);
     }
+    else if (!strcmp(r.path, "/api/alarms")) {
+        int write=!strcmp(r.method,"POST");
+        if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");
+        else if(write){
+            if(!r.body || core_native_alarm_change(r.body)) respond_sjson(fd,&r,400,"{\"error\":\"alarm change refused\"}");
+            else respond_sjson(fd,&r,200,"{\"ok\":true}");
+        } else if(!strcmp(r.method,"GET")){
+            char *out=malloc(32768);
+            if(!out || core_native_alarm_web_list(out,32768)) respond_sjson(fd,&r,503,"{\"error\":\"alarms unavailable\"}");
+            else respond_s(fd,&r,200,"text/plain; charset=utf-8",NULL,out,strlen(out));
+            free(out);
+        } else respond_json(fd,405,"{\"error\":\"method\"}");
+    }
     else if (!strcmp(r.method, "GET") && !strcmp(r.path, "/api/export")) {
         char t[4096], head[200]; size_t n;
         if (!signed_ok(&r, 0)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }

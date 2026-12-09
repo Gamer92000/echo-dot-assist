@@ -4,6 +4,10 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
+- Native device-owned alarms with persistent one-time and recurring
+  schedules, snooze, calendar-day suspension, independent volume controls,
+  web management and Home Assistant actions and status entities.
+
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
   wake word itself, its last vowel and the room's echo of it, counted as you going on, so in a reverberant room or
   from across it the tone never came, however long you waited. The Echo now lets the word die away first (until it
