@@ -516,9 +516,11 @@ UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta word
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage esphome_version
 UNIT_TESTS += native_alarm native_alarm_store native_alarm_expiration
+UNIT_TESTS += native_reminder native_reminder_store native_reminder_runtime native_reminder_manage
 
 # Native alarm scheduler, persistence and expiration regression tests.
-unit-native_alarm unit-native_alarm_store unit-native_alarm_expiration:
+unit-native_alarm unit-native_alarm_store unit-native_alarm_expiration \
+unit-native_reminder unit-native_reminder_store unit-native_reminder_runtime unit-native_reminder_manage:
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	cc -std=gnu11 -O2 -Wall -Wextra -Isrc/hassmic tests/$(@:unit-%=%)_test.c -o "$$tmp/test"; \
 	"$$tmp/test"; echo "PASS: $(@:unit-%=%)"

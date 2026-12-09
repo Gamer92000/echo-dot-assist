@@ -130,7 +130,7 @@ enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, 
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
-          ALARM_LINK, ALARM_LEVEL, ALARM_OFFSET,
+          ALARM_LINK, ALARM_LEVEL, ALARM_OFFSET, REMINDER_LINK, REMINDER_LEVEL, REMINDER_OFFSET,
           VOL_EVEN, NSET };
 
 /* Features ("Features" group, feature = 1): Home Assistant lists their entities only while they are on (proto_esphome.c
@@ -340,6 +340,9 @@ static const struct setting table[NSET] = {
     [ALARM_LINK] = { "alarm_volume_linked", "Alarms follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [ALARM_LEVEL] = { "alarm_volume", "Alarm volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [ALARM_OFFSET] = { "alarm_volume_offset", "Alarms above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
+    [REMINDER_LINK] = { "reminder_volume_linked", "Reminders follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
+    [REMINDER_LEVEL] = { "reminder_volume", "Reminder volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
+    [REMINDER_OFFSET] = { "reminder_volume_offset", "Reminders above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
 };
 
 static int present(enum id i)
@@ -530,9 +533,9 @@ int settings_get(const struct setting *s)
     case VOLUME: return core_volume();
     case VOL_SPLIT: return core_separate_volumes(-1);
     case VOL_EVEN: return core_even_volume(-1);
-    case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: case ALARM_LINK: return core_kind_linked((int)(s - table - ASSIST_LINK) / 3, -1);
-    case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: case ALARM_LEVEL: return core_kind_volume((int)(s - table - ASSIST_LINK) / 3, -1);
-    case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: case ALARM_OFFSET: return core_kind_offset((int)(s - table - ASSIST_LINK) / 3);
+    case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: case ALARM_LINK: case REMINDER_LINK: return core_kind_linked((int)(s - table - ASSIST_LINK) / 3, -1);
+    case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: case ALARM_LEVEL: case REMINDER_LEVEL: return core_kind_volume((int)(s - table - ASSIST_LINK) / 3, -1);
+    case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: case ALARM_OFFSET: case REMINDER_OFFSET: return core_kind_offset((int)(s - table - ASSIST_LINK) / 3);
     case BAND: return ring_band_rows(-1);
     case MUSIC_PAGE: return screen_music_page(-1);
     case SCR_AUTO: return backlight_auto;
@@ -638,9 +641,9 @@ static void put(enum id i, int v)
     case VOLUME: core_set_volume(v); break;
     case VOL_SPLIT: core_separate_volumes(v); break;
     case VOL_EVEN: core_even_volume(v); break;
-    case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: case ALARM_LINK: core_kind_linked((i - ASSIST_LINK) / 3, v); break;
-    case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: case ALARM_LEVEL: core_kind_volume((i - ASSIST_LINK) / 3, v); break;
-    case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: case ALARM_OFFSET: core_set_kind_offset((i - ASSIST_LINK) / 3, v); break;
+    case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: case ALARM_LINK: case REMINDER_LINK: core_kind_linked((i - ASSIST_LINK) / 3, v); break;
+    case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: case ALARM_LEVEL: case REMINDER_LEVEL: core_kind_volume((i - ASSIST_LINK) / 3, v); break;
+    case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: case ALARM_OFFSET: case REMINDER_OFFSET: core_set_kind_offset((i - ASSIST_LINK) / 3, v); break;
     case BAND: ring_band_rows(v); break;
     case MUSIC_PAGE: screen_music_page(v); break;
     case SCR_AUTO: backlight_auto = v; break;                   /* root's main.sh sees state/config change */
@@ -703,7 +706,7 @@ static size_t format(const struct setting *s, char *out, size_t cap)
  * engine are about plugins, and an Echo with plugins off that takes plugins=on, plugins_community=on and
  * wake_engine=plugin:<id> in one request ends as one that took them one by one in that order.  An export lists the two
  * plugin switches first as well (settings_text), so the file reads in the order it is applied */
-static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK || i == ALARM_LINK || i == COMMUNITY; }
+static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK || i == ALARM_LINK || i == REMINDER_LINK || i == COMMUNITY; }
 #define RANKS 3
 static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
 

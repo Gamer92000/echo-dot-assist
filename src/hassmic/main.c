@@ -92,6 +92,7 @@
 #include "board.h"
 #include "clock.h"
 #include "native_alarm_store.h"
+#include "native_reminder_manage.h"
 #include "sntp.h"
 #include "statefile.h"
 #include "radio.h"
@@ -2924,7 +2925,7 @@ static void on_pair(void)
 /* ---------------------------------------------------------------- playback queue */
 
 struct item { struct item *next; int kind, media; unsigned rate, ch; size_t len; unsigned char data[]; };   /* media: Q_START */
-enum { Q_START, Q_DATA, Q_STOP };
+enum { Q_START, Q_DATA, Q_STOP, Q_PAUSE };
 static void tts_kind(int media);
 
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2945,8 +2946,11 @@ static void q_push(int kind, int media, unsigned rate, unsigned ch, const void *
     pthread_mutex_unlock(&q_lock);
 }
 
+static int tts_playback_ok;
+int core_tts_playback_ok(void){return tts_playback_ok;}
 static void *playback_thread(void *arg)
 {
+    int playback_failed=0, playback_data=0;
     int open = 0, play_media = 0, play_ch = 1; unsigned play_rate = 0;
     long long play_t0 = 0, play_frames = 0;     /* the TTS stream's queue as the mixer's music queue is modelled
                                                  * (audio_mixer.c s_queued_us): written minus what real time played */
@@ -2960,6 +2964,7 @@ static void *playback_thread(void *arg)
         pthread_mutex_unlock(&q_lock);
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
+            playback_failed=1;
             if (open) { play_close(0); open = 0; }
             free(it);
             continue;
@@ -2971,7 +2976,7 @@ static void *playback_thread(void *arg)
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
             if (open) { atomic_store(&tts_on, 1); playback_hint(); }
-            if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
+            if (!open) {playback_failed=1; fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);}
             break;
         case Q_DATA:
             if (open) {                     /* the reply's level, for the mouth on a screen (screen.h) */
@@ -2981,7 +2986,7 @@ static void *playback_thread(void *arg)
             }
             /* Home Assistant's media (play_media) for the ring's music effects, stamped with what the stream still
              * holds in front of it (play_write has no queue of its own to ask); not replies or announcements */
-            if (open && play_media && play_rate) {
+            if (open && play_media == TTS_MEDIA && play_rate) {
                 size_t frames = it->len / 2 / (play_ch ? play_ch : 1);
                 long long now = mono_ms(), q;
                 if (!play_t0) play_t0 = now;
@@ -2990,12 +2995,27 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
-            if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
+            if (open && it->len) {
+                if(play_write(it->data,it->len)<0){playback_failed=1;play_close(0);open=0;}
+                else playback_data=1;
+            }
+            break;
+        case Q_PAUSE:
+            /* Drain the preceding speech before timing the gap. Keep the
+             * speaking state and music ducking until the final Q_STOP. */
+            if (open) { play_close(1); open = 0; }
+            for (unsigned left = it->rate; left && !atomic_load(&flush_playback);) {
+                unsigned step = left > 20 ? 20 : left;
+                usleep(step * 1000);
+                left -= step;
+            }
             break;
         case Q_STOP:
             if (open) { play_close(1); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
+            tts_playback_ok=playback_data&&!playback_failed&&!atomic_load(&flush_playback);
+            playback_data=playback_failed=0;
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
             if (proto->played) proto->played();      /* also without a client: modules reset their state here */
             if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
@@ -3014,13 +3034,14 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
     if (!wake_wait && !core_duplex) { atomic_store(&streaming, 0); mic_stopped(); }
-    if (state != SPEAKING) speak_media = media;
+    if (state != SPEAKING) speak_media = media == TTS_MEDIA;
     core_set_state(SPEAKING);
     q_push(Q_START, media, rate, channels, NULL, 0);
     wake_listen();
 }
 
 void core_tts_data(const void *pcm, size_t len) { if (!atomic_load(&flush_playback)) q_push(Q_DATA, 0, 0, 0, pcm, len); }
+void core_tts_pause(unsigned ms) { if (!atomic_load(&flush_playback)) q_push(Q_PAUSE, 0, ms, 0, NULL, 0); }
 void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
 /* lock held.  cancel() let go of a fetch after its audio began: no Q_STOP of its own follows (one would end the run
  * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
@@ -3526,6 +3547,7 @@ static pthread_mutex_t native_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct native_alarms native_schedule = { .next_id = 1 };
 static char native_path[512];
 static int native_loaded;
+static struct reminder_runtime native_reminders_runtime;
 static atomic_int native_ringing, native_volume, native_q16, native_mix_ready;
 static long long native_deadline;
 static void native_finish_locked(int snooze)
@@ -3580,6 +3602,161 @@ static int native_local(time_t utc, struct tm *tm)
         snprintf(applied,sizeof applied,"%s",zone);
     }
     return localtime_r(&utc,tm)!=NULL;
+}
+int core_reminder_ready(void)
+{
+    return state==IDLE&&!atomic_load(&alarm_on)&&
+       !atomic_load(&native_ringing)&&!atomic_load(&in_call)&&atomic_load(&call_ring)<0&&
+       !atomic_load(&flush_playback)&&!atomic_load(&tts_on);
+}
+int core_reminder_claim(uint64_t *id,char *text,size_t cap,int *recurring)
+{
+    if(!core_reminder_ready()||cap<256)return 0;
+    struct native_reminder a;
+    pthread_mutex_lock(&native_lock);
+    int rc=reminder_runtime_claim(&native_reminders_runtime,&a);
+    if(rc==1){*id=a.id;*recurring=a.weekdays!=0;snprintf(text,cap,"%s",a.text);}
+    pthread_mutex_unlock(&native_lock);
+    return rc;
+}
+int core_reminder_finish(uint64_t id,int delivered)
+{
+    pthread_mutex_lock(&native_lock);
+    int rc=reminder_runtime_finish(&native_reminders_runtime,id,delivered);
+    pthread_mutex_unlock(&native_lock);
+    return rc;
+}
+int core_reminder_cache_path(uint64_t id,char *out,size_t cap)
+{
+    const char *dir=getenv("HASSMIC_STATE");
+    int n=snprintf(out,cap,"%s/reminder-audio-%" PRIu64,dir?dir:"/data/local/hassmic/state",id);
+    return n<0||(size_t)n>=cap?-1:0;
+}
+int core_reminder_cache_current(uint64_t id,const char *message)
+{
+    int ok=0;
+    pthread_mutex_lock(&native_lock);
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    for(size_t i=0;i<s->count;i++) if(s->items[i].id==id && s->items[i].weekdays &&
+        !strncmp(message,"Reminder: ",10) && !strcmp(message+10,s->items[i].text)) {ok=1;break;}
+    pthread_mutex_unlock(&native_lock);
+    return ok;
+}
+int core_native_reminder_change(const char *body)
+{
+    pthread_mutex_lock(&native_lock);
+    time_t utc=time(NULL);struct tm tm;
+    int valid=native_local(utc,&tm);
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    size_t count=s->count;
+    struct native_reminder *old=count?malloc(count*sizeof *old):NULL;
+    if(count&&!old){pthread_mutex_unlock(&native_lock);return -1;}
+    if(count)memcpy(old,s->items,count*sizeof *old);
+    int rc=reminder_manage(&native_reminders_runtime,body,valid?(int64_t)utc+tm.tm_gmtoff:-1);
+    if(!rc)for(size_t i=0;i<count;i++)if(old[i].weekdays){
+        size_t j=0;
+        while(j<s->count&&s->items[j].id!=old[i].id)j++;
+        if(j==s->count||!s->items[j].weekdays||strcmp(s->items[j].text,old[i].text)){
+            char path[320];if(!core_reminder_cache_path(old[i].id,path,sizeof path))unlink(path);
+        }
+    }
+    free(old);
+    pthread_mutex_unlock(&native_lock);return rc;
+}
+int core_native_reminder_list(char *out,size_t cap)
+{
+    pthread_mutex_lock(&native_lock);
+    int rc=-1;size_t n=0;
+    if(native_reminders_runtime.loaded!=1||!cap)goto done;
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    time_t utc=time(NULL);struct tm tm;
+    int valid=native_local(utc,&tm);
+    int64_t today=valid?((int64_t)utc+tm.tm_gmtoff)/86400:-1;
+    int k=snprintf(out,cap,"@reminders\t%d\t%" PRId64 "\t%" PRId64 "\n",valid,today,s->pause_until_day>today?s->pause_until_day:0);
+    if(k<0||(size_t)k>=cap)goto done;
+    n=(size_t)k;
+    for(size_t i=0;i<s->count;i++){
+        struct native_reminder *a=&s->items[i];
+        k=snprintf(out+n,cap-n,"%" PRIu64 "\t%u\t%u\t%u\t%u\t%" PRId64 "\t%d\t%s\n",
+            a->id,a->hour,a->minute,a->weekdays,a->enabled,a->target_day,a->state,a->text);
+        if(k<0||(size_t)k>=cap-n)goto done;
+        n+=(size_t)k;
+    }
+    rc=0;
+done:
+    pthread_mutex_unlock(&native_lock);return rc;
+}
+int core_native_reminder_summary(int mode,char *out,size_t cap)
+{
+    if(!cap)return -1;
+    pthread_mutex_lock(&native_lock);
+    int rc=-1;out[0]=0;
+    if(native_reminders_runtime.loaded!=1)goto done;
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    if(mode==1){
+        size_t pending=0;for(size_t i=0;i<s->count;i++)pending+=s->items[i].state!=REMINDER_IDLE;
+        int k=snprintf(out,cap,"%zu",pending);rc=k>=0&&(size_t)k<cap?0:-1;
+    }else if(mode==3){
+        time_t now=time(NULL), best=0; struct tm tm;
+        if(!native_local(now,&tm))goto done;
+        time_t start=now-now%60;
+        int64_t today=((int64_t)now+tm.tm_gmtoff)/86400;
+        if(s->pause_until_day>today){
+            int64_t candidate=(s->pause_until_day-1)*86400;
+            if(candidate>start)start=(time_t)candidate;
+        }
+        for(size_t i=0;i<s->count;i++){
+            struct native_reminder *a=&s->items[i];
+            if(!a->enabled || a->state!=REMINDER_IDLE)continue;
+            time_t from=start;
+            if(!a->weekdays && a->target_day>today){
+                int64_t candidate=(a->target_day-1)*86400;
+                if(candidate>from)from=(time_t)candidate;
+            }
+            for(int minute=0;minute<=10*1440;minute++){
+                time_t at=from+minute*60;
+                if(best && at>=best)break;
+                if(!native_local(at,&tm))continue;
+                int64_t day=((int64_t)at+tm.tm_gmtoff)/86400;
+                if(day<s->pause_until_day || day<=a->last_day ||
+                   tm.tm_hour!=(int)a->hour || tm.tm_min!=(int)a->minute)continue;
+                if(a->weekdays ? !(a->weekdays&(1u<<tm.tm_wday)) : day!=a->target_day)continue;
+                best=at;break;
+            }
+        }
+        if(!best)rc=0;
+        else if(native_local(best,&tm)&&strftime(out,cap,"%Y-%m-%d %H:%M",&tm))rc=0;
+    }else if(mode==2){
+        time_t utc=time(NULL);struct tm tm;
+        if(!s->pause_until_day)rc=0;
+        else if(native_local(utc,&tm)){
+            if(s->pause_until_day>((int64_t)utc+tm.tm_gmtoff)/86400){
+                time_t date=(time_t)(s->pause_until_day*86400);
+                if(gmtime_r(&date,&tm)&&strftime(out,cap,"%Y-%m-%d",&tm))rc=0;
+            }else rc=0;
+        }
+    }else{
+        size_t n=0;rc=0;
+        for(size_t i=0;i<s->count;i++){
+            struct native_reminder *a=&s->items[i];
+            int k=snprintf(out+n,cap-n,"%" PRIu64 "\t%u\t%u\t%u\t%u\t%" PRId64 "\t%d\t%s\n",a->id,a->hour,a->minute,a->weekdays,a->enabled,a->target_day,a->state,a->text);
+            if(k<0||(size_t)k>=cap-n){rc=-1;break;}n+=(size_t)k;
+        }
+    }
+done:
+    pthread_mutex_unlock(&native_lock);return rc;
+}
+static void native_reminder_tick(void)
+{
+    pthread_mutex_lock(&native_lock);
+    const char *dir=getenv("HASSMIC_STATE");
+    if(!reminder_runtime_load(&native_reminders_runtime,dir?dir:"/data/local/hassmic/state")){
+        time_t utc=time(NULL);struct tm tm;
+        int valid=native_local(utc,&tm);
+        if(reminder_runtime_tick(&native_reminders_runtime,valid,valid?(int64_t)utc+tm.tm_gmtoff:0))
+            fprintf(stderr,"native reminders: cannot persist schedule transition\n");
+    }
+    pthread_mutex_unlock(&native_lock);
 }
 static void native_tick(void)
 {
@@ -4131,7 +4308,7 @@ static int vol_split;                        /* under lock */
  * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
 static int vol_even = 1;                     /* under lock; on by default */
 #define EVEN_FLOOR_DB (-50.0f)
-static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 }, { 70, 0, 0 } };   /* under lock */
+static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 }, { 70, 0, 0 }, { 40, 0, 0 } };   /* under lock */
 static int tts_media;                        /* under lock: the TTS stream plays Home Assistant's media */
 static int tts_written = -1, main_written = -1;     /* under lock: TTSVolume and MainVolume as we last set them */
 static int speaker_mode;                     /* under lock: SPEAKER_* */
@@ -4203,7 +4380,7 @@ static void mix_apply(void)                  /* lock held: the mixer's volumes a
     a2dp_speaker_volume(loudest());
     atomic_store(&native_q16, (int)lroundf(mix_gain(alarm_volume_now())*65536));
     audio_music_gain(atomic_load(&native_ringing) ? 0.0f : mix_gain(core_volume()));
-    audio_tts_gain(mix_gain(tts_media ? core_volume() : kind_now(VOL_ASSISTANT)));
+    audio_tts_gain(mix_gain(tts_media==TTS_MEDIA ? core_volume() : kind_now(tts_media==TTS_REMINDER?VOL_REMINDERS:VOL_ASSISTANT)));
     atomic_store(&sounds_q16, (int)lroundf(mix_gain(kind_now(VOL_SOUNDS)) * 65536));
     atomic_store(&timers_q16, (int)lroundf(mix_gain(kind_now(VOL_TIMERS)) * 65536));
     audio_call_gain(mix_gain(kind_now(VOL_CALLS)));
@@ -4214,7 +4391,7 @@ static void tts_kind(int media)              /* the playback thread, at each sta
 {
     pthread_mutex_lock(&core_lock);
     tts_media = media;
-    speak_media = media; duck_busy(state != IDLE && !(state == SPEAKING && media));    /* duck.c: media is no run */
+    speak_media = media==TTS_MEDIA; duck_busy(state != IDLE && !(state == SPEAKING && speak_media));    /* duck.c: media is no run */
     mix_apply();
     pthread_mutex_unlock(&core_lock);
 }
@@ -4323,7 +4500,7 @@ void core_speaker_volume(int pct)
 /* lock held: a kind's own volume from the keys, a step as the main one's; the ring shows it (replies in cyan) */
 static void level_step(int k, int dir)
 {
-    static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls", "alarms" };
+    static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls", "alarms", "reminders" };
     int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
     mix_apply();
     volume_led(v, k == VOL_ASSISTANT);
@@ -4685,7 +4862,7 @@ static void on_volume(int dir)
     pthread_mutex_lock(&core_lock);
     /* separate volumes: what plays now, a Drop In call, a reply (not Home Assistant's media) or a ringing timer, else
      * the music; one that follows the music moves with it */
-    int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
+    int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && tts_media!=TTS_MEDIA ? (tts_media==TTS_REMINDER?VOL_REMINDERS:VOL_ASSISTANT)
           : atomic_load(&native_ringing) && atomic_load(&native_volume)==NATIVE_ALARM_DEFAULT_VOLUME ? VOL_ALARMS
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
@@ -4730,6 +4907,10 @@ static void *volume_led_thread(void *arg)
             pthread_mutex_unlock(&core_lock);
         }
         native_tick();
+        native_reminder_tick();
+        pthread_mutex_lock(&core_lock);
+        if(proto==&proto_esphome)esphome_reminder_poll();
+        pthread_mutex_unlock(&core_lock);
         if(tick%25==0){pthread_mutex_lock(&core_lock); if(connected && proto->timers_changed)proto->timers_changed(); pthread_mutex_unlock(&core_lock);}
         /* Remember only sources actually playing and successfully paused. */
         static unsigned native_paused;

@@ -73,6 +73,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -186,7 +187,10 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_NATIVE_ALARM_RINGING, KEY_NATIVE_ALARM_NEXT,
        KEY_NATIVE_ALARM_LIST,
        KEY_NATIVE_ALARM_PAUSE, KEY_NATIVE_ALARM_RESUME,
-       KEY_NATIVE_ALARM_PAUSED_UNTIL };
+       KEY_NATIVE_ALARM_PAUSED_UNTIL,
+       KEY_REMINDER_PUT, KEY_REMINDER_IN, KEY_REMINDER_DELETE,
+       KEY_REMINDER_ENABLE, KEY_REMINDER_PAUSE, KEY_REMINDER_RESUME,
+       KEY_REMINDER_LIST, KEY_REMINDER_PENDING, KEY_REMINDER_PAUSED, KEY_REMINDER_NEXT, KEY_REMINDING };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -220,6 +224,16 @@ static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
+/* Reminder request lifecycle, serialized by core_lock. No audio is stored. */
+static uint64_t reminder_id;
+static int reminder_recurring;
+static char reminder_message[272];
+static long long reminder_deadline, reminder_retry;
+static int reminder_phase, reminder_result, reminder_media_ok;
+static unsigned reminder_failures;
+enum { REMINDER_WAIT=1, REMINDER_AUDIO, REMINDER_COMMIT };
+static void reminder_done(int ok);
+static int esphome_reminder_active(void) { return reminder_phase == REMINDER_AUDIO; }
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
@@ -519,6 +533,10 @@ static void send_setting(int key)       /* lock held */
     case KEY_AUDIO_JACK:                /* unknown while switched off, before the first look and without the device */
         if (jack_present()) { int j = jack_state(); pb_uint(&b, 2, j > 0); pb_uint(&b, 3, j < 0); send_state(BINARY_SENSOR_STATE, &b); }
         break;
+    case KEY_REMINDING: pb_uint(&b,2,esphome_reminder_active()); send_state(BINARY_SENSOR_STATE,&b); break;
+    case KEY_REMINDER_NEXT: case KEY_REMINDER_PENDING: case KEY_REMINDER_PAUSED: {
+        PB(t,320);char value[256];int rc=core_native_reminder_summary(key==KEY_REMINDER_NEXT?3:key==KEY_REMINDER_PENDING?1:2,value,sizeof value);
+        pb_fixed32(&t,1,key);pb_str(&t,2,rc?"":value);pb_uint(&t,3,rc!=0);send_state(TEXT_SENSOR_STATE,&t); } break;
     case KEY_NATIVE_ALARM_RINGING: pb_uint(&b,2,core_native_alarm_ringing()); send_state(BINARY_SENSOR_STATE,&b); break;
     case KEY_NATIVE_ALARM_NEXT: case KEY_NATIVE_ALARM_PAUSED_UNTIL: {
         PB(t,320); char value[256];
@@ -1280,6 +1298,9 @@ struct media_job {
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
+    uint64_t reminder;                  /* nonzero only for a matching reminder announcement */
+    int reminder_recurring;
+    char reminder_text[272];
 };
 
 static void send_mp_state(void)         /* lock held */
@@ -1328,7 +1349,7 @@ static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1
 {
     pthread_mutex_lock(&core_lock);
     int ok = !job->aborted;
-    if (ok) { job->began = 1; core_tts_begin(rate, ch, job->media); }
+    if (ok) { job->began = 1; core_tts_begin(rate, ch, job->reminder ? TTS_REMINDER : job->media); }
     pthread_mutex_unlock(&core_lock);
     return ok ? 0 : -1;
 }
@@ -1352,12 +1373,12 @@ static void feed(struct media_job *job, const void *pcm, size_t len)       /* qu
  * still be reading what its socket had buffered while the next job's thread decodes */
 static int play_wav(struct media_job *job, int fd, const unsigned char *head, size_t have)
 {
-    unsigned char ck[8], fmt[16], buf[8192]; unsigned rate = 0, ch = 0, bits = 0;
+    unsigned char ck[8], fmt[16], buf[8192]; unsigned rate = 0, ch = 0, bits = 0; uint32_t data_len=0;
     (void)head; (void)have;                             /* the 12 byte RIFF/WAVE header, already consumed */
     for (;;) {
         if (read_full(fd, ck, 8) != 8) return -1;
         uint32_t len; memcpy(&len, ck + 4, 4);
-        if (!memcmp(ck, "data", 4)) break;
+        if (!memcmp(ck, "data", 4)) {data_len=len;break;}
         if (!memcmp(ck, "fmt ", 4) && len >= 16) {
             if (read_full(fd, fmt, 16) != 16) return -1;
             ch = fmt[2] | fmt[3] << 8; memcpy(&rate, fmt + 4, 4); bits = fmt[14] | fmt[15] << 8; len -= 16;
@@ -1367,12 +1388,16 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
     fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
-    size_t odd = 0;
-    for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
+    size_t odd = 0; uint64_t received=0; ssize_t r=0;
+    for (; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
+        received+=(size_t)r;
         size_t n = odd + r, use = n & ~(size_t)(2 * ch - 1);        /* whole frames only */
         feed(job, buf, use);
         odd = n - use; memmove(buf, buf + use, odd);
+        if(job->reminder && data_len<0x7fffffffu && received>=data_len)break;
     }
+    if(job->reminder && (r<0||!received||odd||core_tts_flushing()||job_gone(job)||
+        (data_len<0x7fffffffu && received<data_len)))return -1;
     return 0;
 }
 
@@ -1381,13 +1406,13 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
 static int play_mp3(struct media_job *job, int fd, const unsigned char *head, size_t have)
 {
     struct { unsigned char in[32768]; mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME]; mp3dec_t dec; } *m = malloc(sizeof *m);
-    mp3dec_frame_info_t info; size_t n = have; int began = 0, eof = 0;
+    mp3dec_frame_info_t info; size_t n = have; int began = 0, eof = 0, read_error=0;
     if (!m) return -1;
     unsigned char *in = m->in; mp3d_sample_t *pcm = m->pcm;
     memcpy(in, head, have);
     mp3dec_init(&m->dec);
     while (!core_tts_flushing() && !job_gone(job)) {
-        while (!eof && n < sizeof m->in) { ssize_t r = read(fd, in + n, sizeof m->in - n); if (r <= 0) eof = 1; else n += r; }
+        while (!eof && n < sizeof m->in) { ssize_t r = read(fd, in + n, sizeof m->in - n); if (r <= 0) {eof = 1;read_error=r<0;} else n += r; }
         if (!n) break;
         int samples = mp3dec_decode_frame(&m->dec, in, n, pcm, &info);
         if (!info.frame_bytes) { if (eof) break; n = 0; continue; }     /* no sync in the whole buffer */
@@ -1403,7 +1428,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     }
     free(m);
     if (!began) fprintf(stderr, "media: no MP3 audio found\n");
-    return began ? 0 : -1;
+    return began && (!job->reminder || (!read_error&&!core_tts_flushing()&&!job_gone(job))) ? 0 : -1;
 }
 
 static int play_url(struct media_job *job, int fd)
@@ -1415,20 +1440,157 @@ static int play_url(struct media_job *job, int fd)
     return play_mp3(job, fd, h, 12);
 }
 
+/* Pause on the playback thread, after the first speech has drained. */
+static int reminder_repeat_gap(struct media_job *job)
+{
+    if (core_tts_flushing() || job_gone(job)) return -1;
+    core_tts_pause(1500);
+    return 0;
+}
+
+/* One pass of a media job. For native reminders the stock chime belongs
+ * to the speech pass, so both repetitions keep the reminder volume. */
+/* Cache only the spoken payload, keyed by reminder ID and exact text.
+ * A complete download is staged before decoding; a successful decode commits
+ * it atomically. The second pass and later occurrences reuse the local file. */
+#define REMINDER_CACHE_MAX (4u*1024u*1024u)
+
+/* Bound all reminder audio, including interrupted/staged writes.
+ * If the budget is exhausted, use live speech instead. */
+static size_t reminder_cache_available(void)
+{
+    const char *dir=getenv("HASSMIC_STATE");
+    if(!dir)dir="/data/local/hassmic/state";
+    DIR *d=opendir(dir);
+    if(!d)return 0;
+    size_t used=0;
+    struct dirent *e;
+    while((e=readdir(d))){
+        if(strncmp(e->d_name,"reminder-audio-",15))continue;
+        char path[640];
+        struct stat st;
+        int n=snprintf(path,sizeof path,"%s/%s",dir,e->d_name);
+        if(n<0||(size_t)n>=sizeof path||lstat(path,&st)){
+            used=REMINDER_CACHE_MAX;
+            break;
+        }
+        if(!S_ISREG(st.st_mode))continue;
+        if(st.st_size<0||(uint64_t)st.st_size>=REMINDER_CACHE_MAX-used){
+            used=REMINDER_CACHE_MAX;
+            break;
+        }
+        used+=(size_t)st.st_size;
+    }
+    closedir(d);
+    return REMINDER_CACHE_MAX-used;
+}
+
+static int reminder_cache_open(uint64_t id,const char *message)
+{
+    char path[320];unsigned char expected[32],actual[32];struct stat st;
+    if(core_reminder_cache_path(id,path,sizeof path))return -1;
+    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return -1;
+    sha256(message,strlen(message),expected);
+    if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<=44||
+       st.st_size>REMINDER_CACHE_MAX+32||read_full(fd,actual,32)!=32||memcmp(expected,actual,32)){
+        close(fd);return -1;
+    }
+    return fd;
+}
+static int reminder_cache_download(struct media_job *job,struct statefile *s)
+{
+    char path[320];unsigned char digest[32],buf[8192];size_t total=0;
+    size_t available=reminder_cache_available();
+    if(available<44)return -1;
+    available-=32;
+    if(core_reminder_cache_path(job->reminder,path,sizeof path)||statefile_open(s,path,0600))return -1;
+    int fd=http_get(job->url[1]);
+    if(fd<0){statefile_abort(s);return -1;}
+    pthread_mutex_lock(&core_lock);job->fd=fd;pthread_mutex_unlock(&core_lock);
+    sha256(job->reminder_text,strlen(job->reminder_text),digest);
+    int ok=fwrite(digest,1,32,s->f)==32;ssize_t n=0;
+    while(ok&&!job_gone(job)&&!core_tts_flushing()&&(n=read(fd,buf,sizeof buf))>0){
+        total+=(size_t)n;
+        if(total>available||fwrite(buf,1,n,s->f)!=(size_t)n)ok=0;
+    }
+    pthread_mutex_lock(&core_lock);job->fd=-1;pthread_mutex_unlock(&core_lock);close(fd);
+    if(!ok||n<0||total<12||job_gone(job)||core_tts_flushing()||fflush(s->f)){
+        statefile_abort(s);return -1;
+    }
+    fd=open(s->tmp,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0||lseek(fd,32,SEEK_SET)!=32){if(fd>=0)close(fd);statefile_abort(s);return -1;}
+    return fd;
+}
+static int media_pass(struct media_job *job, int i)
+{
+    if (!job->url[i][0] || job_gone(job) || core_tts_flushing()) return -1;
+    struct statefile staged;int pending=0, cached=0;
+    int fd=-1;
+    if(i==1&&job->reminder&&job->reminder_recurring){
+        fd=reminder_cache_open(job->reminder,job->reminder_text);
+        if(fd>=0)cached=1;
+        else if(strcmp(job->url[i],"local-reminder-cache")){
+            fd=reminder_cache_download(job,&staged);
+            pending=fd>=0;
+        }
+    }
+    if(fd<0&&strcmp(job->url[i],"local-reminder-cache"))fd=http_get(job->url[i]);
+    if(fd<0)return -1;
+    if(cached)fprintf(stderr,"native reminder: playing cached speech\n");
+    pthread_mutex_lock(&core_lock);
+    job->fd = fd;
+    int gone = job->aborted;
+    pthread_mutex_unlock(&core_lock);
+    if (!gone && i == 1 && job->reminder && !core_tts_flushing()) {
+        const char *path = job->reminder_recurring ?
+            "/system/local/share/earcon/base/alerts_notification_02.mp3" :
+            "/system/local/share/earcon/base/alerts_notification_03.mp3";
+        int chime = open(path, O_RDONLY | O_CLOEXEC);
+        if (chime >= 0) {
+            if (play_url(job, chime) < 0 && !core_tts_flushing() && !job_gone(job)) fprintf(stderr, "native reminder: notification decode failed\n");
+            close(chime);
+        } else fprintf(stderr, "native reminder: stock notification unavailable\n");
+    }
+    int rc = -1;
+    if (!gone && !core_tts_flushing() && !job_gone(job)) rc = play_url(job, fd);
+    pthread_mutex_lock(&core_lock);
+    job->fd = -1;
+    pthread_mutex_unlock(&core_lock);
+    close(fd);
+    if(pending){
+        if(!rc&&core_reminder_cache_current(job->reminder,job->reminder_text)){
+            if(!statefile_commit(&staged))fprintf(stderr,"native reminder: cached recurring speech\n");
+        }else statefile_abort(&staged);
+    }else if(cached&&rc&&!core_tts_flushing()&&!job_gone(job)){
+        char path[320];if(!core_reminder_cache_path(job->reminder,path,sizeof path))unlink(path);
+    }
+    return rc;
+}
+
 static void *media_thread(void *arg)
 {
     struct media_job *job = arg; int ok = 0, began = 0;
-    for (int i = 0; i < 2; i++) {
-        pthread_mutex_lock(&core_lock); int gone = job->aborted; pthread_mutex_unlock(&core_lock);
-        if (!job->url[i][0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
-        int fd = http_get(job->url[i]);
-        if (fd < 0) continue;
-        pthread_mutex_lock(&core_lock); job->fd = fd; gone = job->aborted; pthread_mutex_unlock(&core_lock);
-        if (!gone && play_url(job, fd) == 0) { began = 1; if (i == 1) ok = 1; }
-        pthread_mutex_lock(&core_lock); job->fd = -1; pthread_mutex_unlock(&core_lock);
-        close(fd);
+    /* The announce handler attaches the reminder metadata under core_lock
+     * after starting the worker. Wait for that handler to release the lock. */
+    pthread_mutex_lock(&core_lock);
+    int is_reminder = job->reminder != 0;
+    pthread_mutex_unlock(&core_lock);
+    if (is_reminder) {
+        /* Reuse HA's already-generated speech URL; do not request another
+         * announcement or create a second scheduler record. */
+        if (media_pass(job, 1) == 0 &&
+            reminder_repeat_gap(job) == 0 &&
+            media_pass(job, 1) == 0) ok = 1;
+        if (!ok && !job_gone(job) && !core_tts_flushing())
+            fprintf(stderr, "native reminder: incomplete two-pass delivery\n");
+    } else {
+        for (int i = 0; i < 2; i++) {
+            if (media_pass(job, i) == 0 && i == 1) ok = 1;
+        }
     }
     pthread_mutex_lock(&core_lock);
+    began=job->began;
     if (job->aborted) {                 /* let go of: a new run and its reply, or new media, may be under way already */
         if (began) core_tts_abandoned();
         pthread_mutex_unlock(&core_lock);
@@ -1436,6 +1598,10 @@ static void *media_thread(void *arg)
         return NULL;
     }
     if (media_cur == job) media_cur = NULL;
+    if(job->reminder && job->reminder==reminder_id && reminder_phase==REMINDER_AUDIO){
+        reminder_media_ok=ok&&!core_tts_flushing();
+        if(!began)reminder_done(0);
+    }
     if (job->announce) {
         if (job->start_conversation && ok) core_restart_after();
         if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
@@ -1466,7 +1632,12 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
     log_private("media: %s%s", announce ? "announce " : "", url1);
-    pthread_create(&t, NULL, media_thread, job); pthread_detach(t);
+    if(pthread_create(&t,NULL,media_thread,job)){
+        media_cur=NULL;media_playing=0;announcing=0;atomic_store(&media_busy,0);
+        if(announce){PB(b,8);pb_uint(&b,1,0);send_va(VA_ANNOUNCE_FINISHED,&b);announce_done();}
+        send_mp_state();free(job);return;
+    }
+    pthread_detach(t);
 }
 
 /* ---------------------------------------------------------------- bluetooth proxy
@@ -1691,7 +1862,7 @@ static void bt_ask(const char *msg)
 static void bt_try(void)                /* lock held */
 {
     long long now = now_ms();
-    if (!bt_next[0] || announcing || now < bt_free_ms || (bt_asked_ms && now - bt_asked_ms < 15000)) return;
+    if (!bt_next[0] || reminder_phase==REMINDER_WAIT || reminder_phase==REMINDER_AUDIO || announcing || now < bt_free_ms || (bt_asked_ms && now - bt_asked_ms < 15000)) return;
     if (now - bt_next_ms < 30000) bt_ask(bt_next);
     bt_next[0] = 0;
 }
@@ -1716,6 +1887,70 @@ static void bt_device(const char *name, int on)
 }
 
 static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000; }
+
+/* Use the same HA action and pipeline TTS engine as the Bluetooth announcement,
+ * with HA's own preannouncement chime. The returned request includes message
+ * text (field 2); never claim unrelated announcements as reminder delivery. */
+static int reminder_ask(const char *message)
+{
+    int c=client_of(va_fd);
+    if(c<0||!clients[c].actions)return 0;
+    PB(b,1024);char tpl[400],m[24];size_t j=0;
+    for(const char *s=mac();*s&&j<sizeof m-1;s++)m[j++]=tolower((unsigned char)*s);
+    m[j]=0;
+    snprintf(tpl,sizeof tpl,"{%% for e in integration_entities('esphome') if e.startswith('assist_satellite.') and "
+             "('mac', '%s') in (device_attr(e, 'connections') or []) %%}{{ e }}{%% endfor %%}",m);
+    pb_str(&b,1,"assist_satellite.announce");
+    pb_map(&b,2,"message",message);pb_map(&b,3,"entity_id",tpl);
+    pb_map(&b,3,"preannounce","{{ false }}");
+    if(b.over)return 0;
+    send_to(va_fd,HA_ACTION,&b);return 1;
+}
+static void reminder_done(int ok)
+{
+    reminder_result=ok;reminder_phase=REMINDER_COMMIT;send_setting(KEY_REMINDING);
+    reminder_deadline=0;
+}
+void esphome_reminder_poll(void)
+{
+    long long now=now_ms();
+    if(reminder_phase==REMINDER_WAIT && (va_fd<0||now>=reminder_deadline))reminder_done(0);
+    if(reminder_phase==REMINDER_COMMIT){
+        if(now<reminder_deadline)return;
+        if(core_reminder_finish(reminder_id,reminder_result)){
+            reminder_deadline=now+5000;return;
+        }
+        if(reminder_result){reminder_failures=0;reminder_retry=now+1000;}
+        else {if(reminder_failures<6)reminder_failures++;
+            reminder_retry=now+(1000LL<<reminder_failures);}
+        reminder_id=0;reminder_phase=0;reminder_message[0]=0;
+        send_setting(KEY_REMINDER_PENDING);
+        send_setting(KEY_REMINDER_NEXT);
+        send_setting(KEY_REMINDING);
+    }
+    int c=client_of(va_fd);
+    if(reminder_phase||now<reminder_retry||
+       announcing||atomic_load(&media_busy)||(bt_asked_ms&&now-bt_asked_ms<15000)||bt_next[0]||now<bt_free_ms||
+       core_dnd(-1))return;
+    char text[256];
+    if(core_reminder_claim(&reminder_id,text,sizeof text,&reminder_recurring)!=1)return;
+    snprintf(reminder_message,sizeof reminder_message,"Reminder: %s",text);
+    if(reminder_recurring){
+        int fd=reminder_cache_open(reminder_id,reminder_message);
+        if(fd>=0){
+            close(fd);
+            media_start("","local-reminder-cache",0,0,0,0);
+            if(media_cur&&atomic_load(&media_busy)){
+                media_cur->reminder=reminder_id;media_cur->reminder_recurring=1;
+                snprintf(media_cur->reminder_text,sizeof media_cur->reminder_text,"%s",reminder_message);
+                reminder_media_ok=0;reminder_phase=REMINDER_AUDIO;send_setting(KEY_REMINDING);
+            }else reminder_done(0);
+            return;
+        }
+    }
+    reminder_phase=REMINDER_WAIT;reminder_deadline=now+60000;
+    if(c<0||!clients[c].actions||!reminder_ask(reminder_message))reminder_done(0);
+}
 
 /* audio_bytes: the run opens on the wake word, this many bytes of it, which id names (start_wake); id NULL: as ever.
  * phrase NULL: the run's wake word now (core_wake_phrase) */
@@ -1774,6 +2009,7 @@ static void cancel(void)
      * Home Assistant: cut its socket, and let go of it here, or the job would hold media_busy until it notices and
      * refuse the next run's reply (the gap is enough when that comes at once: seen in CI) */
     if (tts_expected && media_cur) {
+        if(media_cur->reminder && media_cur->reminder==reminder_id)reminder_done(0);
         media_cur->aborted = 1;
         if (media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
         media_cur = NULL;                                     /* the thread frees it; the slot is free now, not when it notices */
@@ -1792,7 +2028,10 @@ static void reply_cut(void)
 
 static void played(void)
 {
-    if (announcing) { PB(b, 8); pb_uint(&b, 1, 1); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
+    int reminder_played=reminder_phase==REMINDER_AUDIO;
+    int ok=!reminder_played||(reminder_media_ok&&core_tts_playback_ok());
+    if(reminder_played)reminder_done(ok);
+    if (announcing) { PB(b, 8); pb_uint(&b, 1, ok); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
     tts_expected = 0;
@@ -1904,17 +2143,26 @@ static void on_timer(const unsigned char *p, const unsigned char *end)
 
 static void on_announce(const unsigned char *p, const unsigned char *end)
 {
-    struct pbf f; static char media[1024], pre[1024]; int conv = 0;
+    struct pbf f; static char media[1024], pre[1024]; char message[512]=""; int conv = 0;
     media[0] = pre[0] = 0;
     while (pb_next(&p, end, &f)) {
         if (f.field == 1 && f.data) pbf_str(&f, media, sizeof media);
+        else if (f.field == 2 && f.data) pbf_str(&f,message,sizeof message);
         else if (f.field == 3 && f.data) pbf_str(&f, pre, sizeof pre);
         else if (f.field == 4) conv = f.v != 0;
     }
     /* Do not disturb drops announcements (reported as not played), but not the one we asked for ourselves: a Bluetooth
      * connection message answers something the user just did, as stock's does. */
     if (core_dnd(-1) && !bt_asked_ms) { log_private("media: do not disturb, dropped announcement %s", media); PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); return; }
-    media_start(pre, media, 1, conv, 0, 0);
+    int matched=reminder_phase==REMINDER_WAIT&&!conv&&!strcmp(message,reminder_message);
+    if(matched && (!core_reminder_ready()||atomic_load(&media_busy))){
+        PB(b,8);pb_uint(&b,1,0);send_va(VA_ANNOUNCE_FINISHED,&b);reminder_done(0);return;
+    }
+    media_start(matched?"":pre, media, 1, conv, 0, 0);
+    if(matched){
+        if(media_cur&&atomic_load(&media_busy)){media_cur->reminder=reminder_id;media_cur->reminder_recurring=reminder_recurring;snprintf(media_cur->reminder_text,sizeof media_cur->reminder_text,"%s",reminder_message);reminder_media_ok=0;reminder_phase=REMINDER_AUDIO;send_setting(KEY_REMINDING);}
+        else reminder_done(0);
+    }
 }
 
 /* Lock held.  The media player's stop before the job's audio began (on_mp_command): it is let go of as cancel() does,
@@ -1927,6 +2175,7 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
 static void media_stop_early(void)
 {
     struct media_job *job = media_cur;
+    if(job->reminder && job->reminder==reminder_id)reminder_done(0);
     job->aborted = 1;
     if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
     media_cur = NULL;
@@ -2028,7 +2277,17 @@ static void send_entities(void)
     { PB(b,128); pb_str(&b,1,"native_alarm_ringing"); pb_fixed32(&b,2,KEY_NATIVE_ALARM_RINGING); pb_str(&b,3,"Alarming"); send_msg(LIST_BINARY_SENSOR,&b); }
     { PB(b,128); pb_str(&b,1,"native_alarm_next"); pb_fixed32(&b,2,KEY_NATIVE_ALARM_NEXT); pb_str(&b,3,"Next alarm"); send_msg(LIST_TEXT_SENSOR,&b); }
     { PB(b,128); pb_str(&b,1,"native_alarm_paused_until"); pb_fixed32(&b,2,KEY_NATIVE_ALARM_PAUSED_UNTIL); pb_str(&b,3,"Alarms Paused Until"); send_msg(LIST_TEXT_SENSOR,&b); }
+    { PB(b,128);pb_str(&b,1,"native_reminder_pending");pb_fixed32(&b,2,KEY_REMINDER_PENDING);pb_str(&b,3,"Reminders Pending");send_msg(LIST_TEXT_SENSOR,&b); }
+    { PB(b,128);pb_str(&b,1,"native_reminder_paused_until");pb_fixed32(&b,2,KEY_REMINDER_PAUSED);pb_str(&b,3,"Reminders Paused Until");send_msg(LIST_TEXT_SENSOR,&b); }
+    { PB(b,128); pb_str(&b,1,"native_reminder_next"); pb_fixed32(&b,2,KEY_REMINDER_NEXT); pb_str(&b,3,"Next Reminder"); send_msg(LIST_TEXT_SENSOR,&b); }
+    { PB(b,128); pb_str(&b,1,"native_reminding"); pb_fixed32(&b,2,KEY_REMINDING); pb_str(&b,3,"Reminding"); send_msg(LIST_BINARY_SENSOR,&b); }
     static const struct { const char *name; unsigned key; const char *arg; const char *desc; } alarm_actions[]={
+        {"reminder_put",KEY_REMINDER_PUT,"reminder","ID H M MASK ENABLED DAY TEXT; ID 0 creates; DAY 0 next occurrence"},
+        {"reminder_in",KEY_REMINDER_IN,"reminder","MINUTES TEXT"},
+        {"reminder_delete",KEY_REMINDER_DELETE,"id","Delete by persistent ID"},
+        {"reminder_enable",KEY_REMINDER_ENABLE,"reminder","ID ENABLED"},
+        {"reminder_pause",KEY_REMINDER_PAUSE,"days","Pause reminders for calendar days"},
+        {"reminder_resume",KEY_REMINDER_RESUME,NULL,"Resume reminders"},
         {"alarm_put",KEY_NATIVE_ALARM_PUT,"alarm","Create or update: ID H M MASK ENABLED SNOOZE VOLUME NAME (ID 0 creates; Sunday bit 0)"},
         {"alarm_delete",KEY_NATIVE_ALARM_DELETE,"id","Delete an alarm by persistent ID"},
         {"alarm_dismiss",KEY_NATIVE_ALARM_DISMISS,NULL,"Dismiss the ringing native alarm"},
@@ -2095,6 +2354,7 @@ static void send_all_settings(void)
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
     send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL);
+    send_setting(KEY_REMINDER_PENDING);send_setting(KEY_REMINDER_PAUSED); send_setting(KEY_REMINDER_NEXT); send_setting(KEY_REMINDING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
         send_setting(KEY_DROPIN_PEER); send_setting(KEY_DROPIN_STATE);
         send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING);
@@ -2221,7 +2481,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         arb_ha_state(ent, st);
     } break;
     case EXECUTE_SERVICE: {
-        unsigned key = 0; int argn = 0, nc = 0, na = 0, ints[4] = { 0, 0, 0, 0 }, isstr[4] = { 0, 0, 0, 0 }; char args[4][256] = { "", "", "", "" }, colors[RING_LEDS_MAX][16];
+        unsigned key = 0; int argn = 0, nc = 0, na = 0, ints[4] = { 0, 0, 0, 0 }, isstr[4] = { 0, 0, 0, 0 }; char args[4][512] = { "", "", "", "" }, colors[RING_LEDS_MAX][16];
         struct pbf g; char *lines = NULL; size_t nl = 0;        /* a string array whole, one per line (the live ring's frames) */
         while (pb_next(&p, end, &f)) {
             if (f.field == 1) key = (unsigned)f.v;
@@ -2258,6 +2518,19 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         free(lines);
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }
+        if(key>=KEY_REMINDER_PUT&&key<=KEY_REMINDER_RESUME){
+            if(c<0||!clients[c].keyed)break;
+            static const char *const verbs[]={"put","in","delete","enable","pause","resume"};
+            char command[540];int rc=-1;
+            if(key==KEY_REMINDER_RESUME){if(!argn)rc=core_native_reminder_change("resume");}
+            else if(argn==1&&isstr[0]&&strlen(args[0])<sizeof args[0]-1){
+                snprintf(command,sizeof command,"%s %s",verbs[key-KEY_REMINDER_PUT],args[0]);
+                rc=core_native_reminder_change(command);
+            }
+            if(rc)fprintf(stderr,"native reminder: Home Assistant action rejected\n");
+            else { send_setting(KEY_REMINDER_PENDING); send_setting(KEY_REMINDER_PAUSED); send_setting(KEY_REMINDER_NEXT); send_setting(KEY_REMINDING); }
+            break;
+        }
         if(key==KEY_NATIVE_ALARM_PAUSE || key==KEY_NATIVE_ALARM_RESUME){
             if(c<0 || !clients[c].keyed)break;
             char command[280]; int rc=-1;
@@ -2574,6 +2847,7 @@ static void timers_changed(void)        /* lock held: names first, the next time
 {
     send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
     send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL);
+    send_setting(KEY_REMINDER_PENDING);send_setting(KEY_REMINDER_PAUSED); send_setting(KEY_REMINDER_NEXT); send_setting(KEY_REMINDING);
     send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
 }
 /* lock held: whom first.  Each state as dropin.c's loop passed it, not the one it is in now: a refusal that came at once

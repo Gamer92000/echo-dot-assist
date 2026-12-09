@@ -202,6 +202,7 @@ const errText = (e) => e.message === 'login' ? 'Not logged in any more: reload t
 const PAGES = [
   { id: 'overview', title: 'Overview', icon: 'home', always: true, intro: 'How this Echo is doing, and what you reach for most.' },
   { id: 'alarms', title: 'Alarms', icon: 'timer', always: true, nav: 'This Echo' },
+  { id: 'reminders', title: 'Reminders', icon: 'timer', always: true, nav: 'This Echo' },
   { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
   { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
@@ -1424,7 +1425,67 @@ function buildNativeAlarms(el) {
   const poll=setInterval(()=>{if(!el.isConnected||target!==echo){clearInterval(poll);return;}if(curPage==='alarms'&&!polling){polling=true;run(load).finally(()=>{polling=false;});}},1000);
 }
 
+function buildNativeReminders(el) {
+  const target=echo, names=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const status=h('div',{class:'help'},'Loading reminders…'), pauseStatus=h('div',{class:'help'});
+  const list=h('div',{class:'alarm-list'}), editor=h('div',{class:'alarm-list'});
+  const pauseDays=h('input',{type:'number',min:1,max:365,value:3});
+  let queue=Promise.resolve(), polling=false, today=0;
+  const run=fn=>{queue=queue.then(fn).catch(e=>{status.textContent=errText(e);});return queue;};
+  const btn=(name,fn,cls='small')=>h('button',{class:cls,type:'button',onclick:fn},name);
+  const label=(name,control)=>h('label',{class:'alarm-field'},h('span',{},name),control);
+  const dayString=day=>Number(day)>0?new Date(Number(day)*86400000).toISOString().slice(0,10):'';
+  const timeString=a=>a[1].padStart(2,'0')+':'+a[2].padStart(2,'0');
+  const close=()=>editor.replaceChildren();
+  function change(body,done=false){return run(async()=>{await target.call('POST','/api/reminders',body);if(done)close();await load();});}
+  function edit(a){
+    const fresh=a[0]==='0', msg=h('input',{type:'text',maxlength:255,value:a[7],required:true});
+    const mode=h('select',{},h('option',{value:'date'},'One time'),h('option',{value:'repeat'},'Recurring'),...(fresh?[h('option',{value:'relative'},'In a number of minutes')]:[]));
+    mode.value=a[3]==='0'?'date':'repeat';
+    const time=h('input',{type:'time',value:timeString(a),required:true});
+    const date=h('input',{type:'date',value:dayString(a[5]||today)||dayString(today)});
+    if(!date.value&&today>0)date.value=dayString(today);
+    const minutes=h('input',{type:'number',min:1,max:525600,value:20});
+    const enabled=h('input',{type:'checkbox',checked:a[4]==='1'});
+    const days=names.map((d,i)=>{const x=btn(d,()=>x.setAttribute('aria-pressed',String(x.getAttribute('aria-pressed')!=='true')));x.setAttribute('aria-pressed',String(!!(Number(a[3])&(1<<i))));return x;});
+    const dayRow=h('div',{class:'alarm-days'},days);
+    const dateRow=label('Date',date), timeRow=label('Time',time), minutesRow=label('Minutes from now',minutes), enabledRow=label('Enabled',enabled);
+    const sync=()=>{dateRow.hidden=mode.value!=='date';dayRow.hidden=mode.value!=='repeat';timeRow.hidden=mode.value==='relative';minutesRow.hidden=mode.value!=='relative';enabledRow.hidden=mode.value==='relative';date.required=mode.value==='date';time.required=mode.value!=='relative';minutes.required=mode.value==='relative';};mode.onchange=sync;sync();
+    const form=h('form',{class:'card alarm-editor',onsubmit:e=>{
+      e.preventDefault();const text=msg.value.trim();
+      if(!text||new TextEncoder().encode(text).length>255||/[\r\n\t]/.test(text)){status.textContent='Enter reminder text (255 UTF-8 bytes maximum).';return;}
+      if(mode.value==='relative'){change('in '+minutes.value+' '+text,true);return;}
+      const mask=mode.value==='repeat'?days.reduce((v,d,i)=>v|(d.getAttribute('aria-pressed')==='true'?1<<i:0),0):0;
+      if(mode.value==='repeat'&&!mask){status.textContent='Select at least one weekday.';return;}
+      const day=mode.value==='date'?Date.parse(date.value+'T00:00:00Z')/86400000:0;
+      if(!Number.isInteger(day)||day<0){status.textContent='Choose a date.';return;}
+      const [hh,mm]=time.value.split(':').map(Number);
+      change(['put',a[0],hh,mm,mask,enabled.checked?1:0,day,text].join(' '),true);
+    }},h('strong',{},fresh?'New reminder':'Edit reminder'),label('Message',msg),label('Schedule',mode),dateRow,timeRow,minutesRow,dayRow,enabledRow,h('div',{class:'btns'},h('button',{class:'primary',type:'submit'},'Save reminder'),btn('Cancel',close)));
+    editor.replaceChildren(form);editor.scrollIntoView({block:'nearest'});
+  }
+  function card(a){
+    const playing=a[6]==='2', pending=a[6]==='1';
+    const toggle=h('input',{type:'checkbox',checked:a[4]==='1',disabled:playing,'aria-label':'Enable '+a[7],onchange:()=>change('enable '+a[0]+' '+(toggle.checked?1:0))});
+    return h('div',{class:'card alarm-card'},h('div',{class:'alarm-head'},h('div',{class:'grow'},h('div',{class:'alarm-time'},(Number(a[1])%12||12)+':'+a[2].padStart(2,'0')+(Number(a[1])<12?' AM':' PM')),h('strong',{},a[7])),h('label',{class:'switch'},toggle,h('span',{}))),
+      a[3]==='0'?h('div',{class:'help'},'One time · '+dayString(a[5])):h('div',{class:'alarm-days'},names.map((d,i)=>h('span',{class:Number(a[3])&(1<<i)?'on':''},d))),
+      h('div',{class:'help'},playing?'Delivering':pending?'Pending delivery':a[4]==='1'?'Scheduled':'Disabled / expired'),
+      playing?h('div',{class:'help'},'Editing is available after delivery attempt finishes.'):h('div',{class:'btns'},btn('Edit',()=>edit(a)),btn('Delete',()=>{if(confirm('Delete this reminder?'))change('delete '+a[0]);},'small danger')));
+  }
+  async function load(){
+    const lines=(await target.call('GET','/api/reminders')).text().split('\n').filter(Boolean).map(x=>x.split('\t'));
+    const meta=lines.shift();if(meta?.[0]!=='@reminders')throw Error('Invalid reminder list');
+    today=Number(meta[2]);pauseStatus.textContent=meta[3]!=='0'?'Reminders paused until '+dayString(meta[3]):'Reminders not paused';
+    status.textContent=(meta[1]==='1'?'':'Waiting for synchronized clock · ')+lines.length+' saved reminders';
+    const signature=JSON.stringify(lines);if(list.dataset.signature!==signature){list.dataset.signature=signature;list.replaceChildren(...lines.map(card));}
+  }
+  el.append(h('div',{class:'card alarm-card'},status,pauseStatus,h('div',{class:'btns alarm-pause'},label('Calendar days',pauseDays),btn('Pause reminders',()=>{const d=Number(pauseDays.value);if(Number.isInteger(d)&&d>=1&&d<=365)change('pause '+d);}),btn('Resume reminders',()=>change('resume'))),h('div',{class:'btns'},btn('Add reminder',()=>edit(['0','7','0','0','1',String(today),'0','']),'primary'),btn('Refresh',()=>run(load)))),list,editor);
+  run(load);
+  const poll=setInterval(()=>{if(!el.isConnected||target!==echo){clearInterval(poll);return;}if(curPage==='reminders'&&!polling){polling=true;run(load).finally(()=>{polling=false;});}},1000);
+}
+
 const PAGE_BUILD = {
+  reminders: (el) => buildNativeReminders(el),
   alarms: (el) => buildNativeAlarms(el),
   overview: (el) => buildOverview(el),
   voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
@@ -1701,7 +1762,7 @@ function searchHits(q) {
 // Its settings, drawn here as one card instead of rows: one volume, or music and four kinds, where replies, sounds,
 // timers and calls (only while Drop In is on) each have a volume of their own or follow the music's, some points above
 // or below it
-const KINDS = ['assistant_volume', 'sounds_volume', 'timer_volume', 'call_volume', 'alarm_volume'];
+const KINDS = ['assistant_volume', 'sounds_volume', 'timer_volume', 'call_volume', 'alarm_volume', 'reminder_volume'];
 const VOLUMES = ['volume', 'separate_volumes', ...KINDS.flatMap((k) => [k, k + '_linked', k + '_offset'])];
 
 function buildVolumes(el) {
@@ -1746,13 +1807,14 @@ function buildVolumes(el) {
   };
   const btns = [['One volume for everything', 'off'], ['Separate volumes', 'on']].map(([t, v]) =>
     h('button', { type: 'button', 'data-v': v, onclick: () => set('separate_volumes', v) }, t));
-  const one = [row('speaker', 'Volume', 'Music, voice replies, sounds, timers; alarms may override', 'volume')];
+  const one = [row('speaker', 'Volume', 'Music, voice replies, sounds, timers and reminders; alarms may override', 'volume')];
   const sep = [
     row('music', 'Music', 'Music Assistant, Bluetooth from your phone, Home Assistant\'s media player', 'volume'),
     kindRow('talk', 'Voice replies', 'What your voice assistant says, and announcements', 'assistant_volume'),
     kindRow('bell', 'Echo sounds', 'The wake sound, button presses and chimes', 'sounds_volume'),
     kindRow('timer', 'Timers', 'The ring of a finished timer', 'timer_volume'),
     kindRow('bell', 'Alarms', 'Default native alarm volume; individual alarms may override it', 'alarm_volume'),
+    kindRow('bell', 'Reminders', 'Notification chime and spoken reminder', 'reminder_volume'),
     kindRow('phone', 'Calls', 'The other side of a Drop In call', 'call_volume'),
   ];
   const calls = sep[sep.length - 1];

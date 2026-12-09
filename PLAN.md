@@ -7562,3 +7562,18 @@ Implemented device-owned alarm scheduling, persistent storage, recurring
 and dated one-time alarms, snooze, suspension, expiration, independent
 volume, web management and ESPHome actions and status entities.
 Local voice dismissal and shared notification ducking remain separate work.
+
+
+## Native reminders
+
+- [x] Persistent one-time and recurring reminder scheduling and delivery state.
+- [x] Authenticated management API, web settings and keyed ESPHome actions.
+- [x] HA speech delivery, retry and playback acknowledgment.
+- [x] Independent reminder volume and repeated chime/speech playback.
+- [x] Bounded recurring speech cache and reminder summary entities.
+- [x] PC regression tests: scheduling, storage, runtime and management.
+- [ ] Full target build and hardware regression of the extracted contribution.
+- [ ] Voice sentence integration and notification-only voice dismissal.
+
+See [reminder management](docs/native-reminder-management.md) and
+[speech transport](docs/native-reminder-speech.md).

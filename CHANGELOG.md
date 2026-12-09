@@ -2,6 +2,19 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+
+## 2026-12-09 — Native reminders
+
+- Device-owned one-time and recurring reminders, with persistent schedules,
+  calendar-day suspension, web management and Home Assistant actions.
+- Reminders play a notification sound and speech twice, separated by
+  1.5 seconds, with independent reminder volume.
+- Recurring speech can be cached within a shared 4 MiB budget for offline
+  delivery. Uncached reminders remain pending until HA is available.
+- Home Assistant exposes reminder activity, next reminder, pending count
+  and suspension status.
+
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - Native device-owned alarms with persistent one-time and recurring

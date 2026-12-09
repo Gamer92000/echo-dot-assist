@@ -4061,6 +4061,19 @@ static void handle(int fd)
             free(out);
         } else respond_json(fd,405,"{\"error\":\"method\"}");
     }
+    else if (!strcmp(r.path, "/api/reminders")) {
+        int write=!strcmp(r.method,"POST");
+        if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");
+        else if(write){
+            if(!r.body || core_native_reminder_change(r.body)) respond_sjson(fd,&r,400,"{\"error\":\"reminder change refused\"}");
+            else respond_sjson(fd,&r,200,"{\"ok\":true}");
+        } else if(!strcmp(r.method,"GET")){
+            char *out=malloc(65536);
+            if(!out || core_native_reminder_list(out,65536)) respond_sjson(fd,&r,503,"{\"error\":\"reminders unavailable\"}");
+            else respond_s(fd,&r,200,"text/plain; charset=utf-8",NULL,out,strlen(out));
+            free(out);
+        } else respond_json(fd,405,"{\"error\":\"method\"}");
+    }
     else if (!strcmp(r.method, "GET") && !strcmp(r.path, "/api/export")) {
         char t[4096], head[200]; size_t n;
         if (!signed_ok(&r, 0)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }

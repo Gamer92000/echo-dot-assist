@@ -2082,3 +2082,28 @@ The alarm management API accepts explicit volume values from 0 to 100.
 Value 101 selects the shared alarm volume. Before rolling back to older
 firmware that does not support 101, convert those alarms to explicit
 volume levels.
+
+
+## Native reminders
+
+The Reminders page manages one-time and recurring spoken reminders.
+Schedules and pending deliveries are stored on the Echo and survive restart.
+Reminders can be enabled, disabled, edited, deleted or suspended for a
+number of local calendar days.
+
+Allow the ESPHome device to perform Home Assistant actions so it can
+request speech from the satellite's configured TTS pipeline.
+
+Each reminder plays its notification sound and spoken message twice,
+with a 1.5-second pause between repetitions. Sound > Volume > Separate
+volumes provides an independent Reminders level.
+
+Recurring reminder speech can be cached locally within a shared 4 MiB
+budget and replayed without HA. Uncached reminders remain pending until
+speech delivery becomes available.
+
+Home Assistant exposes Reminding, Next Reminder, Reminders Pending and
+Reminders Paused Until. The full schedule is managed through the web page.
+
+See [reminder management](native-reminder-management.md) for API commands
+and [speech transport](native-reminder-speech.md) for delivery behavior.
