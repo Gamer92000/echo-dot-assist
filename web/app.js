@@ -418,12 +418,12 @@ const HELP = {
       const ours = (a.members || []).filter((m) => m.arbitrates && m.mode !== 'kiosk');
       if (!ours.length) return p('No other Echo settles wake words with this one right now: it answers at once.');
       // never close in the rounds kept: the estimate (arb.c "Rivals") has none of them waited for after two rounds
-      const apart = ours.filter((m) => m.rounds >= 2 && m.close === 0).map((m) => m.node);
+      const apart = ours.filter((m) => m.rounds >= 2 && m.close === 0).map((m) => peerLabel(m.node));
       if (apart.length === ours.length) return p(`The other Echos never came close to this Echo's wake words lately (other rooms): it answers at once.`);
       const tail = apart.length ? ` Never close lately, so not waited for: ${apart.join(', ')}.` : '';
       const slow = (a.members || []).filter((m) => m.late_ms != null).sort((x, y) => y.late_ms - x.late_ms)[0];
       const measured = w.samples && !w.learning ? `95 % of the last ${w.samples} claims of the other Echos came within ${w.p95} ms`
-        + (slow && (a.members || []).filter((m) => m.late_ms != null).length > 1 ? `; slowest: ${slow.node}, ${slow.late_ms} ms` : '') : '';
+        + (slow && (a.members || []).filter((m) => m.late_ms != null).length > 1 ? `; slowest: ${peerLabel(slow.node)}, ${slow.late_ms} ms` : '') : '';
       if (!w.auto) return p(`Waits ${w.ms} ms, set below.` + (measured ? ` Measured: ${measured}, so learning would wait ${w.learned} ms.` : '') + tail);
       if (w.learning) return p(`Learning: ${w.samples} of 10 claims measured, waits ${w.ms} ms meanwhile.` + tail);
       return p(`Waits up to ${w.ms} ms: ${measured}.` + tail);
@@ -463,6 +463,7 @@ const HELP = {
   light_sensor: { icon: 'sun', ha: ['Illuminance'], help: 'The room\'s light in lux from the Echo\'s light sensor, for automations. With this on, "LED brightness" in Home Assistant also follows the ring while auto brightness moves it, which puts an entry in its logbook every few minutes. Off, auto brightness works the same; Home Assistant only sees the levels you set.' },
   bluetooth_proxy: { icon: 'bt', ha: ['the Bluetooth proxy'], help: 'Home Assistant hears Bluetooth devices near the Echo through it, as through an ESPHome Bluetooth proxy: their advertisements for sensors and trackers, and connections to up to 3 devices at a time. Off, Home Assistant gets no Bluetooth from this Echo and the Echo stops scanning; disabling its Bluetooth entries in Home Assistant does not. Phones, a Bluetooth speaker and the setup from a phone work either way.' },
   bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. Phones paired before still connect while this is off.' },
+  bluetooth_note_name: { help: 'Broadcasts this Echo\'s note instead of its fixed name during Bluetooth discovery and phone setup. Anyone in Bluetooth range can read it. An empty note uses the fixed name. Changes take effect without restarting; off by default.' },
   bluetooth_speaker_delay: { parent: 'bluetooth_speaker', step: 10, help: 'How much later the speaker plays than the Echo would, so Music Assistant keeps it in step with your other players. Raise it if this speaker lags behind them, lower it if it runs ahead. Each speaker differs; the Echo keeps one value.' },
   bluetooth_speaker_keep_awake: { parent: 'bluetooth_speaker', help: 'For speakers that cut off the first word of every reply. Many switch their amplifier off while the Echo is silent and need half a second to switch it on again. With this on the Echo plays a 20 Hz tone too low and too quiet to hear under everything, so the speaker never hears silence. Leave it off if your speaker plays replies whole.',
     warnings: () => settingValue('bluetooth_speaker_stay_connected') ? STAY_TONE_WARN : [] },
@@ -667,28 +668,48 @@ function setTitle(d = echo && echo.hello) {
 
 function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); }
 
+// A note is a display hint, never a peer identifier or proof of trust.
+function helloLabel(hello, node) {
+  if (!hello || hello.node !== node) return node;
+  for (const text of [hello.note, hello.name]) {
+    if (typeof text === 'string' && text.trim()) return text.trim();
+  }
+  return node;
+}
+
 // The login page: an Echo of this one's network that this browser is approved on can vouch for it.  Its page opens in a
 // small window, asks you, and sends the voucher back here (postMessage).
 function renderThrough(members) {
   const box = $('through'); box.innerHTML = '';
   if (!members.length) return;
   box.append(h('p', { class: 'or' }, h('span', {}, 'or, if this browser is logged in on another of your Echos')));
-  for (const m of members) box.append(h('button', { class: 'big', style: 'margin-top:8px', onclick: () => askThrough(m) }, `Log in through ${m.node}`));
+  for (const m of members) {
+    let label = m.node;
+    const button = h('button', { class: 'big', style: 'margin-top:8px', onclick: () => askThrough(m, label) }, `Log in through ${label}`);
+    box.append(button);
+    fetch(baseOf(m.ip) + '/api/hello', { signal: within(5000) })
+      .then((r) => r.ok ? r.json() : null)
+      .then((hello) => {
+        if (!box.contains(button)) return;
+        label = helloLabel(hello, m.node);
+        button.textContent = `Log in through ${label}`;
+      }).catch(() => {});                    // offline or unreachable: keep the node
+  }
 }
 
-async function askThrough(m) {
+async function askThrough(m, label) {
   const msg = $('loginmsg'), base = baseOf(m.ip);
   let nonce;
   try { nonce = await echo.nonce(); } catch (e) { msg.textContent = 'This Echo did not answer.'; return; }
   const req = { target: echo.hello.pub, pub: hex(me.pub), nonce, origin: location.origin, name: echo.hello.name };
   const w = window.open(`${base}/#vouch=${encodeURIComponent(JSON.stringify(req))}`, 'hm-vouch', 'width=480,height=640');
   if (!w) { msg.textContent = 'The browser blocked the window: allow pop-ups for this page and try again.'; return; }
-  msg.className = 'login-msg'; msg.textContent = `Confirm in the window of ${m.node}…`;
+  msg.className = 'login-msg'; msg.textContent = `Confirm in the window of ${label}…`;
   const onMsg = async (ev) => {
     if (ev.origin !== base || !ev.data || ev.data.type !== 'hm-voucher' || ev.data.nonce !== nonce) return;
     window.removeEventListener('message', onMsg);
     const r = await echo.voucherLogin(nonce, ev.data).catch(() => 'refused');
-    if (r === 'approved') { $('login').classList.add('hidden'); await load(); toast(`Logged in through ${ev.data.via}`); }
+    if (r === 'approved') { $('login').classList.add('hidden'); await load(); toast(`Logged in through ${label}`); }
     else { msg.textContent = 'Not let in: the two Echos are not in the same network any more.'; msg.classList.add('bad'); }
   };
   window.addEventListener('message', onMsg);
@@ -1379,9 +1400,11 @@ const PAGE_BUILD = {
   },
   media: (el, list) => {
     const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
-    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music');
+    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music' && x.name !== 'bluetooth_note_name');
+    const btName = plain.find((x) => x.name === 'bluetooth_note_name');
     const api = state.mass ? h('div', { id: 'mass' }, massRow()) : null;     // models with a screen: its music pages
     el.append(flow([music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
+      btName ? titled('Bluetooth discovery', settingRow(btName)) : null,
       ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean)));
   },
   features: (el, list) => {
@@ -2356,14 +2379,14 @@ function renderNetwork() {
   const nets = new Set(out.filter((o) => o.network).map((o) => o.network));
   const warn = (text) => netWarn.append(h('div', { class: 'callout' }, icon('warn'), h('p', {}, text)));
   // Same 60 s as the hint arb.c logs: the tags take a read, a scan and a read again, the action 30 s
-  const waiting = out.filter((o) => o.network && o.state === 'older' && o.for_s > 60).map((o) => o.node);
+  const waiting = out.filter((o) => o.network && o.state === 'older' && o.for_s > 60).map((o) => peerLabel(o.node));
   if (state.ha && waiting.length)
     warn(`This Echo has not got the key from ${nameList(waiting)} for over a minute. Home Assistant has not confirmed the Echos' tags: its Tags integration (part of the default configuration) may be off, or one of them is not adopted there. Tick "Allow the device to perform Home Assistant actions" in ${waiting.length > 1 ? 'their' : 'its'} ESPHome options, or pair with the volume keys.`);
   if (nets.size) warn(`${nets.size === 1 ? 'A second network' : nets.size + ' other networks'} beside this one: its Echos do not settle wake words with these. They merge by themselves when Home Assistant can carry the key; if they do not, pair them with the volume keys.`);
   const myMode = a.arbitrates ? a.mode || 'hassmic' : null;       // older Echos say nothing: they are in ours
-  const odd = a.members.filter((m) => myMode && m.arbitrates && (m.mode || 'hassmic') !== myMode).map((m) => m.node);
+  const odd = a.members.filter((m) => myMode && m.arbitrates && (m.mode || 'hassmic') !== myMode).map((m) => peerLabel(m.node));
   if (odd.length) warn(`${nameList(odd)} ${odd.length > 1 ? 'use' : 'uses'} the other arbitration mode (${myMode === 'kiosk' ? 'Echo network' : 'Kiosk Satellite'}): this Echo and ${odd.length > 1 ? 'they' : 'it'} do not settle wake words with each other, and both may answer. Set the same mode on every Echo.`);
-  if (stuck.length) warn(`${nameList(stuck.map((o) => o.node))} ${stuck.length > 1 ? 'have' : 'has'} not got the key for over a minute. Usually Home Assistant has not confirmed ${stuck.length > 1 ? 'their' : 'its'} tag: its Tags integration (part of the default configuration) is off, or ${stuck.length > 1 ? 'they are' : 'it is'} not adopted there. Pair with the volume keys instead.`);
+  if (stuck.length) warn(`${nameList(stuck.map((o) => peerLabel(o.node)))} ${stuck.length > 1 ? 'have' : 'has'} not got the key for over a minute. Usually Home Assistant has not confirmed ${stuck.length > 1 ? 'their' : 'its'} tag: its Tags integration (part of the default configuration) is off, or ${stuck.length > 1 ? 'they are' : 'it is'} not adopted there. Pair with the volume keys instead.`);
   const more = h('details', { class: 'more', open: renderNetwork.open, ontoggle: () => { renderNetwork.open = more.open; } });
   netWarn.append(more);
   more.append(h('summary', {}, 'How Echos get the key'),
@@ -2399,7 +2422,7 @@ const unseen = () => [...knownIps()].some((ip) => { const b = baseOf(ip); return
 // One round at a time; a call during a round gets one more after it, so what a login or a copy changed shows
 function refreshDevices() {
   if (devRun) return devNext || (devNext = devRun.catch(() => {}).then(() => { devNext = null; return refreshDevices(); }));
-  devRun = scanDevices().finally(() => { devRun = null; renderDevices(); });
+  devRun = scanDevices().finally(() => { devRun = null; renderDevices(); if (state) renderNetwork(); });
   renderDevices();
   return devRun;
 }
@@ -2490,6 +2513,13 @@ function netBadge(r) {
 }
 
 const echoName = (d) => (d.echo ? d.echo.hello.name : d.ip);
+function peerLabel(node) {
+  if (echo && echo.hello.node === node) return helloLabel(echo.hello, node);
+  for (const d of others.values()) {
+    if (d.echo && d.echo.hello.node === node) return helloLabel(d.state?.device || d.echo.hello, node);
+  }
+  return node;
+}
 // where is what to add: 'below', 'on the Echos page'
 const noOthers = (where) => (state.arbitration ? `Echos running hassmic on the same network show up by themselves within a minute; one on another subnet you add ${where}.`
   : `This Echo is not in the Echo network, so other Echos do not show up by themselves: add them by address ${where}.`);
@@ -2505,7 +2535,7 @@ function drawDevices() {
     h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, echo.hello.name), echo.hello.note ? h('div', { class: 'echo-note' }, echo.hello.note) : null, h('div', { class: 'echo-addr' }, location.host)),
       h('div', { class: 'echo-meta' }, h('span', { class: 'badge acc' }, 'This Echo'), a && !a.arbitrates ? h('span', { class: 'badge' }, 'Arbitration off')
         : a && a.mode === 'kiosk' ? h('span', { class: 'badge' }, 'Kiosk Satellite mode') : null,
-        state.dropin && state.dropin.state !== 'idle' ? h('span', { class: 'badge ok' }, icon('talk'), `Drop In ${DROPIN_WORDS[state.dropin.state]} ${state.dropin.peer}`) : null),
+        state.dropin && state.dropin.state !== 'idle' ? h('span', { class: 'badge ok' }, icon('talk'), `Drop In ${DROPIN_WORDS[state.dropin.state]} ${peerLabel(state.dropin.peer)}`) : null),
       h('div', { class: 'echo-acts' }, idButton(echo, echo.hello.name)))));
   for (const [base, d] of [...others].sort(([, p], [, q]) => echoName(p).localeCompare(echoName(q)))) {
     const r = arbOf(d.ip), name = echoName(d);
@@ -2523,7 +2553,7 @@ function drawDevices() {
       : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in') : null;
     devBox.append(h('div', { class: 'echo' }, h('span', { class: 'mini-puck' + (r && r.member ? ' on' : '') }),
       h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, name), noteOf(d) ? h('div', { class: 'echo-note' }, noteOf(d)) : null, h('div', { class: 'echo-addr' }, shortAddr(base))),
-        h('div', { class: 'echo-meta' }, meta), login, dropButton(r, name, d.echo && d.echo.hello)),
+        h('div', { class: 'echo-meta' }, meta), login, dropButton(r, r ? peerLabel(r.node) : name, d.echo && d.echo.hello)),
       h('a', { class: 'echo-go', href: base + '/' + (location.hash.startsWith('#/') ? location.hash : ''), title: `${name}: its settings page`, 'aria-label': `Open the settings page of ${name}` }, icon('ext'))));
   }
   if (!others.size) devBox.append(h('div', { class: 'echo ghost' }, h('span', { class: 'mini-puck' }),

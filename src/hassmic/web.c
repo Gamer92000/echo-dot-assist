@@ -1359,12 +1359,21 @@ static void note_clean(char *out, const char *s, size_t len)
     out[n] = 0;
 }
 
-static void note_load(void)
+void web_note_load(void)
 {
     char p[300], t[NOTE_MAX * 2 + 2] = ""; FILE *f;
     snprintf(p, sizeof p, "%s/note", state_dir());
     if ((f = fopen(p, "r"))) { if (!fgets(t, sizeof t, f)) t[0] = 0; fclose(f); }
     pthread_mutex_lock(&note_lk); note_clean(note, t, strlen(t)); pthread_mutex_unlock(&note_lk);
+}
+
+void web_bluetooth_name(char *out, size_t cap)
+{
+    if (settings_bluetooth_note_name()) {
+        pthread_mutex_lock(&note_lk);
+        snprintf(out, cap, "%s", note[0] ? note : core_name);
+        pthread_mutex_unlock(&note_lk);
+    } else snprintf(out, cap, "%s", core_name);
 }
 
 /* 0, or -1 when it could not be written (the note in memory stays the old one) */
@@ -4256,7 +4265,6 @@ int web_start(int p, const struct web_hooks *h)
     if (!r) { load_clients(); load_button(); hold_load(); }
     pthread_mutex_unlock(&lk);
     hold_flush(0);
-    note_load();
     if (r) return -1;
     if (!pthread_create(&t, NULL, expiry, NULL)) pthread_detach(t);
     return pthread_create(&t, NULL, listener, NULL) ? -1 : (pthread_detach(t), 0);

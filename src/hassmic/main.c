@@ -5020,13 +5020,13 @@ int main(int argc, char **argv)
 
     a2dp_music_join();                                  /* first in the table: the button's order (core.h) */
     if (core_sendspin_port) sendspin_start(core_sendspin_port);
-    if (use_bt) a2dp_start(NULL);
     fake_source_start();                                /* (the tests' stand-in, HASSMIC_FAKE_SOURCE) */
     static const struct improv_hooks improv_hooks = { improv_attention, improv_authorized };
-    if (use_bt) improv_start(&improv_hooks);                 /* setup over Bluetooth, when there is no network (improv.c) */
     if (ota_port) ota_start(ota_port);
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
+    web_note_load();                                    /* the note and its opt-in are ready before the first Bluetooth advertisement */
+    if (use_bt) { a2dp_start(NULL); improv_start(&improv_hooks); }  /* setup from a phone without a network (improv.c) */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */

@@ -50,6 +50,7 @@ class Controller:
         tty.setraw(self.m); tty.setraw(self.s)
         self.path = os.ttyname(self.s)
         self.adv = {"on": 0, "data": b"", "rsp": b""}
+        self.local_name = self.inquiry_name = b""
         self.att = queue.Queue(); self.lock = threading.Lock(); self.buf = b""; self.rx = b""; self.dropped = 0
         self.up = False                  # a phone's link is up
         self.conn = CONN                 # its handle: a new one each link (connect), so what comes late for an old link
@@ -97,6 +98,8 @@ class Controller:
         elif op == 0x2008: self.adv["data"] = par[1:1 + par[0]]
         elif op == 0x2009: self.adv["rsp"] = par[1:1 + par[0]]
         elif op == 0x200a: self.adv["on"] = par[0]
+        elif op == 0x0c13: self.local_name = par.split(b"\0", 1)[0]
+        elif op == 0x0c52 and par[2] == 0x09: self.inquiry_name = par[3:2 + par[1]]
         self.event(0x0e, struct.pack("<BHB", 1, op, 0) + ret)
         if op == 0x0406:                                                    # Disconnect: the link ends, by the local host
             self.dropped += 1; self.up = False; self.event(0x05, struct.pack("<BHB", 0, par[0] | par[1] << 8, 0x16))
@@ -316,6 +319,42 @@ class Replaced(threading.Thread):
             except OSError: k = None
             if k and k != self.last: self.n += 1; self.last = k
             time.sleep(0.002)
+
+
+def note_name():
+    e = Echo("1 1 4 3 3 18 2", "60000:300", adopted=False)
+    ctl = e.ctl
+    try:
+        check(wait(lambda: ctl.adv["on"], 8), "Bluetooth note: Improv advertising")
+        owner = Browser(WEB)
+        check(owner.login_with_button(e.proc), "Bluetooth note: settings browser approved")
+        initial = owner.state()["device"]
+        fixed = initial["name"].encode()
+
+        def shows(full, scan, kind=0x09):
+            rsp = ctl.adv["rsp"]
+            return ctl.local_name == ctl.inquiry_name == full and rsp == bytes([len(scan) + 1, kind]) + scan
+
+        note = "Café"
+        check(owner.call("POST", "/api/note", note.encode())[0] == 200 and shows(fixed, fixed),
+              "Bluetooth note: not broadcast by default")
+        owner.set(bluetooth_note_name="on")
+        check(wait(lambda: shows(note.encode(), note.encode()), 5), "Bluetooth note: opt-in refreshes all discovery names")
+        long_note = "a" * 28 + "é Cuisine"
+        check(owner.call("POST", "/api/note", long_note.encode())[0] == 200 and
+              wait(lambda: shows(long_note.encode(), b"a" * 28, 0x08), 5), "Bluetooth note: edits go live, UTF-8 scan response shortens safely")
+        device = owner.state()["device"]
+        check(device["name"] == initial["name"] and device["node"] == initial["node"], "Bluetooth note: fixed device identity unchanged")
+        check(b"bluetooth_note_name=" not in owner.call("GET", "/api/export")[2], "Bluetooth note: opt-in is not exported")
+        owner.set(bluetooth_note_name="off")
+        check(wait(lambda: shows(fixed, fixed), 5), "Bluetooth note: disabling restores the fixed name live")
+        owner.set(bluetooth_note_name="on")
+        check(wait(lambda: shows(long_note.encode(), b"a" * 28, 0x08), 5), "Bluetooth note: enabling again uses the current note")
+        check(owner.call("POST", "/api/note")[0] == 200 and wait(lambda: shows(fixed, fixed), 5),
+              "Bluetooth note: clearing the note restores the fixed name live")
+    finally:
+        e.end()
+        if check.failed or sys.exc_info()[0]: print(e.logtext()[-6000:])
 
 
 def more():
@@ -963,6 +1002,7 @@ def main():
         if check.failed or sys.exc_info()[0]: print("---- hassmic\n" + logtext()[-6000:] + "\n---- root\n" + "".join(rootlog)[-3000:])
     if not check.failed: time.sleep(0.5); more()
     if not check.failed: time.sleep(0.5); taken()
+    if not check.failed: time.sleep(0.5); note_name()
     if check.failed: sys.exit(1)
     print("all Improv checks passed")
 
