@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-09 — Use an Echo's note to tell it apart
+
+- The login buttons, arbitration and pairing warnings, and Drop In (including the Show's caller label) use
+  the other Echo's note when available. The Echo's fixed name and its Home Assistant identity do not change.
+- **Use the note as the Bluetooth name** (off by default) also shows the note during Bluetooth discovery and
+  phone setup. Anyone nearby can read it when enabled, so turn it on only for a note you want to share.
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the

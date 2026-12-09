@@ -849,6 +849,9 @@ one Echo. The log says
   you hear the chime only. The two are settings of their own: "Bluetooth announcements" on the settings page turns the
   words off (and picks their language), the sounds "Bluetooth connected" and "Bluetooth disconnected" (Sounds) turn
   the chimes off; any one can be off with the others on.
+- **Use the note as the Bluetooth name** (Music & Bluetooth, off by default): broadcasts this Echo's note
+  during Bluetooth discovery and phone setup. Anyone in range can read it. An empty note uses the fixed name.
+  Edits take effect without restarting; the switch is set on each Echo, not copied with settings.
 
 ### Even volume steps
 

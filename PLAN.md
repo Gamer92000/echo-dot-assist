@@ -331,6 +331,15 @@ Run in this order. Each step says what it proves.
       name and a "Note" row on System edit it; the tab's title, the Echos page and the overview show it; the name is a
       menu of the other Echos (the Echos page's `others`, read again on opening when a round is over 30 s old)
       linking to the same `#/page` on each. `tests/fake_web.py`; the layout in Chromium (desktop, phone, login).
+      The same note now labels peers in "Log in through…", arbitration and pairing warnings, and Drop In (including
+      the Show's caller label). The peer's `/api/hello` supplies the label: use the note, then the fixed name, then the
+      node identifier if neither is available. The label is display-only; Home Assistant and Drop In still use the
+      same names and identifiers, with no `/api/name` endpoint.
+      **Use the note as the Bluetooth name** (Music & Bluetooth) is off by default because anyone in range can read
+      the advertised name. It is saved on this Echo and not exported. When enabled, the controller's local name,
+      inquiry response and Improv scan response use the note. Edits apply without restarting; turning it off or
+      clearing the note restores the fixed name. `tests/unit/web_peer_labels_test.js`; `tests/fake_improv.py` (simulated
+      controller, including UTF-8 shortening in the scan response).
 - [~] Ducking depth and multi press (2026-11-08): `DUCK` (a sixth, -15.6 dB) was fixed; the setting `music_duck` (0..60 dB, default 16,
       about the old 15.6) is the target of `music_duck()`'s glide in sendspin.c and a2dp.c, read through `settings_duck_gain()` (any thread).
       Reason: over a loud audiobook 15.6 dB left too little voice for STT. Setting `multi_press` (off): the action button pressed

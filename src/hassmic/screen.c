@@ -35,9 +35,12 @@
 #define _GNU_SOURCE                     /* pipe2 on glibc */
 #endif
 #include "screen.h"
+#include "arb.h"
 #include "board.h"
 #include "core.h"
 #include "call.h"
+#include "dropin.h"
+#include "http.h"
 #include "json.h"
 #include "mass.h"
 #include "ring.h"
@@ -689,6 +692,65 @@ static void web_url(char *out, size_t n)
 }
 
 #define NTIMERS 8
+static char peer_node[64], peer_label[64];           /* lock; only for the Show's Drop In text */
+
+struct peer_hello { char body[4096]; size_t len; };   /* web.c's HELLO_MAX */
+
+static int peer_hello_data(void *arg, const void *data, size_t len)
+{
+    struct peer_hello *h = arg;
+    if (len > sizeof h->body - h->len) return -1;
+    memcpy(h->body + h->len, data, len); h->len += len;
+    return 0;
+}
+
+static void lookup_peer_label(const char *node, char label[64])
+{
+    unsigned ip; unsigned char id[8]; char host[INET_ADDRSTRLEN], url[96];
+    if (!core_web_port || arb_member(node, id, &ip) || !inet_ntop(AF_INET, &ip, host, sizeof host)) return;
+    snprintf(url, sizeof url, "http://%s:%d/api/hello", host, core_web_port);
+    struct peer_hello h = { .len = 0 };
+    struct http r = { .url = url, .plain = 1, .lan = 1, .connect_s = 2, .total_s = 2, .data = peer_hello_data, .arg = &h };
+    char err[128];
+    if (http_run(&r, err, sizeof err) != HTTP_OK || r.status != 200) return;
+    struct json j = {0};
+    if (!json_parse(&j, h.body, h.len) && json_streq(&j, json_get(&j, 0, "node"), node)) {
+        const char *keys[] = { "note", "name" };
+        for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+            char text[256]; int tok = json_get(&j, 0, keys[i]);
+            if (json_type(&j, tok) != J_STR || !json_str(&j, tok, text, sizeof text)) continue;
+            clean_cut(label, 64, text);
+            if (label[strspn(label, " ")]) break;
+            label[0] = 0;
+        }
+    }
+    json_free(&j);
+}
+
+/* A missing or slow peer never blocks the UI writer. The node stays the fallback until its hello arrives. */
+static void *peer_labels(void *arg)
+{
+    (void)arg;
+    char last[64] = ""; long long next = 0;
+    for (;;) {
+        char node[64], label[64] = "";
+        if (dropin_status(node, sizeof node) == DROPIN_IDLE) node[0] = 0;
+        long long now = mono_ms();
+        if (strcmp(last, node) || (node[0] && now >= next)) {
+            snprintf(last, sizeof last, "%s", node);
+            next = now + 30000;
+            if (node[0]) lookup_peer_label(node, label);
+            pthread_mutex_lock(&lock);
+            snprintf(peer_node, sizeof peer_node, "%s", node);
+            snprintf(peer_label, sizeof peer_label, "%s", label);
+            kick();
+            pthread_mutex_unlock(&lock);
+        }
+        sleep(1);
+    }
+    return NULL;
+}
+
 static struct { int mute, dnd, oobe, evol, kiosk, mpage; char timers[300], peer[64], web[96]; struct core_timer run[NTIMERS]; int nrun; } now_s, sent_s;
 static struct core_timer hidden[NTIMERS]; static int nhidden = -1;   /* (the writer's) the list tapped away: -1 none */
 static unsigned tl_seq;                                         /* (the writer's) the last "tl" sent */
@@ -717,6 +779,11 @@ static void read_core(int slow)
     if (nhidden >= 0 && (nhidden != now_s.nrun || memcmp(hidden, now_s.run, sizeof hidden))) nhidden = -1;
     atomic_store(&keep_on, show && (names[0] || (active && nhidden < 0)));
     if (core_call_status(peer, sizeof peer) == CALL_IDLE) peer[0] = 0;      /* a call over: no peer */
+    if (peer[0] && call_claimed() == CALL_DROPIN) {
+        pthread_mutex_lock(&lock);
+        if (!strcmp(peer, peer_node) && peer_label[0]) snprintf(peer, sizeof peer, "%s", peer_label);
+        pthread_mutex_unlock(&lock);
+    }
     clean_cut(now_s.peer, sizeof now_s.peer, peer);           /* (cut to the UI's 64 bytes at a character's edge) */
     if (slow) {                                                   /* every 10 s: what changes rarely */
         now_s.kiosk = kiosk_installed();
@@ -934,6 +1001,7 @@ void screen_start(void)
     if (!go) return;
     marker(screen_ui() ? getpid() : 0);                         /* (one of the last run's goes: its pid is no more) */
     if (screen_ui()) mass_start();
+    if (screen_ui() && !pthread_create(&t, NULL, peer_labels, NULL)) pthread_detach(t);
     for (int i = 0; i < 2; i++) if (!pthread_create(&t, NULL, commands, &cq[i])) pthread_detach(t);
     if (!pthread_create(&t, NULL, writer, NULL)) pthread_detach(t);
 }
