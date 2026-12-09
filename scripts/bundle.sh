@@ -15,7 +15,7 @@ python3 scripts/otatool.py pack "$1" "$2" $OUT/hassmic.bundle \
     $OUT/hassmic $OUT/runas $OUT/plugrun $OUT/otatool $(ls $OUT/latency $OUT/mixcap $OUT/mixplay $OUT/pryon_test 2>/dev/null) $DDIR/device.conf:644 $OUT/NOTICE:644 \
     $(for k in $(device_kmods); do echo "$k:644"; done) $RELEASE_PUB:644 \
     $(for k in wakealign/*.wa wakealign/*.was; do echo "$k:644"; done) \
-    scripts/system/main.sh scripts/system/boot.sh scripts/system/sysinstall.sh $DDIR/hassmic.rc:644 \
+    scripts/system/main.sh scripts/system/boot.sh scripts/system/sysinstall.sh scripts/system/crumpet-leds.sh $DDIR/hassmic.rc:644 \
     $([ ! -f "$DDIR/prepare.sh" ] || echo "$DDIR/prepare.sh") \
     scripts/device/lockdown.sh scripts/device/alexa-off.sh scripts/device/alexa-on.sh scripts/device/artifact-install.sh scripts/device/wifi.sh scripts/device/roam.sh \
     $([ -z "$HOME_APK" ] || echo scripts/device/$HOME_APK:644) \

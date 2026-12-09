@@ -2061,3 +2061,18 @@ components) is for ESP32 boards; none of it would reach an Echo, whatever the nu
 ## Echo Dot 5 (Cannoli) development
 
 For Cannoli NS6575/build 8349, follow the [device instructions](../devices/cannoli/README.md). This port requires the separate NAND/UBI installation workflow and isn't part of the upstream guided setup or release matrix yet. The remaining work is tracked in [PLAN.md](../PLAN.md).
+
+## Crumpet LED resource overlay
+
+The Echo Dot 3 Refresh uses a read-only system filesystem.
+Its generated light ring resources are installed under
+/data/local/hassmic and bind-mounted over the stock resource directory.
+
+The installer preserves the original resources, verifies generated
+resource digests and applies the required SELinux labels before
+restarting ledcontroller. Failed installations restore stock resources.
+
+Individual LED fill layers are disabled to conserve storage.
+Other models continue using their existing LED installation method.
+
+This feature does not provide automated initial firmware installation.

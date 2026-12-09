@@ -1171,6 +1171,18 @@ leds() {
         sleep 1
     done
     echo "$$ $boot" > $LEDLOCK/pid
+    if [ "${LED_OVERLAY:-0}" = 1 ]; then
+        if out=$(sh "$D/crumpet-leds.sh" "$BIN" 2>&1); then
+            echo "$out"
+            if [ -n "$out" ]; then LEDS=ok; else LEDS=same; fi
+            LEDWHY=
+        else
+            echo "$out"
+            LEDWHY="LED resource overlay installation failed"
+        fi
+        rm -rf "$LEDLOCK"
+        return 0
+    fi
     have=$(cat /system/etc/hassmic-leds.digest 2>/dev/null)
     want=$($BIN -G - 2>/dev/null) || want=
     [ -n "$want" ] && [ "$want" != "$have" ] && [ -n "$have" ] && [ "$(HASSMIC_RING_LEDS=0 $BIN -G - 2>/dev/null)" = "$have" ] && want=$have

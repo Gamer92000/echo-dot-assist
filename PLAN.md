@@ -7555,3 +7555,14 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Crumpet LED resource overlay
+
+- [x] Preserve an independent stock LED resource tree.
+- [x] Generate and verify managed LED resources.
+- [x] Apply permissions and SELinux labels.
+- [x] Restore stock resources on overlay installation failure.
+- [x] Select the overlay through device.conf.
+- [x] Integrate with startup, LED design requests and update bundles.
+- [ ] Validate the upstream-integrated installation on hardware.
+- [ ] Complete automated Crumpet firmware installation support.
