@@ -1,5 +1,7 @@
 # Changelog
 
+- **Regular Home Assistant controls.** LED auto brightness, LED brightness, Wake sound and Restart are regular Home Assistant controls rather than configuration entities. Wake sound retains Off, On and Automatic.
+
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again

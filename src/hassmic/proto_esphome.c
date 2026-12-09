@@ -722,10 +722,10 @@ static void send_light_entities(void)
           pb_uint(&b, 7, 0); pb_str(&b, 9, "illuminance"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b); }
     if (have_auto) {
         { PB(b, 160); pb_str(&b, 1, "led_auto_brightness"); pb_fixed32(&b, 2, KEY_LED_AUTO); pb_str(&b, 3, "LED auto brightness");
-          pb_str(&b, 5, "mdi:brightness-auto"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+          pb_str(&b, 5, "mdi:brightness-auto"); send_msg(LIST_SWITCH, &b); }
     }
     { PB(b, 160); pb_str(&b, 1, "led_brightness"); pb_fixed32(&b, 2, KEY_LED_BRIGHTNESS); pb_str(&b, 3, "LED brightness");
-      pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 0); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
+      pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 0); pb_float(&b, 7, 100); pb_float(&b, 8, 1);
       pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     /* the Echo Show's backlight as stock's Display settings: adaptive (Amazon's lux curve, shifted by the adjustment) or
      * a level of its own (settings.c backlight_auto; root's main.sh sets Android's settings from state/config) */
@@ -900,7 +900,7 @@ static void send_setting_entities(void)
      * switch's went with its listing */
     { PB(b, 160); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
       for (int i = 0; i < 3; i++) pb_str(&b, 6, wake_sound_names[i]);
-      pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+      send_msg(LIST_SELECT, &b); }
     /* Sound detection (sound.h): one event entity whose event type names the sound; Home Assistant keeps each with its
      * time, automations trigger on the type. */
     if (listed(KEY_SOUND)) { PB(b, 384); pb_str(&b, 1, "sound"); pb_fixed32(&b, 2, KEY_SOUND); pb_str(&b, 3, "Sound"); pb_str(&b, 5, "mdi:waveform");
@@ -1089,7 +1089,7 @@ static void send_setting_entities(void)
       pb_str(&b, 5, "mdi:restart-alert"); pb_uint(&b, 7, 1); pb_str(&b, 8, "restart"); send_msg(LIST_BUTTON, &b); }
     /* ESPHome's restart button: the whole Echo, as a power cycle (core_reboot) */
     { PB(b, 128); pb_str(&b, 1, "restart"); pb_fixed32(&b, 2, KEY_RESTART); pb_str(&b, 3, "Restart");
-      pb_uint(&b, 7, 1); pb_str(&b, 8, "restart"); send_msg(LIST_BUTTON, &b); }
+      pb_str(&b, 8, "restart"); send_msg(LIST_BUTTON, &b); }
     send_light_entities();
     plugin_entities_each(list_plugin, NULL);
 }
