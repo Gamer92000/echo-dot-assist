@@ -301,6 +301,7 @@ static int  music_skip(int dir);
 static atomic_llong cap_bytes;                      /* capture thread adds: micAsr bytes read since the start */
 static uint64_t cap_clock(void) { return (uint64_t)atomic_load(&cap_bytes) / 2; }   /* the ring's sample index, -w remote too */
 static atomic_int dump_toggle;                      /* SIGTTIN: start / stop writing the processed mic stream to a file */
+static atomic_int inferred_mute; /* Crumpet raw PCM inference, independent of the hardware latch */
 static int soft_mute;                               /* under lock: mute switch from Home Assistant */
 static int dnd;                                     /* under lock: do not disturb */
 static int barge_in;                                /* under lock: start a new pipeline once the current one has ended
@@ -1402,7 +1403,7 @@ int core_dnd(int set)
     return dnd;
 }
 
-int core_muted(void) { return soft_mute || buttons_muted(); }
+int core_muted(void) { return soft_mute || buttons_muted() || atomic_load(&inferred_mute); }
 
 /* ---------------------------------------------------------------- calls (call.h: Drop In's, a plugin's)
  * As stock shows a call: the ring's call animations (layer 2, under listening and replies; every model has them) and the
@@ -1496,7 +1497,7 @@ void core_call_listen(int on)
 /* Any lock or none (dropin_call runs under core_lock from Home Assistant): plain reads of flags */
 const char *core_call_refusal(int incoming)
 {
-    if (buttons_muted() || soft_mute) return "the microphones are off";
+    if (core_muted()) return "the microphones are off";
     if (incoming && dnd) return "do not disturb is on";
     return NULL;
 }
@@ -1703,7 +1704,7 @@ int core_soft_mute(int set)
         soft_mute = set;
         fprintf(stderr, "soft mute: %d%s\n", set, !set && buttons_muted() ? " (hardware latch still on: only the button releases it)" : "");
         mute_update(was, satellite_running);            /* quiet when the saved setting is restored at start */
-        if (!set && buttons_muted() && connected && proto->mute_changed) proto->mute_changed(1);   /* switch bounces back */
+        if (!set && core_muted() && connected && proto->mute_changed) proto->mute_changed(1);   /* switch bounces back */
     }
     return soft_mute;
 }
@@ -3776,7 +3777,7 @@ static void mute_latch(int muted, int sound)
     fprintf(stderr, "mic mute button: %d\n", muted);
     ringlive_yield();                   /* ledcontroller's red ring comes: the live ring's SIGTERM leaves it alone */
     pthread_mutex_lock(&core_lock);
-    int was = last || soft_mute; last = muted;
+    int was = last || soft_mute || atomic_load(&inferred_mute); last = muted;
     if (!muted && soft_mute) { soft_mute = 0; fprintf(stderr, "soft mute: 0 (released with the button)\n"); }
     mute_update(was, sound);
     pthread_mutex_unlock(&core_lock);
@@ -4607,6 +4608,36 @@ int core_own_sound(void)
 }
 
 #define CAP_HELD_MS 100
+/* Only the mixer backend provides this optional raw privacy stream.
+ * No raw audio reaches the wake engine, history, dumps or network. */
+extern int privacy_raw_block(void) __attribute__((weak));
+extern void privacy_raw_close(void) __attribute__((weak));
+
+static void *privacy_thread(void *arg)
+{
+    (void)arg;
+    int candidate = -1;
+    long long since = 0, previous = 0;
+    while (!atomic_load(&quit)) {
+        int sample = privacy_raw_block(); /* 1: all zero, 0: active, -1: ambiguous/missing */
+        long long now = mono_ms();
+        if (sample < 0 || (previous && now - previous > 250)) candidate = -1;
+        previous = now;
+        if (sample < 0) continue;
+        if (candidate != sample) { candidate = sample; since = now; }
+        if (now - since < (sample ? 40 : 100)) continue;
+        if (sample == atomic_load(&inferred_mute)) continue;
+        pthread_mutex_lock(&core_lock);
+        int was = core_muted();
+        atomic_store(&inferred_mute, sample);
+        fprintf(stderr, "privacy: micRaw mute %d (Crumpet)\n", sample);
+        mute_update(was, satellite_running);
+        pthread_mutex_unlock(&core_lock);
+    }
+    privacy_raw_close();
+    return NULL;
+}
+
 static void *capture_thread(void *arg)
 {
     FILE *dump = NULL;
@@ -5028,6 +5059,13 @@ int main(int argc, char **argv)
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
+    if (board.privacy_raw) {
+        pthread_t privacy_t;
+        if (!privacy_raw_block || !privacy_raw_close ||
+            pthread_create(&privacy_t, NULL, privacy_thread, NULL))
+            fprintf(stderr, "privacy: micRaw monitor unavailable\n");
+        else pthread_detach(privacy_t);
+    }
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */
     radio_start();                      /* Thread and Zigbee: what root runs forwarded to Home Assistant (radio.c) */
