@@ -91,6 +91,8 @@
 #include "web.h"
 #include "board.h"
 #include "clock.h"
+#include "native_alarm_store.h"
+#include "native_reminder_manage.h"
 #include "sntp.h"
 #include "statefile.h"
 #include "radio.h"
@@ -2923,7 +2925,7 @@ static void on_pair(void)
 /* ---------------------------------------------------------------- playback queue */
 
 struct item { struct item *next; int kind, media; unsigned rate, ch; size_t len; unsigned char data[]; };   /* media: Q_START */
-enum { Q_START, Q_DATA, Q_STOP };
+enum { Q_START, Q_DATA, Q_STOP, Q_PAUSE };
 static void tts_kind(int media);
 
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2944,8 +2946,11 @@ static void q_push(int kind, int media, unsigned rate, unsigned ch, const void *
     pthread_mutex_unlock(&q_lock);
 }
 
+static int tts_playback_ok;
+int core_tts_playback_ok(void){return tts_playback_ok;}
 static void *playback_thread(void *arg)
 {
+    int playback_failed=0, playback_data=0;
     int open = 0, play_media = 0, play_ch = 1; unsigned play_rate = 0;
     long long play_t0 = 0, play_frames = 0;     /* the TTS stream's queue as the mixer's music queue is modelled
                                                  * (audio_mixer.c s_queued_us): written minus what real time played */
@@ -2959,6 +2964,7 @@ static void *playback_thread(void *arg)
         pthread_mutex_unlock(&q_lock);
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
+            playback_failed=1;
             if (open) { play_close(0); open = 0; }
             free(it);
             continue;
@@ -2970,7 +2976,7 @@ static void *playback_thread(void *arg)
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
             if (open) { atomic_store(&tts_on, 1); playback_hint(); }
-            if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
+            if (!open) {playback_failed=1; fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);}
             break;
         case Q_DATA:
             if (open) {                     /* the reply's level, for the mouth on a screen (screen.h) */
@@ -2980,7 +2986,7 @@ static void *playback_thread(void *arg)
             }
             /* Home Assistant's media (play_media) for the ring's music effects, stamped with what the stream still
              * holds in front of it (play_write has no queue of its own to ask); not replies or announcements */
-            if (open && play_media && play_rate) {
+            if (open && play_media == TTS_MEDIA && play_rate) {
                 size_t frames = it->len / 2 / (play_ch ? play_ch : 1);
                 long long now = mono_ms(), q;
                 if (!play_t0) play_t0 = now;
@@ -2989,12 +2995,27 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
-            if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
+            if (open && it->len) {
+                if(play_write(it->data,it->len)<0){playback_failed=1;play_close(0);open=0;}
+                else playback_data=1;
+            }
+            break;
+        case Q_PAUSE:
+            /* Drain the preceding speech before timing the gap. Keep the
+             * speaking state and music ducking until the final Q_STOP. */
+            if (open) { play_close(1); open = 0; }
+            for (unsigned left = it->rate; left && !atomic_load(&flush_playback);) {
+                unsigned step = left > 20 ? 20 : left;
+                usleep(step * 1000);
+                left -= step;
+            }
             break;
         case Q_STOP:
             if (open) { play_close(1); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
+            tts_playback_ok=playback_data&&!playback_failed&&!atomic_load(&flush_playback);
+            playback_data=playback_failed=0;
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
             if (proto->played) proto->played();      /* also without a client: modules reset their state here */
             if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
@@ -3013,13 +3034,14 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
      * (listening(1) of pipeline_start): its cancellers do not adapt during the reply.  As measured on radar (PLAN.md);
      * listening(0) for the reply, as -w remote has it, not tried */
     if (!wake_wait && !core_duplex) { atomic_store(&streaming, 0); mic_stopped(); }
-    if (state != SPEAKING) speak_media = media;
+    if (state != SPEAKING) speak_media = media == TTS_MEDIA;
     core_set_state(SPEAKING);
     q_push(Q_START, media, rate, channels, NULL, 0);
     wake_listen();
 }
 
 void core_tts_data(const void *pcm, size_t len) { if (!atomic_load(&flush_playback)) q_push(Q_DATA, 0, 0, 0, pcm, len); }
+void core_tts_pause(unsigned ms) { if (!atomic_load(&flush_playback)) q_push(Q_PAUSE, 0, ms, 0, NULL, 0); }
 void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
 /* lock held.  cancel() let go of a fetch after its audio began: no Q_STOP of its own follows (one would end the run
  * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
@@ -3042,8 +3064,8 @@ static long long mono_ms(void);
  * (intent/timers.py pops it before the finished event), so a cancel never names a ringing one: it is for a timer that
  * still runs, and must not silence the others.  One ring for all of them; each new one gives the ring its full time
  * again; one press stops them all (the Echo cannot ask which).  Home Assistant sees "Timer ringing" and their names. */
-#define RINGING_MAX 4
-static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
+static struct { char id[40], name[64]; } *ringing;
+static size_t ringing_cap;
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
 static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
@@ -3054,17 +3076,10 @@ static atomic_llong preview_until;
 #define PREVIEW_MS 10000
 static const enum sound timer_sounds[] = { [TIMER_SOUND_TIMER] = SND_TIMER, [TIMER_SOUND_ALARM] = SND_ALARM, [TIMER_SOUND_CUSTOM] = SND_CUSTOM };
 
-/* Timers that run (core_timer_running): Home Assistant tells a satellite of each of its timers as it starts and changes,
- * with the seconds left, and nobody else (an Assist timer is no entity), so the Echo is where they can be read.  The end
- * is kept on the monotonic clock: Home Assistant's time moves the wall clock under it (clock.c).  One Home Assistant
- * never finished (it restarted: its timers live in memory only) goes TIMER_STALE_MS after its end, from the earcon
- * thread (timers_prune); a paused one stays until it is resumed or cancelled, or the table is full: the oldest paused
- * one goes first (one Home Assistant forgot while paused would hold a slot for good), else the oldest */
-#define RUNNING_MAX 8
-#define TIMER_STALE_MS 10000
-static struct { char id[40], name[64]; unsigned total; int active; long long end, left; } running[RUNNING_MAX];  /* lock held */
-static int nrunning;                                            /* lock held; end: mono_ms (active), left: ms (paused) */
-static atomic_llong timers_stale_at = LLONG_MAX;                /* mono_ms the first active one is overdue */
+/* Native countdowns, owned by core_lock and timed on the monotonic clock. */
+static struct { char id[40], name[64]; unsigned total; int active; long long end, left; } *running;
+static int nrunning;
+static size_t running_cap;
 
 static void running_drop(int i)         /* lock held */
 {
@@ -3076,33 +3091,6 @@ static int running_find(const char *id) /* lock held: its index, or -1 */
 {
     for (int i = 0; i < nrunning; i++) if (!strcmp(running[i].id, id)) return i;
     return -1;
-}
-
-static void running_stale_at(void)      /* lock held */
-{
-    long long at = LLONG_MAX;
-    for (int i = 0; i < nrunning; i++) if (running[i].active && running[i].end + TIMER_STALE_MS < at) at = running[i].end + TIMER_STALE_MS;
-    atomic_store(&timers_stale_at, at);
-}
-
-void core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active)
-{
-    int i = running_find(id);
-    if (i < 0) {
-        if (nrunning == RUNNING_MAX) {
-            int old = 0;
-            while (old < nrunning && running[old].active) old++;
-            running_drop(old < nrunning ? old : 0);
-        }
-        i = nrunning++;
-        snprintf(running[i].id, sizeof running[i].id, "%s", id);
-    }
-    snprintf(running[i].name, sizeof running[i].name, "%s", name);
-    running[i].total = total; running[i].active = active;
-    running[i].left = left * 1000LL; running[i].end = mono_ms() + running[i].left;
-    running_stale_at();
-    screen_timers_changed();
-    if (connected && proto->timers_changed) proto->timers_changed();
 }
 
 /* "set a timer for 5 minutes" has no name: its length stands in (the ringing sensor, the screen) */
@@ -3138,18 +3126,6 @@ int core_timer_next(char *name, size_t cap, unsigned *total, long long *left_ms)
     return 1;
 }
 
-static void timers_prune(void)          /* lock held */
-{
-    int gone = 0; long long now = mono_ms();
-    for (int i = 0; i < nrunning; ) if (running[i].active && running[i].end + TIMER_STALE_MS <= now) {
-        log_private("timer: %s never finished, forgotten", running[i].name[0] ? running[i].name : running[i].id);
-        running_drop(i); gone = 1;
-    } else i++;
-    running_stale_at();
-    if (gone) screen_timers_changed();
-    if (gone && connected && proto->timers_changed) proto->timers_changed();
-}
-
 static void alarm_set(int on)          /* lock held */
 {
     if (atomic_exchange(&alarm_on, on) == on) return;
@@ -3163,13 +3139,12 @@ static void alarm_set(int on)          /* lock held */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 
-void core_timer_finished(const char *id, const char *name, unsigned total)
+static void timer_finished(const char *id, const char *name, unsigned total)
 {
     int i = running_find(id);
-    if (i >= 0) { running_drop(i); running_stale_at(); }
+    if (i >= 0) running_drop(i);
     i = 0;
     while (i < nringing && strcmp(ringing[i].id, id)) i++;
-    if (i == RINGING_MAX) { memmove(ringing, ringing + 1, sizeof ringing[0] * --i); nringing = i; }    /* the oldest goes */
     if (i == nringing) nringing++;
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
     timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
@@ -3178,23 +3153,6 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     alarm_set(1);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
-}
-
-void core_timer_cancelled(const char *id)
-{
-    int r = running_find(id);
-    if (r >= 0) {
-        running_drop(r); running_stale_at();
-        screen_timers_changed();
-        if (connected && proto->timers_changed) proto->timers_changed();
-    }
-    for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) {
-        memmove(ringing + i, ringing + i + 1, sizeof ringing[0] * (size_t)(nringing - i - 1));
-        if (!--nringing) alarm_set(0);
-        screen_timers_changed();
-        if (connected && proto->timers_changed) proto->timers_changed();
-        return;
-    }
 }
 
 void core_alarm_stop(const char *why)
@@ -3206,6 +3164,134 @@ void core_alarm_stop(const char *why)
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
 }
+
+/* Local countdowns use the existing display and ring path and
+ * own their expiration. The caller holds core_lock; web wrappers take it.
+ * IDs are stable for this process. Duration is bounded to seven days. */
+#define LOCAL_TIMER_MAX_SECONDS (7 * 86400LL)
+static unsigned local_timer_seq;
+static void local_timer_changed(void)
+{
+    screen_timers_changed();
+    if (connected && proto->timers_changed) proto->timers_changed();
+}
+static void local_timer_tick(void)
+{
+    long long now = mono_ms();
+    for (int i = 0; i < nrunning; ) {
+        if (!running[i].active || running[i].end > now) { i++; continue; }
+        char id[40], name[64];
+        unsigned total = running[i].total;
+        snprintf(id, sizeof id, "%s", running[i].id);
+        snprintf(name, sizeof name, "%s", running[i].name);
+        log_private("native timer: %s expired", id);
+        timer_finished(id, name, total); /* removes this entry, starts the existing ring */
+    }
+}
+static int local_timer_target(const char *target)
+{
+    int found = -1;
+    for (int i = 0; i < nrunning; i++) {
+        if (*target && strcmp(target, running[i].id) && strcasecmp(target, running[i].name)) continue;
+        if (found >= 0) return -1; /* ambiguous name or more than one timer */
+        found = i;
+    }
+    return found;
+}
+int core_native_timer_change(const char *body) /* core_lock held */
+{
+    if (!body || strlen(body) >= 256) return -1;
+    char cmd[16], arg[240] = "";
+    int off = 0;
+    if (sscanf(body, "%15s%n", cmd, &off) != 1) return -1;
+    const char *p = body + off;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strlen(p) >= sizeof arg) return -1;
+    snprintf(arg, sizeof arg, "%s", p);
+    size_t n = strlen(arg);
+    while (n && isspace((unsigned char)arg[n-1])) arg[--n] = 0;
+    for (size_t j = 0; j < n; j++) if ((unsigned char)arg[j] < 32 || (unsigned char)arg[j] == 127) return -1;
+    if (!strcmp(cmd, "start")) {
+        char *end; errno = 0;
+        long long sec = strtoll(arg, &end, 10);
+        if (errno || end == arg || (*end && *end != ' ') || sec <= 0 || sec > LOCAL_TIMER_MAX_SECONDS) return -1;
+        while (*end == ' ') end++;
+        if (strlen(end) >= sizeof running[0].name) return -1;
+        /* Reserve both tables before accepting a timer, so expiry cannot fail allocation. */
+        size_t need=(size_t)nrunning+1, ring_need=(size_t)nringing+need;
+        if(need>running_cap){
+            if(need>SIZE_MAX/sizeof *running)return -1;
+            void *v=realloc(running,need*sizeof *running);
+            if(!v)return -1;
+            running=v;running_cap=need;
+        }
+        if(ring_need>ringing_cap){
+            if(ring_need>SIZE_MAX/sizeof *ringing)return -1;
+            void *v=realloc(ringing,ring_need*sizeof *ringing);
+            if(!v)return -1;
+            ringing=v;ringing_cap=ring_need;
+        }
+        int i = nrunning++;
+        memset(&running[i], 0, sizeof running[i]);
+        snprintf(running[i].id, sizeof running[i].id, "local-%u", ++local_timer_seq);
+        snprintf(running[i].name, sizeof running[i].name, "%s", end);
+        running[i].active = 1;
+        running[i].total = (unsigned)sec;
+        running[i].left = sec * 1000;
+        running[i].end = mono_ms() + running[i].left;
+        log_private("native timer: %s started (%lld s)", running[i].id, sec);
+    } else if (!strcmp(cmd, "dismiss") && !*arg) {
+        core_alarm_stop("native timer dismiss");
+        return 0;
+    } else {
+        int i;
+        long long delta = 0;
+        const char *target = arg;
+        if (!strcmp(cmd, "adjust")) {
+            char *end; errno = 0;
+            delta = strtoll(arg, &end, 10);
+            if (errno || end == arg || (*end && *end != ' ') || !delta ||
+                delta < -LOCAL_TIMER_MAX_SECONDS || delta > LOCAL_TIMER_MAX_SECONDS) return -1;
+            while (*end == ' ') end++;
+            target = end;
+        }
+        i = local_timer_target(target);
+        if (i < 0) return -1;
+        long long now = mono_ms(), left = running[i].active ? running[i].end - now : running[i].left;
+        if (left <= 0) return -1;
+        if (!strcmp(cmd, "cancel")) running_drop(i);
+        else if (!strcmp(cmd, "pause") && running[i].active) {
+            running[i].left = left; running[i].active = 0;
+        } else if (!strcmp(cmd, "resume") && !running[i].active) {
+            running[i].end = now + left; running[i].active = 1;
+        } else if (!strcmp(cmd, "adjust")) {
+            left += delta * 1000;
+            if (left <= 0 || left > LOCAL_TIMER_MAX_SECONDS * 1000) return -1;
+            running[i].left = left;
+            if (running[i].active) running[i].end = now + left;
+        } else return -1;
+        log_private("native timer: %s", cmd);
+    }
+    local_timer_changed();
+    return 0;
+}
+int core_native_timer_list(char *out, size_t cap) /* core_lock held */
+{
+    if (!cap) return -1;
+    size_t used = 0; out[0] = 0;
+    long long now = mono_ms();
+    for (int i = 0; i < nrunning; i++) {
+        long long left = running[i].active ? running[i].end - now : running[i].left;
+        if (left < 0) left = 0;
+        int k = snprintf(out + used, cap - used, "%s\t%d\t%u\t%lld\t%s\n",
+                         running[i].id, running[i].active, running[i].total, (left + 999) / 1000, running[i].name);
+        if (k < 0 || (size_t)k >= cap - used) return -1;
+        used += (size_t)k;
+    }
+    return 0;
+}
+
+int core_timer_count(void) { return nrunning; }
 
 /* What core_transcript compares: lower case, without spaces, punctuation and hyphens ("drop-in"), and the letters of
  * U+00C0..U+017F and Romanian's ș ț without their marks.  Speech to text writes a word with its marks or without them
@@ -3352,7 +3438,11 @@ int core_timers_ringing(char *names, size_t cap)
 {
     size_t n = 0;
     if (cap) names[0] = 0;
-    for (int i = 0; i < nringing && n < cap; i++) n += (size_t)snprintf(names + n, cap - n, "%s%s", i ? ", " : "", ringing[i].name);
+    for (int i=0; i<nringing && n<cap; i++) {
+        size_t len=strlen(ringing[i].name)+(i?2:0);
+        if(len>=cap-n)break;
+        n+=(size_t)snprintf(names+n,cap-n,"%s%s",i?", ":"",ringing[i].name);
+    }
     return nringing;
 }
 
@@ -3519,6 +3609,441 @@ static short *scaled(const short *pcm, size_t n, int q16)
     return out;
 }
 
+/* Native scheduled alarms are independent of HA countdown timers.
+ * The scheduler and button callbacks share this lock; playback only reads atomics. */
+static pthread_mutex_t native_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct native_alarms native_schedule = { .next_id = 1 };
+static char native_path[512];
+static int native_loaded;
+static struct reminder_runtime native_reminders_runtime;
+static atomic_int native_ringing, native_volume, native_q16, native_mix_ready;
+static long long native_deadline;
+static void native_finish_locked(int snooze)
+{
+    for (size_t i=0;i<native_schedule.count;i++) {
+        struct native_alarm *a=&native_schedule.items[i];
+        if(a->state!=ALARM_RINGING)continue;
+        if(snooze)native_alarm_snooze(a,mono_ms()/1000);
+        else if(!a->weekdays && !a->enabled){
+            /* Commit removal before discarding the consumed record. On a
+             * pre-rename failure retain it disabled, never ring it again. */
+            struct native_alarms tmp=native_schedule;
+            tmp.items=malloc(tmp.count*sizeof *tmp.items);
+            if(tmp.items){
+                memcpy(tmp.items,native_schedule.items,tmp.count*sizeof *tmp.items);
+                memmove(tmp.items+i,tmp.items+i+1,(tmp.count-i-1)*sizeof *tmp.items);
+                tmp.count--;
+                int saved=native_alarms_save(&tmp,native_path);
+                if(saved>=0){
+                    free(native_schedule.items);
+                    native_schedule=tmp;
+                    if(saved)fprintf(stderr,"native alarms: removal durability uncertain\n");
+                    break;
+                }
+                free(tmp.items);
+            }
+            fprintf(stderr,"native alarms: cannot persist completed alarm removal\n");
+            a->state=ALARM_IDLE;
+        }else a->state=ALARM_IDLE;
+    }
+    atomic_store(&native_ringing,0);
+    atomic_store(&native_mix_ready,0);
+}
+static int native_button(int snooze)
+{
+    pthread_mutex_lock(&native_lock);
+    int used=atomic_load(&native_ringing);
+    if(used)native_finish_locked(snooze);
+    pthread_mutex_unlock(&native_lock);
+    return used;
+}
+/* Called under native_lock. Use the recorded zone, not the host/browser zone.
+ * libc applies the zone's historical and future DST transitions. */
+static int native_local(time_t utc, struct tm *tm)
+{
+    char zone[128],cc[3][3]; const char *how;
+    static char applied[128];
+    if(!clock_synced() || utc<0 || !clock_zone_info(zone,sizeof zone,&how,cc)) return 0;
+    if(strcmp(applied,zone)){
+        if(setenv("TZ",zone,1))return 0;
+        tzset();
+        snprintf(applied,sizeof applied,"%s",zone);
+    }
+    return localtime_r(&utc,tm)!=NULL;
+}
+int core_reminder_ready(void)
+{
+    return state==IDLE&&!atomic_load(&alarm_on)&&
+       !atomic_load(&native_ringing)&&!atomic_load(&in_call)&&atomic_load(&call_ring)<0&&
+       !atomic_load(&flush_playback)&&!atomic_load(&tts_on);
+}
+int core_reminder_claim(uint64_t *id,char *text,size_t cap,int *recurring)
+{
+    if(!core_reminder_ready()||cap<256)return 0;
+    struct native_reminder a;
+    pthread_mutex_lock(&native_lock);
+    int rc=reminder_runtime_claim(&native_reminders_runtime,&a);
+    if(rc==1){*id=a.id;*recurring=a.weekdays!=0;snprintf(text,cap,"%s",a.text);}
+    pthread_mutex_unlock(&native_lock);
+    return rc;
+}
+int core_reminder_finish(uint64_t id,int delivered)
+{
+    pthread_mutex_lock(&native_lock);
+    int rc=reminder_runtime_finish(&native_reminders_runtime,id,delivered);
+    pthread_mutex_unlock(&native_lock);
+    return rc;
+}
+int core_reminder_cache_path(uint64_t id,char *out,size_t cap)
+{
+    const char *dir=getenv("HASSMIC_STATE");
+    int n=snprintf(out,cap,"%s/reminder-audio-%" PRIu64,dir?dir:"/data/local/hassmic/state",id);
+    return n<0||(size_t)n>=cap?-1:0;
+}
+int core_reminder_cache_current(uint64_t id,const char *message)
+{
+    int ok=0;
+    pthread_mutex_lock(&native_lock);
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    for(size_t i=0;i<s->count;i++) if(s->items[i].id==id && s->items[i].weekdays &&
+        !strncmp(message,"Reminder: ",10) && !strcmp(message+10,s->items[i].text)) {ok=1;break;}
+    pthread_mutex_unlock(&native_lock);
+    return ok;
+}
+int core_native_reminder_change(const char *body)
+{
+    pthread_mutex_lock(&native_lock);
+    time_t utc=time(NULL);struct tm tm;
+    int valid=native_local(utc,&tm);
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    size_t count=s->count;
+    struct native_reminder *old=count?malloc(count*sizeof *old):NULL;
+    if(count&&!old){pthread_mutex_unlock(&native_lock);return -1;}
+    if(count)memcpy(old,s->items,count*sizeof *old);
+    int rc=reminder_manage(&native_reminders_runtime,body,valid?(int64_t)utc+tm.tm_gmtoff:-1);
+    if(!rc)for(size_t i=0;i<count;i++)if(old[i].weekdays){
+        size_t j=0;
+        while(j<s->count&&s->items[j].id!=old[i].id)j++;
+        if(j==s->count||!s->items[j].weekdays||strcmp(s->items[j].text,old[i].text)){
+            char path[320];if(!core_reminder_cache_path(old[i].id,path,sizeof path))unlink(path);
+        }
+    }
+    free(old);
+    pthread_mutex_unlock(&native_lock);return rc;
+}
+int core_native_reminder_list(char *out,size_t cap)
+{
+    pthread_mutex_lock(&native_lock);
+    int rc=-1;size_t n=0;
+    if(native_reminders_runtime.loaded!=1||!cap)goto done;
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    time_t utc=time(NULL);struct tm tm;
+    int valid=native_local(utc,&tm);
+    int64_t today=valid?((int64_t)utc+tm.tm_gmtoff)/86400:-1;
+    int k=snprintf(out,cap,"@reminders\t%d\t%" PRId64 "\t%" PRId64 "\n",valid,today,s->pause_until_day>today?s->pause_until_day:0);
+    if(k<0||(size_t)k>=cap)goto done;
+    n=(size_t)k;
+    for(size_t i=0;i<s->count;i++){
+        struct native_reminder *a=&s->items[i];
+        k=snprintf(out+n,cap-n,"%" PRIu64 "\t%u\t%u\t%u\t%u\t%" PRId64 "\t%d\t%s\n",
+            a->id,a->hour,a->minute,a->weekdays,a->enabled,a->target_day,a->state,a->text);
+        if(k<0||(size_t)k>=cap-n)goto done;
+        n+=(size_t)k;
+    }
+    rc=0;
+done:
+    pthread_mutex_unlock(&native_lock);return rc;
+}
+int core_native_reminder_summary(int mode,char *out,size_t cap)
+{
+    if(!cap)return -1;
+    pthread_mutex_lock(&native_lock);
+    int rc=-1;out[0]=0;
+    if(native_reminders_runtime.loaded!=1)goto done;
+    struct native_reminders *s=&native_reminders_runtime.schedule;
+    if(mode==1){
+        size_t pending=0;for(size_t i=0;i<s->count;i++)pending+=s->items[i].state!=REMINDER_IDLE;
+        int k=snprintf(out,cap,"%zu",pending);rc=k>=0&&(size_t)k<cap?0:-1;
+    }else if(mode==3){
+        time_t now=time(NULL), best=0; struct tm tm;
+        if(!native_local(now,&tm))goto done;
+        time_t start=now-now%60;
+        int64_t today=((int64_t)now+tm.tm_gmtoff)/86400;
+        if(s->pause_until_day>today){
+            int64_t candidate=(s->pause_until_day-1)*86400;
+            if(candidate>start)start=(time_t)candidate;
+        }
+        for(size_t i=0;i<s->count;i++){
+            struct native_reminder *a=&s->items[i];
+            if(!a->enabled || a->state!=REMINDER_IDLE)continue;
+            time_t from=start;
+            if(!a->weekdays && a->target_day>today){
+                int64_t candidate=(a->target_day-1)*86400;
+                if(candidate>from)from=(time_t)candidate;
+            }
+            for(int minute=0;minute<=10*1440;minute++){
+                time_t at=from+minute*60;
+                if(best && at>=best)break;
+                if(!native_local(at,&tm))continue;
+                int64_t day=((int64_t)at+tm.tm_gmtoff)/86400;
+                if(day<s->pause_until_day || day<=a->last_day ||
+                   tm.tm_hour!=(int)a->hour || tm.tm_min!=(int)a->minute)continue;
+                if(a->weekdays ? !(a->weekdays&(1u<<tm.tm_wday)) : day!=a->target_day)continue;
+                best=at;break;
+            }
+        }
+        if(!best)rc=0;
+        else if(native_local(best,&tm)&&strftime(out,cap,"%Y-%m-%d %H:%M",&tm))rc=0;
+    }else if(mode==2){
+        time_t utc=time(NULL);struct tm tm;
+        if(!s->pause_until_day)rc=0;
+        else if(native_local(utc,&tm)){
+            if(s->pause_until_day>((int64_t)utc+tm.tm_gmtoff)/86400){
+                time_t date=(time_t)(s->pause_until_day*86400);
+                if(gmtime_r(&date,&tm)&&strftime(out,cap,"%Y-%m-%d",&tm))rc=0;
+            }else rc=0;
+        }
+    }else{
+        size_t n=0;rc=0;
+        for(size_t i=0;i<s->count;i++){
+            struct native_reminder *a=&s->items[i];
+            int k=snprintf(out+n,cap-n,"%" PRIu64 "\t%u\t%u\t%u\t%u\t%" PRId64 "\t%d\t%s\n",a->id,a->hour,a->minute,a->weekdays,a->enabled,a->target_day,a->state,a->text);
+            if(k<0||(size_t)k>=cap-n){rc=-1;break;}n+=(size_t)k;
+        }
+    }
+done:
+    pthread_mutex_unlock(&native_lock);return rc;
+}
+static void native_reminder_tick(void)
+{
+    pthread_mutex_lock(&native_lock);
+    const char *dir=getenv("HASSMIC_STATE");
+    if(!reminder_runtime_load(&native_reminders_runtime,dir?dir:"/data/local/hassmic/state")){
+        time_t utc=time(NULL);struct tm tm;
+        int valid=native_local(utc,&tm);
+        if(reminder_runtime_tick(&native_reminders_runtime,valid,valid?(int64_t)utc+tm.tm_gmtoff:0))
+            fprintf(stderr,"native reminders: cannot persist schedule transition\n");
+    }
+    pthread_mutex_unlock(&native_lock);
+}
+static void native_tick(void)
+{
+    pthread_mutex_lock(&native_lock);
+    if(!native_loaded){
+        const char *dir=getenv("HASSMIC_STATE");
+        if(snprintf(native_path,sizeof native_path,"%s/native-alarms",dir?dir:"/data/local/hassmic/state") >= (int)sizeof native_path)goto out;
+        int rc=native_alarms_load(&native_schedule,native_path);
+        if(rc<0) { fprintf(stderr,"native alarms: storage unavailable\n"); native_loaded=-1; }
+        else {native_loaded=1; native_alarms_cleanup(native_path);}
+    }
+    if(native_loaded<0)goto out;
+    long long now=mono_ms();
+    if(atomic_load(&native_ringing)&&now>=native_deadline)native_finish_locked(0);
+    time_t utc=time(NULL);
+    struct tm tm;
+    int valid=native_local(utc,&tm);
+    int64_t local=valid?(int64_t)utc+tm.tm_gmtoff:0;
+    int changed=0;
+    for(size_t i=0;i<native_schedule.count;i++){
+        int64_t old=native_schedule.items[i].last_day, target=native_schedule.items[i].target_day;
+        struct native_alarms one={.items=&native_schedule.items[i],.count=1,.pause_until_day=native_schedule.pause_until_day};
+        native_alarm_tick(&one,valid,local,now/1000);
+        changed|=old!=one.items->last_day || target!=one.items->target_day;
+    }
+    if(changed&&native_alarms_save(&native_schedule,native_path)){
+        fprintf(stderr,"native alarms: cannot persist firing date\n");
+    }
+    struct native_alarm *a=native_alarm_next(&native_schedule);
+    if(a&&!atomic_load(&alarm_on)){
+        a->state=ALARM_RINGING;
+        native_deadline=now+300000;
+        atomic_store(&native_volume,a->volume);
+        atomic_store(&native_ringing,1);
+        fprintf(stderr,"native alarm: ringing #%" PRIu64 "\n",a->id);
+    }
+out:
+    pthread_mutex_unlock(&native_lock);
+}
+/* Authenticated web management. The scheduler owns all records under native_lock. */
+static int native_alarm_list_format(char *out, size_t cap, int details)
+{
+    pthread_mutex_lock(&native_lock);
+    size_t n=0;
+    int rc=-1;
+    if(native_loaded!=1 || !cap) goto done;
+    out[0]=0;
+    time_t now=time(NULL), next=0;
+    struct tm tm;
+    int valid=native_local(now,&tm);
+    uint64_t next_id=0;
+    /* Scan actual UTC minutes: skipped local minutes never occur, repeated
+     * minutes are suppressed by the same local-day marker as the scheduler. */
+    if(valid){
+        time_t start=now-now%60;
+        int64_t today=((int64_t)now+tm.tm_gmtoff)/86400;
+        if(native_schedule.pause_until_day>today){
+            /* Start before local midnight to accommodate timezone offsets/DST. */
+            int64_t candidate=(native_schedule.pause_until_day-1)*86400;
+            if(candidate>start)start=(time_t)candidate;
+        }
+        for(int minute=0;minute<=10*1440 && !next;minute++){
+            time_t candidate=start+minute*60;
+            if(!localtime_r(&candidate,&tm))break;
+            int64_t day=((int64_t)candidate+tm.tm_gmtoff)/86400;
+            for(size_t i=0;i<native_schedule.count;i++){
+                struct native_alarm *a=&native_schedule.items[i];
+                if(day>=native_schedule.pause_until_day && a->enabled && day>a->last_day && (!a->weekdays ? day==a->target_day : (a->weekdays&(1u<<tm.tm_wday))) &&
+                   a->hour==(unsigned)tm.tm_hour && a->minute==(unsigned)tm.tm_min){
+                    next=candidate; next_id=a->id; break;
+                }
+            }
+        }
+    }
+    char label[64]="";
+    if(next && localtime_r(&next,&tm))strftime(label,sizeof label,"%a %Y-%m-%d %H:%M %Z",&tm);
+    char paused[32]="";
+    if(valid && native_local(now,&tm) && native_schedule.pause_until_day>((int64_t)now+tm.tm_gmtoff)/86400){
+        time_t date=(time_t)(native_schedule.pause_until_day*86400);
+        struct tm d; if(gmtime_r(&date,&d))strftime(paused,sizeof paused,"%Y-%m-%d",&d);
+    }else if(!valid && native_schedule.pause_until_day)snprintf(paused,sizeof paused,"unknown");
+    int head=snprintf(out,cap,"@next\t%d\t%" PRIu64 "\t%s\t%s\n",valid,next_id,label,paused);
+    if(head<0 || (size_t)head>=cap)goto done;
+    n=(size_t)head;
+    for(size_t i=0;i<native_schedule.count;i++){
+        struct native_alarm *a=&native_schedule.items[i];
+        int k=snprintf(out+n,cap-n,"%" PRIu64 "\t%u\t%u\t%u\t%u\t%u\t%u\t%d\t%s\n",
+            a->id,a->hour,a->minute,a->weekdays,a->enabled,a->snooze_minutes,a->volume,a->state,a->name);
+        if(k<0 || (size_t)k>=cap-n) goto done;
+        n+=(size_t)k;
+        if(details){
+            char date[32]="";
+            if(!a->weekdays && a->target_day){time_t stamp=(time_t)(a->target_day*86400);struct tm d;if(gmtime_r(&stamp,&d))strftime(date,sizeof date,"%Y-%m-%d",&d);}
+            /* Expiration marks last_day; a manually disabled record has no firing marker. */
+            int expired=!a->weekdays && !a->enabled && a->state==ALARM_IDLE && a->target_day && a->last_day>=a->target_day;
+            n--; k=snprintf(out+n,cap-n,"\t%s\t%d\n",date,expired);
+            if(k<0 || (size_t)k>=cap-n)goto done;
+            n+=(size_t)k;
+        }
+    }
+    rc=0;
+done:
+    pthread_mutex_unlock(&native_lock);
+    return rc;
+}
+
+int core_native_alarm_list(char *out,size_t cap){return native_alarm_list_format(out,cap,0);}
+int core_native_alarm_web_list(char *out,size_t cap){return native_alarm_list_format(out,cap,1);}
+
+int core_native_alarm_ringing(void){return atomic_load(&native_ringing);}
+int core_native_alarm_summary(int next, char *out,size_t cap)
+{
+    if(!cap)return -1;
+    out[0]=0;
+    char *data=malloc(32768);
+    if(!data)return -1;
+    int rc=core_native_alarm_list(data,32768);
+    if(!rc){
+        char *line=strchr(data,'\n');
+        if(!line)rc=-1;
+        else if(next==2){
+            *line=0; char *v=strrchr(data,'\t');
+            if(!v || !strcmp(v+1,"unknown"))rc=-1;
+            else snprintf(out,cap,"%s",v+1);
+        }else if(next){
+            *line=0;
+            char *v=strchr(data,'\t');
+            if(!v || v[1]!='1')rc=-1;
+            else {v=strchr(v+1,'\t'); if(v)v=strchr(v+1,'\t'); if(v){char *end=strchr(v+1,'\t');if(end)*end=0;snprintf(out,cap,"%s",v+1);}}
+        }else{
+            /* HA states are limited to 255 characters. Never silently truncate records. */
+            size_t n=strlen(line+1);
+            if(n>=cap)rc=-1;
+            else memcpy(out,line+1,n+1);
+        }
+    }
+    free(data);
+    return rc;
+}
+
+/* put: id (0 creates), hour, minute, weekday mask, enabled, snooze, volume, name.
+ * delete: id. Changes are committed to disk before becoming visible. */
+int core_native_alarm_change(const char *body)
+{
+    if(!strcmp(body,"dismiss"))return native_button(0)?0:-1;
+    if(!strcmp(body,"snooze"))return native_button(1)?0:-1;
+    unsigned days=0; int pos=0;
+    int resume=!strcmp(body,"resume");
+    if(resume || (sscanf(body,"pause %u%n",&days,&pos)==1 && pos && !body[pos] && days>=1 && days<=365)){
+        pthread_mutex_lock(&native_lock);
+        int rc=-1; time_t now=time(NULL); struct tm tm;
+        if(native_loaded==1 && (resume || native_local(now,&tm))){
+            struct native_alarms tmp=native_schedule;
+            tmp.pause_until_day=resume?0:((int64_t)now+tm.tm_gmtoff)/86400+days;
+            int saved=native_alarms_save(&tmp,native_path);
+            if(saved>=0){native_schedule.pause_until_day=tmp.pause_until_day;rc=saved?-1:0;}
+        }
+        pthread_mutex_unlock(&native_lock);return rc;
+    }
+    struct native_alarm a={0};
+    uint64_t id=0;
+    int end=0, del=0, rc=-1;
+    if(sscanf(body,"delete %" SCNu64 "%n",&id,&end)==1 && end && !body[end] && id) del=1;
+    else {
+        end=0;
+        if(sscanf(body,"put %" SCNu64 " %u %u %u %u %u %u %n",&id,&a.hour,&a.minute,&a.weekdays,&a.enabled,&a.snooze_minutes,&a.volume,&end)!=7 || !end) return -1;
+        const char *name=body+end;
+        if(strlen(name)>=sizeof a.name || strpbrk(name,"\r\n\t")) return -1;
+        strcpy(a.name,name); strcpy(a.sound,"alarm");
+        if(!native_alarm_valid(&a)) return -1;
+    }
+    pthread_mutex_lock(&native_lock);
+    if(native_loaded!=1) goto done;
+    struct native_alarms tmp={.next_id=native_schedule.next_id,.count=native_schedule.count,.pause_until_day=native_schedule.pause_until_day};
+    if(tmp.count){
+        tmp.items=malloc(tmp.count*sizeof *tmp.items);
+        if(!tmp.items) goto done;
+        memcpy(tmp.items,native_schedule.items,tmp.count*sizeof *tmp.items);
+    }
+    if(!id){
+        if(!a.weekdays && a.enabled){time_t now=time(NULL);struct tm tm;if(!native_local(now,&tm))goto discard; a.target_day=native_alarm_target(&a,(int64_t)now+tm.tm_gmtoff);}
+        if(tmp.count>=128 || native_alarm_add(&tmp,a)) goto discard;
+    } else {
+        size_t i=0;
+        while(i<tmp.count && tmp.items[i].id!=id) i++;
+        if(i==tmp.count || tmp.items[i].state==ALARM_RINGING) goto discard;
+        if(del){
+            memmove(tmp.items+i,tmp.items+i+1,(tmp.count-i-1)*sizeof *tmp.items);
+            tmp.count--;
+        } else {
+            a.id=id;
+            a.last_day=(a.hour!=tmp.items[i].hour || a.minute!=tmp.items[i].minute || a.weekdays!=tmp.items[i].weekdays || (!a.weekdays && a.enabled && !tmp.items[i].enabled)) ? -1 : tmp.items[i].last_day;
+            if(!a.weekdays){
+                a.target_day=tmp.items[i].target_day;
+                if(a.enabled && (a.last_day==-1 && (a.hour!=tmp.items[i].hour || a.minute!=tmp.items[i].minute || tmp.items[i].weekdays || !tmp.items[i].enabled || !a.target_day))){
+                    time_t now=time(NULL);struct tm tm;if(!native_local(now,&tm))goto discard;
+                    a.target_day=native_alarm_target(&a,(int64_t)now+tm.tm_gmtoff);
+                }
+            }
+            tmp.items[i]=a;
+        }
+    }
+    int saved=native_alarms_save(&tmp,native_path);
+    if(saved<0) goto discard;
+    free(native_schedule.items); native_schedule=tmp; rc=saved? -1:0;
+    if(saved)fprintf(stderr,"native alarms: rename completed but directory sync failed; durability uncertain\n");
+    goto done;
+discard:
+    free(tmp.items);
+done:
+    pthread_mutex_unlock(&native_lock);
+    return rc;
+}
+
+static int native_go(void)
+{
+    return atomic_load(&native_ringing)&&atomic_load(&native_mix_ready)&&!atomic_load(&alarm_on)&&!atomic_load(&busy)&&
+        !atomic_load(&sounds_pending)&&atomic_load(&call_ring)<0;
+}
 static int ring_sound;
 static int ring_go(void) { return atomic_load(&call_ring) == ring_sound && !atomic_load(&sounds_pending); }
 /* a timer's sound plays on until it is stopped or rings out, and gives way to a pipeline (speech to text must hear the
@@ -3565,9 +4090,6 @@ static void *earcon_thread(void *arg)
         beep[i] = (short)(BEEP_PEAK * env * sin(2 * M_PI * f * i / RATE));
     }
     for (;;) {
-        if (mono_ms() > atomic_load(&timers_stale_at)) {               /* a timer Home Assistant forgot; first: a Drop In's ring continues */
-            pthread_mutex_lock(&core_lock); timers_prune(); pthread_mutex_unlock(&core_lock);
-        }
         /* Amazon's own sounds where the image has them; the generated blip stands in for the wake and touch sounds otherwise */
         for (int p = atomic_exchange(&sounds_pending, 0), s = 0; p && s < SND_COUNT; s++) {
             const short *pcm; size_t n; unsigned rate;
@@ -3594,6 +4116,17 @@ static void *earcon_thread(void *arg)
           if (r >= 0 && mono_ms() >= atomic_load(&call_ring_at) && sound_get((enum sound)r, &pcm, &n, &rate)) {
               short *quiet = scaled(pcm, n, atomic_load(&sounds_q16));     /* one of our sounds: at their volume */
               ring_sound = r; play_earcon_while(quiet ? quiet : pcm, n, rate, ring_go); free(quiet); sound_played((enum sound)r); usleep(300000); continue; } }
+        if(native_go()&&!atomic_load(&alarm_on)){
+            const short *pcm=beep; size_t n=N; unsigned rate=RATE;
+            if(!sound_get(SND_ALARM,&pcm,&n,&rate)){pcm=beep;n=N;rate=RATE;}
+            int gain=atomic_load(&native_q16);
+            if(!gain){usleep(100000);continue;}
+            short *quiet=scaled(pcm,n,gain);
+            play_earcon_while(quiet?quiet:pcm,n,rate,native_go);
+            free(quiet);
+            usleep(300000);
+            continue;
+        }
         int pv = atomic_exchange(&preview, 0) && !atomic_load(&alarm_on);   /* none during a ring, nor after it */
         if (atomic_load(&alarm_on) || pv) {             /* timer finished: its sound, or a triple blip every 1.2 s, until the ring time */
             if (!pv && mono_ms() > atomic_load(&alarm_until)) {
@@ -3728,6 +4261,7 @@ static void on_action(void)
     if (improv_authorize()) return;                     /* a phone setting up the network did */
     button_event(BUTTON_ACTION, 0);
     if (core_call_button()) return;                     /* a call rang (answered) or ran (ended): Drop In's, a plugin's */
+    if (native_button(0)) return;
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);
@@ -3749,7 +4283,7 @@ static void on_multi(int n)
     /* a call in any state (one ringing here included) is the single press's to answer or end, never a skip; so is a
      * ringing timer, to stop */
     int call = call_claimed() != CALL_NOBODY;
-    if (!busy && !call && !atomic_load(&alarm_on) && music_skip(dir)) return;
+    if (!busy && !call && !atomic_load(&alarm_on) && !atomic_load(&native_ringing) && music_skip(dir)) return;
     on_action();
 }
 
@@ -3758,7 +4292,7 @@ static void on_multi(int n)
  * automation on action_hold must not run because somebody dismissed a note.  1: used up.  DOWN_MS: when the button
  * went down; a wait armed after that is not served (web_hold).  The hold going on is on_hold's all the same (the
  * warning at 5 s, the reset at 10 s) */
-static int on_held(long long down_ms) { return web_hold(down_ms); }
+static int on_held(long long down_ms) { return web_hold(down_ms) || native_button(1); }
 
 /* Action button held: at 5 s the ring warns, at 10 s everything is forgotten (core_reset).  acebuttond still sees the
  * button: its 5 s hold starts Amazon's setup, whose services are stopped (nothing happens, checked: PLAN.md), and its
@@ -3839,7 +4373,7 @@ static int vol_split;                        /* under lock */
  * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
 static int vol_even = 1;                     /* under lock; on by default */
 #define EVEN_FLOOR_DB (-50.0f)
-static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 } };   /* under lock */
+static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 }, { 70, 0, 0 }, { 40, 0, 0 } };   /* under lock */
 static int tts_media;                        /* under lock: the TTS stream plays Home Assistant's media */
 static int tts_written = -1, main_written = -1;     /* under lock: TTSVolume and MainVolume as we last set them */
 static int speaker_mode;                     /* under lock: SPEAKER_* */
@@ -3855,11 +4389,16 @@ static float vol_db(int v) { return board_vol_db(v); }      /* the Echo's volume
 static float want_db(int v) { return !vol_even ? vol_db(v) : v <= 0 ? -INFINITY : EVEN_FLOOR_DB * (100 - v) / 99; }
 
 /* lock held: MainVolume (the Show's index) is the volume, as stock; else ours is kept in state/volume.music */
-static int stream_owns_volume(void) { return !vol_split && !vol_even; }
+static int stream_owns_volume(void) { return !vol_split && !vol_even && !atomic_load(&native_ringing); }
 
 /* lock held: what a kind (VOL_*) plays at now, its own volume or the music's moved by its offset */
 static int kind_volume(int k) { return kinds[k].linked ? clamp100(core_volume() + kinds[k].offset) : kinds[k].level; }
 
+/* Explicit legacy per-alarm levels remain intact; new alarms can follow the shared control. */
+static int alarm_volume_now(void){
+    int v=atomic_load(&native_volume);
+    return v==(int)NATIVE_ALARM_DEFAULT_VOLUME?(vol_split?kind_volume(VOL_ALARMS):core_volume()):v;
+}
 /* lock held: what everything is turned down from: the volume, or the loudest kind */
 static int loudest(void)
 {
@@ -3867,6 +4406,7 @@ static int loudest(void)
     if (vol_split)
         for (int k = 0; k < VOL_KINDS; k++)   /* a call's volume only while one is on: no hidden loud one moves the rest */
             if ((k != VOL_CALLS || atomic_load(&in_call)) && kind_volume(k) > v) v = kind_volume(k);
+    if (atomic_load(&native_ringing) && alarm_volume_now()>v) v=alarm_volume_now();
     return v;
 }
 
@@ -3903,8 +4443,9 @@ static void mix_apply(void)                  /* lock held: the mixer's volumes a
     if (spk >= 0 && spk != spk_was) fprintf(stderr, "volume: the speaker at %d\n", spk);
     spk_was = spk;
     a2dp_speaker_volume(loudest());
-    audio_music_gain(mix_gain(core_volume()));
-    audio_tts_gain(mix_gain(tts_media ? core_volume() : kind_now(VOL_ASSISTANT)));
+    atomic_store(&native_q16, (int)lroundf(mix_gain(alarm_volume_now())*65536));
+    audio_music_gain(atomic_load(&native_ringing) ? 0.0f : mix_gain(core_volume()));
+    audio_tts_gain(mix_gain(tts_media==TTS_MEDIA ? core_volume() : kind_now(tts_media==TTS_REMINDER?VOL_REMINDERS:VOL_ASSISTANT)));
     atomic_store(&sounds_q16, (int)lroundf(mix_gain(kind_now(VOL_SOUNDS)) * 65536));
     atomic_store(&timers_q16, (int)lroundf(mix_gain(kind_now(VOL_TIMERS)) * 65536));
     audio_call_gain(mix_gain(kind_now(VOL_CALLS)));
@@ -3915,7 +4456,7 @@ static void tts_kind(int media)              /* the playback thread, at each sta
 {
     pthread_mutex_lock(&core_lock);
     tts_media = media;
-    speak_media = media; duck_busy(state != IDLE && !(state == SPEAKING && media));    /* duck.c: media is no run */
+    speak_media = media==TTS_MEDIA; duck_busy(state != IDLE && !(state == SPEAKING && speak_media));    /* duck.c: media is no run */
     mix_apply();
     pthread_mutex_unlock(&core_lock);
 }
@@ -4024,7 +4565,7 @@ void core_speaker_volume(int pct)
 /* lock held: a kind's own volume from the keys, a step as the main one's; the ring shows it (replies in cyan) */
 static void level_step(int k, int dir)
 {
-    static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
+    static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls", "alarms", "reminders" };
     int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
     mix_apply();
     volume_led(v, k == VOL_ASSISTANT);
@@ -4386,7 +4927,8 @@ static void on_volume(int dir)
     pthread_mutex_lock(&core_lock);
     /* separate volumes: what plays now, a Drop In call, a reply (not Home Assistant's media) or a ringing timer, else
      * the music; one that follows the music moves with it */
-    int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
+    int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && tts_media!=TTS_MEDIA ? (tts_media==TTS_REMINDER?VOL_REMINDERS:VOL_ASSISTANT)
+          : atomic_load(&native_ringing) && atomic_load(&native_volume)==NATIVE_ALARM_DEFAULT_VOLUME ? VOL_ALARMS
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
     else core_set_volume((core_volume() + 5) / 10 * 10 + dir * 10);
@@ -4428,6 +4970,42 @@ static void *volume_led_thread(void *arg)
             pthread_mutex_lock(&core_lock);
             if (!core_local_wake && state == IDLE && satellite_running && connected && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
             pthread_mutex_unlock(&core_lock);
+        }
+        native_tick();
+        native_reminder_tick();
+        pthread_mutex_lock(&core_lock);
+        local_timer_tick();
+        if(proto==&proto_esphome)esphome_reminder_poll();
+        pthread_mutex_unlock(&core_lock);
+        if(tick%25==0){pthread_mutex_lock(&core_lock); if(connected && proto->timers_changed)proto->timers_changed(); pthread_mutex_unlock(&core_lock);}
+        /* Remember only sources actually playing and successfully paused. */
+        static unsigned native_paused;
+        extern int sendspin_alarm_resume(void);
+        static int native_was;
+        int native_now=atomic_load(&native_ringing);
+        if(native_now!=native_was){
+            if(ringlive_available()) ringlive_alarm(native_now);
+            else if(native_now || !atomic_load(&alarm_on)) led(native_now ? "-s" : "-u", "ready-timer");
+            if(native_now){
+                unsigned playing=atomic_load(&music_on);
+                native_paused=0;
+                for(int i=0;i<atomic_load(&nsources);i++)
+                    if((playing&(1u<<i)) && sources[i]->stop && sources[i]->stop())
+                        native_paused|=1u<<i;
+            }
+            pthread_mutex_lock(&core_lock);
+            mix_apply();
+            atomic_store(&native_mix_ready,native_now);
+            pthread_mutex_unlock(&core_lock);
+            if(!native_now){
+                if(!atomic_load(&music_on) && !atomic_load(&in_call))
+                    for(int i=0;i<atomic_load(&nsources);i++) if(native_paused&(1u<<i)){
+                        if(!strcmp(sources[i]->id,"sendspin")) sendspin_alarm_resume();
+                        else if(sources[i]->button) sources[i]->button(1);
+                    }
+                native_paused=0;
+            }
+            native_was=native_now;
         }
         ring_tick();
         fake_phone();

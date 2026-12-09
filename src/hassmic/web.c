@@ -4048,6 +4048,52 @@ static void handle(int fd)
         if (!signed_ok(&r, 0) || unhex(pub, r.pub, 32)) respond_json(fd, 401, "{\"error\":\"not logged in\"}");
         else state_json(fd, &r, pub);
     }
+    else if (!strcmp(r.path, "/api/alarms")) {
+        int write=!strcmp(r.method,"POST");
+        if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");
+        else if(write){
+            if(!r.body || core_native_alarm_change(r.body)) respond_sjson(fd,&r,400,"{\"error\":\"alarm change refused\"}");
+            else respond_sjson(fd,&r,200,"{\"ok\":true}");
+        } else if(!strcmp(r.method,"GET")){
+            char *out=malloc(32768);
+            if(!out || core_native_alarm_web_list(out,32768)) respond_sjson(fd,&r,503,"{\"error\":\"alarms unavailable\"}");
+            else respond_s(fd,&r,200,"text/plain; charset=utf-8",NULL,out,strlen(out));
+            free(out);
+        } else respond_json(fd,405,"{\"error\":\"method\"}");
+    }
+    else if (!strcmp(r.path, "/api/timers")) {
+        int write=!strcmp(r.method,"POST");
+        if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");
+        else if(write){
+            pthread_mutex_lock(&core_lock);
+            int rc=r.body?core_native_timer_change(r.body):-1;
+            pthread_mutex_unlock(&core_lock);
+            if(rc) respond_sjson(fd,&r,400,"{\"error\":\"timer change refused\"}");
+            else respond_sjson(fd,&r,200,"{\"ok\":true}");
+        } else if(!strcmp(r.method,"GET")){
+            pthread_mutex_lock(&core_lock);
+            size_t cap=(size_t)core_timer_count()*160+1;
+            char *out=malloc(cap);
+            int rc=out?core_native_timer_list(out,cap):-1;
+            pthread_mutex_unlock(&core_lock);
+            if(rc) respond_sjson(fd,&r,503,"{\"error\":\"timers unavailable\"}");
+            else respond_s(fd,&r,200,"text/plain; charset=utf-8",NULL,out,strlen(out));
+            free(out);
+        } else respond_json(fd,405,"{\"error\":\"method\"}");
+    }
+    else if (!strcmp(r.path, "/api/reminders")) {
+        int write=!strcmp(r.method,"POST");
+        if(!signed_ok(&r,write)) respond_json(fd,401,"{\"error\":\"not logged in\"}");
+        else if(write){
+            if(!r.body || core_native_reminder_change(r.body)) respond_sjson(fd,&r,400,"{\"error\":\"reminder change refused\"}");
+            else respond_sjson(fd,&r,200,"{\"ok\":true}");
+        } else if(!strcmp(r.method,"GET")){
+            char *out=malloc(65536);
+            if(!out || core_native_reminder_list(out,65536)) respond_sjson(fd,&r,503,"{\"error\":\"reminders unavailable\"}");
+            else respond_s(fd,&r,200,"text/plain; charset=utf-8",NULL,out,strlen(out));
+            free(out);
+        } else respond_json(fd,405,"{\"error\":\"method\"}");
+    }
     else if (!strcmp(r.method, "GET") && !strcmp(r.path, "/api/export")) {
         char t[4096], head[200]; size_t n;
         if (!signed_ok(&r, 0)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }

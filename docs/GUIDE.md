@@ -2061,3 +2061,69 @@ components) is for ESP32 boards; none of it would reach an Echo, whatever the nu
 ## Echo Dot 5 (Cannoli) development
 
 For Cannoli NS6575/build 8349, follow the [device instructions](../devices/cannoli/README.md). This port requires the separate NAND/UBI installation workflow and isn't part of the upstream guided setup or release matrix yet. The remaining work is tracked in [PLAN.md](../PLAN.md).
+
+## Native alarms
+
+Open Alarms in the Echo's web interface to create, edit, enable or delete
+one-time and recurring alarms. Schedules are stored on the Echo and use
+its local clock and timezone.
+
+While an alarm rings, briefly press the action button to dismiss it or
+hold the button to snooze it. Snooze duration is configurable per alarm.
+Alarms can also be suspended for a specified number of calendar days.
+
+Under Sound > Volume > Separate volumes, configure the shared alarm
+volume. Individual alarms may override this setting.
+
+Home Assistant exposes the Alarming, Next alarm and Alarms Paused Until
+entities, together with authenticated alarm management actions.
+
+The alarm management API accepts explicit volume values from 0 to 100.
+Value 101 selects the shared alarm volume. Before rolling back to older
+firmware that does not support 101, convert those alarms to explicit
+volume levels.
+
+
+## Native reminders
+
+The Reminders page manages one-time and recurring spoken reminders.
+Schedules and pending deliveries are stored on the Echo and survive restart.
+Reminders can be enabled, disabled, edited, deleted or suspended for a
+number of local calendar days.
+
+Allow the ESPHome device to perform Home Assistant actions so it can
+request speech from the satellite's configured TTS pipeline.
+
+Each reminder plays its notification sound and spoken message twice,
+with a 1.5-second pause between repetitions. Sound > Volume > Separate
+volumes provides an independent Reminders level.
+
+Recurring reminder speech can be cached locally within a shared 4 MiB
+budget and replayed without HA. Uncached reminders remain pending until
+speech delivery becomes available.
+
+Home Assistant exposes Reminding, Next Reminder, Reminders Pending and
+Reminders Paused Until. The full schedule is managed through the web page.
+
+See [reminder management](native-reminder-management.md) for API commands
+and [speech transport](native-reminder-speech.md) for delivery behavior.
+
+
+## Native countdown timers
+
+The Timers page manages countdowns that run directly on the Echo.
+Multiple timers can run concurrently, with optional names. Timers can
+be paused, resumed, adjusted or cancelled.
+
+Countdowns continue without a Home Assistant connection but are not
+persistent across device restarts. Each timer uses the monotonic clock
+rather than the wall clock.
+
+Existing timer sound, volume and ringing controls remain available.
+Home Assistant exposes Timers, Timer ringing, Ringing timers and
+Stop ringing.
+
+Native countdowns replace HA-owned Assist timers. Voice sentence
+integration requires separate configuration.
+
+See [native timer management](native-timers.md) for commands.
