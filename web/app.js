@@ -201,6 +201,8 @@ const errText = (e) => e.message === 'login' ? 'Not logged in any more: reload t
 // left, which marks the parent while it shows
 const PAGES = [
   { id: 'overview', title: 'Overview', icon: 'home', always: true, intro: 'How this Echo is doing, and what you reach for most.' },
+  { id: 'alarms', title: 'Alarms', icon: 'timer', always: true, nav: 'This Echo' },
+  { id: 'reminders', title: 'Reminders', icon: 'timer', always: true, nav: 'This Echo' },
   { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
   { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
@@ -1355,7 +1357,136 @@ function settingCards(list, id) {
 }
 
 // What only some pages have, beside their settings cards
+// Remove tracking parameters without disturbing device routing or bookmarks.
+{ const url=new URL(location.href); let changed=false; for(const key of [...url.searchParams.keys()])if(/^utm_/i.test(key)){url.searchParams.delete(key);changed=true;} if(changed)history.replaceState(history.state,'',url.pathname+url.search+url.hash); }
+function buildNativeAlarms(el) {
+  const target = echo, rows = new Map(), names = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const status = h('div',{class:'help'},'Loading alarms…'), next = h('div',{class:'alarm-next'});
+  const list = h('div',{class:'alarm-list'}), editor = h('div',{class:'alarm-list'});
+  const pauseStatus=h('div',{class:'help'}), pauseDays=h('input',{type:'number',min:1,max:365,value:3,'aria-label':'Days to pause'});
+  let queue = Promise.resolve(), editing = null, polling = false;
+  const run = fn => { const p = queue.then(fn); queue = p.catch(e => { status.textContent = errText(e); }); return queue; };
+  const timeOf = a => a[1].padStart(2,'0')+':'+a[2].padStart(2,'0');
+  const displayTime = a => (Number(a[1])%12||12)+':'+a[2].padStart(2,'0')+(Number(a[1])<12?' AM':' PM');
+  const label = (name,control) => h('label',{class:'alarm-field'},h('span',{},name),control);
+  const button = (name,fn,cls='small') => h('button',{class:cls,type:'button',onclick:fn},name);
+  function edit(a) {
+    editing=a[0];
+    const name=h('input',{type:'text',value:a[8],maxlength:47,required:true});
+    const time=h('input',{type:'time',value:timeOf(a),required:true});
+    const enabled=h('input',{type:'checkbox',checked:a[4]==='1','aria-label':'Enabled'});
+    const snooze=h('input',{type:'number',min:1,max:30,value:a[5],required:true});
+    const useDefault=h('input',{type:'checkbox',checked:a[6]==='101'});
+    const volume=h('input',{type:'range',min:0,max:100,value:a[6]==='101'?70:a[6],'aria-label':'Alarm volume'});
+    const out=h('output',{},volume.value+'%');
+    const volumeRow=h('div',{class:'slider'},volume,out);
+    useDefault.onchange=()=>{volumeRow.hidden=useDefault.checked;volume.disabled=useDefault.checked;};useDefault.onchange();
+    const slider=()=>{out.textContent=volume.value+'%';volume.style.setProperty('--p',volume.value+'%');};
+    volume.oninput=slider;slider();
+    const days=names.map((d,i)=>{const x=button(d,()=>x.setAttribute('aria-pressed',String(x.getAttribute('aria-pressed')!=='true')));x.setAttribute('aria-pressed',String(!!(Number(a[3])&(1<<i))));return x;});
+    const once=h('input',{type:'checkbox',checked:a[3]==='0'});
+    const dayRow=h('div',{class:'alarm-days'},days);
+    once.onchange=()=>{dayRow.hidden=once.checked;};once.onchange();
+    const form=h('form',{class:'card alarm-editor',onsubmit:e=>{
+      e.preventDefault();
+      const mask=once.checked?0:days.reduce((m,d,i)=>m|(d.getAttribute('aria-pressed')==='true'?1<<i:0),0);
+      if((!once.checked&&!mask)||!name.value.trim()){status.textContent='Enter a name and select at least one day.';return;}
+      const [hh,mm]=time.value.split(':').map(Number);
+      change(['put',a[0],hh,mm,mask,enabled.checked?1:0,snooze.value,useDefault.checked?101:volume.value,fitBytes(name.value.trim(),47)].join(' '),true);
+    }},h('div',{class:'alarm-head'},h('strong',{},a[0]==='0'?'New alarm':'Edit alarm'),h('label',{class:'switch'},enabled,h('span',{}))),
+      h('div',{class:'alarm-fields'},label('Name',name),label('Time',time),label('Snooze (minutes)',snooze)),
+      label('One-time alarm',once),dayRow,
+      label('Use Sound page alarm volume',useDefault),label('Alarm volume override',volumeRow),
+      h('div',{class:'btns'},h('button',{class:'primary',type:'submit'},'Save alarm'),button('Cancel',close)));
+    editor.replaceChildren(form);editor.scrollIntoView({block:'nearest'});
+  }
+  function close(){editing=null;editor.replaceChildren();}
+  function change(body,closeEditor=false){return run(async()=>{await target.call('POST','/api/alarms',body);if(closeEditor)close();await load();});}
+  function card(a){
+    const active=Number(a[7])===2, state=['Idle','Queued','Ringing','Snoozed'][Number(a[7])];
+    const toggle=h('input',{type:'checkbox',checked:a[4]==='1','aria-label':'Enable '+a[8],disabled:active,onchange:()=>change(['put',a[0],a[1],a[2],a[3],toggle.checked?1:0,a[5],a[6],a[8]].join(' '))});
+    return h('div',{class:'card alarm-card'},h('div',{class:'alarm-head'},h('div',{class:'grow'},h('div',{class:'alarm-time'},displayTime(a)),h('strong',{},a[8])),h('label',{class:'switch'},toggle,h('span',{}))),
+      a[3]==='0'?h('div',{class:'help'},'One-time alarm'+(a[9]?' · '+a[9]:'')):h('div',{class:'alarm-days'},names.map((d,i)=>h('span',{class:Number(a[3])&(1<<i)?'on':''},d))),
+      h('div',{class:'help'},(Number(a[7])!==0?state:a[4]==='1'?state:a[10]==='1'?'Expired':'Disabled')+' · Snooze '+a[5]+' min · Volume '+(a[6]==='101'?'Sound page':a[6]+'%')),
+      h('div',{class:'btns'},active?button('Snooze',()=>change('snooze')):button('Edit',()=>edit(a)),active?button('Dismiss',()=>change('dismiss')):button('Delete',()=>{if(confirm('Delete '+a[8]+'?'))change('delete '+a[0]);},'small danger')));
+  }
+  async function load(){
+    const data=(await target.call('GET','/api/alarms')).text();
+    const records=data.split('\n').filter(Boolean).map(x=>x.split('\t'));
+    const meta=records[0]?.[0]==='@next'?records.shift():null;
+    if(meta){const a=records.find(x=>x[0]===meta[2]);next.textContent=meta[1]!=='1'?'Waiting for synchronized clock':a?'Next: '+a[8]+' — '+meta[3]:'No upcoming scheduled alarm';}
+    pauseStatus.textContent=meta?.[4]?'Alarms paused until '+meta[4]:'Alarms not paused';
+    const signature=JSON.stringify(records);
+    if(list.dataset.signature!==signature){list.dataset.signature=signature;list.replaceChildren(...records.map(card));}
+    status.textContent=records.length+' saved alarms';
+  }
+  el.append(h('div',{class:'card alarm-card'},next,status,pauseStatus,h('div',{class:'btns alarm-pause'},label('Calendar days',pauseDays),button('Pause alarms',()=>{const d=Number(pauseDays.value);if(Number.isInteger(d)&&d>=1&&d<=365)change('pause '+d);}),button('Resume alarms',()=>change('resume'))),h('div',{class:'btns'},button('Add alarm',()=>edit(['0','7','0','127','1','5','101','0','']),'primary'),button('Refresh',()=>run(load)))),list,editor);
+  run(load);
+  const poll=setInterval(()=>{if(!el.isConnected||target!==echo){clearInterval(poll);return;}if(curPage==='alarms'&&!polling){polling=true;run(load).finally(()=>{polling=false;});}},1000);
+}
+
+function buildNativeReminders(el) {
+  const target=echo, names=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const status=h('div',{class:'help'},'Loading reminders…'), pauseStatus=h('div',{class:'help'});
+  const list=h('div',{class:'alarm-list'}), editor=h('div',{class:'alarm-list'});
+  const pauseDays=h('input',{type:'number',min:1,max:365,value:3});
+  let queue=Promise.resolve(), polling=false, today=0;
+  const run=fn=>{queue=queue.then(fn).catch(e=>{status.textContent=errText(e);});return queue;};
+  const btn=(name,fn,cls='small')=>h('button',{class:cls,type:'button',onclick:fn},name);
+  const label=(name,control)=>h('label',{class:'alarm-field'},h('span',{},name),control);
+  const dayString=day=>Number(day)>0?new Date(Number(day)*86400000).toISOString().slice(0,10):'';
+  const timeString=a=>a[1].padStart(2,'0')+':'+a[2].padStart(2,'0');
+  const close=()=>editor.replaceChildren();
+  function change(body,done=false){return run(async()=>{await target.call('POST','/api/reminders',body);if(done)close();await load();});}
+  function edit(a){
+    const fresh=a[0]==='0', msg=h('input',{type:'text',maxlength:255,value:a[7],required:true});
+    const mode=h('select',{},h('option',{value:'date'},'One time'),h('option',{value:'repeat'},'Recurring'),...(fresh?[h('option',{value:'relative'},'In a number of minutes')]:[]));
+    mode.value=a[3]==='0'?'date':'repeat';
+    const time=h('input',{type:'time',value:timeString(a),required:true});
+    const date=h('input',{type:'date',value:dayString(a[5]||today)||dayString(today)});
+    if(!date.value&&today>0)date.value=dayString(today);
+    const minutes=h('input',{type:'number',min:1,max:525600,value:20});
+    const enabled=h('input',{type:'checkbox',checked:a[4]==='1'});
+    const days=names.map((d,i)=>{const x=btn(d,()=>x.setAttribute('aria-pressed',String(x.getAttribute('aria-pressed')!=='true')));x.setAttribute('aria-pressed',String(!!(Number(a[3])&(1<<i))));return x;});
+    const dayRow=h('div',{class:'alarm-days'},days);
+    const dateRow=label('Date',date), timeRow=label('Time',time), minutesRow=label('Minutes from now',minutes), enabledRow=label('Enabled',enabled);
+    const sync=()=>{dateRow.hidden=mode.value!=='date';dayRow.hidden=mode.value!=='repeat';timeRow.hidden=mode.value==='relative';minutesRow.hidden=mode.value!=='relative';enabledRow.hidden=mode.value==='relative';date.required=mode.value==='date';time.required=mode.value!=='relative';minutes.required=mode.value==='relative';};mode.onchange=sync;sync();
+    const form=h('form',{class:'card alarm-editor',onsubmit:e=>{
+      e.preventDefault();const text=msg.value.trim();
+      if(!text||new TextEncoder().encode(text).length>255||/[\r\n\t]/.test(text)){status.textContent='Enter reminder text (255 UTF-8 bytes maximum).';return;}
+      if(mode.value==='relative'){change('in '+minutes.value+' '+text,true);return;}
+      const mask=mode.value==='repeat'?days.reduce((v,d,i)=>v|(d.getAttribute('aria-pressed')==='true'?1<<i:0),0):0;
+      if(mode.value==='repeat'&&!mask){status.textContent='Select at least one weekday.';return;}
+      const day=mode.value==='date'?Date.parse(date.value+'T00:00:00Z')/86400000:0;
+      if(!Number.isInteger(day)||day<0){status.textContent='Choose a date.';return;}
+      const [hh,mm]=time.value.split(':').map(Number);
+      change(['put',a[0],hh,mm,mask,enabled.checked?1:0,day,text].join(' '),true);
+    }},h('strong',{},fresh?'New reminder':'Edit reminder'),label('Message',msg),label('Schedule',mode),dateRow,timeRow,minutesRow,dayRow,enabledRow,h('div',{class:'btns'},h('button',{class:'primary',type:'submit'},'Save reminder'),btn('Cancel',close)));
+    editor.replaceChildren(form);editor.scrollIntoView({block:'nearest'});
+  }
+  function card(a){
+    const playing=a[6]==='2', pending=a[6]==='1';
+    const toggle=h('input',{type:'checkbox',checked:a[4]==='1',disabled:playing,'aria-label':'Enable '+a[7],onchange:()=>change('enable '+a[0]+' '+(toggle.checked?1:0))});
+    return h('div',{class:'card alarm-card'},h('div',{class:'alarm-head'},h('div',{class:'grow'},h('div',{class:'alarm-time'},(Number(a[1])%12||12)+':'+a[2].padStart(2,'0')+(Number(a[1])<12?' AM':' PM')),h('strong',{},a[7])),h('label',{class:'switch'},toggle,h('span',{}))),
+      a[3]==='0'?h('div',{class:'help'},'One time · '+dayString(a[5])):h('div',{class:'alarm-days'},names.map((d,i)=>h('span',{class:Number(a[3])&(1<<i)?'on':''},d))),
+      h('div',{class:'help'},playing?'Delivering':pending?'Pending delivery':a[4]==='1'?'Scheduled':'Disabled / expired'),
+      playing?h('div',{class:'help'},'Editing is available after delivery attempt finishes.'):h('div',{class:'btns'},btn('Edit',()=>edit(a)),btn('Delete',()=>{if(confirm('Delete this reminder?'))change('delete '+a[0]);},'small danger')));
+  }
+  async function load(){
+    const lines=(await target.call('GET','/api/reminders')).text().split('\n').filter(Boolean).map(x=>x.split('\t'));
+    const meta=lines.shift();if(meta?.[0]!=='@reminders')throw Error('Invalid reminder list');
+    today=Number(meta[2]);pauseStatus.textContent=meta[3]!=='0'?'Reminders paused until '+dayString(meta[3]):'Reminders not paused';
+    status.textContent=(meta[1]==='1'?'':'Waiting for synchronized clock · ')+lines.length+' saved reminders';
+    const signature=JSON.stringify(lines);if(list.dataset.signature!==signature){list.dataset.signature=signature;list.replaceChildren(...lines.map(card));}
+  }
+  el.append(h('div',{class:'card alarm-card'},status,pauseStatus,h('div',{class:'btns alarm-pause'},label('Calendar days',pauseDays),btn('Pause reminders',()=>{const d=Number(pauseDays.value);if(Number.isInteger(d)&&d>=1&&d<=365)change('pause '+d);}),btn('Resume reminders',()=>change('resume'))),h('div',{class:'btns'},btn('Add reminder',()=>edit(['0','7','0','0','1',String(today),'0','']),'primary'),btn('Refresh',()=>run(load)))),list,editor);
+  run(load);
+  const poll=setInterval(()=>{if(!el.isConnected||target!==echo){clearInterval(poll);return;}if(curPage==='reminders'&&!polling){polling=true;run(load).finally(()=>{polling=false;});}},1000);
+}
+
 const PAGE_BUILD = {
+  reminders: (el) => buildNativeReminders(el),
+  alarms: (el) => buildNativeAlarms(el),
   overview: (el) => buildOverview(el),
   voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
   wake: (el, list) => { el.append(flow(settingCards(list, 'wake'))); buildWake(el); },
@@ -1631,7 +1762,7 @@ function searchHits(q) {
 // Its settings, drawn here as one card instead of rows: one volume, or music and four kinds, where replies, sounds,
 // timers and calls (only while Drop In is on) each have a volume of their own or follow the music's, some points above
 // or below it
-const KINDS = ['assistant_volume', 'sounds_volume', 'timer_volume', 'call_volume'];
+const KINDS = ['assistant_volume', 'sounds_volume', 'timer_volume', 'call_volume', 'alarm_volume', 'reminder_volume'];
 const VOLUMES = ['volume', 'separate_volumes', ...KINDS.flatMap((k) => [k, k + '_linked', k + '_offset'])];
 
 function buildVolumes(el) {
@@ -1676,12 +1807,14 @@ function buildVolumes(el) {
   };
   const btns = [['One volume for everything', 'off'], ['Separate volumes', 'on']].map(([t, v]) =>
     h('button', { type: 'button', 'data-v': v, onclick: () => set('separate_volumes', v) }, t));
-  const one = [row('speaker', 'Volume', 'Music, voice replies, sounds and timers, as on a stock Echo', 'volume')];
+  const one = [row('speaker', 'Volume', 'Music, voice replies, sounds, timers and reminders; alarms may override', 'volume')];
   const sep = [
     row('music', 'Music', 'Music Assistant, Bluetooth from your phone, Home Assistant\'s media player', 'volume'),
     kindRow('talk', 'Voice replies', 'What your voice assistant says, and announcements', 'assistant_volume'),
     kindRow('bell', 'Echo sounds', 'The wake sound, button presses and chimes', 'sounds_volume'),
     kindRow('timer', 'Timers', 'The ring of a finished timer', 'timer_volume'),
+    kindRow('bell', 'Alarms', 'Default native alarm volume; individual alarms may override it', 'alarm_volume'),
+    kindRow('bell', 'Reminders', 'Notification chime and spoken reminder', 'reminder_volume'),
     kindRow('phone', 'Calls', 'The other side of a Drop In call', 'call_volume'),
   ];
   const calls = sep[sep.length - 1];

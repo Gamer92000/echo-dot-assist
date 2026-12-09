@@ -148,7 +148,7 @@ int  core_volume(void);
 void core_set_volume(int percent);
 /* Separate volumes (main.c says how; -1 reads): on/off, and per kind beside the music's (core_volume): its own volume
  * 0..100, whether it follows the music's instead, and by how many points above or below.  Off, all of it is core_volume */
-enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_KINDS };
+enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_ALARMS, VOL_REMINDERS, VOL_KINDS };
 #define VOL_OFFSET_MAX 100
 int  core_separate_volumes(int set);
 int  core_even_volume(int set);           /* setting even_volume: the same dB per point (main.c vol_even) */
@@ -251,8 +251,10 @@ int  core_plugin_told(char *id, size_t cap);
 /* no lock needed */
 /* lock held for this one: switches to SPEAKING.  media: Home Assistant's media, which plays at the main volume (not a
  * reply or an announcement: the Assistant's, with separate volumes) */
+enum { TTS_VOICE=0, TTS_MEDIA=1, TTS_REMINDER=2 };
 void   core_tts_begin(unsigned rate, unsigned channels, int media);
 void   core_tts_data(const void *pcm, size_t len);
+void   core_tts_pause(unsigned ms);                         /* drain, then pause without ending the reply */
 void   core_tts_end(void);                                  /* drains, then played() and core_pipeline_finish() */
 void   core_tts_abandoned(void);                            /* lock held: a reply that began ends without core_tts_end() */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
@@ -354,4 +356,20 @@ void   core_spawn(char *const argv[]);                      /* the same, without
 void   core_run(char *const argv[], char *out, size_t n);   /* runs a stock tool the way the core does, until it closes its
                                                                stdout, which lands in out, or 20 s have passed (then it is
                                                                killed; any thread, not the lock) */
+int core_native_alarm_web_list(char *out,size_t cap);
+int core_native_alarm_list(char *out, size_t cap);
+int core_native_alarm_change(const char *body);
+int core_native_alarm_ringing(void);
+/* Reminder transport: core_lock held; native scheduler owns its own lock. */
+int core_reminder_ready(void);
+int core_reminder_cache_path(uint64_t id, char *out, size_t cap);
+int core_reminder_cache_current(uint64_t id, const char *message);
+int core_native_reminder_change(const char *body);
+int core_native_reminder_list(char *out,size_t cap);
+int core_native_reminder_summary(int mode,char *out,size_t cap);
+int core_reminder_claim(uint64_t *id,char *text,size_t cap,int *recurring);
+int core_reminder_finish(uint64_t id,int delivered);
+void esphome_reminder_poll(void);
+int core_tts_playback_ok(void); /* valid from proto->played, core_lock held */
+int core_native_alarm_summary(int next, char *out, size_t cap);
 #endif
