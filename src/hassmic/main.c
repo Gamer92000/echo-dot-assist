@@ -1361,10 +1361,7 @@ void core_bt_pairing(int on)
     pthread_mutex_unlock(&core_lock);
 }
 
-/* Do not disturb, like stock: announcements from Home Assistant are dropped, while the wake word, replies, timers, music
- * and Bluetooth connection messages carry on.  Switching it on shows Amazon's single purple pulse (do_not_disturb: 2 s
- * fade in and out, layer 2, nothing after its `loop` marker); switching it off shows nothing. */
-static atomic_llong dnd_clear_at;
+/* Do not disturb: keep the purple status ring until explicitly disabled. */
 
 /* Identify (settings page, Home Assistant's button): which of several Echos is this one.  Amazon's rainbow (zzz_rainbow,
  * a loop, the same file on donut, biscuit and radar) for IDENTIFY_MS and stock's setup beacon sound, whatever the wake
@@ -1397,7 +1394,7 @@ int core_dnd(int set)
     if (set >= 0 && set != dnd) {
         dnd = set;
         fprintf(stderr, "do not disturb: %d\n", set);
-        if (set && satellite_running) { led("-s", "do_not_disturb"); atomic_store(&dnd_clear_at, mono_ms() + 2500); }   /* quiet when restored at start */
+        led(set ? "-s" : "-u", "do_not_disturb");
     }
     return dnd;
 }
@@ -4185,6 +4182,7 @@ static void ring_reloaded(int custom_changed)
 {
     pthread_mutex_lock(&core_lock);
     if (!led_auto) core_led_brightness(led_level);
+    if (dnd) led("-s", "do_not_disturb");
     if (custom_changed) core_entities_changed();
     pthread_mutex_unlock(&core_lock);
 }
@@ -4410,10 +4408,6 @@ static void *volume_led_thread(void *arg)
             pthread_mutex_lock(&core_lock);
             if (atomic_load(&vol_clear_at) == at) { led("-u", vol_pat); vol_pat[0] = 0; atomic_store(&vol_clear_at, 0); }
             pthread_mutex_unlock(&core_lock);
-        }
-        at = atomic_load(&dnd_clear_at);                /* played out; unset it like the volume steps, so the next pulse starts clean */
-        if (at && mono_ms() >= at && atomic_compare_exchange_strong(&dnd_clear_at, &at, 0)) {
-            pthread_mutex_lock(&core_lock); led("-u", "do_not_disturb"); pthread_mutex_unlock(&core_lock);
         }
         at = atomic_load(&identify_until);
         if (at && mono_ms() >= at && atomic_compare_exchange_strong(&identify_until, &at, 0)) led("-u", "zzz_rainbow");
@@ -4927,6 +4921,7 @@ int main(int argc, char **argv)
     led("-u", "factory-reset");         /* a reset asked for before this start is done (main.sh) */
     led("-u", "authenticated_setup_mode");  /* a login or adb request the last run left waiting is gone with it */
     led("-u", "wait");                      /* and a plugin's install */
+    led("-u", "do_not_disturb");            /* clear stale status before settings restore */
     oobe_load();
     if (atomic_load(&oobe)) { led("-s", "setup-mode"); fprintf(stderr, "setup: not set up yet (no Home Assistant), the ring shows the setup spinner until it is\n"); }
     else led("-u", "setup-mode");

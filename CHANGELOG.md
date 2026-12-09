@@ -1,5 +1,7 @@
 # Changelog
 
+- **Persistent Do not disturb ring.** The purple ring fades to a dim idle glow while Do not disturb is enabled, including after settings restoration. Disabling Do not disturb clears the indication. Custom ring designs remain supported.
+
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again

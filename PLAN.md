@@ -1174,6 +1174,7 @@ Run in this order. Each step says what it proves.
       `state/settings` as the language code, so the list can grow; older files load as English. Host test covers
       persistence (the select only exists with a Bluetooth controller). On the device: select listed in HA, switched de / es,
       Pixel connect and disconnect spoken as "Verbunden mit" / "Getrennt von" and "Conectado a" / "Desconectado de"
+- [x] Persistent DND ring: dim purple idle loop while enabled, cleared when disabled, restored with saved settings and after ring resource reloads. Custom designs take precedence.
 - [x] Do not disturb (2026-09-24): the Alexa app's "Do Not Disturb" (shown as "Focus mode" in the Alexa app we saw) pulsed
       the ring purple once. Switch "Do not disturb" (no entity category: a main control like Mute), 7th field in
       `state/settings` (older files load with it off). While on, VoiceAssistantAnnounceRequest is answered with
