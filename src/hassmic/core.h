@@ -103,7 +103,8 @@ void esphome_cancel_turn_follow_up(void);         /* lock held: withdraw the Ass
 void esphome_played_ready(void);                 /* lock held: start any reply waiting for the playback flush */
 void esphome_turn_timeout(void);                /* lock held: cancel the expired turn and drain its terminal event */
 void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */
-void core_lead_in(void (*send)(const void *, size_t));  /* lock held: the silence preceding a speech request */
+void esphome_prepare_wake(void);                 /* lock held: accept a wake before its start can be encoded */
+int core_wake_start_held(void);                 /* lock held: a verified wake still needs its aligned audio */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
 extern const char *core_name;                   /* "Echo Dot 2 5695c4": the model and the MAC's end (main.c name_make) */

@@ -92,7 +92,7 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   conversation agent: Home Assistant's built-in sentences may not recognise a command with the wake word in front
   (with "Prefer handling commands locally" those go on to the agent). "Alexa, stop" as a transcript still stops a
   ringing timer or music, and "Alexa" with nothing after it still ends quietly. No effect with Home Assistant's wake word engine. The log says
-  `wake: the wake word sent too, from 670 ms before its end`.
+  `wake: the wake word sent too, from -670 ms relative to its end`.
 
 - **The wake word's audio when Home Assistant asks for it** (Home Assistant 2026.12, nothing to set on the Echo): the
   Echo tells Home Assistant it can send the audio of the wake word it heard (ESPHome's `WAKE_WORD_AUDIO`), and Home

@@ -3776,6 +3776,93 @@ async def dual_local_cancel_handoff():
     print("ok   -Y: local wake that cancels an Assist turn does not start a second Wyoming pipeline on handoff")
 
 
+async def verified_wake_during_alignment(port, *, deadline):
+    with tempfile.TemporaryDirectory() as state:
+        cap = os.path.join(state, "capture.raw")
+        slow = os.path.join(state, "slow-aligner")
+        with open(cap, "wb") as f:
+            f.write(tone(16000, 1))
+        with open(slow, "w") as f:
+            f.write("2500")
+        env = {"HASSMIC_CAP": cap, "HASSMIC_FAKE_KEYWORD": "1", "HASSMIC_FAKE_ALIGN_SLOW": slow,
+               "HASSMIC_WAKEALIGN": os.path.join(ROOT, "wakealign")}
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, play, log):
+            disconnected = asyncio.Queue()
+            async with esphome_voice(port=port, wake_word_audio=True, disconnected=disconnected) as (ha, starts, audio):
+                if deadline:
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await asyncio.wait_for(starts.get(), 3) == (1, None)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                    await sync(ha)
+                    await until(lambda: logged(log, "idle -> listening", secs=0))
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await until(lambda: logged(log, "listening -> idle", secs=0))
+                    await asyncio.sleep(4.5)
+                    after = os.path.getsize(log)
+                    proc.send_signal(signal.SIGUSR1)
+                    await expect_voice_reset(disconnected, log, "cancelled run did not end", timeout=3)
+                    assert logged(log, "idle -> listening", secs=0, after=after) and starts.empty()
+                    assert logged(log, "queued request failed", secs=0, after=after)
+                    led = os.path.join(os.path.dirname(log), "led")
+                    assert await until(lambda: logged(led, "anim_start_error_short", secs=0))
+                else:
+                    with gated_reply_headers() as (base, requested, release, _):
+                        finished = asyncio.Queue()
+                        conn = ha._get_connection()
+                        conn.add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+                        conn.send_message(VoiceAssistantAnnounceRequest(media_id=base + "/gated.wav", start_conversation=True))
+                        assert await until(requested.is_set)
+                        await asyncio.sleep(1.2)
+                        proc.send_signal(signal.SIGUSR1)
+                        assert await until(lambda: logged(log, "idle -> listening", secs=0))
+                        proc.send_signal(signal.SIGUSR2)
+                        assert await until(lambda: logged(log, "listening -> idle", secs=0))
+                        release.set()
+                        assert not (await asyncio.wait_for(finished.get(), 3)).success
+                        await sync(ha)
+                        assert not audio and starts.empty() and not os.path.exists(play)
+    result = "an old deadline reports a wake lost during alignment" if deadline else "cancelling an aligning wake cannot revive an earlier announcement"
+    print(f"ok   ESPHome: {result}")
+
+
+async def verified_wake_queued_denoise(port):
+    with tempfile.TemporaryDirectory() as state:
+        cap = os.path.join(state, "capture.raw")
+        with open(cap, "wb") as f:
+            f.write(tone(16000, 1))
+        with open(os.path.join(state, "config"), "w") as f:
+            f.write("noise_reduction=medium\nwake_sound=off\n")
+        env = {"HASSMIC_STATE": state, "HASSMIC_CAP": cap, "HASSMIC_FAKE_DENOISE_US": "1800"}
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, _, log):
+            async with esphome_voice(port=port, wake_word_audio=True) as (ha, starts, audio):
+                await asyncio.sleep(2)
+                proc.send_signal(signal.SIGUSR1)
+                flags, wake = await asyncio.wait_for(starts.get(), 3)
+                assert flags == 1 and wake.audio_bytes > 0
+                assert await until(lambda: len(audio) > wake.audio_bytes + 25600)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+                await sync(ha)
+                assert await until(lambda: logged(log, "listening -> idle", secs=0))
+                audio.clear()
+                after = os.path.getsize(log)
+                proc.send_signal(signal.SIGUSR1)
+                # Release the old run while the new replay's denoiser is warming, before its first PCM block.
+                async with asyncio.timeout(3):
+                    while not logged(log, "Home Assistant told the first", secs=0, after=after):
+                        await asyncio.sleep(0.003)
+                assert starts.empty() and not audio
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                flags, wake = await asyncio.wait_for(starts.get(), 3)
+                assert flags == 1 and wake and wake.audio_bytes > 0
+                word_bytes = wake.audio_bytes
+                assert await until(lambda: len(audio) >= word_bytes + 25600 + 3200)
+                assert any(audio[:word_bytes]), "the queued start put silence ahead of the wake word"
+                assert not any(audio[word_bytes:word_bytes + 25600]), "the advertised wake includes the wrong audio"
+                assert any(audio[word_bytes + 25600:]), "a second lead-in delayed the command"
+    print("ok   ESPHome: a queued verified wake sends the word before a single lead-in, even while denoising warms up")
+
+
 def write_vendor_keyword(path, code):
     with open(path + ".tmp", "w") as f:
         f.write(code)
@@ -3786,6 +3873,91 @@ async def vendor_keyword(path, log, code):
     after = os.path.getsize(log)
     write_vendor_keyword(path, code)
     assert await until(lambda: logged(log, f"test: vendor callback {code}", secs=0, after=after))
+
+
+async def verified_wake_without_owned_audio(port):
+    with tempfile.TemporaryDirectory() as state:
+        path = os.path.join(state, "mic")
+        keyword = os.path.join(state, "keyword")
+        os.mkfifo(path)
+        with open(os.path.join(state, "config"), "w") as f:
+            f.write("speech_language=de\nwake_sound=off\n")
+        with open(os.path.join(ROOT, "testdata", "alexa_omnivoice.raw"), "rb") as f:
+            word = f.read()
+        word += bytes(-len(word) % 1600)
+        silent = bytes(1600)
+        with os.fdopen(os.open(path, os.O_RDWR | os.O_NONBLOCK), "wb", buffering=0) as mic:
+            env = {"HASSMIC_STATE": state, "HASSMIC_CAP": path, "HASSMIC_FAKE_WAKE_CALLBACK": keyword,
+                   "HASSMIC_WAKEALIGN": os.path.join(ROOT, "wakealign")}
+            with echo("-Y", "127.0.0.1", "-y", "remote", "-W", "0", "-a", "0", port=port,
+                      extra_env=env) as (_, _, log):
+                async def block(pcm):
+                    mic.write(pcm)
+                    await asyncio.sleep(0.065)
+
+                try:
+                    async with esphome_voice(port=port, wake_word_audio=True) as (ha, starts, audio), \
+                            AsyncTcpClient("127.0.0.1", WYOMING_PORT) as wy:
+                        await wy.write_event(RunSatellite().event())
+                        await receive(wy, "run-pipeline")
+                        for _ in range(32):
+                            await block(silent)
+                        for i in range(0, len(word), 1600):
+                            await block(word[i:i + 1600])
+                        for _ in range(5):
+                            await block(silent)
+                        await wy.write_event(PauseSatellite().event())
+                        await wy.write_event(Event("ping"))
+                        await receive(wy, "pong")
+                        await block(silent)
+                        write_vendor_keyword(keyword, "a")
+                        for _ in range(30):
+                            await block(silent)
+                            if logged(log, "no audio available for Home Assistant's wake word check", secs=0):
+                                break
+                        assert logged(log, "no audio available for Home Assistant's wake word check", secs=0)
+                        await sync(ha)
+                        assert starts.empty() and not audio, "a wake without owned audio opened an unverified request"
+                finally:
+                    mic.close()
+    print("ok   -Y: verification drops a detection when its entire aligned word precedes the capture boundary")
+
+
+async def duplex_identify_after_auto_wake(port):
+    with tempfile.TemporaryDirectory() as state:
+        cap = os.path.join(state, "capture.raw")
+        with open(cap, "wb") as f:
+            f.write(bytes(1600 * 200))
+        with open(os.path.join(state, "config"), "w") as f:
+            f.write("wake_sound=auto\neven_volume=off\n")
+        with echo("-Y", "127.0.0.1", "-D", "-a", "0", "-W", "0", port=port,
+                  extra_env={"HASSMIC_STATE": state, "HASSMIC_CAP": cap}) as (proc, _, log):
+            async with esphome_voice(port=port) as (ha, _, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as wy:
+                identify = next(e.key for e in (await ha.list_entities_services())[0] if e.object_id == "identify")
+                await wy.write_event(RunSatellite().event())
+                await wy.write_event(Event("ping"))
+                await receive(wy, "pong")
+                await asyncio.sleep(0.6)
+                proc.send_signal(signal.SIGUSR1)
+                await receive(wy, "run-pipeline")
+                assert await until(lambda: logged(log, "nothing said within", secs=0) and logged(log, "earcon:", secs=0))
+                await asyncio.sleep(0.45)  # past the automatic chime's echo tail
+                await wy.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+                await wy.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=bytes(RATE * 2)).event())
+                with open(cap, "r+b", buffering=0) as f:
+                    f.write(tone(16000, 0.05) * 200)
+                async with asyncio.timeout(3):
+                    while not any((await receive(wy, "audio-chunk")).payload):
+                        pass
+                after = os.path.getsize(log)
+                ha.button_command(identify)
+                await sync(ha)
+                chunks = [(await receive(wy, "audio-chunk")).payload for _ in range(14)]
+                assert logged(log, "earcon:", secs=0, after=after), "Identify did not play"
+                assert all(any(chunk) for chunk in chunks), "Identify silenced the duplex microphone after the automatic chime"
+                await wy.write_event(AudioStop().event())
+                await receive(wy, "played")
+    print("ok   -Y -D: the automatic wake chime ends its suppression before a later Identify sound")
 
 
 async def unmute_during_capture_read(port):
@@ -4493,7 +4665,10 @@ async def main():
                          esphome_overdue_link_during_reply("cancelled wake listener", port=PORT + 19),
                          esphome_overdue_link_during_reply("queued passive wake", port=PORT + 20),
                          esphome_failed_run_drain(missing_end=True, port=PORT + 21),
-                         esphome_failed_run_drain(missing_end=False, port=PORT + 22))
+                         esphome_failed_run_drain(missing_end=False, port=PORT + 22),
+                         verified_wake_during_alignment(port=PORT + 50, deadline=False),
+                         verified_wake_during_alignment(port=PORT + 51, deadline=True),
+                         verified_wake_queued_denoise(port=PORT + 52))
     await esphome_buffered_start_audio()
     for method in ("button", "wake", "mute"):
         await esphome_cancels_before_replacement(method)
@@ -4506,7 +4681,12 @@ async def main():
     for spec in ("0.0.0.0/0", "0.0.0.0/0.0.0.0"):
         await wyoming_allow_range(spec, ("127.0.0.5",), unrestricted=True)
     await consecutive_replies()
-    await asyncio.gather(long_wyoming_reply(), esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True),
+    async def secondary_wake_cases():    # Only one secondary listener can use the fixed Wyoming port at a time.
+        await esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True)
+        await verified_wake_without_owned_audio(port=PORT + 53)
+        await duplex_identify_after_auto_wake(port=PORT + 54)
+
+    await asyncio.gather(long_wyoming_reply(), secondary_wake_cases(),
                          esphome_barge_in_drains_playing_turn(button=True, port=PORT + 36),
                          esphome_barge_in_drains_playing_turn(button=False, port=PORT + 37),
                          esphome_deferred_announcement_follow_up("HTTP 404", port=PORT + 38),

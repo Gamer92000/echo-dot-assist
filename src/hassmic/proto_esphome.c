@@ -2336,8 +2336,8 @@ static void flush_queued_start(void)
     start_queued = 0; start_queued_end = 0;
     if (va_fd >= 0 && core_voice_is(&proto_esphome) && run_active) {
         send_start(&queued_start);
+        /* The capture path supplies the lead-in, after the wake audio for a verified start. */
         if (len) audio(pcm, len);
-        else if (stt_run) core_lead_in(audio);
         if (ended) end_audio();
     }
     free(pcm);
@@ -2355,11 +2355,12 @@ static void fail_refused_start(void)
 void esphome_tick(void)
 {
     if (va_fd < 0 || !core_voice_is(&proto_esphome)) return;
-    /* A queued speech request still has its deadline. Idle voice recovery can wait for playback to finish. */
-    if (playback_busy() && (!start_queued || !stt_run)) return;
-    if (start_queued) {
+    int held = core_wake_start_held();
+    /* A speech request waiting on the old run still has its deadline, even before encoding the start. */
+    if (playback_busy() && !held && (!start_queued || !stt_run)) return;
+    if (start_queued || held) {
         const char *why = overdue_voice_request();
-        if (why) reset_va_link(why, stt_run);
+        if (why) reset_va_link(why, held || stt_run);
     } else if (cancel_drain_overdue()) {
         reset_va_link(error_ended ? "failed run did not end" : "cancelled run did not end", 0);
     } else if ((!run_active || (!stt_run && !turn_open && !run_progress)) && start_ack_overdue()) {
@@ -2368,23 +2369,33 @@ void esphome_tick(void)
     }
 }
 
+static void prepare_run(int speech)
+{
+    if (run_active) abort_run(0);
+    clear_queued_audio();
+    start_queued_end = 0;
+    tts_expected = 0; tts_url[0] = 0;
+    stt_run = speech;
+    if (speech) { abort_unbegun_media(); next_turn_gen(); }
+}
+
+void esphome_prepare_wake(void)
+{
+    prepare_run(1);
+}
+
 /* A delayed start carries the wake word's original name, id and audio length through the same queue. */
 static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
 {
     if (va_fd < 0) return;
-    int speech = core_local_wake || core_follow_up();
+    int speech = id || core_local_wake || core_follow_up();
     const char *why = overdue_voice_request();
     if (why && (speech || !playback_busy())) {
         reset_va_link(why, core_voice_is(&proto_esphome) && speech);
         return;
     }
-    if (run_active) abort_run(0);
+    if (!id) prepare_run(speech);
     struct pb b = { start_buf, 0, sizeof start_buf, 0 };
-    clear_queued_audio();
-    start_queued_end = 0;
-    tts_expected = 0; tts_url[0] = 0;
-    stt_run = speech;
-    if (stt_run) { abort_unbegun_media(); next_turn_gen(); }
     pb_uint(&b, 1, 1);                                  /* start */
     run_active = 1; run_progress = 0; turn_open = stt_run;
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */

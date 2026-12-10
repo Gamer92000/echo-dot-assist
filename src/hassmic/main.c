@@ -104,6 +104,7 @@ static const char *const state_names[] = { "idle", "listening", "thinking", "spe
 static int use_led = 1, use_earcon = 1, no_earcons, use_volume = 1, use_bt_announce = 1, use_bt = 1;
 static unsigned sounds_off;               /* bit per sound: its own switch on the Sounds card; SND_WAKE's is use_earcon */
 static atomic_int sounds_pending;
+#define AUTO_WAKE_SOUND (1u << SND_COUNT)             /* same chime as SND_WAKE, with its own microphone span */
 static void sound_queue(enum sound s) { atomic_fetch_or(&sounds_pending, 1 << s); }                          /* played by the earcon thread */
 /* The sounds with a switch.  Not Identify or Drop In's: the one was asked for, the others say a microphone is open to
  * someone else; nor what only borrows a Bluetooth sound (web_approved, improv_authorized, arb_paired): those call sound_queue */
@@ -115,12 +116,6 @@ enum { WAKE_SOUND_OFF, WAKE_SOUND_ON, WAKE_SOUND_AUTO };
 static struct wakeauto wake_auto;                   /* under lock: this run's wait for a pause after its wake word */
 static int wake_auto_next;                          /* under lock: the run about to start waits (pipeline_start takes it) */
 static int wake_auto_armed;                         /* under lock: this run waits from its first audio (mic_begin) */
-/* under lock: the sound "auto" played is in this run's audio from now: Home Assistant gets silence for it (send_out).
- * Its echo is as loud as a quiet talker after the echo canceller, and the gain holds the talker's +20 dB over it: Home
- * Assistant's VAD took it for speech and ended the run on the 0.7 s of quiet after it, "nothing said", every time (Dot 4,
- * 2026-12-07).  "on" never showed it: its sound falls in the run's first 800 ms (lead_in), which that VAD cannot hear.
- * Silence costs nothing here: the sound comes in a pause, and people speak once it has played */
-static int wake_auto_quiet;
 static void wake_sound_word(void)                   /* lock held: a wake word's run is about to start */
 {
     if (use_earcon != WAKE_SOUND_AUTO) sound_request(SND_WAKE);
@@ -128,8 +123,8 @@ static void wake_sound_word(void)                   /* lock held: a wake word's 
 }
 static void wake_sound_drop(void)                   /* lock held: what the wake word's sound was for is over */
 {
-    atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
-    wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = wake_auto_next = 0; wake_auto_quiet = 0;
+    atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH | AUTO_WAKE_SOUND));
+    wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = wake_auto_next = 0;
 }
 
 const char *core_name;                  /* name_make(), or -n (the PC) */
@@ -362,6 +357,10 @@ static atomic_llong earcon_heard_until;             /* ... and is still in the m
  * inside the last one's tail going on in its span: a held volume key takes one */
 static struct { atomic_llong from, to; } sound_spans[8];
 static int sound_span, sound_taken;                 /* earcon thread: the newest, the mixer took it */
+/* An automatic wake sound comes after the lead-in, where its echo can trigger the server's VAD. Silence just this
+ * chime and its echo tail, separately from the spans that hold gain for all sounds. */
+static struct { atomic_llong from, to; } auto_wake_span;
+static int auto_wake_playing;                        /* earcon thread, including the mixer callback */
 static atomic_int sounds_q16 = 65536, timers_q16 = 65536;  /* our sounds' and timers' gain, 1 = 65536 (separate volumes) */
 /* the volume keys' tone: at the volume they just set, as stock's (on_volume).  At the sounds' own it said nothing of the
  * step: with nothing playing the keys seemed to do nothing */
@@ -1182,6 +1181,7 @@ static int duplex_session_open(void)
  * and whatever hears the stream before it (a speaker recognition) the word too.  Counted on what goes out, not on the
  * ring: wake sound removal holds audio back and releases it later, noise reduction by frames */
 static int start_held;
+int core_wake_start_held(void) { return start_held; }
 static size_t wake_split;                           /* samples of the word still to go before the lead-in; 0: none */
 /* what the held start says, and where the replay of the word begins, as they were at pipeline_start: on_wake writes
  * wake_phrase and kw_begin at every detection, and one heard while the start is held (the other slot's word, a command
@@ -1193,6 +1193,13 @@ static void mic_put(const void *pcm, size_t len)
     voice->audio(pcm, len);
     if (req_open) plugin_request_audio(pcm, len);
 }
+static void lead_in(void)
+{
+    static const int16_t zero[1024];
+    for (int left = LEAD_IN_MS * CAP_RATE / 1000; left > 0; left -= 1024)
+        mic_put(zero, (size_t)(left < 1024 ? left : 1024) * sizeof zero[0]);
+}
+
 static void mic_out(const void *pcm, size_t len)    /* lock held: insert the lead-in after a verified wake word */
 {
     if (wake_split) {
@@ -1201,18 +1208,11 @@ static void mic_out(const void *pcm, size_t len)    /* lock held: insert the lea
         size_t first = wake_split;
         wake_split = 0;
         if (first) mic_put(pcm, first * 2);
-        core_lead_in(mic_put);
+        lead_in();
         if (len > first * 2) mic_put((const char *)pcm + first * 2, len - first * 2);
         return;
     }
     mic_put(pcm, len);
-}
-
-void core_lead_in(void (*send)(const void *, size_t))
-{
-    static const int16_t zero[1024];
-    for (int left = LEAD_IN_MS * CAP_RATE / 1000; left > 0; left -= 1024)
-        send(zero, (size_t)(left < 1024 ? left : 1024) * sizeof zero[0]);
 }
 
 static int run_over;                                /* lock held: Home Assistant ended the run whose reply is still being spoken */
@@ -1234,7 +1234,8 @@ static atomic_llong retry_at;                       /* mono_ms the next run is d
 static void prepare_capture(uint64_t from, int source)             /* lock held */
 {
     wake_auto_armed = wake_auto_next;
-    wake_auto_next = 0; wake_auto.state = WAKEAUTO_OFF; wake_auto_quiet = 0;
+    wake_auto_next = 0; wake_auto.state = WAKEAUTO_OFF;
+    atomic_fetch_and(&sounds_pending, ~AUTO_WAKE_SOUND);
     mic_fresh = 1;
     replay_from = from;
     tx_on = 0; warm_pos = warm_end = 0; tx_behind_ms = 0; tx_far_said = 0;
@@ -1275,13 +1276,14 @@ static void pipeline_start(uint64_t from, int source)
     quiet_abort = 0;
     prepare_capture(from, source);
     const struct proto *owner = voice;
-    if (!start_held) owner->start();
+    if (start_held) esphome_prepare_wake();
+    else owner->start();
     if (!satellite_running || voice != owner) return;
     atomic_store(&streaming, 1);
     int listen_now = voice_local_wake() || follow_up;   /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
     else plugin_request_none();                          /* (its texts are no request's until its wake word) */
-    if (listen_now && !start_held) core_lead_in(mic_put);    /* the capture thread has to take the lock first */
+    if (listen_now && !start_held) lead_in();    /* the capture thread has to take the lock first */
     listening(listen_now);
     if (listen_now) core_set_state(LISTENING);
 }
@@ -1842,7 +1844,8 @@ static void mic_stopped(void)
         fprintf(stderr, ")\n");
         mic_end.mode = MICEND_OFF;
     }
-    wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = 0; wake_auto_quiet = 0;
+    wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = 0;
+    atomic_fetch_and(&sounds_pending, ~AUTO_WAKE_SOUND);
     start_held = 0; wake_split = 0;                         /* a run ended before its word's end: never started */
     listening(0);
     req_end();
@@ -2472,9 +2475,10 @@ static int kiosk_score(uint64_t end, int simulated)
  *   micAsr (4 triggers, 2026-09-30), as loud as a quiet talker.  The gain took it for speech and came down for the
  *   command behind it (-32 instead of -26 dBFS in Home Assistant's recording), so it holds still while a sound plays,
  *   and over audio earsup held back across one.  sound: this audio has one in it (sound_in, earsup). */
-static void send_out(const int16_t *pcm, size_t n, int sound)
+static void send_out(const int16_t *pcm, size_t n, uint64_t at, int sound)
 {
     static int16_t out[1024 + MICDENOISE_FRAME];
+    static int16_t quiet[1024];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
     mic_gain.hold = sound || (voice_duplex() && atomic_load(&tts_on));
@@ -2482,33 +2486,40 @@ static void send_out(const int16_t *pcm, size_t n, int sound)
     switch (wakeauto_run(&wake_auto, pcm, n, mic_gain.hold)) {      /* setting wake_sound "auto" */
     case WAKEAUTO_PAUSE:
         /* the run listens on (Home Assistant waits 15 s for speech to begin): the sound now, in the pause */
-        if (use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
+        if (!no_earcons && use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
             fprintf(stderr, "wake sound: nothing said within %d ms of the wake word, played (silence to Home Assistant while it sounds)\n", WAKEAUTO_WAIT_MS);
-            sound_request(SND_WAKE);
-            wake_auto_quiet = 1;
+            atomic_fetch_or(&sounds_pending, AUTO_WAKE_SOUND);
         }
         break;
     case WAKEAUTO_SPEECH: fprintf(stderr, "wake sound: speech followed the wake word, none\n"); break;
     }
+    uint64_t auto_to = (uint64_t)atomic_load(&auto_wake_span.to);
+    uint64_t auto_from = (uint64_t)atomic_load(&auto_wake_span.from);
     while (n) {
         size_t k = n < 1024 ? n : 1024, m = k;
         const int16_t *src = pcm;
+        uint64_t from = at > auto_from ? at : auto_from;
+        uint64_t to = at + k < auto_to ? at + k : auto_to;
+        if (from < to) {
+            memcpy(quiet, pcm, k * sizeof *quiet);
+            memset(quiet + (from - at), 0, (to - from) * sizeof *quiet);
+            src = quiet;
+        }
         if (mic_denoise) {
             struct timespec t0, t1;
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
-            m = denoise_run(pcm, k, out); src = out;
+            m = denoise_run(src, k, out); src = out;
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t1);
             denoise_ns += (t1.tv_sec - t0.tv_sec) * 1000000000LL + t1.tv_nsec - t0.tv_nsec; denoise_frames += m / MICDENOISE_FRAME;
         }
         if (m) {
             micgain_run(&mic_gain, src, out, m);
-            if (sound && wake_auto_quiet) memset(out, 0, m * sizeof out[0]);     /* the sound "auto" played: not for HA */
             mic_out(out, m * 2);
             double e = 0; for (size_t i = 0; i < m; i++) e += (double)out[i] * out[i];   /* the band's listening bar */
             int db10 = e > 0 ? (int)lround(100 * log10(e / m / (32768.0 * 32768.0))) : -1000;
             ring_level(db10); screen_level(db10);
         }
-        pcm += k; n -= k;
+        pcm += k; n -= k; at += k;
     }
 }
 
@@ -2558,7 +2569,10 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
         size_t k = n < 1024 ? n : 1024, m;
         const int16_t *p; int held_sound;
         m = earsup_run(pcm, k, at, &p, &held_sound);
-        if (m) send_out(p, m, held_sound || sound_in(at, m));
+        if (m) {
+            uint64_t out_at = held_sound ? at + k - m : at;
+            send_out(p, m, out_at, held_sound || sound_in(out_at, m));
+        }
         pcm += k; n -= k; at += k;
     }
 }
@@ -3965,8 +3979,10 @@ static int music_skip(int dir)
 }
 
 #define SOUND_TO_MIC (CAP_RATE * 85 / 1000)         /* speaker to mic stream (2026-09-30) */
-static void sound_start(void)                       /* earcon thread: a sound goes to the mixer */
+static void sound_start(int automatic)              /* earcon thread: a sound goes to the mixer */
 {
+    auto_wake_playing = automatic;
+    if (automatic) atomic_store(&auto_wake_span.to, 0);
     long long from = (long long)(cap_clock() + SOUND_TO_MIC);
     sound_taken = from <= atomic_load(&sound_spans[sound_span].to);     /* its span goes on: from stays */
     if (!sound_taken) {
@@ -3978,13 +3994,20 @@ static void sound_start(void)                       /* earcon thread: a sound go
 }
 static void sound_over(void)                        /* earcon thread: it played; the room's tail goes on for a while */
 {
-    atomic_store(&sound_spans[sound_span].to, (long long)(cap_clock() + CAP_RATE / 4));
+    long long tail = (long long)(cap_clock() + CAP_RATE / 4);
+    atomic_store(&sound_spans[sound_span].to, tail);
+    if (auto_wake_playing && atomic_load(&auto_wake_span.to)) atomic_store(&auto_wake_span.to, tail);
+    auto_wake_playing = 0;
 }
 
 /* the earcon thread: the mixer took a sound, which plays after lead_ms of silence (audio.h) */
 static void earcon_started(unsigned lead_ms)
 {
     uint64_t now = cap_clock() + (uint64_t)lead_ms * CAP_RATE / 1000;
+    if (auto_wake_playing && !atomic_load(&auto_wake_span.to)) {
+        atomic_store(&auto_wake_span.from, (long long)(now + SOUND_TO_MIC));
+        atomic_store(&auto_wake_span.to, LLONG_MAX);
+    }
     /* a ring's or a timer's tone comes here too: no span; the preview's three blips one span: from the first */
     if (atomic_load(&sound_spans[sound_span].to) == LLONG_MAX && !sound_taken) {
         sound_taken = 1;
@@ -4056,7 +4079,8 @@ static void *earcon_thread(void *arg)
         /* Amazon's own sounds where the image has them; the generated blip stands in for the wake and touch sounds otherwise */
         for (int p = atomic_exchange(&sounds_pending, 0), s = 0; p && s < SND_COUNT; s++) {
             const short *pcm; size_t n; unsigned rate;
-            if (!(p & 1 << s)) continue;
+            int automatic = s == SND_WAKE && (p & AUTO_WAKE_SOUND);
+            if (!(p & 1 << s) && !automatic) continue;
             atomic_store(&earcon_sounding, 1);
             if (sound_get((enum sound)s, &pcm, &n, &rate)) fprintf(stderr, "sound: %s\n", snd_names[s]);
             else if (s == SND_WAKE || s == SND_TOUCH || s == SND_IDENTIFY) { pcm = tone; n = N; rate = RATE; }
@@ -4064,7 +4088,7 @@ static void *earcon_thread(void *arg)
             if (pcm) {
                 short *quiet = scaled(pcm, n, atomic_load(s == SND_VOLUME ? &click_q16 : &sounds_q16));
                 if (quiet) pcm = quiet;
-                sound_start();
+                sound_start(automatic);
                 earsup_play(pcm, n, rate, cap_clock());
                 if (n > (size_t)rate * CHIME_FINISHES_MS / 1000) { chime_busy = atomic_load(&busy); play_earcon_while(pcm, n, rate, chime_go); }
                 else play_earcon(pcm, n, rate);
@@ -4089,7 +4113,7 @@ static void *earcon_thread(void *arg)
                 int ts = atomic_load(&timer_sound); const short *pcm = beep; size_t n = N; unsigned rate = RATE;
                 if (ts != TIMER_SOUND_BEEP && !sound_get(timer_sounds[ts], &pcm, &n, &rate)) { pcm = beep; n = N; rate = RATE; }  /* gone: the blip */
                 short *quiet = scaled(pcm, n, atomic_load(&timers_q16));
-                if (pv) { atomic_store(&preview_until, mono_ms() + PREVIEW_MS); atomic_store(&earcon_sounding, 1); sound_start(); }
+                if (pv) { atomic_store(&preview_until, mono_ms() + PREVIEW_MS); atomic_store(&earcon_sounding, 1); sound_start(0); }
                 if (pcm != beep) play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
                 else for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE);
                 free(quiet);
@@ -5105,15 +5129,19 @@ static int start_wake_replay(uint64_t *from)
         else { *from += partial; word -= partial; }
     }
     start_held = 0;
+    if (!word) {
+        fprintf(stderr, "wake: no audio available for Home Assistant's wake word check\n");
+        wake_sound_drop();
+        req_ending(PLUGIN_REQEND_CANCELLED);
+        core_pipeline_finish();
+        return 0;
+    }
     const struct proto *owner = voice;
-    if (word) {
-        fprintf(stderr, "wake: Home Assistant told the first %zu ms are the wake word\n", word * 1000 / CAP_RATE);
-        owner->start_wake((unsigned)(word * 2), held_phrase, held_id);
-    } else owner->start();
+    fprintf(stderr, "wake: Home Assistant told the first %zu ms are the wake word\n", word * 1000 / CAP_RATE);
+    owner->start_wake((unsigned)(word * 2), held_phrase, held_id);
     /* A delayed start can discover an overdue request and reset the voice link. */
     if (!satellite_running || voice != owner || !core_streaming()) return 0;
     wake_split = word;
-    if (!word) core_lead_in(mic_put);
     return 1;
 }
 
