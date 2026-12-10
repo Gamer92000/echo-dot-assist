@@ -124,7 +124,7 @@ DURATIONS = {
     "plugins-community": 61, "sources": 58, "screen-words": 57, "dropin": 56, "remote-retry": 55, "wifi-join": 54,
     "arb-duck": 54, "esphome-features": 51, "arb-ringstop": 49, "plugins-race": 47, "plugins-music": 46,
     "mww-migrate": 42, "wakealign": 40, "ring-live": 38, "stop-word": 35, "hfp": 34, "bt-chime": 32,
-    "end-of-request": 25, "esphome-timers": 25, "ota-push": 25, "esphome": 24, "arbitration": 23, "sounds": 22,
+    "end-of-request": 25, "esphome-timers": 25, "ota-push": 25, "esphome": 47, "arbitration": 23, "sounds": 22,
     "plugins-lan": 21, "arb-kiosk": 19, "arb-rounds": 19, "wakesound": 19, "mww": 19, "wake-sound-auto": 19,
     "sendspin": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
     "sendspin-9": 15, "timer-sound": 13, "radio": 13, "talk-duplex": 12, "plugins-button": 12, "volumes": 12,
