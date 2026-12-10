@@ -1,8 +1,8 @@
 """Real HA API parser and signed web requests against the Cube C backend; fake local audio, no devices."""
-import asyncio,os,signal,socket,struct,subprocess,tempfile,threading,time
+import asyncio,json,os,signal,socket,struct,subprocess,tempfile,threading,time
 from pathlib import Path
 from aioesphomeapi import APIClient,SelectInfo,NumberInfo,TextSensorInfo
-from webclient import Browser,wait_port
+from webclient import Browser,req,wait_port
 PORT,WEB=17251,17253
 ROOT=Path(__file__).resolve().parents[1]
 def exact(c,n):
@@ -78,6 +78,25 @@ async def test(home,proc):
         assert result.get('status',200)==200,result
         changed={s['name']:s for s in browser.state()['settings']}
         assert changed['duck_for_others']['value']==0 and changed['even_volume']['value']==1
+        path='/api/sources'
+        mirror=b'plugins_url=https://mirror.example/plugins/\n'
+        assert req(WEB,'POST',path,mirror)[0]==401
+
+        def save(body):
+            status,_,response=browser.call('POST',path,body)
+            assert status==200, status
+            return json.loads(response)['sources']
+
+        before=browser.state()['sources']
+        assert save(mirror+b'updates_url=https://github.com/example/test\n')=='refused'
+        assert browser.state()['sources']==before
+        assert save(mirror)== 'applied'
+        sources=browser.state()['sources']
+        assert sources['plugins']['url']=='https://mirror.example/plugins/'
+        assert sources['updates']==before['updates']
+        assert (home/'state/restart').read_text()=='plugin index\n'
+        assert save(b'plugins_url=\n')=='applied'
+        assert browser.state()['sources']==before
         print('PASS: real HA entity discovery, select/number commands, independent saved levels, live/stale diagnostics, signed web changes')
     finally:await client.disconnect()
 def main():

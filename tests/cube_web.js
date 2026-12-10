@@ -55,3 +55,12 @@ for(const cube of [false,true])for(const dha of [false,true]){
  assert.ok(!text.includes('not available on this firmware'));
 }
 console.log('PASS: Amazon model sign-in follows actual attestation capability on Cube and Echo');
+
+for(const cube of [false,true]){
+ const c={isCube:()=>cube,h:node,infoRow:(...x)=>node('row',{},...x),state:{sources:{}},
+   SRC_NAME:{updates:'Updates',plugins:'Plugin index'},SRC_SUB:{},SRC_HELP:{}};
+ vm.createContext(c);
+ const rows=vm.runInContext(fn(app,'sourceRows')+'\nsourceRows();',c);
+ assert.deepEqual(Array.from(rows,r=>r.children[0]),cube?['Plugin index']:['Updates','Plugin index']);
+}
+console.log('PASS: Cube only offers the supported plugin source control');

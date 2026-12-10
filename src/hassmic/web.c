@@ -1074,6 +1074,15 @@ static const char *source_ask(const uint8_t pub[32], const char *body, const cha
     }
     sources_get(&from);
     if (sources_parse(body, &from, &to, why, cap)) return "refused";
+#ifdef CUBE
+    /* Cube packages are updated by the installer. The shared dialog can only change the plugin index here. */
+    struct sources plugins_only = from;
+    plugins_only.s[SRC_PLUGINS] = to.s[SRC_PLUGINS];
+    if (!sources_equal(&to, &plugins_only)) {
+        snprintf(why, cap, "Update Cube Assist with the Cube installer");
+        return "refused";
+    }
+#endif
     if (!sources_widens(&from, &to)) {
         /* trusts no more than before: in force at once.  A wait this browser armed for another choice goes: the page
          * asked for this one since */
@@ -4116,6 +4125,7 @@ static void handle(int fd)
         word = adb_ask(pub, !strncmp(r.body, "on", 2), &holds);
         snprintf(o, sizeof o, "{\"adb\":\"%s\",\"holds\":\"%s\"}", word, holds);
         respond_sjson(fd, &r, 200, o);
+#endif
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/sources")) {
         /* Sources (sources.c): the page's lines, or "cancel"; an approved browser's, and a key or no check also the
@@ -4126,7 +4136,6 @@ static void handle(int fd)
         jesc(wj, sizeof wj, why);
         snprintf(o, sizeof o, "{\"sources\":\"%s\",\"holds\":\"%s\",\"why\":\"%s\"}", word, holds, wj);
         respond_sjson(fd, &r, 200, o);
-#endif
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/time")) {
         /* "server <name>" (none: the default, pool.ntp.org): the NTP server of "Time from the internet" (sntp.c).  An

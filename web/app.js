@@ -4050,7 +4050,7 @@ function sourcesCallout(src) {
 
 function sourceRows() {
   const s = state.sources;
-  return ['updates', 'plugins'].map((w) => {
+  return (isCube() ? ['plugins'] : ['updates', 'plugins']).map((w) => {
     const o = s[w] || {}, badges = [];
     if (o.unchecked) badges.push(h('span', { class: 'badge bad' }, 'No signature check'));
     else if (o.key) badges.push(h('span', { class: 'badge bad', title: o.key }, `Your key ${srcKeyMark(o.key)}`));
