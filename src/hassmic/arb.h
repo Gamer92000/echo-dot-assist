@@ -68,7 +68,8 @@ void arb_self(unsigned char id[8]);                            /* the pairing ge
 /* The wake word was heard with this score (signal to noise, dB x 100); prio 2 = this Echo is in a conversation or
  * ringing and owns the next wake word.  Only Echos that heard the same keyword compete ("Echo" in German and in
  * English is the same one).  Returns the monotonic ms at which to call arb_decide(), or 0: nobody else to ask, answer now.
- * ARB_KIOSK: score is Kiosk Satellite's (main.c kiosk_score), prio is ignored, and there is always a round. */
+ * ARB_KIOSK: score is Kiosk Satellite's (main.c kiosk_score), prio is ignored, and there is always a round.
+ * arb_offset's dB are added to the score in both modes. */
 long long arb_claim(const char *keyword, int score, int prio);
 int       arb_decide(void);                     /* 1: this Echo answers */
 /* Before then: 1 once deciding now gives what waiting would (every member that takes part claimed, or one beat us);

@@ -305,6 +305,16 @@ Run in this order. Each step says what it proves.
       Echo) now ends a ring elsewhere where it only paused music before: accepted for an opt-in setting.
       `tests/fake_ha_arbitration_ringstop.py`. **Open:** not tried on two Echos; redeye86's case (biscuit + athena)
       not confirmed to be the "never detected" one (logs of both Echos of one failed stop would say).
+- [x] Arbitration offset in Echo network mode too (2026-12-10): `arb_claim` adds `koffset` (dB x 100) to our own
+      score before the round, in our mode only; Kiosk mode keeps adding it to `kround.e` as before. The score is the
+      front end's signal to noise, not loudness, so a quieter room wins: in one house an Echo 2 (radar) in the kitchen a
+      metre from the talker scored 924 against an Echo Dot 2 (biscuit) five metres away in the living room at 995 (TV
+      on there: ambient 149 708 against 31 841 in the kitchen; the Echo 2 heard the word 7 dB louder, -54.4 against
+      -61.5 dBFS). +5 dB on the Echo 2 (set 2026-12-06): of 173 rounds to 2026-12-09 it answered 152, 64 of them by the
+      offset alone. The setting's export flag is off (`settings.c`): the same offset on two Echos cancels out, so
+      Compare & copy leaves it out, and the help says to change one Echo at a time in steps of 3 dB. The log line says
+      "(offset +5 dB)" after the score. `tests/fake_ha_arbitration_rounds.py`: +6 dB on the Echo that heard it worse
+      answers alone, 0 dB again and the better one answers.
 - [~] Ducking on the other Echos that heard it (issue #165, 2026-11-10): `duck.c`. An Echo whose round runs ducks
       from the wake word (`duck_round` in `wake_heard`'s score wait and `claim`, until the decision + `LOST_WAIT_MS`
       1.5 s; `duck_won` clears it on the winner, whose state ducks from there). The winner, for a run a round it won
