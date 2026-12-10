@@ -18,6 +18,8 @@ public class CubeAudio {
     static CubeRouting routing;
     static AudioFocusRequest focus;static HandlerThread focusThread;
     static volatile boolean focusHeld,suppressed,running=true;
+    static volatile long peerDuckUntil;
+    static boolean musicDucked(){return focusHeld||SystemClock.elapsedRealtime()<peerDuckUntil;}
     static volatile long busySince;
     static String originalWake;
     static final AtomicBoolean capturing=new AtomicBoolean();
@@ -67,6 +69,7 @@ public class CubeAudio {
     }
     static synchronized void release(){duck.release();if(focusHeld){focusHeld=false;manager.abandonAudioFocusRequest(focus);}if(routing!=null)routing.gains();}
     static synchronized void restore(){
+        peerDuckUntil=0;
         if(indicators!=null)indicators.clear();
         release();try{flag(146,false);flag(1,false);flag(13,music());}catch(Exception e){log("AFE restore error "+e);}
         try{suppression(false);}catch(Exception e){log("wake restore error "+e);}
@@ -77,6 +80,7 @@ public class CubeAudio {
             case 2: flag(146,value!=0);return 0;
             case 3: suppression(value!=0);if(value==0)restore();return 0;
             case 4: return music()?1:0;
+            case 5: peerDuckUntil=value!=0?SystemClock.elapsedRealtime()+2000:0;routing.gains();return 0;
             default: throw new IOException("unknown control");
         }
     }

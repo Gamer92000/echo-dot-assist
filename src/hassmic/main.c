@@ -500,6 +500,8 @@ static void led_for(enum state from, enum state to)
 {
     static const char *const pattern[] = { NULL, "active-start", "active-thinking", "active-talking" };
 #ifdef CUBE
+    if (to == LISTENING) atomic_store(&wake_ring_until, 0); /* the bar now belongs to the request */
+    else wake_ring_clear();
     if(cube_indicator_transition(pattern[from],pattern[to]?pattern[to]:"active-end")<0)
         fprintf(stderr,"cube: indicator transition failed\n");
 #else
@@ -4462,6 +4464,13 @@ static void *volume_led_thread(void *arg)
             pthread_mutex_unlock(&core_lock);
         }
         ring_tick();
+#ifdef CUBE
+        /* EDA's arbitration decides who ducks; the Cube applies the same output envelope to every music source. */
+        pthread_mutex_lock(&core_lock);
+        int peer_duck = state == IDLE && duck_active();
+        pthread_mutex_unlock(&core_lock);
+        cube_control(5, peer_duck);
+#endif
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
         if (tick % 5 == 2) live_names_check();

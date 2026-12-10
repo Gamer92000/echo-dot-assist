@@ -358,7 +358,7 @@ static int present(enum id i)
 {
 #ifdef CUBE
     /* These Echo-specific paths are not implemented by the Cube audio adapter. */
-    if(i==DUCK||i==DUCK_OTHERS||i==VOL_EVEN||i==UPDATES||i==LED_AUTO||i==LED_LEVEL||i==RING_ROT||i==EQ_BASS||i==EQ_MID||i==EQ_TREBLE||i==NTP_ON)return 0;
+    if(i==DUCK||i==UPDATES||i==LED_AUTO||i==LED_LEVEL||i==RING_ROT||i==EQ_BASS||i==EQ_MID||i==EQ_TREBLE||i==NTP_ON)return 0;
 #endif
     switch (i) {
     case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
@@ -397,7 +397,13 @@ static int present(enum id i)
     }
 }
 
-float settings_duck_gain(void) { return powf(10.0f, -(float)duck_db / 20.0f); }
+float settings_duck_gain(void) {
+#ifdef CUBE
+    return 1; /* CubeRouting applies the configured envelope once, including plugin music. */
+#else
+    return powf(10.0f, -(float)duck_db / 20.0f);
+#endif
+}
 
 static int ids[NSET], nids = -1;
 static void index_table(void)

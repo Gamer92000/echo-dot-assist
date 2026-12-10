@@ -31,6 +31,19 @@ class InstallerTests(unittest.TestCase):
     def setUp(self):self.temp=tempfile.TemporaryDirectory();self.path=Path(self.temp.name)/'bundle.zip';bundle(self.path)
     def tearDown(self):self.temp.cleanup()
     def test_valid_bundle(self):self.assertEqual(setup.validate_bundle(self.path)[0]['device'],'gazelle')
+    def test_model_installer_and_probe_are_hashed_and_probe_is_executable(self):
+        def add(files,manifest):
+            files.update({'pryon_test':b'\x7fELFprobe','artifact-install.sh':b'#!/system/bin/sh\n'})
+            manifest['files'].update({k:hashlib.sha256(files[k]).hexdigest() for k in ['pryon_test','artifact-install.sh']})
+        bundle(self.path,add)
+        self.assertIn('artifact-install.sh',setup.validate_bundle(self.path)[1])
+        d=Fake();modes={};original=d.put
+        def put(data,dest,mode='600'):modes[dest]=mode;original(data,dest,mode)
+        d.put=put
+        with patch.object(setup,'preflight',return_value={'original_wake_setting':'0'}),patch.object(setup,'health',return_value={'name':'Cube'}),patch.object(setup.time,'sleep'):
+            setup.install(d,self.path)
+        self.assertEqual(modes[setup.ROOT+'/current/pryon_test'],'700')
+        self.assertEqual(modes[setup.ROOT+'/current/artifact-install.sh'],'600')
     def test_launcher_is_optional_hashed_and_executable(self):
         def add(files,manifest):
             files['plugrun']=b'\x7fELFlauncher';manifest['files']['plugrun']=hashlib.sha256(files['plugrun']).hexdigest()

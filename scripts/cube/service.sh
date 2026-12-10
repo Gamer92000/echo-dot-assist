@@ -3,6 +3,7 @@
 ROOT=${CUBE_ASSIST_HOME:-/data/local/cube-assist}
 case "$ROOT" in /data/local/cube-assist|/data/local/tmp/cube-assist-trial) ;; *) echo 'Unexpected install directory' >&2; exit 1 ;; esac
 export CUBE_ASSIST_HOME="$ROOT" HASSMIC_STATE="$ROOT/state" HASSMIC_MODELS="$ROOT/models" HASSMIC_LOG="$ROOT/boot.log"
+export HASSMIC_AED="$ROOT/aed" HASSMIC_WHISPER="$ROOT/whisper"
 export CUBE_AUDIO_SOCKET=cube-assist-audio
 # Frequent status heartbeats belong on Android tmpfs, not persistent flash.
 export CUBE_ROUTING_STATUS=/dev/cube-assist-routing-status
@@ -70,6 +71,10 @@ supervise)
             sh "$ROOT/current/selinux.sh" || { echo 'SELinux setup failed; stopped with Alexa restored'; exit 1; }
             policy_ready=1
         fi
+        if [ "$policy_ready" = 1 ] && [ -f "$ROOT/current/artifact-install.sh" ]; then
+            READ_AS="$ROOT/current/runas -Z u:r:hassmic:s0 root root" \
+                sh "$ROOT/current/artifact-install.sh" migrate "$ROOT/state" "$ROOT"
+        fi
         rm -f "$ROOT/state/restart" "$ROOT/state/reboot"
         if [ -f "$ROOT/state/reset" ]; then
             stamp=$(cut -d. -f1 /proc/uptime)
@@ -105,13 +110,24 @@ supervise)
         if [ -x "$ROOT/current/plugrun" ]; then set -- "$ROOT/current/plugrun" -L -- "$@"; fi
         "$@" -P "$protocol" -p "$port" -z 28928 -a 28930 -i 28932 -W 28931 -o 0 -L -B -V > "$ROOT/boot.log" 2>&1 &
         native_pid=$!;echo "$native_pid" > "$ROOT/native.pid"
+        requested=0
         while kill -0 "$native_pid" 2>/dev/null && kill -0 "$audio_pid" 2>/dev/null; do
             [ -f "$ROOT/stop" ] && exit 0
             now=$(cut -d. -f1 /proc/uptime)
             if [ "$lease" -gt 0 ] && [ "$((now-start))" -ge "$lease" ]; then echo 'Trial lease expired';exit 0;fi
-            if [ -f "$ROOT/state/restart" ] || [ -f "$ROOT/state/reboot" ] || [ -f "$ROOT/state/reset" ]; then break;fi
+            if [ -f "$ROOT/state/artifacts/request" ] && [ -f "$ROOT/current/artifact-install.sh" ] && [ "$policy_ready" = 1 ]; then
+                if out=$(DAEMON_USER=root READ_AS="$ROOT/current/runas -Z u:r:hassmic:s0 root root" \
+                         sh "$ROOT/current/artifact-install.sh" "$ROOT/state" "$ROOT" 2>&1); then
+                    echo "Artifacts installed, restarting Assist: $out"
+                    requested=1;break
+                else echo "Artifacts not installed: $out"
+                fi
+            fi
+            if [ -f "$ROOT/state/restart" ] || [ -f "$ROOT/state/reboot" ] || [ -f "$ROOT/state/reset" ]; then requested=1;break;fi
             sleep 2
         done
+        # Applying models/settings is not a crash, and must not exhaust the retry budget.
+        if [ "$requested" = 1 ]; then tries=0;continue;fi
         tries=$((tries+1));[ "$tries" -lt 5 ] || { echo 'Repeated failures; stopped with Alexa restored';exit 1; }
         sleep 2
     done

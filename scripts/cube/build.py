@@ -73,7 +73,7 @@ def build(sdk,java,stock,ndk=None):
     sources += ['src/third_party/rnnoise/'+n+'.c' for n in ['denoise','rnn','rnn_data','pitch','kiss_fft','celt_lpc']]
     # Use the same vendored TLS implementation/configuration as the upstream Makefile.
     sources += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'src/third_party/mbedtls/library').glob('*.c'))]
-    sources += ['devices/gazelle/board.c','src/hassmic/audio_cube.c','src/hassmic/wake_pryon.c','src/hassmic/sound_none.c','src/hassmic/whisper_none.c']
+    sources += ['devices/gazelle/board.c','src/hassmic/audio_cube.c','src/hassmic/wake_pryon.c','src/hassmic/sound_pryon.c','src/hassmic/whisper_pryon.c']
     for name in ['libpryon.so','libopus.so']:
         if not (stock/name).is_file():raise SystemExit(f'Missing {stock/name}. Obtain it from your own unlocked Cube; do not redistribute Amazon libraries.')
     version=git('show','-s','--format=%cd','--date=format-local:%Y.%m.%d.%H%M%S','HEAD')
@@ -91,8 +91,12 @@ def build(sdk,java,stock,ndk=None):
     run([clang,'-Os','-Wall','-Wextra','-ffunction-sections','-fdata-sections','-Isrc/include','-Ibuild',
          'src/tools/plugrun.c','-o',out/'plugrun','-static','-s','-fuse-ld=lld','-Wl,--gc-sections'])
     run([clang,'-Os','-Wall','-Wextra','src/tools/runas.c','-o',out/'runas','-static','-s'])
+    # Artifact imports use EDA's own isolated model compatibility check.
+    run([clang,'-O2','-Wall','-Wextra','-Isrc/include','src/tools/pryon_test.c',stock/'libpryon.so',
+         '-Wl,--allow-shlib-undefined','-lz','-o',out/'pryon_test'])
     manifest={'format':1,'product':'Cube Assist','version':version+'-dev','device':'gazelle','source_commit':git('rev-parse','HEAD'),'source_revision':revision,'files':{}}
     shutil.copyfile(ROOT/'scripts/cube/service.sh',out/'service.sh')
+    (out/'artifact-install.sh').write_text((ROOT/'scripts/device/artifact-install.sh').read_text(),encoding='utf8',newline='\n')
     (out/'selinux.sh').write_text((ROOT/'scripts/cube/selinux.sh').read_text(),encoding='utf8',newline='\n')
     (out/'sepolicy.rules').write_text(selinux_policy(),encoding='utf8',newline='\n')
     (out/'sepolicy-mirror.sh').write_text(re.sub(r'\bsu\b','magisk',(ROOT/'scripts/system/sepolicy-mirror.sh').read_text()),encoding='utf8',newline='\n')
@@ -100,7 +104,7 @@ def build(sdk,java,stock,ndk=None):
     align=sorted((ROOT/'wakealign').glob('*.wa'))+sorted((ROOT/'wakealign').glob('*.was'))
     for p in align: shutil.copyfile(p,out/p.name)
     shutil.copyfile(ROOT/'wakealign/README.md',out/'wakealign-LICENSE.txt')
-    for name in ['hassmic','plugrun','runas','selinux.sh','sepolicy.rules','sepolicy-mirror.sh','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
+    for name in ['hassmic','plugrun','runas','pryon_test','artifact-install.sh','selinux.sh','sepolicy.rules','sepolicy-mirror.sh','classes.dex','service.sh','wakealign-LICENSE.txt']+[p.name for p in align]:
         manifest['files'][name]=hashlib.sha256((out/name).read_bytes()).hexdigest()
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)

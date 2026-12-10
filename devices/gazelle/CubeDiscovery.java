@@ -9,16 +9,33 @@ import java.util.*;
 /** Advertise the core's own service records through Android's existing mDNS daemon. */
 final class CubeDiscovery {
     final NsdManager nsd;final Handler handler=new Handler(Looper.getMainLooper());
-    final ArrayList<NsdManager.RegistrationListener> registered=new ArrayList<>();
-    long stamp=-1;
+    static final class Registration {
+        final String xml;
+        final ArrayList<NsdManager.RegistrationListener> listeners=new ArrayList<>();
+        boolean failed;
+        Registration(String xml){this.xml=xml;}
+    }
+    final Map<String,Registration> registered=new HashMap<>();
+    void remove(String name){
+        Registration old=registered.remove(name);if(old==null)return;
+        for(NsdManager.RegistrationListener l:old.listeners)try{nsd.unregisterService(l);}catch(RuntimeException ignored){}
+    }
     CubeDiscovery(Context c){nsd=(NsdManager)c.getSystemService(Context.NSD_SERVICE);handler.post(this::tick);}
     void tick(){
         try{
-            File file=new File(CubeAudio.HOME,"services.xml");long now=file.lastModified();
-            if(now>0&&now!=stamp){
+            File[] files=new File(CubeAudio.HOME).listFiles((dir,name)->name.equals("services.xml")||name.matches("hassmic-plugin-[a-z0-9_-]+-[0-9]+\\.service"));
+            if(files==null)return;
+            Set<String> present=new HashSet<>();
+            for(File file:files)present.add(file.getName());
+            for(String name:new ArrayList<>(registered.keySet()))if(!present.contains(name))remove(name);
+            for(File file:files){
+                // EDA replaces complete files atomically. Compare contents: timestamps can miss quick withdrawals/updates.
+                String xml=new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.UTF_8);
+                Registration old=registered.get(file.getName());
+                if(old!=null&&!old.failed&&old.xml.equals(xml))continue;
                 ArrayList<NsdServiceInfo> records=new ArrayList<>();
-                try(FileInputStream in=new FileInputStream(file)){
-                    XmlPullParser p=Xml.newPullParser();p.setInput(in,"UTF-8");NsdServiceInfo record=null;String name="Cube Assist";
+                try(StringReader in=new StringReader(xml)){
+                    XmlPullParser p=Xml.newPullParser();p.setInput(in);NsdServiceInfo record=null;String name="Cube Assist";
                     while(p.next()!=XmlPullParser.END_DOCUMENT){
                         if(p.getEventType()==XmlPullParser.START_TAG){String tag=p.getName();
                             if(tag.equals("name"))name=p.nextText();
@@ -29,20 +46,20 @@ final class CubeDiscovery {
                         }else if(p.getEventType()==XmlPullParser.END_TAG&&p.getName().equals("service")&&record!=null){records.add(record);record=null;}
                     }
                 }
-                for(NsdManager.RegistrationListener l:registered)try{nsd.unregisterService(l);}catch(RuntimeException ignored){}
-                registered.clear();
+                remove(file.getName());
+                Registration registration=new Registration(xml);registered.put(file.getName(),registration);
                 for(NsdServiceInfo record:records){
                     NsdManager.RegistrationListener listener=new NsdManager.RegistrationListener(){
                         public void onServiceRegistered(NsdServiceInfo info){CubeAudio.log("discovery: "+record.getServiceType()+" port="+record.getPort());}
-                        public void onRegistrationFailed(NsdServiceInfo info,int code){CubeAudio.log("discovery registration failed: "+code);stamp=-1;}
+                        public void onRegistrationFailed(NsdServiceInfo info,int code){CubeAudio.log("discovery registration failed: "+code);handler.post(()->registration.failed=true);}
                         public void onServiceUnregistered(NsdServiceInfo info){}
                         public void onUnregistrationFailed(NsdServiceInfo info,int code){CubeAudio.log("discovery unregister failed: "+code);}
                     };
-                    nsd.registerService(record,NsdManager.PROTOCOL_DNS_SD,listener);registered.add(listener);
+                    try{nsd.registerService(record,NsdManager.PROTOCOL_DNS_SD,listener);registration.listeners.add(listener);}
+                    catch(RuntimeException e){registration.failed=true;throw e;}
                 }
-                stamp=now;
             }
         }catch(Exception e){CubeAudio.log("discovery unavailable: "+e);}
-        if(CubeAudio.running)handler.postDelayed(this::tick,10000);
+        finally {if(CubeAudio.running)handler.postDelayed(this::tick,2000);}
     }
 }

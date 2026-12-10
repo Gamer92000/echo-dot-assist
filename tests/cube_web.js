@@ -45,3 +45,13 @@ for(const cube of [false,true]){
  }else assert.ok(info.includes('scripts/install-system.sh'));
 }
 console.log('PASS: Cube sandbox limitations and unchanged Echo remediation');
+
+// Cube models use the same capability-gated Amazon flow as Echos.
+for(const cube of [false,true])for(const dha of [false,true]){
+ const c={isCube:()=>cube,davsBox:node('div'),davsKey:'',davs:{dha,state:'none'},dv:{ticks:[]},myArts:null,cardHead:(...x)=>node('head',{},...x),h:node,
+   callout:(...x)=>node('notice',{},...x),empty:(...x)=>node('empty',{},...x),davsSignIn:b=>b.append('amazon-sign-in'),davsTick:()=>{}};
+ vm.createContext(c);vm.runInContext(fn(app,'drawDavs')+'\ndrawDavs(true);',c);
+ const text=JSON.stringify(c.davsBox);assert.equal(text.includes('amazon-sign-in'),dha);assert.ok(text.includes('Download from Amazon'));
+ assert.ok(!text.includes('not available on this firmware'));
+}
+console.log('PASS: Amazon model sign-in follows actual attestation capability on Cube and Echo');

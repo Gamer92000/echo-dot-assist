@@ -224,7 +224,7 @@ function pageForDevice(pg) {
     lights: { always: true, intro: 'Matching light bars on the Cube and TV show listening, thinking, speaking, errors and mute.' },
     media: { title: 'Music', intro: 'Music Assistant plays through FireTV Assist as a Sendspin player. Keep a second KS audio player disabled.' },
     echos: { title: 'Devices and arbitration' },
-    models: { intro: 'The built-in Alexa model is available from Fire TV. Import or export additional models here.' },
+    models: { intro: 'The built-in Alexa model is supplied by Fire TV. Download additional models from Amazon, copy them between devices, or keep them on file.' },
     system: { intro: 'Cube Assist settings, backups and troubleshooting. Manage networking and ADB in Fire TV Settings.' },
   };
   return { ...pg, nav: pg.nav ? (pg.nav === 'All your Echos' ? 'Your devices' : 'This Cube') : pg.nav, ...(copy[pg.id] || {}) };
@@ -2839,7 +2839,6 @@ function drawDavs(force) {
   if (!force && key === davsKey) return;
   davsKey = key;
   davsBox.innerHTML = '';
-  if (isCube()) { davsBox.append(cardHead('Amazon wake word', 'Uses the Alexa model already installed on your Cube. Additional Amazon downloads are not available on this firmware.', 'mic')); return; }
   davsBox.append(cardHead('Download from Amazon', 'More wake words and newer models, onto this Echo', 'ext', null, 'Straight from Amazon onto this Echo. Once here, Copy models takes them to your other Echos.'));
   if (!davs) { davsBox.append(empty('warn', 'This Echo did not say where its Amazon sign-in stands: it may be restarting.')); return; }
   const body = h('div', { class: 'card-body' });

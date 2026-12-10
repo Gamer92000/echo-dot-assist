@@ -97,13 +97,13 @@ public final class CubeRouting {
     void beforeWrite(AudioTrack track,int role){
         if(mode!=CubeRoutePolicy.AUTO||SystemClock.elapsedRealtime()-freshAt<=5000)return;
         AudioDeviceInfo speaker=device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
-        if(speaker!=null){track.setPreferredDevice(speaker);track.setVolume(CubeRoutePolicy.gain(cubeVolume,role==2||role==4,CubeAudio.focusHeld,musicDuck));}
+        if(speaker!=null){track.setPreferredDevice(speaker);track.setVolume(CubeRoutePolicy.gain(cubeVolume,role==2||role==4,CubeAudio.musicDucked(),musicDuck));}
     }
     synchronized void gains(){for(Map.Entry<AudioTrack,Integer> e:tracks.entrySet())volume(e.getKey(),e.getValue());}
     void volume(AudioTrack t,int role){
         int v=selected==CubeRoutePolicy.TV?tvVolume:cubeVolume;
         boolean music=role==2||role==4;
-        t.setVolume(CubeRoutePolicy.gain(v,music,CubeAudio.focusHeld,musicDuck));
+        t.setVolume(CubeRoutePolicy.gain(v,music,CubeAudio.musicDucked(),musicDuck));
     }
     void apply(AudioTrack t,int role)throws Exception{
         AudioDeviceInfo d=device(selected==CubeRoutePolicy.TV?AudioDeviceInfo.TYPE_HDMI:AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);

@@ -29,8 +29,53 @@ validates the unlock method's firmware support.
 - Shows matching state bars on the Cube and along the bottom of the TV picture. Uses the Cube's stock animation files; the overlay does not take focus or remote input. The Lights page explains the bars instead of showing Echo rings.
 - Includes EDA arbitration (automatic/keyed network and Kiosk compatibility), settings export/import, browser approval, microphone controls, timers, announcements and Drop In code. Multi-device arbitration and Drop In need testing with another satellite; their inclusion is not a claim of completed end-to-end validation.
 - Advertises ESPHome and Sendspin through Android's existing mDNS service.
+- Uses EDA's real Pryon sound and whisper detectors, Amazon model downloader and model-copy installer. Amazon sign-in depends on this Cube's own attestation key; Amazon decides which downloads its device type may receive. Copy/import remains available for compatible models.
+- Includes the upstream plugin broker, signed index, physical-button approval and sandbox. Plugin music uses the same speaker/HDMI routing and ducking as Sendspin; plugin discovery records are published through Android mDNS.
 
 TV cancellation has been demonstrated with programmes played **by the Cube**. Cancellation of a different TV input is not established. Unlike an isolated Echo conversion, Fire TV apps and Amazon services still have their existing network access.
+
+## Feature scope compared with EDA
+
+Voice processing, local/server/plugin wake engines, two wake words, timers,
+announcements, Drop In, arbitration, peer music ducking, sound packs, separate
+volumes, optional even volume steps, model management, signed configuration and
+plugins use the shared EDA implementations. Existing Cube volume settings keep
+their meaning; even volume steps remain off unless selected. The Cube adapter
+provides the processed microphone, audio outputs, buttons and matching state bars.
+
+The following differences are deliberate, rather than silently advertised features:
+
+| EDA feature | Cube behavior and reason |
+| --- | --- |
+| Bluetooth proxy, audio and phone calls | Fire OS owns Bluetooth, including the remote. EDA's exclusive controller takeover is not enabled. Use Fire TV's Bluetooth settings. |
+| Echo Show home UI, backlight and touchscreen | An HDMI television is not an onboard Show display. The Cube keeps Fire TV apps and its overlay bar; Kiosk Satellite can provide dashboards. |
+| Custom/live ring designs, music light effects and ring brightness | EDA's writable ring driver/LED-manager interface is not exposed by this adapter. Stock Cube animations remain in use, mirrored on TV. This is an unimplemented adapter, not a claim that custom Cube effects are impossible. |
+| Echo equalizer | The stock EDA ASP equalizer getter returns failure on the tested Cube. The port does not show controls that do nothing or change another Fire TV app's audio. |
+| AFE energy/beam arbitration and dedicated call microphone | The helper provides processed assistant PCM, not Echo micAsr telemetry or micHfp. Arbitration uses EDA's PCM fallback; calls use the processed assistant microphone. |
+| Ultrasound, ambient temperature, audio-jack and Thread/Zigbee features | The tested Cube lacks the corresponding Echo services/libraries, jack state and onboard radio interface. Generic sensor probes remain upstream's; unsupported hardware is not invented. |
+| Wi-Fi, clock, ADB and phone-based Bluetooth provisioning | Managed by the running Fire OS. The separate installer uses authorized ADB; Assist does not replace Android's networking or system-clock owner. |
+| Echo firmware OTA and factory reset | Echo firmware packages must never be installed on a Cube. Update through the reversible Cube installer; reset archives only Assist settings. |
+
+Model downloads need the owner's Amazon sign-in and may be restricted by Amazon
+per device type. The firmware's built-in Alexa model is used in place and is not
+included in model exports. Sound detection can use the stock AED model; whisper
+detection needs an installed whisper model. Sharing a model does not guarantee
+compatibility: wake-word imports use EDA's separate `pryon_test` loader check.
+
+Plugin permissions, signatures, update/revocation checks and approval are EDA's,
+not a Cube-specific bypass. The Cube build includes the current SDK scopes,
+including listening sockets, service announcements and PTP. Individual plugins
+still need their own compatible package and declared capabilities; compiling the
+runtime is not proof that every third-party plugin has been tested on hardware.
+
+The parity preparation is based on upstream `e177d2c` (10 December checkout).
+The Cube's stock AED model and EDA's attestation implementation passed isolated
+Study tests without replacing the running service. Android plugin discovery
+passed add/update/withdrawal tests while retaining unchanged core registrations.
+All eleven Echo targets compile/link with public symbol stubs; shared non-Cube
+code matches upstream after preprocessing, ignoring whitespace and checkout
+paths. These checks do not substitute for real Echo hardware tests or the pending
+Amazon sign-in, whisper-model and official-plugin checks on the updated Cube.
 
 ## Install
 
@@ -173,8 +218,9 @@ retains upstream automatic Sendspin pairing and time-zone/location handling.
 
 The new dedicated call-microphone API explicitly reports unavailable on Cube;
 calls continue to use the existing processed assistant microphone. Cube music
-still uses the helper's complete-reply ducking, so the upstream **Duck for other
-Echos** receiving control is not exposed here. Echo builds retain that feature.
+uses the helper's complete-reply ducking. The later parity update also connects
+EDA's **Duck for other Echos** decisions to that same envelope, without applying
+a second attenuation stage to plugin music.
 Live ring effects remain unavailable on Cube; its existing TV and physical bars
 are unchanged. The updated source requires a fresh hardware listening/routing
 check; the November 9 and 10 installation results above describe the earlier build.
