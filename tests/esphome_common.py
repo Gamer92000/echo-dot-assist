@@ -154,7 +154,7 @@ def assistant(cli):
     va.handle_start, va.handle_stop, va.handle_audio, va.handle_finished = handle_start, handle_stop, handle_audio, handle_finished
     va.subscribe = lambda c: c.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
                                                          handle_announcement_finished=handle_finished)
-    va.subscribe(cli)
+    va.unsub = va.subscribe(cli)
     return va
 
 

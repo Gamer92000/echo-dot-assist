@@ -28,6 +28,10 @@ Used:
 | es-MX | spanish_mfa 3.2.0 | spanish_latin_america_mfa | spanish_latin_america_mfa |
 | ja-JP | japanese_mfa 3.0 | japanese_mfa | japanese_katakana_mfa |
 
+`alexa-en-GB.wa` is made with en-US's dictionary and G2P model (so it is byte for byte `alexa-en-US.wa`): with
+english_uk_mfa's "a l ɛ ɡ z", without the last vowel, the word's end came early for British and Australian voices
+(PR #312, `tools/wakealign/build.sh` `models`).
+
 `okay_nabu`, `hey_jarvis` and `hey_mycroft` (microWakeWord's) are in en-US and de-DE; the firmware's own "alexa" uses
 `alexa-en-US.wa`.
 

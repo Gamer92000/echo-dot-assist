@@ -2,6 +2,190 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-09 — Wake sound Automatic: the tone after a pause again
+
+- **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
+  wake word itself, its last vowel and the room's echo of it, counted as you going on, so in a reverberant room or
+  from across it the tone never came, however long you waited. The Echo now lets the word die away first (until it
+  hears 30 ms of quiet, 0.4 s at most) and only then listens for you. Going straight on still means no tone: the word's echo only
+  fades, while your next syllable makes the level rise again, and that counts as you going on. One exception: a
+  single short syllable run straight into the wake word ("Alexa-stop") sounds to the Echo like the word's echo, and
+  gets the tone after it, as with On; the request reaches Home Assistant whole all the same.
+
+## 2026-12-08 — Home Assistant can ask for the wake word's audio
+
+- **The wake word's audio for Home Assistant's own wake word check** (Home Assistant 2026.12): the Echo now says it can
+  send the audio of the wake word it heard, and sends it whenever Home Assistant asks for it. Home Assistant asks only
+  with its next generation voice preview on and a wake word its Voice support app can check. The request then opens on
+  the wake word, and Home Assistant is told how long the word is: it checks the word, leaves it out of speech to text
+  (so its own sentences still match), and goes on with the command as before. A word it does not take ends the run
+  quietly, as a wake word nothing was said after; the "Wake word" event then says `rejected`, a new type. Whatever listens to the request's audio before speech to text, a
+  speaker recognition for example, hears the word too. Without Home Assistant asking, nothing changes, "Wake word in
+  the request" included.
+
+## 2026-12-08 — Three small fixes found by the tests
+
+- **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**
+  while other models are still there: a model deleted while it was being loaded counted as one that does not load.
+- **Light ring live: hassmic stopped right after an LED came on leaves the ring dark**, as it does at any other time.
+- **Echo Show: a light pattern set at the moment the screen's UI was told about it no longer reaches the UI with a
+  negative age.**
+
+## 2026-12-08 — Home Assistant too old to give the encryption key: said, and why the clock is not set
+
+- **Home Assistant older than 2026.8 cannot give the Echo its encryption key** (issue #310): it sends the key
+  unencrypted, which the Echo refuses, and without the key Home Assistant's time does not set the Echo's clock, so
+  online updates and Download from Amazon then fail with certificates "not yet valid". The settings page now says so
+  on every page, and the clock's warning says why the clock is not set. Update Home Assistant to 2026.8 or later, or
+  set a key by hand ([The encryption key](docs/GUIDE.md#the-encryption-key)); Time from the internet sets the clock
+  meanwhile. The README names 2026.8 as the Home Assistant you need.
+
+## 2026-12-08 — Plugins can take connections, announce themselves and keep time
+
+- **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices
+  on your network* (TCP ports of its own that devices connect to; nothing from outside your network gets through) and
+  *Announces itself on your network, for devices to find* (it shows up in other devices' lists, for example a phone's
+  list of speakers, under a name of its own). Each is a line you accept at install, as every capability; the plugin's
+  card shows its ports, the connections it got and what it announces. Plugin authors: `hm_listen`, `hm_announce`,
+  `hm_withdraw` and the `accepted` callback in the SDK.
+- **A third: *Keeps time with AirPlay 2 speakers and other devices on your network*** (PTP, UDP ports 319 and 320, the
+  ports AirPlay 2's clock needs). Only devices on your network reach them, and the plugin sends from them only to
+  devices on your network. Plugin authors: `hm_ptp_open`, `hm_ptp_send`.
+
+## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
+
+- **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
+  on an Echo that had its address (pull request #320, issue #319; seen on the Echo Dot 5): IPv6's DHCP and router
+  advertisement events were taken for no lease.  A fixed address set on such a network is no longer taken back for the
+  same reason either.
+
+## 2026-12-07 — Echo Dot 5: a light ring that froze, and Amazon's patterns on the Light ring page
+
+- **Echo Dot 5: the light ring no longer freezes on one frame** (pull request #272). On some units the ring stopped
+  on the first pattern it showed and stayed so until a reboot: identify, brightness and Home Assistant's light
+  changed nothing. The program that drives the ring now runs with the one permission Amazon's own copy has (alarm
+  timers).
+- **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
+  start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
+  always did). They are read now, the volume steps too.
+
+## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
+
+- **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
+  a binary sensor in Home Assistant that is on while a plug is in the jack and off while none is, for automations such as moving the music to another
+  speaker when the cable comes out. It only reports: with a plug in the Echo plays through the jack, as it always has. Contributed by Mongey.
+
+## 2026-12-07 — The room's temperature in Home Assistant (Echo 4, Echo Dot 5)
+
+- **Ambient temperature** (pull request #287, Features, off by default): on the Echo 4 and the Echo Dot 5 a
+  temperature sensor in Home Assistant, in °C, from Amazon's own temperature service, which takes the Echo's own warmth
+  out of what the sensor on its top board reads. It changes slowly, as a room does, and carries on by itself after a
+  restart of that service.
+
+## 2026-12-07 — British English: no more "so" in front of the command
+
+- **With "Alexa" and British or Australian English as the language you speak, the end of the wake word no longer
+  reaches speech-to-text** (pull request #312). About one request in four came out as "So set a timer…" or "Sir,
+  relax…": the Echo put the end of "Alexa" too early, and the "-xa" was sent to Home Assistant with the command. Home
+  Assistant's own sentences then did not match, so the request went to the conversation agent or failed. The Echo now
+  finds the end of "Alexa" with the US English dictionary: the British one spells "Alexa" without its last sound, so
+  the Echo took the word to end before "-xa". Other wake words and languages are unchanged.
+
+## 2026-12-07 — The wake sound only when you pause
+
+- **"Wake sound" has a third choice, Automatic** (issue #313): say the wake word and go straight on, and no tone plays,
+  so none of its echo ends up in what speech-to-text hears; say it and wait, and the tone comes about a second after
+  the word, while the Echo goes on listening. Home Assistant still decides when you have finished, so nothing you say is
+  cut off; speech too quiet for the Echo to notice just gets the tone over it. The action button and follow-up
+  questions keep their tone. On the settings page under Voice, and in Home Assistant.
+- **In Home Assistant "Wake sound" is now a select (Off, On, Automatic), no longer a switch.** Home Assistant removes the
+  old switch and adds the select as a new entity: automations, scripts or dashboards that used
+  `switch.<echo>_wake_sound` need to use the select instead, and "turn off the wake sound" by voice no longer works.
+  Saved settings and exports keep their value.
+
+## 2026-12-07 — The device page names ESPHome 2026.11.2
+
+- **Home Assistant's device page now shows "ESPHome 2026.11.2"** beside hassmic's version (issue #304; 2026.8.2
+  before). hassmic now says it speaks version 1.19 of ESPHome's protocol (1.15 before). The versions between add
+  answers for serial-port, Z-Wave and infrared/radio proxies, which an Echo does not offer and Home Assistant never asks
+  it for, and the request for Music Assistant's pairing token, which hassmic has answered since November. Nothing
+  else changes.
+- **The Echo keeps finding its time zone should Home Assistant stop sending it as text.** ESPHome 2026.9 marked the
+  text form of the time zone as outdated in favour of a form in numbers; Home Assistant sends both today. Where only the
+  numbers come, the Echo takes those: within the country of Home Assistant's home (or the Wi-Fi's) it finds the same
+  zone as before; without either it can guess wrong more often (London and Lisbon look alike in numbers), which only
+  shows in the zone's name, never in the time.
+- **Ireland: the Echo now finds its time zone, Europe/Dublin.** Home Assistant writes Ireland's rule one way round
+  (Irish summer time as the standard), the Echo's own time zone data the other; the Echo matched neither, kept the
+  right time but no zone name, and so no language from it. Any rule the Echo finds no zone for by its text is now
+  also compared by its numbers.
+
+## 2026-12-07 — The Wi-Fi signal in Home Assistant
+
+- **Home Assistant can show how strong the Wi-Fi is at each Echo**: switch on **Wi-Fi signal** on the settings page
+  (Features; off by default) and Home Assistant gets a **Wi-Fi signal** sensor in dBm, among the diagnostic entities as
+  on ESPHome devices.  It is read every 10 seconds and shows the last minute's average: a large change starts to show
+  within 10 to 30 seconds, a small one within a minute or so, so the history stays small.  Contributed by Mongey.
+
+## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
+
+- **The Echo 4, the Echo Dot 4 and the Echo Dot 5 can tell Home Assistant when something moves in front of them**, with
+  Amazon's own ultrasound motion detection: the speaker plays a tone too high to hear and the microphones listen for
+  its echo.  Switch on **Ultrasound motion** on the settings page (Features; off by default, and shown only on these
+  three).  Home Assistant then has an **Ultrasound motion** sensor and two choices, **Ultrasound detection range** and
+  **Ultrasound detection sensitivity** (Low, Medium, High).  It sees the room in front of the Echo, where
+  [Wi-Fi motion](docs/GUIDE.md#wi-fi-motion) sees the way to your router; the Wi-Fi motion card says so on these
+  Echos.  While the microphones are off the sensor shows unknown.  Contributed by Mongey.
+
+## 2026-12-06 — Joining another Wi-Fi in the setup gets a new address
+
+- **An Echo Dot or Echo 4 that the setup moves to another Wi-Fi network takes an address on it**: it kept the old
+  network's address and router until a reboot, and could not be reached. Contributed by baudneo.
+
+## 2026-12-06 — The listening light turns to you on a single Echo
+
+- **The listening ring now points at whoever spoke on an Echo with no other Echos around** (issue #22). Before, it
+  turned only where several Echos arbitrated: an Echo alone pointed wherever it heard its first wake word after a
+  start, and stayed there. Measured on an Echo Dot 3.
+
+## 2026-12-06 — The ring can light while the Echos choose
+
+- **"Show the ring while choosing an Echo"** (settings page, under "Wake word arbitration"; off by default, not in
+  Kiosk Satellite mode): with several Echos in earshot, the ring stayed dark until they had agreed on which one
+  answers, up to a second, which looked like a wake word missed. With this on, every Echo that heard the wake word
+  lights its ring at once; the ones that do not answer turn it off again, without a sound and without a request.
+  Contributed by kolossboss.
+
+## 2026-12-06 — Echo Dot 4th gen: a port, running on one Echo
+
+- **The Echo Dot 4th gen (2020, `brownie`) has a port**, worked out from its firmware (Fire OS 8349): it has the Echo
+  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with firebreak
+  and this port's layer, `hassmic-brownie-overlay.zip`, published in every release from now on
+  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: firebreak's command rooted it from
+  stock with the layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
+  Assistant. Voice is not tried on a Dot 4 yet: expect things to need fixing.
+- **The Echo Dot 4 plays Music Assistant's music when it is due**: its output delay measured with the latency station
+  (docs/sendspin-latency.md), 47 ms. With the 70 ms that stood in, it played about 23 ms early.
+  Its page shows where the three USB wires go (test pads `TM92`, `TM49`, `TM48`: the pads that Echo answered on)
+  and which pad to tape over first, `TM91`, which carries 12 V.
+- **The light ring live finds the ring's LED driver** where a model is built with several (the Echo Dot 4: one of
+  three, by board), and uses that driver's own brightness table, as stock does.
+- **The Echo Dot 4 has its own volume curve**, measured on one unit by Max Boksem. With the Echo Dot 2's standing in,
+  the usual volumes played 10 to 13 dB louder than their number says, where the speaker distorts; now they follow it.
+
+## 2026-12-04 — Echo Show 8 (2nd gen): wake sound and replies start up to ~1 s sooner
+
+- **Every sound and reply on the Echo Show 8 2nd gen (`athena`) starts ~0.63 s sooner (and cold earcons ~0.98 s
+  sooner).** Android's OpenSL ES defaulted to a fast track (`AUDIO_OUTPUT_FLAG_FAST`), which asked `system_server` for
+  a real-time priority boost; under athena's enforcing SELinux policy `system_server` was denied `setsched` on
+  `hassmic` (`u:r:su:s0`), and every new audio stream stalled ~633 ms waiting for the boost before playing a single
+  sample (whether the speaker was cold or already warm). `audio_android.c` and `slplay` now request
+  `SL_ANDROID_PERFORMANCE_NONE` (fixing existing Echos over an update without repatching `/vendor`), and
+  `devices/athena/sepolicy.rules` also grants `setsched` for fresh installs.
+- **No 350 ms cold silence lead-in on `athena` (`board.cold_lead_ms = -1`).** Measured acoustically with
+  `tools/cold-lead.py` (4–30 s waits after TAS5805m deep sleep), the speaker loses nothing (0–4 ms) at 0 ms lead-in
+  and the HAL's cold open is 93–110 ms (well inside `earsup.c`'s 400 ms echo-delay window).
+
 ## 2026-12-03 — The action button stops a ringing timer while music plays
 
 - **A press of the action button stops a ringing timer also while music plays on the Echo.** With music from Music

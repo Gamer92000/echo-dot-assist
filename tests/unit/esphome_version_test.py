@@ -66,9 +66,10 @@ A, B = 'message A {}\n', 'message A {}\nmessage B {}\n'
 REL = {'2026.8.0': (15, A), '2026.8.1': (15, A), '2026.8.2': (15, A), '2026.9.0': (16, B), '2026.9.1': (16, B)}
 
 with tempfile.TemporaryDirectory() as d:
-    # the header in the tree reads
+    # the header in the tree reads: a minor no lower than the 1.15 DeviceCapabilitiesRequest came with, two releases
     h = ev.read_header(os.path.join(ROOT, 'src', 'hassmic', 'esphome_api.h'))
-    check('tree header minor', h['minor'], 15)
+    check('tree header minor', h['minor'] >= 15, True)
+    check('tree header releases', all(ev.TAG.match(h[k]) for k in ('version', 'looked')), True)
 
     # same API, same proto: the walk reaches the last 2026.8, stops at 2026.9.0
     p = header(d, '2026.8.0', '2026.8.0')

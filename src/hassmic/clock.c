@@ -242,11 +242,12 @@ static double home_lat, home_lon;
 static int home_set, home_heard;                        /* home_heard: Home Assistant answered for zone.home in this run */
 static long long home_wait_until, home_settle_until;    /* monotonic ms: see zone_thread */
 static char zone_rule[128];                             /* the last rule Home Assistant gave, for a location after it */
+static int zone_rule_names;                             /* its names are Home Assistant's (field 2), not tz_posix's */
 
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
 /* zone_thread: the rule worked through (the countries, the lookup, the files) */
-static void zone_from_ha(const char *posix)
+static void zone_from_ha(const char *posix, int names)
 {
     static char told[100];
     char cur[100] = "", zone[100] = "", p[300], line[104], wifi[3] = "", home[3] = "", near[GEO_NEAR_MAX][3], why[96];
@@ -289,8 +290,8 @@ static void zone_from_ha(const char *posix)
     for (int c = 0; c < 3 && how == ZONE_RULE; c++) {   /* each candidate, then none */
         const char *cc = c < 2 ? cand[c] : "";
         if (c < 2 && !cc) continue;
-        int f = t ? tz_lookup(t, posix, set, cc, zone, sizeof zone, &tzhow) : 0;
-        for (size_t i = 0; !t && !f && i < sizeof TZDATA / sizeof *TZDATA; i++) f = tz_lookup(TZDATA[i], posix, set, cc, zone, sizeof zone, &tzhow);
+        int f = t ? tz_lookup(t, posix, names, set, cc, zone, sizeof zone, &tzhow) : 0;
+        for (size_t i = 0; !t && !f && i < sizeof TZDATA / sizeof *TZDATA; i++) f = tz_lookup(TZDATA[i], posix, names, set, cc, zone, sizeof zone, &tzhow);
         if (!f) break;                                  /* no zone has the rule: no country changes that */
         found = 1;
         if (tzhow == TZ_COUNTRY && c < 2) how = src[c];
@@ -317,12 +318,12 @@ static void zone_from_ha(const char *posix)
  * ~600 zones' rules, and the borders are inflated.  So a thread of its own takes the newest rule given (older ones
  * still waiting are dropped: the same rule, or one gone stale), one at a time, in order */
 static char zone_pending[128];
-static int zone_busy;
+static int zone_pending_names, zone_busy;
 
 static void *zone_thread(void *arg)
 {
     char posix[128];
-    int inline_ = arg != NULL;                          /* run by the caller (no thread): never wait under its lock */
+    int inline_ = arg != NULL, names;                          /* run by the caller (no thread): never wait under its lock */
     pthread_mutex_lock(&zone_lock);
     while (zone_pending[0]) {
         /* at a link's start Home Assistant's time comes before its answer for zone.home: up to 2 s for that (else the
@@ -331,9 +332,9 @@ static void *zone_thread(void *arg)
         for (long long now = mono_ms(); !inline_ && ((!home_heard && now < home_wait_until) || now < home_settle_until); now = mono_ms()) {
             pthread_mutex_unlock(&zone_lock); usleep(50000); pthread_mutex_lock(&zone_lock);
         }
-        snprintf(posix, sizeof posix, "%s", zone_pending); zone_pending[0] = 0;
+        snprintf(posix, sizeof posix, "%s", zone_pending); zone_pending[0] = 0; names = zone_pending_names;
         pthread_mutex_unlock(&zone_lock);
-        zone_from_ha(posix);
+        zone_from_ha(posix, names);
         pthread_mutex_lock(&zone_lock);
     }
     zone_busy = 0;
@@ -341,10 +342,10 @@ static void *zone_thread(void *arg)
     return NULL;
 }
 
-static void zone_queue(const char *posix)               /* zone_lock held: posix (shorter than zone_pending) to the thread */
+static void zone_queue(const char *posix, int names)    /* zone_lock held: posix (shorter than zone_pending) to the thread */
 {
     pthread_t t; pthread_attr_t a;
-    snprintf(zone_pending, sizeof zone_pending, "%s", posix);
+    snprintf(zone_pending, sizeof zone_pending, "%s", posix); zone_pending_names = names;
     if (zone_busy) return;
     zone_busy = 1;
     pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
@@ -354,12 +355,13 @@ static void zone_queue(const char *posix)               /* zone_lock held: posix
     pthread_attr_destroy(&a);
 }
 
-void clock_zone_from_ha(const char *posix)
+void clock_zone_from_ha(const char *posix, int names)
 {
     if (!posix[0]) return;                              /* an older Home Assistant (aioesphomeapi) says none */
     pthread_mutex_lock(&zone_lock);
     snprintf(zone_rule, sizeof zone_rule, "%s", strlen(posix) < sizeof zone_rule ? posix : "?");   /* too long: refused there */
-    zone_queue(zone_rule);
+    zone_rule_names = names;
+    zone_queue(zone_rule, names);
     pthread_mutex_unlock(&zone_lock);
 }
 
@@ -380,7 +382,7 @@ void clock_home(double lat, double lon)
     home_set = set; if (set) { home_lat = lat; home_lon = lon; }
     if (changed && home_heard) home_settle_until = mono_ms() + 300;
     home_heard = 1;
-    if (changed && zone_rule[0]) zone_queue(zone_rule);
+    if (changed && zone_rule[0]) zone_queue(zone_rule, zone_rule_names);
     pthread_mutex_unlock(&zone_lock);
 }
 

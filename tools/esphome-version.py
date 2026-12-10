@@ -35,7 +35,7 @@ import urllib.request
 REPO = 'esphome/esphome'
 HEADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'hassmic', 'esphome_api.h')
 PROTO = 'esphome/components/api/api.proto'
-# where the HelloResponse's version is set: `resp.api_version_minor = 15;` from 2025.5 (at least) to 2026.11
+# where the HelloResponse's version is set: `resp.api_version_minor = N;` from 2025.5 (at least) to 2026.11
 HELLO = 'esphome/components/api/api_connection.cpp'
 LINE = re.compile(r'^#define (ESPHOME_API_MINOR|ESPHOME_VERSION|ESPHOME_LOOKED) (.*)$', re.M)
 TAG = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')

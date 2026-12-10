@@ -90,7 +90,7 @@ async def main():
 
     env = dict(os.environ, HASSMIC_STATE=state, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=play, HASSMIC_VOIP=voip,
                HASSMIC_MDNS_FILE=os.path.join(state, "none"), HASSMIC_ARB_ADDR=BCAST, HASSMIC_MODELS=os.path.join(state, "models"),
-               HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=os.path.join(top, "index.pub"),
+               HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=os.path.join(top, "index.pub"), HASSMIC_PLUGINS_LEAST="0:0",
                HASSMIC_LOGIN_MS="60000:300", HASSMIC_EARCONS=earcons + "/", HASSMIC_CALL_CAP=callcap, HASSMIC_FAKE_SOURCE=fake_src,
                HASSMIC_SCREEN=runner, FAKE_UI_LOG=ui_log, FAKE_UI_FIFO=ui_fifo, HASSMIC_SCREEN_READY_MS="5000",
                HASSMIC_DROPIN_TIMES="3000 4000", HASSMIC_TEST_SCORE="500", HASSMIC_PLUGIN_LINES="1000", HASSMIC_DROPIN_LATE_IDLE=late_idle,

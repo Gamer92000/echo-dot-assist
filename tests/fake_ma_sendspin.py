@@ -81,6 +81,20 @@ async def until(cond, secs=5.0):
         await asyncio.sleep(0.05)
 
 
+async def pair(server, cid, tok, ok, secs=10):
+    """initiate_pairing, then OK() awaited.  aiosendspin 9.1.1 (--legacy) starts the re-handshake unannounced and takes
+    the next frame from the player as Noise message 2: a client/time hassmic had on the wire already broke it now and
+    then ("malformed noise/handshake (Noise message 2)", CI; 10.x drops such frames, discard_old_key_messages).  There,
+    once more, as an owner would"""
+    await server.initiate_pairing(cid, psk_attempt(tok))
+    if await until(ok, secs) or not LEGACY: return
+    print("(aiosendspin 9.1.1's pairing failed, as it may: asked once more)", flush=True)
+    await until(lambda: server.get_client(cid) is not None, 10)
+    try: await server.initiate_pairing(cid, psk_attempt(tok))
+    except Exception as e: print(f"(asked again: {e!r})", flush=True)
+    await until(ok, secs)
+
+
 def player(state, port, http, env, web=0, logname="log"):
     """a hassmic-host with Sendspin on port, its log in state/log (or logname); no push updates or arbitration, and no
     settings page unless web: several run at once"""
@@ -196,12 +210,11 @@ async def paired(env, state):
         token = subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip()
         tok = decode_token(token)
         check(token.startswith("SP:0") and tok.client_id == cid, f"pairing token decodes to this player: {token[:14]}…")
-        await server.initiate_pairing(cid, psk_attempt(tok))
         records = os.path.join(state, "sendspin.records")
         async def done():
             return (len(await server.pairing_store.list_records()) == 1 and os.path.exists(records) and os.path.getsize(records) > 0
-                    and "long" in str(server.get_client(cid).connection_security.psk_category).lower())
-        await until(done)
+                    and (c := server.get_client(cid)) is not None and "long" in str(c.connection_security.psk_category).lower())
+        await pair(server, cid, tok, done, 5)
         recs = await server.pairing_store.list_records()
         sec = server.get_client(cid).connection_security
         check(len(recs) == 1 and os.path.getsize(records) > 0, "pairing finalised: record on both sides")
@@ -257,8 +270,7 @@ async def server_restart(env, state):
         cid = await asyncio.wait_for(added.get(), 15)
         await server.trust_unpaired(cid)                # paired, as the part above does it: the server comes back to it
         tok = decode_token(subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip())
-        await server.initiate_pairing(cid, psk_attempt(tok))
-        await until(lambda: "sendspin: player role active (paired)" in log(), 10)
+        await pair(server, cid, tok, lambda: "sendspin: player role active (paired)" in log())
         check("sendspin: player role active (paired)" in log() and not os.path.exists(mreq),
               "another player, paired with its server, which holds its role: no mDNS announcements")
         await server.close()
@@ -299,8 +311,7 @@ async def unpaired_off(env, state):
         check(server.get_client(cid).role("player@v1") is None,
               "unpaired access off: approved unpaired, still no player role")
         tok = decode_token(subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip())
-        await server.initiate_pairing(cid, psk_attempt(tok))
-        await until(lambda: (c := server.get_client(cid)) is not None and c.role("player@v1") is not None, 10)
+        await pair(server, cid, tok, lambda: (c := server.get_client(cid)) is not None and c.role("player@v1") is not None)
         check(server.get_client(cid).role("player@v1") is not None, "unpaired access off: plays once paired with the token")
     finally:
         proc.terminate(); await server.close()

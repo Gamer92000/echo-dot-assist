@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Turns Amazon Echos into Home Assistant voice satellites. Supported so far: Echo Dot 3 (2018, `donut`, Fire OS 6574.1 /
 `donut_puffin` NS65741 only); the repo is laid out for more models (`devices/`, see "Models" below; the Echo Input, `cupcake`: donut's
-platform with the Shows' Android software, one LED, no speaker, running on one, `docs/re-cupcake.md`). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
+platform with the Shows' Android software, one LED, no speaker, running on one, `docs/re-cupcake.md`; the Echo Dot 4,
+`brownie`: the Echo 4's platform with the Dot 5's storage and boot chain, from the firmware, running on one Dot 4, rooted from stock by firebreak's whole route with the layer and set up from a phone into Home Assistant; voice not tried there). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
 (`libpryon.so`) stay; the Alexa client `PuffinApp` is replaced by `hassmic`, a C daemon that is a client of the mixer
 through the reverse-engineered C API of `libmixerAPI.so` and speaks the ESPHome native API (default) or Wyoming.
 
@@ -43,17 +44,22 @@ Protocol/integration tests run `build/hassmic-host` against the real reference l
 aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 
 ```sh
-.venv/bin/python tests/run.py [-j N] [name]  # every test below at once (CI's way), each in a network namespace of its
+.venv/bin/python tests/run.py [-j N] [name]  # every test below, N at once, each in a network namespace of its
                                              # own (unshare -rn: fixed ports, hassmic's defaults, broadcasts); logs in
                                              # build/test-logs/, printed for those that fail; -l lists the names;
                                              # a failure under that load runs again alone (passing: flaky, a warning
-                                             # and <name>.first.log; --strict: no reruns)
+                                             # and <name>.first.log; --strict: no reruns, CI's way); --shard K/N the
+                                             # K-th of N packed by DURATIONS (keep it true: times.json), --unit K/N
 .venv/bin/python tests/fake_ha_esphome.py     # ESPHome native API, as Home Assistant: entities, settings, voice assistant,
                                              # replies, announcements (HTTP, HTTPS); the rest of the API in five parts
                                              # (shared setup tests/esphome_common.py), each with an Echo of its own:
 .venv/bin/python tests/fake_ha_esphome_timers.py   #   timers (ringing, the next running), encryption, clock and zone, noise
                                                    #   reduction, LEDs, light sensor
-.venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion
+.venv/bin/python tests/fake_ha_esphome_features.py #   sound detection (HASSMIC_FAKE_SOUND_WINDOW: 3 s windows), Wi-Fi motion,
+                                                   #   ultrasound motion (HASSMIC_FAKE_ULTRASOUND), Wi-Fi signal
+                                                   #   (HASSMIC_PROC_WIRELESS, HASSMIC_WIFIRSSI_MS), ambient temperature
+                                                   #   (HASSMIC_FAKE_AMBTEMP: a stand-in atsd, HASSMIC_AMBTEMP_TIMES), the
+                                                   #   audio jack (HASSMIC_FAKE_JACK: a stand-in switch)
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
@@ -77,6 +83,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # voices on another pitch; end of audio, not an abort; the gain left alone;
                                              # the next request after one (HASSMIC_FAKE_KEYWORD: SIGUSR1's wake word gets
                                              # a level, so its tail is looked for as on a device)
+.venv/bin/python tests/fake_ha_wake_sound.py  # the wake sound as a select: Off, On, Automatic (wakeauto.c: the sound only
+                                             # when nothing is said within 1 s of the word), runs judged by what HA got
 .venv/bin/python tests/fake_ha_wakealign.py   # the wake word's end by the aligner (wakealign/): the file per language spoken,
                                              # one too slow (HASSMIC_FAKE_ALIGN_SLOW) or busy goes by the level, the
                                              # speaker adaptation in use and saved (a German "Alexa", timed per loop)
@@ -187,6 +195,13 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # every CONNECT of both kinds against the other hosts, the whole log against
                                              # sentinels (never a sealed line), five plugins at once, one of 96 MB waiting
                                              # for its place (128 MB) and starting when others stop
+.venv/bin/python tests/fake_plugins_listen.py # net.listen, net.announce (issue #206; tests/plugins/testlisten.c, PEER
+                                             # test): the lines, refused types, the port, a device on the network
+                                             # answered, one outside it and the Echo itself never the plugin's, avahi's
+                                             # file (HASSMIC_MDNS_FILE's folder) written, renamed, withdrawn, swept, gone;
+                                             # net.ptp (tests/plugins/testptp.c): 319 and 320 heard and answered from,
+                                             # every refused send, free after it (the namespace's
+                                             # ip_unprivileged_port_start 319: tests/run.py LO_ADDRS)
 .venv/bin/python tests/fake_plugins_music.py  # phase 4 with a stand-in player (tests/plugins/testmusic.c, PEER test):
                                              # the install's lines, refusals of manifests, the plugin stream (rate, stereo,
                                              # level, HASSMIC_PLUG_MUSIC), ducking, button, "stop", HA's media player
@@ -285,7 +300,8 @@ tests/otatool_test.sh                         # scripts/otatool.py against the C
 ```
 
 `.venv` from `uv sync` (`pyproject.toml` + `uv.lock`; change a version, then `uv lock`). CI (`.github/workflows/build.yml`, DEVELOPMENT.md "CI and releases"): every model with
-`STUBS=1`, PC tests (`tests/run.py --skip unit`; `unit` and `ha_real_dropin.py` each in a job of its own), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
+`STUBS=1`, PC tests (job `prepare` builds `host-tests` (one object per file, `build/host/`) and hands `build/` and the test packages (`ci-root/`, cached per runner image) on as one artifact;
+eight `test` jobs run `tests/run.py -j 2 --strict --shard K/8`, two `unit` jobs `--unit K/2`, `ha_real_dropin.py` a job of its own; no reruns), then a push to `main` publishes `v<version>-beta` (prerelease), a push to `release` publishes
 `v<version>` (a beta only when some model's `scripts/content-id.sh` differs from the newest release's: no betas for CI or doc
 changes); version = commit time in UTC, `2026.10.02.091530` (`make version`; local builds add `+<commit id>`, CI
 passes `RELEASE=1` for the bare one), bundles `hassmic-<codename>.bundle(.sig)`
@@ -293,11 +309,13 @@ signed in the `release` job only (secret `RELEASE_SIGNING_KEY` of the GitHub env
 build jobs sign with a throwaway key) with the release key (base64 of `secrets/release.key`; public half `keys/release.pub`,
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
-own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The Echo Dot 5's release has a
-third file, `hassmic-cannoli-overlay.zip`: its layer for firebreak, which roots a Dot 5 with nothing to build and bakes
-the layer in (`scripts/overlay.py` from the bundle: the bundle's files, the release key's public half as
-`update.pub`, the Dot's SELinux chain with the mirror script; the release job holds its own to the build job's as the bundle's; cannoli's content ID hashes the
-layer; `tests/overlay_test.py`; `devices/cannoli/README.md`).  No key may be of small order
+own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models firebreak roots
+(device.conf `LAYER=1`: cannoli, brownie) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
+for firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
+the model from its device.conf's PRODUCT and LAYER=1, the bundle's files, the release key's public half as
+`update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
+script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
+`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/brownie/README.md`).  No key may be of small order
 (`src/include/edkey.h` `ed_key_weak`: the null signature verifies under it for every text; Monocypher's check is
 cofactored): the Makefile refuses one (`key_bad`, through `scripts/otatool.py` `weak()`, which also refuses every
 encoding `decode()` does not read: six Monocypher reads as small order; no python3: no key passes), and every place
@@ -437,7 +455,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `wake_sound_removal`, off by default; holds the audio from the sound until its echo has passed, then releases it at
   once), then `micdenoise.c` (RNNoise, settings page off/low/medium/high, off by default), then
   `micgain.c`: AGC on the mic audio sent to the pipeline (the stock
-  micAsr level is ~30 dB below what STT expects, and HA ignores the ESPHome audio settings); the wake word gets it raw.
+  micAsr level is ~30 dB below what STT expects; HA's own, from the ESPHome audio settings since 2026.12.0, are sent
+  neutral: `start()`); the wake word gets it raw.
   After a wake word the stream starts from the ring at the word's end: `wakealign.c` (issues #72, #79) aligns the word's
   phones (MFA's GMM-HMM, cut down per wake word and spoken language to `<word>-<locale>.wa` (microWakeWord: name slug),
   its GMMs in `<acoustic model>.was` shared by the words of that model, next to the binary or in `HASSMIC_WAKEALIGN`,
@@ -461,6 +480,24 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `kw_begin`/`kw_end` of the last detection; mww's begin is its end - 1 s); micend counts from the tail's end
   (`talker_from`); `core_transcript` drops a leading wake phrase ("Alexa, stop" = "stop"), and the wake word alone
   ends the run quietly as "nothing said" would have.
+  Home Assistant's wake word audio (2026.12): the voice assistant feature `WAKE_WORD_AUDIO` (1 << 7, local wake words
+  only, `proto_esphome.c` `va_features`), and while Home Assistant subscribed with that flag (`va_wake_audio`,
+  `proto->wake_audio_wanted`) every wake word run is `replay_whole`; its start waits for the word's end (`start_held`,
+  sent from the capture thread as `proto->start_wake(bytes)`: `wake_word_id` 6 and `wake_word_audio_bytes` 7 = the
+  replay up to `talker_from`, made whole 10 ms ahead; phrase, id and `kw_begin` as at `pipeline_start`: `held_phrase`,
+  `held_id`, `run_kw_begin`), and the lead-in goes after those bytes (`mic_out` `wake_split`, counted on what goes
+  out: earsup and RNNoise hold audio), so HA, which skips them ahead of its VAD and STT, gets lead-in + command.
+  `EV_WAKE_REJECTED` (13, HA's check refused the word): a quiet end, the "Wake word" event `rejected` (a type of
+  its own, appended to `core_wake_events`).  The setting
+  alone streams as before (aioesphomeapi passes the bytes only to such a subscriber).  Tests: `fake_ha_esphome.py`
+  (`wake_word_audio=True`), `fake_ha_esphome_buttons.py` (`rejected`).
+  `wakeauto.c` (setting `wake_sound` off/on/auto, issue #313; a switch until 2026-12-07, HA's entity now a select):
+  with auto a wake word's run starts without the sound (main.c `wake_sound_word`, armed in `pipeline_start`, started
+  in `mic_begin` from `talker_from`; `-w remote`: in `core_remote_wake`), `send_out` feeds it the level as heard, 80 ms
+  within 15 dB of the talker (or over the floor + 6 dB with the DNN VAD's yes) in the first `WAKEAUTO_WAIT_MS` = no
+  sound, else the sound then, the run going on, Home Assistant hearing silence while it is in the audio
+  (`wake_auto_quiet`: its echo passed HA's VAD as speech and the quiet after it ended the run); never ends or holds a run (Home Assistant's VAD waits 15 s for speech);
+  `wake_sound_drop` wherever a "stop" drops the wake sound.  Button, follow-ups: at once as "on".
   `micend.c` (setting `end_of_request`, experimental, off; issue #66): the request ends on a pause in the voice of
   whoever said the wake word (frames within 12/9/6 dB of the keyword's rms, unless Amazon's DNN VAD says 0,
   1.25/0.7/0.45 s), quieter voices neither keep it open nor lift the gain (`micgain` `talker_min_db`); `proto->end` =
@@ -542,7 +579,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
 - **Wake word arbitration (`arb.c`, `arb.h`)**: when several Echos hear the wake word, only the best one answers
   (stock's ESP, done on the LAN; the score is the front end's own wake word energy ratio, as stock reads it, in a
   thread of its own (`afe_thread`; the capture never waits on it, issue #77: `score_wait` claims once it is in or after
-  `AFE_WAIT_MS`, `afe_late` ends a reading left behind), and only when a round runs (`arb_rounds`); PC: `HASSMIC_FAKE_AFE`). UDP broadcast on 28930 (beacons at random 20-40 s, a member counts for 5 min: broadcasts get lost; for 40 s after a start or join the beacons carry F_HELLO and every member answers at once; a newcomer asks every 1.2 s for its first 5 s), shared network key; a member hands it to a newcomer (sealed to its X25519 key) only
+  `AFE_WAIT_MS`, `afe_late` ends a reading left behind), waited for only when a round runs (`arb_rounds`): without one (alone, arbitration off, Kiosk mode) `afe_beam` reads it all the same, not waited for, since only that reading makes libasp report the talker's beam for the ring (issue #22; not where `ring_follows_beam()` is 0: the Shows' band); PC: `HASSMIC_FAKE_AFE`). UDP broadcast on 28930 (beacons at random 20-40 s, a member counts for 5 min: broadcasts get lost; for 40 s after a start or join the beacons carry F_HELLO and every member answers at once; a newcomer asks every 1.2 s for its first 5 s), shared network key; a member hands it to a newcomer (sealed to its X25519 key) only
   when Home Assistant vouches for both: each Echo that may be waited for reports the tag `hassmic_<pub hex>` as scanned
   (event `esphome.tag_scanned`: HA fires device events without "perform actions"; `tag.<id>` has no area or device in
   it, unlike every entity id, which HA builds from area, parent device, device and entity name), the other reads
@@ -696,7 +733,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (`name=value`; the positional `state/settings` of older versions is read once and moved); arbitration, Sendspin and
   the equalizer stay where their module keeps them. Loaded in `main()` whatever the protocol. Changes from elsewhere
   reach HA through `proto->settings_changed`. Features (`feature` in the table: arbitration, sound, whisper, plugins (the "Plugin" event entity), Wi-Fi
-  motion, light sensor (Illuminance + auto level), wake word events (`wake_events`: the "Wake word" event entity,
+  motion, Wi-Fi signal (`wifirssi.c`: /proc/net/wireless's level as a diagnostic dBm sensor, off by default; the same
+  parser gives wifi.c's roaming row its signal, `HASSMIC_PROC_WIRELESS`; `HASSMIC_WIFIRSSI_MS=<poll>:<every>` for tests), audio jack (`jack.c`: MediaTek's accdet, the input device `ACCDET`,
+  else h2w, else `accdet_plugged`, as a plug binary sensor, every model with a jack, off by default; `HASSMIC_FAKE_JACK`), light sensor (Illuminance + auto level), wake word events (`wake_events`: the "Wake word" event entity,
   `core_wake_events`), request text (`request_text`: "Last heard"/"Last reply", cut to HA's 255 characters, `state_text`), Bluetooth proxy (no entities: `proto_esphome.c` `bt_proxy()` gates the device info's proxy fields and
   every proxy request), Bluetooth audio, Bluetooth speaker, Drop In, separate volumes): their entities are listed only while on (`proto_esphome.c` `listed()`,
   which also gates states); switching one closes the HA links (`proto->entities_changed`), HA re-lists on reconnect and
@@ -818,6 +857,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   a static binary in a sandbox.  `main.sh` starts hassmic as `plugrun -L -- runas ...` (`PLUGINS=0` in hassmic.conf:
   without): plugrun leaves a root launcher behind (init's child) and becomes runas; hassmic finds the socketpair as
   `HASSMIC_PLUGIN_FD` (`src/include/plugrun.h`: READY, SPAWN with three descriptors, SPAWNED/FAILED, KILL, EXITED,
+  from version 4 PTP/PTP_SOCKET: net.ptp's ports bound by root,
   and from version 2 USAGE/USED: a plugin's CPU time, which only root can read on Android (hidepid); `cpu_watch`
   asks, `cpu_used` decides, never for the wake engine's; versions only add messages, and hassmic sends an older
   launcher none it does not know).
@@ -959,8 +999,28 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   Phase 2 (2026-11-21): capabilities `files`, `wake`, `storage`, `log.read`, `net.server`; phase 4 (same day) adds
   `state`, `net.udp`, `net.discover`, `audio.music`, `audio.volume`, `ha.entities`, `ha.actions` (below); phase 5
   `call`; phase 6 `request.audio`, `request.text` (below); then `net.lan`, `net.internet`, `log.read.full` (below),
-  `button` and an entity's `"page"` (below): every capability of 3.3's table, each a scope at version 1 (a name
-  the build does not know refuses the manifest; the index's `SCOPES` the same table).
+  `button` and an entity's `"page"` (below); 2026-12-08 `net.listen`, `net.announce`, `net.ptp` (below): every capability of
+  3.3's table, each a scope at version 1 (a name the build does not know refuses the manifest; the index's `SCOPES`
+  the same table).
+  `net.listen` (count) and `net.announce` (`[{type, listen|udp}]`; docs/plugins.md 4.6 "As built", issue #206):
+  `LISTEN` -> the broker's own listener on a TCP port of `ps_tcp_ports` (`state/plugins/<id>/tcp_ports`, 28940-28999,
+  a space apart from UDP's), polled in the broker's loop, `accept_ready` (`ACCEPT_PER_SEC`, the source private or
+  link-local and not the Echo's own, else closed) -> `ACCEPTED` with the socket, no copy kept; `private_only`'s filter
+  where the kernel takes it (a PC's 7.3 refuses it on TCP without `CAP_NET_ADMIN`: `EPERM`, gone on without it).
+  `ANNOUNCE` (name, TXT items; `ANNOUNCE_PER_SEC`, the entry's port open) -> `mdns_flush` on the broker's thread writes
+  `hassmic-plugin-<id>-<entry>.service` beside hassmic's own (`HASSMIC_MDNS_FILE`'s folder; `xml_text`), taken away
+  at WITHDRAW, the end, and by `mdns_sweep` at start; types the Echo or Home Assistant announce refused
+  (`ps_mdns_type_ok`, the index's the same).
+  `net.ptp` (parameterless; docs/plugins.md 4.6 "As built", net.ptp): AirPlay 2's clock on PTP's own ports.
+  `PTP_OPEN { port }` (319 or 320) -> `ptp_message` binds a plain UDP socket there (no `SO_REUSEADDR`: another's is
+  `BUSY`; `private_only`) and answers `PTP_OPENED` with a copy, the broker keeps its own; `PTP_SEND { from, address,
+  port, data }` out of it to `udp_dest_ok`'s addresses at 319 or 320 only, `PTP_SEND_PER_SEC` 20.  hassmic may not
+  bind below 1024 on an Echo (`runas -r` makes its exec a set-id one: no ambient capability survives, measured on the
+  Dot 4), so `ptp_own` tries and then root's launcher is asked (`PLUGRUN_PTP` with a number of hassmic's ->
+  `PLUGRUN_PTP_SOCKET` with the socket, launcher version 4: bound in hassmic's SELinux context, `sockcreate`, none
+  where that label cannot be set); never waited for: `ptp_ask[]`, one a port, answered by the broker loop's
+  `launcher_read` (`ptp_answer`) or FAILED by `ptp_timers` after `PTP_ASK_MS` 2 s; `HASSMIC_PTP_PORTS=<event>:<general>`,
+  `HASSMIC_PTP_SELF=0` (the launcher's way only) for tests.
   Places (`plugin.c` "Places"): `RUN_MAX` = the launcher's `PLUGRUN_SLOTS` (8, users 6900+slot, `lockdown.sh`
   `PLUGIN_SLOTS`), and the running ones' `memory_mb` (the launcher's RLIMIT_AS, 32 when left out) within `run_mem`
   (`RUN_MEM_MB` 128, a quarter of `/proc/meminfo`'s MemTotal rounded up to the next 128 MB where less, `run_mem_of`):
@@ -1393,7 +1453,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   serials, `clock_synced()` (anyone's) for the rest.  `/api/state` `clock` (`warn` 2 min after start without a time:
   app.js `clockCallout` on every page), System card Time.  `HASSMIC_NTP_PORT`, `HASSMIC_CLOCK_FROM` (a file as root's
   property), `HASSMIC_CLOCK_GRACE_MS` for tests.
-  Time zone: GetTimeResponse field 2 (a POSIX TZ string, aioesphomeapi's `timezone.py`; HA keeps the name) ->
+  Time zone: GetTimeResponse field 2 (a POSIX TZ string, aioesphomeapi's `timezone.py`; HA keeps the name; deprecated
+  by ESPHome 2026.9 for field 3, ParsedTimezone, the same rule as numbers without names, which aioesphomeapi sends
+  beside it: taken only where field 2 is missing, `proto_esphome.c` `parsed_tz` -> `tz_posix` (numeric names) and
+  `tz_lookup` with `names` 0, by `tz_parse`/`tz_rule_eq`, posix_tz.py's port, held to it by `tests/unit/tz_ref.py`;
+  field 2 too where no zone has its text: Ireland's IST-1GMT0 is the Echos' GMT0IST, `tz_rule_eq` takes it swapped) ->
   `clock_zone_from_ha` (with `core_lock` held: hands the rule to a thread of its own, `zone_thread`) -> `tz.c` `tz_lookup`: a zone of bionic's one-file `tzdata` whose TZif footer is that rule (a
   country's first by area, then zone.tab order: the country of Home Assistant's home, `zone.home`'s latitude/longitude
   subscribed on keyed links (`proto_esphome.c` `home_subscribe`, no permission needed; `clock_home`; 0,0 = never set)
@@ -1592,7 +1656,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `DAC Playback Volume` = AMP_LEVEL, stock 16 of 0..20 in 0.5 dB steps (`speaker_gain_steps` 2), so +2 dB at most:
   `spkgain_max()`/`settings_max()` give the page the control's top; Show 5: the RT5616's line out `OUT Playback Volume`,
   stock 29 = -3 dB of 0..39 in 1.5 dB steps, `speaker_gain_steps` 2 per `speaker_gain_db` 3, a whole dB takes the
-  nearest step; Dot 5: the MAX98396's `Speaker Volume A`, stock 10 = +14 dB of +4..+21, offered to 16), written by
+  nearest step; Dot 5: the MAX98396's `Speaker Volume A`, stock 10 = +14 dB of +4..+21, offered to 16; Dot 4: that amplifier (stock 11)
+  or, by board, a TAS5805M's digital volume, `speaker_gain_alt` as cronos'), written by
   hassmic itself (group audio). The Dot 2's
   HAL writes stock at every mixer start (and per its XML on a jack change; the Dot 3's never writes it): a thread on the
   card's control events writes ours back when it sees stock, and leaves other values (the jack's 11) alone.
@@ -1766,6 +1831,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   LEDs that changed, all again after the Echo's own pattern or a fight, `leds_forget`; the supply "1"/"0" as the ring
   goes lit or dark), the level the HAL's `global_current`; `LED_FRAME` a list with globs (main.sh `led_frame`);
   `HASSMIC_FAKE_RING_LEDS`, `tests/unit/ringlive_leds_test.c`.  From the firmware, not run yet.
+  The Echo Dot 4 (brownie) the same way on one of three drivers, by board (`board.ring_led_chips`: lp5036,
+  is31fl3246, aw21036, stock HAL's order; `ring_led_color` with a `%s` before its `%d`): `ringlive_chip` takes the
+  first whose LED 0 is there, `ringlive_table` that driver's `rgbTable` (an object per driver there); no ledhven.
   An update stops the animation it replaces (measured), so libhmled.so wraps ledcontroller's
   `aceLedMgr_startAnimationWithConfig`/`stopAnimation`/`stopAllAnimations` (preloaded: its HAL's PLT calls land there)
   and keeps `hassmic_live` as a pair with `hassmic_live_b`: a frame into the one not showing, started with
@@ -1866,19 +1934,23 @@ stock behaviour. `scripts/device/` holds on-device helpers (`lockdown.sh` firewa
 Firewall invariant: Amazon's daemons may only reach local addresses; hassmic itself may reach any address (it fetches
 TTS/media URLs from HA/MA). `otad`/`ace_otad` (firmware updates) must never get out. Inbound TCP and UDP are only admitted on
 16384–32767, so every listening port (26053 ESPHome, 16700 Wyoming, 28928 Sendspin, 28929 OTA, 28931 settings page, UDP 28930 arbitration)
-must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
+must stay in that range (UDP 28932 Drop In too; TCP 28933 the border router's REST, 28934 the radio, 28935 the Zigbee coordinator, radio.c; UDP 28936 TREL, 28937 the border agent, 28938 its ephemeral key: otbr-agent's own, otbr-build.sh, admitted over IPv6 by lockdown.sh while radio=thread).  NAT64 (`thread_nat64`): main.sh `radio_nat64`, a MASQUERADE for 192.168.255.0/24 and IPv4 forwarding, only while on, cleared at every radio_watch start. Exceptions: UDP 319 and 320 (PTP's, net.ptp: from private and link-local sources, `IN_PTP`/`PTP_OK`), UDP 2330 (Kiosk Satellite's fixed port), which `lockdown.sh` admits only while
 `state/config` says `arbitration_mode=kiosk` (`kiosk_state`), and, where device.conf has `KIOSK_PACKAGE` (and the board `kiosk`, for the settings), the app's own TCP 2324 and 6053 from private addresses while it is installed, and with `kiosk_dlna` on its DLNA renderer (`kiosk_dlna` in `lockdown.sh`: the TCP port of the app's own setting `flutter.ks.dlna.port`, read through `runas` as its user, while its uid listens there per `/proc/net/tcp*`; UDP 1900 to 239.255.255.250 only while its uid alone holds 1900; issue #109); its uid may also reach the internet unless `kiosk_internet` is off (`KSUID`). Ping (ICMP echo request) is admitted from the private
 and link-local ranges of `LOCAL4` only. A stock rule hassmic comes to depend on (INPUT or OUTPUT) goes into `keep`, worded as `iptables -S`
 prints it. Plugins' users (6900–6907, `PLUGIN_UID`/`PLUGIN_SLOTS`) get nothing out at all: one DROP rule a user, first in `hassmic_out`
 after adbd's and before `-o lo`; a plugin's sockets are hassmic's (plain = local only, `net_socket` = anywhere, for the server the owner entered).
-Plugins' own UDP ports (28940–28999, `PLUGIN_PORTS`, plugin_store.h `PS_PORT_FIRST/LAST`; net.udp, net.discover) are
-admitted from the private and link-local ranges only: chain `hassmic_in` (`rules_in`: `KSRC` RETURN, then DROP),
-jumped from INPUT's second rule (`IN_JUMP`, Wi-Fi interface), checked by `wrong()` as the rest; each socket's own
-locked BPF filter holds the same where the chain is missing (the PC).  What comes in from a plugin's port and the
+Plugins' own UDP and TCP ports (28940–28999, `PLUGIN_PORTS`, plugin_store.h `PS_PORT_FIRST/LAST`; net.udp, net.discover,
+net.listen) are admitted from the private and link-local ranges only: chain `hassmic_in` (`rules_in`: `KSRC` RETURN,
+then DROP), jumped from INPUT's second rule for UDP (`IN_JUMP`) and third for TCP (`IN_TCP`), Wi-Fi interface,
+checked by `wrong()` as the rest; each socket's own
+locked BPF filter holds the same where the chain is missing (the PC).  PTP's UDP 319 and 320 (net.ptp, hassmic's own
+sockets for a plugin) the same, jumped to `hassmic_in` after them (`IN_PTP`) and accepted right after (`PTP_OK`, only
+put in where the jump went in): no stock rule admits a port below 16384.  What comes in from a plugin's port and the
 Echo's own address (a broadcast the kernel hands back to the Echo's own sockets) is dropped by chain `hassmic_self`
 (`rules_self`: `-s <address>/32 -j DROP` for every address of the Echo's own, `own4`: `/proc/net/fib_trie`'s "/32 host
 LOCAL" entries but loopback's (no `ip` on the Dots, no `xt_addrtype` in any model's kernel), read at every look), jumped from INPUT's first rule (`SELF_JUMP`,
-`--sport 28940:28999`), checked by `wrong()` (both jumps the first two of INPUT, in that order).
+`--sport 28940:28999`), checked by `wrong()` (the three jumps the first three of INPUT, in that order, then
+`IN_PTP` and `PTP_OK`).
 
 `tools/speechcorpus/` makes a speech corpus of OmniVoice's designed voices into `testdata/corpus/` (Git LFS, CC BY-NC: its README;
 DEVELOPMENT.md "Speech corpus"): checked by STT, words timed by MFA; look there before making speech for a test.

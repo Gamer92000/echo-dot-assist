@@ -34,7 +34,7 @@ $W select_network $N
 # connected, or why not: the script used to end the same either way, and an Echo with a mistyped name sat in SCANNING
 # while setup went on (forum, 2026-10-10)
 i=0; while [ $i -lt ${WIFI_JOIN_SECS:-20} ]; do $W status | grep -q "^wpa_state=COMPLETED" && break; sleep 1; i=$((i + 1)); done
-$W status | grep -E "^(wpa_state|ssid|ip_address)"
+$W status | grep -E "^(wpa_state|ssid)"
 S=$($W status | grep "^wpa_state=" | cut -d= -f2)
 if [ "$S" != COMPLETED ]; then
     # What the network asks for, read as wifi.c reads it: SAE without PSK is WPA3 only, and the key_mgmt above is WPA-PSK
@@ -61,5 +61,26 @@ fi
 # On it: the networks saved before go (the same name with an older password too), then it is saved
 for i in $IDS; do [ "$($W get_network $i disabled | tail -1)" = 2 ] || $W remove_network $i >/dev/null; done
 $W save_config | grep -q OK || echo "warning: on \"$SSID\", but wpa_supplicant.conf could not be written: a reboot goes back"
-# DHCP is normally started by Amazon's netmgrd once the link is up; fall back to the init service.
-ifconfig wlan0 | grep -q "inet addr" || { start dhcpcd-wlan0; sleep 5; ifconfig wlan0 | grep "inet addr"; }
+# A fresh lease, as wifi.sh's lease() and dhcp_off() get one (their comment has the measurements; that script is not on
+# the Echo before the install, this one is): init's dhcpcd-wlan0 runs with -K, so on another network it keeps the old
+# network's lease, and the address the old one left made the fallback here skip DHCP altogether: laser, 2026-12-05
+# (PR #311), from 10.0.3.0/24 to 10.0.2.0/24, the old address and gateway stayed on wlan0 until a reboot.  init stops
+# a service with SIGKILL, which leaves its address behind: it goes before dhcpcd is started anew.  On the same
+# network the new dhcpcd has its lease back within milliseconds.
+for sv in dhcpcd-wlan0 dhcpcd-static; do
+    [ -n "$(getprop init.svc.$sv 2>/dev/null)" ] || continue
+    [ "$(getprop init.svc.$sv 2>/dev/null)" = stopped ] && continue
+    stop $sv
+    k=0; while [ $k -lt 5 ] && [ "$(getprop init.svc.$sv 2>/dev/null)" != stopped ]; do sleep 1; k=$((k + 1)); done
+done
+k=0; while [ $k -lt 4 ] && [ -n "$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')" ]; do ifconfig wlan0 0.0.0.0; k=$((k + 1)); done
+# the lease counts once dhcpcd's hook wrote the result again (a model without the property: the address alone)
+setprop dhcp.wlan0.result hassmic 2>/dev/null
+start dhcpcd-wlan0
+k=0; while [ $k -lt ${WIFI_ADDR_SECS:-15} ]; do
+    ip=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
+    res=$(getprop dhcp.wlan0.result 2>/dev/null)
+    [ -n "$ip" ] && { [ -z "$res" ] || [ "$res" = ok ]; } && break
+    sleep 1; k=$((k + 1))
+done
+ifconfig wlan0 | grep "inet addr" || echo "warning: on \"$SSID\", but no address from its DHCP server after ${WIFI_ADDR_SECS:-15} s"

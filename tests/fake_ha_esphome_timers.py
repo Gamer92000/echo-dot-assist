@@ -151,7 +151,8 @@ async def main(e):
     check(ringing() == (False, "") and time.monotonic() - t0 < 3, f"rings out after the ring time: {time.monotonic() - t0:.1f} s")
     page.set(timer_ring=60)
 
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    # cleared first: still set from the run before, the wait returned at once and the error reached an idle Echo (CI)
+    started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "nothing heard"})
     await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
@@ -218,7 +219,17 @@ async def main(e):
     check(info.api_encryption_supported and info.api_encryption_provisionable, "device info: encryption supported and provisionable")
     check("api_encryption_supported=Noise_NNpsk0" in open(mdns).read() and "api_encryption=" not in open(mdns).read(), "mDNS without a key: api_encryption_supported only")
     key = base64.b64encode(os.urandom(32))
+    check(page.state().get("ha_key") == {"keyed": 0, "refused": False}, f"page: no key, nothing refused: {page.state().get('ha_key')}")
+    # Home Assistant before 2026.8 sends the key over its plaintext link (issue #310): refused, and the page says so,
+    # but only for a link of Home Assistant's (subscribed to states), not for anyone who connects and asks
+    other = APIClient("127.0.0.1", PORT, None); await asyncio.wait_for(other.connect(login=True), 5)
+    check(await asyncio.wait_for(other.noise_encryption_set_key(key), 5) is False and page.state()["ha_key"]["refused"] is False,
+          "a plaintext key from a link that never subscribed: refused, not Home Assistant's")
+    await other.disconnect()
     check(await asyncio.wait_for(cli.noise_encryption_set_key(key), 5) is False, "key refused over plaintext")
+    check(page.state()["ha_key"] == {"keyed": 0, "refused": True}, f"page: Home Assistant's plaintext key refused: {page.state()['ha_key']}")
+    await until(lambda: "Home Assistant before 2026.8" in echo_log(), 3)
+    check(echo_log().count("Home Assistant before 2026.8 sends the key that way") == 2, "log: names Home Assistant before 2026.8, once for each of the two links")
     try:
         bad = APIClient("127.0.0.1", PORT, None, noise_psk=base64.b64encode(os.urandom(32)).decode()); await asyncio.wait_for(bad.connect(), 5); ok = False
     except InvalidEncryptionKeyAPIError as e: ok = e.received_name == "echo-dot"
@@ -232,6 +243,7 @@ async def main(e):
     check(open(os.path.join(state, "api_key")).read().strip() == key.decode() and oct(os.stat(os.path.join(state, "api_key")).st_mode & 0o777) == "0o600",
           "key stored in state/api_key, mode 600")
     check("api_encryption=Noise_NNpsk0" in open(mdns).read(), "mDNS service file rewritten: api_encryption")
+    check(page.state()["ha_key"] == {"keyed": 1, "refused": False}, f"page: keyed, the warning gone: {page.state()['ha_key']}")
     try: await asyncio.wait_for(cli.device_info(), 3); ok = False
     except Exception: ok = True
     check(ok, "the plaintext connection from before is closed on its next request")
@@ -311,6 +323,25 @@ async def main(e):
     move("50.9375", "6.9603")
     await until(lambda: read("zone") == "Europe/Berlin home DE DE -\n", 3)
     check(read("zone") == "Europe/Berlin home DE DE -\n", f"the location back: its country's zone: {read('zone')!r}")
+    # a Home Assistant that sends the zone as numbers alone (GetTimeResponse field 3, ParsedTimezone; ESPHome 2026.9
+    # deprecated field 2, the text): London's rule, without its names GMT/BST also Lisbon's and the Canaries'; the
+    # home's DE has no zone of it, the Wi-Fi's GB does.  aioesphomeapi sends both, so the message is made here and sent
+    # on the keyed link as an answer of its own (hassmic asks again only on a subscription or 6 h on: none crosses it)
+    from aioesphomeapi.api_pb2 import GetTimeResponse, ParsedTimezone, DSTRule
+    from aioesphomeapi.posix_tz import parse_posix_tz
+    open(os.path.join(state, "country"), "w").write("GB\n")
+    pz = parse_posix_tz("GMT0BST,M3.5.0/1,M10.5.0")
+    rule = lambda r: DSTRule(time_seconds=r.time_seconds, day=r.day, type=int(r.type), month=r.month, week=r.week, day_of_week=r.day_of_week)
+    msg = GetTimeResponse(epoch_seconds=int(time.time()), parsed_timezone=ParsedTimezone(std_offset_seconds=pz.std_offset_seconds,
+                          dst_offset_seconds=pz.dst_offset_seconds, dst_start=rule(pz.dst_start), dst_end=rule(pz.dst_end)))
+    enc._connection.send_messages((msg,))
+    # both files: hassmic writes state/zone, then state/timezone (clock.c), and the second came late under load (CI)
+    await until(lambda: read("zone").startswith("Europe/London ") and read("timezone") == "Europe/London\n", 5)
+    check(read("timezone") == "Europe/London\n" and read("zone") == "Europe/London wifi GB DE GB\n",
+          f"field 3 alone: its numbers matched, the Wi-Fi's GB tells London from Lisbon: {read('timezone')!r} {read('zone')!r}")
+    await until(lambda: "time zone: Home Assistant's, Europe/London (<+00>0<+01>-1,M3.5.0/1,M10.5.0)" in echo_log(), 5)
+    check("time zone: Home Assistant's, Europe/London (<+00>0<+01>-1,M3.5.0/1,M10.5.0)" in echo_log(), "the log gives the rule as made of the numbers")
+    open(os.path.join(state, "country"), "w").write("")
     started.clear(); mic.clear()
     enc.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio, handle_announcement_finished=handle_finished)
     await sync(enc); proc.send_signal(signal.SIGUSR1)

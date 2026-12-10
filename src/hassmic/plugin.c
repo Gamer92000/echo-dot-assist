@@ -50,6 +50,7 @@
 #include "musiclight.h"
 #include "resample.h"
 #include "settings.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -157,7 +158,8 @@ static int run_mem_of(long kb)
  * connect is a name looked up and a server asked: thirty a minute is a plugin that reconnects every two seconds,
  * which no forwarder needs */
 /* a net capability: NET tells the plugin the Echo's address (SIP and SlimProto put it into their messages) */
-#define NET_CAPS      (PM_CAPBIT(PM_CAP_NET_SERVER) | PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_INTERNET) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER))
+#define NET_CAPS      (PM_CAPBIT(PM_CAP_NET_SERVER) | PM_CAPBIT(PM_CAP_NET_LAN) | PM_CAPBIT(PM_CAP_NET_INTERNET) | PM_CAPBIT(PM_CAP_NET_UDP) | PM_CAPBIT(PM_CAP_NET_DISCOVER) \
+                       | PM_CAPBIT(PM_CAP_NET_LISTEN))
 #define NET_PENDING   2
 #define NET_MINUTE    30
 /* A request refused for what a plugin may not do (a CONNECT elsewhere): one line in the log at most this often, the
@@ -178,6 +180,22 @@ static int run_mem_of(long kb)
 #define VOL_SAY_MS    10000             /* "sets the volume" in the log: once in this, the rest counted */
 #define SEND_PER_SEC  50
 #define PEER_PER_SEC  1                 /* UDP_PEER: a new peer a second (two at once) */
+/* net.listen: connections handed to a plugin, ten a second (twenty at once): a person's phone opens one or two (an
+ * AirPlay sender: RTSP, then its control and timing over UDP), and what is more is a scan of the port, which must not
+ * cost the broker's thread a getifaddrs and a send each.  What is over waits in the listening socket's queue
+ * (LISTEN_BACKLOG), which the broker leaves unread until the bucket has one again (accept_held); what does not fit
+ * there the kernel holds back (the sender's SYN goes unanswered and is sent again) */
+#define ACCEPT_PER_SEC 10
+#define LISTEN_BACKLOG 8
+#define ACCEPT_HOLD_MS 100
+#define ACCEPT_REST_MS 1000          /* after an accept that failed for want of a descriptor or memory (accept_ready) */
+/* net.ptp: PTP_SEND twenty a second.  AirPlay 2's clock (nqptp) sends only its "awakening" Announce pairs to each
+ * clock it hears, a few a minute; what is more is no clock's */
+#define PTP_SEND_PER_SEC 20
+/* net.announce: five announcements at once, then one every ten seconds: each is an avahi service file written (/data
+ * is flash) and avahi announcing anew to every device; AirPlay's TXT changes with its state, a few times a session */
+#define ANNOUNCE_PER_SEC 0.1
+#define ANNOUNCE_BURST 5
 /* button: the buttons' presses and holds a plugin hears, 5 a second (ten at once): a person presses a key about as
  * fast as that, a volume key held does not repeat (buttons.c: one press, one hold), and what is more is no person's
  * (a key that bounces, an event device gone wrong), which must not keep a plugin's queue full */
@@ -309,6 +327,19 @@ struct plug {
     int udp[PS_UDP_MAX + 1], udp_open[PS_UDP_MAX + 1], udp_kind[PS_UDP_MAX + 1]; unsigned short udp_port[PS_UDP_MAX + 1];
     /* proposals (4.3): one per row at a time, shown on the card until the owner takes or drops it */
     struct { char setting[33], value[16]; long long at; int live; } prop[PS_NET];
+    /* net.listen: the listening sockets by entry (the broker's: it accepts, a plugin has no accept), their ports; the
+     * connections passed on (ACCEPT_PER_SEC), until when the sockets are not polled (the bucket empty), when a
+     * connection hassmic closed was last said in the log, the connections it had (over its restarts, for the card) */
+    int lis[PS_LISTEN_MAX], lis_open[PS_LISTEN_MAX]; unsigned short lis_port[PS_LISTEN_MAX];
+    struct bucket r_accept; long long accept_held, lis_said; long long lis_conns;
+    /* net.announce: what each entry announces as the plugin said it (gen: new with every ANNOUNCE, 0 none): its type
+     * and port (the manifest's, and the plugin's own port the entry names), the instance name, the TXT record's items
+     * each ended by a NUL.  The broker's thread writes it into an avahi service file of its own (mdns_flush) */
+    struct { unsigned gen; char type[PS_MDNS_TYPE], name[64], txt[PM_ANNOUNCE_TXT_MAX]; size_t txtn; unsigned short port; } ann[PS_ANNOUNCE];
+    struct bucket r_ann;
+    /* net.ptp: the broker's copy of the sockets on 319 and 320 (ptp_open: there is one); the kernel holds each port to
+     * one socket, so another plugin's PTP_OPEN is BUSY for as long as this one runs */
+    int ptp[2], ptp_open[2], ptp_said; struct bucket r_ptp;
     /* ha.entities: the states it said, by the manifest's order (ent_have: a bit each), and which the core has not
      * been told of yet (the broker's loop tells it, without bl) */
     char ent[PS_ENTITIES][256]; uint32_t ent_have, ent_dirty;
@@ -1081,6 +1112,14 @@ static void stop(struct plug *p, const char *why)
  * 30 s, then every 5 minutes, and switched off after five crashes in ten minutes, unless it is the wake word engine:
  * an Echo that stops listening for its wake word until someone finds the page is the worse fault */
 static void log_lines(struct plug *p, const char *d, size_t n);
+/* PTP's port K asked of root's launcher (PLUGRUN_PTP) and not answered yet: one ask a port at a time, answered by
+ * the broker's loop (ptp_answer, the launcher's socket read with its descriptor) or, after PTP_ASK_MS, by timers()
+ * (FAILED).  The broker's thread never waits for it: a launcher that does not answer holds up nothing but that
+ * port's next ask (BUSY meanwhile).  The number in c is hassmic's, echoed: a late answer is no later ask's.  bl */
+#define PTP_ASK_MS 2000
+static struct { int on; struct plug *p; unsigned gen; uint32_t id, seq; long long at; } ptp_ask[2];
+static uint32_t ptp_seq;
+
 static void exited(struct plug *p, const char *how, int crashed)
 {
     long long now = now_ms(); int recent = 0;
@@ -1097,6 +1136,12 @@ static void exited(struct plug *p, const char *how, int crashed)
     mstream_end(p);
     if (!p->ms && lane_mine(p)) atomic_store(&lane_of[p->lane], -1);
     for (int h = 0; h <= PS_UDP_MAX; h++) if (p->udp_open[h]) { close(p->udp[h]); p->udp_open[h] = 0; }
+    /* net.listen's sockets close (what waited in their queues is refused), net.announce's announcements end with the
+     * process (mdns_flush takes the files away: it was the only one there to answer) */
+    for (int e = 0; e < PS_LISTEN_MAX; e++) if (p->lis_open[e]) { close(p->lis[e]); p->lis_open[e] = 0; }
+    for (int e = 0; e < PS_ANNOUNCE; e++) p->ann[e].gen = 0;
+    for (int k = 0; k < 2; k++) if (p->ptp_open[k]) { close(p->ptp[k]); p->ptp_open[k] = 0; }
+    for (int k = 0; k < 2; k++) if (ptp_ask[k].on && ptp_ask[k].p == p) ptp_ask[k].on = 0;      /* (its answer: another number's now, closed) */
     p->ent_dirty |= p->ent_have; p->ent_have = 0;
     if (p->check.active && !p->check.done) { p->check.done = 1; p->check.ok = -1; }
     p->state = P_DEAD; p->next_start = 0;
@@ -1232,7 +1277,8 @@ static int is_request(uint16_t type)
     return type == PM_FILE_OPEN || type == PM_STORE_GET || type == PM_STORE_PUT || type == PM_STORE_DEL || type == PM_LOG_FOLLOW || type == PM_CONNECT
            || type == PM_UDP_OPEN || type == PM_UDP_PEER || type == PM_SENDTO || type == PM_BROADCAST || type == PM_PROPOSE || type == PM_MUSIC_OPEN
            || type == PM_MUSIC_STATE || type == PM_MUSIC_CLOSE || type == PM_VOLUME_SET || type == PM_ENTITY_STATE || type == PM_EVENT
-           || type == PM_CALL_INCOMING || type == PM_CALL_OUT || type == PM_CALL_RINGING_THERE || type == PM_CALL_LIVE || type == PM_CALL_END;
+           || type == PM_CALL_INCOMING || type == PM_CALL_OUT || type == PM_CALL_RINGING_THERE || type == PM_CALL_LIVE || type == PM_CALL_END
+           || type == PM_LISTEN || type == PM_ANNOUNCE || type == PM_WITHDRAW || type == PM_PTP_OPEN || type == PM_PTP_SEND;
 }
 
 /* ps_lock held by the caller, bl not (the order: ps_lock, then bl): whether process GEN of entry P may touch the
@@ -1254,6 +1300,8 @@ static int store_mine(struct plug *p, unsigned gen, const char *id)
 static void store_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen);
 static void connect_message(int i, struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen);
 static void udp_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen);
+static void listen_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen);
+static void ptp_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen);
 static void music_open_message(int i, struct plug *p, const struct pm_hdr *h, const uint8_t *body, size_t blen);
 static void entity_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen);
 static void call_message(int i, struct plug *p, const struct pm_hdr *h, const uint8_t *body, size_t blen);
@@ -1501,6 +1549,8 @@ static void message(int i, const uint8_t *pkt, size_t len)
         break; }
     case PM_CONNECT: connect_message(i, p, id, &h, body, blen); return;
     case PM_UDP_OPEN: case PM_UDP_PEER: case PM_SENDTO: case PM_BROADCAST: case PM_PROPOSE: udp_message(p, id, &h, body, blen); return;
+    case PM_LISTEN: case PM_ANNOUNCE: case PM_WITHDRAW: listen_message(p, id, &h, body, blen); return;
+    case PM_PTP_OPEN: case PM_PTP_SEND: ptp_message(p, id, &h, body, blen); return;
     case PM_ENTITY_STATE: case PM_EVENT: entity_message(p, id, &h, body, blen); return;
     case PM_MUSIC_OPEN: music_open_message(i, p, &h, body, blen); return;
     case PM_CALL_INCOMING: case PM_CALL_OUT: case PM_CALL_RINGING_THERE: case PM_CALL_LIVE: case PM_CALL_END: call_message(i, p, &h, body, blen); return;
@@ -2402,6 +2452,411 @@ static void udp_message(struct plug *p, const char *id, const struct pm_hdr *h, 
         return; }
     }
     pthread_mutex_unlock(&bl);
+}
+
+/* ---------------------------------------------------------------- net.listen, net.announce (4.6) */
+
+static void bwake_poke(void);
+static unsigned ann_gen;                /* bl: an announcement's generation, never 0, never one before */
+
+/* one of the Echo's own IPv4 addresses (a connection from it is a process of the Echo's own: Amazon's daemons, adbd;
+ * no plugin reaches one, plugin_net.c refuses it) */
+static int echo_own(uint32_t a)
+{
+    struct ifaddrs *ifa, *i; int own = 0;
+    if (getifaddrs(&ifa)) return 1;                         /* (cannot tell: as the Echo's, refused) */
+    for (i = ifa; i; i = i->ifa_next)
+        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && ntohl(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr) == a) own = 1;
+    freeifaddrs(ifa);
+    return own;
+}
+
+/* An item of an announcement's TXT record (RFC 6763 6.4): key=value or key alone, the key 1 to 32 printable ASCII
+ * characters but "=" and space, the value UTF-8 without control characters: what avahi's service file carries as
+ * text (XML has no place for a control character) and what devices show.  A name the same without the key's rule */
+static int ann_text_ok(const char *t, size_t n)
+{
+    if (!n || !ps_utf8_ok(t, n)) return 0;
+    for (size_t i = 0; i < n; i++) {
+        const unsigned char *u = (const unsigned char *)t + i;
+        if (*u < 0x20 || *u == 0x7f) return 0;
+        /* U+FFFE and U+FFFF are UTF-8 but no XML character: avahi's parser (expat) refuses the whole file, and
+         * the plugin would have been told OK for an announcement that never goes out */
+        if (i + 2 < n && u[0] == 0xef && u[1] == 0xbf && (u[2] == 0xbe || u[2] == 0xbf)) return 0;
+    }
+    return 1;
+}
+static int ann_item_ok(const char *t, size_t n)
+{
+    size_t k = 0;
+    if (!ann_text_ok(t, n)) return 0;
+    while (k < n && t[k] != '=') { if (t[k] <= ' ' || t[k] > '~') return 0; k++; }
+    return k >= 1 && k <= 32;
+}
+
+/* LISTEN, ANNOUNCE, WITHDRAW.  bl held on entry, let go here */
+static void listen_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen)
+{
+    long long now = now_ms(); unsigned gen = p->gen; const struct ps_plugin *sp;
+    if (p->state != P_RUN) { send_err(p, h->id, PM_ERR_BAD); pthread_mutex_unlock(&bl); return; }
+    switch (h->type) {
+    case PM_LISTEN: {
+        struct pm_listen m; int n = -2, fd = -1, one = 1, filt = 1; unsigned short ports[PS_LISTEN_MAX]; struct sockaddr_in a; char why[80] = "";
+        pm_get_listen(body, blen, &m);
+        if (!(p->caps & PM_CAPBIT(PM_CAP_NET_LISTEN)) || m.entry >= PS_LISTEN_MAX) { send_err(p, h->id, PM_ERR_DENIED); p->dropped++; break; }
+        if (p->lis_open[m.entry]) { send_err(p, h->id, PM_ERR_BUSY); break; }
+        pthread_mutex_unlock(&bl);
+        /* the port from the store (its file: the same at every start), under its lock */
+        ps_lock();
+        sp = ps_find(id);
+        if (sp && store_mine(p, gen, id) && m.entry < sp->m.listen_ports) n = ps_tcp_ports(id, sp->m.listen_ports, ports);
+        ps_unlock();
+        memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (n >= 0) {
+            a.sin_port = htons(ports[m.entry]);
+            /* A plain socket behind three walls: the firewall's chain admits private senders only (lockdown.sh
+             * hassmic_in), the same filter as net.udp's on it (a SYN from elsewhere is dropped, and each connection
+             * inherits it, locked), and the broker's look at each connection's source (accept_ready), which holds
+             * whatever the other two do.  The filter where the kernel takes it: Linux 7.3 on a PC refuses one on a TCP
+             * socket to a process without CAP_NET_ADMIN over its network namespace (EPERM, also in tests/run.py's
+             * namespaces; the Echos' kernels, 3.18 to 5.4, take it as UDP's).  Never net_socket's group: nothing of the
+             * plugin's goes out past the local network by it */
+            if ((fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)) < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one))
+                snprintf(why, sizeof why, "%s", strerror(errno));
+            else if (private_only(fd) && (filt = 0, errno != EPERM))
+                snprintf(why, sizeof why, "%s", strerror(errno));
+            if (!why[0] && (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, LISTEN_BACKLOG)))
+                snprintf(why, sizeof why, "%s", strerror(errno));
+        }
+        pthread_mutex_lock(&bl);
+        if (p->gen != gen || p->state != P_RUN || n < 0 || why[0] || p->lis_open[m.entry]) {
+            if (p->gen == gen) send_err(p, h->id, n == -2 ? PM_ERR_DENIED : n < 0 ? PM_ERR_LIMIT : why[0] ? PM_ERR_FAILED : PM_ERR_BUSY);
+            if (why[0] && p->gen == gen) say("%s: no TCP port: %s", id, why);
+            if (fd >= 0) close(fd);
+            break;
+        }
+        { uint8_t b[32]; struct pm_w w; struct pm_listening o = { m.entry, ports[m.entry] };
+          p->lis[m.entry] = fd; p->lis_open[m.entry] = 1; p->lis_port[m.entry] = o.port;
+          pm_winit(&w, b, sizeof b); pm_put_listening(&w, h->id, &o); psend(p, &w, -1);
+          say("%s: takes connections from the network on TCP port %u%s", id, o.port, filt ? "" : " (no socket filter: the kernel refuses one on TCP; each connection's source is looked at)"); }
+        pthread_mutex_unlock(&bl);
+        bwake_poke();                   /* (the broker's poll takes the new socket at once) */
+        return; }
+    case PM_ANNOUNCE: {
+        struct pm_announce m; struct pm_announce_txt it; char name[64], txt[PM_ANNOUNCE_TXT_MAX]; size_t tn = 0; int bad = 0, port = 0; struct ps_announce e;
+        pm_get_announce(body, blen, &m);
+        if (!(p->caps & PM_CAPBIT(PM_CAP_NET_ANNOUNCE)) || m.entry >= PS_ANNOUNCE) { send_err(p, h->id, PM_ERR_DENIED); p->dropped++; break; }
+        /* the name and every item as RFC 6763 and avahi's file take them, all of them within ANNOUNCE_TXT_MAX (a byte for
+         * each one's length, as on the wire): one mDNS packet carries the record whole */
+        if (pm_cstr(name, sizeof name, m.name) || !ann_text_ok(name, strlen(name))) bad = 1;
+        while (!bad && pm_next_announce_txt(&m.txt, &it)) {
+            if (!it.item.n || memchr(it.item.s, 0, it.item.n) || !ann_item_ok((const char *)it.item.s, it.item.n) || tn + it.item.n + 1 > sizeof txt) { bad = 1; break; }
+            memcpy(txt + tn, it.item.s, it.item.n); tn += it.item.n; txt[tn++] = 0;
+        }
+        if (bad) { send_err(p, h->id, PM_ERR_BAD); refusal(p, "announced a name or TXT record that is none (UTF-8 without control characters; key=value, the key 1 to 32 characters): refused"); break; }
+        if (!bucket_rate(&p->r_ann, ANNOUNCE_PER_SEC, ANNOUNCE_BURST, now)) { send_err(p, h->id, PM_ERR_BUSY); p->dropped++; break; }
+        pthread_mutex_unlock(&bl);
+        ps_lock(); sp = ps_find(id); bad = !sp || m.entry >= sp->m.nannounce; if (!bad) e = sp->m.announce[m.entry]; ps_unlock();
+        pthread_mutex_lock(&bl);
+        if (p->gen != gen) break;
+        if (bad) { send_err(p, h->id, PM_ERR_DENIED); p->dropped++; break; }
+        /* its own port that the entry names, open: an announcement says where a device finds the plugin, never more */
+        if (e.udp ? e.entry <= PS_UDP_MAX && p->udp_open[e.entry] && p->udp_kind[e.entry] == PM_CAP_NET_UDP : e.entry < PS_LISTEN_MAX && p->lis_open[e.entry])
+            port = e.udp ? p->udp_port[e.entry] : p->lis_port[e.entry];
+        if (!port) { send_err(p, h->id, PM_ERR_BAD); refusal(p, "announced %s before its port was open: refused", e.type); break; }
+        { int first = !p->ann[m.entry].gen;
+          if (!++ann_gen) ann_gen = 1;
+          p->ann[m.entry].gen = ann_gen; p->ann[m.entry].port = (unsigned short)port;
+          snprintf(p->ann[m.entry].type, sizeof p->ann[0].type, "%s", e.type); snprintf(p->ann[m.entry].name, sizeof p->ann[0].name, "%s", name);
+          memcpy(p->ann[m.entry].txt, txt, tn); p->ann[m.entry].txtn = tn;
+          send_ok(p, h->id, -1);
+          pthread_mutex_unlock(&bl);
+          /* (the name is the plugin's words, often the one the owner gave the Echo or typed into its settings) */
+          if (first) log_private("plugin %s: announces %s \"%s\" on port %d", id, e.type, name, port);
+          return; } }
+    case PM_WITHDRAW: {
+        struct pm_withdraw m;
+        pm_get_withdraw(body, blen, &m);
+        if (!(p->caps & PM_CAPBIT(PM_CAP_NET_ANNOUNCE)) || m.entry >= PS_ANNOUNCE) { send_err(p, h->id, PM_ERR_DENIED); p->dropped++; break; }
+        if (!p->ann[m.entry].gen) { send_err(p, h->id, PM_ERR_NOT_FOUND); break; }
+        p->ann[m.entry].gen = 0;
+        send_ok(p, h->id, -1);
+        say("%s: no longer announces %s", id, p->ann[m.entry].type);
+        break; }
+    }
+    pthread_mutex_unlock(&bl);
+}
+
+/* The broker's thread, no lock held: listener E of entry I has connections.  Each is the plugin's (ACCEPTED, its socket
+ * with it) when it comes from a private or link-local address that is not the Echo's own; else closed.  ACCEPT_PER_SEC:
+ * past it the socket is left unpolled for ACCEPT_HOLD_MS, what came meanwhile waits in its queue */
+static void accept_ready(int i, int e, int lfd)
+{
+    struct plug *p = &plugs[i];
+    for (int round = 0; round < 2 * ACCEPT_PER_SEC; round++) {
+        struct sockaddr_in a; socklen_t al = sizeof a; int c, ok; unsigned gen; uint32_t src; long long now = now_ms();
+        pthread_mutex_lock(&bl);
+        if (p->state != P_RUN || !p->lis_open[e] || p->lis[e] != lfd) { pthread_mutex_unlock(&bl); return; }
+        if (!bucket_take(&p->r_accept, ACCEPT_PER_SEC, now)) { p->accept_held = now + ACCEPT_HOLD_MS; pthread_mutex_unlock(&bl); return; }
+        memset(&a, 0, sizeof a);
+        if ((c = accept4(lfd, (struct sockaddr *)&a, &al, SOCK_NONBLOCK | SOCK_CLOEXEC)) < 0) {
+            /* EAGAIN: nothing left; ECONNABORTED: that one gave up.  Anything else (EMFILE, ENFILE, ENOBUFS, ENOMEM)
+             * leaves the connection queued, and poll would say so again at once: a core spent on it, the plugins'
+             * pings late.  The socket rests ACCEPT_REST_MS then (said once a REFUSAL_MS) */
+            int err = errno;
+            p->r_accept.tokens += 1;
+            if (err != EAGAIN && err != EWOULDBLOCK && err != ECONNABORTED && err != EINTR) {
+                p->accept_held = now + ACCEPT_REST_MS;
+                if (now - p->lis_said >= REFUSAL_MS) { p->lis_said = now; say("%s: its TCP port %u takes no connection now: %s", p->id, p->lis_port[e], strerror(err)); }
+            }
+            pthread_mutex_unlock(&bl); return;
+        }
+        gen = p->gen;
+        pthread_mutex_unlock(&bl);
+        src = a.sin_family == AF_INET && al >= (socklen_t)sizeof a ? ntohl(a.sin_addr.s_addr) : 0;
+        ok = src && private4(src) && !echo_own(src);          /* (getifaddrs: not under bl) */
+        pthread_mutex_lock(&bl);
+        if (p->gen != gen || p->state != P_RUN || !p->lis_open[e]) { close(c); pthread_mutex_unlock(&bl); return; }
+        if (!ok) {
+            /* the firewall and the socket's filter let only private senders in: what is left is the Echo itself (or,
+             * where the kernel took no filter, whoever reached the port) */
+            if (now - p->lis_said >= REFUSAL_MS) { p->lis_said = now; say("%s: a connection to its TCP port %u from %s: closed", p->id, p->lis_port[e], private4(src) || (src >> 24) == 127 ? "the Echo itself" : "outside the local network"); }
+        } else {
+            uint8_t b[32]; struct pm_w w; struct pm_accepted m = { (uint8_t)e, src, ntohs(a.sin_port) };
+            pm_winit(&w, b, sizeof b); pm_put_accepted(&w, 0, &m);
+            if (!psend(p, &w, c)) p->lis_conns++;
+        }
+        close(c);                       /* (hassmic keeps no copy: the plugin's only, its close ends it) */
+        pthread_mutex_unlock(&bl);
+    }
+}
+
+/* ---- net.ptp (docs/plugins.md 4.6): the Precision Time Protocol's own ports, UDP 319 (event messages: Sync,
+ * Delay_Req, timestamped as they pass) and 320 (general: Announce, Follow_Up), which AirPlay 2's clock (nqptp) cannot
+ * do without: an iPhone sends its PTP there, and nqptp's "awakening" Announce goes from 320 to the clock's 320.  Real
+ * sockets on those ports, not a redirect of the firewall's: what the plugin sends leaves from 319 or 320 whatever
+ * the firewall's connection tracking remembers, no nat table is needed on any Echo's kernel, and nothing is rewritten.
+ * Ports below 1024 need CAP_NET_BIND_SERVICE, which hassmic has not on an Echo: an ambient capability from runas
+ * does not survive its exec there (runas -r makes the real group another than the effective one, and the kernel
+ * takes such an exec for a set-id one and clears the ambient set: measured on the Echo Dot 4, 2026-12-08).  So
+ * hassmic binds the port itself where it may (the PC's tests, a root hassmic), else asks root's launcher
+ * (PLUGRUN_PTP, launcher version 4: plugrun.h), which binds it in hassmic's SELinux context and hands it over.
+ * The plugin receives on the socket; it sends by PTP_SEND, to a device of the network at its 319 or 320 only (its
+ * filter's sendto takes no address).  The firewall admits 319 and 320 from the local network only (lockdown.sh
+ * IN_PTP into hassmic_in), the socket's filter the same (private_only, put on before the bind where hassmic binds,
+ * and what came before it read away where root did).  HASSMIC_PTP_PORTS=<event>:<general> binds others in their
+ * place (the unit test); HASSMIC_PTP_SELF=0 leaves hassmic's own bind out (the tests of root's way) */
+_Static_assert(PM_PTP_GENERAL_PORT == PM_PTP_EVENT_PORT + 1, "net.ptp's two ports by k = port - 319");
+static unsigned short ptp_port(int k)
+{
+    static int have; static unsigned short pp[2];
+    if (!have) {
+        const char *e = getenv("HASSMIC_PTP_PORTS"); unsigned a, b;
+        pp[0] = PM_PTP_EVENT_PORT; pp[1] = PM_PTP_GENERAL_PORT;
+        if (e && sscanf(e, "%u:%u", &a, &b) == 2 && a && a < 65536 && b && b < 65536) { pp[0] = (unsigned short)a; pp[1] = (unsigned short)b; }
+        have = 1;
+    }
+    return pp[k];
+}
+
+/* PTP's port K bound by hassmic itself: the socket (its filter on, non-blocking), or -1 and *err */
+static int ptp_own(int k, int *err)
+{
+    struct sockaddr_in a; int fd; const char *self = getenv("HASSMIC_PTP_SELF");
+    if (self && !strcmp(self, "0")) { *err = EACCES; return -1; }
+    memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons(ptp_port(k));
+    if ((fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)) < 0) { *err = errno; return -1; }
+    if (private_only(fd) || bind(fd, (struct sockaddr *)&a, sizeof a)) { *err = errno ? errno : EIO; close(fd); return -1; }
+    return fd;
+}
+
+
+/* the end of PTP_OPEN for plugin P of generation GEN, request ID: the socket FD of port K (taken: kept or closed) or
+ * ERR.  bl held */
+static void ptp_done(struct plug *p, unsigned gen, uint32_t id, int k, int fd, int err, int root)
+{
+    int copy = -1;
+    if (fd >= 0 && (copy = fcntl(fd, F_DUPFD_CLOEXEC, 3)) < 0) err = errno ? errno : EIO;
+    if (p->gen != gen || p->state != P_RUN || err || p->ptp_open[k]) {
+        if (p->gen == gen && p->state == P_RUN) {
+            send_err(p, id, err == EADDRINUSE || (!err && p->ptp_open[k]) ? PM_ERR_BUSY : PM_ERR_FAILED);
+            if (err == EADDRINUSE) refusal(p, "asked for UDP port %u (PTP), which is another's: busy", ptp_port(k));   /* (a plugin that asks again and again: one line in REFUSAL_MS) */
+            else if (err && !p->ptp_said) { p->ptp_said = 1; say("%s: no UDP port %u (PTP): %s%s", p->id, ptp_port(k), strerror(err), root ? (err == ETIMEDOUT ? " (the plugins' launcher did not answer)" : " (the plugins' launcher could not bind it)") : err == EACCES || err == EPERM ? (launcher_ver < 4 ? " (hassmic may not bind ports below 1024, and the plugins' launcher is an older one that does not)" : " (hassmic may not bind ports below 1024)") : ""); }
+        }
+        if (fd >= 0) close(fd);
+        if (copy >= 0) close(copy);
+        return;
+    }
+    { uint8_t b[32]; struct pm_w w; struct pm_ptp_opened o = { (uint16_t)(PM_PTP_EVENT_PORT + k) };
+      p->ptp[k] = fd; p->ptp_open[k] = 1;
+      pm_winit(&w, b, sizeof b); pm_put_ptp_opened(&w, id, &o); psend(p, &w, copy);
+      say("%s: keeps time with the network on UDP port %u (PTP)", p->id, ptp_port(k)); }
+    close(copy);
+}
+
+/* the launcher's PLUGRUN_PTP_SOCKET M, with descriptor GOT (or -1; taken), CUT when its control data did not fit:
+ * the ask it answers ended.  The socket filtered before the plugin sees it, what came before the filter read away */
+static void ptp_answer(const struct plugrun_msg *m, int got, int cut)
+{
+    int k = (int)m->a, err = (int)m->b;
+    pthread_mutex_lock(&bl);
+    if (m->a > 1 || !ptp_ask[k].on || ptp_ask[k].seq != m->c) { if (got >= 0) close(got); pthread_mutex_unlock(&bl); return; }
+    ptp_ask[k].on = 0;
+    if (!err && (got < 0 || cut)) err = EIO;
+    if (err && got >= 0) { close(got); got = -1; }
+    if (got >= 0 && (fcntl(got, F_SETFL, O_NONBLOCK) || private_only(got))) { err = errno ? errno : EIO; close(got); got = -1; }
+    if (got >= 0) { char x[8]; for (int i = 0; i < 256 && recv(got, x, sizeof x, MSG_DONTWAIT) >= 0; i++) ; }   /* (what came before the filter: the moment since root's bind) */
+    ptp_done(ptp_ask[k].p, ptp_ask[k].gen, ptp_ask[k].id, k, got, err, 1);
+    pthread_mutex_unlock(&bl);
+}
+
+/* asks the launcher has not answered in PTP_ASK_MS: FAILED.  bl held */
+static void ptp_timers(long long now)
+{
+    for (int k = 0; k < 2; k++)
+        if (ptp_ask[k].on && now - ptp_ask[k].at >= PTP_ASK_MS) { ptp_ask[k].on = 0; ptp_done(ptp_ask[k].p, ptp_ask[k].gen, ptp_ask[k].id, k, -1, ETIMEDOUT, 1); }
+}
+
+/* PTP_OPEN, PTP_SEND.  bl held on entry, let go here */
+static void ptp_message(struct plug *p, const char *id, const struct pm_hdr *h, const uint8_t *body, size_t blen)
+{
+    long long now = now_ms(); unsigned gen = p->gen;
+    (void)id;                                           /* (ptp_done names the plugin by p->id: it also runs from the launcher's answer) */
+    if (p->state != P_RUN) { send_err(p, h->id, PM_ERR_BAD); pthread_mutex_unlock(&bl); return; }
+    switch (h->type) {
+    case PM_PTP_OPEN: {
+        struct pm_ptp_open m; int k, fd = -1, err = 0;
+        pm_get_ptp_open(body, blen, &m);
+        k = m.port - PM_PTP_EVENT_PORT;
+        if (!(p->caps & PM_CAPBIT(PM_CAP_NET_PTP)) || k < 0 || k > 1) { send_err(p, h->id, PM_ERR_DENIED); p->dropped++; break; }
+        if (p->ptp_open[k] || ptp_ask[k].on) { send_err(p, h->id, PM_ERR_BUSY); break; }
+        pthread_mutex_unlock(&bl);
+        /* a plain socket (local only, by the egress lock), no SO_REUSEADDR: the port is one socket's, another
+         * plugin's ask is BUSY (EADDRINUSE); hassmic's own bind first, root's where it may not */
+        fd = ptp_own(k, &err);
+        pthread_mutex_lock(&bl);
+        if (fd < 0 && (err == EACCES || err == EPERM) && launcher >= 0 && launcher_ver >= 4 && !ptp_ask[k].on && p->gen == gen && p->state == P_RUN) {
+            ptp_ask[k].on = 1; ptp_ask[k].p = p; ptp_ask[k].gen = gen; ptp_ask[k].id = h->id; ptp_ask[k].seq = ++ptp_seq; ptp_ask[k].at = now;
+            launcher_say(PLUGRUN_PTP, 0, (uint32_t)k, 0, ptp_ask[k].seq, 0, NULL, 0);
+            break;                                          /* (answered by ptp_answer or ptp_timers) */
+        }
+        ptp_done(p, gen, h->id, k, fd, err, 0);
+        break; }
+    case PM_PTP_SEND: {
+        struct pm_ptp_send m; int k, fd, ok; struct sockaddr_in a;
+        pm_get_ptp_send(body, blen, &m);
+        k = m.from - PM_PTP_EVENT_PORT;
+        if (!(p->caps & PM_CAPBIT(PM_CAP_NET_PTP))) { if (h->id) send_err(p, h->id, PM_ERR_DENIED); p->dropped++; break; }
+        if (k < 0 || k > 1 || !p->ptp_open[k]) { if (h->id) send_err(p, h->id, PM_ERR_BAD); else p->dropped++; break; }
+        if (m.port != PM_PTP_EVENT_PORT && m.port != PM_PTP_GENERAL_PORT) { if (h->id) send_err(p, h->id, PM_ERR_DENIED); refusal(p, "asked to send PTP to port %u: refused (319 and 320 only)", m.port); break; }
+        if (!bucket_take(&p->r_ptp, PTP_SEND_PER_SEC, now)) { if (h->id) send_err(p, h->id, PM_ERR_BUSY); p->dropped++; break; }
+        fd = p->ptp[k];
+        { uint8_t data[1472]; size_t n = m.data.n; uint32_t to = m.address; unsigned short port = m.port; memcpy(data, m.data.s, n);
+          pthread_mutex_unlock(&bl);
+          ok = udp_dest_ok(to, port);                     /* (getifaddrs: not under bl) */
+          pthread_mutex_lock(&bl);
+          if (p->gen != gen || !p->ptp_open[k] || p->ptp[k] != fd) break;
+          if (!ok) { if (h->id) send_err(p, h->id, PM_ERR_DENIED); refusal(p, "asked to send PTP where it may not (%s): refused", private4(to) ? "the Echo's own address or a broadcast" : "not an address on the network"); break; }
+          memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(to); a.sin_port = htons(port);
+          if (sendto(fd, data, n, MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&a, sizeof a) < 0) { if (h->id) send_err(p, h->id, PM_ERR_BUSY); }
+          else answer(p, h->id, 0); }
+        break; }
+    }
+    pthread_mutex_unlock(&bl);
+}
+
+/* ---- the announcements' files: an avahi service file per announced entry, hassmic-plugin-<id>-<entry>.service in
+ * avahi's folder (the daemon's user owns it, main.sh), which avahi watches and announces from: hassmic's own file there
+ * is proto_esphome.c's.  One service group a file, as an entry has a name of its own (AirPlay's RAOP and AirPlay
+ * services are named apart).  Written only by the broker's thread, never under bl (the flash).  What the last flush
+ * wrote for entry I's entry E: the plugin's id and the announcement's generation */
+static struct { char id[PS_ID_MAX]; unsigned gen; } mdns_had[NPLUG][PS_ANNOUNCE];
+/* a write that failed (the folder missing, /data full): tried again after 10 s, doubling to a minute, said once a
+ * streak; meanwhile mdns_had keeps the id with generation 0, so that a withdrawal still takes the older file away */
+static struct { long long at; int ms; } mdns_retry[NPLUG][PS_ANNOUNCE];
+#define MDNS_RETRY_MS 10000
+#define MDNS_RETRY_MAX_MS 60000
+
+/* the folder of hassmic's own service file (proto_esphome.c mdns_refresh, HASSMIC_MDNS_FILE for tests) */
+static const char *mdns_dir(void)
+{
+    static char d[300]; const char *f = getenv("HASSMIC_MDNS_FILE"), *slash;
+    if (!f || !(slash = strrchr(f, '/')) || (size_t)(slash - f) >= sizeof d) return "/data/misc/avahi/services";
+    memcpy(d, f, (size_t)(slash - f)); d[slash - f] = 0;
+    return d;
+}
+static void mdns_path(char *out, size_t cap, const char *id, int e) { if ((size_t)snprintf(out, cap, "%s/hassmic-plugin-%s-%d.service", mdns_dir(), id, e) >= cap) out[0] = 0; }
+
+/* text into avahi's XML as text: every character that has a meaning there written as its entity (the plugin's name and
+ * TXT items are its own words: none of them may close an element and open another, a service of hassmic's) */
+static void xml_text(FILE *f, const char *t, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        switch (t[i]) {
+        case '&': fputs("&amp;", f); break;
+        case '<': fputs("&lt;", f); break;
+        case '>': fputs("&gt;", f); break;
+        case '"': fputs("&quot;", f); break;
+        case '\'': fputs("&apos;", f); break;
+        default: fputc(t[i], f);
+        }
+}
+
+/* every file of a plugin's announcement that the folder still has from a run before (hassmic ended without taking them
+ * away: a crash, init's SIGKILL): nobody answers on their ports now */
+static void mdns_sweep(void)
+{
+    DIR *d = opendir(mdns_dir()); struct dirent *de; char path[600];
+    if (!d) return;
+    while ((de = readdir(d)))
+        if (!strncmp(de->d_name, "hassmic-plugin-", 15) && strlen(de->d_name) > 23 && !strcmp(de->d_name + strlen(de->d_name) - 8, ".service")) {
+            if ((size_t)snprintf(path, sizeof path, "%s/%s", mdns_dir(), de->d_name) < sizeof path) unlink(path);
+        }
+    closedir(d);
+}
+
+static void mdns_flush(void)
+{
+    long long now = now_ms();
+    for (int i = 0; i < NPLUG; i++) for (int e = 0; e < PS_ANNOUNCE; e++) {
+        char id[PS_ID_MAX] = "", path[600], type[PS_MDNS_TYPE], name[64], *txt = NULL; size_t tn = 0; unsigned gen = 0; unsigned short port = 0;
+        pthread_mutex_lock(&bl);
+        { const struct plug *q = &plugs[i];
+          if (q->state == P_RUN && q->ann[e].gen && !ending) { gen = q->ann[e].gen; snprintf(id, sizeof id, "%s", q->id); }
+          if (gen == mdns_had[i][e].gen && !strcmp(id, mdns_had[i][e].id)) { pthread_mutex_unlock(&bl); continue; }
+          if (gen && (txt = malloc(q->ann[e].txtn + 1))) {
+              memcpy(type, q->ann[e].type, sizeof type); memcpy(name, q->ann[e].name, sizeof name); port = q->ann[e].port;
+              memcpy(txt, q->ann[e].txt, q->ann[e].txtn); tn = q->ann[e].txtn;
+          } }
+        pthread_mutex_unlock(&bl);
+        if (gen && !txt) continue;                                  /* (no memory: the next round) */
+        if (!gen || strcmp(id, mdns_had[i][e].id)) { mdns_retry[i][e].at = 0; mdns_retry[i][e].ms = 0; }   /* (a streak is one plugin's announcement) */
+        else if (now < mdns_retry[i][e].at) { free(txt); continue; }
+        if (mdns_had[i][e].id[0] && strcmp(mdns_had[i][e].id, id)) { mdns_path(path, sizeof path, mdns_had[i][e].id, e); unlink(path); }
+        mdns_had[i][e].gen = 0; mdns_had[i][e].id[0] = 0;
+        if (gen) {
+            struct statefile sf;
+            mdns_path(path, sizeof path, id, e);
+            if (statefile_open(&sf, path, 0644)) goto failed;
+            fchmod(fileno(sf.f), 0644);                             /* avahi reads it: past hassmic's umask */
+            fputs("<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n<service-group>\n  <name replace-wildcards=\"no\">", sf.f);
+            xml_text(sf.f, name, strlen(name));
+            fprintf(sf.f, "</name>\n  <service>\n    <type>%s</type>\n    <port>%u</port>\n", type, port);
+            for (size_t k = 0; k < tn; k += strlen(txt + k) + 1) { fputs("    <txt-record>", sf.f); xml_text(sf.f, txt + k, strlen(txt + k)); fputs("</txt-record>\n", sf.f); }
+            fputs("  </service>\n</service-group>\n", sf.f);
+            if (statefile_commit(&sf)) goto failed;
+            snprintf(mdns_had[i][e].id, sizeof mdns_had[i][e].id, "%s", id); mdns_had[i][e].gen = gen;
+            mdns_retry[i][e].at = 0; mdns_retry[i][e].ms = 0;
+        }
+        free(txt);
+        continue;
+    failed:
+        if (!mdns_retry[i][e].ms) say("%s: cannot write its announcement into %s: %s (tried again every %d s at most)", id, mdns_dir(), strerror(errno), MDNS_RETRY_MAX_MS / 1000);
+        mdns_retry[i][e].ms = mdns_retry[i][e].ms ? (mdns_retry[i][e].ms * 2 > MDNS_RETRY_MAX_MS ? MDNS_RETRY_MAX_MS : mdns_retry[i][e].ms * 2) : MDNS_RETRY_MS;
+        mdns_retry[i][e].at = now + mdns_retry[i][e].ms;
+        snprintf(mdns_had[i][e].id, sizeof mdns_had[i][e].id, "%s", id); mdns_had[i][e].gen = 0;
+        free(txt);
+    }
 }
 
 /* The owner's click on a proposal (web.c): written as the owner's own value, and the plugin started again as for any
@@ -3448,6 +3903,28 @@ static void check_done(int i)
 /* ---------------------------------------------------------------- the broker thread */
 
 static void cpu_used(struct plug *p, const struct plugrun_msg *m);
+static void launcher_message(const struct plugrun_msg *m);
+
+/* one message of the launcher's, read without waiting, with the descriptor PLUGRUN_PTP_SOCKET brings (a descriptor
+ * any other message brings is closed): > 0 a message read (one of another size passed over), 0 the launcher's end,
+ * < 0 nothing (errno).  On the broker's thread, bl not held */
+static ssize_t launcher_read(void)
+{
+    struct plugrun_msg m; union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c; int got = -1;
+    struct iovec iov = { &m, sizeof m }; struct msghdr h = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = c.b, .msg_controllen = sizeof c.b };
+    ssize_t r = recvmsg(launcher, &h, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+    if (r <= 0) return r;
+    for (struct cmsghdr *cm = CMSG_FIRSTHDR(&h); cm; cm = CMSG_NXTHDR(&h, cm))
+        if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS)
+            for (size_t i = 0; (i + 1) * sizeof(int) <= cm->cmsg_len - CMSG_LEN(0); i++) {
+                int f; memcpy(&f, CMSG_DATA(cm) + i * sizeof(int), sizeof f);
+                if (got < 0) got = f; else close(f);            /* (one comes, at most: any more closed) */
+            }
+    if (r == (ssize_t)sizeof m && m.type == PLUGRUN_PTP_SOCKET) { ptp_answer(&m, got, !!(h.msg_flags & MSG_CTRUNC)); return r; }
+    if (got >= 0) close(got);
+    if (r == (ssize_t)sizeof m) launcher_message(&m);
+    return r;
+}
 
 static void launcher_message(const struct plugrun_msg *m)
 {
@@ -3492,6 +3969,7 @@ static void timers(void)
     pthread_mutex_lock(&bl);
     /* the broker's clock: on by what passed since the last round, and by no more than a round can take */
     { long long d = blast ? now - blast : 0; btime += d > STALL_MS ? STALL_MS : d < 0 ? 0 : d; blast = now; }
+    ptp_timers(now);
     for (int i = 0; i < NPLUG; i++) {
         struct plug *p = &plugs[i];
         if ((p->state == P_HELLO || p->state == P_CONFIG) && now - p->since > HELLO_MS) stop(p, p->state == P_HELLO ? "it did not say HELLO" : "it did not say READY");
@@ -3618,22 +4096,26 @@ static void *broker(void *arg)
     (void)arg;
     broker_tid = (pid_t)syscall(SYS_gettid);
     for (;;) {
-        struct pollfd pf[2 + 2 * NPLUG]; int who[2 + 2 * NPLUG], n = 0;
+        struct pollfd pf[2 + (2 + PS_LISTEN_MAX) * NPLUG]; int who[2 + (2 + PS_LISTEN_MAX) * NPLUG], n = 0; long long now0 = now_ms();
         pthread_mutex_lock(&bl);
         if (launcher >= 0) { pf[n] = (struct pollfd){ launcher, POLLIN, 0 }; who[n++] = -1; }
         if (bwake[0] >= 0) { pf[n] = (struct pollfd){ bwake[0], POLLIN, 0 }; who[n++] = -2; }     /* (a request's messages: rq_drain) */
         for (int i = 0; i < NPLUG; i++) {
             if (plugs[i].ctl >= 0 && plugs[i].state != P_SPAWNING) { pf[n] = (struct pollfd){ plugs[i].ctl, POLLIN, 0 }; who[n++] = i; }
             if (plugs[i].err >= 0) { pf[n] = (struct pollfd){ plugs[i].err, POLLIN, 0 }; who[n++] = i + 100; }
+            /* net.listen's sockets, while its bucket has room for one more connection (accept_ready) */
+            if (plugs[i].state == P_RUN && now0 >= plugs[i].accept_held)
+                for (int e = 0; e < PS_LISTEN_MAX; e++) if (plugs[i].lis_open[e]) { pf[n] = (struct pollfd){ plugs[i].lis[e], POLLIN, 0 }; who[n++] = 200 + i * PS_LISTEN_MAX + e; }
         }
         pthread_mutex_unlock(&bl);
         if (poll(pf, (nfds_t)n, 250) < 0 && errno != EINTR) { usleep(250000); continue; }
         for (int k = 0; k < n; k++) {
             if (!(pf[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
             if (who[k] == -2) { rq_drain(); continue; }
+            if (who[k] >= 200) { accept_ready((who[k] - 200) / PS_LISTEN_MAX, (who[k] - 200) % PS_LISTEN_MAX, pf[k].fd); continue; }
             if (who[k] < 0) {
-                struct plugrun_msg m; ssize_t r;
-                while ((r = recv(launcher, &m, sizeof m, MSG_DONTWAIT)) == (ssize_t)sizeof m) launcher_message(&m);
+                ssize_t r;
+                while ((r = launcher_read()) > 0) ;
                 if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
                     /* the launcher is gone, and its children with it: nothing more starts in this run */
                     pthread_mutex_lock(&bl);
@@ -3673,7 +4155,7 @@ static void *broker(void *arg)
             }
         }
         for (int i = 0; i < NPLUG; i++) { check_done(i); look_unchecked(i); }
-        cpu_watch(); falls_keep(); log_pump(); ha_flush(); music_due();
+        cpu_watch(); falls_keep(); log_pump(); ha_flush(); music_due(); mdns_flush();
         for (int i = 0; i < NPLUG; i++) vol_flush(i);
         /* (with the push port, every start on an Echo: main.c's self test lets the others go once it passed, also
          * long after its 30 s where only the wake word plugin held it.  Without, -o 0: 10 s after the start) */
@@ -3738,6 +4220,7 @@ void plugin_start(int on)
     pthread_mutex_lock(&bl); teller_start(); pthread_mutex_unlock(&bl);     /* (calls: before any can begin) */
     started = 1;
     ha_relist();                        /* (what Home Assistant will be told at its first link: the list changes from here) */
+    mdns_sweep();                       /* (announcements of a run before: nobody answers there now) */
     if (!pthread_create(&t, NULL, broker, NULL)) pthread_detach(t);
 }
 
@@ -3791,6 +4274,10 @@ int plugin_shutdown(int ms)
         if (!left || launcher < 0 || pthread_cond_timedwait(&bcv, &bl, &until)) break;
     }
     pthread_mutex_unlock(&bl);
+    /* the announcements go with hassmic: avahi outlives it, and a phone would offer a speaker nobody answers for until
+     * the next start's sweep.  (A flush that read a plugin as running just before `ending` may write its file after
+     * this; that one goes at the next start) */
+    mdns_sweep();
     if (n || left) say("hassmic ends: %d told to stop, %d gone within %lld ms%s", n, n - left > 0 ? n - left : 0, now_ms() - t0, left ? " (the launcher kills the others)" : "");
     return left;
 }
@@ -4070,7 +4557,8 @@ size_t plugin_json(char *o, size_t cap)
         /* phase 4: what its player plays, the proposals waiting for the owner, the states its entities have now, its
          * actions with a button on the card, its UDP ports */
         { struct plug *q; char title[129] = "", artist[129] = "", props[PS_NET][2][33]; int ms = 0, np2 = 0; char ev[PS_ENTITIES][256]; uint32_t have = 0;
-          unsigned short ports[PS_UDP_MAX + 1]; int nports = 0, cs = C_NONE, rq_now = 0, run = 0; long long rq_runs = 0, rq_lost = 0, rq_last = 0;
+          unsigned short ports[PS_UDP_MAX + 1], tports[PS_LISTEN_MAX], pports[2]; int nports = 0, ntports = 0, npports = 0, cs = C_NONE, rq_now = 0, run = 0; long long rq_runs = 0, rq_lost = 0, rq_last = 0, conns = 0;
+          struct { char type[PS_MDNS_TYPE], name[64]; unsigned short port; } an[PS_ANNOUNCE]; int nan = 0;
           pthread_mutex_lock(&bl);
           if ((q = plug_of(sp->m.id))) {
               rq_runs = q->rq_runs; rq_lost = q->rq_lost + (q->rq_open ? q->rq_dropped : 0); rq_last = q->rq_last; rq_now = q->rq_open;
@@ -4080,6 +4568,12 @@ size_t plugin_json(char *o, size_t cap)
               for (int x = 0; x < PS_NET; x++) if (q->prop[x].live) { snprintf(props[np2][0], 33, "%s", q->prop[x].setting); snprintf(props[np2][1], 33, "%s", q->prop[x].value); np2++; }
               if (q->state == P_RUN) { run = 1; have = q->ent_have; memcpy(ev, q->ent, sizeof ev); }
               for (int x = 0; x <= PS_UDP_MAX; x++) if (q->udp_open[x]) ports[nports++] = q->udp_port[x];
+              for (int x = 0; x < PS_LISTEN_MAX; x++) if (q->lis_open[x]) tports[ntports++] = q->lis_port[x];
+              conns = q->lis_conns;
+              for (int x = 0; x < 2; x++) if (q->ptp_open[x]) pports[npports++] = (unsigned short)(x ? PM_PTP_GENERAL_PORT : PM_PTP_EVENT_PORT);
+              for (int x = 0; x < PS_ANNOUNCE; x++) if (q->state == P_RUN && q->ann[x].gen) {
+                  memcpy(an[nan].type, q->ann[x].type, sizeof an[0].type); memcpy(an[nan].name, q->ann[x].name, sizeof an[0].name); an[nan++].port = q->ann[x].port;
+              }
           }
           pthread_mutex_unlock(&bl);
           n = app(o, n, cap, ",\"call\":\"%s\"", cs == C_RINGING ? "ringing" : cs == C_ANSWERED ? "answered" : cs == C_CALLING ? "calling" : cs == C_LIVE ? "live" : "");
@@ -4092,6 +4586,13 @@ size_t plugin_json(char *o, size_t cap)
           n = appj(o, n, cap, title); n = app(o, n, cap, ",\"artist\":"); n = appj(o, n, cap, artist);
           n = app(o, n, cap, ",\"ports\":[");
           for (int x = 0; x < nports; x++) n = app(o, n, cap, "%s%u", x ? "," : "", ports[x]);
+          /* net.listen's TCP ports and the connections it was handed; net.announce's announcements as devices see them */
+          n = app(o, n, cap, "],\"tcp_ports\":[");
+          for (int x = 0; x < ntports; x++) n = app(o, n, cap, "%s%u", x ? "," : "", tports[x]);
+          n = app(o, n, cap, "],\"connections\":%lld,\"ptp_ports\":[", conns);
+          for (int x = 0; x < npports; x++) n = app(o, n, cap, "%s%u", x ? "," : "", pports[x]);
+          n = app(o, n, cap, "],\"announced\":[");
+          for (int x = 0; x < nan; x++) { n = app(o, n, cap, "%s{\"type\":\"%s\",\"port\":%u,\"name\":", x ? "," : "", an[x].type, an[x].port); n = appj(o, n, cap, an[x].name); n = app(o, n, cap, "}"); }
           n = app(o, n, cap, "],\"proposals\":[");
           for (int x = 0; x < np2; x++) {
               const char *label = props[x][0];
