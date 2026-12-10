@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-11 — A clone 500 MB smaller
+
+- **Cloning the repository no longer downloads the speech corpus** (500 MB of test recordings). Git for Windows and
+  every Git with Git LFS set up fetched it with every clone, though nothing in a build or an install uses it. A clone
+  now has small placeholders in its place; DEVELOPMENT.md "Speech corpus" says how to fetch it for measurements.
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the

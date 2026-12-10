@@ -233,8 +233,8 @@ installed by the other), and CI checks every bundle it signs with both before it
 ### Speech corpus
 
 For measurements and fixtures with speech in them (the wake word's end, `wakealign.h`; requests cut or held up),
-`testdata/corpus/` has 7393 clips, 4.3 h of speech (500 MB, in Git LFS: `git lfs pull --include "testdata/corpus/**"`
-fetches them; CI does not), made 2026-10-29 by `tools/speechcorpus/run.sh [OUT]` (about 1.5 h on a 16 GB GPU). 30
+`testdata/corpus/` has 7393 clips, 4.3 h of speech (500 MB, in Git LFS: `git lfs pull --include "testdata/corpus/**" --exclude ""`
+fetches them, `.lfsconfig` keeps clones from it; CI does not), made 2026-10-29 by `tools/speechcorpus/run.sh [OUT]` (about 1.5 h on a 16 GB GPU). 30
 voices designed by OmniVoice from a description (gender, age, pitch, whisper, English accents; nobody's voice cloned),
 German, English, French, Spanish, some voices in a second language. Each says the 8 wake words with commands (with a
 comma and without), the wake word alone, "<wake word>, stop" and each command alone; `align.py` adds clips of the wake
