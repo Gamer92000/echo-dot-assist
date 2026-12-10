@@ -207,7 +207,6 @@ int  core_wake_set(const int *list, int n);      /* these active (duplicates and
                                                     none is left (nothing changes) */
 int  core_wake_max(void);                        /* how many may listen at once */
 const char *core_wake_phrase(void);              /* the name of the one that started the run (the button: the first) */
-const char *core_wake_id(void);                  /* its model id ("" when no wake word heard yet); lock held */
 /* The engine (lock held): Amazon's (the model's own), microWakeWord (models in state/mww, mww.h), or Home Assistant's
  * (the mic streams, it listens: needs a restart either way, asked for here); the wake word list is the engine's.  -1
  * reads; microWakeWord without a model, or a change while hassmic.conf says -w remote, is refused (the engine stays) */

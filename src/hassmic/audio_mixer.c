@@ -232,9 +232,13 @@ void play_earcon_while(const short *pcm, size_t samples, unsigned rate, int (*go
      * discovery thread (inotify on /data/mixer_streams) may not have opened it yet: the mixer then logs shmOpenFailed and the
      * sound is lost (seen on ~40 % of button sounds).  So wait for the mixer to start consuming, then for the queue to run
      * out, and only then close.  A stream the mixer never picks up is closed and opened again. */
+    if (!samples) return;
     long duration_ms = (long)(samples * 1000ULL / (rate ? rate : 48000));
     for (int attempt = 0; attempt < 4; attempt++) {
-        MixerHandle h = NULL; const char *p = (const char *)pcm; size_t len = samples * 2; int tries; long t = 0;
+        MixerHandle h = NULL; const char *p = (const char *)pcm;
+        size_t bytes = samples * sizeof *pcm, len = bytes;
+        int tries, started = 0;
+        long t = 0;
         for (tries = 0; tries < 25 && !(h = MixerOpenPlay(rate, 1, 16, MIXER_PLAY_EARCON)); tries++) usleep(20000);
         if (!h) { fprintf(stderr, "earcon: MixerOpenPlay failed\n"); return; }
         while (len) {
@@ -246,15 +250,23 @@ void play_earcon_while(const short *pcm, size_t samples, unsigned rate, int (*go
             memcpy(buf, p, n);
             MixerReleaseBufPlay(h, n);
             p += n; len -= n;
+            /* The ring can drain while we write a long sound. Report its first consumption, not the last write. */
+            if (!started && MixerGetNumBytes(h) < bytes - len) {
+                started = 1;
+                if (audio_earcon_started) audio_earcon_started(0);
+            }
         }
-        unsigned q0 = MixerGetNumBytes(h);
-        while (t < 400 && MixerGetNumBytes(h) >= q0) { usleep(20000); t += 20; }
-        if (MixerGetNumBytes(h) >= q0) {
-            fprintf(stderr, "earcon: the mixer did not pick up the stream, opening again\n");
-            MixerClose(h); usleep(50000);
-            continue;
+        if (!started) {
+            /* A short sound may fit before the mixer opens the ring. It may also drain in one read. */
+            while (t < 400 && MixerGetNumBytes(h) >= bytes && go()) { usleep(20000); t += 20; }
+            if (!go()) { MixerFlush(h); MixerClose(h); return; }
+            if (MixerGetNumBytes(h) >= bytes) {
+                fprintf(stderr, "earcon: the mixer did not pick up the stream, opening again\n");
+                MixerClose(h); usleep(50000);
+                continue;
+            }
+            if (audio_earcon_started) audio_earcon_started(0);
         }
-        if (audio_earcon_started) audio_earcon_started(0);
         while (t < duration_ms + 1000 && MixerGetNumBytes(h) > 0 && go()) { usleep(20000); t += 20; }
         if (!go()) MixerFlush(h);
         MixerClose(h);

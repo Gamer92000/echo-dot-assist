@@ -8,7 +8,7 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerEntityState, MediaPlayerInfo, MediaPlayerState, VoiceAssistantEventType as Ev
-from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest, VoiceAssistantAnnounceFinished, VoiceAssistantAnnounceRequest
+from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest, VoiceAssistantAnnounceFinished, VoiceAssistantAnnounceRequest, VoiceAssistantRequest
 from esphome_common import Handler, https_server, sync, tls_files, tone, until, wav_bytes
 from fake_ha_end import capture
 from webclient import Browser, wait_port
@@ -3356,7 +3356,7 @@ async def esphome_failed_follow_up(secondary):
             if secondary:
                 assert await until(lambda: logged(log, "voice: wyoming", secs=0), timeout=1)
             else:
-                assert logged(log, "thinking -> idle", secs=0)
+                assert await until(lambda: logged(log, "thinking -> idle", secs=0), timeout=1)
             assert starts.empty(), "a failed question opened a silent follow-up"
     print(f"ok   {'-Y' if secondary else 'ESPHome'}: a failed Assist question drops its follow-up")
 
@@ -3873,6 +3873,106 @@ async def vendor_keyword(path, log, code):
     after = os.path.getsize(log)
     write_vendor_keyword(path, code)
     assert await until(lambda: logged(log, f"test: vendor callback {code}", secs=0, after=after))
+
+
+async def verified_barge_in_with_repeated_wake(port):
+    with tempfile.TemporaryDirectory() as state:
+        cap, keyword = (os.path.join(state, name) for name in ("mic", "keyword"))
+        with open(cap, "wb") as f:
+            f.write(tone(16000, 1))
+        env = {"HASSMIC_CAP": cap, "HASSMIC_FAKE_WAKE_CALLBACK": keyword}
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, play, log), \
+                downloaded_reply() as (base, downloaded), held_speaker(play) as (speaker, full):
+            stops = []
+            async with esphome_voice(stops, port=port, wake_word_audio=True) as (ha, starts, audio):
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 2) == (1, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/downloaded.wav"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "first request"})
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+                assert await until(lambda: downloaded.is_set() and full())
+                await vendor_keyword(keyword, log, "a")
+                assert await until(lambda: stops == [True])
+                await vendor_keyword(keyword, log, "a")
+                assert starts.empty() and full()
+                audio.clear()
+                played = bytearray()
+
+                def drained():
+                    drain_speaker(speaker, played)
+                    return logged(log, "speaking -> idle", secs=0)
+
+                assert await until(drained)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                flags, wake = await asyncio.wait_for(starts.get(), 3)
+                assert flags == 1 and wake and wake.wake_word_id == "alexa" and wake.audio_bytes > 0
+                assert await until(lambda: len(audio) > wake.audio_bytes + 25600)
+                assert any(audio[:wake.audio_bytes]) and not any(audio[wake.audio_bytes:wake.audio_bytes + 25600])
+                await finish_button(ha, starts, log)
+    print("ok   ESPHome: a repeated detection during playback drain retains the verified barge-in wake")
+
+
+async def verified_arbitration_with_repeated_wake():
+    from arbecho import Echo, HA, start
+
+    net = 2, os.urandom(32)
+    first = Echo("Verified Echo", 16980, 300, net=net)
+    peer = Echo("Silent Peer", 17000, 400, net=net)
+    keyword = os.path.join(first.state, "keyword")
+    first.env["HASSMIC_FAKE_WAKE_CALLBACK"] = keyword
+    with open(os.path.join(first.state, "config"), "w") as f:
+        f.write("arbitration_window_auto=off\narbitration_window=1000\n")
+    try:
+        await start((first, peer), HA([first, peer]), login=False)
+        assert await until(lambda: first.st("arbitration_peers") == 1)
+        requests = asyncio.Queue()
+        conn = first.cli._get_connection()
+        conn.add_message_callback(lambda req: requests.put_nowait(req) if req.start else None, (VoiceAssistantRequest,))
+        # API compatibility: the native request subscribes to voice audio plus WAKE_WORD_AUDIO.
+        conn.send_message(SubscribeVoiceAssistantRequest(subscribe=True, flags=12))
+        await sync(first.cli)
+        after = os.path.getsize(first.log)
+        await vendor_keyword(keyword, first.log, "a")
+        assert await until(lambda: logged(first.log, "arbitration: heard it, score", secs=0, after=after))
+        await vendor_keyword(keyword, first.log, "a")
+        assert requests.empty()
+        req = await asyncio.wait_for(requests.get(), 3)
+        assert req.wake_word_id == "alexa" and req.wake_word_audio_bytes > 0, req
+        assert await until(lambda: len(first.starts) == 1)
+        assert not peer.starts
+    finally:
+        for e in (first, peer):
+            if hasattr(e, "cli"):
+                await e.cli.disconnect()
+            if hasattr(e, "proc"):
+                e.proc.terminate()
+                e.proc.wait(timeout=5)
+            shutil.rmtree(e.state)
+    print("ok   ESPHome: a repeated detection during arbitration retains the winner's verified wake")
+
+
+async def automatic_chime_suppresses_its_full_echo(port, seconds):
+    with tempfile.TemporaryDirectory() as state:
+        sounds = os.path.join(state, "sounds")
+        os.mkdir(sounds)
+        with open(os.path.join(sounds, "wake.wav"), "wb") as f:
+            f.write(wav_bytes(48000, seconds))
+        with open(os.path.join(state, "config"), "w") as f:
+            f.write("wake_sound=auto\neven_volume=off\n")
+        env = {"HASSMIC_STATE": state, "HASSMIC_FAKE_ECHO": "90:-20"}
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, _, log):
+            async with esphome_voice(port=port, wake_word_audio=True) as (ha, starts, audio):
+                await asyncio.sleep(0.25)  # let the silent capture ring fill before the simulated wake
+                proc.send_signal(signal.SIGUSR1)
+                flags, wake = await asyncio.wait_for(starts.get(), 3)
+                assert flags == 1 and wake and wake.audio_bytes > 0
+                assert await until(lambda: logged(log, f"earcon: {int(48000 * seconds)} samples @ 48000 Hz", secs=0))
+                # Read live mic samples throughout the simulated echo and its reflections.
+                until_bytes = len(audio) + int((seconds + 0.35) * 32000)
+                assert await until(lambda: len(audio) >= until_bytes, timeout=seconds + 2)
+                assert not any(audio[wake.audio_bytes + 25600:]), "automatic wake chime leaked into the microphone"
+                await finish_button(ha, starts, log)
+    print(f"ok   ESPHome: the automatic wake chime's echo stays out of capture for {seconds:g} s of playback")
 
 
 async def verified_wake_without_owned_audio(port):
@@ -4668,7 +4768,11 @@ async def main():
                          esphome_failed_run_drain(missing_end=False, port=PORT + 22),
                          verified_wake_during_alignment(port=PORT + 50, deadline=False),
                          verified_wake_during_alignment(port=PORT + 51, deadline=True),
-                         verified_wake_queued_denoise(port=PORT + 52))
+                         verified_wake_queued_denoise(port=PORT + 52),
+                         verified_barge_in_with_repeated_wake(port=PORT + 55),
+                         verified_arbitration_with_repeated_wake(),
+                         automatic_chime_suppresses_its_full_echo(port=PORT + 56, seconds=0.65),
+                         automatic_chime_suppresses_its_full_echo(port=PORT + 57, seconds=2))
     await esphome_buffered_start_audio()
     for method in ("button", "wake", "mute"):
         await esphome_cancels_before_replacement(method)

@@ -4,6 +4,7 @@
  * two reflections: what Amazon's echo canceller leaves of them on an Echo (earsup.h). */
 #include "resample.h"
 #include "audio.h"
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -98,9 +99,14 @@ void play_earcon(const short *pcm, size_t samples, unsigned rate)
 {
     int peak = 0;                               /* for the tests: how loud (separate volumes turn our sounds down) */
     for (size_t i = 0; i < samples; i++) if (abs(pcm[i]) > peak) peak = abs(pcm[i]);
-    echo_add(pcm, samples, rate);
+    /* Publish the start before capture can advance past the point where we place the simulated echo. */
     if (audio_earcon_started) audio_earcon_started(0);
+    echo_add(pcm, samples, rate);
     fprintf(stderr, "earcon: %zu samples @ %u Hz, peak %d\n", samples, rate, peak);
+    /* The simulated echo spans the sound. Close its capture span only after that much playback time. */
+    uint64_t ns = samples * 1000000000ULL / (rate ? rate : 48000);
+    struct timespec left = { .tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000 };
+    while (nanosleep(&left, &left) < 0 && errno == EINTR) {}
 }
 
 void play_earcon_while(const short *pcm, size_t samples, unsigned rate, int (*go)(void))

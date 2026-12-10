@@ -97,11 +97,12 @@ certificate, but then anyone on your network could slip the Echo audio of their 
 - **The wake word's audio when Home Assistant asks for it** (Home Assistant 2026.12, nothing to set on the Echo): the
   Echo tells Home Assistant it can send the audio of the wake word it heard (ESPHome's `WAKE_WORD_AUDIO`), and Home
   Assistant asks for it while it can check that wake word itself (its next generation voice preview with the Voice
-  support app). Each such request then opens on the word, from 100 ms ahead of it, and its start names the wake word
+  support app). Each such request then opens on the word with up to 100 ms of available audio before it, and its start names the wake word
   and how many bytes of the audio are the word, up to where the command begins: Home Assistant checks the word, leaves
   those bytes out of speech to text and its speech detector, and gets the silence ahead of the request (below) and the
-  command just as without the word. So the start waits until the Echo has found the word's end (at most about half a
-  second; the audio is held meanwhile and goes out at once). A word Home Assistant does not take ends the run quietly,
+  command just as without the word. The Echo normally looks up to half a second past the detected wake word's end.
+  If alignment is slow, it can wait up to one more second before estimating the end from the audio level. The Echo
+  buffers the audio during this wait and then sends it. A word Home Assistant does not take ends the run quietly,
   as "nothing said" does (the "Wake word" event: `rejected`). Not with Home Assistant's wake word engine. The log says
   `wake: Home Assistant told the first 580 ms are the wake word`.
 
