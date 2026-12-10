@@ -1243,8 +1243,16 @@ long long arb_claim(const char *keyword, int score, int prio)
 {
     long long now = now_ms(), due = 0; struct pkt b; uint8_t low[64]; size_t n = 0;
     for (; keyword[n] && n < sizeof low; n++) low[n] = (uint8_t)tolower((unsigned char)keyword[n]);
-    char why[64];
+    char why[64], lift[24] = ""; int offset;
     pthread_mutex_lock(&lk);
+    /* The owner's offset on what the other Echos get, in the room's own units (dB x 100): an Echo 2 a metre away lost to
+     * a Dot 2 five metres away, the front ends' energies do not compare exactly between models.  Everything of a round
+     * goes by the offset score, ours and the rivals' estimate alike.  Kiosk mode adds it to its own number below */
+    offset = koffset;
+    if (mode != ARB_KIOSK) {
+        score += offset * 100;
+        if (offset) snprintf(lift, sizeof lift, " (offset %+d dB)", offset);
+    }
     /* A new wake word while the last round still samples: a claim that came nearer to this detection than to that one
      * was for this one, not a late one for that (the host test's conversation: the other Echo's claim for the next wake
      * word, 0.6 s on, went in as 601 ms late).  This round counts it, as come before ours */
@@ -1279,7 +1287,7 @@ long long arb_claim(const char *keyword, int score, int prio)
         else snprintf(why, sizeof why, ", waits up to %d ms for %d of %d (%s)", w, nw, nm, !wauto ? "set" : ns < AUTO_LEARN ? "learning" : "learned");
     } else snprintf(why, sizeof why, "%s", !arbitrate ? ", arbitration off" : ", no other Echo to ask");
     pthread_mutex_unlock(&lk);
-    fprintf(stderr, "arbitration: heard it, score %d%s%s\n", score, prio && !round_.kiosk ? " (in a conversation)" : "", why);
+    fprintf(stderr, "arbitration: heard it, score %d%s%s%s\n", score, lift, prio && !round_.kiosk ? " (in a conversation)" : "", why);
     return due;
 }
 

@@ -370,9 +370,14 @@ modes side by side. Kiosk mode costs what that protocol does not have:
 - the firewall admits UDP 2330 while the mode is on.
 
 Use the same mode on every Echo: Echos in different modes do not settle wake words with each other (the page warns).
-The Echo's loudness is not yet calibrated against a tablet's microphone: "Kiosk Satellite loudness offset" (−20 to
-+20 dB) shifts it by hand. Raise it if a tablet answers when you spoke to the Echo, lower it the other way round, and
-keep it the same on every Echo. The log notes Kiosk claims once a second at most: anyone on the network can send
+The Echo's loudness is not yet calibrated against a tablet's microphone: "Arbitration offset" (−20 to +20 dB) shifts it
+by hand. Raise it if a tablet answers when you spoke to the Echo, lower it the other way round.
+
+The offset counts in both modes. Models and rooms hear differently, so an Echo can lose to one farther away: raise it on
+the Echo that should win more often, one Echo at a time (the same offset on two Echos cancels out, so copying settings
+leaves it out). The log shows each round's scores in dB x 100.
+
+The log notes Kiosk claims once a second at most: anyone on the network can send
 them, and the log is on flash.
 
 ## Drop In

@@ -98,6 +98,19 @@ async def main():
 
     check(re.search(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}Z arbitration: ", a.text(), re.M), "log lines stamped with the time (UTC) once the clock is known")
 
+    # the owner's offset in our own mode: the kitchen's 500 + 6 dB beats the living room's 900, then back
+    a.page.set(arbitration_offset=6); await asyncio.sleep(0.3)
+    na, nb = len(a.starts), len(b.starts)
+    a.wake(); b.wake(); await asyncio.sleep(1.5)
+    check(len(a.starts) == na + 1 and len(b.starts) == nb and "score 1100 (offset +6 dB)" in a.text(),
+          f"+6 dB on the Echo that heard it worse: it answers alone: {len(a.starts) - na} / {len(b.starts) - nb}")
+    a.end_pipeline(); await asyncio.sleep(0.5)
+    a.page.set(arbitration_offset=0); await asyncio.sleep(0.3)
+    na, nb = len(a.starts), len(b.starts)
+    a.wake(); b.wake(); await asyncio.sleep(1.5)
+    check(len(a.starts) == na and len(b.starts) == nb + 1, "back at 0 dB: the better one answers again")
+    b.end_pipeline(); await asyncio.sleep(0.5)
+
     # arbitration off: no rounds, but still in the network (the settings pages find each other through it)
     net = a.net()
     await a.arbitrate(False)

@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-10 — Arbitration offset counts in Echo network mode too
+
+- **"Arbitration offset" now counts in Echo network mode too.** It used to be "Kiosk Satellite loudness offset", shown
+  and used only in Kiosk Satellite mode. The score the Echos compare is the front end's signal to noise, and models and
+  rooms hear differently: an Echo 2 a metre from the talker lost rounds to an Echo Dot 2 five metres away in a quieter
+  room. Raise the offset on the Echo that should answer, one Echo at a time: it belongs to where that Echo stands, so
+  Compare & copy no longer carries it to other Echos. The log shows it: "arbitration: heard it, score 1424 (offset +5 dB)".
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
