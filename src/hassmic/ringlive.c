@@ -706,8 +706,19 @@ static void *writer(void *arg)
                  * next start write dark over a ring that is dark anyway (the Echo's own patterns are hold_fn's) */
                 if (need && content && !marked) { marker_write(); marked = 1; }     /* once a run (see marker_write) */
                 if (need && !owned) leds_forget();      /* ledcontroller's since our last frame */
+                /* SIGTERM's darkening armed before a frame of ours goes out, not after it: the bookkeeping after the
+                 * write (a read back, a line) left a window where ours was lit and the handler thought the ring not
+                 * ours (CI: "SIGTERM with an LED on: dark before it ended").  A dark frame over one that has not landed
+                 * yet is what we were about to show anyway; a write that fails disarms it again below */
+                int og_was = atomic_load(&owned_gen), armed = 0;
+                if (need && content) {
+                    atomic_store(&owned_gen, yg2); armed = 1;
+                    owned_now = !atomic_load(&yielding) && atomic_load(&yield_gen) == yg2;
+                    if (atomic_load(&yielding) || atomic_load(&yield_gen) != yg2) owned_now = 0;
+                }
                 if (need && (wrc = frame_write_guarded(want, content, yg2, &werr)) == -2) { need = 0; next = 5; }
                 if (need && !wrc) atomic_store(&owned_gen, yg2);
+                else if (armed) { owned_now = 0; atomic_store(&owned_gen, og_was); }    /* not written: as before it */
                 if (need) {
                     last_write = last_check = now;
                     if (wrc) {

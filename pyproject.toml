@@ -7,7 +7,7 @@ version = "0"
 requires-python = ">=3.13"
 dependencies = [
     # Reference implementations the protocol tests run against
-    "aioesphomeapi==46.25.0",
+    "aioesphomeapi==46.30.0",
     "aiohttp==3.14.3",
     "aiosendspin[server]==10.2.1",    # the server side: tests/fake_ma_sendspin.py plays Music Assistant (PyAV, numpy, Pillow)
     "noiseprotocol==0.3.1",
@@ -32,3 +32,6 @@ dependencies = [
 
 [tool.uv]
 package = false
+# The PC tests run on Linux only (network namespaces, unshare -rn).  aioesphomeapi 46.30 (Home Assistant 2026.12's)
+# cannot be resolved for an Intel Mac (it asks cryptography >= 50.0.2 and, there, < 49)
+environments = ["sys_platform == 'linux'"]

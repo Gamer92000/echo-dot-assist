@@ -38,7 +38,10 @@ async def main():
         "stop" drops that run.  Returns what the log said after the stop"""
         await woke(e)
         e.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await asyncio.sleep(0.5)
+        k = e.text().count("-> listening")
         await woke(e)
+        # The log reader can lag the start request. Wait for this run's transition before testing the late event.
+        await until(lambda: e.text().count("-> listening") > k, 2)
         e.end_aborted_run = False
         try:
             s, n = len(e.stops), len(e.text()); e.stop(); await until(lambda: len(e.stops) > s, 2)

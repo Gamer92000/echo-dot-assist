@@ -338,7 +338,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # CI asks the same of every release, and asks again right before it publishes (finding 6 of a review of 4c55b54: a
 # push to main and one to release build at once, and each test job's --released ran before the other's tag existed):
-# the test job's step, and in the release job (whole history) the tags fetched anew, then --released, then the release
+# the prepare job's step (which every test job needs), and in the release job (whole history) the tags fetched anew, then --released, then the release
 wf = open(os.path.join(ROOT, ".github", "workflows", "build.yml")).read()
 def step(job, name):
     """the job's text (to the next job) and its step NAME's (to the next step)"""
@@ -364,8 +364,8 @@ with tempfile.TemporaryDirectory() as d:
     r = subprocess.run(fetch, shell=True, cwd=c, capture_output=True, text=True, env=env)
     tags = g(c, "tag").stdout.split()
     check(r.returncode == 0 and tags == ["v2026.01.01.000000", "v2026.03.01.000000"], f"... run in a clone: a tag deleted at origin is gone, a new one there ({fetch!r}: {tags})")
-job, t = step("test", "Plugin protocol against every release")
-check("fetch-depth: 0" in job and "python3 tools/mkplugmsg.py --released" in t, "the test job: --released, whole history")
+job, t = step("prepare", "Plugin protocol against every release")
+check("fetch-depth: 0" in job and "python3 tools/mkplugmsg.py --released" in t, "the prepare job: --released, whole history")
 
 # the real definition against the real lock
 r = subprocess.run(TOOL + ["--history"], capture_output=True, text=True)

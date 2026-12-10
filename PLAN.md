@@ -701,6 +701,20 @@ Run in this order. Each step says what it proves.
       commands alone, opening the request: heard and ended within 3 s without the silence 87 %, with 800 ms 97 %
       (under 0.4 s 17 -> 57 %, 0.4-0.8 s 63 -> 93 %). The rest are too short for HA's 0.3 s of speech before a
       command starts; with the wake word in the request (wake_word_in_request) 334 of 335 commands under 0.6 s.
+      British English "alexa" (2026-12-05, PR #312; a Dot 3, en-GB, HA Cloud STT: "So relax 100.", "Sir, relax 100.",
+      "So what's the time?", 2 of 5 requests in one breath with the wake sound off). On the corpus the en-GB and en-AU
+      voices' Alexas were 23 of 76 right, 44 with the tail left in (en-gb-f-elderly 22 of 26, 340 ms of it: the whole
+      "-xa"; the US voices 0-3 of 25): english_uk_mfa's dictionary has "alexa" as "a l ɛ ɡ z", no last vowel, so the
+      aligner's word ended before "-xa" (the German "Ja" of issue #164 is not this). alexa-en-GB.wa (english_uk_mfa
+      dictionary and G2P) against alexa-en-US.wa (english_us_mfa) on the same voices: right 23 -> 64, tail 44 -> 5, cut
+      9 -> 7; their other Amazon words with en-US's files got worse (tail 14 -> 31), so only "alexa" changes
+      (`tools/wakealign/build.sh` `models`): all 4586 73.7 -> 74.6 %, the 4200 requests of other voices the same to the
+      sample, the en-GB/en-AU voices' other words 99 -> 102 right (the speaker adaptation they share). Measured with
+      corpus_eval.py's Pryon ends taken from the published docs/wake-word-end/corpus.jsonl (no firmware on that PC); the
+      published run came out again request for request (4586 of 4586) before the change; alexa-en-GB.wa remade by
+      build.sh with MFA 3.4.3 (2026-12-07) came out byte for byte. Tighter bounds on how far before Pryon's end the
+      aligner may put it (align_near, 400 ms) tried and dropped: 100 ms took en-US Alexa 65.8 -> 69.0 % but all 73.7 ->
+      70.8 %.
 - [~] Silence ahead of each request (2026-10-29, issue #80, PR #71; PC).
       HA's VAD (assist_pipeline MicroVadSpeexEnhancer, pymicro-vad 1.0.1, HA 2026.10.1) is a new one per run:
       `Process10ms` gives -1 for chunks 0-75 (from zeros: first value at chunk 76), the segmenter takes -1 as 0 and
@@ -759,6 +773,15 @@ Run in this order. Each step says what it proves.
       service file rewritten by hassmic (dir is 777, avahi republishes on change, both checked on the device). `fake_ha_esphome.py`:
       17 more checks with aioesphomeapi 46.4.1 (the version HA pins). Real HA (2026-09-23, pushed): plaintext -> zero-PSK -> key set ->
       old plaintext connection closed -> two plaintext retries refused -> encrypted, voice assistant subscribed; mDNS shows api_encryption.
+      Home Assistant before 2026.8 (2026-12-08, issue #310): core PR 176144 (merged 2026-07-15, first in 2026.8.0; not
+      in 2026.7.x) brought the zero-PSK flow; before it `_handle_dynamic_encryption_key` sent `NoiseEncryptionSetKeyRequest`
+      over the plaintext link it had, which we refuse (the key would cross the LAN readable), so such an Echo never gets a
+      key and, since the clock takes keyed links only (3135d40), never Home Assistant's time (reporter: 2026.7.2, clock at
+      2010, Download from Amazon failed on certificate dates).  Not taken over plaintext: refused, noted per link
+      (`plain_key`), `key_refused()` while a link subscribed to states has it -> `/api/state` `ha_key` {keyed, refused} ->
+      the page's warning on every page (app.js `keyCallout`) and `clockCallout`'s reason.  README asks for 2026.8;
+      GUIDE "The encryption key" has the manual key.  `fake_ha_esphome_timers.py`: a link that never subscribed does
+      not count, HA's does, gone once keyed.
       Found on the way: every push update left one more `lockdown.sh watch` running (18 on the device; `main.sh firewall` re-runs
       by exec without stopping the old one), and the satellite's one-shot `lockdown.sh` rebuilt the chain concurrently with the
       watcher (duplicate rules seen). Now `main.sh firewall` kills earlier watchers first and the satellite runs
@@ -1359,6 +1382,46 @@ Run in this order. Each step says what it proves.
       61 ms once per sound, under `core_lock` (77 -> 96 ms before log tables and 4 ms steps).
       Not done: anything on a device with the real sound and room (the delay and how much the canceller leaves, per
       model and output: jack, speaker), STT results with it, whether the 1 s held hurts with streaming STT
+- [~] Wake sound after a pause only (2026-12-07, issue #313; setting `wake_sound` off/on/auto, `wakeauto.c`): the
+      setting was a switch; "auto" starts a wake word's run without the sound and plays it only when nothing is said
+      within `WAKEAUTO_WAIT_MS` 1 s of the word's end (`talker_from`, the aligner's or wordtail's; `-w remote`: from
+      Home Assistant's detection, no ring to look back into).  The run is Home Assistant's throughout: nothing here ends
+      or holds back a request, so a miss costs a sound over quiet speech (as "on") or none in a pause (as "off"), never
+      words; Home Assistant's VAD waits `timeout_seconds` 15 s for speech to begin (assist_pipeline vad.py, 2026.12.0),
+      the sound after 1 s leaves the rest.  Leans to speech: 80 ms of frames within 15 dB of the talker (micend.c's
+      relaxed 12 + 3) or over the floor + 6 dB with Amazon's VAD saying speech, never under the floor + 6 dB (micgain's
+      floor tracker), our own sounds time only.  Button, follow-ups and a button's barge-in play at once as "on".
+      Home Assistant's entity: a select (Off, On, Automatic) in place of the switch, same object id: a new entity there,
+      automations on `switch.<echo>_wake_sound` break (the maintainer's choice over keeping both).  Exports: "on"/"off"
+      read as before, an older build refuses "auto" for that line only; `1`/`0`/`true`/`false` still taken.
+      On the Dot 4 (2026-12-07, first try): every run with the sound ended "nothing said" 1.6 s after it: its echo
+      (the gain holding the talker's +20 dB over it) passed Home Assistant's VAD as speech, then its 0.7 s of quiet
+      ended the run.  "on" never shows it, its sound falls in the lead-in's 800 ms, which that VAD cannot hear.  Now
+      Home Assistant gets silence while the sound "auto" played is in the audio (`wake_auto_quiet`, the sound's span
+      in `sound_in` to 250 ms past its end); people speak once it has played.
+      The word's tail (2026-12-09, a reporter's micAsr, German "Alexa" from 3 m, talker -50, floor -69 dBFS, 12
+      runs): after the aligned end the level stays over the line (the floor + 6 dB there) for 90-150 ms, Amazon's VAD
+      says speech for 130-210 ms, so the tail alone made `SPEECH_FRAMES` and every run was "speech followed" at 80 ms,
+      0 of 5 pauses (also after 10 s).  Now counting starts after `TAIL_QUIET` 30 ms under the line or `TAIL_MAX`
+      400 ms (the wait still from the word's end): their replay 4 -> 12 of 12; real speech came 230 ms or more after
+      the word.  The tail's length does not tell it from a command said in one breath (a vowel 5 dB over the talker,
+      RT60 1 s: 333 ms over the line; a first try that took 300 ms over the line for the talker took that for speech,
+      and dropped commands under ~230 ms, review), its shape does: a tail only falls, the next syllable rises.
+      `RISE_FRAMES` 2 frames `RISE_DB` 8 over the tail's lowest frame end it as the talker, counted from there.
+      Synthetic probes (not in the tree; wakeauto_test.c's `tail()` tone with a new random level every 10 ms, 200 runs
+      a setting, seeds varied; review's and ours): a loud vowel's tail (talker -40, -35 -> -71 dB over 0.6 s) taken
+      for speech at +-2..4 dB ripple never, +-5 about once, +-6 16-25 %, +-7.5 65-73 %; a short one (talker -50, -50
+      -> -75 over 0.3 s) +-6 4 %, +-7.5 16 % (the unit test runs +-3 20 times); a command after an 8 dB dip at +-3 dB
+      ripple, rising 10 dB: 100 ms missed 41 of 200, 200-400 ms 1-4;
+      rising 14 dB: none.  The limit (review): one syllable glued to the word, at its peak as the word ends and only
+      falling, is a tail by its level, the sound after it (as "on", the request whole; a unit test pins it), and with
+      `-w remote` a command under way at the detection that ends within 400 ms without another syllable the same.  No
+      cue in the level separates those; Amazon's VAD says speech on the tail too.  Own sound in the tail is neither
+      speech nor quiet.  Not done: real rooms' tails and ripple (the reporter offered per-frame levels).
+      `tests/unit/wakeauto_test.c`, `tests/fake_ha_wake_sound.py` (a 2.5 s talker / 5 s room loop, each run judged by
+      what Home Assistant got after the lead-in; `HASSMIC_FAKE_ECHO`: none of the sound's echo after "auto"'s, some
+      after "on"'s).  Not done: on a device (the 1 s and the 15 dB in real rooms; with
+      RNNoise on a Dot 2 the replay can run up to ~2.6 s behind, and the sound with it)
 - [~] Noise reduction (2026-09-30): RNNoise 0.1.1 (`src/third_party/rnnoise`, BSD-3) in `micdenoise.c`, ahead of the gain,
       only on what goes to the pipeline; HA switch "Noise reduction", off by default, in the settings file's first
       field (superseded the same day: a select with three strengths and no level change around RNNoise, see "Noise
@@ -1386,6 +1449,36 @@ Run in this order. Each step says what it proves.
       off, 4096: the 128 ms, and the block in hand comes out as one 1600-byte chunk that passes for the first live one),
       `fake_ha_esphome_timers.py` ("Alexa, stop." stops a ring), `micend_test.c` (the word sent too, a 1 s wait, the
       command: ends after it; counted, it would end in the wait).
+- [~] Home Assistant's wake word audio (2026-12-08; Home Assistant 2026.12, ESPHome API `VoiceAssistantFeature`
+      `WAKE_WORD_AUDIO` 1 << 7). Home Assistant subscribes with the flag of that name (`SubscribeVoiceAssistantRequest`
+      field 2, 8) only while its `voice_support` (labs "next generation voice" and the Voice support app) can verify every
+      active wake word; aioesphomeapi hands `wake_word_audio` to Home Assistant only then, and only with a non-empty
+      `wake_word_id`. Advertised with a local wake word (`va_features`); while subscribed every wake word run is
+      `replay_whole`, the start held until the capture thread knows `talker_from` and sent there as `start_wake(bytes)`:
+      field 6 the active wake word's id (`core_wake_id`, the slot named as the phrase), field 7 the bytes from 100 ms
+      ahead of `kw_begin` to `talker_from`. The 800 ms lead-in goes after those bytes (`mic_out` `wake_split`, counted on
+      what goes out, so earsup and RNNoise holding audio do not move it): Home Assistant skips `wake_word_audio_ms`
+      ahead of its audio enhancement, VAD and STT (`default_pipeline.py` `_skip_audio`) and gets lead-in + command as
+      without the word. Where the app accepts the word Home Assistant skips to the app's own end of it instead (voice_support
+      `WakeWordAccepted.wake_word_audio_ms`, "the verified boundary replaces the satellite detection time", whole 10 ms
+      chunks): one earlier than ours leaves the word's tail ahead of the lead-in, one later shortens the lead-in by
+      that much. The app's models are named by phrase (`normalize_wake_word`: "alexa", "okay_nabu"), so Amazon's words
+      are checked only once the app has a model of that name. The word's bytes are made whole 10 ms by starting
+      the replay up to 9.9 ms earlier: Home Assistant floors them to ms, then to whole 10 ms chunks, and the rest of a
+      word of 572.5 ms went ahead of the lead-in. Phrase, id and `kw_begin` are taken at `pipeline_start` (`held_phrase`,
+      `held_id`, `run_kw_begin`): `on_wake` writes them at every detection, and one heard while the start was held (the
+      other slot's word, a command that begins with one) named that word to Home Assistant and moved the replay onto it
+      (review of #323; `run_kw_begin` also for the setting alone, where the replay moved the same way). Not changed: a
+      run ended while its start is held (button, mute, "stop") still sends end of audio and `start=false` for a run Home
+      Assistant never got; it has no task for it (or aborts the one a new start would have replaced), and `cancelled`
+      and `quiet_abort` are reset at the next start. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word"
+      event `rejected`, a new type (`no_speech` is the word taken and nothing said after it). The setting alone,
+      unsubscribed: unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags
+      189; with `wake_word_audio=True`: id `alexa`, 580 ms = 18560 bytes, the word then 25600 bytes of silence, the
+      setting's 24000 bytes replayed and the 256 put ahead), `fake_ha_esphome_buttons.py` (a refused word: `detected`,
+      `rejected`, no error ring, the next run's events its own); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
+      lock limited to Linux (46.30 cannot be resolved for an Intel Mac). Echo Show 8 (2nd gen), unsubscribed: requests
+      as before. Not done: a run with Home Assistant subscribed (needs the Voice support app with a model for the word)
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
@@ -1619,6 +1712,14 @@ Run in this order. Each step says what it proves.
       wpa_supplicant restarts; wifi.sh then talks to the global one (`-g@android:wpa_wlan0 IFNAME=wlan0`, Android's
       way), checked on the Dot 2 with a scan and a failed switch. Not on a device: main.sh's dispatch and netwatch
       parts (an update brings them), the page in a real browser against the Echo.
+      IPv6 (issue #319, PR #320, 2026-12-08): on a network with router advertisements and DHCPv6 a Dot 5 went back
+      with "no address after 30 s" on its lease: `95-configured` (md5 the same on all ten models that have it) writes
+      `reason` at every event and `result`/`ipaddress` only at IPv4's (and STATIC), and `dhcp.wlan0.reason` read
+      BOUND6, REBOOT6, ROUTERADVERT after it (the contributor's Dot 5, 8349).  `online()` takes `*6|ROUTERADVERT`
+      beside the lease's own reasons (dhcpcd 6.8.2's IPv6 reasons all end in 6); freshness stays `result` (set to
+      `hassmic` before each start), the address and ARP.  `dhcpcd_static.sh` is dhcpcd with `-S` and no `-4`, so
+      `static_up()` takes them after STATIC too: by reading, not seen on a device.  Switch with REBOOT6 left: 7 s on
+      the Dot 5.  Fake: `reason_after_lease` per network, both ways (IPv6's taken; TIMEOUT, INFORM, NOCARRIER refused).
 - [x] Echos dropping out of each other's network (2026-10-07, seen on the settings page: the Echo Dot missing from
       the Echos list for seconds, then back). Watched from all three for 5 min: the Echo Dot heard both others' beacons
       every 30 s (max age 29 s), both others heard its beacons only every 90 s (max age 72/74 s, PEER_TTL_MS 75 s: out
@@ -2162,6 +2263,66 @@ Run in this order. Each step says what it proves.
       `fake_ha_esphome_features.py` holds it on the PC (HASSMIC_FAKE_ULTRASOUND).  Not handled: a mixer restart
       (Amazon's UdssCampD re-enables USPD after one, `onLipcNotifyASRStatus`; we would stay attached and hear
       nothing).
+- [x] Ambient temperature through Amazon's atsd (2026-12-07, PR #287 by Mongey; `ambtemp.c`): atsd (init's, user
+      `ats`, at `sys.boot_completed`) reads the top board's TMP112 (2-004b) or AS6200 (2-0048), the thermistors and the
+      load every 15 s and runs `/system/etc/atsd/atsd_model.tflite`; hassmic is its client through
+      `libambienttemp.so` (AIPC service 204), as `libambtempsensor.so` in ace_sensorsd is (the "AMBTEMP" virtual
+      sensor, stream 0x0a, every 300 s: the contributor's first version used both, now atsd's own library only, so
+      ultrasound.c stays the one owner of the ace_sensors library, which it deinits after an ace_sensorsd restart).
+      From the library's code (laser): `ATS_RegisterClient(cbs, const double *threshold)` -2 NULL, -3 registered
+      already (one client a process), -4 no connection, `on_registered(status, id, double temp, accuracy)` called
+      before it returns; Deregister/GetCurrentTemperature -5 when not registered; Deregister closes the connection
+      only when its RPC worked (else `ats_rpc_deinit`, exported).  atsd's connection lost: the library's handler deinits
+      and registers again after 5 s with the callbacks it kept; if atsd is not back then, -5 from then on and the
+      worker registers again.  Echo 4 80f66d (2026-12-07, a trial of this build): registered, 24.3 °C, no denial
+      for atsd; `stop atsd`/`start atsd` (12 s): "server 204 is down", a poll in that time failed -21 (not -5), AIPC
+      connected again by itself and calls worked, but nothing registered us again (no on_registered, no callbacks):
+      the first answer after a failed call now registers anew (`ats_rpc_deinit`, register); a restart between two
+      polls is seen by no call, the 30 s polls carry on.  atsd restarted by hand starts from 0 °C and climbs 0.0625 °C
+      per 15 s cycle, accuracy 1 (1.3 °C after 5 min); after a reboot it reads `/data/atsd/snapshot` (22.6 °C at
+      boot+67 s; accuracy 0 until the clock is set, then 1): what atsd says is shown.  In the firmware: laser, cannoli (atsd, both libraries); donut, biscuit, radar, brownie
+      have `libambienttemp.so` without atsd: the feature goes by `/system/bin/atsd`.  laser: the contributor's two
+      Echos, 24.26 and 24.20 °C in Home Assistant, with `atsd` in laser's sepolicy connectto list (not checked whether
+      it is needed: the callbacks may come over hassmic's own connection, as ultrasound's do).  Echo Dot 5 fc66a9
+      (cannoli, 2026-12-07, a trial of this build, enforcing, no rule added): registered, 24.3 °C as atsd's log, no
+      denial.  Its `libambienttemp.so` is another build than laser's (atsd the same file) and acts otherwise on
+      `stop atsd`: a poll failed -1, the next -5 (the registration dropped), "registering again", -4 while atsd was
+      down, registered once it was back; atsd restarted by hand started from 0 °C and climbed ~0.22 °C a 15 s cycle
+      (accuracy 1); after a reboot 22.0 °C from the snapshot at boot+61 s, accuracy 0 at first.
+      `fake_ha_esphome_features.py` (HASSMIC_FAKE_AMBTEMP, a stand-in atsd) and `make unit-ambtemp` hold it on the PC.
+- [ ] Audio jack sensor (2026-12-07, PR #286 by Mongey; `jack.c`): whether a plug is in the 3.5 mm jack, as Home
+      Assistant's "Audio jack" (binary sensor, device class plug), setting `audio_jack` (Features, off by default: a new
+      entity nobody asked for otherwise; ESPHome only), on every model with a jack.  Every one of them has Amazon's
+      build of MediaTek's accessory detector (platform driver `Accdet_Driver`, strings of each boot image); the Echo Dot
+      5 has no jack and no such driver (only ASoC's generic jack code).  Three ways it tells, taken in this order:
+      the input device `ACCDET` with an insertion switch (laser and brownie, one kernel: events), else
+      `/sys/class/switch/h2w/state` (switch_dev_register in biscuit, radar, donut, cupcake, checkers, cronos, crown,
+      athena; 0 none, else the kind of plug; read every second), else `/sys/bus/platform/drivers/Accdet_Driver/
+      accdet_plugged` (all ten, the attribute every Dot's stock mixer reads; every second).  No board field: the kernel
+      says.  Measured: laser (Echo 4 80f66d, 2026-12-07, read only and a trial of this build): `ACCDET` is event0,
+      `SW=2080` (bits 7, SW_JACK_PHYSICAL_INSERT, and 13, SW_LINEIN_INSERT), `accdet_plugged` "0\n" (0664) without a
+      plug, `/sys/class/switch` has extcon0 only; the trial chose the input device and said "no plug"; a cable
+      in (19:34:40): "a plug in" at once, SW_JACK_PHYSICAL_INSERT set and SW_LINEIN_INSERT not (a plain plug; line in
+      is a mode stock's app chose), `accdet_plugged` 1, the kernel's "accdet_report_status jack PlugIn", and the stock
+      mixer by itself: AuxPluggedState 1, "EnableLineout", "ChangeOutput: to primary hal:lineout", OutputDeviceChanged
+      AUX (the sound to the jack as on stock, hassmic not asked); out (19:39:20): "no plug" at once, the mixer
+      "Disabling Lineout", back to the speaker.  The final build again: the input device, "no plug".
+      donut (Echo Dot 3 dd7b93) and checkers (Echo Show 5 fdd111), a cable in each, 2026-12-07: `ACCDET` has keys
+      only (`EV=3`, no switches: skipped), h2w 1 (0444), accdet_plugged 1 on the Dot 3 but 0 on the Show 5 (h2w first
+      for that reason too), the driver's folder with its device's link (`1001b000.accdet`, `soc:accdet@`); a trial
+      of this build on each took h2w and said "a plug in" at its start.  The contributor's two Echos listed it, "off".  donut: h2w said 1 with a plug in (2026-09, the speaker gain above).
+      The input device's state read whole (EVIOCGSW) at the start and after every batch of events, the device gone:
+      unknown, opened again every 5 s; a file unreadable: unknown, read again the next second.  `accdet_plugged` is a
+      driver attribute, there with the driver built in whether or not a jack is: taken only with a device bound
+      (a link in the driver's folder, `accdet` on the Echo 4).  The Echo Dot 5's ramdisk labels the h2w and
+      accdet_plugged paths (Amazon's shared policy) and its mixer names them, but its kernel has no accdet driver.  Where the input device has SW_JACK_PHYSICAL_INSERT
+      only that bit counts (line in is a mode, not known never to be set without a plug).  The contributor's first
+      version crashed under HASSMIC_FAKE_JACK (a thread on a NULL device).  `make unit-jack` (bits, text, which source a kernel's files make it take,
+      the thread against the stand-in; TSan, ASan clean) and `fake_ha_esphome_features.py` (HASSMIC_FAKE_JACK) hold it on the PC.
+      Open: the other seven models (biscuit, radar, cupcake, cronos, crown, athena, brownie: which source each takes
+      is from strings; the Echo Dot 4 with a cable is not on the network); a plug out on the Dot 3 and the Show 5; the Echo
+      4's jack as line in (stock PuffinApp set that mode through AudioManager setAuxMode; nobody does here, so it
+      stays line out).
 - [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
       (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
       as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for
@@ -4768,6 +4929,19 @@ Run in this order. Each step says what it proves.
       64 kB in ~0.3 s) left `ready_at` 0, so its hang counted as a start that failed: given up after 8, not 3
       (screen.c takes it after the write; `fake_screen.py`'s hung UI says "ready" a second late at its second start,
       8 hung on the old code).  Locally: the seven touched tests, `tests/run.py --skip unit` 68 of 68, `make unit`.
+- [x] CI's tests sharded, no reruns (2026-12-08).  The last 100 runs (re-runs included) all had tests fail under the
+      load of 70 at once on four cores, hidden as "flaky" by the rerun alone.  Read failure by failure: three were
+      hassmic's own races (microWakeWord's delete against its load, `mww_settle`; ring live's SIGTERM between a lit
+      frame and its mark; the Show's pattern age negative from a clock read outside the lock: commit a7a85a92), the
+      rest checks that ran ahead of what they checked, mostly a log line read before clock.c's reader wrote it
+      (8af9e966); left as load only: the Drop In window, plugins-call's 777 Hz, timer-sound, wakealign, arb-rounds,
+      sendspin's drift sign, which pass at two at a time.  Now `prepare` builds once and hands `build/` and the
+      packages on, eight shards run `tests/run.py -j 2 --strict --shard K/8` packed by `DURATIONS` (alone: 3298 s in
+      all, the longest shard 216 s), `unit` in two halves.  Locally `tests/run.py -j 8 --strict`: 75 of 75.
+      Then the path to the shards: the PC builds as one object per file in `build/host/`, shared by `hassmic-host`
+      and `hassmic-host-screen` (one cc over ~100 files was 42 s each, one file after another; `make -j4 host-tests`
+      22.6 s, binaries byte for byte the old ones), and `ci-root/` in the Actions cache per runner image (apt 15 s at
+      the median, 242 s at worst).  act: both the miss and the hit (no apt, the build against `ci-root/` alone).
 
 ## Cannoli local port — 2026-11-13
 
@@ -4907,8 +5081,12 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       holding the session: ledcontroller.  So `libhmled.so` (src/ledshim/) preloaded into it, serving
       "@hassmic-led" ("<name>\0<data>", the daemon's uid, hassmic_ names, frames checked).  LD_PRELOAD was ignored
       for init's ledcontroller: its file capability (CAP_WAKE_ALARM, CapEff 0x800000000) makes the exec secure; root
-      runs a copy without it (main.sh ledc_start, its libraries ask for no alarm timers, the HAL came up and played as
-      stock's).  Our set: the listening ring turned 12 ways, the Assistant's volume steps, designs, and two light slots
+      runs a copy without it (main.sh ledc_start), the capability given as an ambient one (`runas -C WAKE_ALARM`,
+      which leaves the exec as it is: pull request #272, 2026-11-30).  Without it the HAL came up and played as stock's
+      here (2026-11-15), but on three units of a contributor's (their SCP put on 8349's image by hand, issue #271)
+      every pattern logged "PowerServiceTimer: Error while creating alarm timer" and the ring kept one frame of the
+      first pattern for good, patterns piling up as active; with it all three animate.  Not read back on an Echo yet:
+      the capability in the process's status and the log line gone.  Our set: the listening ring turned 12 ways, the Assistant's volume steps, designs, and two light slots
       (hassmic_light_a/b, auto-stop 0), 183 animations with stock's, ~43 kB; the light drawn as one animation (effect,
       fill, LED by LED) into the slot not shown, then shown, the old one unset.  On the Echo: shim guards (root: no
       answer; a stock name: -1001; ours: 0), and Home Assistant's light, effects, fill and the wake word's hand-off
@@ -6729,6 +6907,36 @@ Open, in this order:
       test renames the folder to stand in for that hassmic); the main thread's work on a plugin's words at start
       is not marked (a fault there names nobody)
 - [ ] the cut (5.9)
+- [x] 2026-12-08: `net.listen`, `net.announce` (issue #206: what an AirPlay receiver as a plugin needs; docs/plugins.md
+      4.6 "As built").  TCP ports of its own (28940-28999, kept), the broker listens and accepts, the source looked at
+      (private or link-local, not the Echo's own), the connection handed over; `lockdown.sh` admits TCP to that range
+      from private sources only (`IN_TCP` into `hassmic_in`); mDNS by avahi's service files beside hassmic's own,
+      swept at start.  Measured on the PC: Linux 7.3 refuses a classic socket filter on a TCP socket to a process
+      without `CAP_NET_ADMIN` over its network namespace (`EPERM`; UDP takes it; `unshare -rn` as root takes it, the
+      user namespace that run.py enters after it does not): the listener goes on without the filter there, the firewall
+      and the broker's look hold.  `tests/fake_plugins_listen.py` all passed; the unit tests' new checks pass.
+      [ ] not tried on an Echo: avahi taking a plugin's service file and announcing it (hassmic's own and the Zigbee
+      coordinator's are taken so), a phone finding it, the TCP socket filter on the Echos' kernels (3.18 to 5.4).
+      The AirPlay plugin itself is not this tree's (docs/plugins.md 5.2).
+- [x] 2026-12-08: `net.ptp` (issue #206: AirPlay 2's clock on PTP's own ports; docs/plugins.md 4.6 "As built",
+      net.ptp).  hassmic binds UDP 319 and 320 (no `SO_REUSEADDR`, `private_only`) and hands the socket over; sends by
+      `PTP_SEND` to a device on the network at 319 or 320, twenty a second.  `lockdown.sh`: UDP 319:320 jumped to `hassmic_in`, then ACCEPT (`IN_PTP`,
+      `PTP_OK`).  The SDK's client did not take `PTP_OPENED` as an answer at first (`make unit-hmplugin` found it).
+      `tests/fake_plugins_listen.py` all passed (the namespace's `ip_unprivileged_port_start` lowered to 319); the
+      unit tests' new checks pass.
+      [x] 2026-12-08, the Echo Dot 4 (brownie, 4.9.77), the first way: hassmic started by `runas -r 3990 -C
+      NET_BIND_SERVICE` had CapAmb 0 (/proc/<pid>/status); `runas` without `-r`, 0x400.  A real group other than the
+      effective one makes the exec a set-id one, and the kernel clears the ambient set there: no capability for
+      hassmic on any Echo that way.  Built instead: root's launcher binds (`PLUGRUN_PTP`, launcher version 4: a UDP
+      socket in `u:r:hassmic:s0` by `/proc/self/attr/sockcreate`, handed over), hassmic tries its own bind first (the
+      PC's tests, a hassmic run as root); `runas -C` taken out of main.sh and run.sh again.  `make unit-plugrun`
+      (both ports, in an `unshare -rn` namespace that lets the user bind them, `EADDRINUSE` while held, bound again
+      after; the number echoed; the errno without one), `unit-plugin_broker` (an older launcher: `FAILED` and said; the
+      ask never waited for, a second one of that port `BUSY`, the launcher's socket handed over and filtered, an
+      answer of another number or after the 2 s dropped; `BUSY`; `FAILED` at 2 s; the plugin gone first: closed), `tests/fake_plugins_listen.py` with
+      `HASSMIC_PTP_SELF=0` (plugrun-host binds).  The Dot 2 and the Echo 2 need no ambient capability now either.
+      [ ] not tried on an Echo: root's bind in hassmic's context, an iPhone's PTP reaching the plugin.
+      [ ] not built: PTP over IPv6.
 
 
 ## Laser port — 2026-11-26

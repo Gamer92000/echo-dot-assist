@@ -5,7 +5,7 @@ the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
 - [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
-- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5)
+- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) · [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) · [Audio jack](#audio-jack)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
 
@@ -29,6 +29,22 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   the tone in it and turns down only its few pitches, then sends it all at once, so the first second of what you said
   reaches Home Assistant about a second late. When you speak much louder than the tone, it changes nothing. The log
   says what it found each time ("wake sound removal: ...").
+
+- **The wake sound only after a pause**: "Wake sound" has three choices, Off, On and Automatic (settings page under
+  Voice, and Home Assistant's select). Automatic starts listening without the tone and waits: say the wake word and go
+  straight on, and no tone plays, so none of its echo gets into what Home Assistant hears; say it and wait, and the tone
+  comes about a second after the word, while the Echo goes on listening for what you say next (Home Assistant hears
+  silence while the tone plays: speak once it has). It goes by your level:
+  80 ms of sound within about 15 dB of how loud you said the wake word (or speech by Amazon's own detector, on the Echo
+  Dots) within that second counts as you going on, once the wake word itself has died away (30 ms of quiet, or 0.4 s
+  after it: its last vowel and the room's echo are not you going on; the level rising again, your next syllable,
+  is). A single short syllable run straight into the wake word sounds like its echo and gets the tone after it, as
+  with On. Quiet speech it misses gets the tone over it; nothing is cut off,
+  because Home Assistant still decides when you have finished (it waits 15 seconds for speech to begin). The action
+  button's tone and the one before a follow-up question play at once as with On; only the wake word has a word to go
+  straight on from. With "Wake word engine" set to Home Assistant the second starts when Home Assistant reports the word.
+  The log says each time: "wake sound: speech followed the wake word, none" or "wake sound: nothing said within 1000 ms of
+  the wake word, played".
 
 - **The end of the wake word** is left out of what Home Assistant gets. Amazon's engine says "heard" near the end of
   the word, not at it: for the German "Alexa" typically a tenth of a second before the end (a drawn-out one, or one in
@@ -77,6 +93,17 @@ certificate, but then anyone on your network could slip the Echo audio of their 
   (with "Prefer handling commands locally" those go on to the agent). "Alexa, stop" as a transcript still stops a
   ringing timer or music, and "Alexa" with nothing after it still ends quietly. No effect with Home Assistant's wake word engine. The log says
   `wake: the wake word sent too, from 670 ms before its end`.
+
+- **The wake word's audio when Home Assistant asks for it** (Home Assistant 2026.12, nothing to set on the Echo): the
+  Echo tells Home Assistant it can send the audio of the wake word it heard (ESPHome's `WAKE_WORD_AUDIO`), and Home
+  Assistant asks for it while it can check that wake word itself (its next generation voice preview with the Voice
+  support app). Each such request then opens on the word, from 100 ms ahead of it, and its start names the wake word
+  and how many bytes of the audio are the word, up to where the command begins: Home Assistant checks the word, leaves
+  those bytes out of speech to text and its speech detector, and gets the silence ahead of the request (below) and the
+  command just as without the word. So the start waits until the Echo has found the word's end (at most about half a
+  second; the audio is held meanwhile and goes out at once). A word Home Assistant does not take ends the run quietly,
+  as "nothing said" does (the "Wake word" event: `rejected`). Not with Home Assistant's wake word engine. The log says
+  `wake: Home Assistant told the first 580 ms are the wake word`.
 
 - **The end of a request heard on the Echo** ("End of request heard on the Echo" on the
   [settings page](#settings-page), Voice; experimental, off by default; ESPHome only). Home Assistant ends a request
@@ -648,8 +675,9 @@ Beyond the README's two figures:
   the start of your command, and the echo canceller leaves part of it in what Home Assistant hears. Ringtones may be
   30 seconds and repeat, the others 5. "Play" plays one once at the sounds volume, even when its switch is off. The wake sound, action
   button, microphone, volume and Bluetooth sounds have a switch each, and "All off" sets them together; a switch silences
-  that sound and keeps your choice, so on again plays yours or Alexa's as before. Home Assistant's "Wake sound" is the wake
-  sound's switch. Identify and Drop In have none: Identify is asked for, and Drop In's tell the room a microphone is open.
+  that sound and keeps your choice, so on again plays yours or Alexa's as before. Whether the wake sound plays every
+  time or only after a pause is the Wake sound card above them (Off, On, Automatic: above), as Home Assistant's "Wake
+  sound"; its switch here turns it off and back to the one it was. Identify and Drop In have none: Identify is asked for, and Drop In's tell the room a microphone is open.
   The bin deletes yours, and Alexa's plays again. Where the firmware has none
   of Alexa's for a sound, yours still plays. Each Echo keeps its own: exports and "Copy models" leave them out, and a
   factory reset deletes them.
@@ -1007,7 +1035,7 @@ What it costs, and what it cannot do yet:
 |---|---|
 | Media player | TTS, `play_media`; its volume is the Echo's (the music's, see [Separate volumes](#separate-volumes)) |
 | Mute, Do not disturb | Mute: no microphone audio leaves the Echo, also not for a conversation Home Assistant asked to go on (an announcement still plays); DND drops announcements; purple flash when switched on |
-| Wake sound | the wake sound only, on or off; off keeps the one you chose |
+| Wake sound | the wake sound only: Off, On, or Automatic (only after a pause, see [Voice](#voice)); Off keeps the one you chose. A switch until 2026-12-07 |
 | Equalizer | bass, mid, treble, −6 to +6 dB, Amazon's own, on everything the Echo plays |
 | LED auto brightness, LED brightness | a level holds the ring there and switches the automatic off (Echo Show 5: the band's brightness, no automatic) |
 | Adaptive brightness, Screen brightness, Adaptive brightness adjustment | Echo Show: the screen's backlight, see [The screen](#the-screen-echo-show) |
@@ -1033,7 +1061,8 @@ whose name may be another country's; that one never sets the language ("Language
 stays in UTC.
 
 **Time from the internet** (System page, card **Time**, off by default): a Dot has no battery for its clock, so after a
-power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome. Over Wyoming, or while
+power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome, once it has given the
+Echo its key ([The encryption key](#the-encryption-key)). Over Wyoming, or while
 Home Assistant cannot reach the Echo, nothing does, and every certificate then looks "not yet valid": online updates,
 the plugin index, Download from Amazon, `https://` media and Music Assistant over `https://` or `wss://` fail, and the
 log counts seconds since start. Switched on, the Echo asks an NTP server for the time whenever Home Assistant has not
@@ -1056,13 +1085,15 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Wake word arbitration (on by default) | Arbitration peers |
 | [Sound detection](#sound-detection) | Sound (event) |
 | [Whisper detection](#whisper-detection) | Last request whispered |
-| Wake word events (off by default) | Wake word (event): `detected` (the Echo took it), `near_miss` (Amazon's engine heard something close, did not wake; none with microWakeWord), `answered_elsewhere` (another Echo or satellite answered), `no_speech` (woke, nothing said). A `detected` followed by `no_speech` is a false wake. Nothing while muted. Near misses can come often while the TV plays: an entry in Home Assistant's history each |
+| Wake word events (off by default) | Wake word (event): `detected` (the Echo took it), `near_miss` (Amazon's engine heard something close, did not wake; none with microWakeWord), `answered_elsewhere` (another Echo or satellite answered), `no_speech` (woke, nothing said), `rejected` (Home Assistant's own wake word check did not hear the word: below). A `detected` followed by `no_speech` or `rejected` is a false wake. Nothing while muted. Near misses can come often while the TV plays: an entry in Home Assistant's history each |
 | [Plugins](#plugins) (off by default, on the Plugins page) | Plugin (event): `installed`, `updated`, `removed`, `synced` |
 | Request and reply text (off by default) | Last heard (what speech-to-text understood), Last reply (what the assistant answered). Both are cleared when a request starts, so the same request twice is still a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…". Every request and reply goes into Home Assistant's history while this is on. ESPHome only |
 | [Wi-Fi motion](#wi-fi-motion) | motion sensor, sensitivity |
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
 | Wi-Fi signal (off by default) | Wi-Fi signal (diagnostic, in dBm: around -50 is excellent, -70 fair, under -80 poor): the average of the last minute, read every 10 s: a large change starts to show within 10 to 30 s, a small one within a minute or so, the last dB or two of a change at most a minute later. ESPHome only |
 | [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
+| [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) (off by default; Echo 4, Echo Dot 5) | Ambient temperature (°C) |
+| [Audio jack](#audio-jack) (off by default; every Echo with a 3.5 mm jack: all but the Echo Dot 5) | Audio jack (plug sensor) |
 | [Bluetooth proxy](#bluetooth-proxy) (on by default) | no entities: Home Assistant's Bluetooth scanner for this Echo |
 | Bluetooth audio from phones | Bluetooth pairing |
 | [Playing on a Bluetooth speaker](#playing-on-a-bluetooth-speaker) | Bluetooth speaker search, Play on Bluetooth speaker, Bluetooth speaker, Bluetooth speaker delay |
@@ -1085,6 +1116,32 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 - Bluetooth announcements and their language, the online updates channel, debug access (adb over Wi-Fi), SoC
   temperature and CPU usage.
 - "Music Assistant without pairing": off by default, so only Sendspin servers paired with the token may play.
+
+### The encryption key
+
+Home Assistant gives the Echo its encryption key by itself, the first time it connects: from then on the link is
+encrypted and only Home Assistant gets in. That needs **Home Assistant 2026.8 or later**, which sends the key over an
+encrypted connection. Older versions send it over the plaintext link, where anyone on the network could read it, and
+the Echo refuses it (issue #310). Voice works all the same, but without the key:
+
+- the link stays unencrypted, and anyone on the network can connect to the Echo;
+- Home Assistant's time does not set the Echo's clock (only the keyed link may move it: the clock decides which
+  certificates count), so online updates, the plugin index and Download from Amazon fail with certificates "not yet
+  valid";
+- plugins' switches and actions and the Sendspin pairing token wait for it.
+
+The settings page says so on every page ("Home Assistant could not give this Echo its encryption key"), and the log
+`encryption: key change refused (plaintext connection)`.  Update Home Assistant and it gives the key at its next
+connection. Meanwhile **Time from the internet** (above) can set the clock. Or set a key by hand, with adb (USB,
+or [over Wi-Fi](#adb-over-wi-fi)):
+
+```sh
+KEY=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())'); echo "$KEY"
+adb shell "cd /data/local/hassmic/state && echo '$KEY' > api_key && chown \$(stat -c %u:%g .) api_key && chmod 600 api_key && reboot"
+```
+
+Then delete the device in Home Assistant and add it again (discovered, or ESPHome by hand: its IP, port 26053) with
+that key.
 
 ## Kiosk Satellite on the screen
 
@@ -1221,6 +1278,25 @@ Assistant has:
 Unlike [Wi-Fi motion](#wi-fi-motion) it sees the room in front of the Echo and nothing behind a wall. **Motion, not
 presence**: someone sitting still may not show. Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5. Should Amazon's
 sensor service restart, the sensor shows unknown for up to half a minute and then carries on. ESPHome only.
+
+## Ambient temperature (Echo 4 and Echo Dot 5)
+
+Off by default; shown on the Echos whose firmware has Amazon's temperature service (the Echo 4 and the Echo Dot 5).
+The service reads the sensor on the Echo's top board every 15 seconds and takes out what the Echo adds itself (the
+board's heat, playback, how hard it works). Switch on **Ambient temperature** (Features), and Home Assistant has
+**Ambient temperature**, a temperature sensor in °C with one decimal: told at once, then whenever it moves by a twentieth
+of a degree. Unknown while the feature is off, and while the service gives no reading (after a minute without one);
+should the service restart, the sensor carries on by itself, though the service itself then starts again from 0 °C and
+climbs back slowly (about an hour and a half on the Echo 4, half an hour on the Echo Dot 5; after a restart of the Echo
+it does not). Tried on both. ESPHome only.
+
+## Audio jack
+
+Off by default; shown on every Echo with a 3.5 mm jack, which is every model this port runs on but the Echo Dot 5.
+Switch on **Audio jack** (Features), and Home Assistant has **Audio jack**, a binary sensor of device class plug: on
+while a plug is in, off while none is. On the Echo 4 a change is told at once, on most others within a second. For automations, such as moving the music to
+another speaker when the cable comes out. It only reports: the Echo's own audio system decides where the sound goes, and with a plug in it plays through the jack, not its speaker, as it did before this port (seen on the Echo 4 and the Echo Dot 3).
+Unknown while the feature is off. ESPHome only.
 
 ## Settings page
 
@@ -1696,6 +1772,17 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
     your network can reach while it runs. What a search finds is **proposed** on its card ("Found 192.168.1.20 … Use it?"): only
     your click writes it into the plugin's server, and the plugin then starts again. A plugin never sets its server
     itself, and only an address on your network can be proposed.
+  - *Takes connections from devices on your network*: TCP ports of its own (28940 to 28999, kept for it, shown on its
+    card with the connections it got), which devices on your network connect to, as a phone connects to a speaker it
+    plays to. Nothing from outside your network gets through, nor anything from the Echo itself. *Announces itself on
+    your network, for devices to find*: it shows up in other devices' lists under a name of its own (an AirPlay
+    receiver in a phone's list of speakers, say), always on one of its own ports; its card shows the name and the kind
+    of service. It cannot announce itself as Home Assistant, as this Echo's own services, or as another kind than
+    its install named.
+  - *Keeps time with AirPlay 2 speakers and other devices on your network*: the Precision Time Protocol's own ports,
+    UDP 319 and 320 (an AirPlay 2 receiver keeps in step with the phone and the other speakers by them), shown on its
+    card as "Keeps time (PTP)". Only devices on your network reach them, and the plugin sends from them only to
+    devices on your network, to those two ports. One plugin at a time has them.
   - *Shows in Home Assistant* and *Home Assistant can tell it to*: entities of its own on the Echo's device in Home
     Assistant (sensors, switches, numbers, choices, buttons, events), named "Plugin <length of its id> <id>: <label>",
     for example "Plugin 9 testmusic: Position" (entity id `sensor.echo_dot_3_5695c4_plugin_9_testmusic_position`):
@@ -2025,9 +2112,9 @@ for 30 minutes:
 | Settings page, setup from a phone, factory reset | ✅ | ✅ |
 
 **The ESPHome version on the device page.** Home Assistant shows the Echo's firmware as, for example, "2026.12.03.091530
-(ESPHome 2026.8.2)". The first number is hassmic's. hassmic has no ESPHome code in it: it speaks ESPHome's protocol,
+(ESPHome 2026.11.2)". The first number is hassmic's. hassmic has no ESPHome code in it: it speaks ESPHome's protocol,
 written anew for the Echo, and the second number is the newest ESPHome release whose protocol hassmic speaks in full
-(API 1.15 at the moment). It moves with ESPHome's releases for as long as their protocol stays the same, and past a change
+(API 1.19 at the moment). It moves with ESPHome's releases for as long as their protocol stays the same, and past a change
 once hassmic has caught up with it. What ESPHome improves in its own firmware (the ESP32's Bluetooth stack, its media
 components) is for ESP32 boards; none of it would reach an Echo, whatever the number says.
 

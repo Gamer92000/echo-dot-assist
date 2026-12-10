@@ -965,7 +965,7 @@ ota_watch() {
                 fi
                 for f in $st/* $st/.[!.]*; do [ -e "$f" ] || [ -L "$f" ] && rm -rf "$f"; done
                 rm -f $PAGE_PUB                     # (the settings page's Sources: gone with state/sources)
-                rm -f /data/misc/avahi/services/hassmic.service
+                rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service   # (plugins' announcements: plugin.c)
                 [ -z "$RADIO_RCP" ] || : > $RADIO_FORGET          # radio_watch stops the radio and forgets its network
                 start hassmic
                 say "== factory reset done, the satellite starts again"
@@ -1104,8 +1104,10 @@ BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
 # ledcontroller itself in place of init's service, with the shim preloaded.  Its binary carries a file capability
 # (CAP_WAKE_ALARM), and exec of such a file marks the process secure: the linker then ignores LD_PRELOAD.  So a copy
 # without it (cp keeps no xattrs), which runs as init's does otherwise (user ledcontroller, groups aipc dbus als; in su,
-# not ledcontroller's domain: the copy is no ledcontroller_exec).  Neither it nor its libraries ask for alarm timers, and
-# without the capability its HAL came up and played as stock's (2026-11-15).  One LED manager session at a time: init's
+# not ledcontroller's domain: the copy is no ledcontroller_exec), and with the capability as an ambient one (runas -C:
+# that leaves the exec as it is).  Without it every pattern's start logged "PowerServiceTimer: Error while creating
+# alarm timer" and the ring kept one frame of the first pattern for good, patterns piling up as active (a Dot 5 whose
+# SCP runs 8349's image, 2026-11-30).  One LED manager session at a time: init's
 # is stopped first.  ledc_watch (netwatch) starts it again when it died or init's came back.
 LEDC=/data/local/hassmic/ledcontroller-hm
 ledc_ours() { [ -f $D/libhmled.so ] && [ -x /system/bin/ledcontroller ]; }
@@ -1115,7 +1117,7 @@ ledc_start() {
     cmp -s /system/bin/ledcontroller $LEDC 2>/dev/null ||
         { cp /system/bin/ledcontroller $LEDC.new && chmod 755 $LEDC.new && mv $LEDC.new $LEDC; } ||
         { echo "light ring: cannot copy ledcontroller, init's runs (no light from Home Assistant)"; start ledcontroller; return 1; }
-    setsid $D/runas ledcontroller aipc,dbus,als env LD_PRELOAD=$D/libhmled.so HASSMIC_LED_UID=$(id -u $DAEMON_USER) $LEDC \
+    setsid $D/runas -C WAKE_ALARM ledcontroller aipc,dbus,als env LD_PRELOAD=$D/libhmled.so HASSMIC_LED_UID=$(id -u $DAEMON_USER) $LEDC \
         < /dev/null > /dev/null 2>&1 &
 }
 ledc_restart() { if ledc_ours; then ledc_start; else stop ledcontroller; start ledcontroller; fi; }

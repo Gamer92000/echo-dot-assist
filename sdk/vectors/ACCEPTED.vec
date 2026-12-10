@@ -1,0 +1,28 @@
+# ACCEPTED: a sample and its packet, made by tools/mkplugmsg.py from sdk/messages.def (sdk/PROTOCOL.md, Test vectors)
+message ACCEPTED 132
+id 65668
+entry u8 177
+address u32 1870696800
+port u16 1680
+packet 8400000084000100b16091806f9006
+case empty
+id 65668
+entry u8 0
+address u32 0
+port u16 0
+packet 840000008400010000000000000000
+case long
+id 65668
+entry u8 255
+address u32 4294967295
+port u16 65535
+packet 8400000084000100ffffffffffffff
+case full
+id 65668
+entry u8 1
+address u32 1
+port u16 1
+packet 840000008400010001010000000100
+refuse short 84000000840001
+refuse truncated 8400000084000100b16091806f90
+refuse trailing 8400000084000100b16091806f900600

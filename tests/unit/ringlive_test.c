@@ -380,10 +380,12 @@ int main(void)
                                                                          : "1:00FF00,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n");
     check(ringlive_animate(lines, strlen(lines), 0, 1, e, sizeof e) == 0, "an animation");
     msleep(100); w0 = ringlive_writes(); msleep(2000); int rate = (ringlive_writes() - w0) / 2;
-    char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && rate >= RINGLIVE_FPS / 2, w);
+    /* the bound is the point; the floor only says it moves (make -j unit beside ASan compiles saw 12, CI) */
+    char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && rate >= 3, w);
     check(ringlive_animate("1:FF0000\n", 9, 0, 1, e, sizeof e) == -1, "a frame for one LED refused");
     char nm[RD_NAME]; ringlive_playing(nm, sizeof nm); check(!strcmp(nm, "animation"), "  the one before plays on");
-    ringlive_stop(); msleep(200); get(t, sizeof t);
+    ringlive_stop();                    /* waited for, not a fixed 200 ms: the writer runs late under load (CI) */
+    for (int i = 0; i < 100; i++) { msleep(20); get(t, sizeof t); if (!strcmp(t + 66, "0000FD\n")) break; }
     check(!strcmp(t + 66, "0000FD\n"), "stopped: the LEDs' own frame again");
 
     /* twice, three frames 100 ms each: the animation's end said */
@@ -440,24 +442,25 @@ int main(void)
     msleep(150); get(t, sizeof t);
     check(!strncmp(t, "FD0000", 6) && !strncmp(t + 66, "00FD00", 6), "an LED light over it: red on its LED, the light around");
     one.on = 0; ringlive_led_set(1, &one);
-    /* a fade: the light off over 400 ms, through the levels in between, then dark and handed back.  Watched, not
+    /* a fade: the light off over 1 s, through the levels in between, then dark and handed back.  Watched, not
      * sampled at 200 ms: under make -j unit on CI's 4 cores the writer was seen at half its rate (15 frames a second)
-     * and the frame at 200 ms still the light's FD */
+     * and the frame at 200 ms still the light's FD; and 1 s, not 400 ms: a writer starved that long wrote nothing in
+     * between (CI: "through 00") */
     struct timespec f0, f1; clock_gettime(CLOCK_MONOTONIC, &f0);
-    ringlive_fade(400); light.on = 0;
+    ringlive_fade(1000); light.on = 0;
     unsigned g = 0, mid = 0; int dark_ms = -1;
-    for (int i = 0; i < 100 && dark_ms < 0; i++) {
+    for (int i = 0; i < 250 && dark_ms < 0; i++) {
         msleep(10); get(t, sizeof t);
         if (sscanf(t + 68, "%2x", &g) == 1 && g > 0x10 && g < 0xF0 && !mid) mid = g;
         clock_gettime(CLOCK_MONOTONIC, &f1);
         if (!strcmp(t, dark)) dark_ms = (int)((f1.tv_sec - f0.tv_sec) * 1000 + (f1.tv_nsec - f0.tv_nsec) / 1000000);
     }
     char fw[96]; snprintf(fw, sizeof fw, "a fade to dark: through %02X on the way (between 10 and F0)", mid); check(mid, fw);
-    /* not before its time (as seen, 0.1 of the light is 01 after gamma 2.2: dark from ~375 ms); a load only makes it later */
-    snprintf(fw, sizeof fw, "  then dark, after %d ms (the fade is 400)", dark_ms); check(dark_ms >= 300, fw);
+    /* not before its time (as seen, 0.1 of the light is 01 after gamma 2.2: dark from ~940 ms); a load only makes it later */
+    snprintf(fw, sizeof fw, "  then dark, after %d ms (the fade is 1000)", dark_ms); check(dark_ms >= 750, fw);
     light.on = 1; light.effect = RING_E_RAINBOW; light.fill = 100;
     msleep(200); w0 = ringlive_writes(); msleep(1000); rate = ringlive_writes() - w0;
-    snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate >= RINGLIVE_FPS / 2 && rate <= RINGLIVE_FPS + 1, w);
+    snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate >= 3 && rate <= RINGLIVE_FPS + 1, w);
     flashing = 1; light.r = 1; light.g = 0; light.b = 0; msleep(1100);
     flashing = 0; light.effect = RING_E_NONE;
     /* off: everything off, ring.c's palette back */

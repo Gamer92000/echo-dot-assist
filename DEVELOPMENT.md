@@ -69,11 +69,12 @@ make unit-plugfuzz                                # the plugins' broker fuzzed f
 make unit                                         # C unit tests; microWakeWord against pymicro-features and TFLite (mww_ref.py);
                                                  # the Drop In blueprint (blueprint_dropin.py); one target each (make
                                                  # unit-<name>, UNIT_TESTS), so make -j unit runs them at once
-.venv/bin/python tests/run.py [-j N] [name ...]  # every PC test below at once (CI), each in a network namespace of its own
+.venv/bin/python tests/run.py [-j N] [name ...]  # every PC test below, N at once, each in a network namespace of its own
                                                  # (unshare -rn); logs of those that fail, all in build/test-logs/;
                                                  # one that failed with the others runs again alone: passing then, it is
                                                  # flaky (a warning, <name>.first.log), not a failure; --strict: no reruns;
-                                                 # --skip <name> leaves one out (CI: unit, on a runner of its own)
+                                                 # --skip <name> leaves one out; --shard K/N the K-th of N shards packed by
+                                                 # each test's time (DURATIONS), --unit K/N a part of make unit (CI's way)
 .venv/bin/python tests/blueprint_dropin.py        # the Drop In blueprint against stand-ins of Home Assistant's registries,
                                                  # states, actions and template engine (also in make unit)
 .venv/bin/python tests/fake_ha_esphome.py         # ESPHome native API, as Home Assistant (aioesphomeapi): entities,
@@ -312,7 +313,7 @@ one commit differ. Never above the site's: an Echo of that build would refuse ev
 is published.
 
 **The plugin protocol's versions and the releases.** Every release carries `sdk/scopes.lock`, and every scope
-version a release carried is for good (sdk/PROTOCOL.md "Versions"): the test job runs `tools/mkplugmsg.py
+version a release carried is for good (sdk/PROTOCOL.md "Versions"): the prepare job runs `tools/mkplugmsg.py
 --released` against every tag `v*`, which needs the whole history and every tag (`fetch-depth: 0`; in a shallow
 clone git cannot tell which tags a commit descends from, so it fails there, and `make unit-plugmsg` on a PC says it
 skipped). A push to `main` and one to `release` build at the same time (concurrency is per branch), so the release
@@ -324,6 +325,19 @@ the release on GitHub and then `git push origin :refs/tags/<tag>`), fix the defi
 The release job's fetch prunes the tags (`--prune --prune-tags`), so a tag deleted while a build ran is gone there too.
 Echos that installed that release keep it; a plugin built against its SDK names a version no later build carries
 the same way, which is why it is the newer (or the beta) of the two that goes.
+
+**The tests in CI.** One job, `prepare`, gets the packages the tests need (libopus, sbc-tools, mksh, netcat; their
+files under `ci-root/`, kept in the Actions cache per runner image, so apt runs only when GitHub's image is new),
+builds `make host-tests` against them and hands both on as one artifact (`tests-env`: `build/` and `ci-root/`, which
+the other jobs put on `PATH` and `LD_LIBRARY_PATH`); eight `test` jobs then run a shard each
+(`tests/run.py -j 2 --strict --shard K/8`), and two `unit` jobs half of `make unit` each (`--unit K/2`). Two tests at a
+time on a runner's four cores, and no reruns: a test that fails failed, there is no "flaky" in CI. Until 2026-12-08 all
+of them ran at once on one runner and a failure ran again alone; across 100 runs every one had some test fail under
+that load, and three races of hassmic's own hid among them as "flaky". The shards are packed by `DURATIONS` in
+`tests/run.py` (each test's time alone): a test that grows or a new one goes there (`build/test-logs/times.json` has
+what a run measured), or a shard runs long. The longest test bounds a shard (plugins-request, 216 s); the whole takes
+about six minutes from the push. A failed shard uploads `test-logs-<K>` (the logs and each failed test's temporary
+files, `<name>.files/`).
 
 **No firmware in CI.** `make STUBS=1` links against stand-ins for the stock libraries, built from
 `devices/<codename>/stubs/*.syms`: the functions our binaries take from each library, plus the symbols of the
@@ -414,6 +428,11 @@ What act 0.2.89 gets wrong (2026-10):
   copying actions into `/var/run/act` fails (`path escapes from parent`: the image's `/var/run` is a link to `/run`).
   An image on top of `catthehacker/ubuntu:act-latest` with `RUN rm /var/run && mkdir /var/run && for f in /run/*; do
   ln -s "$f" /var/run/; done`, given with `-P ubuntu-latest=<image> --pull=false`, works.
+- The tests' jobs (2026-12-08, act 0.2.99): its image has no `ip` (iproute2), which `tests/run.py` needs; its jobs
+  run as root, so `otatool` (`chgrp` to the test's own group: 0), `unit-kiosk` and `unit-plugin_broker` (a file made
+  unwritable) fail, and so does `plugins-listen` (`/proc/sys` is read-only in the container); and eight shards that
+  start at once can race on copying an action (`MODULE_NOT_FOUND`): run a shard again alone.  All of these pass on
+  GitHub's runners.  Its checkout is the whole local repository, whatever `fetch-depth` says.
 
 ### ESPHome version
 

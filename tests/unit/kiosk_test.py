@@ -62,7 +62,7 @@ def lockdown(tmp, conf, config, pkglist):
     t = open(ROOT + "/scripts/device/lockdown.sh").read()
     t = t[:t.index('OTA_ONLY=; [ "$1" = ota-only ]')]
     t = moved(t, tmp).replace('CONF="$HERE/device.conf"', f'CONF="{tmp}/device.conf"').replace("/proc/net/", tmp + "/net/")
-    t += "\nkiosk_state; DNS=; rules iptables; keep iptables; rules_in; rules_self; echo \"jump:$IN_JUMP\"; echo \"self:$SELF_JUMP\"; echo \"by:$KSSDP_BY\"\n"
+    t += "\nkiosk_state; DNS=; rules iptables; keep iptables; rules_in; rules_self; echo \"jump:$IN_JUMP\"; echo \"jump:$IN_TCP\"; echo \"jump:$IN_PTP\"; echo \"jump:$PTP_OK\"; echo \"self:$SELF_JUMP\"; echo \"by:$KSSDP_BY\"\n"
     with open(tmp + "/l.sh", "w") as f: f.write(t)
     if config is None: os.unlink(tmp + "/hassmic/state/config")
     fake_ifconfig(tmp + "/bin"); fake_fib(tmp)
@@ -94,8 +94,10 @@ with tempfile.TemporaryDirectory() as tmp:
     pin = [r for r in rules if r.startswith("-A hassmic_in")]
     check("plugins' ports: a private or link-local source passes, any other is dropped", pin == ["-A hassmic_in -s 10.0.0.0/8 -j RETURN", "-A hassmic_in -s 172.16.0.0/12 -j RETURN",
           "-A hassmic_in -s 192.168.0.0/16 -j RETURN", "-A hassmic_in -s 169.254.0.0/16 -j RETURN", "-A hassmic_in -j DROP"], pin)
-    check("... for UDP 28940-28999 on the network's interface, the jump worded as iptables -S prints it",
-          "jump:INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in" in o, [r for r in rules if r.startswith("jump:")])
+    check("... for UDP and TCP 28940-28999 (net.listen) on the network's interface, the jumps worded as iptables -S prints them",
+          "jump:INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in" in o and "jump:INPUT -i wlan0 -p tcp -m tcp --dport 28940:28999 -j hassmic_in" in o, [r for r in rules if r.startswith("jump:")])
+    check("... and PTP's 319 and 320 (net.ptp): through the same chain, then let in (no stock rule admits them)",
+          "jump:INPUT -i wlan0 -p udp -m udp --dport 319:320 -j hassmic_in" in o and "jump:INPUT -i wlan0 -p udp -m udp --dport 319:320 -j ACCEPT" in o, [r for r in rules if r.startswith("jump:")])
     o = lockdown(tmp, CONF, "arbitration_mode=kiosk\n", LIST)
     check("so in every mode", all(r in o.splitlines() for r in plug), o)
     check("off on a last line without its newline", "--uid-owner 10042" not in lockdown(tmp, CONF, "mute=off\nkiosk_internet=off", LIST))
@@ -125,8 +127,9 @@ def cmd(a):
     elif a[:1] == ["-P"]: s["pol"] = a[2]
     elif a[:1] == ["-A"]: s["rules"].append(" ".join(a))
     elif a[:1] == ["-I"]:
-        r = "-A " + a[1] + " " + " ".join(a[3:]); i = next((n for n, x in enumerate(s["rules"]) if x.startswith("-A " + a[1] + " ")), 0)
-        s["rules"].insert(i, r)
+        r = "-A " + a[1] + " " + " ".join(a[3:]); at = [n for n, x in enumerate(s["rules"]) if x.startswith("-A " + a[1] + " ")]
+        k = int(a[2]) - 1                               # as iptables: before the chain's k-th rule, else after its last
+        s["rules"].insert(at[k] if k < len(at) else (at[-1] + 1 if at else len(s["rules"])), r)
     elif a[:1] == ["-D"]:
         r = "-A " + " ".join(a[1:])
         if r not in s["rules"]: sys.exit(1)
@@ -181,9 +184,11 @@ with tempfile.TemporaryDirectory() as tmp:
         o = firewall(tmp, f"{load}; wrong && echo RIGHT")
         check(f"{name}: installed, ports and uid in, and the check agrees", "RIGHT" in o and len(ports()) == 8 and UID_RULE in rules(), o + str(rules()))
         check(f"{name}: no port rule in IPv6", "--dport 2324" not in open(tmp + "/ip6tables.json").read())
-        r0 = [r for r in rules() if r.startswith("-A INPUT ")][:2]
-        check(f"{name}: what a plugin's port sends the Echo itself, then the plugins' ports' chain: jumped to first in INPUT",
-              r0 == ["-A INPUT -i wlan0 -p udp -m udp --sport 28940:28999 -j hassmic_self", "-A INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in"]
+        r0 = [r for r in rules() if r.startswith("-A INPUT ")][:5]
+        check(f"{name}: what a plugin's port sends the Echo itself, then the plugins' ports' chain (UDP, TCP, PTP's with its ACCEPT after it): first in INPUT",
+              r0 == ["-A INPUT -i wlan0 -p udp -m udp --sport 28940:28999 -j hassmic_self", "-A INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in",
+                     "-A INPUT -i wlan0 -p tcp -m tcp --dport 28940:28999 -j hassmic_in", "-A INPUT -i wlan0 -p udp -m udp --dport 319:320 -j hassmic_in",
+                     "-A INPUT -i wlan0 -p udp -m udp --dport 319:320 -j ACCEPT"]
               and "-A hassmic_in -j DROP" in rules() and "hassmic_in" not in open(tmp + "/ip6tables.json").read() and "hassmic_self" not in open(tmp + "/ip6tables.json").read(), r0)
         check(f"{name}: A1: from the Echo's own address and a plugin's port: dropped", [r for r in rules() if r.startswith("-A hassmic_self")] == [f"-A hassmic_self -s {OWN}/32 -j DROP"], rules())
         if name == "load_once":
@@ -209,7 +214,7 @@ with tempfile.TemporaryDirectory() as tmp:
                   "RIGHT" in o and [r for r in rules() if r.startswith("-A hassmic_self")] == [f"-A hassmic_self -s 10.0.0.5/32 -j DROP", "-A hassmic_self -s 10.0.1.9/32 -j DROP"], o + str(rules()))
             js = json.load(open(tmp + "/iptables.json")); js["rules"].remove("-A hassmic_in -j DROP"); json.dump(js, open(tmp + "/iptables.json", "w"))
             o = firewall(tmp, f"{load}; wrong && echo RIGHT")
-            check(f"{name}: loaded again, as it has to be", "RIGHT" in o and [r for r in rules() if r.startswith("-A INPUT ")][:2] == r0 and all(rules().count("-A " + x[3:]) == 1 for x in r0), o)
+            check(f"{name}: loaded again, as it has to be", "RIGHT" in o and [r for r in rules() if r.startswith("-A INPUT ")][:5] == r0 and all(rules().count("-A " + x[3:]) == 1 for x in r0), o)
         state(False)
         o = firewall(tmp, "wrong || echo NOTICED")
         check(f"{name}: uninstall noticed", "NOTICED" in o, o)

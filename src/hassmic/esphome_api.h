@@ -6,9 +6,14 @@
  *                    the capabilities are made up from DeviceInfoResponse, with no Sendspin in them).  What else changes
  *                    from 1.10: 1.11 takes the media player's feature flags from its ListEntities (MP_FEATURES, the set
  *                    aioesphomeapi assumed before), 1.13 climate's, 1.14 lets object_id be left out (we always send it).
- *                    1.16 (ESPHome 2026.9) acknowledges serial and Z-Wave proxy requests, 1.18 (2026.10) reports when
- *                    an IR/RF transmit is done: neither is a feature we have, but claiming a version is claiming its
- *                    behaviour, so it goes up only with a look at what each step brings.
+ *                    Claiming a version is claiming its behaviour, so it goes up only with a look at what each step
+ *                    brings (ESPHome's commit that raised it, aioesphomeapi's and Home Assistant's gates on it); 1.16
+ *                    to 1.19, looked at 2026-12-07 (issue #304) against aioesphomeapi 46.33 and HA's dev branch:
+ *                    1.16 (#18312) acknowledges serial and Z-Wave proxy requests, 1.17 (#18955) a serial port's mode,
+ *                    1.18 (#19086) answers an IR/RF transmit when it is done and has HA subscribe to serial ports'
+ *                    identities: all of them asked only of a device whose DeviceInfoResponse lists serial ports, a
+ *                    Z-Wave proxy or IR/RF entities, and we list none.  1.19 (#20355) is SendspinPairingTokenRequest,
+ *                    which we answered already (send_sendspin_token; HA asks by the capability flag, not by version).
  * ESPHOME_VERSION    DeviceInfoResponse's esphome_version and the mDNS record's version: the newest ESPHome release
  *                    that speaks ESPHOME_API_MINOR with an api.proto whose every change since was looked at.  Home
  *                    Assistant shows it on the device page as "<hassmic version> (ESPHome <it>)"; nothing of HA
@@ -22,8 +27,8 @@
 #ifndef ESPHOME_API_H
 #define ESPHOME_API_H
 
-#define ESPHOME_API_MINOR 15
-#define ESPHOME_VERSION "2026.8.2"
-#define ESPHOME_LOOKED "2026.8.2"
+#define ESPHOME_API_MINOR 19
+#define ESPHOME_VERSION "2026.11.2"
+#define ESPHOME_LOOKED "2026.11.2"
 
 #endif

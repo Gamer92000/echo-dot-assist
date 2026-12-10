@@ -881,7 +881,7 @@ async def receive(client, event_type, *, reject=None, timeout=5):
 
 
 @contextlib.asynccontextmanager
-async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnected=None):
+async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnected=None, wake_word_audio=False):
     client = APIClient("127.0.0.1", port, None)
     async def on_stop(expected):
         disconnected.put_nowait(expected)
@@ -889,8 +889,8 @@ async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnect
     starts = asyncio.Queue()
     audio = bytearray()
 
-    async def start(_conversation, flags, _settings, _phrase):
-        starts.put_nowait(flags)
+    async def start(_conversation, flags, _settings, _phrase, wake=None):
+        starts.put_nowait((flags, wake) if wake_word_audio else flags)
         if respond_start is not None: return await respond_start(flags)
         return 0
 
@@ -899,7 +899,8 @@ async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnect
     async def mic(pcm, *_): audio.extend(pcm)
 
     try:
-        client.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic)
+        client.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic,
+                                         wake_word_audio=wake_word_audio)
         await sync(client)
         yield client, starts, audio
     finally:
@@ -3686,19 +3687,21 @@ async def dual_independent_local_wake():
     print("ok   -y local: Wyoming uses the local model and ESPHome resumes its own remote wake stream")
 
 
-async def dual_replay_boundary():
+async def dual_replay_boundary(wake_word_audio=False):
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "capture.raw")
         # A repeating signal establishes audio unique to the Wyoming owner.
         with open(path, "wb") as f:
             f.write(struct.pack("<hh", 3200, -3200) * 400)
         with echo("-Y", "127.0.0.1", "-y", "remote", "-W", str(PORT + 10), "-a", "0",
-                  extra_env={"HASSMIC_CAP": path}) as (proc, _, _):
+                  extra_env={"HASSMIC_CAP": path}) as (proc, _, log):
             wait_port(PORT + 10)
             browser = Browser(PORT + 10)
             assert browser.login_with_button(proc)
-            assert browser.set(wake_word_in_request="on")["applied"] == 1
-            async with esphome_voice() as (ha, starts, audio), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            if not wake_word_audio:
+                assert browser.set(wake_word_in_request="on")["applied"] == 1
+            async with esphome_voice(wake_word_audio=wake_word_audio) as (ha, starts, audio), \
+                    AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
                 await client.write_event(RunSatellite().event())
                 await receive(client, "run-pipeline")
                 observed = False
@@ -3717,10 +3720,41 @@ async def dual_replay_boundary():
                 await receive(client, "pong")
                 await asyncio.sleep(0.23)   # the simulated wake ends after the handoff but begins before it
                 proc.send_signal(signal.SIGUSR1)
-                assert await asyncio.wait_for(starts.get(), 3) == 1
-                assert await until(lambda: len(audio) > 25600)
+                start = await asyncio.wait_for(starts.get(), 3)
+                if wake_word_audio:
+                    flags, wake = start
+                    assert flags == 1 and wake and wake.wake_word_id == "alexa", start
+                    assert wake.audio_bytes > 0 and wake.audio_bytes % 320 == 0, wake
+                    lead = wake.audio_bytes + 25600
+                else:
+                    assert start == 1
+                    lead = 25600
+                assert await until(lambda: len(audio) > lead)
                 assert not any(audio), "the local wake replay included the previous owner's signal"
-    print("ok   -Y: local wake replay with pre-roll starts at the new owner's capture boundary")
+                if wake_word_audio:
+                    after = os.path.getsize(log)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+                    await sync(ha)
+                    assert await until(lambda: logged(log, "listening -> idle", secs=0, after=after))
+                    after = os.path.getsize(log)
+                    audio.clear()
+                    proc.send_signal(signal.SIGUSR1)
+                    assert await until(lambda: logged(log, "Home Assistant told the first", secs=0, after=after))
+                    await sync(ha)
+                    assert starts.empty() and not audio, "a replacement bypassed the rejected wake's terminal event"
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    flags, wake = await asyncio.wait_for(starts.get(), 3)
+                    assert flags == 1 and wake and wake.wake_word_id == "alexa" and wake.audio_bytes > 0
+                    assert await until(lambda: len(audio) > wake.audio_bytes + 25600)
+                    await finish_button(ha, starts, log)
+                    await client.write_event(RunSatellite().event())
+                    assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                    await receive(client, "audio-chunk")
+    if wake_word_audio:
+        print("ok   -Y: WAKE_WORD_AUDIO respects the capture boundary, drains rejection and restores Wyoming")
+    else:
+        print("ok   -Y: local wake replay with pre-roll starts at the new owner's capture boundary")
 
 
 async def dual_local_cancel_handoff():
@@ -4563,6 +4597,7 @@ async def main():
     await dual_independent_wake()
     await dual_independent_local_wake()
     await dual_replay_boundary()
+    await dual_replay_boundary(wake_word_audio=True)
     await standalone_wyoming_sessions()
     await dual_local_cancel_handoff()
     await dual_vendor_stop()

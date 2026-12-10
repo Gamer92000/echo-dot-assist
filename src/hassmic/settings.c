@@ -25,6 +25,8 @@
 #include "update.h"
 #include "wifirssi.h"
 #include "ultrasound.h"
+#include "ambtemp.h"
+#include "jack.h"
 #include "wifimotion.h"
 #include "statefile.h"
 #include "buttons.h"
@@ -41,6 +43,9 @@ const char *const denoise_names[4] = { "Off", "Low", "Medium", "High" };
 static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
 static const char *const arb_modes[2] = { "hassmic", "kiosk" };            /* ARB_HASSMIC, ARB_KIOSK */
 static const char *const dropin_answers[2] = { "auto", "ask" };          /* dropin_ask() 0, 1 */
+/* off, on, or after a pause only (main.c WAKE_SOUND_*, wakeauto.h).  A switch before 2026-12-07: "on" and "off" are
+ * what every export and state/config of then say, still read as such */
+static const char *const wake_sounds[3] = { "off", "on", "auto" };
 static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" };    /* TIMER_SOUND_* */
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
@@ -122,7 +127,7 @@ static int colour_actual(void)
 /* ---------------------------------------------------------------- the table */
 
 enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
-          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
+          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
           VOL_EVEN, NSET };
@@ -140,7 +145,7 @@ static const struct setting table[NSET] = {
     [WAKE_ADAPT]  = { "wake_word_adaptation", "Learn how the wake word is said here", "Wake word", NULL, S_BOOL, 0, 1, 1, 0 },
     [MIC_LEVEL]   = { "mic_level", "Mic level", "Voice", "dBFS", S_INT, MICGAIN_LEVEL_MIN, MICGAIN_LEVEL_MAX, 1, 0 },
     [DENOISE]     = { "noise_reduction", "Noise reduction", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
-    [WAKE_SOUND]  = { "wake_sound", "Wake sound", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    [WAKE_SOUND]  = { "wake_sound", "Wake sound", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the page's Sounds card, a switch per sound beside Home Assistant's "Wake sound" (main.c sound_request); until
      * these came that switch stood for all of them, as settings_load still reads it once */
     [SOUND_TOUCH]    = { "sound_touch", "Action button sound", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
@@ -237,6 +242,8 @@ static const struct setting table[NSET] = {
     [ULTRASOUND_RANGE]  = { "ultrasound_motion_range", "Ultrasound detection range", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
     [ULTRASOUND_SENS]   = { "ultrasound_motion_sensitivity", "Ultrasound detection sensitivity", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
     [WIFI_SIGNAL]       = { "wifi_signal", "Wi-Fi signal", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    [AMBIENT_TEMP]      = { "ambient_temperature", "Ambient temperature", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    [AUDIO_JACK]        = { "audio_jack", "Audio jack", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [LIGHT_SENSOR] = { "light_sensor", "Light sensor", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* proto_esphome.c bt_proxy(): off, the device info names no proxy, so Home Assistant sets up no scanner, and
      * subscriptions and GATT requests are refused (issue #152).  Disabling the entities in Home Assistant leaves the
@@ -342,6 +349,8 @@ static int present(enum id i)
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
     case WIFI_SIGNAL: return wifirssi_present();
     case ULTRASOUND_MOTION: case ULTRASOUND_RANGE: case ULTRASOUND_SENS: return ultrasound_present();
+    case AMBIENT_TEMP: return ambtemp_present();
+    case AUDIO_JACK: return jack_present();
     case RING_LIVE: return ringlive_available();
     case ARB: case ARB_RING: case ARB_MODE: case ARB_AUTO: case ARB_WINDOW: case ARB_OFFSET: case DUCK_OTHERS: case TIMER_STOP_OTHERS: return arb_running();
     case DROPIN: case DROPIN_ANSWER: return dropin_running();
@@ -402,6 +411,7 @@ int settings_choices(const struct setting *s, const char *const **names)
 {
     switch (s - table) {
     case DENOISE: *names = denoise_values; return 4;
+    case WAKE_SOUND: *names = wake_sounds; return 3;
     case BT_LANG:
         for (int i = 0; i < bt_lang_count; i++) bt_lang_codes[i] = bt_langs[i].code;
         *names = bt_lang_codes; return bt_lang_count;
@@ -469,6 +479,8 @@ int settings_get(const struct setting *s)
     case ULTRASOUND_MOTION: return ultrasound_enable(-1);
     case ULTRASOUND_RANGE: return ultrasound_range(-1);
     case ULTRASOUND_SENS: return ultrasound_sensitivity(-1);
+    case AMBIENT_TEMP: return ambtemp_enable(-1);
+    case AUDIO_JACK: return jack_enable(-1);
     case UPDATES: return update_channel(-1);
     case HTTPS_VERIFY: return https_verify(-1);
     case NTP_ON: return sntp_enabled(-1);
@@ -570,6 +582,8 @@ static void put(enum id i, int v)
     case ULTRASOUND_MOTION: ultrasound_enable(v); break;
     case ULTRASOUND_RANGE: ultrasound_range(v); break;
     case ULTRASOUND_SENS: ultrasound_sensitivity(v); break;
+    case AMBIENT_TEMP: ambtemp_enable(v); break;
+    case AUDIO_JACK: jack_enable(v); break;
     case UPDATES: update_channel(v); break;
     case HTTPS_VERIFY: https_verify(v); break;
     case NTP_ON: sntp_enabled(v); break;
@@ -655,6 +669,10 @@ static int parse(const struct setting *s, const char *v, int *out)
         *out = (int)n; return 0;
     case S_CHOICE:
         for (int i = 0, k = settings_choices(s, &names); i < k; i++) if (!strcasecmp(v, names[i])) { *out = i; return 0; }
+        if (s - table == WAKE_SOUND) {      /* a switch's other words, as S_BOOL took them before it had three values */
+            if (!strcmp(v, "1") || !strcmp(v, "true")) { *out = 1; return 0; }
+            if (!strcmp(v, "0") || !strcmp(v, "false")) { *out = 0; return 0; }
+        }
         if (s - table == DENOISE) for (int i = 0; i < 4; i++) if (!strcasecmp(v, denoise_names[i])) { *out = i; return 0; }
         if (s - table == BT_LANG) for (int i = 0; i < bt_lang_count; i++) if (!strcmp(v, bt_langs[i].name)) { *out = i; return 0; }
         return -1;
