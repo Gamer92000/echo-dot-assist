@@ -42,6 +42,9 @@
 #endif
 #include "audio.h"
 #include "logread.h"
+#ifdef CUBE
+#include "cube.h"
+#endif
 #include "a2dp.h"
 #include "arb.h"
 #include "ble.h"
@@ -183,14 +186,22 @@ static void name_make(void)
     static char name[64];
     char mac[24] = "";
     for (int i = 0; i < 120; i++) {
+#ifdef CUBE
+        snprintf(mac, sizeof mac, "%s", cube_mac());
+#else
         FILE *f = fopen("/sys/class/net/wlan0/address", "r");
         if (f) { if (fscanf(f, "%23s", mac) != 1) mac[0] = 0; fclose(f); }
+#endif
         if (strlen(mac) == 17 && strcmp(mac, "00:00:00:00:00:00")) break;
         mac[0] = 0;
 #ifndef __ANDROID__
         break;                                          /* the PC: no Echo's address to wait for */
 #endif
+#ifdef CUBE
+        if (!i) fprintf(stderr, "name: waiting for a Wi-Fi or Ethernet MAC address\n");
+#else
         if (!i) fprintf(stderr, "name: waiting for the Wi-Fi MAC address\n");
+#endif
         sleep(1);
     }
     if (mac[0]) snprintf(name, sizeof name, "%s %.2s%.2s%.2s", board.default_name, mac + 9, mac + 12, mac + 15);
@@ -452,7 +463,13 @@ static void run_output(char *const argv[], char *buf, size_t n)
 
 /* What ring.c plays: through ledctrl one at a time, in order (ledq.c says why), or into HASSMIC_FAKE_LED's file for
  * the tests on the PC, through the same queue (ledq_start in main) */
-static void led_run(const char *op, const char *pattern) { ledq_run(op, pattern); }
+static void led_run(const char *op, const char *pattern) {
+#ifdef CUBE
+    if(cube_indicator(op,pattern)<0) fprintf(stderr,"cube: indicator update failed\n");
+#else
+    ledq_run(op, pattern);
+#endif
+}
 
 /* The Echo's own patterns go through ring.c: Home Assistant's light steps aside for them, and the listening ring is
  * turned towards the talker there */
@@ -482,6 +499,12 @@ static void wake_ring_clear(void)         /* core_lock held */
 static void led_for(enum state from, enum state to)
 {
     static const char *const pattern[] = { NULL, "active-start", "active-thinking", "active-talking" };
+#ifdef CUBE
+    if (to == LISTENING) atomic_store(&wake_ring_until, 0); /* the bar now belongs to the request */
+    else wake_ring_clear();
+    if(cube_indicator_transition(pattern[from],pattern[to]?pattern[to]:"active-end")<0)
+        fprintf(stderr,"cube: indicator transition failed\n");
+#else
     if (to == LISTENING && atomic_exchange(&wake_ring_until, 0)) {
         if (ring_pattern_active("active-start")) return;     /* listening now owns the same animation */
         /* A finite design may have finished before the decision; start it normally below. */
@@ -489,6 +512,7 @@ static void led_for(enum state from, enum state to)
     if (pattern[from]) led("-u", pattern[from]);
     if (pattern[to]) led("-s", pattern[to]);
     else if (from != IDLE) led("-s", "active-end");
+#endif
 }
 
 /* ---------------------------------------------------------------- state (call with lock held) */
@@ -498,6 +522,9 @@ enum state core_state(void) { return state; }
 void core_set_state(enum state s)
 {
     if (s == state) return;
+#ifdef CUBE
+    if (cube_control(1, s != IDLE) < 0) fprintf(stderr,"cube: focus state update failed\n");
+#endif
     fprintf(stderr, "state: %s -> %s\n", state_names[state], state_names[s]);
     /* a ringing timer goes to the background (an announcement, a conversation Home Assistant starts): stock flashes
      * "ready-timer-short" once on FOCUS_ENTERED_BACKGROUND, then the pipeline's own patterns cover "ready-timer" */
@@ -1802,6 +1829,9 @@ void core_link(int up, int ready)
 {
     int was = satellite_running;
     connected = up; satellite_running = up && ready; link_paused = 0;
+#ifdef CUBE
+    if (cube_control(3,satellite_running) < 0) fprintf(stderr,"cube: Alexa wake state update failed\n");
+#endif
     if (satellite_running) adopted();
     if (!satellite_running) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
     else if (!was && !core_local_wake && state == IDLE && !core_muted()) pipeline_start(0, 0);
@@ -3837,7 +3867,11 @@ static int vol_split;                        /* under lock */
  * before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So MainVolume is not the
  * volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker with absolute volume sets
  * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
-static int vol_even = 1;                     /* under lock; on by default */
+#ifdef CUBE
+static int vol_even; /* Preserve Cube software-volume scale. */
+#else
+static int vol_even = 1;
+#endif
 #define EVEN_FLOOR_DB (-50.0f)
 static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 } };   /* under lock */
 static int tts_media;                        /* under lock: the TTS stream plays Home Assistant's media */
@@ -4430,6 +4464,13 @@ static void *volume_led_thread(void *arg)
             pthread_mutex_unlock(&core_lock);
         }
         ring_tick();
+#ifdef CUBE
+        /* EDA's arbitration decides who ducks; the Cube applies the same output envelope to every music source. */
+        pthread_mutex_lock(&core_lock);
+        int peer_duck = state == IDLE && duck_active();
+        pthread_mutex_unlock(&core_lock);
+        cube_control(5, peer_duck);
+#endif
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
         if (tick % 5 == 2) live_names_check();
@@ -4630,7 +4671,11 @@ static void *capture_thread(void *arg)
         }
         const void *pcm; int n = cap_read(&pcm);
         if (n > 0) got_ms = mono_ms();
-        if (n < 0) { fprintf(stderr, "capture: fatal\n"); atomic_store(&quit, 1); break; }
+        if (n < 0) { fprintf(stderr, "capture: fatal\n"); atomic_store(&quit, 1);
+#ifdef CUBE
+            _exit(1); /* The independent supervisor restores Alexa and starts a fresh helper. */
+#endif
+            break; }
         if (atomic_exchange(&button_pending, 0)) on_action();      /* SIGUSR2: action button, for tests on the PC */
         if (atomic_exchange(&pair_pending, 0)) on_pair();          /* SIGWINCH: both volume keys held, for tests on the PC */
         if (atomic_exchange(&held_pending, 0) && !on_held(mono_ms() - 1000)) button_event(BUTTON_ACTION, 1);    /* SIGURG: the action button held 1 s, as buttons.c tells it: down a second ago */

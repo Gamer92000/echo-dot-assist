@@ -33,6 +33,9 @@
 #include <unistd.h>
 #include "net.h"
 #include "tls.h"
+#ifdef CUBE
+#include "cube_net.h"
+#endif
 
 #define SLICE_MS   250                  /* the longest wait between looks at STOP and the clocks */
 #define LINE_MAX_  8192                 /* a header line kept (longer ones are read and dropped: we need none of them) */
@@ -212,6 +215,9 @@ static int connect_one(struct run *x, const struct sockaddr *a, socklen_t al, in
 {
     int fd = x->r->lan ? socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0) : net_socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) { snprintf(x->err, x->cap, "socket: %s", strerror(errno)); return -1; }
+#ifdef CUBE
+    if (cube_net_bind(fd, a)) { snprintf(x->err, x->cap, "local network: %s", strerror(errno)); close(fd); return -1; }
+#endif
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     if (!connect(fd, a, al)) return fd;
     if (errno != EINPROGRESS) { snprintf(x->err, x->cap, "connect: %s", strerror(errno)); close(fd); return -1; }

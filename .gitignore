@@ -24,3 +24,6 @@ __pycache__/
 /kiosk-satellite-*.apk
 tests/zigbee-js/node_modules/
 tools/gp712/seq_hooks.txt
+
+# Cube install archives
+dist/
