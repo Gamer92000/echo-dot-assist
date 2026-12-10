@@ -75,6 +75,7 @@ const int bt_lang_count = (int)(sizeof bt_langs / sizeof bt_langs[0]);
 static const char *bt_lang_codes[sizeof bt_langs / sizeof bt_langs[0]];
 
 static int mic_level = MICGAIN_LEVEL, bt_lang;
+static int tts_reply_timeout = TTS_REPLY_TIMEOUT_DEFAULT;
 static _Atomic int duck_db = 16;                        /* music_duck: what the music is turned down by while the assistant listens, thinks or speaks (was a fixed 1/6 = 15.6 dB; 16: about that in whole dB) */
 static int bt_audio = 1, bt_speaker, whisper = 1;      /* features kept here; bt_speaker's default: settings_load */
 static int bt_proxy = 1;                                /* on: what every Echo did before the switch came (issue #152) */
@@ -126,7 +127,7 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, TTS_REPLY_TIMEOUT, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -145,6 +146,7 @@ static const struct setting table[NSET] = {
     [WAKE_ADAPT]  = { "wake_word_adaptation", "Learn how the wake word is said here", "Wake word", NULL, S_BOOL, 0, 1, 1, 0 },
     [MIC_LEVEL]   = { "mic_level", "Mic level", "Voice", "dBFS", S_INT, MICGAIN_LEVEL_MIN, MICGAIN_LEVEL_MAX, 1, 0 },
     [DENOISE]     = { "noise_reduction", "Noise reduction", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [TTS_REPLY_TIMEOUT] = { "tts_reply_timeout", "TTS reply timeout", "Voice", "s", S_INT, 5, 120, 1, 0 },
     [WAKE_SOUND]  = { "wake_sound", "Wake sound", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the page's Sounds card, a switch per sound beside Home Assistant's "Wake sound" (main.c sound_request); until
      * these came that switch stood for all of them, as settings_load still reads it once */
@@ -452,6 +454,7 @@ int settings_get(const struct setting *s)
     case WAKE_ADAPT: return wake_adapt;
     case MIC_LEVEL: return mic_level;
     case DENOISE: return core_mic_denoise(-1);
+    case TTS_REPLY_TIMEOUT: return settings_tts_reply_timeout();
     case WAKE_SOUND: return core_wake_sound(-1);
     case SOUND_TOUCH: case SOUND_MICS_OFF: case SOUND_MICS_ON: case SOUND_VOLUME: case SOUND_BT_ON: case SOUND_BT_OFF:
         return core_sound_on(switched_sound(s - table), -1);
@@ -555,6 +558,7 @@ static void put(enum id i, int v)
     case WAKE_ADAPT: wake_adapt = v; break;
     case MIC_LEVEL: mic_level = v; core_mic_level(v); break;
     case DENOISE: core_mic_denoise(v); break;
+    case TTS_REPLY_TIMEOUT: tts_reply_timeout = v; break;
     case WAKE_SOUND: core_wake_sound(v); break;
     case SOUND_TOUCH: case SOUND_MICS_OFF: case SOUND_MICS_ON: case SOUND_VOLUME: case SOUND_BT_ON: case SOUND_BT_OFF:
         core_sound_on(switched_sound(i), v); break;
@@ -892,6 +896,8 @@ int settings_peek_raw(const char *name, char *out, size_t cap)
     int r = peek_in("config", name, NULL, out, cap);
     return !peek_in("preset", name, NULL, out, cap) ? 0 : r;
 }
+
+int settings_tts_reply_timeout(void) { return tts_reply_timeout; }
 
 int settings_mic_level(void) { return mic_level; }
 const char *settings_speech_language(void) { int l = speech_lang; return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }

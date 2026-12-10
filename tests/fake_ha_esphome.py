@@ -53,6 +53,9 @@ async def main(e):
     ps = {x["name"]: x for x in page.state()["settings"]}
     check((ps["mic_level"]["min"], ps["mic_level"]["max"]) == (-35, -15) and ps["noise_reduction"]["choices"] == ["off", "low", "medium", "high"],
           "mic level and noise reduction on the settings page")
+    timeout = ps["tts_reply_timeout"]
+    check((timeout["min"], timeout["max"], pv("tts_reply_timeout")) == (5, 120, 15),
+          "TTS reply timeout defaults to 15 s in older configs and offers 5–120 s")
     tok = by.get("sendspin_pairing_token")
     check(isinstance(tok, TextSensorInfo) and tok.disabled_by_default and int(tok.entity_category) == 2, "Sendspin pairing token entity: diagnostic, disabled by default")
     check("soc_temperature" not in by and "cpu_usage" not in by and page.state()["diag"]["cpu"] is not None,
@@ -318,6 +321,26 @@ async def main(e):
     await until(lambda: os.path.getsize(play) - before >= 48000 and finished)
     check(early > 0 and os.path.getsize(play) - before == 48000 and finished == [True],
           f"streaming reply starts at INTENT_PROGRESS and plays once: early={early}, total={os.path.getsize(play) - before}, finished={finished}")
+
+    async def delayed_reply(scheme, port, timeout_s):
+        page.set(tts_reply_timeout=timeout_s)
+        check(conf().get("tts_reply_timeout") == str(timeout_s), f"TTS reply timeout {timeout_s} s saved")
+        before = os.path.getsize(play)
+        finished.clear(); started.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"{scheme}://127.0.0.1:{port}/delayed-tts.wav"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        await until(lambda: finished, 12)
+        played = os.path.getsize(play) - before
+        expected = timeout_s > 6
+        check(finished == [expected] and played == (48000 if expected else 0),
+              f"{scheme.upper()} reply with 6 s server delay and {timeout_s} s timeout: finished={finished}, played={played}")
+
+    for scheme, port in (("http", HTTP_PORT), ("https", HTTPS_PORT)):
+        await delayed_reply(scheme, port, 5)
+        await delayed_reply(scheme, port, 10)
+    page.set(tts_reply_timeout=15)
 
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/a.wav", 15, "hello",

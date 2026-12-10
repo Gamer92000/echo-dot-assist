@@ -35,6 +35,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/moved"):            # Home Assistant behind a proxy that redirects
             self.send_response(302); self.send_header("Location", "/a.wav"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.path == "/delayed-tts.wav":
+            time.sleep(6)
         if "slow" in self.path:                         # TTS still rendering: not even a status line for a while
             time.sleep(1.5)
         if "missing" in self.path:                      # and then none (a TTS engine that failed, a file gone)

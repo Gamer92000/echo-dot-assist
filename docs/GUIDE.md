@@ -11,6 +11,10 @@ the [README](../README.md).
 
 ## Voice
 
+**TTS reply timeout** (settings page, Voice → Requests) is how long an ESPHome voice reply can wait for audio over
+HTTP or HTTPS. Raise it if Home Assistant's TTS engine takes longer to render a reply. The range is 5–120 seconds,
+with 15 seconds by default. The setting applies to the next reply and does not cap the total playback time.
+
 Replies start while text to speech is still being generated.
 
 Replies, announcements and media come from the addresses Home Assistant gives out, `http://` or `https://`. A Home

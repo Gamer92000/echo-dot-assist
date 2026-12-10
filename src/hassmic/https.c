@@ -35,6 +35,7 @@ struct xfer {
     int refs;                           /* https_open and the thread: the last one frees it */
     int wfd;                            /* our end of the socketpair */
     int code;                           /* a final answer that was not 2xx */
+    int timeout_s;
     char url[1024];
 };
 
@@ -77,10 +78,10 @@ static int on_data(void *arg, const void *d, size_t len)
 static void *run(void *arg)
 {
     struct xfer *x = arg; char err[300];
-    /* as the plain fetch: 4 s per connect there (TLS adds its handshake here), 15 s without data (TTS may still be
+    /* as the plain fetch: 4 s per connect there (TLS adds its handshake here), a timeout without data (TTS may still be
      * rendering); no limit on the whole: play_media may be a long file */
     struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .redirects = 5, .verify = https_verify(-1),
-                      .connect_s = 10, .low_s = 15, .low_bytes = 1, .head = on_head, .data = on_data, .arg = x };
+                      .connect_s = 10, .low_s = x->timeout_s, .low_bytes = 1, .head = on_head, .data = on_data, .arg = x };
     int rc = http_run(&r, err, sizeof err);
     pthread_mutex_lock(&x->m); int began = x->state == 1; pthread_mutex_unlock(&x->m);
     if (x->code)                                    /* (an address with its token: logread.h) */
@@ -94,14 +95,14 @@ static void *run(void *arg)
     return NULL;
 }
 
-int https_open(const char *url)
+int https_open(const char *url, int timeout_s)
 {
     int sv[2]; struct xfer *x = calloc(1, sizeof *x); pthread_t t; pthread_attr_t at;
     if (!x) return -1;
     if (strlen(url) >= sizeof x->url) { log_private("media: an address too long: %.200s...", url); free(x); return -1; }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) { free(x); return -1; }
     pthread_mutex_init(&x->m, NULL); pthread_cond_init(&x->c, NULL);
-    x->refs = 2; x->wfd = sv[1];
+    x->refs = 2; x->wfd = sv[1]; x->timeout_s = timeout_s;
     snprintf(x->url, sizeof x->url, "%s", url);
     pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&t, &at, run, x)) {

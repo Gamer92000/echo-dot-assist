@@ -1268,6 +1268,7 @@ struct media_job {
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
+    int timeout_s;                      /* the reply timeout when this job started */
 };
 
 static void send_mp_state(void)         /* lock held */
@@ -1278,12 +1279,12 @@ static void send_mp_state(void)         /* lock held */
     send_state(MEDIA_PLAYER_STATE, &b);
 }
 
-static int http_get_host(const char *host, const char *port, const char *path)
+static int http_get_host(const char *host, const char *port, const char *path, int timeout_s)
 {
     char req[1400], line[1024]; int v6 = strchr(host, ':') != NULL;
     int fd = net_connect(host, port, 4);
     if (fd < 0) return -1;
-    struct timeval tv = { 15, 0 };
+    struct timeval tv = { timeout_s, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);     /* TTS may still be rendering */
     /* HTTP/1.0: no chunked transfer encoding, the body ends with the connection */
     int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%s\r\nUser-Agent: hassmic/" VERSION "\r\n\r\n",
@@ -1298,10 +1299,10 @@ static int http_get_host(const char *host, const char *port, const char *path)
     }
 }
 
-static int http_get(const char *url)    /* returns a socket positioned at the body, or -1 */
+static int http_get(const char *url, int timeout_s)    /* returns a socket positioned at the body, or -1 */
 {
     char host[256], port[8] = "80"; const char *p = url, *path;
-    if (!strncasecmp(p, "https://", 8)) return https_open(url);     /* Home Assistant serving HTTPS itself (https.c) */
+    if (!strncasecmp(p, "https://", 8)) return https_open(url, timeout_s);     /* Home Assistant serving HTTPS itself (https.c) */
     if (strncmp(p, "http://", 7)) { log_private("media: only http:// and https:// are supported: %s", url); return -1; }
     p += 7; path = strchr(p, '/');
     snprintf(host, sizeof host, "%.*s", (int)(path ? path - p : (long)strlen(p)), p);
@@ -1309,7 +1310,7 @@ static int http_get(const char *url)    /* returns a socket positioned at the bo
     if (colon && close_br > colon) colon = NULL;                            /* "[fe80::1]": the colons are the address */
     if (colon) { *colon = 0; snprintf(port, sizeof port, "%s", colon + 1); }
     if (host[0] == '[' && (close_br = strchr(host, ']'))) { *close_br = 0; memmove(host, host + 1, strlen(host)); }
-    return http_get_host(host, port, path ? path : "/");
+    return http_get_host(host, port, path ? path : "/", timeout_s);
 }
 
 static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1: let go of, it must not play */
@@ -1409,7 +1410,7 @@ static void *media_thread(void *arg)
     for (int i = 0; i < 2; i++) {
         pthread_mutex_lock(&core_lock); int gone = job->aborted; pthread_mutex_unlock(&core_lock);
         if (!job->url[i][0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
-        int fd = http_get(job->url[i]);
+        int fd = http_get(job->url[i], job->timeout_s);
         if (fd < 0) continue;
         pthread_mutex_lock(&core_lock); job->fd = fd; gone = job->aborted; pthread_mutex_unlock(&core_lock);
         if (!gone && play_url(job, fd) == 0) { began = 1; if (i == 1) ok = 1; }
@@ -1449,6 +1450,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     if (!is_reply && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->fd = -1;
+    job->timeout_s = is_reply ? settings_tts_reply_timeout() : TTS_REPLY_TIMEOUT_DEFAULT;
     media_cur = job;
     announcing = announce; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
@@ -1908,7 +1910,7 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
 /* Lock held.  The media player's stop before the job's audio began (on_mp_command): it is let go of as cancel() does,
  * and what its failed fetch would have done is done now (announcement not played, player idle, pipeline finished,
  * media_busy free).  Not left to its thread: http_get returns only once the headers came, which Home Assistant may hold
- * back while the TTS renders (15 s a read, SO_RCVTIMEO), so there is no socket to shut meanwhile, and media_busy would
+ * back while the TTS renders (SO_RCVTIMEO for plain HTTP), so there is no socket to shut meanwhile, and media_busy would
  * refuse what is sent right after the stop.  The thread plays nothing (tts_begin refuses) and touches no state.
  * A reply's tts_expected stays set until the next run, as after a failed fetch: a TTS_END of this run (the reply was
  * streamed from INTENT_PROGRESS) must not fetch it again */

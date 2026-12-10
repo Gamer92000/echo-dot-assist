@@ -153,7 +153,7 @@ static int url_join(const struct url *base, const char *loc, char *out, size_t c
 
 /* The low speed limit over the last LOW_S, as a moving window: what came in each quarter second, the last 64 s */
 #define TICK_MS 250
-#define TICKS   256
+#define TICKS   480                    /* 120 s for the longest TTS reply timeout */
 
 struct run {
     struct http *r;
@@ -183,7 +183,8 @@ static int clocks(struct run *x)
     long long now = tls_now_ms();
     if (x->r->stop && *x->r->stop) { snprintf(x->err, x->cap, "cancelled"); x->why = HTTP_CANCELLED; return -1; }
     if (x->deadline && now >= x->deadline) { snprintf(x->err, x->cap, "no answer within %d s", x->r->total_s); return -1; }
-    int low = x->r->low_s > 64 ? 64 : x->r->low_s;
+    const int max_low_s = TICKS * TICK_MS / 1000;
+    int low = x->r->low_s > max_low_s ? max_low_s : x->r->low_s;
     if (low > 0 && x->up && now - x->start >= low * 1000LL) {
         long long sum = 0; int n = low * 1000 / TICK_MS;
         tick_to(x, now);

@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-09 — Give slow TTS replies more time
+
+- **TTS reply timeout** in Voice → Requests adjusts how long the Echo waits for a Home Assistant voice reply
+  (5–120 seconds, default 15).
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the

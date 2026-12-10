@@ -7555,3 +7555,6 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+- **TTS reply timeout (#306):** the Voice setting persists in `state/config`. Each ESPHome reply snapshots it
+  before fetching the URL, for both HTTP reads and HTTPS low-speed checks. The default is still 15 s.
