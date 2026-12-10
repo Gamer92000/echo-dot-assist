@@ -30,11 +30,26 @@ make -f Makefile -f devices/lx05/port.mk lx05 \
   LX05_ZINC=/path/to/zlib-headers
 ```
 
-Outputs are `build/lx05/hassmic` and `build/lx05/mdns`. `libasound-link.so` and `libz-link.so` built alongside them are **link-time placeholders only**: never install or run them. At runtime the tested system used the speaker's own ALSA and zlib libraries plus the matching musl loader and libatomic from the cross-toolchain in `/data/lx05-assist/lib`; the launcher explicitly selects that loader. Use only libraries you have the right to use. Generated geography and web sources are built from the repository by make.
+Outputs are `build/lx05/hassmic`, `build/lx05/mdns`, and `build/lx05/lx05-vpm-worker`. `libasound-link.so` and `libz-link.so` built alongside them are **link-time placeholders only**: never install or run them. At runtime the tested system used the speaker's own ALSA and zlib libraries plus the matching musl loader and libatomic from the cross-toolchain in `/data/lx05-assist/lib`; the launcher explicitly selects that loader. Use only libraries you have the right to use. Generated geography and web sources are built from the repository by make.
 
 ## Runtime layout and integration
 
-The example scripts expect `/data/lx05-assist`, `state`, `models`, `wifi`, a running BlueZ/BlueALSA, ALSA dmix/softvol, and a local wake model at `state/mww/<model>/`. The deployed launcher uses `/dev/input/event0`, ESPHome, and `Xiaomi-LX05`; actual input mapping can differ by firmware. Place the target musl loader and runtime libraries in `lib/`, and deploy `hassmic`, `mdns`, `start-lx05.sh`, `clock-watch.sh`, `wifi-service.sh` and `bt-pair-service.sh` with appropriate permissions. Additional overlay and init integration must be devised for the target device; these files alone do not install the port.
+The example scripts expect `/data/lx05-assist`, `state`, `models`, `wifi`, a running BlueZ/BlueALSA, ALSA dmix/softvol, and a local wake model at `state/mww/<model>/`. The deployed launcher uses `/dev/input/event0`, ESPHome, and `Xiaomi-LX05`; actual input mapping can differ by firmware. Place the target musl loader and runtime libraries in `lib/`, and deploy `hassmic`, `lx05-vpm-worker`, `mdns`, `start-lx05.sh`, `clock-watch.sh`, `wifi-service.sh` and `bt-pair-service.sh` with appropriate permissions. Additional overlay and init integration must be devised for the target device; these files alone do not install the port.
+
+### Stock voice processing
+
+On ROM 1.46.2 `lx05-vpm-worker` uses the speaker's own `/usr/lib/libvpm.so` and `/usr/share/horizon/` data. These proprietary files are not included. The worker continuously opens the three-channel 16 kHz codec input, receives the stock voice/VoIP-processed 16 kHz mono stream and pipes it to Assist. It does not start `mipns-horizon` or the Xiaomi cloud client. Its callback interface was reconstructed from this firmware and may differ on other versions.
+
+The owner confirmed wake-word recognition while music was playing and while the speaker was answering; no quantitative echo-reduction measurement has been made. Drop In should also be tested separately. CPU load on this unit was around 0.8 of one core for the worker alone. The worker runs as a separate process because the stock library's cleanup routine faulted during testing. If it fails or stops delivering frames, Assist reports a capture error and stops; it does not silently switch to the old raw capture. Its private communication pipe never writes microphone audio to disk.
+
+The parent-side pipe and failure handling can be tested on a Linux PC without the proprietary library:
+
+```sh
+cc -std=gnu11 -O2 -Wall -Wextra -Werror \
+  devices/lx05/test_vpm_capture.c devices/lx05/vpm_capture.c \
+  -Wl,--wrap=execl -o /tmp/lx05-vpm-test
+/tmp/lx05-vpm-test
+```
 
 The tested ALSA arrangement routes BlueALSA through an `lx_bt` PCM with a `lx05_bt_duck` softvol, then through the common `mysoftvol`; Bluetooth's existing init script needs to select that PCM and start `bt-pair-service.sh`. The original mixer and init configuration must be backed up and adapted to the exact firmware. Pairing is off when the state file is absent; the helper applies the HA switch by changing BlueZ Pairable and Discoverable, leaving the adapter on. A separate system pairing agent may be needed.
 

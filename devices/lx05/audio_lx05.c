@@ -19,8 +19,11 @@ extern uint64_t pa_simple_get_latency(pa_simple *, int *);
 extern const char *pa_strerror(int);
 
 enum { PA_SAMPLE_S16LE = 3, PA_STREAM_PLAYBACK = 1, PA_STREAM_RECORD = 2 };
-static pa_simple *capture, *speech, *music, *bt, *voip, *callcap;
-static int16_t cap_block[800], call_block[800];
+static pa_simple *speech, *music, *bt, *voip, *callcap;
+static int16_t call_block[800];
+extern int lx05_vpm_open(void);
+extern int lx05_vpm_read(const void **data);
+extern void lx05_vpm_close(void);
 static _Atomic float tts_gain = 1, music_gain = 1, call_gain = 1;
 static _Atomic int volume_main = -1, volume_tts = 100, muted;
 /* Limit the common Assist/Bluetooth mixer below the hardware maximum. */
@@ -78,9 +81,9 @@ static long long latency(pa_simple *s)
     uint64_t n = s ? pa_simple_get_latency(s, NULL) : 0;
     return n == UINT64_MAX ? 0 : (long long)n;
 }
-int cap_open(void) { capture = stream(PA_STREAM_RECORD, "microphone", 16000, 1); return capture ? 0 : -1; }
-int cap_read(const void **data) { return read_block(capture, cap_block, data); }
-void cap_close(void) { if (capture) pa_simple_free(capture); capture = NULL; }
+int cap_open(void) { return lx05_vpm_open(); }
+int cap_read(const void **data) { return lx05_vpm_read(data); }
+void cap_close(void) { lx05_vpm_close(); }
 int play_open(unsigned rate, unsigned channels) { speech = stream(PA_STREAM_PLAYBACK, "assistant", rate, channels); return speech ? 0 : -1; }
 int play_write(const void *data, size_t len) { return write_pcm(speech, data, len, tts_gain); }
 void play_close(int drain) { close_stream(&speech, drain); }
