@@ -14,6 +14,7 @@
 #include "btout.h"
 #include "micend.h"
 #include "micgain.h"
+#include "display.h"
 #include "ring.h"
 #include "ringlive.h"
 #include "ringstop.h"
@@ -124,9 +125,12 @@ static int colour_actual(void)
     return n == 2 && v[1] == '\n' && (v[0] == '0' || v[0] == '1') ? v[0] - '0' : -1;
 }
 
+/* what the clock face shows when nothing else does (display.h): the time, or the last thing shown */
+static const char *const clock_face_values[] = { "clock", "temperature" };
+
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_12H, CLOCK_REPLIES, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -183,6 +187,14 @@ static const struct setting table[NSET] = {
     [LED_LEVEL]   = { "led_brightness", "LED brightness", "Lights", "%", S_INT, 0, 100, 1, 0 },
     /* ring.c keeps it: where the light's fill starts.  Not exported: it is for how this Echo stands */
     [RING_ROT]    = { "ring_rotation", "Light ring rotation", "Lights", "LEDs", S_INT, 0, 23, 0, 0 },   /* settings_max() */
+    /* the clock display (display.h): the matrix of the Dot 5 with clock, the entities always with it */
+    [CLOCK_ON]    = { "clock_display", "Clock display", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_LEVEL] = { "clock_brightness", "Clock brightness", "Lights", "%", S_INT, 0, 100, 1, 0 },
+    [CLOCK_MODE]  = { "clock_face", "Clock face", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [CLOCK_TIMERS] = { "clock_timers", "Timers on the clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_AUTO]  = { "clock_auto_brightness", "Clock auto brightness", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_12H]   = { "clock_12h", "12-hour clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_REPLIES] = { "clock_weather_replies", "Weather answers on the clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c tells the UI (src/ui/scene.c music_page_tick): the Playing tab in place of the face, or of the home app
      * too, while a track plays; only where the model has the UI */
     [MUSIC_PAGE]  = { "music_on_screen", "Music on the screen while it plays", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
@@ -346,6 +358,9 @@ static int present(enum id i)
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
     case LED_AUTO: return core_led_has_auto();
+    case CLOCK_ON: case CLOCK_LEVEL: return display_present();
+    case CLOCK_MODE: case CLOCK_TIMERS: case CLOCK_12H: case CLOCK_REPLIES: return display_present();
+    case CLOCK_AUTO: return display_present() && core_lux() == core_lux();       /* the room's light, as the ring's auto */
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
     case WIFI_SIGNAL: return wifirssi_present();
     case ULTRASOUND_MOTION: case ULTRASOUND_RANGE: case ULTRASOUND_SENS: return ultrasound_present();
@@ -411,6 +426,7 @@ int settings_choices(const struct setting *s, const char *const **names)
 {
     switch (s - table) {
     case DENOISE: *names = denoise_values; return 4;
+    case CLOCK_MODE: *names = clock_face_values; return 2;
     case WAKE_SOUND: *names = wake_sounds; return 3;
     case BT_LANG:
         for (int i = 0; i < bt_lang_count; i++) bt_lang_codes[i] = bt_langs[i].code;
@@ -471,6 +487,13 @@ int settings_get(const struct setting *s)
     case BT_LANG: return bt_lang;
     case LED_AUTO: return core_led_auto(-1);
     case LED_LEVEL: return core_led_brightness(-1);
+    case CLOCK_ON: return display_on(-1);
+    case CLOCK_LEVEL: return display_level(-1);
+    case CLOCK_MODE: return display_mode(-1);
+    case CLOCK_TIMERS: return display_timers(-1);
+    case CLOCK_AUTO: return display_auto(-1);
+    case CLOCK_12H: return display_12h(-1);
+    case CLOCK_REPLIES: return display_replies(-1);
     case RING_ROT: return ring_rotation(-1);
     case SOUND: return core_sound(-1);
     case WIFI_MOTION: return wifimotion_enable(-1);
@@ -574,6 +597,13 @@ static void put(enum id i, int v)
     case BT_LANG: bt_lang = v; break;
     case LED_AUTO: core_led_auto(v); break;
     case LED_LEVEL: core_led_brightness(v); break;              /* a level of its own: auto off, or it moves */
+    case CLOCK_ON: display_on(v); break;
+    case CLOCK_LEVEL: display_level(v); break;
+    case CLOCK_MODE: display_mode(v); break;
+    case CLOCK_TIMERS: display_timers(v); break;
+    case CLOCK_AUTO: display_auto(v); break;
+    case CLOCK_12H: display_12h(v); break;
+    case CLOCK_REPLIES: display_replies(v); break;
     case RING_ROT: ring_rotation(v); break;
     case SOUND: core_sound(v); break;
     case WIFI_MOTION: if (!loading && v && !wifimotion_enable(-1)) { wifimotion_enable(v); wifimotion_switched_on(); } else wifimotion_enable(v); break;

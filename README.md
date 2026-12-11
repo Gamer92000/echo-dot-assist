@@ -30,6 +30,7 @@ as an ESPHome device, with no YAML and no add-on.
 | ✅ | Echo Show 8 2nd gen (2021)   | A8H3N2 | [`athena`](devices/athena/README.md)     | micro-USB, no soldering (a serial-port unlock); the ring as a band on screen |
 | ✅ | Echo Input (2018)            | C1125P | [`cupcake`](devices/cupcake/README.md)   | micro-USB, no soldering; no speaker (jack or Bluetooth), one LED |
 | 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build — not yet run on a Dot in that shape |
+| 🚧 | Echo Dot 5th gen with clock (2022) | C4E8S3 | [`cheesecake`](devices/cheesecake/README.md) | as the Echo Dot 5: the same pads, `firebreak unlock --device cheesecake --overlay`; the port runs on one clock Dot, its LED time display mapped dot by dot and drawn by the daemon (the time, timers, weather answers, the `clock_show` action — Home Assistant entities and an action); no guided setup |
 | 🚧 | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | as the Echo Dot 5: test pads, `firebreak unlock --device brownie --overlay`; the port runs on one Echo Dot 4, put there by that command from stock and set up from a phone into Home Assistant; voice not tried there yet |
 | 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; manual install only, no guided setup yet; Thread and Zigbee radio |
 
