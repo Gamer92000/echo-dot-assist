@@ -1027,6 +1027,8 @@ What it costs, and what it cannot do yet:
 
 ## In Home Assistant
 
+LED auto brightness, LED brightness, Wake sound and Restart are regular Home Assistant controls rather than configuration entities. Wake sound retains Off, On and Automatic.
+
 | Always there | |
 |---|---|
 | Media player | TTS, `play_media`; its volume is the Echo's (the music's, see [Separate volumes](#separate-volumes)) |
