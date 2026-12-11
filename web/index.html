@@ -1114,6 +1114,19 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
          box-shadow: 0 6px 24px rgba(0,0,0,.2); z-index: 10; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
+.alarm-list{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin:12px 0}
+.alarm-card,.alarm-editor{padding:16px;display:grid;gap:12px;margin:0;min-width:0}
+.alarm-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.alarm-head .grow{min-width:0;overflow-wrap:anywhere}
+.alarm-time{font-size:30px;font-weight:650;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.alarm-next{font-weight:600;font-size:16px}
+.alarm-days{display:flex;flex-wrap:wrap;gap:4px}
+.alarm-days span,.alarm-days button{padding:5px 8px;border-radius:7px;font-size:12px;color:var(--muted);background:var(--surface-2)}
+.alarm-days .on,.alarm-days button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.alarm-pause{align-items:end;flex-wrap:wrap}.alarm-pause .alarm-field{width:110px}.alarm-pause input{max-width:110px}
+.alarm-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+.alarm-field{display:grid;gap:5px;font-size:13px;color:var(--muted)}
+.alarm-field input[type=time],.alarm-field input[type=number]{font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line-2);border-radius:9px;padding:7px 10px;min-width:0;width:100%;box-sizing:border-box}
 </style>
 </head>
 <body>

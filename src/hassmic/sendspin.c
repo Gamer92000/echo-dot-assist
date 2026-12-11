@@ -1418,6 +1418,21 @@ int sendspin_unpaired(int set)
 /* the action button's two rounds (core.h): Sendspin's press pauses what plays and resumes what it paused in the
  * first; the second has nothing more for it */
 static int music_button(int resume) { return resume ? 0 : sendspin_button(); }
+/* Alarm restoration is resume-only, never a toggle. */
+int sendspin_alarm_resume(void)
+{
+    int used=0;
+    pthread_mutex_lock(&adm_lock);
+    struct session *s=admitted;
+    if(s && s->activated && s->controller_active && !s->group_playing &&
+       paused_by_button_at && raw_us()-paused_by_button_at<1800LL*1000000 &&
+       strstr(s->ctl_commands,"\"play\"")){
+        used=send_json(s,"{\"type\":\"client/command\",\"payload\":{\"controller\":{\"command\":\"play\"}}}")==0;
+        if(used)paused_by_button_at=0;
+    }
+    pthread_mutex_unlock(&adm_lock);
+    return used;
+}
 static const struct music_source source = { "sendspin", sendspin_pause, sendspin_stop, music_button, sendspin_skip, sendspin_volume_changed, NULL };
 
 int sendspin_start(int p)

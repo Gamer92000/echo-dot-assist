@@ -2061,3 +2061,24 @@ components) is for ESP32 boards; none of it would reach an Echo, whatever the nu
 ## Echo Dot 5 (Cannoli) development
 
 For Cannoli NS6575/build 8349, follow the [device instructions](../devices/cannoli/README.md). This port requires the separate NAND/UBI installation workflow and isn't part of the upstream guided setup or release matrix yet. The remaining work is tracked in [PLAN.md](../PLAN.md).
+
+## Native alarms
+
+Open Alarms in the Echo's web interface to create, edit, enable or delete
+one-time and recurring alarms. Schedules are stored on the Echo and use
+its local clock and timezone.
+
+While an alarm rings, briefly press the action button to dismiss it or
+hold the button to snooze it. Snooze duration is configurable per alarm.
+Alarms can also be suspended for a specified number of calendar days.
+
+Under Sound > Volume > Separate volumes, configure the shared alarm
+volume. Individual alarms may override this setting.
+
+Home Assistant exposes the Alarming, Next alarm and Alarms Paused Until
+entities, together with authenticated alarm management actions.
+
+The alarm management API accepts explicit volume values from 0 to 100.
+Value 101 selects the shared alarm volume. Before rolling back to older
+firmware that does not support 101, convert those alarms to explicit
+volume levels.

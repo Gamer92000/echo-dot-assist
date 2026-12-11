@@ -515,6 +515,15 @@ UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta word
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage esphome_version
+UNIT_TESTS += native_alarm native_alarm_store native_alarm_expiration
+
+# Native alarm scheduler, persistence and expiration regression tests.
+unit-native_alarm unit-native_alarm_store unit-native_alarm_expiration:
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	cc -std=gnu11 -O2 -Wall -Wextra -Isrc/hassmic tests/$(@:unit-%=%)_test.c -o "$$tmp/test"; \
+	"$$tmp/test"; echo "PASS: $(@:unit-%=%)"
+
+
 unit: $(addprefix unit-,$(UNIT_TESTS))
 unit-list:                              # CI splits make unit by these
 	@echo $(UNIT_TESTS)

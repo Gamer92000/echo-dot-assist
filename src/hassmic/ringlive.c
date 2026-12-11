@@ -80,6 +80,13 @@ static long long fade_t0; static int fade_ms;
 static char frame_path[256];
 static float pwm[101];
 static int (*hold_fn)(void), (*level_fn)(void);
+static atomic_int alarm_overlay;
+void ringlive_alarm(int on) {
+    pthread_mutex_lock(&lock);
+    atomic_store(&alarm_overlay,on);
+    dirty=1; pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lock);
+}
 static void (*changed_fn)(void);
 
 static struct live_led led[MAX_LEDS];
@@ -604,6 +611,16 @@ static int picture(long long now, int rot, const struct ring_light *rl, int flas
             for (int h = 0; h < leds; h++) for (int c = 0; c < 3; c++) seen[h][c] = fade_from[h][c] + (seen[h][c] - fade_from[h][c]) * k;
             if (*next > 1000 / RINGLIVE_FPS) *next = 1000 / RINGLIVE_FPS;
         }
+    }
+    if (atomic_load(&alarm_overlay) && leds == 12) {
+        int phase=(now/350)%2;
+        for(int k=0;k<12;k++){
+            int bright=((k%3)!=0)^phase;
+            int h=hw_of(k,rot);
+            seen[h][0]=0; seen[h][1]=powf((bright?9:1)/15.0f,1/GAMMA); seen[h][2]=powf((bright?15:3)/15.0f,1/GAMMA);
+        }
+        int left=350-now%350;
+        if(left<*next)*next=left;
     }
     memcpy(shown, seen, sizeof(float) * 3 * MAX_LEDS);
     return ch;

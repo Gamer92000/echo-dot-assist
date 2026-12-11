@@ -180,7 +180,13 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK };
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
+       KEY_NATIVE_ALARM_PUT, KEY_NATIVE_ALARM_DELETE,
+       KEY_NATIVE_ALARM_DISMISS, KEY_NATIVE_ALARM_SNOOZE,
+       KEY_NATIVE_ALARM_RINGING, KEY_NATIVE_ALARM_NEXT,
+       KEY_NATIVE_ALARM_LIST,
+       KEY_NATIVE_ALARM_PAUSE, KEY_NATIVE_ALARM_RESUME,
+       KEY_NATIVE_ALARM_PAUSED_UNTIL };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -513,6 +519,12 @@ static void send_setting(int key)       /* lock held */
     case KEY_AUDIO_JACK:                /* unknown while switched off, before the first look and without the device */
         if (jack_present()) { int j = jack_state(); pb_uint(&b, 2, j > 0); pb_uint(&b, 3, j < 0); send_state(BINARY_SENSOR_STATE, &b); }
         break;
+    case KEY_NATIVE_ALARM_RINGING: pb_uint(&b,2,core_native_alarm_ringing()); send_state(BINARY_SENSOR_STATE,&b); break;
+    case KEY_NATIVE_ALARM_NEXT: case KEY_NATIVE_ALARM_PAUSED_UNTIL: {
+        PB(t,320); char value[256];
+        int rc=core_native_alarm_summary(key==KEY_NATIVE_ALARM_PAUSED_UNTIL?2:key==KEY_NATIVE_ALARM_NEXT,value,sizeof value);
+        pb_fixed32(&t,1,key); pb_str(&t,2,rc?"":value); pb_uint(&t,3,rc!=0);
+        send_state(TEXT_SENSOR_STATE,&t); } break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
@@ -2013,6 +2025,22 @@ static void send_entities(void)
     pb_uint(&b, 11, MP_FEATURES | (plugin_has_music() ? MP_FEATURES_MUSIC : 0));
     send_msg(LIST_MEDIA_PLAYER, &b);
     send_setting_entities();
+    { PB(b,128); pb_str(&b,1,"native_alarm_ringing"); pb_fixed32(&b,2,KEY_NATIVE_ALARM_RINGING); pb_str(&b,3,"Alarming"); send_msg(LIST_BINARY_SENSOR,&b); }
+    { PB(b,128); pb_str(&b,1,"native_alarm_next"); pb_fixed32(&b,2,KEY_NATIVE_ALARM_NEXT); pb_str(&b,3,"Next alarm"); send_msg(LIST_TEXT_SENSOR,&b); }
+    { PB(b,128); pb_str(&b,1,"native_alarm_paused_until"); pb_fixed32(&b,2,KEY_NATIVE_ALARM_PAUSED_UNTIL); pb_str(&b,3,"Alarms Paused Until"); send_msg(LIST_TEXT_SENSOR,&b); }
+    static const struct { const char *name; unsigned key; const char *arg; const char *desc; } alarm_actions[]={
+        {"alarm_put",KEY_NATIVE_ALARM_PUT,"alarm","Create or update: ID H M MASK ENABLED SNOOZE VOLUME NAME (ID 0 creates; Sunday bit 0)"},
+        {"alarm_delete",KEY_NATIVE_ALARM_DELETE,"id","Delete an alarm by persistent ID"},
+        {"alarm_dismiss",KEY_NATIVE_ALARM_DISMISS,NULL,"Dismiss the ringing native alarm"},
+        {"alarm_snooze",KEY_NATIVE_ALARM_SNOOZE,NULL,"Snooze the ringing native alarm"},
+        {"alarm_pause",KEY_NATIVE_ALARM_PAUSE,"days","Pause scheduled alarms for calendar days (1-365)"},
+        {"alarm_resume",KEY_NATIVE_ALARM_RESUME,NULL,"Resume scheduled alarms"}
+    };
+    for(size_t i=0;i<sizeof alarm_actions/sizeof *alarm_actions;i++){
+        PB(a,512); pb_str(&a,1,alarm_actions[i].name); pb_fixed32(&a,2,alarm_actions[i].key);
+        if(alarm_actions[i].arg){PB(arg,64);pb_str(&arg,1,alarm_actions[i].arg);pb_uint(&arg,2,3);pb_msg(&a,3,&arg);}
+        pb_str(&a,5,alarm_actions[i].desc);send_msg(LIST_SERVICE,&a);
+    }
     send_msg(LIST_ENTITIES_DONE, NULL);
 }
 
@@ -2066,6 +2094,7 @@ static void send_all_settings(void)
         send_setting(KEY_AMBIENT_TEMP); send_setting(KEY_AUDIO_JACK);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
+    send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
         send_setting(KEY_DROPIN_PEER); send_setting(KEY_DROPIN_STATE);
         send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING);
@@ -2229,6 +2258,28 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         free(lines);
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }
+        if(key==KEY_NATIVE_ALARM_PAUSE || key==KEY_NATIVE_ALARM_RESUME){
+            if(c<0 || !clients[c].keyed)break;
+            char command[280]; int rc=-1;
+            if(key==KEY_NATIVE_ALARM_PAUSE && argn==1 && isstr[0]){snprintf(command,sizeof command,"pause %s",args[0]);rc=core_native_alarm_change(command);}
+            else if(key==KEY_NATIVE_ALARM_RESUME && !argn)rc=core_native_alarm_change("resume");
+            if(rc)fprintf(stderr,"native alarm: suspension action rejected\n");
+            else { send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL); }
+            break;
+        }
+        if(key>=KEY_NATIVE_ALARM_PUT && key<=KEY_NATIVE_ALARM_SNOOZE){
+            if(c<0 || !clients[c].keyed)break;
+            char command[280]; int rc=-1;
+            if(key==KEY_NATIVE_ALARM_PUT || key==KEY_NATIVE_ALARM_DELETE){
+                if(argn==1 && isstr[0]){
+                    snprintf(command,sizeof command,"%s %s",key==KEY_NATIVE_ALARM_PUT?"put":"delete",args[0]);
+                    rc=core_native_alarm_change(command);
+                }
+            } else if(!argn)rc=core_native_alarm_change(key==KEY_NATIVE_ALARM_SNOOZE?"snooze":"dismiss");
+            if(rc)fprintf(stderr,"native alarm: Home Assistant action rejected\n");
+            else { send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL); }
+            break;
+        }
         /* a plugin's action (4.10): from Home Assistant itself, the keyed link, as Drop In's */
         if (PLUGIN_KEY(key)) {
             if (c < 0 || !clients[c].keyed) { fprintf(stderr, "plugin: an action refused, it did not come over the keyed connection\n"); break; }
@@ -2522,6 +2573,7 @@ static void whispered(int on) { (void)on; send_setting(KEY_WHISPERED); }   /* lo
 static void timers_changed(void)        /* lock held: names first, the next timer's end last */
 {
     send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
+    send_setting(KEY_NATIVE_ALARM_RINGING); send_setting(KEY_NATIVE_ALARM_NEXT); send_setting(KEY_NATIVE_ALARM_PAUSED_UNTIL);
     send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
 }
 /* lock held: whom first.  Each state as dropin.c's loop passed it, not the one it is in now: a refusal that came at once
