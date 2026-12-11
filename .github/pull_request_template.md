@@ -15,7 +15,7 @@ Fixes #
 
 ## Checklist
 
-- [ ] `CHANGELOG.md`, `PLAN.md` and `docs/GUIDE.md` say what changed, where users see a difference
+- [ ] `CHANGELOG.md`, `PLAN.md` and the wiki's page in `docs/wiki/` say what changed, where users see a difference
 - [ ] No model `#ifdef`s in shared code: a difference between models is a `struct board` field, a `device.conf` variable or a backend
 - [ ] No Amazon firmware, nothing derived from it, and no keys or secrets in the change
 - [ ] Code of others that ships in a binary has its notice in `NOTICE`

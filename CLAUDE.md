@@ -11,7 +11,13 @@ platform with the Shows' Android software, one LED, no speaker, running on one, 
 (`libpryon.so`) stay; the Alexa client `PuffinApp` is replaced by `hassmic`, a C daemon that is a client of the mixer
 through the reverse-engineered C API of `libmixerAPI.so` and speaks the ESPHome native API (default) or Wyoming.
 
-Docs: `README.md` (short user-facing overview with figures; every feature in detail in `docs/GUIDE.md`, security model in
+Docs: `README.md` (short user-facing overview with figures), the user guide in the GitHub wiki (every feature and
+setting, troubleshooting by symptom, the explanations issues are pointed to), written in `docs/wiki/` for people who
+are not developers (DEVELOPMENT.md "Writing a wiki page": plain words, short paragraphs, settings named as the page
+shows them, screenshots by `tools/wikishots/shots.mjs`) and published by `.github/workflows/wiki.yml` (`tools/wiki.py`:
+links as in the repository, turned into the wiki's; `make unit-wiki` holds every link and anchor, the README's
+headings and every wiki URL anywhere in the repository included; a known limit's page, `Wake-word-end`, is where such
+issues are closed with a link; `docs/GUIDE.md` is only a map of old headings into it), security model in
 `docs/SECURITY.md`; `docs/WINDOWS.md` the Echo Dot 2 from Windows for beginners; figures are CeTZ sources in `docs/img/src/`, rendered light+dark by `tools/figures.sh`; install instructions per model in `devices/<codename>/README.md`, guided by
 `scripts/setup.sh`; every Echo on Fire OS or Vega OS and its status in `devices/MODELS.md`), `DEVELOPMENT.md` (architecture, layout, tests, contributing), `PLAN.md` (phases, open issues, every measurement), `CHANGELOG.md`
 (user-visible changes by date), `docs/` (reverse-engineering findings: `FINDINGS.md`, `re-platform.md`, `re-pryon.md`, `re-aed.md`, `re-whisper.md`, `re-vad.md`, `re-a2dp-source.md`, `re-hfp.md` (phone calls over Bluetooth: where each chip puts a call's audio), `re-davs-login.md`, `re-thread.md` (the Echo 4's Thread and Zigbee radio), `zigbee.md` (zigbeed, our Zigbee stack), `wake-word-end.md` (where the request starts after the wake word: measurements on the speech
@@ -469,7 +475,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   fire after the word); a pause after the word: the replay from its middle (the aligned silence's, or
   `pause_after`: 80 ms at the room's floor + 6 dB within 200 ms; the corpus: 63 -> 74 % right); speaker adaptation (fMLLR per household and model space, `state/wakealign-<space>.adapt`,
   setting `wake_word_adaptation`, from 5 requests on, forgetting 0.98 a request); `tools/wakealign/walign.py` is its numpy reference
-  (`tests/unit/wakealign_ref.py`). Without a model (the firmware's English "alexa" so far, microWakeWord):
+  (`tests/unit/wakealign_ref.py`). Without a model (a language with no files, microWakeWord's words outside German and US English):
   `wordtail.c` (a 100 ms pause 9 dB under the word, waiting up to 500 ms; no pause: never more than a4fe0bd's
   rule left out, often nothing). With a model and no answer near (rejected, too slow, busy): the same without its
   pause (`pause_ok` 0, issue #79: a command's "ts" passes for one); `align_thread` logs what the aligner said.
@@ -1830,7 +1836,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `ring_led_power` the chips' `ledhven`): the frame LED by LED as libacehal_led.so writes it ("%d %d %d", only the
   LEDs that changed, all again after the Echo's own pattern or a fight, `leds_forget`; the supply "1"/"0" as the ring
   goes lit or dark), the level the HAL's `global_current`; `LED_FRAME` a list with globs (main.sh `led_frame`);
-  `HASSMIC_FAKE_RING_LEDS`, `tests/unit/ringlive_leds_test.c`.  From the firmware, not run yet.
+  `HASSMIC_FAKE_RING_LEDS`, `tests/unit/ringlive_leds_test.c`.  Tried on a unit (2026-11-28); the Echo Dot 4's not yet.
   The Echo Dot 4 (brownie) the same way on one of three drivers, by board (`board.ring_led_chips`: lp5036,
   is31fl3246, aw21036, stock HAL's order; `ring_led_color` with a `%s` before its `%d`): `ringlive_chip` takes the
   first whose LED 0 is there, `ringlive_table` that driver's `rgbTable` (an object per driver there); no ledhven.
@@ -1965,8 +1971,9 @@ output, a PC microphone beside it, for `board.cold_lead_ms`).
 ## Conventions
 
 - Feature commits update `CHANGELOG.md` (user-facing, dated, plain language), `PLAN.md` (status, measurements) and
-  `docs/GUIDE.md` when behaviour visible to users changes. Keep the README short: a row in its table or a figure, the
-  detail in the guide.
+  the wiki's page (`docs/wiki/`) when behaviour visible to users changes (a setting, a symptom, a log line, a fix it
+  names; a new or moved card: `tools/wikishots/shots.mjs` again). Keep the README short: a row in its table or a
+  figure, the detail in the wiki.
 - Code comments explain *why* with device facts and measurements; match that style and density.
 - Issues and pull requests: forms in `.github/ISSUE_TEMPLATE/`, labels and whose turn it is by `.github/triage.py`
   (`.github/workflows/triage.yml`; DEVELOPMENT.md "Issues and pull requests"). A maintainer's comment hands an issue to

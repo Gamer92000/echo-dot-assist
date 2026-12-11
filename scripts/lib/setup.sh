@@ -1020,7 +1020,7 @@ done_screen() {
         "Settings → Devices & services → discovered ESPHome \"$SAT_NAME\" → Add, and give it its name there" \
         "${DIM}(not listed? Add ESPHome by hand: ${SAT_IP:-its IP}, port 26053, no encryption key)$N" \
         "${DIM}Home Assistant 2026.8 or later then gives the Echo its encryption key by itself; an older one cannot,$N" \
-        "${DIM}and without the key Home Assistant does not set the Echo's clock (docs/GUIDE.md \"The encryption key\").$N" \
+        "${DIM}and without the key Home Assistant does not set the Echo's clock (the wiki: In Home Assistant, \"The encryption key\").$N" \
         "Then pick an Assist pipeline (and the wake word) in its settings, and under Configure tick" \
         "\"Allow the device to perform Home Assistant actions\": the words of Bluetooth connection announcements" \
         "and the fallback of the Echos' wake word arbitration need it."

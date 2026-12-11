@@ -166,7 +166,7 @@ take at most 3 MB of the partition, and root checks the room before it writes.
 ## adb
 
 A root shell without authentication: the unlock turns adbd's key check off. Over Wi-Fi it is closed: adbd runs without
-its network listener and the firewall drops port 5555. The [ways to open it](GUIDE.md#adb-over-wi-fi) need an
+its network listener and the firewall drops port 5555. The [ways to open it](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#adb-over-wi-fi) need an
 approved browser plus a press of the action button for that one request, a fresh challenge signed with your update key
 (a recorded exchange does not work twice), or `ADB_WIFI=1` in root's `hassmic.conf`.
 

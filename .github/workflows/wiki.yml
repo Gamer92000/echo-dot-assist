@@ -1,0 +1,56 @@
+# The GitHub wiki, published from docs/wiki/ (tools/wiki.py; DEVELOPMENT.md "The wiki").  The pages live in the
+# repository and are reviewed like code; the wiki is a copy, rewritten whole by every run: an edit made in the wiki
+# is gone at the next publish.  Links are written as they work in the repository and turned into the wiki's here.
+# Before the wiki exists (switched on in the repository's settings, and its first page saved once in the browser:
+# GitHub makes its git repository only then) a run only warns.  `make unit-wiki` holds every link on every push.
+name: wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/wiki/**'
+      - 'tools/wiki.py'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write                       # the wiki's git repository is written with the job's token
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: Check the pages
+        run: python3 tools/wiki.py check
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone --depth 1 "$url" wiki 2>clone.err; then
+            err=$(sed "s/${TOKEN}/***/g" clone.err | tail -1)
+            # only a wiki that is not there yet is no failure: a refusal or an outage would leave it stale unseen
+            if grep -qi 'not found' clone.err; then
+              echo "::warning::No wiki to publish to (not switched on, or its first page not saved yet): $err"
+              exit 0
+            fi
+            echo "::error::Cannot clone the wiki: $err"
+            exit 1
+          fi
+          python3 tools/wiki.py build wiki --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          cd wiki
+          git add -A
+          if git diff --cached --quiet; then echo "wiki: nothing changed"; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "From ${GITHUB_REPOSITORY}@${GITHUB_SHA::12} (docs/wiki/)"
+          git push -q origin HEAD
+          echo "wiki: published $(git ls-files '*.md' | wc -l) pages"

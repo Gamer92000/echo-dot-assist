@@ -514,7 +514,7 @@ UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
-	zb_crypto notice triage esphome_version
+	zb_crypto notice triage esphome_version wiki
 unit: $(addprefix unit-,$(UNIT_TESTS))
 unit-list:                              # CI splits make unit by these
 	@echo $(UNIT_TESTS)
@@ -759,6 +759,9 @@ unit-notice:
 # the issue triage (.github/triage.py) against a stand-in GitHub: turns, commands, the version check, sweep, betas
 unit-triage:
 	python3 tests/unit/triage_test.py > build/triage_test.log || { cat build/triage_test.log; exit 1; }
+# the wiki's pages (docs/wiki/): every link resolves; tools/wiki.py's checker and converter on made-up pages
+unit-wiki:
+	python3 tests/unit/wiki_test.py
 # tools/esphome-version.py (the ESPHome release DeviceInfoResponse names, esphome_api.h) against a stand-in GitHub
 unit-esphome_version:
 	python3 tests/unit/esphome_version_test.py

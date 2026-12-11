@@ -86,7 +86,7 @@ The speaker amplifier is one of three by board revision; the first cronos has th
 RT5616/RT5616E as checkers', TAS5805M up to +4 dB, MAX98396 up to +6 dB, the caps until someone has listened at full
 volume (the TAS5805M's steps are assumed, it is in no cronos seen yet).
 
-hassmic's own screen (the face, the drawer, the home app, Music Assistant: [the guide](../../docs/GUIDE.md#the-screen-echo-show))
+hassmic's own screen (the face, the drawer, the home app, Music Assistant: [the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Show))
 is built for it as for checkers; its JNI table resolves against this firmware (`make unit-screen`).
 
 **Open:** speaker gain by ear, Wi-Fi motion (module built, its hook site as checkers'), the DHA version for "Download
@@ -94,7 +94,7 @@ from Amazon", Bluetooth, the screen UI on the Echo.
 
 Amazon's screens are gone: the install takes Amazon's apps off the system partition, Settings and System UI among them,
 as on checkers (`STOCK_APPS_OUT`; why: [devices/checkers/README.md](../checkers/README.md)). hassmic's own screen
-takes their place ([docs/GUIDE.md](../../docs/GUIDE.md#the-screen-echo-show)); on this model only its band has been
+takes their place ([Echo Show in the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Show)); on this model only its band has been
 seen so far (open, above). The Echo's settings are on its settings page and in Home Assistant.
 
 ## Files here
@@ -140,4 +140,4 @@ That fetches the newest release and Simple Keyboard, and the Echo opens the app 
 camera" on the settings page (System). Set its remote admin password: that page is open to your network. Leave the app's voice assistant off, and do not make it the home app.
 
 By hand: `kiosk-satellite-<version>.armeabi-v7a.apk` from its [releases](https://github.com/jxlarrea/kiosk-satellite/releases),
-`adb install`. What the app is allowed, and what it costs: [docs/GUIDE.md](../../docs/GUIDE.md#kiosk-satellite-on-the-screen).
+`adb install`. What the app is allowed, and what it costs: [Kiosk Satellite in the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Kiosk-Satellite).

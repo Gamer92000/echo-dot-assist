@@ -2,7 +2,22 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-11 — A clone 500 MB smaller
+## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
+
+- **The user guide moved to the wiki**
+  ([github.com/Gamer92000/echo-dot-assist/wiki](https://github.com/Gamer92000/echo-dot-assist/wiki)), rewritten for
+  people who are not developers: a page per topic (talking to the Echo, wake words, timers, several Echos, buttons,
+  the light ring, music, Drop In, phone calls, the Echo Show, Home Assistant, sensors, the settings page, updates,
+  plugins, ...), short sections, screenshots of the settings page, and on each page what to do when something goes
+  wrong. New: Getting started, a list of the words it uses, troubleshooting by symptom, and why a piece of the wake
+  word sometimes reaches speech-to-text: why that cannot be fixed for good, and why "Wake word in the request" is the
+  setting we recommend (with Home Assistant's built-in sentences, add one small file to Home Assistant so they skip
+  the wake word). `docs/GUIDE.md` now only points to the wiki's pages.
+
+- **Settings page texts corrected** along the way: Factory reset no longer says the Echo forgets its name (it keeps
+  it; it forgets the note, plugins, your own sounds and light ring designs, which the dialog now lists); Light ring
+  live names the Echo 4 and Echo Dot 4 too; the "Wake word" event's help names `rejected`; the help of Thread's
+  sleepy devices points to the right row.
 
 - **Cloning the repository no longer downloads the speech corpus** (500 MB of test recordings). Git for Windows and
   every Git with Git LFS set up fetched it with every clone, though nothing in a build or an install uses it. A clone

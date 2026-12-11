@@ -6,6 +6,8 @@ body:
     attributes:
       value: |
         One problem per report, please. Questions ("how do I…", "is it possible…") go to [Discussions › Q&A](https://github.com/Gamer92000/echo-dot-assist/discussions/categories/q-a); trouble unlocking or installing has [a form of its own](https://github.com/Gamer92000/echo-dot-assist/issues/new?template=install.yml). Please keep to the [code of conduct](https://github.com/Gamer92000/echo-dot-assist/blob/main/CODE_OF_CONDUCT.md).
+
+        Look at [Troubleshooting](https://github.com/Gamer92000/echo-dot-assist/wiki/Troubleshooting) first. **A piece of the wake word in the transcript ("Ja", "xa"), or the first word of a command cut,** is a known limit: [The start of a request after the wake word](https://github.com/Gamer92000/echo-dot-assist/wiki/Wake-word-end) says why and what helps. A report of only that is closed with a link there; one with a new idea or the measurements that page asks for stays open.
   - type: input
     id: version
     attributes:

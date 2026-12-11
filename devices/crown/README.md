@@ -71,7 +71,7 @@ buttons, voice questions answered), volume keys, mic mute, the light band (waiti
 reply). Bluetooth (proxy, A2DP sink, pairing) works once Android's stack is off the partition. The wake sound is the built-in
 blip (stock's is not in this firmware); crown's extra Amazon apps are classified. **Open**: whether the blip is heard
 after the cold-output lead-in (by ear), hassmic's own screen (the face, the drawer, the home app, Music Assistant:
-[the guide](../../docs/GUIDE.md#the-screen-echo-show)) on the Echo: built and checked against this firmware's
+[the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Show)) on the Echo: built and checked against this firmware's
 framework only. Details: [docs/re-crown.md](../../docs/re-crown.md).
 
 ## Files here
@@ -114,4 +114,4 @@ That fetches the newest release and Simple Keyboard, and the Echo opens the app 
 camera" on the settings page (System). Set its remote admin password: that page is open to your network. Leave the app's voice assistant off, and do not make it the home app.
 
 By hand: `kiosk-satellite-<version>.armeabi-v7a.apk` from its [releases](https://github.com/jxlarrea/kiosk-satellite/releases),
-`adb install`. What the app is allowed, and what it costs: [docs/GUIDE.md](../../docs/GUIDE.md#kiosk-satellite-on-the-screen).
+`adb install`. What the app is allowed, and what it costs: [Kiosk Satellite in the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Kiosk-Satellite).

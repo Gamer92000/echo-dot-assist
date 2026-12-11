@@ -6,6 +6,8 @@ body:
     attributes:
       value: |
         An idea still taking shape is welcome in [Discussions › Ideas](https://github.com/Gamer92000/echo-dot-assist/discussions/categories/ideas) first. Please keep to the [code of conduct](https://github.com/Gamer92000/echo-dot-assist/blob/main/CODE_OF_CONDUCT.md).
+
+        A setting to move where a request starts after the wake word (an offset, a longer pause) was measured, and gained nothing or lost short commands: [The start of a request after the wake word](https://github.com/Gamer92000/echo-dot-assist/wiki/Wake-word-end) has the numbers and the ideas tried already.
   - type: textarea
     id: problem
     attributes:

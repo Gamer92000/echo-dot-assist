@@ -26,7 +26,7 @@
  *                    player's stop stop them.  "Next timer" (when the one that ends first ends), "Next timer name" and
  *                    "Next timer length" show a running one elsewhere (core_timer_next): Assist timers are no entities
  *   do not disturb   a switch; announcements are dropped while it is on
- *   arbitration      "Join arbitration network" switch and "Arbitration peers"; the action "arbitration_key" (Home
+ *   arbitration      "Wake word arbitration with other Echos" switch and "Arbitration peers"; the action "arbitration_key" (Home
  *                    Assistant names it esphome.<node>_arbitration_key) through which other Echos hand over their
  *                    network key, and the HomeassistantActionRequest with which this one hands over its own (arb.c)
  *   bluetooth proxy  LE scanning with raw advertisements, GATT connections to up to 3 devices at a time, pairing (ble.c);

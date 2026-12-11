@@ -6,7 +6,7 @@ Turns an Echo Show 5 (1st gen, model H23K37) into a Home Assistant voice satelli
 Assistant's voice pipeline, Music Assistant, a Bluetooth speaker and the light sensor work. There is no action button:
 both volume keys pressed together stand in for it. There is no light ring on this model, so hassmic draws the ring as
 a band along the bottom of the screen (setting "Light band"). The screen shows hassmic's face, or an app you pick
-(Kiosk Satellite, a dashboard): [docs/GUIDE.md](../../docs/GUIDE.md#the-screen-echo-show). What works and what is
+(Kiosk Satellite, a dashboard): [Echo Show in the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Show). What works and what is
 still open, item by item: [docs/re-checkers.md](../../docs/re-checkers.md#what-a-port-needs).
 
 Hardware: MediaTek MT8163, 5.5" touchscreen, 2 microphones, camera with a shutter, volume keys, mic mute.
@@ -176,7 +176,7 @@ Satellite camera" on the settings page (System). Set its remote admin password: 
 Leave the app's voice assistant off, and do not make it the home app.
 
 By hand: `kiosk-satellite-<version>.armeabi-v7a.apk` from its [releases](https://github.com/jxlarrea/kiosk-satellite/releases),
-`adb install`. What the app is allowed, and what it costs: [docs/GUIDE.md](../../docs/GUIDE.md#kiosk-satellite-on-the-screen).
+`adb install`. What the app is allowed, and what it costs: [Kiosk Satellite in the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Kiosk-Satellite).
 
 ## How it runs
 
