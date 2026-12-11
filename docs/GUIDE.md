@@ -1030,7 +1030,7 @@ What it costs, and what it cannot do yet:
 | Always there | |
 |---|---|
 | Media player | TTS, `play_media`; its volume is the Echo's (the music's, see [Separate volumes](#separate-volumes)) |
-| Mute, Do not disturb | Mute: no microphone audio leaves the Echo, also not for a conversation Home Assistant asked to go on (an announcement still plays); DND drops announcements; purple flash when switched on |
+| Mute, Do not disturb | Mute: no microphone audio leaves the Echo, also not for a conversation Home Assistant asked to go on (an announcement still plays); DND drops announcements; the purple ring fades to a dim glow until DND is switched off |
 | Wake sound | the wake sound only: Off, On, or Automatic (only after a pause, see [Voice](#voice)); Off keeps the one you chose. A switch until 2026-12-07 |
 | Equalizer | bass, mid, treble, −6 to +6 dB, Amazon's own, on everything the Echo plays |
 | LED auto brightness, LED brightness | a level holds the ring there and switches the automatic off (Echo Show 5: the band's brightness, no automatic) |

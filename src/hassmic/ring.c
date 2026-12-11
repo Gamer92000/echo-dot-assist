@@ -71,7 +71,7 @@
 #define HUES     24
 #define LEVELS   3
 #define MAX_LEDS RING_LEDS_MAX
-#define FORMAT   "hassmic ring 4"           /* in the digest: a change of the palette's layout changes it */
+#define FORMAT   "hassmic ring 5"           /* in the digest: a change of the palette's layout changes it */
 /* As seen: 100, 66 and 38 %.  The LED driver takes linear duty, so every channel goes through gamma 2.2 (colour_rgb):
  * 1, 0.4 and 0.12 in the file.  A dim level any lower vanishes under auto brightness in a dark room, where the ring
  * itself runs at a tenth */
@@ -763,6 +763,21 @@ static void build_designs(struct gen *g, const char *stock, struct buf *names4, 
         g->avail[i] = sl->kind == RING_VOLUME || sl->kind == RING_ASSIST ? strstr(stock, "\"volume_step-") != NULL : listed_at(stock, sl->stock) != NULL;
         g->on[i] = 0;
         const struct rd_design *d = &ds[i];
+        if (!d->nframes && !strcmp(sl->id, "dnd") && g->avail[i]) {
+            /* Default core DND animation: bright purple, smooth fade, dim
+             * non-black loop. Keep the stock layer and the user's design slot. */
+            struct buf one = {0}; char px[MAX_LEDS][8];
+            b.n=0;
+            for(int k=0;k<=20;k++){
+                unsigned red=96-(unsigned)(84*k/20), blue=255-(unsigned)(223*k/20);
+                for(int j=0;j<n;j++)snprintf(px[j],sizeof px[j],"%02X00%02X",red,blue);
+                frame(&b,k==0?250:60,px,n);
+            }
+            bput(&b,"loop\n");frame(&b,1000,px,n);
+            emit_design(g,&one,"hassmic_s_dnd",&b);
+            before[*nat]=one;at[(*nat)++]=listed_at(stock,sl->stock);
+            g->on[i]=1;continue;
+        }
         if (!d->nframes) continue;
         if (!g->avail[i]) { snprintf(g->why, sizeof g->why, "%s: stock's config has no %s here", sl->id, sl->stock); continue; }
         if (d->leds != n) { snprintf(g->why, sizeof g->why, "%s: drawn for %d LEDs, the ring has %d", sl->id, d->leds, n); continue; }
