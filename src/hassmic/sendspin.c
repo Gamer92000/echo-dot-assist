@@ -1296,6 +1296,22 @@ int sendspin_button(void)
     return used;
 }
 
+/* Unmute: play only what this Echo paused (the button, "stop" or mute), never what the server or the user paused */
+static int sendspin_resume(void)
+{
+    int used = 0;
+    pthread_mutex_lock(&adm_lock);
+    struct session *s = admitted;
+    if (s && s->activated && s->controller_active && paused_by_button_at &&
+        raw_us() - paused_by_button_at < 1800LL * 1000000 && strstr(s->ctl_commands, "\"play\"")) {
+        send_json(s, "{\"type\":\"client/command\",\"payload\":{\"controller\":{\"command\":\"play\"}}}");
+        paused_by_button_at = 0; used = 1;
+    }
+    pthread_mutex_unlock(&adm_lock);
+    if (used) fprintf(stderr, "sendspin: button -> play\n");
+    return used;
+}
+
 /* the action button pressed twice or three times: next / previous track of what plays */
 int sendspin_skip(int dir)
 {
@@ -1417,7 +1433,7 @@ int sendspin_unpaired(int set)
 
 /* the action button's two rounds (core.h): Sendspin's press pauses what plays and resumes what it paused in the
  * first; the second has nothing more for it */
-static int music_button(int resume) { return resume ? 0 : sendspin_button(); }
+static int music_button(int resume) { return resume ? sendspin_resume() : sendspin_button(); }
 static const struct music_source source = { "sendspin", sendspin_pause, sendspin_stop, music_button, sendspin_skip, sendspin_volume_changed, NULL };
 
 int sendspin_start(int p)

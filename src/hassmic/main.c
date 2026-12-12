@@ -288,9 +288,11 @@ static atomic_int tts_on, music_on;                 /* something plays: the wake
  * whose functions say that nothing plays while none does) */
 static const struct music_source *sources[MUSIC_SOURCES];
 static atomic_int nsources;
+static unsigned mute_paused;            /* core_lock: sources the mute button paused (bits in sources[]) */
 static pthread_mutex_t sources_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void music_pause_all(int except);
+static void music_mute(int on);
 static void tell_plugins(void);
 static void music_unyield(int except);
 static void music_volume_changed(int v);
@@ -1687,6 +1689,9 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
 {
     int now = core_muted();
     if (now == was) return;
+    music_mute(now);                /* pause what plays; unmute resumes only what this mute paused */
+    a2dp_mute(now);                 /* a phone without AVRCP keeps streaming: silence it */
+    mix_apply();                    /* music and media follow the mute at once; replies, sounds and timers do not */
     if (sound) sound_request(now ? SND_MICS_OFF : SND_MICS_ON);
     /* a plugin's copy of a request stops with the microphones, whatever the run does (3.3: soft mute too) */
     if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
@@ -3472,6 +3477,24 @@ static int music_button(void)
     return 0;
 }
 
+/* Mute pauses every source that is playing, and unmute resumes only those this mute paused: a stream the user
+ * paused from the phone or Music Assistant stays paused.  A source's button() is that source's own pause and
+ * resume (Bluetooth through AVRCP, Sendspin through the controller, a plugin through its music command); one
+ * without a remote control keeps streaming and only a2dp_mute() silences it.  core_lock held. */
+static void music_mute(int on)
+{
+    int n = atomic_load(&nsources);
+    if (on) {
+        mute_paused = 0;
+        for (int i = 0; i < n && i < (int)(sizeof mute_paused * 8); i++)
+            if (sources[i]->button && sources[i]->button(0)) mute_paused |= 1u << i;
+    } else {
+        for (int i = 0; i < n && i < (int)(sizeof mute_paused * 8); i++)
+            if (mute_paused & 1u << i && sources[i]->button) sources[i]->button(1);
+        mute_paused = 0;
+    }
+}
+
 static int music_skip(int dir)
 {
     int n = atomic_load(&nsources);
@@ -3702,6 +3725,10 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
     pthread_mutex_lock(&core_lock);
     if (connected && proto->button) proto->button(e);
     pthread_mutex_unlock(&core_lock);
+    /* a volume key held a second: the track before or after, when something plays (the same first-source rule
+     * as the action button's double and triple presses); a short press still steps the volume */
+    if (hold && (key == BUTTON_VOLUME_UP || key == BUTTON_VOLUME_DOWN) && music_skip(key == BUTTON_VOLUME_UP ? 1 : -1))
+        fprintf(stderr, "button: volume hold -> %s\n", key == BUTTON_VOLUME_UP ? "next" : "previous");
     /* and the plugins with `button`: the same presses, from the same place.  Every exclusion of Home
      * Assistant's (a press that served a wait for the button, a hold that served a note: on_action, on_held and
      * buttons.c never call this for those) holds for them by being this one call */
@@ -3903,8 +3930,9 @@ static void mix_apply(void)                  /* lock held: the mixer's volumes a
     if (spk >= 0 && spk != spk_was) fprintf(stderr, "volume: the speaker at %d\n", spk);
     spk_was = spk;
     a2dp_speaker_volume(loudest());
-    audio_music_gain(mix_gain(core_volume()));
-    audio_tts_gain(mix_gain(tts_media ? core_volume() : kind_now(VOL_ASSISTANT)));
+    int muted = core_muted();
+    audio_music_gain(muted ? 0 : mix_gain(core_volume()));          /* the mute button silences music from every source */
+    audio_tts_gain(muted && tts_media ? 0 : mix_gain(tts_media ? core_volume() : kind_now(VOL_ASSISTANT)));
     atomic_store(&sounds_q16, (int)lroundf(mix_gain(kind_now(VOL_SOUNDS)) * 65536));
     atomic_store(&timers_q16, (int)lroundf(mix_gain(kind_now(VOL_TIMERS)) * 65536));
     audio_call_gain(mix_gain(kind_now(VOL_CALLS)));

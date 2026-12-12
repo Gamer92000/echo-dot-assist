@@ -559,6 +559,7 @@ static long r_dropped;
 static pthread_mutex_t r_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t r_cond = PTHREAD_COND_INITIALIZER;
 static atomic_int streaming;                            /* AVDTP says the source plays */
+static atomic_int sink_mute;                            /* the mute button: zeros into the mixer, the link untouched */
 static atomic_int gap_max, gaps_long, dry_count;       /* per log interval: longest pause between media packets (ms),
                                                            pauses over 100 ms, times the buffer ran dry */
 
@@ -633,6 +634,7 @@ static void *player(void *arg)
             open = 1; rate = rr; fprintf(stderr, "a2dp: output open, %u Hz\n", rr);
         }
         music_duck(buf, out, rr, &duck_g, duck_active() ? settings_duck_gain() : 1);       /* under the voice assistant, ours or another Echo's (duck.c) */
+        if (atomic_load(&sink_mute)) memset(buf, 0, out * 4);   /* muted: the jitter buffer keeps running, so unmuting resumes */
         while (bt_queued_us() > MIXER_US) usleep(5000);
         for (size_t i = 0; i < 2 * out; i++) { int v = buf[i] < 0 ? -buf[i] : buf[i]; if (v > peak) peak = v; }
         musiclight_feed(buf, out, 2, rr, bt_queued_us());          /* the ring's music effects (ringlive.c), as heard */
@@ -1846,6 +1848,7 @@ void a2dp_out_status(char *buf, unsigned n)
     pthread_mutex_lock(&out_lock); snprintf(buf, n, "%s: %s", out.name[0] ? out.name : "Speaker", words[st]); pthread_mutex_unlock(&out_lock);
 }
 int  a2dp_pairing(void) { return atomic_load(&pairing_on); }
+void a2dp_mute(int on) { atomic_store(&sink_mute, on != 0); }
 
 void a2dp_start(void (*changed)(void))
 {

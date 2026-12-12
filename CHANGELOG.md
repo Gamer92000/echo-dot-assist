@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-12 — Mute pauses the music; a held volume key skips
+
+- **The mute button pauses music, not just the microphones.** Music Assistant, a phone's Bluetooth stream and
+  plugin music are paused at their source (Sendspin's controller, AVRCP, the plugin's music command); unmuting
+  resumes only what this mute paused, so a track paused from the phone or Music Assistant stays paused. Media that
+  cannot be paused at its source (Home Assistant's `media_player`) is silenced instead. Replies, sounds, timers and
+  calls keep playing.
+- **Hold a volume key for a second** to skip to the next track (Volume up) or the previous one (Volume down) of
+  whichever source plays: Music Assistant, a phone over Bluetooth or plugin music. A short press still steps the
+  volume, and Home Assistant's `volume_up_hold` and `volume_down_hold` events still fire.
+
 ## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
 
 - **The user guide moved to the wiki**
