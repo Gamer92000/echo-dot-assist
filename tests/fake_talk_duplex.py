@@ -4030,17 +4030,21 @@ async def verified_wake_during_model_change(port):
     print("ok   ESPHome: wake verification names the model that opened while another selection was pending")
 
 
-async def failed_mww_load_with_selection(port, replace_selection):
+def copy_mww_models(state, *words):
     import pymicro_wakeword
 
     models = Path(pymicro_wakeword.__file__).parent / "models"
+    for word in words:
+        model = state / "mww" / word
+        model.mkdir(parents=True)
+        shutil.copyfile(models / f"{word}.json", model / "manifest.json")
+        shutil.copyfile(models / f"{word}.tflite", model / "model.tflite")
+
+
+async def failed_mww_load_with_selection(port, replace_selection):
     with tempfile.TemporaryDirectory() as state:
         files = Path(state)
-        for word in ("alexa", "hey_jarvis", "okay_nabu"):
-            model = files / "mww" / word
-            model.mkdir(parents=True)
-            shutil.copyfile(models / f"{word}.json", model / "manifest.json")
-            shutil.copyfile(models / f"{word}.tflite", model / "model.tflite")
+        copy_mww_models(files, "alexa", "hey_jarvis", "okay_nabu")
         config, selected = files / "config", files / "mww_word"
         config.write_text("wake_engine=microwakeword\n")
         selected.write_text("alexa\n")
@@ -4071,6 +4075,59 @@ async def failed_mww_load_with_selection(port, replace_selection):
                 assert current.active_wake_words == (["okay_nabu"] if replace_selection else ["alexa"]), current
     result = "keeps a newer valid selection" if replace_selection else "falls back when still selected"
     print(f"ok   ESPHome: a failed microWakeWord load {result}")
+
+
+async def mixed_wake_recovers_from_failed_mww(port):
+    import json
+
+    with tempfile.TemporaryDirectory() as state:
+        files = Path(state)
+        config, keyword = files / "config", str(files / "keyword")
+        copy_mww_models(files, "okay_nabu", "hey_jarvis")
+        config.write_text("wake_engine=microwakeword\n")
+        (files / "mww_word").write_text("okay_nabu\n")
+        env = {"HASSMIC_STATE": state, "HASSMIC_FAKE_WAKE_CALLBACK": keyword}
+        with echo("-Y", "127.0.0.1", "-w", "remote", "-y", "local", "-a", "0", "-W", str(port + 1),
+                  port=port, extra_env=env) as (proc, _, log):
+            wait_port(port + 1)
+            browser = Browser(port + 1)
+            assert browser.login_with_button(proc)
+            stops = []
+            async with esphome_voice(stops, port=port) as (ha, starts, audio):
+                assert await asyncio.wait_for(starts.get(), 3) == 3
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
+                async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as wy:
+                    await wy.write_event(Event("describe"))
+                    assert (await receive(wy, "info")).data["satellite"]["active_wake_words"] == ["Okay Nabu"]
+
+                    (files / "mww" / "hey_jarvis" / "model.tflite").write_bytes(b"invalid model")
+                    after = os.path.getsize(log)
+                    assert browser.call("POST", "/api/mww/use/hey_jarvis")[0] == 200
+                    assert await until(lambda: logged(log, 'wake word: now "Alexa"', secs=0, after=after))
+                    assert json.loads(browser.call("GET", "/api/mww")[2])["engine"] == "amazon"
+                    assert "wake_engine=microwakeword" in config.read_text() and not (files / "restart").exists()
+                    before = len(audio)
+                    await sync(ha)
+                    assert await until(lambda: len(audio) > before)
+                    assert starts.empty() and not stops, "the detector fallback disturbed ESPHome's remote wake stream"
+
+                    await wy.write_event(Event("describe"))
+                    assert (await receive(wy, "info")).data["satellite"]["active_wake_words"] == ["Alexa"]
+                    await wy.write_event(RunSatellite().event())
+                    assert await until(lambda: stops == [True])
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    await sync(ha)
+                    assert await until(lambda: logged(log, "voice: wyoming", secs=0))
+                    write_vendor_keyword(keyword, "x")
+                    assert await until(lambda: not os.path.exists(keyword))  # complete the capture block in flight at handover
+                    await vendor_keyword(keyword, log, "a")
+                    stage = (await receive(wy, "run-pipeline")).data
+                    assert stage["start_stage"] == "asr" and stage["wake_word_name"] == "Alexa", stage
+                    await receive(wy, "audio-chunk")
+                    await wy.write_event(PauseSatellite().event())
+                    assert await asyncio.wait_for(starts.get(), 3) == 3
+    print("ok   -y local: a failed Wyoming model falls back to Alexa while ESPHome keeps remote wake")
 
 
 async def transcript_keeps_accepted_wake(port, spoken):
@@ -4942,6 +4999,7 @@ async def main():
         await esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True)
         await verified_wake_without_owned_audio(port=PORT + 53)
         await duplex_identify_after_auto_wake(port=PORT + 54)
+        await mixed_wake_recovers_from_failed_mww(port=PORT + 64)
 
     await asyncio.gather(long_wyoming_reply(), secondary_wake_cases(),
                          esphome_barge_in_drains_playing_turn(button=True, port=PORT + 36),

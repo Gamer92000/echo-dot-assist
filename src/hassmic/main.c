@@ -890,6 +890,19 @@ void core_wake_plugin_changed(const char *id)
     pthread_mutex_unlock(&core_lock);
 }
 
+/* Lock held. Switch the on-device detector and queue its model load. The caller handles wake mode and persistence. */
+static void wake_engine_apply(int set)
+{
+    if (set >= WAKE_PLUGIN) {           /* its words come when it is up (core_wake_plugin_changed) */
+        wake_engine = WAKE_PLUGIN; snprintf(wake_plug, sizeof wake_plug, "%s", wake_eng_names[set] + 7);
+        plugin_wake_begin(wake_plug, 0);
+    } else { wake_engine = set == WAKE_MWW ? WAKE_MWW : WAKE_AMAZON; wake_plug[0] = 0; plugin_wake_engine(""); }
+    fprintf(stderr, "wake word: engine now %s\n", wake_engine == WAKE_MWW ? "microWakeWord" : wake_engine == WAKE_PLUGIN ? wake_eng_names[set] : "Amazon's");
+    wake_engines_scan();
+    wake_words_scan();
+    wake_list_changed();
+}
+
 int core_wake_engine(int set)
 {
     static struct mww_info one;
@@ -921,14 +934,7 @@ int core_wake_engine(int set)
         fprintf(stderr, "wake word: engine %s from the next start, restart asked\n", set == WAKE_HA ? "Home Assistant's" : set == WAKE_MWW ? "microWakeWord" : set >= WAKE_PLUGIN ? wake_eng_names[set] : "Amazon's");
         return set;
     }
-    if (set >= WAKE_PLUGIN) {           /* a plugin: asked to start now; its words come when it is up (core_wake_plugin_changed) */
-        wake_engine = WAKE_PLUGIN; snprintf(wake_plug, sizeof wake_plug, "%s", wake_eng_names[set] + 7);
-        plugin_wake_begin(wake_plug, 0);
-    } else { wake_engine = set == WAKE_MWW ? WAKE_MWW : WAKE_AMAZON; wake_plug[0] = 0; plugin_wake_engine(""); }
-    fprintf(stderr, "wake word: engine now %s\n", wake_engine == WAKE_MWW ? "microWakeWord" : wake_engine == WAKE_PLUGIN ? wake_eng_names[set] : "Amazon's");
-    wake_engines_scan();
-    wake_words_scan();
-    wake_list_changed();
+    wake_engine_apply(set);
     return wake_engine == WAKE_PLUGIN ? wake_plug_index() : wake_engine;
 }
 
@@ -5084,10 +5090,9 @@ static void wake_load_second(void)
 
 /* Capture thread: the active wake words in place of the ones loaded.  A first one that does not load: Amazon's first
  * ("Alexa"), and the list says so (Home Assistant's select asks again on reconnect, and must not show the one that
- * failed); a microWakeWord model that does not load switches the engine back to Amazon's, setting included */
+ * failed); a microWakeWord model that does not load switches the on-device engine back to Amazon's. */
 static void wake_load(void)
 {
-    char e[160];
     pthread_mutex_lock(&core_lock); struct core_wake_word w = wake_words[wake_act[0]]; int plug = wake_listed == WAKE_PLUGIN, none = !n_wake_words; const char *mark = wake_mark(); pthread_mutex_unlock(&core_lock);
     wake_close(-1);
     pthread_mutex_lock(&core_lock);
@@ -5127,7 +5132,11 @@ static void wake_load(void)
         }
         if (wake_engine == WAKE_MWW) {          /* lists anew and raises wake_switch: the next round loads Amazon's pick */
             log_marked_f(mark, "wake word: cannot load %s, back to Amazon's engine", w.manifest);
-            settings_set("wake_engine", "amazon", e, sizeof e);
+            /* Wyoming may need a local fallback while ESPHome uses remote wake. Keep the saved choice in that mode,
+             * and leave any pending change of the primary wake mode to the next start. */
+            wake_engine_apply(WAKE_AMAZON);
+            if (core_local_wake && wake_next < 0) settings_save();
+            core_settings_changed();
             pthread_mutex_unlock(&core_lock);
             return;
         }
