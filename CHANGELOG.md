@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-12 — Echo Shows: Android light/dark theme
+
+- **Android theme on Echo Shows.** The settings page's **Screen** page and Home Assistant now offer an **Android
+  theme** select (**Android's own**, **Light**, **Dark**) for all Echo Shows. **Android's own** (default) leaves
+  Android's setting untouched so existing dark-mode setups (via Kiosk Satellite or `adb`) are never overwritten;
+  **Light** and **Dark** switch Android's system night mode for Android apps, WebView and dashboards (using
+  `cmd uimode night` live on Android 9 and falling back to `settings put secure ui_night_mode` on Android 7). Stock's
+  original value is saved for `alexa-on.sh`.
+
 ## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
 
 - **The user guide moved to the wiki**
@@ -399,6 +408,7 @@ What changed for people using the Echo, newest first. Details and measurements a
   after the face is idle again.
 - **Fewer speakers on an Echo Show**: the guide now says how. Give the Echo a Music Assistant user of its own, limited
   to the speakers it should list, and make its token as that user.
+>>>>>>> origin/main
 
 ## 2026-11-29 — Noise reduction no longer loses the start of the command
 

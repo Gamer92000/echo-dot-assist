@@ -42,7 +42,7 @@ Assistant is on the **Music & Bluetooth** page). Its cards:
 
 | Card | What is in it |
 |---|---|
-| (first card, no title) | **Home app**, **Music on the screen while it plays**, **Light band** |
+| (first card, no title) | **Home app**, **Music on the screen while it plays**, **Light band**, **Android theme** |
 | **When idle** | **Screen sleeps after**, **Clock when idle**, and the two motion switches |
 | **Brightness** (on the Echo Show 8 2nd gen: **Brightness and colour**) | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment**, and **Adaptive colour** where there is one |
 | **Words and timers** | **Speech on screen**, **Speech stays for**, **Timers on screen** |
@@ -193,6 +193,21 @@ warms the screen's white with the room's light, which can turn a dashboard yello
 - It is hidden while the display service is unavailable.
 - Amazon switches it off by itself while a video plays, and back on after.
 - Going back to stock Alexa restores the original setting.
+
+## Android theme
+
+**Screen › Android theme** (and the **Android theme** select entity in Home Assistant) switches Android's system night
+mode (`ui_night_mode`) for Android apps, WebView and dashboards such as Kiosk Satellite.
+
+| Choice | What it does |
+|---|---|
+| **Android's own** (default) | Leaves Android's current setting untouched (for example, dark mode set in Kiosk Satellite or via `adb`). |
+| **Light** | Sets Android's light theme (`ui_night_mode` 1). |
+| **Dark** | Sets Android's dark theme (`ui_night_mode` 2). |
+
+- Echo Shows have no location provider for Android's built-in automatic twilight schedule; to follow sunrise and sunset,
+  switch the **Android theme** select from a Home Assistant automation on `sun.sun`.
+- Changes take effect within a few seconds; going back to stock Alexa restores the original setting.
 
 ## Words and timers
 
