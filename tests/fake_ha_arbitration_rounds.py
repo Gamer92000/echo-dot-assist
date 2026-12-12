@@ -70,6 +70,7 @@ async def main():
     # Home Assistant's own duplicate check (other satellites): no error ring, just back to idle
     a.wake(); await until(lambda: a.starts, 3)
     a.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "duplicate_wake_up_detected", "message": "Duplicate wake-up detected for Alexa"})
+    a.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await asyncio.sleep(0.5)
     check(a.starts and "another satellite answers" in a.text() and "pipeline error" not in a.text(), "duplicate_wake_up_detected: quiet, not an error")
 

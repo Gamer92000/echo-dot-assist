@@ -231,6 +231,7 @@ enum { F_QUIET = 1, F_KIOSK = 2, F_HELLO = 4 };
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER; /* everything below; taken after core_lock, never before it */
 static int sock = -1, running, arbitrate = 1;    /* arbitrate: take part in rounds (the network runs regardless) */
+static int local_wake = 1;                     /* current voice owner has an on-device detector (lk held) */
 static struct sockaddr_in dest;
 static const struct arb_hooks *hooks;
 static char node[NLEN];
@@ -631,12 +632,23 @@ static int learned(long long now, int *n, int *q)
 
 static int window_now(long long now) { int n, q; return mode == ARB_KIOSK || !wauto ? kwindow : learned(now, &n, &q); }
 
+static int claim_in_round(const struct claim *k)
+{
+    return k->at && k->at >= round_.at - LOOKBACK_MS && !memcmp(k->kw, round_.kw, 8);
+}
+
+static int round_has_claim(void)
+{
+    for (int i = 0; i < NCLAIM; i++) if (claim_in_round(&claims[i])) return 1;
+    return 0;
+}
+
 /* A claim of this round that beats ours: the outcome is settled */
 static int beaten(void)
 {
     for (int i = 0; i < NCLAIM; i++) {
         struct claim *k = &claims[i];
-        if (!k->at || k->at < round_.at - LOOKBACK_MS || memcmp(k->kw, round_.kw, 8)) continue;     /* another round, another keyword */
+        if (!claim_in_round(k)) continue;
         if (k->won || k->prio > round_.prio || (k->prio == round_.prio && (k->score > round_.score
                                                                           || (k->score == round_.score && memcmp(k->id, pk, 8) > 0)))) return 1;
     }
@@ -656,18 +668,19 @@ static struct cand *cand(const uint8_t pub[32])
 
 /* ---------------------------------------------------------------- network */
 
-static void beacon(int answer)                          /* answer: to another's beacon, never F_HELLO (two would answer for ever) */
+static void beacon(int answer, int spread)              /* answers omit F_HELLO so they do not elicit another answer */
 {
     struct pkt b; uint8_t l = (uint8_t)strlen(node);
     head(&b, T_BEACON); put(&b, pk, 32); put64(&b, in_net ? net_id : 0); put(&b, &l, 1); put(&b, node, l);
     if (in_net) {
         /* kiosk: takes part, the other way (an Echo with arbitration off is just quiet, whatever its mode) */
-        uint8_t f = (uint8_t)((!arbitrate || mode == ARB_KIOSK ? F_QUIET : 0) | (arbitrate && mode == ARB_KIOSK ? F_KIOSK : 0)
+        int participates = arbitrate && local_wake;
+        uint8_t f = (uint8_t)((!participates || mode == ARB_KIOSK ? F_QUIET : 0) | (participates && mode == ARB_KIOSK ? F_KIOSK : 0)
                               | (!answer && now_ms() < hello_until ? F_HELLO : 0));
         put64(&b, next_ctr()); if (f) put(&b, &f, 1);
         tag(&b);
     }
-    send_pkt(&b);
+    if (spread) send_spread(&b, now_ms()); else send_pkt(&b);
 }
 
 static void adopt(const uint8_t k[32], uint64_t id, const char *how, const char *from)
@@ -788,7 +801,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
              * per fresh counter */
             int f = fresh(pub, c, now);
             if (f) { struct peer *pp = peer(pub); snprintf(pp->node, NLEN, "%s", nd); pp->ip = ip; pp->quiet = flags & F_QUIET; pp->kiosk = !!(flags & F_KIOSK); }
-            if (f && (!known || (flags & F_HELLO))) beacon(1);
+            if (f && (!known || (flags & F_HELLO))) beacon(1, 0);
             return;
         }
         struct cand *c = cand(pub);
@@ -798,7 +811,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
         if (!c->first) { c->first = now; if (!ago(sped, now, SCAN_SLOW_MS)) { sped = now; scans = 0; } }
         c->ip = ip;
         snprintf(c->node, NLEN, "%s", nd); c->net = net; c->seen = now;
-        if (in_net && !net && !ago(answer_at, now, 1000)) { answer_at = now; beacon(1); }       /* someone looking: here we are */
+        if (in_net && !net && !ago(answer_at, now, 1000)) { answer_at = now; beacon(1, 0); }    /* someone looking: here we are */
         push(c, now);
     } break;
     case T_PAIR: {
@@ -1012,7 +1025,7 @@ static long long kiosk_claim(const char *keyword, int score, long long now)
 {
     char ph[KIOSK_PHRASE], esc[KIOSK_PHRASE * 6]; size_t n = 0; uint32_t r;
     kiosk_phrase(ph, keyword);
-    if (!running || !arbitrate || ksock < 0 || !ph[0]) return 0;
+    if (!running || !arbitrate || !local_wake || ksock < 0 || !ph[0]) return 0;
     for (const char *c = ph; *c && n + 7 < sizeof esc; c++) {
         if (*c == '"' || *c == '\\') { esc[n++] = '\\'; esc[n++] = *c; }
         else if ((unsigned char)*c < 0x20) n += (size_t)snprintf(esc + n, sizeof esc - n, "\\u%04x", *c);
@@ -1107,7 +1120,7 @@ static void *loop(void *arg)
             for (int i = 0; i < NPEER; i++) if (ago(cands[i].seen, now, PEER_TTL_MS)) push(&cands[i], now);
             if (!ago(beacon_at, now, in_net ? beacon_gap : now - started < DISCOVER_MS ? LOOK_MS : LONER_MS)) {
                 uint32_t r; ws_random(&r, sizeof r);
-                beacon_at = now; beacon_gap = BEACON_MIN_MS + r % (BEACON_MAX_MS - BEACON_MIN_MS); beacon(0);
+                beacon_at = now; beacon_gap = BEACON_MIN_MS + r % (BEACON_MAX_MS - BEACON_MIN_MS); beacon(0, 0);
             }
             /* Home Assistant: our tag scanned while another Echo may wait for it (we are outside a network, or one is
              * outside ours: it gives or takes); the tags of those not confirmed yet */
@@ -1258,7 +1271,8 @@ long long arb_claim(const char *keyword, int score, int prio)
     if (round_.kiosk) {
         due = kiosk_claim(keyword, score, now);
         snprintf(why, sizeof why, "%s", due ? " (Kiosk Satellite mode)" : !arbitrate ? ", arbitration off" : ", kiosk port not open");
-    } else if (running && arbitrate && in_net && count_peers(now)) {
+    } else if (running && arbitrate && local_wake && in_net && (count_peers(now) || round_has_claim())) {
+        /* An authenticated claim can reach us before the peer's participation beacon. */
         int nw = 0, nm = 0;
         round_.score = score; round_.prio = prio; round_.open = 1;
         for (int i = 0; i < NPEER; i++) if (ago(peers[i].seen, now, PEER_TTL_MS) && !peers[i].quiet && round_.nwant < NPEER) {
@@ -1269,7 +1283,7 @@ long long arb_claim(const char *keyword, int score, int prio)
         /* claims that came before ours: those members heard it first, their delay is none */
         for (int i = 0; i < NCLAIM; i++) {
             struct claim *k = &claims[i];
-            if (k->at && k->at >= now - LOOKBACK_MS && !memcmp(k->kw, round_.kw, 8)) { heard(k->id, k->at, k->score, k->prio, k->won); if (!k->won) sample(k->id, 0, k->at); }
+            if (claim_in_round(k)) { heard(k->id, k->at, k->score, k->prio, k->won); if (!k->won) sample(k->id, 0, k->at); }
         }
         claim_pkt(&b, score, prio, 0); send_spread(&b, now);
         /* nobody to wait for: decided with the next block, which still sends "answers" to whoever heard it late */
@@ -1294,7 +1308,7 @@ int arb_settled(void)
             const struct peer *p = &peers[i]; int in = 0;
             if (!waited(p, now)) continue;
             for (int j = 0; j < NCLAIM && !in; j++)
-                in = claims[j].at && claims[j].at >= round_.at - LOOKBACK_MS && !memcmp(claims[j].id, p->id, 8) && !memcmp(claims[j].kw, round_.kw, 8);
+                in = claim_in_round(&claims[j]) && !memcmp(claims[j].id, p->id, 8);
             r = in;
         }
     }
@@ -1319,6 +1333,20 @@ int arb_decide(void)
     pthread_mutex_unlock(&lk);
     fprintf(stderr, "arbitration: %s (after %lld ms: %s)\n", win ? "this Echo answers" : "another Echo answers", after, why);
     return win;
+}
+
+void arb_local_wake(int local)
+{
+    pthread_mutex_lock(&lk);
+    if (local_wake != local) {
+        local_wake = local;
+        if (running && arbitrate) {
+            /* Put the new participation on the wire before the first local wake can start a round. */
+            beacon_at = now_ms();
+            beacon(0, 1);
+        }
+    }
+    pthread_mutex_unlock(&lk);
 }
 
 int arb_arbitrate(int set)
@@ -1396,7 +1424,7 @@ size_t arb_status_json(char *o, size_t cap)
 #define J(...) do { if (n < cap) n += (size_t)snprintf(o + n, cap - n, __VA_ARGS__); } while (0)
     pthread_mutex_lock(&lk);
     J("{\"running\":%s,\"arbitrates\":%s,\"node\":\"%s\",\"mode\":\"%s\",\"kiosk_port\":%s,", running ? "true" : "false",
-      arbitrate ? "true" : "false", node, mode == ARB_KIOSK ? "kiosk" : "hassmic", ksock >= 0 ? "true" : "false");
+      arbitrate && local_wake ? "true" : "false", node, mode == ARB_KIOSK ? "kiosk" : "hassmic", ksock >= 0 ? "true" : "false");
     if (kheard) J("\"kiosk_heard_s\":%lld,", (now - kheard) / 1000); else J("\"kiosk_heard_s\":null,");
     if (in_net) J("\"network\":\"%016llx\",", (unsigned long long)net_id); else J("\"network\":null,");
     J("\"tag\":\"tag.%s\",\"pairing\":%s,", self_tag, pair_until && now < pair_until ? "true" : "false");
@@ -1513,7 +1541,7 @@ void arb_self(unsigned char id[8]) { memcpy(id, pk, 8); }
 
 int arb_running(void) { return running; }
 int arb_peers(void) { pthread_mutex_lock(&lk); int n = running ? count_peers(now_ms()) : 0; pthread_mutex_unlock(&lk); return n; }
-int arb_rounds(void) { pthread_mutex_lock(&lk); int r = running && arbitrate && in_net && mode != ARB_KIOSK && count_peers(now_ms()); pthread_mutex_unlock(&lk); return r; }
+int arb_rounds(void) { pthread_mutex_lock(&lk); int r = running && arbitrate && local_wake && in_net && mode != ARB_KIOSK && count_peers(now_ms()); pthread_mutex_unlock(&lk); return r; }
 
 int arb_start(int port, const char *nd, const struct arb_hooks *h)
 {

@@ -50,8 +50,10 @@ async def main():
         text = lambda name: ([x.state for x in sts if isinstance(x, TextSensorState) and x.key == by.get(name)] or [None])[-1]
         flags = []
         async def handle_start(conv_id, f, settings, phrase): flags.append(f); return 0
+        async def handle_stop(abort):
+            if abort: ev(Ev.VOICE_ASSISTANT_RUN_END)
         async def nothing(*a): pass
-        cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=nothing, handle_audio=nothing)
+        cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=nothing)
         await sync(cli)
         await until(lambda: flags == [3])
         check(flags == [3], f"-w remote: the first request asks for the wake word stage: {flags}")

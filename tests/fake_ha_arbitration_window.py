@@ -84,7 +84,7 @@ async def main():
     check(a.page.state()["arbitration"]["window"]["samples"] < len(delays), "a member out of rounds: its samples no longer count")
     # Rivals: a fourth Echo in the attic, nothing known of it yet (the hallway stays out of rounds)
     tpub = os.urandom(32); tid = tpub[:8]
-    def tbeacon(): send(signed(b"HMA1\x01" + tpub + nb8 + node("echo-attic") + fctr()))
+    def tbeacon(flags=b""): send(signed(b"HMA1\x01" + tpub + nb8 + node("echo-attic") + fctr() + flags))
     def tclaim(score): send(signed(b"HMA1\x04" + nb8 + tid + fctr() + kw + struct.pack("<iBB", score, 0, 0)))
     async def round_(claim=None, late=0.3):         # one wake word; the attic's claim (a score) that late; how long it took
         tbeacon()                                   # its beacons go on (a member counts 30 s here)
@@ -125,6 +125,17 @@ async def main():
     a.page = Browser(a.web); a.page.login_with_button(a.proc); tbeacon(); await asyncio.sleep(0.5)
     took = await round_(99999)
     check(took == -1 and decided() == ("another", "a better claim in"), f"an unseen score: waited for, and it won: {took}, {decided()}")
+
+    # A claim from a newly local member can precede its participation beacon.
+    tbeacon(b"\x01")
+    check(await until(lambda: a.st("arbitration_peers") == 0, 3), "the attic is still advertised as quiet")
+    after = len(a.text())
+    starts = len(a.starts)
+    tclaim(80000)
+    check(await until(lambda: "heard it, score 80000" in a.text()[after:], 0.6), "the member's next claim arrived")
+    a.wake()
+    check(await until(lambda: "another Echo answers" in a.text()[after:], 1) and len(a.starts) == starts,
+          "the Echo honors the authenticated claim before the participation beacon arrives")
     sn.close()
 
 run(main, (a,))

@@ -37,9 +37,10 @@ async def until(cond, secs):
 
 
 class Echo:
-    def __init__(self, name, port, score, net=None):
+    def __init__(self, name, port, score, net=None, args=()):
         """net: the network id it starts in (state/arbitration as a join left it), with a fresh key unless given one"""
         self.name, self.port, self.state = name, port, tempfile.mkdtemp()
+        self.args = args
         self.web = port + 10                                # the settings page
         self.node = re.sub(r"[^a-z0-9]", "-", name.lower())
         self.log = os.path.join(self.state, "log")
@@ -58,10 +59,12 @@ class Echo:
                 f.write(f"join 1\nctr 0\nnet {nid:016x} {base64.b64encode(key).decode()}\n")
         self.starts, self.states, self.allowed, self.chunks = [], {}, True, []
         self.stops = []                                     # (when, abort): the Echo ended a run (abort: start=false)
+        self.end_aborted_run = False                        # a test can leave the terminal event to its scenario
 
     def start(self):
         self.proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(self.port), "-n", self.name, "-L",
-                                      "-z", "0", "-o", "0", "-a", str(ARB), "-W", str(self.web)], env=self.env, stderr=open(self.log, "a"))
+                                      "-z", "0", "-o", "0", "-a", str(ARB), "-W", str(self.web), *self.args],
+                                     env=self.env, stderr=open(self.log, "a"))
         wait_port(self.port, self.web)
 
     def text(self): return open(self.log).read()
@@ -106,7 +109,9 @@ class Echo:
         async def handle_start(conv, flags, settings, phrase):     # RUN_START as Home Assistant's pipeline sends it: after a
             self.starts.append(time.monotonic()); self.chunks = []    # cancel the Echo waits for it before it takes events again
             self.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); return 0
-        async def handle_stop(abort): self.stops.append((time.monotonic(), abort))
+        async def handle_stop(abort):
+            self.stops.append((time.monotonic(), abort))
+            if abort and self.end_aborted_run: self.end_pipeline()
         async def handle_audio(data, *_): self.chunks.append(len(data))
         self.cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio)
         # a round trip behind the subscriptions (hassmic takes a link's messages in order): back from here, the voice

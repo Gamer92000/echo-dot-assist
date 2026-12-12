@@ -848,6 +848,7 @@ unit-band_map:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/band_map_test.py; elif [ -n "$$CI" ]; then echo "band map: node missing"; exit 1; else echo "band map: node missing, skipped"; fi
 unit-sounds:
 	@mkdir -p build
+	cc -O2 -Wall -Wextra -ffunction-sections -fdata-sections -Dusleep=earcon_test_sleep -Isrc/hassmic -Isrc/include tests/unit/audio_mixer_earcon_test.c src/hassmic/audio_mixer.c -Wl,--gc-sections -o build/audio_mixer_earcon_test && build/audio_mixer_earcon_test
 	python3 tests/unit/sounds_zip.py build/sounds_dir build/sounds_test.zip
 	cc -O2 -Wall -Wextra -DSYNTH -Isrc/hassmic tests/unit/sounds_test.c src/hassmic/sounds.c src/hassmic/statefile.c -o build/sounds_test && build/sounds_test synth build/sounds_dir build/sounds_test.zip
 	if [ -d firmware/checkers/rootfs/system/priv-app ]; then cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/sounds_test.c src/hassmic/sounds.c src/hassmic/statefile.c src/hassmic/volcurve.c devices/checkers/board.c -o build/sounds_checkers && HASSMIC_EARCON_ROOT=firmware/checkers/rootfs build/sounds_checkers; else echo "sounds: firmware/checkers not unpacked, its apps' sounds skipped"; fi

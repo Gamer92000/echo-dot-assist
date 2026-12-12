@@ -142,6 +142,10 @@ Now on the wiki: [Updates › Where software comes from](https://github.com/Game
 
 Now on the wiki: [Advanced › hassmic.conf](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#hassmicconf).
 
+### ESPHome with a Wyoming voice client
+
+Now on the wiki: [Advanced › ESPHome with a Wyoming voice client](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#esphome-with-a-wyoming-voice-client).
+
 ## adb over Wi-Fi
 
 Now on the wiki: [Advanced › adb over Wi-Fi](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#adb-over-wi-fi).

@@ -4900,6 +4900,17 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+- [~] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <ip[/mask]>` keeps ESPHome as the management protocol and
+      serves Wyoming on 16700 to a single IPv4 host, a CIDR/netmask range, or any IPv4 client with `0.0.0.0/0`.
+      After `run-satellite`, voice moves between turns, with the usual wake word and action button.
+      A pending ESPHome announcement or follow-up still has the speaker. Only
+      the voice owner can drive a pipeline and its playback. With `-D`, the microphone stays on through a Wyoming
+      reply and the gain holds while the speaker plays. Pause, link loss or a failed turn discards its reply before
+      another turn or owner can use the speaker. The ESPHome link still manages mute while Wyoming owns voice.
+      `tests/fake_talk_duplex.py` checks source-address filtering, deferred handover, concurrent audio, ESPHome management
+      and mute, reply failure and recovery, busy port retry, and remote wake across handovers. It runs both Wyoming
+      modes with and without `-D` and checks PCM validation.
+      **(device)** Measure barge-in and residual echo on the Dot 5 with both clients connected.
 - [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
       arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
       it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at

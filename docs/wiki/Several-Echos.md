@@ -40,8 +40,9 @@ out from the room's noise. The Echo with the best claim answers.
   of the wake word on, so you can speak straight on.
 - **Other satellites** (ESP32 boards, the Voice Preview Edition) are not part of it. Home Assistant lets the first
   to report answer, and an Echo that comes second just goes quiet instead of flashing an error.
-- **ESPHome only, and only with a wake word the Echo hears itself.** Over Wyoming, or with Home Assistant's own wake
-  word engine, Echos do not compare (Home Assistant then lets the first one answer).
+- **The Echo needs ESPHome management and local wake detection to take part.** A paired Echo can also arbitrate
+  when [a Wyoming client owns voice](Advanced.md#esphome-with-a-wyoming-voice-client) and the Echo detects the word.
+  With standalone Wyoming or remote wake detection, Echos do not compare.
 
 ## The settings
 
@@ -214,7 +215,7 @@ If it happens often, send the `arbitration:` lines of both Echos' logs from arou
   reports (**Settings › Tags** in Home Assistant lists one "Tag hassmic_…" per Echo). That needs the Tags
   integration, part of Home Assistant's default configuration. Without it, tick **Allow the device to perform Home
   Assistant actions**, or pair with the buttons: [The shared key](#the-shared-key).
-- **ESPHome only.** Over Wyoming, or with Home Assistant's own wake word engine, Echos do not compare.
+- Check that the Echo uses ESPHome management and that its current voice client uses local wake detection.
 
 ### A Kiosk Satellite tablet and an Echo both answer
 

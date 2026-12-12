@@ -106,7 +106,9 @@ class Echo:
         self.by = {e.object_id: e for e in ents}
         self.cli.subscribe_states(self.on_state)
         async def handle_start(conv, flags, settings, phrase): self.starts.append(time.monotonic()); return 0
-        async def handle_stop(abort): self.stops.append(abort)
+        async def handle_stop(abort):
+            self.stops.append(abort)
+            if abort: self.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         async def handle_audio(data, *_): pass
         self.cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio)
 

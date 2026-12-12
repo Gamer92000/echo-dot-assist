@@ -133,7 +133,7 @@ commands: one-word commands ("on", "off", "an") are too short for Home Assistant
 with the wake word in front it heard 334 of 335 commands under 0.6 s in a test.
 
 The Echo still handles what it handles itself: "Alexa, stop" as a transcript still stops a ringing timer or music,
-and "Alexa" with nothing after it still ends quietly. The log says `wake: the wake word sent too, from 670 ms before
+and "Alexa" with nothing after it still ends quietly. The log says `wake: the wake word sent too, from -670 ms relative to
 its end (the command from ...)`.
 
 **What it costs, and how to avoid that:** Home Assistant's built-in sentences expect the command alone, so on their

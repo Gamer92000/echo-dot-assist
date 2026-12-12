@@ -120,17 +120,17 @@ With this setting on, the Echo sends the whole sentence from just before the wak
 it still ends quietly. It has no effect when Home Assistant listens for the wake word itself (the "Home Assistant"
 wake word engine).
 
-The log says `wake: the wake word sent too, from 670 ms before its end`.
+The log says `wake: the wake word sent too, from -670 ms relative to its end`.
 
 ### When Home Assistant checks the wake word itself
 
 Nothing to set. From Home Assistant 2026.12, with its next-generation voice preview switched on and a wake word its
 Voice support app can check, Home Assistant asks the Echo for the wake word's audio as well. The Echo then sends the
-request from just before the wake word and tells Home Assistant how much of it is the word. Home Assistant checks the
-word, leaves it out of speech-to-text, and gets your command as usual.
+word with up to 100 ms of available audio before it and tells Home Assistant how many bytes to skip. Home Assistant
+checks the word, leaves it out of speech-to-text, and gets your command as usual.
 
-- The request starts a moment later (up to about half a second, while the Echo finds the word's end). Nothing you
-  say is lost: the audio is held and sent at once.
+- The Echo normally looks up to half a second past the detected wake word’s end. If alignment is slow, it can wait
+  up to one more second before estimating the end from the audio level. It buffers the audio during this wait.
 - If Home Assistant does not accept the word, the Echo stops quietly, as when nothing was said. The "Wake word"
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for

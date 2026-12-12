@@ -27,7 +27,7 @@ Wyoming: the copy of a run, its transcript as REQ_TEXT; with -w remote the copy 
 and a transcript of a run no detection opened is no request's text.
 A plugin with every other capability (state, the network's, music, volume, Home Assistant's, calls, storage, the log):
 no REQ_* at all.  Two Echos of one arbitration network: only the round's winner's plugin gets a copy."""
-import asyncio, base64, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, threading, time, zlib
+import asyncio, base64, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, termios, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port, Browser
@@ -79,16 +79,13 @@ async def main():
     slow = os.path.join(top, "align.ms"); open(slow, "w").write("0\n")
     env = dict(HASSMIC_PLUGINS_PUB=os.path.join(top, "index.pub"), HASSMIC_FAKE_SOURCE=fake_src, HASSMIC_PLUGIN_LINES="1000",
                HASSMIC_WAKEALIGN=os.path.join(ROOT, "wakealign"), HASSMIC_FAKE_KEYWORD="1", HASSMIC_FAKE_ALIGN_SLOW=slow)
-    # Home Assistant's media: a short announcement, and a reply that stalls after its first half second until released
-    release = threading.Event(); stalled = threading.Event()
+    # Home Assistant's media: a short announcement or reply.
     sys.path.insert(0, os.path.join(ROOT, "tests")); from esphome_common import wav_bytes
     class Media(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = wav_bytes(48000, 1.0 if "stall" in self.path else 0.5)
+            body = wav_bytes(48000, 0.5)
             self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.end_headers()
             try:
-                if "stall" in self.path:
-                    self.wfile.write(body[:44 + 48000]); self.wfile.flush(); stalled.set(); release.wait(15); body = body[44 + 48000:]
                 self.wfile.write(body)
             except OSError: pass
         def log_message(self, *a): pass
@@ -214,6 +211,7 @@ async def main():
         # 2. the action button; Home Assistant's error ends it
         n0 = len(plog()); r = await run_until_audio(lambda: proc.send_signal(signal.SIGUSR2))
         ev(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "the test's end"})
+        ev(Ev.VOICE_ASSISTANT_RUN_END)
         check(await until(lambda: ends(n0)), "(ended)")
         s = starts(n0)
         check(s and s[0][2] == "2", f"REQ_START: the action button: {s[0].group(0) if s else None}")
@@ -258,6 +256,7 @@ async def main():
         proc.send_signal(signal.SIGUSR2)
         check(await until(lambda: ends(n0)), "(ended)")
         await same(r, (ends(n0) or [None])[0], "cancelled by the button", why=3)
+        ev(Ev.VOICE_ASSISTANT_RUN_END); await ha.device_info()   # retire the cancelled run before starting the next one
         await asyncio.sleep(1.5)
 
         # 6. the soft mute (the page's, as Home Assistant's switch): the copy stops with the microphones
@@ -287,16 +286,35 @@ async def main():
         res = await ha.send_voice_assistant_announcement_await_response(url, 15, "are you there", start_conversation=True)
         check(await until(lambda: len(runs) > k and starts(n0)) and starts(n0)[0][2] == "3", f"(unmuted, the same: a run follows it, a follow-up's copy: {[x.group(0) for x in starts(n0)]})")
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_VAD_END); await until(lambda: ends(n0)); ev(Ev.VOICE_ASSISTANT_RUN_END); await asyncio.sleep(1)
-        # 6d. a wake word that cut a reply waits for its end to start the next run: muted meanwhile, none starts
+        # 6d. Hold the speaker at the cut so mute takes effect before the deferred wake can run.
         n0 = len(plog()); r = await run_until_audio(lambda: proc.send_signal(signal.SIGUSR1)); k = len(runs)
-        stalled.clear(); release.clear()
-        ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_VAD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
-        ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "0"}); ev(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Once upon a time"})
-        ev(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP}/stall.wav"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
-        check(stalled.wait(5), "(the reply plays, its fetch stalls)"); await asyncio.sleep(0.5)
-        nl = len(text()); proc.send_signal(signal.SIGUSR1)
-        check(await until(lambda: "barge-in" in text()[nl:], 5), "(the wake word cuts the reply: its run waits for the reply's end)")
-        b.set(mute="on"); release.set(); await asyncio.sleep(3)
+        play = os.path.join(state, "play.raw")
+        os.rename(play, play + ".saved")
+        os.mkfifo(play)
+        speaker = os.open(play, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            capacity = fcntl.fcntl(speaker, fcntl.F_SETPIPE_SZ, 4096)
+            ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_VAD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+            ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "0"}); ev(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Once upon a time"})
+            ev(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP}/reply.wav"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
+            check(await until(lambda: int.from_bytes(fcntl.ioctl(speaker, termios.FIONREAD, bytes(4)), sys.byteorder) == capacity),
+                  "(the test speaker is holding the reply)")
+            nl = len(text()); proc.send_signal(signal.SIGUSR1)
+            check(await until(lambda: "barge-in" in text()[nl:], 5) and "speaking -> idle" not in text()[nl:],
+                  "(the wake word cuts the reply and waits for the speaker)")
+            b.set(mute="on")
+
+            def playback_ended():
+                try:
+                    while os.read(speaker, 4096): pass
+                except BlockingIOError:
+                    pass
+                return "speaking -> idle" in text()[nl:]
+
+            check(await until(playback_ended, 5), "(the cut reply ends after releasing the speaker)")
+        finally:
+            os.close(speaker)
+            os.replace(play + ".saved", play)
         check(len(runs) == k and len(starts(n0)) == 1, f"muted before the cut reply ended: the wake word's run does not start ({len(runs) - k} runs, {[x.group(0) for x in starts(n0)][1:]})")
         b.set(mute="off"); await asyncio.sleep(1)
 
@@ -425,7 +443,8 @@ async def main():
         ha.switch_command(mute, True); await asyncio.sleep(0.5)
         k = len(runs); got = len(runs[-1][0]); n0 = len(plog()); await asyncio.sleep(2)
         check(len(runs) == k and len(runs[-1][0]) - got < 3200, f"-w remote, muted: the stream to Home Assistant stops ({len(runs[-1][0]) - got} bytes in 2 s, {len(runs) - k} runs)")
-        ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); await asyncio.sleep(1.5)
+        ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); ev(Ev.VOICE_ASSISTANT_RUN_END)
+        await asyncio.sleep(1.5)
         check(not starts(n0), f"muted: Home Assistant's wake word starts no request, the plugin gets nothing: {[x.group(0) for x in starts(n0)]}")
         ha.switch_command(mute, False)
         check(await until(lambda: len(runs) > k and len(runs[-1][0]) > 32000, 8), "unmuted: the stream for Home Assistant's wake word again")

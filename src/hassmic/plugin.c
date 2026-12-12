@@ -1526,7 +1526,7 @@ static void message(int i, const uint8_t *pkt, size_t len)
          * arbitration, the run), which is not this plugin's doing.  Left marked, any fault in there named the wake
          * plugin, and the next start held back the one thing that hears the wake word */
         core_begin();
-        if (cb) cb(m.slot, word, m.begin, m.end);
+        if (cb) cb(m.slot, word, m.begin, m.end, NULL);
         return; }
     case PM_STORE_GET: case PM_STORE_PUT: case PM_STORE_DEL: store_message(p, id, &h, body, blen); return;      /* (bl let go there) */
     case PM_LOG_FOLLOW: {
@@ -4896,8 +4896,8 @@ static int wp_open(int slot, const char *model, wake_cb cb)
 }
 
 /* The capture thread: one block, once per round whatever the slots (one stream a plugin), never waited for.  Not
- * while muted, by the button or by Home Assistant: the positions show the gap.  hassmic's own engine is fed through a
- * soft mute (only the latch cuts the microphones); a plugin is not */
+ * while muted, by the button or by Home Assistant: the positions show the gap. Hassmic's own engine keeps its sample
+ * clock through the mute with silence. */
 static void wp_feed(int slot, const int16_t *s, size_t n)
 {
     uint64_t pos = wake_fed(); uint8_t head[8]; struct iovec iov[2] = { { head, 8 }, { NULL, 0 } }; struct msghdr h = { .msg_iov = iov, .msg_iovlen = 2 };
@@ -4938,6 +4938,4 @@ static void wp_tell(int slot, int close_it)
 static void wp_reset(int slot) { wp_tell(slot, 0); }
 static void wp_close(int slot) { wp_tell(slot, 1); }
 static void wp_property(const char *name, int value) { (void)name; (void)value; }      /* Pryon's threshold hints: no plugin has them */
-static int  wp_afe_times(int slot, long *start, long *end) { (void)slot; (void)start; (void)end; return 0; }    /* nor the front end's marks: the core's own SNR score */
-
-const struct wake_engine wake_plugin = { wp_open, wp_feed, wp_reset, wp_property, wp_close, wp_afe_times };
+const struct wake_engine wake_plugin = { wp_open, wp_feed, wp_reset, wp_property, wp_close };

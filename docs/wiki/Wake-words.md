@@ -96,11 +96,12 @@ When Home Assistant hears the wake word, the Echo answers as it would on its own
 sound, the ring, and its microphones aimed at you until the command ends.
 
 - **Muted, the Echo sends Home Assistant nothing**, so no wake word is heard until you unmute.
-- **During a reply** (ESPHome only): once Home Assistant has finished it, the Echo has it listen for the wake word
+- **During an ESPHome reply**: once Home Assistant has finished it, the Echo has it listen for the wake word
   again while the reply plays. Saying the wake word cuts the reply, and what follows is the next request. That relies
   on the Echo's echo canceller keeping its own voice out of the microphone, so over a loud reply the wake word may be
-  missed. "Alexa, stop" right then ends the reply and nothing goes to the assistant. With Wyoming, the action button
-  cuts a reply.
+  missed. "Alexa, stop" right then ends the reply and nothing goes to the assistant.
+- **During a turn-based Wyoming reply**, the action button cuts playback. In a live [Wyoming duplex session](Advanced.md#esphome-with-a-wyoming-voice-client), pressing it
+  leaves an open reply playing and resumes capture if a mute cycle paused it.
 - **When Home Assistant fails the listening run** (its wake word engine restarting, for instance), the Echo asks
   again after 1 second, then 2, 4 and so on, up to every 30 seconds. The error ring shows once, and not at all in do
   not disturb.
@@ -111,7 +112,8 @@ sound, the ring, and its microphones aimed at you until the command ends.
 Assistant is down, and likely some reliability.
 
 `-w remote` in the Echo's [`hassmic.conf`](Advanced.md#hassmicconf) does the same as this choice; the settings page
-then cannot change it.
+then cannot change it. With [a separate Wyoming voice client](Advanced.md#esphome-with-a-wyoming-voice-client),
+`-y local` or `-y remote` selects Wyoming’s wake mode independently.
 
 ## microWakeWord (built in, deprecated)
 

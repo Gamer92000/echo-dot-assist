@@ -719,9 +719,7 @@ void settings_save(void)
             if (!colour_supported()) continue;
             snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         } else if (i == WAKE_ENGINE && core_wake_engine_forced()) {
-            /* -w remote in hassmic.conf's ARGS: the engine reads "homeassistant" while it is there, and written so, the
-             * owner's own choice was gone once ARGS lost it (any setting saved meanwhile wrote it: the mute switch,
-             * the volume).  What the file says stays, or nothing (found by a review of b294fa0's tests) */
+            /* A wake mode forced in ARGS can mask the owner's saved engine. Keep the saved choice on unrelated writes. */
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
@@ -912,7 +910,10 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
     int was = settings_get(s);
     put((enum id)(s - table), v);
-    if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
+    if (s - table == WAKE_ENGINE) {
+        if (settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
+        core_wake_engine_selected();
+    }
     if (s - table == TIMER_SOUND && settings_get(s) != v) {
         snprintf(err, errsz, "%s: %s", name, v == TIMER_SOUND_CUSTOM ? "no sound of its own on this Echo: upload one on its page first"
                                                                     : "this Echo's firmware has no such sound");

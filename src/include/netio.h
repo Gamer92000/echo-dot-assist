@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -27,6 +28,21 @@ static inline int net_accept(int s)
     do c = accept(s, NULL, NULL); while (c < 0 && errno == EINTR);
     if (c >= 0) setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     return c;
+}
+
+/* A dead peer must give the capture lock and its client slot back. Keepalive probes an idle socket; the user
+ * timeout also bounds a live socket whose queued traffic is never acknowledged. */
+static inline void net_client_timeouts(int fd)
+{
+    struct timeval send = { 5, 0 };
+    int on = 1, idle = 10, interval = 5, count = 3;
+    unsigned user_ms = 60000;
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send, sizeof send);
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof interval);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
+    setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_ms, sizeof user_ms);
 }
 
 /* accept() for a server that must outlive whatever happens to its listener (issue #241: an Echo Dot 2's ESPHome port

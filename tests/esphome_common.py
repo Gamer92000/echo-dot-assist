@@ -84,7 +84,7 @@ def tls_files(d):
     return write("ca.pem", ca), write("srv.pem", srv, key), write("self.pem", own, self_key)
 
 
-def https_server(port, pem, tls=None):
+def https_server(port, pem, tls=None, handler=Handler):
     """tls "1.3": TLS 1.3 alone (Home Assistant's "Modern" SSL profile, issue #236), "1.2": TLS 1.2 alone, else both"""
     import ssl
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(pem)
@@ -95,7 +95,7 @@ def https_server(port, pem, tls=None):
             try: request.unwrap()
             except (OSError, ValueError): pass
             super().shutdown_request(request)
-    httpd = TLSServer(("127.0.0.1", port), Handler)
+    httpd = TLSServer(("127.0.0.1", port), handler)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd

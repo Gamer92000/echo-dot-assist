@@ -8,6 +8,7 @@
  * other Echos of its network (pf_start; docs/plugins.md 5.6). */
 #ifndef PLUGIN_FETCH_H
 #define PLUGIN_FETCH_H
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "plugin_store.h"
@@ -29,10 +30,10 @@ enum { PF_AUTO, PF_ASKED,
  * case).  0: the list is there (it may be empty); -1 with why: the index not reached, or an answer that is none (a
  * signature that does not hold, a serial lower than one this Echo has seen, a list it cannot read), now or at the
  * look that is still young enough; "cancelled", and then what was known is as it was.  STOP as update_fetch's */
-int  pf_look(const char *want, int pace, const volatile int *stop, char *err, size_t cap);
+int  pf_look(const char *want, int pace, const atomic_int *stop, char *err, size_t cap);
 /* the same within UNTIL (CLOCK_MONOTONIC ms; 0: none): each request bounded by what is left, the wait for another
  * look's end too; out of time it fails as a cancelled look does, leaving what is known as it was (a push's, ota.c) */
-int  pf_look_until(const char *want, int pace, const volatile int *stop, long long until, char *err, size_t cap);
+int  pf_look_until(const char *want, int pace, const atomic_int *stop, long long until, char *err, size_t cap);
 void pf_look_async(int pace);                   /* the same in a thread of its own, one at a time: the page's */
 /* After pf_look_async's look (any pace) the versions installed here that the index lists anew (5.2's move to a new key,
  * a higher tier: plugin_store.c ps_relist_wanted) have the index's listing taken, in a thread of its own (pf_json's
@@ -63,7 +64,7 @@ long pf_seen(const char *id);
  * Its size and SHA-256 are the index's or it is refused; where they are not the list's, the index is looked at
  * once more (it may have been published since: every publish lists every package anew) and *A is what that list
  * says of the same version, downloaded once more */
-int  pf_download(struct pf_asset *a, long secs, const volatile int *stop, unsigned char **data, size_t *len, char *err, size_t cap);
+int  pf_download(struct pf_asset *a, long secs, const atomic_int *stop, unsigned char **data, size_t *len, char *err, size_t cap);
 
 /* The revocation list by itself (5.6): a thread that, while plugins are on and at least one is installed, asks the
  * site for revoked.json once a day at a random time (the index too where a listing installed may be one it lists

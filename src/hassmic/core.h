@@ -37,7 +37,7 @@ struct proto {
     void (*stop)(void);                         /* may be NULL: pipeline given up while the mic was streaming */
     void (*cancel)(void);                       /* may be NULL: the user cancelled the run (action button); have the server
                                                  * abort it and drop what it still sends for it.  The mic is already off */
-    void (*played)(void);                       /* may be NULL: queued playback finished (not called after a flush-less error) */
+    void (*played)(int ok);                     /* may be NULL: queued playback ended, ok is false on a speaker or queue read failure */
     void (*volume_changed)(int percent);        /* may be NULL */
     void (*mute_changed)(int muted);            /* may be NULL: effective mute (hardware latch or soft mute) changed */
     void (*print_mdns)(void);                   /* avahi service file on stdout */
@@ -74,6 +74,7 @@ struct proto {
     /* may be NULL: the IPv4 addresses (network order) of Home Assistant's links, at most max: the keyed ones where a
      * device key is set, else every subscribed one (radio.c lets these in) */
     int (*peers)(uint32_t *addr, int max);
+    int (*voice_busy)(void);                   /* may be NULL: open turn or reserved playback, lock held */
     int (*key_refused)(void);                   /* may be NULL: 1 while Home Assistant's link is up that sent the device
                                                  * key over plaintext and was refused (before 2026.8: issue #310) */
     /* may be NULL (Wyoming): start() for a run whose audio opens on the wake word itself (main.c replay_whole): its
@@ -84,6 +85,26 @@ struct proto {
                                                  * WAKE_WORD_AUDIO subscription flag) */
 };
 extern const struct proto proto_wyoming, proto_esphome;
+/* The IPv4 network and mask for the opt-in second listener, both in network byte order. */
+int wyoming_parse_allow(const char *spec, uint32_t *net, uint32_t *mask);
+int wyoming_listen(uint32_t net, uint32_t mask);
+int wyoming_reply_active(void);                 /* lock held: a reply is streaming or playing to completion */
+int wyoming_reply_open(void);                   /* lock held: the client is still sending the reply */
+int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */
+int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
+void wyoming_cut_reply(void);                   /* lock held: remote wake cuts the clips already started */
+void wyoming_clear_cut(void);                   /* lock held: forget the cut when its request ends */
+int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
+int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
+void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
+int esphome_discard_queued(void);                /* lock held: discard an unsent run and its buffered audio */
+void esphome_clear_start_conversation(void);      /* lock held: a pending announcement must not reopen the mic */
+void esphome_cancel_turn_follow_up(void);         /* lock held: withdraw the Assist turn's follow-up */
+void esphome_played_ready(void);                 /* lock held: start any reply waiting for the playback flush */
+void esphome_turn_timeout(void);                /* lock held: cancel the expired turn and drain its terminal event */
+void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */
+void esphome_prepare_wake(void);                 /* lock held: accept a wake before its start can be encoded */
+int core_wake_start_held(void);                 /* lock held: a verified wake still needs its aligned audio */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
 extern const char *core_name;                   /* "Echo Dot 2 5695c4": the model and the MAC's end (main.c name_make) */
@@ -96,21 +117,22 @@ void core_sound_preview(int s);                 /* sounds.h's sound once (the pa
 /* Setup (OOBE): 1 from an install or a reset until Home Assistant took the Echo on (its voice assistant subscribed:
  * state/adopted); the ring shows stock's setup spinner meanwhile.  Any thread */
 int  core_oobe(void);
+int  core_quitting(void);                      /* any thread */
 /* Forget everything: root wipes state/ and the saved Wi-Fi networks and restarts the satellite, which then starts
  * the setup again (state/reset, main.sh).  why: for the log.  Any thread */
 void core_reset(const char *why);
 /* Restart the whole Echo, as a power cycle does: root reboots on state/reboot (main.sh).  why: for the log.  Any thread */
 void core_reboot(const char *why);
-extern int core_local_wake, core_port, core_sendspin_port, core_web_port;
-/* -D: the microphone keeps streaming while a reply plays, for a client with its own barge-in (a realtime agent);
- * the echo canceller keeps the reply out of it */
-extern int core_duplex;
-
+extern int core_local_wake, core_port, core_sendspin_port, core_web_port;  /* core_local_wake is the primary's mode */
+int core_wyoming_local_wake(void);               /* -y override or the primary's mode, also before Wyoming owns voice */
 /* lock held */
 enum state core_state(void);
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
-void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
+void core_link_pause(void);                     /* standalone Wyoming's HA mute switch pauses capture and lets playback finish */
+int core_voice_is(const struct proto *owner);
+int core_voice_ready(const struct proto *owner);
+void core_wyoming_link(int ready);              /* second listener only */
 void core_mic_off(void);                        /* server has heard enough */
 int  core_ha_linked(void);                     /* lock held: a client (Home Assistant) is connected */
 void core_settings_changed(void);
@@ -124,11 +146,16 @@ int  core_mic_denoise(int set);                 /* noise reduction on what the p
 void core_pipeline_finish(void);
 int  core_follow_up(void);                       /* the pipeline being started answers a question: no wake word stage, even with -w remote */
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
+void core_cancel_follow_up(void);                /* lock held: drop a conversation follow-up queued by the server */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
+void core_expect_abort(void);                    /* lock held: absorb one error from an aborted run */
+void core_clear_abort(void);                     /* lock held: the next error belongs to the current run */
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
+void core_request_failed(void);          /* lock held: signal a lost request before the link is released */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
 int core_no_speech(void);               /* 1: it ended the run, as core_error */
+int core_duplicate_wake(void);          /* lock held: 1 if another satellite took this run's wake word */
 /* Mute.  The mute button drives a hardware latch that cuts the mics and lights the button red; software can set that latch
  * but never clear it (privacy guarantee of the gpio-privacy driver, verified on device).  So Home Assistant's switch is a
  * soft mute that can be undone remotely, its state shows latch OR soft mute, and unmuting with the button clears both. */
@@ -180,14 +207,15 @@ int  core_wake_set(const int *list, int n);      /* these active (duplicates and
                                                     none is left (nothing changes) */
 int  core_wake_max(void);                        /* how many may listen at once */
 const char *core_wake_phrase(void);              /* the name of the one that started the run (the button: the first) */
-const char *core_wake_id(void);                  /* its model id ("" when no wake word heard yet); lock held */
 /* The engine (lock held): Amazon's (the model's own), microWakeWord (models in state/mww, mww.h), or Home Assistant's
  * (the mic streams, it listens: needs a restart either way, asked for here); the wake word list is the engine's.  -1
  * reads; microWakeWord without a model, or a change while hassmic.conf says -w remote, is refused (the engine stays) */
 enum { WAKE_AMAZON, WAKE_MWW, WAKE_HA,         /* WAKE_HA: Home Assistant listens in the stream (-w remote) */
        WAKE_PLUGIN };                           /* and on: the wake plugins installed, in core_wake_engines' order */
 int  core_wake_engine(int set);
-int  core_wake_engine_forced(void);              /* -w remote on the command line: the setting reads Home Assistant's, not the owner's */
+void core_wake_engine_selected(void);           /* an explicit engine setting replaces a masked preference */
+int  core_wake_engine_forced(void);              /* the effective engine must not replace the saved preference */
+int  core_wake_model_engine(void);               /* the model page's engine, including a local Wyoming override */
 /* lock held: the engine setting's values: "amazon", "microwakeword", "homeassistant", then "plugin:<id>" for every
  * plugin installed that can be one, and for the one chosen whether it is here or not (the setting keeps what the
  * owner chose: docs/plugins.md 4.13).  The count */
@@ -203,7 +231,8 @@ int  core_ha_key_refused(void);                 /* proto->key_refused, takes the
 int  core_wake_plugin(char *id, size_t cap);           /* the engine is a plugin: 1 and which; no lock held */
 int  core_wake_problem_held(char *why, size_t cap);     /* the same with the lock held */
 const char *core_wake_refused(void);             /* lock held: why the last core_wake_engine(set) did not take */
-void core_remote_wake(void);                     /* lock held: Home Assistant heard the wake word (WAKE_HA) */
+int  core_remote_wake(void);                     /* lock held: 1 if Home Assistant's wake word opened a request */
+int  core_streaming(void);                       /* microphone capture is streaming to the voice client */
 void core_wake_models_changed(void);         /* not the lock: a model was added, changed or deleted (mww_store.c) */
 /* lock held: ENGINE (a value of the wake_engine setting with words of its own: "microwakeword", "plugin:<id>") with
  * IDS (1 or 2) as its wake words, in their slots: that engine's pick written first, then the setting (saved, told to
@@ -251,13 +280,14 @@ int  core_plugin_told(char *id, size_t cap);
 /* no lock needed */
 /* lock held for this one: switches to SPEAKING.  media: Home Assistant's media, which plays at the main volume (not a
  * reply or an announcement: the Assistant's, with separate volumes) */
-void   core_tts_begin(unsigned rate, unsigned channels, int media);
-void   core_tts_data(const void *pcm, size_t len);
-void   core_tts_end(void);                                  /* drains, then played() and core_pipeline_finish() */
-void   core_tts_abandoned(void);                            /* lock held: a reply that began ends without core_tts_end() */
+int    core_tts_begin(unsigned rate, unsigned channels, int media); /* lock held: -1 if the start could not be queued */
+int    core_tts_data(const void *pcm, size_t len);            /* lock held: -1 if PCM could not be queued */
+void   core_tts_end(void);                                  /* lock held: drains this clip and calls played() */
+void   core_tts_discard(int needs_stop);                     /* lock held: discard Wyoming's reply at Q_STOP */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);
-size_t core_tts_queued(void);                               /* bytes not yet played: for back pressure */
+void   core_tts_cut_queued(void);                           /* lock held: cut queued PCM and keep the reply open */
+size_t core_tts_queued(void);                               /* queued RAM and spooled bytes: for back pressure */
 /* Timers (lock held): Home Assistant's finished and cancelled events, by its timer id; a finished one rings until
  * stopped (button, "<wake word>, stop", media stop, HA's "Stop ringing", any request with core_timer_stop_any; not the
  * wake word alone) or the ring time (core_timer_ring) is up */

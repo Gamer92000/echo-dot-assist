@@ -148,6 +148,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   on ESPHome devices.  It is read every 10 seconds and shows the last minute's average: a large change starts to show
   within 10 to 30 seconds, a small one within a minute or so, so the history stays small.  Contributed by Mongey.
 
+## 2026-12-06 — ESPHome with a Wyoming voice client
+
+- **A Wyoming client can use the Echo while Home Assistant manages it over ESPHome.** Keep `PROTO=esphome` and set
+  `ARGS="-Y <ip[/mask]>"` in `hassmic.conf`. Specify one client address, a CIDR or netmask range, or `0.0.0.0/0`
+  to allow any IPv4 client. Add `-D` for a realtime client that needs the microphone through its replies. The wake word
+  and action button start turns. Home Assistant gets voice back when the client pauses or disconnects.
+  See [ESPHome with a Wyoming voice client](docs/wiki/Advanced.md#esphome-with-a-wyoming-voice-client).
+
 ## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
 
 - **The Echo 4, the Echo Dot 4 and the Echo Dot 5 can tell Home Assistant when something moves in front of them**, with
