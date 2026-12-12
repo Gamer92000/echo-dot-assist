@@ -44,7 +44,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   page's Thread & Zigbee page runs our own border router or router there, our own Zigbee coordinator (for ZHA or
   Zigbee2MQTT) or router ([docs/zigbee.md](../../docs/zigbee.md)), or hands the radio to Zigbee2MQTT
   ([docs/re-thread.md](../../docs/re-thread.md), the guide's
-  [Thread and Zigbee](../../docs/GUIDE.md#thread-and-zigbee-echo-4)). The radio program under them is ours by
+  [Thread and Zigbee](https://github.com/Gamer92000/echo-dot-assist/wiki/Thread-and-Zigbee)). The radio program under them is ours by
   default (gprcp: OpenThread's RCP on Qorvo's library, transmit security and timing in software), Amazon's ot-rcp on
   request. On the first unit (2026-11-27): a border router of its own, leader with border routing, SRP and the
   border agent, Home Assistant's own client library (python-otbr-api 3.1.0) against it, and Zigbee2MQTT's zoh stack
@@ -236,7 +236,7 @@ switched off. The ring then shows the setup spinner. Later boots skip the instal
 ## After the install
 
 As on the other models: set the Echo up from a phone
-([Improv](../../docs/GUIDE.md#setting-up-from-a-phone)) and adopt it in Home
+([Improv](https://github.com/Gamer92000/echo-dot-assist/wiki/Setting-up-from-a-phone)) and adopt it in Home
 Assistant. After the install the Echo advertises for it ("improv: not set up and no
 network: advertising, open to any phone" in `/data/local/hassmic/boot.log`); setup
 from a phone worked on the first unit (2026-11-27). Its settings page is on port 28931.

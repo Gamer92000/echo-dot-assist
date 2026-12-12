@@ -80,7 +80,7 @@ spoken replies), volume keys and the mute latch, Bluetooth (proxy, phone audio) 
 stopped, the light band (SurfaceControl.Builder), Amazon's UI gone with the apps, hassmic's home screen, Music Assistant
 over Sendspin, Wi-Fi (the setup's join and the settings page's "Switch network"), "Illuminance", "Speaker gain",
 "Download from Amazon" (the attestation through `fireosdhaservice`, version 2 as crown), Wi-Fi motion, push updates.
-hassmic's own screen (the face, the drawer, the home app, Music Assistant: [the guide](../../docs/GUIDE.md#the-screen-echo-show))
+hassmic's own screen (the face, the drawer, the home app, Music Assistant: [the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Show))
 is built for it, with Android 9's `SurfaceControl.Builder` and `getTasks`, and checked against this firmware's
 framework.
 **Open**: the lux under a bright lamp held close; not confirmed on this Echo: Improv, the factory reset, `--uninstall`,
@@ -158,7 +158,7 @@ That fetches the newest release and Simple Keyboard, and the Echo opens the app 
 camera" on the settings page (System). Set its remote admin password: that page is open to your network. Leave the app's voice assistant off, and do not make it the home app.
 
 By hand: `kiosk-satellite-<version>.armeabi-v7a.apk` from its [releases](https://github.com/jxlarrea/kiosk-satellite/releases),
-`adb install`. What the app is allowed, and what it costs: [docs/GUIDE.md](../../docs/GUIDE.md#kiosk-satellite-on-the-screen).
+`adb install`. What the app is allowed, and what it costs: [Kiosk Satellite in the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Kiosk-Satellite).
 
 **Tested on a real Echo (2026-11-01, PS75751.7806N):** `kiosk-install.sh` over both USB and Wi-Fi; `kiosk_tick`
 opening the app, granting permissions and starting the update helper on first boot; camera and microphone off by

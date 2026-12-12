@@ -2,6 +2,27 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
+
+- **The user guide moved to the wiki**
+  ([github.com/Gamer92000/echo-dot-assist/wiki](https://github.com/Gamer92000/echo-dot-assist/wiki)), rewritten for
+  people who are not developers: a page per topic (talking to the Echo, wake words, timers, several Echos, buttons,
+  the light ring, music, Drop In, phone calls, the Echo Show, Home Assistant, sensors, the settings page, updates,
+  plugins, ...), short sections, screenshots of the settings page, and on each page what to do when something goes
+  wrong. New: Getting started, a list of the words it uses, troubleshooting by symptom, and why a piece of the wake
+  word sometimes reaches speech-to-text: why that cannot be fixed for good, and why "Wake word in the request" is the
+  setting we recommend (with Home Assistant's built-in sentences, add one small file to Home Assistant so they skip
+  the wake word). `docs/GUIDE.md` now only points to the wiki's pages.
+
+- **Settings page texts corrected** along the way: Factory reset no longer says the Echo forgets its name (it keeps
+  it; it forgets the note, plugins, your own sounds and light ring designs, which the dialog now lists); Light ring
+  live names the Echo 4 and Echo Dot 4 too; the "Wake word" event's help names `rejected`; the help of Thread's
+  sleepy devices points to the right row.
+
+- **Cloning the repository no longer downloads the speech corpus** (500 MB of test recordings). Git for Windows and
+  every Git with Git LFS set up fetched it with every clone, though nothing in a build or an install uses it. A clone
+  now has small placeholders in its place; DEVELOPMENT.md "Speech corpus" says how to fetch it for measurements.
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
@@ -133,7 +154,7 @@ What changed for people using the Echo, newest first. Details and measurements a
   `ARGS="-Y <ip[/mask]>"` in `hassmic.conf`. Specify one client address, a CIDR or netmask range, or `0.0.0.0/0`
   to allow any IPv4 client. Add `-D` for a realtime client that needs the microphone through its replies. The wake word
   and action button start turns. Home Assistant gets voice back when the client pauses or disconnects.
-  See [the guide](docs/GUIDE.md#esphome-with-a-wyoming-voice-client).
+  See [ESPHome with a Wyoming voice client](docs/wiki/Advanced.md#esphome-with-a-wyoming-voice-client).
 
 ## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
 

@@ -72,7 +72,7 @@
  *     the ring is back; and each such end is the end of a wait for web.c (web_quiet: strangers' logins kept
  *     back QUIET_MS from it).  The wait is not kept showing over the gap: a ring with no phone connected is
  *     the press with nobody there, which opened the button's time for whoever connected next (above).
- *     docs/GUIDE.md and docs/SECURITY.md tell the owner what he sees;
+ *     the wiki (docs/wiki/Setting-up-from-a-phone.md) and docs/SECURITY.md tell the owner what he sees;
  *   - identify (a sound and a rainbow each) is done once in IDENT_OWN_SECS, the rainbow's own time, and for a phone
  *     that is not authorized on an Echo that is set up once in IDENT_SECS, for all links together: it was served
  *     to anyone as often as asked.  The ones over that are answered as done and change nothing.

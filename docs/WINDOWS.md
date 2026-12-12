@@ -164,7 +164,7 @@ and give the Echo its own power adapter.
 
 Everything else is on the Echo's own **settings page**: `http://<its address>:28931/`, or "Visit" on its device
 page in Home Assistant. A press of the Echo's action button lets your browser in. What is there:
-[the guide](GUIDE.md#settings-page).
+[the guide](https://github.com/Gamer92000/echo-dot-assist/wiki/Settings-page).
 
 ## 7. Keep one file safe
 
