@@ -3877,6 +3877,17 @@ async def vendor_keyword(path, log, code):
     assert await until(lambda: logged(log, f"test: vendor callback {code}", secs=0, after=after))
 
 
+async def open_fifo_writer(path):
+    async with asyncio.timeout(3):
+        while True:
+            try:
+                return os.fdopen(os.open(path, os.O_WRONLY | os.O_NONBLOCK), "wb")
+            except OSError as e:
+                if e.errno != errno.ENXIO:
+                    raise
+                await asyncio.sleep(0.01)
+
+
 async def verified_barge_in_with_repeated_wake(port):
     with tempfile.TemporaryDirectory() as state:
         cap, keyword = (os.path.join(state, name) for name in ("mic", "keyword"))
@@ -3922,7 +3933,7 @@ async def verified_arbitration_with_repeated_wake():
     peer = Echo("Paired Echo", 17000, 400, net=net)
     keyword = os.path.join(first.state, "keyword")
     first.env["HASSMIC_FAKE_WAKE_CALLBACK"] = keyword
-    first.env["HASSMIC_FAKE_AFE"] = "0:10000:100"
+    first.env["HASSMIC_FAKE_AFE"] = "150:10000:100"
     with open(os.path.join(first.state, "config"), "w") as f:
         f.write("arbitration_window_auto=off\narbitration_window=1000\nstop_ends_listening=on\n")
     try:
@@ -3947,6 +3958,27 @@ async def verified_arbitration_with_repeated_wake():
         assert requests.empty() and not first.starts and not peer.starts
         print("ok   ESPHome: a second detector cannot replace the accepted wake's clock marks or disqualify its STOP")
 
+        # Keep the peer silent until after the reload scenario so no recent claim can settle its round early.
+        after = os.path.getsize(first.log)
+        await vendor_keyword(keyword, first.log, "a")
+        assert await until(lambda: logged(first.log, "test: front end reading score", secs=0, after=after))
+        await first.cli.set_voice_assistant_configuration(["echo-de"])
+        assert await until(lambda: logged(first.log, 'wake word: now "Echo"', secs=0, after=after))
+        await vendor_keyword(keyword, first.log, "e")  # The new Echo detector occupies Alexa's old slot.
+        await vendor_keyword(keyword, first.log, "s")
+        assert not logged(first.log, "this Echo answers", secs=0, after=after), "STOP arrived after the round"
+        req = await asyncio.wait_for(requests.get(), 3)
+        assert req.wake_word_id == "alexa" and req.wake_word_audio_bytes > 0, req
+        assert not first.stops and not peer.starts
+        print("ok   ESPHome: reusing a detector slot does not let the new detector's STOP cancel the accepted wake")
+
+        after = os.path.getsize(first.log)
+        first.end_pipeline()
+        assert await until(lambda: logged(first.log, "listening -> idle", secs=0, after=after))
+        await first.cli.set_voice_assistant_configuration(["alexa"])
+        await first.cli.set_voice_assistant_configuration(["alexa", "echo-de"])
+        assert await until(lambda: logged(first.log, 'second "Echo"', secs=0, after=after))
+
         # A competing claim still loses to the accepted detector's score.
         after = os.path.getsize(first.log)
         peer_after = os.path.getsize(peer.log)
@@ -3958,7 +3990,7 @@ async def verified_arbitration_with_repeated_wake():
         req = await asyncio.wait_for(requests.get(), 3)
         assert req.wake_word_id == "alexa" and req.wake_word_audio_bytes > 0, req
         assert await until(lambda: logged(peer.log, "another Echo answers", secs=0, after=peer_after))
-        assert await until(lambda: len(first.starts) == 1)
+        assert await until(lambda: len(first.starts) == 2)
         assert not peer.starts
     finally:
         for e in (first, peer):
@@ -3987,16 +4019,7 @@ async def verified_wake_during_model_change(port):
                 await asyncio.sleep(0.25)
                 await ha.set_voice_assistant_configuration([alexa])
                 # The reader is opening the Alexa model. Hold that load while Home Assistant selects Echo.
-                async with asyncio.timeout(3):
-                    while True:
-                        try:
-                            fd = os.open(words, os.O_WRONLY | os.O_NONBLOCK)
-                            break
-                        except OSError as e:
-                            if e.errno != errno.ENXIO:
-                                raise
-                            await asyncio.sleep(0.01)
-                with os.fdopen(fd, "wb") as gate:
+                with await open_fifo_writer(words) as gate:
                     await ha.set_voice_assistant_configuration([echo_id])
                     await sync(ha)
                     write_vendor_keyword(keyword, "a")
@@ -4005,6 +4028,49 @@ async def verified_wake_during_model_change(port):
                 assert flags == 1 and wake and wake.wake_word_id == alexa and wake.audio_bytes > 0, wake
                 await finish_button(ha, starts, log)
     print("ok   ESPHome: wake verification names the model that opened while another selection was pending")
+
+
+async def failed_mww_load_with_selection(port, replace_selection):
+    import pymicro_wakeword
+
+    models = Path(pymicro_wakeword.__file__).parent / "models"
+    with tempfile.TemporaryDirectory() as state:
+        files = Path(state)
+        for word in ("alexa", "hey_jarvis", "okay_nabu"):
+            model = files / "mww" / word
+            model.mkdir(parents=True)
+            shutil.copyfile(models / f"{word}.json", model / "manifest.json")
+            shutil.copyfile(models / f"{word}.tflite", model / "model.tflite")
+        config, selected = files / "config", files / "mww_word"
+        config.write_text("wake_engine=microwakeword\n")
+        selected.write_text("alexa\n")
+        bad_model = files / "mww" / "hey_jarvis" / "model.tflite"
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env={"HASSMIC_STATE": state}) as (_, _, log):
+            async with esphome_voice(port=port) as (ha, _, _):
+                assert (await ha.get_voice_assistant_configuration(3)).active_wake_words == ["alexa"]
+                bad_model.unlink()
+                os.mkfifo(bad_model)
+                await ha.set_voice_assistant_configuration(["hey_jarvis"])
+                with await open_fifo_writer(bad_model) as gate:
+                    if replace_selection:
+                        await ha.set_voice_assistant_configuration(["okay_nabu"])
+                        await sync(ha)
+                        assert selected.read_text().strip() == "okay_nabu"
+                    # The older load fails both reads, and Hey Jarvis remains installed when the list is rescanned.
+                    bad = bad_model.with_suffix(".bad")
+                    bad.write_bytes(b"invalid model")
+                    bad.replace(bad_model)
+                    gate.write(b"invalid model")
+                if replace_selection:
+                    assert await until(lambda: logged(log, 'wake word: now "Okay Nabu"', secs=0))
+                    assert "wake_engine=microwakeword" in config.read_text()
+                else:
+                    assert await until(lambda: "wake_engine=amazon" in config.read_text())
+            async with esphome_voice(port=port) as (fresh, _, _):
+                current = await fresh.get_voice_assistant_configuration(3)
+                assert current.active_wake_words == (["okay_nabu"] if replace_selection else ["alexa"]), current
+    result = "keeps a newer valid selection" if replace_selection else "falls back when still selected"
+    print(f"ok   ESPHome: a failed microWakeWord load {result}")
 
 
 async def transcript_keeps_accepted_wake(port, spoken):
@@ -4857,7 +4923,9 @@ async def main():
                          automatic_chime_suppresses_its_full_echo(port=PORT + 57, seconds=2),
                          verified_wake_during_model_change(port=PORT + 58),
                          transcript_keeps_accepted_wake(port=PORT + 59, spoken="Alexa"),
-                         transcript_keeps_accepted_wake(port=PORT + 60, spoken="Echo"))
+                         transcript_keeps_accepted_wake(port=PORT + 60, spoken="Echo"),
+                         failed_mww_load_with_selection(port=PORT + 61, replace_selection=True),
+                         failed_mww_load_with_selection(port=PORT + 62, replace_selection=False))
     await esphome_buffered_start_audio()
     for method in ("button", "wake", "mute"):
         await esphome_cancels_before_replacement(method)

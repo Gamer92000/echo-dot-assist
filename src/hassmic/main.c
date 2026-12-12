@@ -5073,10 +5073,12 @@ static void wake_load_second(void)
     pthread_mutex_unlock(&core_lock);
     if (!have) return;
     if (wake_open_retry(1, &w) == 0) { log_marked_f(mark, "wake word: second \"%s\"", w.name); return; }
-    /* (a plugin's "plugin:<id>/<word>", a model's folder: as the words are) */
-    log_marked_f(mark, "wake word: cannot load %s, the first one listens alone", w.manifest);
     pthread_mutex_lock(&core_lock);
-    if (n_act > 1 && !strcmp(wake_words[wake_act[1]].manifest, w.manifest)) n_act = 1;
+    if (!atomic_load(&wake_switch) && n_act > 1 && !strcmp(wake_words[wake_act[1]].manifest, w.manifest)) {
+        /* (a plugin's "plugin:<id>/<word>", a model's folder: as the words are) */
+        log_marked_f(mark, "wake word: cannot load %s, the first one listens alone", w.manifest);
+        n_act = 1;
+    }
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -5089,6 +5091,8 @@ static void wake_load(void)
     pthread_mutex_lock(&core_lock); struct core_wake_word w = wake_words[wake_act[0]]; int plug = wake_listed == WAKE_PLUGIN, none = !n_wake_words; const char *mark = wake_mark(); pthread_mutex_unlock(&core_lock);
     wake_close(-1);
     pthread_mutex_lock(&core_lock);
+    /* A replacement decoder in the same slot cannot supply the accepted wake's STOP. Its round can still finish. */
+    wake_slot_heard = -1;
     memset(wake_loaded, 0, sizeof wake_loaded);
     pthread_mutex_unlock(&core_lock);
     if (plug) {
@@ -5106,13 +5110,16 @@ static void wake_load(void)
          * anew: gone from it, the next round loads the pick as it is now */
         if (wake_is_mww(w.manifest)) mww_settle();
         pthread_mutex_lock(&core_lock);
+        /* A selection or model edit made during the load owns the next attempt, including an edit at the same path. */
+        if (atomic_load(&wake_switch)) {
+            pthread_mutex_unlock(&core_lock);
+            return;
+        }
         if (wake_engine == WAKE_MWW) {
             wake_words_scan();
-            int still = 0;
-            for (int i = 0; i < n_wake_words; i++) if (!strcmp(wake_words[i].manifest, w.manifest)) still = 1;
-            if (!still || wake_engine != WAKE_MWW) {
+            if (wake_engine != WAKE_MWW || strcmp(wake_words[wake_act[0]].manifest, w.manifest)) {
                 if (wake_engine != WAKE_MWW) settings_save();           /* the last one went: as core_wake_models_changed */
-                log_marked_f(mark, "wake word: %s went while it loaded, the list read anew", w.manifest);
+                log_marked_f(mark, "wake word: selection changed while loading %s, the list read anew", w.manifest);
                 wake_list_changed();
                 pthread_mutex_unlock(&core_lock);
                 return;
