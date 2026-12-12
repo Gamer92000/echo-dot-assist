@@ -7,7 +7,8 @@ wrong length, a radio that never comes up; and a network saved before by another
 which root may not change: as the system user through runas.  And on a Dot (cannoli, #213's), through its stock wpa_supplicant
 (scripts/device/wifi-join.sh against the fake wpa_cli): nothing saved before it is on the network, then the networks
 saved before gone, run again or not (issue #213: a profile a try, kept, and the Echo moving between them); a failed
-join leaves the saved ones as they were, enabled as they were; a file with CR LF lines; a missing line 2."""
+join leaves the saved ones as they were, enabled as they were; a file with CR LF lines; a missing line 2; a switch from
+another network's lease (PR #311: the old address left on wlan0, dhcpcd started anew for the new one's)."""
 import hashlib, json, os, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,7 +54,7 @@ def run(tmp, conf, world_extra=None, nets=None, runas=False, dot=False):
     if runas:
         with open(os.path.join(d, "runas"), "w") as f: f.write(RUNAS)
         os.chmod(os.path.join(d, "runas"), 0o755)
-    for t in ("app_process", "ifconfig", "wpa_cli", "start", "stop"):
+    for t in ("app_process", "getprop", "ifconfig", "setprop", "wpa_cli", "start", "stop"):
         p = os.path.join(fake, t)
         if not os.path.exists(p): os.symlink(f"{ROOT}/tests/fake_wifi_tools.py", p)
     for name, text in (("adb", ADB), ("iptables", IPTABLES)):
@@ -156,6 +157,24 @@ def dot_main():
     rc, out, w = run(tempfile.mkdtemp(), f"{HOME}\n", dot=True)
     check(rc == 1 and "line 2" in out and not any(c.endswith(" add_network") for c in w.get("calls", [])),
           f"Dot: no line 2: said so, nothing added ({out.strip()!r})")
+
+    # switching from an existing network on another subnet: dhcpcd (-K) keeps the stale lease and SIGKILL leaves the
+    # old address on wlan0 unless dhcpcd is stopped, wlan0 flushed, and dhcpcd-wlan0 started anew
+    stale = {
+        "next_id": 1,
+        "current": 0,
+        "lease": {"ip": "10.0.3.58", "gw": "10.0.3.1"},
+        "addrs": ["10.0.3.58"],
+        "svc": {"dhcpcd-wlan0": "running"},
+        "props": {"result": "ok", "reason": "BOUND"},
+    }
+    prev = [{"id": 0, "disabled": 0, "priority": 0, "ssid": H("Other"), "psk": quoted("other password"), "key_mgmt": "WPA-PSK"}]
+    rc, out, w = run(tempfile.mkdtemp(), f"{HOME}\nhome password\n", stale, nets=prev, dot=True)
+    check(rc == 0 and "inet addr:192.168.1.20" in out and "10.0.3.58" not in out
+          and w["addrs"] == ["192.168.1.20"] and w["lease"] == {"ip": "192.168.1.20", "gw": "192.168.1.1"}
+          and "stop dhcpcd-wlan0" in w["calls"] and "ifconfig wlan0 0.0.0.0" in w["calls"]
+          and "start dhcpcd-wlan0" in w["calls"],
+          f"Dot: switching networks flushes the stale lease and renews DHCP ({out.strip()!r})")
 
 
 main()

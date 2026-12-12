@@ -19,7 +19,8 @@ WorkSource)V.  Output is shaped like wpa_cli's, so scripts/device/wifi.sh can se
     list_networks                   the configured networks, wpa_cli list_networks's shape
     keys                            id, a tab, the stored preSharedKey as it is (- for none), per network:
                                     root reads it to put a key back that an add of the same name replaced
-    scan_results                    bssid / frequency / signal level / flags / ssid
+    scan_results                    bssid / frequency / signal level / flags / ssid (names escaped as wpa_cli's,
+                                    in status too)
     scan                            OK when the framework took it (wpa_cli scan)
     add <ssid hex> <psk|->          addOrUpdateNetwork, prints the network id; psk = the WPA PSK itself
                                     (64 hex digits, as wifi.c derives it), - = open
@@ -113,6 +114,13 @@ The Java source it stands for:
         }
         static int d(int c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
         static String hex2s(String s) { return new String(unhex(s)); }
+        // a network's name escaped as wpa_cli's printf_encode writes it, in the escapes wifi.c's wpa_unescape reads:
+        // the SSID is the last field of a scan line (issue #252), so a tab must not split it, and a backslash was
+        // read as an escape.  WifiService hands the name as text ("" hidden); a null passes as it is
+        static Object sesc(Object n) {
+            if (n == null) return n;
+            return ((String) n).replace("\\\\", "\\\\\\\\").replace("\\t", "\\\\t").replace("\\n", "\\\\n").replace("\\r", "\\\\r");
+        }
 
         static void status(Object w) {
             Object info = os(w, "getConnectionInfo");
@@ -120,7 +128,7 @@ The Java source it stands for:
             if (sup.equals("FOUR_WAY_HANDSHAKE")) sup = "4WAY_HANDSHAKE";  // wpa_cli's name for it
             p(cat("wpa_state=", sup));
             p(cat("id=", os(info, "getNetworkId")));
-            p(cat("ssid=", os(info, "getSSID")));
+            p(cat("ssid=", sesc(os(info, "getSSID"))));        // "name" quoted, escaped inside as wpa_cli's
             int x = iz(info, "getIpAddress");
             if (x != 0) p(cat("ip_address=", ip(x)));
             x = iz(info, "getFrequency");
@@ -146,7 +154,7 @@ The Java source it stands for:
                 Object s = "";
                 s = cat(s, fget(r, "BSSID")); s = cat(s, "\\t"); s = cat(s, fget(r, "frequency")); s = cat(s, "\\t");
                 s = cat(s, fget(r, "level")); s = cat(s, "\\t");
-                s = cat(s, fget(r, "capabilities")); s = cat(s, "\\t"); s = cat(s, fget(r, "SSID"));
+                s = cat(s, fget(r, "capabilities")); s = cat(s, "\\t"); s = cat(s, sesc(fget(r, "SSID")));
                 p(s);
             }
         }
@@ -271,6 +279,7 @@ SELF = [
     ("ip",    ("I",), STR),
     ("unhex", (STR,), BYTES),
     ("hex2s", (STR,), STR),
+    ("sesc",  (OBJ,), OBJ),
     ("status", (OBJ,), "V"),
     ("list",  (OBJ,), "V"),
     ("keys",  (OBJ,), "V"),
@@ -596,6 +605,18 @@ def emit():
         c.ret(2, True)
         m.append(("hex2s", c))
 
+    def sesc():
+        # n=0 a=1 b=2: the name escaped as wpa_cli's (the Java above); a null returned as it came
+        c = Code(3, 1)
+        c.ifz(IFEQZ, 0, "null")
+        c.check_cast(0, STR)
+        for a, b in (("\\", "\\\\"), ("\t", "\\t"), ("\n", "\\n"), ("\r", "\\r")):     # the backslash first
+            c.const_string(1, a); c.const_string(2, b)
+            c.invoke(VIRT, "str.repl", [0, 1, 2]); c.move_result(0, True)
+        c.label("null")
+        c.ret(0, True)
+        m.append(("sesc", c))
+
     def status():
         # w=0 info=1 sup=2 x=3 t=4
         c = Code(5, 1)
@@ -612,6 +633,7 @@ def emit():
         c.const_string(3, "id="); c.invoke(STATIC, "cat", [3, 2]); c.move_result(2, True)
         c.invoke(STATIC, "p", [2])
         c.const_string(2, "getSSID"); c.invoke(STATIC, "os", [1, 2]); c.move_result(2, True)
+        c.invoke(STATIC, "sesc", [2]); c.move_result(2, True)
         c.const_string(3, "ssid="); c.invoke(STATIC, "cat", [3, 2]); c.move_result(2, True)
         c.invoke(STATIC, "p", [2])
         c.const_string(2, "getIpAddress"); c.invoke(STATIC, "iz", [1, 2]); c.move_result(3)
@@ -710,6 +732,8 @@ def emit():
         c.const_string(4, "")
         for f in ("BSSID", "frequency", "level", "capabilities", "SSID"):
             c.const_string(5, f); c.invoke(STATIC, "fget", [3, 5]); c.move_result(6, True)
+            if f == "SSID":
+                c.invoke(STATIC, "sesc", [6]); c.move_result(6, True)
             c.invoke(STATIC, "cat", [4, 6]); c.move_result(4, True)
             if f != "SSID":
                 c.const_string(5, "\t")
@@ -968,7 +992,7 @@ def emit():
         m.append(("wifion", c))
 
     for f in (main, wifi, pkg, lst, cls, inv, sinv, w1, w2, iz, os, fget, fset, cat, p, ps, ip, unhex, hex2s,
-              status, list, keys, scanres, startscan, add, enable, select, remove, reassociate, reassoc, ipconf, wifion,
+              sesc, status, list, keys, scanres, startscan, add, enable, select, remove, reassociate, reassoc, ipconf, wifion,
               name, volmax):
         f()
     p(err=True)

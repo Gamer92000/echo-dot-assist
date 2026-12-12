@@ -116,6 +116,11 @@ struct music {
     float sl0[4], sl1[4];                       /* where the sliders were drawn: seek, volume, a speaker's, the group's */
     char toast[96]; long long toast_until;
     int req_next;
+    /* Music Assistant's Party plugin ("party", mass.c): the guests' join address while guest access is on, the plugin's
+     * name and words for it, whether its anti burn-in is on; the QR code drawn of it (qr_for: the address it shows,
+     * qr_px its side) and when hassmic is asked again */
+    int party, party_burn; char party_url[520], party_name[96], party_words[200];
+    struct ui_image party_qr; char party_qr_for[520]; int party_qr_px, party_qr_bad; long long party_ask_at;
 };
 
 struct face { struct anim ew, lh, rh, gx, gy, mw, mh, ma, cr, cg, cb, br; long long blink_at, sacc_at, poke_at; float sgx, sgy, pokex; };
@@ -165,7 +170,7 @@ struct scene {
     /* "ck": the screen saver (face.c): the clock in place of the screen going dark once nothing happened for the
      * screen's timeout ("Screen sleeps after", minutes, 0 never); the last thing that happened, and whether the
      * clock shows (a touch on it only wakes the face) */
-    int clock_big, saver_min, saver_on, saver_was, front_sent; long long active_at;
+    int clock_big, saver_min, saver_on, saver_was, front_sent, keep_sent; long long active_at;
     /* "mo": Wi-Fi motion now and "keeps" (face.c: while it moves, no clock; "wakes", as it starts under the clock, ends
      * it: scene.c); motion that began under the clock without "wakes" leaves it, and holds nothing until it stops or
      * anything else happens (mo_skip, cleared by scene_active: a touch, the drawer, a request...) */
@@ -199,6 +204,8 @@ struct scene {
     struct music m;
     struct words wd;
     /* touch */
+    long long hm_calm;                         /* home_music: since when the face is calm (back to the music page after it) */
+    int hm_clock;                              /* home_music: the face came for the clock (it stays until a touch) */
     int down, x0, y0, x, y, edge, fired, longd, dragging, slide, wtap; long long t0; struct scroller *sc; int sc_drag, sc_axis;   /* slide: on a slider, not decided yet; longd: 2 held long, 1 and taken (or let go of: no tap) */
     unsigned rnd;
 };
@@ -221,7 +228,11 @@ int  text_measure(struct scene *s, const char *str, float px, int bold);   /* it
 int  image(struct scene *s, int id, const struct ui_image *im, float x, float y, float w, float h, float rad);
 const struct ui_image *img_get(struct scene *s, const char *key, int px);
 void app_icon(struct scene *s, int id, const struct ui_icon *ic, float x, float y, float w, float h);   /* premultiplied */
-const char *home_app(const struct scene *s);                   /* the app the Echo comes back to; "" the face */
+const char *home_app(const struct scene *s);                   /* the app the Echo comes back to; "" our own screen */
+int  home_music(const struct scene *s);                        /* our own screen's rest is the music page (home "@music") */
+int  home_view(const struct scene *s);                         /* what our own screen rests on: V_MUSIC there, else V_FACE */
+void music_rest(struct scene *s);                              /* the music page as home's rest: shown, where it was */
+int  music_resting(struct scene *s);                           /* resting on it as home, waiting as the face would */
 void hit(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_drag(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
 void hit_key(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg, unsigned key);   /* a row: arg its place, key its item */
@@ -252,7 +263,7 @@ void fmt_time(char *out, size_t n, long long ms);
 /* widgets.c */
 enum { IC_PLAY, IC_PAUSE, IC_NEXT, IC_PREV, IC_SHUFFLE, IC_REPEAT, IC_REPEAT1, IC_NOTE, IC_QUEUE, IC_LIBRARY, IC_SEARCH,
        IC_SPEAKER, IC_SPEAKERS, IC_HOME, IC_MOON, IC_POWER, IC_BACK, IC_CLOSE, IC_PLUS, IC_CHECK, IC_RADIO, IC_MIC,
-       IC_PERSON, IC_ALBUM, IC_LIST, IC_BACKSPACE, IC_SHIFT, IC_FACE, IC_MORE, IC_GROUP, IC_DISC };
+       IC_PERSON, IC_ALBUM, IC_LIST, IC_BACKSPACE, IC_SHIFT, IC_FACE, IC_MORE, IC_GROUP, IC_DISC, IC_QR };
 void icon(struct scene *s, int id, int which, float cx, float cy, float r, uint32_t col, uint32_t bg);   /* id .. id + 7 */
 /* id .. id + 9 (its icon from id + 1); round_button id .. id + 8 */
 void button(struct scene *s, int id, float x0, float y0, float x1, float y1, const char *label, int ic, uint32_t bg, uint32_t fg, int act, int arg);
@@ -279,6 +290,7 @@ void ui_date(char *out, size_t cap, const struct tm *tm, const char *lang);    /
 /* something happened: the screen saver's timeout from now; what it was goes to hassmic's log when it ends the clock */
 void scene_active(struct scene *s, const char *why, ...) __attribute__((format(printf, 2, 3)));
 int  face_saver(struct scene *s);      /* the clock shows (the screen saver), over the face */
+long long face_saver_at(struct scene *s);   /* when it would, nothing happening; 0 never */
 void face_init(struct scene *s, long long now);
 void face_pattern(struct scene *s, int p, int on, long long ago);
 int  pat_find(const char *name);
@@ -306,6 +318,7 @@ void music_free(struct scene *s);
 void music_show(struct scene *s, int tab);                      /* by hand (the page that came by itself is then the person's) */
 void music_page(struct scene *s);                               /* the Playing tab of our own accord (scene.c music_page_tick) */
 int  music_page_as_opened(const struct scene *s);              /* still the Playing tab, nothing opened on it */
+int  music_party_shown(const struct scene *s);                 /* the Party tab, a QR code on it (the screen kept on) */
 /* scene.c, setting music_on_screen: off, the music page in place of the face, and over the home app too */
 enum { MP_OFF, MP_FACE, MP_HOME };
 void music_page_hold(struct scene *s);                          /* the face or an app chosen by hand: no page until the track stops */

@@ -62,8 +62,11 @@ int main(int argc, char **argv)
     const SLInterfaceID ids[] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION };
     const SLboolean req[] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE };
     if ((*e)->CreateAudioPlayer(e, &po, &src, &sink, 2, ids, req)) { fprintf(stderr, "slplay: no player (%u Hz, %u ch)\n", rate, ch); return 1; }
-    SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA;
-    if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
+    SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA; SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+    if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) {
+        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
+        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+    }
     if ((*po)->Realize(po, SL_BOOLEAN_FALSE) || (*po)->GetInterface(po, SL_IID_PLAY, &play) ||
         (*po)->GetInterface(po, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &q) || (*q)->RegisterCallback(q, done, NULL)) {
         fprintf(stderr, "slplay: player refused\n"); return 1;

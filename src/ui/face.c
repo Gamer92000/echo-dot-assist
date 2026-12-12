@@ -101,6 +101,13 @@ static int clock_mode(struct scene *s, int m)
     return s->clock_big && s->saver_min > 0 && waits(m) && !motion_holds(s) && s->now - s->active_at >= saver_ms(s, m);
 }
 int face_saver(struct scene *s) { return s->view == V_FACE && clock_mode(s, face_mode(s)); }
+/* when the clock would take over, nothing happening (active_at): 0 where it would not (off, a mode that does not wait,
+ * motion holding it).  For the music page as home (scene.c home_music_tick), which hands over to the face for it */
+long long face_saver_at(struct scene *s)
+{
+    int m = face_mode(s);
+    return s->clock_big && s->saver_min > 0 && waits(m) && !motion_holds(s) ? s->active_at + saver_ms(s, m) : 0;
+}
 
 static void soon(long long *due, long long t, long long now) { if (t > now && (!*due || t < *due)) *due = t; }
 

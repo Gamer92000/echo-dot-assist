@@ -1,0 +1,9 @@
+scream.mp3: a red-tailed hawk's scream (Buteo jamaicensis), the one films give their eagles.
+
+Recorded by Jonathon Jongsma, Dordt College Prairie, Sioux County, Iowa, USA, 12 February 2011:
+xeno-canto XC71575, https://xeno-canto.org/71575, via Wikimedia Commons
+https://commons.wikimedia.org/wiki/File:Buteo_jamaicensis_-_Red-tailed_Hawk_XC71575.mp3
+Licence: Creative Commons Attribution-ShareAlike 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/
+
+Changed: cut to the one call (0.42 s for 1.35 s), mono, high-passed at 1.5 kHz and low-passed at 8 kHz, its noise
+reduced, faded in and out, an echo added, brought to -18 LUFS, 64 kb/s MP3.  This file is under the same licence.

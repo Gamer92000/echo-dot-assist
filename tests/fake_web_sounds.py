@@ -8,7 +8,7 @@ next time on; deleting it (Alexa's again); kept over a restart; refused unsigned
 or given as a preset.  The page's loudness check is
 tests/unit/web_loudness_test.py's."""
 import asyncio, io, json, os, re, signal, struct, subprocess, sys, tempfile, time, urllib.request, wave
-from aioesphomeapi import APIClient, SwitchInfo
+from aioesphomeapi import APIClient, SwitchInfo, SelectInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -84,7 +84,9 @@ class Echo:
             try: c = APIClient("127.0.0.1", PORT, None); await c.connect(login=True); break
             except Exception: await asyncio.sleep(0.1)
         else: raise RuntimeError("no connection")
-        self.switches = {x.object_id: x for x in (await c.list_entities_services())[0] if isinstance(x, SwitchInfo)}
+        ents = (await c.list_entities_services())[0]
+        self.switches = {x.object_id: x for x in ents if isinstance(x, SwitchInfo)}
+        self.selects = {x.object_id: x for x in ents if isinstance(x, SelectInfo)}       # the wake sound's: Off, On, Automatic
         self.started = asyncio.Event()
         async def start(*a): self.started.set(); return 0
         async def nothing(*a): return 0
@@ -159,8 +161,8 @@ async def main():
         page.call("POST", "/api/sound/volume", wav(48000, 1, 0.1, 500))     # none of Alexa's for it here
         e.key(138)                                                           # KEY_HELP: the action button ends the run above
         n = e.count(played(12000, OWN_PEAK - 1)); stock = e.count(played(31200, WAKE_PEAK))
-        c.switch_command(e.switches["wake_sound"].key, False)
-        check(await until(lambda: not setting("wake_sound")), "Home Assistant's switch: the wake sound off")
+        c.select_command(e.selects["wake_sound"].key, "Off")
+        check(await until(lambda: not setting("wake_sound")), "Home Assistant's select: the wake sound off")
         check(setting("sound_volume") and setting("sound_touch"), "and only the wake sound")
         e.started.clear(); e.proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(e.started.wait(), 5); await asyncio.sleep(0.5)
         check(e.count(played(12000, OWN_PEAK - 1)) == n and e.count(played(31200, WAKE_PEAK)) == stock, "the wake word: heard, silent")
@@ -170,7 +172,7 @@ async def main():
         check(await until(lambda: len(re.findall(r"sound: volume", e.text())) == n0 + 1, 2), "the volume keys still sound")
         page.call("POST", "/api/sound/wake/play")
         check(await until(lambda: e.count(played(12000, OWN_PEAK - 1)) == n + 1, 2), "Play still plays it, asked for")
-        c.switch_command(e.switches["wake_sound"].key, True); await until(lambda: setting("wake_sound"))
+        c.select_command(e.selects["wake_sound"].key, "On"); await until(lambda: setting("wake_sound"))
         e.started.clear(); e.proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(e.started.wait(), 5)
         check(await until(lambda: e.count(played(12000, OWN_PEAK - 1)) == n + 2, 2) and e.count(played(31200, WAKE_PEAK)) == stock,
               "on again: the one chosen, one's own, not Alexa's")

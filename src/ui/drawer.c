@@ -54,7 +54,7 @@ static void drawer_go(struct scene *s, const char *pkg)
     drawer_close(s, 1);
     if (d->from_app && eq(pkg, d->from)) return;
     d->go = 1; snprintf(d->go_pkg, sizeof d->go_pkg, "%s", pkg);
-    s->view = V_FACE;                                           /* what shows when that app is gone again */
+    s->view = home_view(s);                                     /* what shows when that app is gone again */
     s->own_asked = 0;                                           /* (the home app asked for: back when it leaves, tried again) */
     music_page_hold(s);                                         /* (and kept: not the music page over it again this track) */
     scene_backdrop(s, NULL, 0, 0);                              /* not the other app's picture while this one comes: ours */
@@ -132,7 +132,7 @@ void drawer_draw(struct scene *s)
     float qy = top + U(26), qx = U(66), step = U(106);
     int k = 0;
     quick(s, ID_DRAWER + 10, qx + step * k++, qy, IC_HOME, hl, 0, A_DR_HOME);
-    if (hpkg[0]) quick(s, ID_DRAWER + 20, qx + step * k++, qy, IC_FACE, "Face", 0, A_DR_FACE);
+    if (hpkg[0] || home_music(s)) quick(s, ID_DRAWER + 20, qx + step * k++, qy, IC_FACE, "Face", 0, A_DR_FACE);
     quick(s, ID_DRAWER + 30, qx + step * k++, qy, IC_NOTE, "Music", 0, A_DR_MUSIC);
     quick(s, ID_DRAWER + 40, qx + step * k++, qy, IC_MOON, "Do not disturb", s->dnd, A_DR_DND);
     quick(s, ID_DRAWER + 50, qx + step * k++, qy, IC_POWER, "Screen off", 0, A_DR_SLEEP);
@@ -185,7 +185,7 @@ int drawer_act(struct scene *s, int a, int arg, int ev)
     case A_DR_HOME: {
         const char *pkg; home_label(s, &pkg);
         if (pkg[0]) drawer_go(s, pkg);
-        else { drawer_close(s, 0); go_home(s, V_FACE); music_page_hold(s); }
+        else { drawer_close(s, 0); go_home(s, home_view(s)); music_page_hold(s); }
     } break;
     case A_DR_FACE: drawer_close(s, 0); go_home(s, V_FACE); ask_own(s); music_page_hold(s); break;
     case A_DR_MUSIC: case A_DR_NOW: drawer_close(s, 0); music_show(s, a == A_DR_NOW ? 0 : -1); break;

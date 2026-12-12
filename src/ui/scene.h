@@ -56,6 +56,8 @@
  *                                  c podcast, e episode, b audiobook, f folder, q queue item; flags: c current, x not
  *                                  available)
  *   merr <text>                    a command to Music Assistant failed: why (a toast)
+ *   party <url>\t<name>\t<words>\t<anti burn-in 0|1>   Music Assistant's Party plugin lets guests in at that address
+ *                                  (the Party tab's QR code; name and words "" for the UI's own);  party-: no party
  *   img <key> <bytes> <size>       (the platform's: an image asked for, JPEG or PNG, at that size; 0 bytes: none)
  *   ping <n>                       answered "pong <n>" (every 3 s; none within 10 s: the UI is taken for hung, restarted)
  *   wo <words 0|1> <timers 0|1> <hold s>     the settings "Speech on screen", "Timers on screen", "Speech stays for"
@@ -74,6 +76,7 @@
  *                                  they change
  *   front <0|1>                    1: our own face in front and waiting (no music page, drawer, request, setup): the
  *                                  screen saver's timeout is the UI's, ring_band.c holds the screen on; 0: the screen's own
+ *   keep <0|1>                     1: the Party tab's QR code in front: the screen stays on (screen_keep_on); 0: not
  *   slept <0|1>                    1: the drawer's Screen off put the screen out; 0: it is on again (a touch, the power
  *                                  button, a pattern's wake): until then Wi-Fi motion does not wake it (ring_band.c)
  *   app <package>\t<label>\t<system 0|1> ... apps.    every launchable app, as listed at start (the page's home app choice)
@@ -84,6 +87,7 @@
  *   mq <index N or ID|delete ID|clear|shuffle 0|1|repeat off|one|all>   (ID: a queue item's)
  *   mg add <player>, mg remove <player>, mg leave  this Echo's group;  mv <player> <0..100>: a player's volume
  *   mgv <0..100>                   the group's volume;  mhere <player>: what that player plays, moved here
+ *   mparty                         the Party plugin's address asked for again (as the music pages show: once a minute)
  *   img <key> <size>               (the platform's) an image of a list, at 80, 160, 256 or 512 px
  */
 #ifndef UI_SCENE_H
@@ -91,6 +95,7 @@
 #include "gfx.h"
 
 #define UI_HOME_PKG "org.hassmic.home"
+#define HOME_MUSIC  "@music"                  /* the page's home choice "the music page": no package has an @ */
 
 struct ui_text { uint8_t *m; int w, h, stride; };               /* a coverage mask, malloc'd */
 struct ui_image { uint32_t *px; int w, h; unsigned ver; };      /* opaque, the buffer's byte order, malloc'd */

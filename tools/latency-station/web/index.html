@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latency Station</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%23132232'/%3E%3Cpath d='M3 13h3l2-6 3 12 3-15 3 15 2-9 2 3h2' fill='none' stroke='%235ac8ff' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #090c11; --panel: #0f141b; --panel-2: #141b24; --panel-3: #1a2330;
+  --line: rgba(255,255,255,.075); --line-2: rgba(255,255,255,.13);
+  --text: #e8edf4; --text-2: #9ba8b8; --text-3: #6a7686;
+  --accent: #5ac8ff; --accent-2: #2f9be8; --accent-glow: rgba(90,200,255,.22);
+  --good: #3fb950; --warn: #d29922; --bad: #f85149;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888;            /* positions: validated as a set on this surface */
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --r: 14px;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 14.5px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: radial-gradient(1200px 600px at 15% -10%, rgba(47,155,232,.10), transparent 60%),
+              radial-gradient(900px 500px at 100% 0%, rgba(0,168,136,.06), transparent 60%), var(--bg);
+  min-height: 100vh; }
+a { color: var(--accent); text-decoration: none; cursor: pointer; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* top bar */
+.top { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(12px); background: rgba(9,12,17,.72);
+  border-bottom: 1px solid var(--line); }
+.top .in { max-width: 1180px; margin: 0 auto; padding: 0 24px; height: 58px; display: flex; align-items: center; gap: 28px; }
+/* two rows (name and state; pages and units) that are one on a wide window: name, pages, then units and state right */
+.top .r1, .top .r2 { display: contents; }
+.brand { order: 1; } .nav { order: 2; } .units { order: 3; margin-left: auto; } .pill { order: 4; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2px; color: var(--text); }
+.brand svg { display: block; }
+.brand small { font-weight: 500; color: var(--text-3); font-size: 12px; margin-left: 2px; }
+.nav { display: flex; gap: 4px; }
+.nav a { color: var(--text-2); padding: 7px 12px; border-radius: 9px; font-weight: 550; }
+.nav a:hover { color: var(--text); background: var(--panel-2); }
+.nav a.on { color: var(--text); background: var(--panel-3); box-shadow: inset 0 0 0 1px var(--line-2); }
+.grow { flex: 1; }
+.units { display: inline-flex; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.units button { border: 0; background: none; padding: 4px 10px; border-radius: 7px; color: var(--text-3); font-size: 12.5px; }
+.units button:hover { background: none; color: var(--text); }
+.units button.on { background: var(--panel-3); color: var(--text); }
+.freedom[hidden] { display: none; }
+.freedom { position: fixed; right: 18px; bottom: 14px; z-index: 5; width: 200px; pointer-events: none; }
+.freedom svg { display: block; width: 100%; height: auto; overflow: visible; }
+.freedom .fr-bird { position: absolute; }
+.freedom .fr-base { position: relative; }                 /* over the perched bird: the tail behind the guns */
+.freedom.fr-over { z-index: 31; }                          /* over the sky while the bird is behind the guns' plane */
+.freedom .fr-part { transform-box: fill-box; transform-origin: center; }
+.fr-sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; }
+.fr-sky[hidden] { display: none; }
+.fr-flag { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 29; pointer-events: none; }   /* under the sky */
+.fr-flag[hidden] { display: none; }
+@media (max-width: 720px) { .freedom { width: 120px; } }
+@media (max-width: 480px) { .freedom { width: 90px; right: 10px; bottom: 10px; } }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 12.5px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); white-space: nowrap; }
+.pill .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.pill.live { color: var(--text); border-color: rgba(90,200,255,.35); }
+.pill.live .dot { background: var(--accent); box-shadow: 0 0 0 0 var(--accent-glow); animation: pulse 1.6s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(90,200,255,.55); } 70% { box-shadow: 0 0 0 9px rgba(90,200,255,0); } 100% { box-shadow: 0 0 0 0 rgba(90,200,255,0); } }
+
+main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 80px; }
+h1 { font-size: 26px; letter-spacing: -.4px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .1px; }
+.kicker { text-transform: uppercase; letter-spacing: 1.4px; font-size: 11px; color: var(--text-3); font-weight: 650; }
+.sub { color: var(--text-2); }
+.faint { color: var(--text-3); font-size: 12.5px; }
+.panel { background: linear-gradient(180deg, var(--panel), rgba(15,20,27,.85)); border: 1px solid var(--line);
+  border-radius: var(--r); padding: 20px 22px; box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 20px 40px -24px rgba(0,0,0,.6); }
+.panel + .panel, .stack > * + * { margin-top: 18px; }
+.ph { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.ph .grow { flex: 1; }
+.ph h2 { white-space: nowrap; }
+.legend { flex-wrap: wrap; }
+.legend span { white-space: nowrap; }
+.grid2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; align-items: start; }
+.grid2 > .panel { margin-top: 0 !important; }
+.panel + .grid2, .grid2 + .panel { margin-top: 18px; }
+.grid2.setup { grid-template-columns: .8fr 1.2fr; }
+.grid2 > * { min-width: 0; }                               /* a chart's width never widens its column */
+@media (max-width: 900px) { .grid2, .grid2.setup { grid-template-columns: 1fr; } }
+
+/* form */
+.field { padding: 14px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: center; }
+.field:first-child { border-top: 0; padding-top: 4px; }
+.field .lab { color: var(--text-2); font-weight: 550; }
+.field .hint { grid-column: 2; color: var(--text-3); font-size: 12.5px; margin-top: -8px; }
+@media (max-width: 640px) { .field { grid-template-columns: 1fr; } .field .hint { grid-column: 1; } }
+input { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 11px; outline: none; }
+input:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--accent-glow); }
+input[type=number] { width: 96px; font-family: var(--mono); }
+.unit { color: var(--text-3); margin-left: 8px; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; background: var(--panel-2); }
+.stepper button { border: 0; border-radius: 0; background: transparent; width: 34px; height: 36px; color: var(--text-2); font-size: 16px; padding: 0; }
+.stepper button:hover { background: var(--panel-3); color: var(--text); }
+.stepper input { border: 0; border-radius: 0; width: 74px; text-align: center; background: transparent; box-shadow: none; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 999px; background: var(--panel-2);
+  border: 1px solid var(--line-2); font-family: var(--mono); }
+.chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.chip input { width: 54px; padding: 2px 4px; border: 0; background: transparent; box-shadow: none; text-align: right; }
+.chip button { border: 0; background: transparent; color: var(--text-3); padding: 0 6px; font-size: 15px; }
+.chip button:hover { color: var(--text); }
+details summary { cursor: pointer; color: var(--text-2); padding: 12px 0 4px; list-style: none; font-weight: 550; }
+details summary::before { content: "▸"; display: inline-block; width: 16px; color: var(--text-3); transition: transform .15s; }
+details[open] summary::before { transform: rotate(90deg); }
+
+button { font: inherit; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); border-radius: 10px;
+  padding: 9px 16px; cursor: pointer; font-weight: 550; }
+button:hover { background: var(--panel-3); }
+button.primary { background: linear-gradient(180deg, #48b8f5, #2a8fdc); border-color: transparent; color: #04121d; font-weight: 700;
+  box-shadow: 0 8px 24px -10px rgba(72,184,245,.8); }
+button.primary:hover { filter: brightness(1.07); }
+button.big { padding: 13px 22px; font-size: 15.5px; }
+button.ghost { background: transparent; }
+button:disabled { opacity: .45; cursor: default; filter: none; }
+.actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 18px; }
+.err { color: var(--bad); }
+
+/* echo tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.tile { text-align: left; padding: 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); display: flex; gap: 12px; align-items: center; }
+.tile:hover { border-color: var(--line-2); background: var(--panel-3); }
+.tile.on { border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--accent-glow), inset 0 0 24px rgba(90,200,255,.06); }
+.tile .nm { font-weight: 650; line-height: 1.25; }
+.tile .ip { font-family: var(--mono); font-size: 12px; color: var(--text-3); }
+
+/* history */
+.hist { display: grid; gap: 10px; }
+.hrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 14px 16px; border-radius: 12px; background: var(--panel-2);
+  border: 1px solid var(--line); color: var(--text); align-items: center; }
+.hrow:hover { border-color: var(--line-2); background: var(--panel-3); }
+.hrow .n { font-family: var(--mono); font-size: 20px; font-weight: 650; text-align: right; }
+.hrow .meta { color: var(--text-3); font-size: 12.5px; }
+.tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--panel-3); color: var(--text-2); margin-left: 6px; font-weight: 600; letter-spacing: .3px; }
+.tag.live { background: rgba(90,200,255,.14); color: var(--accent); }
+.tag.part { background: rgba(210,153,34,.14); color: var(--warn); }
+.hgroup { display: grid; gap: 8px; }
+.hgroup + .hgroup { margin-top: 18px; }
+.hhead { display: flex; align-items: baseline; gap: 4px 10px; padding: 0 2px; flex-wrap: wrap; }
+.hhead h2 { margin: 0; font-size: 16px; }
+.hsel { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.hsel input { width: 18px; height: 18px; accent-color: var(--accent-2); cursor: pointer; }
+.hsel input:disabled { cursor: default; }
+.hsel.on .hrow { border-color: rgba(248,81,73,.45); }
+.hbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+button.danger { border-color: rgba(248,81,73,.5); color: var(--bad); }
+button.danger:hover:not(:disabled) { background: rgba(248,81,73,.12); }
+
+/* live */
+.steps { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 22px; }
+.step { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); color: var(--text-3); font-family: var(--mono); background: var(--panel-2); }
+.step i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); opacity: .5; }
+.step.now { color: var(--text); border-color: var(--line-2); background: var(--panel-3); }
+.step.now i { opacity: 1; box-shadow: 0 0 10px var(--c); }
+.step.done { color: var(--text-2); }
+.step.done i { opacity: 1; }
+.place { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; align-items: center; }
+@media (max-width: 860px) { .place { grid-template-columns: 1fr; } }
+.huge { font-size: 54px; font-weight: 750; letter-spacing: -1.5px; line-height: 1.02; }
+.huge .u { font-size: 24px; color: var(--text-2); font-weight: 600; letter-spacing: 0; margin-left: 6px; }
+ol.how { margin: 14px 0 0; padding-left: 20px; color: var(--text-2); }
+ol.how li { margin: 4px 0; }
+.run { display: grid; grid-template-columns: 150px 1fr; gap: 26px; align-items: center; }
+.ring { position: relative; width: 150px; height: 150px; }
+.ring svg { transform: rotate(-90deg); }
+.ring .c { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+.ring .c b { font: 700 30px var(--mono); display: block; }
+.ticks { display: flex; gap: 3px; margin: 14px 0 6px; flex-wrap: wrap; }
+.ticks span { width: 10px; height: 22px; border-radius: 3px; background: var(--panel-3); transition: background .25s, box-shadow .25s; }
+.ticks span.on { background: var(--accent); box-shadow: 0 0 10px rgba(90,200,255,.5); }
+.stage { font-size: 16px; font-weight: 600; }
+
+/* report */
+.hero { display: grid; grid-template-columns: auto 1fr; gap: 34px; align-items: center; }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr; } }
+.bignum { font: 750 76px/1 var(--mono); letter-spacing: -3px; }
+.bignum .u { font: 600 24px system-ui; letter-spacing: 0; color: var(--text-2); margin-left: 6px; }
+.verdict { font-size: 18px; font-weight: 650; margin-top: 10px; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.badge { display: inline-flex; gap: 7px; align-items: center; padding: 6px 11px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.badge b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.badge .ic { font-weight: 800; }
+.badge.ok .ic { color: var(--good); } .badge.no .ic { color: var(--warn); }
+.suggest { margin-top: 18px; padding: 14px 16px; border-radius: 12px; background: rgba(90,200,255,.06); border: 1px solid rgba(90,200,255,.2); display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.suggest code { font-family: var(--mono); background: var(--panel-3); padding: 5px 10px; border-radius: 8px; color: var(--accent); font-size: 14px; }
+.legend { display: flex; gap: 16px; font-size: 12.5px; color: var(--text-2); }
+.legend > span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin-right: 6px; vertical-align: 0; }
+.chart { position: relative; }
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { fill: var(--text-3); font: 11.5px var(--mono); }
+.chart text.halo { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.chart .grid { stroke: rgba(255,255,255,.055); }
+.chart .axis { stroke: var(--line-2); }
+.chart .ref { stroke: var(--text-2); stroke-width: 1.2; stroke-dasharray: 3 4; }
+.chart .hit { fill: transparent; cursor: pointer; }
+.chart .mark { pointer-events: none; transition: r .12s; }
+.chart .hit:hover + .mark { stroke: #fff; }
+.chart .sel { stroke: #fff; stroke-width: 2.5; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs button { padding: 5px 11px; font: 12.5px var(--mono); border-radius: 8px; display: inline-flex; gap: 7px; align-items: center; }
+.tabs button i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tabs button.on { background: var(--panel-3); border-color: var(--accent-2); }
+.insp-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }
+.ro { padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.ro .k { font-size: 11.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .8px; }
+.ro .v { font: 650 17px var(--mono); margin-top: 2px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: right; padding: 9px 10px; border-top: 1px solid var(--line); font-family: var(--mono); }
+th { color: var(--text-3); font: 600 11.5px system-ui; text-transform: uppercase; letter-spacing: .7px; border-top: 0; }
+th:first-child, td:first-child { text-align: left; }
+tbody tr { cursor: pointer; }
+tbody tr:hover td { background: rgba(255,255,255,.025); }
+td { white-space: nowrap; }
+td .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 8px; }
+.tip { position: fixed; pointer-events: none; background: rgba(20,27,36,.96); border: 1px solid var(--line-2); border-radius: 10px;
+  padding: 7px 11px; font-size: 12.5px; box-shadow: 0 12px 30px rgba(0,0,0,.5); white-space: nowrap; transform: translate(-50%, calc(-100% - 14px));
+  display: none; z-index: 50; }
+.tip b { font-family: var(--mono); }
+.empty { text-align: center; padding: 40px 20px; color: var(--text-3); }
+.spin { width: 16px; height: 16px; border: 2px solid var(--line-2); border-top-color: var(--accent); border-radius: 50%; animation: sp .8s linear infinite; display: inline-block; vertical-align: -3px; }
+@keyframes sp { to { transform: rotate(360deg); } }
+
+/* phones: nothing wider than the window, ever (no sideways scrolling).  The bar in two rows (name and station's state,
+   then pages and units), headings above their buttons, one column everywhere, the runs' table a card a run with
+   each value under its column's name */
+@media (max-width: 720px) {
+  .top .in { flex-direction: column; align-items: stretch; height: auto; padding: 10px 16px; gap: 8px; }
+  .top .r1, .top .r2 { display: flex; align-items: center; gap: 8px 12px; }
+  .top .r2 { flex-wrap: wrap; }
+  .brand { flex: none; }
+  .pill { margin-left: auto; min-width: 0; }                  /* the state shortened, never a row of its own */
+  #pill-t { overflow: hidden; text-overflow: ellipsis; }
+  main { padding: 20px 16px 80px; }
+  .panel { padding: 16px; }
+  .ph { flex-wrap: wrap; row-gap: 8px; }
+  .ph > div:first-child { flex: 1 1 100%; }                  /* a page's title: its buttons below it */
+  h1 { overflow-wrap: anywhere; }
+}
+@media (max-width: 640px) {
+  .run { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  .hrow { padding: 12px; gap: 6px 10px; }
+  .hrow .spark { display: none; }                            /* the runs' dots: room for the number */
+  .run .ticks, .run .actions { justify-content: center; }
+  .bignum { font-size: 56px; letter-spacing: -2px; }
+  .huge { font-size: 44px; }
+  table.runs thead { display: none; }
+  table.runs, table.runs tbody { display: block; }
+  table.runs tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; padding: 12px 4px; border-top: 1px solid var(--line); }
+  table.runs td { border: 0; padding: 0; text-align: left; white-space: normal; }
+  table.runs td::before { content: attr(data-k); display: block; color: var(--text-3); font: 600 10.5px system-ui; text-transform: uppercase; letter-spacing: .7px; }
+  table.runs td:first-child { grid-column: 1 / -1; font-weight: 650; }
+  table.runs td:first-child::before { content: none; }
+}
+@media (max-width: 400px) {
+  .brand small { display: none; }
+  .nav a { padding: 6px 8px; }
+  .units button { padding: 4px 7px; }
+}
+.fade { animation: fade .35s ease both; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <div class="r1"><a class="brand" href="#/"><svg width="26" height="26" viewBox="0 0 26 26"><rect width="26" height="26" rx="7" fill="#132232"/>
+    <path d="M3 13h3l2-6 3 12 3-15 3 15 2-9 2 3h2" fill="none" stroke="#5ac8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Latency Station<small>Sendspin</small></a><a class="pill" id="pill" href="#/"><span class="dot"></span><span id="pill-t">idle</span></a></div>
+  <div class="r2"><nav class="nav"><a id="n-measure" href="#/">Measure</a><a id="n-history" href="#/history">History</a></nav><span class="units" id="units" role="group" aria-label="Units"></span></div>
+</div></div>
+<main id="app"></main>
+<div class="freedom" id="freedom" hidden></div>
+<div class="tip" id="tip"></div>
+<script src="eagle.js"></script>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const app = $("#app"), tip = $("#tip");
+const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)"], SERIES_HEX = ["#338ced", "#e76624", "#00a888"];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sgn = (v, d = 2) => v == null ? "–" : (v < 0 ? "−" : v > 0 ? "+" : "") + Math.abs(v).toFixed(d);
+const msu = (v, d = 2) => sgn(v, d) + " ms";
+const word = v => v < 0 ? "early" : "late";
+/* Units, this browser's choice (the top bar): metric, or US customary ("Freedom").  Display and inputs only: the
+   station, its sessions and every number it computes stay in °C and cm, converted where shown or typed */
+const FREE = () => localStorage.getItem("station.units") === "freedom";
+const r1 = v => Math.round(v * 10) / 10;
+const lenOf = v => FREE() ? r1(v / 2.54) : +v;                      /* cm -> what the page shows */
+const lenIn = v => FREE() ? Math.round(v * 254) / 100 : +v;          /* what was typed -> cm */
+const lenU = () => FREE() ? "in" : "cm";
+const tempOf = c => FREE() ? r1(c * 9 / 5 + 32) : +c;                /* °C -> what the page shows */
+const tempIn = v => FREE() ? Math.round((v - 32) * 5 / 9 * 100) / 100 : +v;   /* what was typed -> °C */
+const tempU = () => FREE() ? "°F" : "°C";
+/* Every unit on the page is marked with what it shows in metric, so a switch rewrites those texts and inputs in place
+   (relabel) and nothing is drawn again: data-len (cm, with its unit), data-lenn (cm, the number alone), data-temp
+   (°C), data-unit (len|temp: the unit's name), data-hint; inputs data-q (len|temp) with data-m, the metric value */
+const cmT = v => `${lenOf(v)} ${lenU()}`;                            /* plain text, for textContent */
+const cm = v => `<span data-len="${+v}">${cmT(v)}</span>`;
+const cmS = v => `<tspan data-len="${+v}">${cmT(v)}</tspan>`;        /* inside SVG <text> */
+const degC = c => `<span data-temp="${+c}">${tempOf(c)} ${tempU()}</span>`;
+const HINT = () => FREE() ? "The speed of sound: 1 °F is 0.3 µs at 4 in." : "The speed of sound: 1 °C is 0.5 µs at 10 cm.";
+const LEN_RANGE = () => FREE() ? [0.5, 118] : [1, 300];
+function relabel(root = document) {
+  $$("[data-len]", root).forEach(e => e.textContent = cmT(+e.dataset.len));
+  $$("[data-lenn]", root).forEach(e => e.textContent = lenOf(+e.dataset.lenn));
+  $$("[data-temp]", root).forEach(e => e.textContent = `${tempOf(+e.dataset.temp)} ${tempU()}`);
+  $$("[data-unit]", root).forEach(e => e.textContent = e.dataset.unit === "temp" ? tempU() : lenU());
+  $$("[data-hint]", root).forEach(e => e.textContent = HINT());
+  $$("input[data-q]", root).forEach(e => {
+    if (e.dataset.m === "") return;                                  /* left empty: stays empty */
+    e.value = e.dataset.q === "temp" ? tempOf(+e.dataset.m) : lenOf(+e.dataset.m);
+    if (e.dataset.q === "len") [e.min, e.max] = LEN_RANGE();
+  });
+}
+/* an input in the page's units keeps its metric value beside it, for relabel */
+function keepMetric(e) {
+  const f = () => e.dataset.m = e.value === "" ? "" : e.dataset.q === "temp" ? tempIn(+e.value) : lenIn(+e.value);
+  e.addEventListener("input", f); f();
+}
+const med = v => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length ? (a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2) : null; };
+/* the emblem (eagle.js) is there whenever freedom units are; it flies in and out only when switched here */
+function units() {
+  const on = FREE();
+  $("#units").innerHTML = [["metric", "Metric"], ["freedom", "Freedom"]].map(([v, t]) =>
+    `<button data-u="${v}" class="${(v === "freedom") === on ? "on" : ""}" aria-pressed="${(v === "freedom") === on}"
+      title="${v === "freedom" ? "°F and inches on this page; the station keeps °C and cm" : "°C and cm"}">${t}</button>`).join("");
+  $$("#units button").forEach(b => b.onclick = () => {
+    if ((b.dataset.u === "freedom") === FREE()) return;
+    localStorage.setItem("station.units", b.dataset.u); units(); relabel(); pill();
+    FREE() ? frShow($("#freedom"), true) : frHide($("#freedom"));
+  });
+}
+let STATE = { active: null, busy: false }, players = [], pollT = null, route = "", view = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function showTip(html, e) { tip.innerHTML = html; relabel(tip); tip.style.display = "block"; tip.style.left = e.clientX + "px"; tip.style.top = e.clientY + "px"; }
+function hideTip() { tip.style.display = "none"; }
+function hover(root) {
+  $$("[data-tip]", root).forEach(h => {
+    h.addEventListener("mouseenter", e => showTip(h.dataset.tip, e));
+    h.addEventListener("mousemove", e => { tip.style.left = e.clientX + "px"; tip.style.top = e.clientY + "px"; });
+    h.addEventListener("mouseleave", hideTip);
+  });
+}
+const posColor = (positions, p) => SERIES[Math.max(0, positions.indexOf(p))];
+const posHex = (positions, p) => SERIES_HEX[Math.max(0, positions.indexOf(p))];
+
+/* ---------------- polling and routing ---------------- */
+async function poll() {
+  clearTimeout(pollT);
+  try {
+    const was = JSON.stringify(STATE.active);
+    STATE = await api("/api/state");
+    pill();
+    const now = JSON.stringify(STATE.active);
+    if (route === "measure" && was !== now) {
+      const keep = STATE.active?.state === "running" && was && JSON.parse(was)?.state === "running" && sameRuns(was);
+      if (!keep) renderMeasure();
+    }
+  } catch { }
+  pollT = setTimeout(poll, STATE.active?.state === "running" ? 900 : 2500);
+}
+function sameRuns(was) { try { return JSON.parse(was).runs.length === STATE.active.runs.length; } catch { return false; } }
+function pill() {
+  const a = STATE.active, p = $("#pill");
+  p.classList.toggle("live", !!a);
+  $("#pill-t").textContent = !a ? "station idle" : a.state === "running" ? `measuring ${a.player.name} · ${cmT(a.positions[a.pos])} run ${(a.progress?.run) || a.run_in_pos + 1}/${a.runs_per_position}`
+    : a.state === "error" ? `${a.player.name}: stopped` : `${a.player.name}: place the mic at ${cmT(a.positions[a.pos])}`;
+}
+function go() {
+  hideTip();
+  const h = location.hash.replace(/^#\/?/, "");
+  const parts = h.split("/").filter(Boolean);
+  $$(".nav a").forEach(a => a.classList.remove("on"));
+  if (parts[0] === "history") { route = "history"; $("#n-history").classList.add("on"); return renderHistory(); }
+  if (parts[0] === "s" && parts[1]) { route = "session"; $("#n-history").classList.add("on"); return renderSession(parts[1], parts[2], parts[3]); }
+  route = "measure"; $("#n-measure").classList.add("on"); renderMeasure();
+}
+window.addEventListener("hashchange", go);
+units();
+if (FREE()) frShow($("#freedom"), false);
+
+/* ---------------- measure: setup ---------------- */
+function renderMeasure() {
+  const a = STATE.active;
+  if (!a) return renderSetup();
+  return renderLive(a);
+}
+
+function renderSetup() {
+  const saved = JSON.parse(localStorage.getItem("station2") || "{}");
+  const cfg = { player: saved.player || null, temp: saved.temp ?? 21, positions: saved.positions || [10, 20], runs: saved.runs ?? 3,
+                chirps: saved.chirps ?? 30, volume: saved.volume ?? 60, lead: saved.lead ?? 70, assumed: saved.assumed ?? 70, note: "" };
+  app.innerHTML = `
+  <div class="fade">
+    <div class="kicker">New measurement</div><h1>How late does it sound?</h1>
+    <p class="sub" style="margin:2px 0 22px">The station plays chirps on an Echo at known moments of its own clock and listens for them with the microphone.</p>
+    <div class="grid2 setup">
+      <div class="panel">
+        <div class="ph"><h2>Echo</h2><span class="grow"></span><a id="look">Look again</a></div>
+        <div class="tiles" id="tiles"><div class="faint"><span class="spin"></span> looking for Sendspin players…</div></div>
+      </div>
+      <div class="panel">
+        <div class="field"><span class="lab">Room temperature</span><span><span class="stepper"><button data-d="-0.5">−</button><input id="temp" type="number" step="0.1" data-q="temp" value="${tempOf(cfg.temp)}"><button data-d="0.5">+</button></span><span class="unit" data-unit="temp">${tempU()}</span></span>
+          <span class="hint" data-hint>${HINT()}</span></div>
+        <div class="field"><span class="lab">Microphone at</span><span class="chips" id="chips"></span>
+          <span class="hint">Up to three distances from the grille. Two or more check the acoustics: every position should give the same number.</span></div>
+        <div class="field"><span class="lab">Runs per position</span><span class="stepper"><button data-d="-1">−</button><input id="runs" type="number" min="1" max="10" value="${cfg.runs}"><button data-d="1">+</button></span>
+          <span class="hint">Each run is a new stream: if they disagree, each stream starts differently.</span></div>
+        <div class="field"><span class="lab">Chirps per run</span><span class="stepper"><button data-d="-5">−</button><input id="chirps" type="number" min="5" max="200" value="${cfg.chirps}"><button data-d="5">+</button></span></div>
+        <details><summary>More</summary>
+          <div class="field"><span class="lab">Volume</span><span><input id="volume" type="number" min="0" max="100" value="${cfg.volume}"><span class="unit">set back after; empty: as it is</span></span></div>
+          <div class="field"><span class="lab">Stream before chirps</span><span><input id="lead" type="number" min="2" max="300" value="${cfg.lead}"><span class="unit">s</span></span>
+            <span class="hint">A Dot that follows the mixer's count glides into place in its first minute; 70 s measures after it.</span></div>
+          <div class="field"><span class="lab">The Echo counts now</span><span><input id="assumed" type="number" step="0.5" value="${cfg.assumed}"><span class="unit">ms</span></span>
+            <span class="hint" id="assumed-hint">hassmic's music latency for the Echo picked: filled in from its model.</span></div>
+          <div class="field"><span class="lab">Note</span><span><input id="note" placeholder="build, room, anything" style="width:100%"></span></div>
+          <div class="field"><span class="lab">Pairing token</span><span><input id="token" type="password" placeholder="SP:0… (first time only)" style="width:100%"></span>
+            <span class="hint">Only for an Echo the station has not paired with: Home Assistant's “Sendspin pairing token”.</span></div>
+        </details>
+        <div class="actions"><button class="primary big" id="start">Start measuring</button><span class="err" id="err"></span></div>
+      </div>
+    </div>
+  </div>`;
+  const chips = $("#chips");
+  const drawChips = () => {
+    chips.innerHTML = cfg.positions.map((p, i) => `<span class="chip" style="--c:${SERIES[i]}"><i></i><input data-i="${i}" data-q="len" type="number" step="0.5" min="${LEN_RANGE()[0]}" max="${LEN_RANGE()[1]}" value="${lenOf(p)}"><span data-unit="len">${lenU()}</span>${cfg.positions.length > 1 ? `<button data-x="${i}" title="remove">×</button>` : ""}</span>`).join("")
+      + (cfg.positions.length < 3 ? `<button class="ghost" id="addpos">+ position</button>` : "");
+    $$("input", chips).forEach(e => { e.oninput = () => cfg.positions[+e.dataset.i] = lenIn(+e.value); keepMetric(e); e.dataset.m = cfg.positions[+e.dataset.i]; });
+    $$("[data-x]", chips).forEach(b => b.onclick = () => { cfg.positions.splice(+b.dataset.x, 1); drawChips(); });
+    if ($("#addpos")) $("#addpos").onclick = () => { cfg.positions.push((cfg.positions.at(-1) || 10) + (FREE() ? 10.16 : 10)); drawChips(); };
+  };
+  drawChips();
+  $$(".stepper").forEach(s => { const inp = $("input", s); $$("button", s).forEach(b => b.onclick = () => { inp.value = +(+inp.value + +b.dataset.d).toFixed(1); inp.dispatchEvent(new Event("input")); }); });
+  { const t = $("#temp"); keepMetric(t); t.dataset.m = cfg.temp; }
+  const drawTiles = () => {
+    const t = $("#tiles"); if (!t) return;
+    if (!players.length) { t.innerHTML = `<div class="faint">No Sendspin player answered. <a id="look2">Look again</a></div>`; $("#look2").onclick = look; return; }
+    t.innerHTML = players.map((p, i) => `<button class="tile ${cfg.player === p.name ? "on" : ""}" data-i="${i}">
+      <svg width="34" height="34" viewBox="0 0 34 34"><ellipse cx="17" cy="21" rx="14" ry="7" fill="#1c2633"/><rect x="3" y="13" width="28" height="8" fill="#1c2633"/><ellipse cx="17" cy="13" rx="14" ry="7" fill="#26374a"/><ellipse cx="17" cy="13" rx="10" ry="4.6" fill="none" stroke="${cfg.player === p.name ? "#5ac8ff" : "#3d5168"}" stroke-width="1.6"/></svg>
+      <span><div class="nm">${esc(p.name)}</div><div class="ip">${esc(p.address)}</div>
+        <div class="ip" style="color:${p.measured ? "var(--good)" : "var(--text-3)"}">${p.measured ? `counts ${p.counts_ms} ms` : `${p.counts_ms} ms, not measured`}</div></span></button>`).join("");
+    $$(".tile", t).forEach(b => b.onclick = () => { const p = players[+b.dataset.i]; cfg.player = p.name; fillAssumed(p); drawTiles(); });
+  };
+  /* what the picked Echo's hassmic counts: from its model's board.c, as of the station's last install */
+  const fillAssumed = p => {
+    $("#assumed").value = p.counts_ms;
+    $("#assumed-hint").textContent = p.codename
+      ? `${p.model}: ${p.measured ? `devices/${p.codename}/board.c says ${p.counts_ms} ms` : `not measured yet, hassmic counts ${p.counts_ms} ms`} (as of the station's last install; an older build on the Echo may count otherwise).`
+      : `A model the station does not know: hassmic counts ${p.counts_ms} ms where nothing is measured.`;
+  };
+  const picked = () => { const p = players.find(x => x.name === cfg.player); if (p) fillAssumed(p); };
+  const look = async () => { $("#tiles").innerHTML = `<div class="faint"><span class="spin"></span> looking for Sendspin players…</div>`;
+    try { players = (await api("/api/players")).players; } catch { players = []; } drawTiles(); picked(); };
+  $("#look").onclick = look;
+  if (players.length) { drawTiles(); picked(); } else look();
+  $("#start").onclick = async () => {
+    const p = players.find(x => x.name === cfg.player);
+    const v = id => $("#" + id).value;
+    if (!p) return $("#err").textContent = "Pick an Echo.";
+    const body = { player: p, temp: tempIn(+v("temp")), positions: cfg.positions.filter(x => x > 0), runs: +v("runs"), chirps: +v("chirps"),
+                   volume: v("volume"), lead: +v("lead"), assumed_ms: v("assumed"), note: v("note"), token: v("token") };
+    localStorage.setItem("station2", JSON.stringify({ player: p.name, temp: body.temp, positions: body.positions, runs: body.runs, chirps: body.chirps, volume: body.volume, lead: body.lead, assumed: body.assumed_ms }));
+    try { STATE.active = (await api("/api/start", body)).active; pill(); renderMeasure(); } catch (e) { $("#err").textContent = e.message; }
+  };
+}
+
+/* ---------------- measure: live ---------------- */
+function stepsBar(a) {
+  return `<div class="steps">${a.positions.map((p, i) => `<span class="step ${i < a.pos ? "done" : i === a.pos ? "now" : ""}" style="--c:${SERIES[i]}"><i></i>${i < a.pos ? "✓ " : ""}${cm(p)}</span>`).join("")}</div>`;
+}
+function micArt(cmv, color) {
+  const d = Math.max(60, Math.min(260, cmv * 8));        /* the drawing's distance grows with the asked one */
+  const x0 = 110, x1 = x0 + d;
+  return `<svg viewBox="0 0 ${x1 + 90} 190" style="width:100%;max-width:520px">
+    <defs><radialGradient id="g" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#2b3d52"/><stop offset="1" stop-color="#16202c"/></radialGradient>
+      <linearGradient id="w" x1="0" x2="1"><stop offset="0" stop-color="${color}" stop-opacity=".0"/><stop offset=".5" stop-color="${color}" stop-opacity=".5"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+    <rect x="20" y="60" width="90" height="80" rx="38" fill="url(#g)" stroke="#33465c"/>
+    ${[0, 1, 2, 3, 4].map(k => `<line x1="${x0 - 2}" x2="${x0 - 2}" y1="${78 + k * 11}" y2="${84 + k * 11}" stroke="#5f7894" stroke-width="2" stroke-linecap="round"/>`).join("")}
+    <text x="65" y="155" text-anchor="middle" fill="#6a7686" font-size="11" font-family="system-ui">grille</text>
+    ${[18, 36, 54].map((r, k) => `<path d="M${x0 + 6 + r * .3} ${100 - r * .9} Q${x0 + 10 + r} 100 ${x0 + 6 + r * .3} ${100 + r * .9}" fill="none" stroke="${color}" stroke-opacity="${.55 - k * .15}" stroke-width="2"/>`).join("")}
+    <rect x="${x1}" y="86" width="16" height="28" rx="4" fill="#1d2a38" stroke="#5f7894"/><circle cx="${x1 + 2}" cy="100" r="2.4" fill="${color}"/>
+    <line x1="${x1 + 16}" x2="${x1 + 70}" y1="100" y2="100" stroke="#3d5168" stroke-width="2"/>
+    <text x="${x1 + 8}" y="78" text-anchor="middle" fill="#6a7686" font-size="11" font-family="system-ui">mic</text>
+    <line x1="${x0}" x2="${x1}" y1="40" y2="40" stroke="${color}" stroke-width="1.5"/>
+    <path d="M${x0 + 7} 35 L${x0} 40 L${x0 + 7} 45 M${x1 - 7} 35 L${x1} 40 L${x1 - 7} 45" fill="none" stroke="${color}" stroke-width="1.5"/>
+    <line x1="${x0}" x2="${x0}" y1="34" y2="70" stroke="${color}" stroke-opacity=".4" stroke-dasharray="2 3"/><line x1="${x1}" x2="${x1}" y1="34" y2="86" stroke="${color}" stroke-opacity=".4" stroke-dasharray="2 3"/>
+    <text x="${(x0 + x1) / 2}" y="28" text-anchor="middle" fill="#e8edf4" font-size="16" font-weight="700" font-family="ui-monospace,monospace">${cmS(cmv)}</text>
+  </svg>`;
+}
+const runSecs = a => 2 + 3 + 10 + a.lead + a.chirps * 1 + 3 + 8;
+
+function renderLive(a) {
+  const i = a.pos, cmv = a.positions[i], color = SERIES_HEX[i];
+  const running = a.state === "running";
+  app.innerHTML = `<div class="fade">
+    <div class="ph"><div><div class="kicker">Measuring</div><h1>${esc(a.player.name)}</h1>
+      <div class="faint">${a.positions.map(cm).join(" · ")} — ${a.runs_per_position} run${a.runs_per_position === 1 ? "" : "s"} each, ${a.chirps} chirps${a.note ? " — " + esc(a.note) : ""}</div></div>
+      <span class="grow"></span><a href="#/s/${a.id}">Results so far →</a></div>
+    ${stepsBar(a)}
+    <div class="panel">${running ? liveRun(a) : livePlace(a, cmv, color)}</div>
+    <div id="sofar"></div>
+  </div>`;
+  if (running) { $("#stop").onclick = async () => { await api("/api/stop", {}); poll(); }; progressOnly(); }
+  else {
+    { const t = $("#temp"); keepMetric(t); t.dataset.m = a.temp ?? ""; }
+    $("#go").onclick = async () => { try { STATE.active = (await api("/api/go", { temp: $("#temp").value === "" ? "" : tempIn(+$("#temp").value), token: $("#token")?.value })).active; pill(); renderMeasure(); poll(); } catch (e) { $("#err").textContent = e.message; } };
+    $("#close").onclick = async () => { const r = await api("/api/close", {}); STATE.active = null; pill(); location.hash = r.closed && a.runs.length ? `#/s/${r.closed}` : "#/"; go(); };
+  }
+  if (a.runs.length) renderSoFar(a);
+}
+function livePlace(a, cmv, color) {
+  const err = a.state === "error";
+  const left = a.runs_per_position - a.run_in_pos;
+  return `<div class="place">
+    <div>${err ? `<div class="err" style="margin-bottom:12px">The run stopped: ${esc(a.error)}</div>` : ""}
+      <div class="kicker">Position ${a.pos + 1} of ${a.positions.length}</div>
+      <div class="huge"><span data-lenn="${cmv}">${lenOf(cmv)}</span><span class="u" data-unit="len">${lenU()}</span></div>
+      <ol class="how"><li>Grille to the microphone's sound hole (the small hole in its board).</li><li>On the speaker's axis, the hole facing it, held still.</li>
+        <li>Quiet in the room: about ${Math.max(1, Math.round(runSecs(a) * left / 60))} min for ${left} run${left === 1 ? "" : "s"}.</li></ol>
+      <div class="field" style="margin-top:14px"><span class="lab">Room temperature now</span><span><input id="temp" type="number" step="0.1" data-q="temp" value="${tempOf(a.temp)}"><span class="unit" data-unit="temp">${tempU()}</span></span></div>
+      ${a.needs_token ? `<div class="field"><span class="lab">Pairing token</span><span><input id="token" type="password" placeholder="SP:0…" style="width:100%"></span>
+        <span class="hint">This Echo has not paired with the station: its “Sendspin pairing token” from Home Assistant.</span></div>` : ""}
+      <div class="actions"><button class="primary big" id="go">${err ? "Try again" : "Mic is in place — run"}</button>
+        <button class="ghost" id="close">${a.runs.length ? "Finish here" : "Cancel"}</button><span class="err" id="err"></span></div></div>
+    <div style="display:grid;place-items:center">${micArt(cmv, color)}</div></div>`;
+}
+function liveRun(a) {
+  return `<div class="run">
+    <div class="ring"><svg width="150" height="150"><circle cx="75" cy="75" r="64" fill="none" stroke="#1a2330" stroke-width="10"/>
+      <circle id="arc" cx="75" cy="75" r="64" fill="none" stroke="url(#rg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="402" stroke-dashoffset="402" style="transition:stroke-dashoffset .9s linear"/>
+      <defs><linearGradient id="rg"><stop offset="0" stop-color="#2f9be8"/><stop offset="1" stop-color="#5ac8ff"/></linearGradient></defs></svg>
+      <div class="c"><div><b id="pct">0%</b><span class="faint" id="runof"></span></div></div></div>
+    <div><div class="kicker">${cm(a.positions[a.pos])}</div><div class="stage" id="stage">Starting…</div>
+      <div class="ticks" id="ticks">${Array.from({ length: a.chirps }, () => "<span></span>").join("")}</div>
+      <div class="faint" id="detail"></div>
+      <div class="actions"><button id="stop">Stop this run</button></div></div></div>`;
+}
+const STAGES = { starting: "Starting the recording", connecting: "Connecting to the Echo", connected: "Connected", pairing: "Pairing with the token", volume: "The Echo's volume set for the run",
+  settling: "The Echo's clock settles on the station", lead: "The stream plays, silent, before the first chirp", chirps: "Chirping", analysing: "Finding every chirp in the recording" };
+/* redrawn every second from the clock, not only when the station reports a new stage: its silent phases (the
+   settling, the stream before the chirps: 80 s by default) report nothing for a long while */
+setInterval(() => { if (route === "measure" && STATE.active?.state === "running") progressOnly(); }, 1000);
+function progressOnly() {
+  const a = STATE.active; if (!a || !$("#arc")) return;
+  const p = a.progress || {}, total = runSecs(a), now = Date.now() / 1000, el = p.started ? now - p.started : 0;
+  const left = p.seconds && p.at ? Math.max(0, Math.round(p.seconds - (now - p.at))) : null;
+  let f = Math.min(.97, el / total);
+  if (p.stage === "chirps" && p.of) f = (15 + a.lead + a.chirps * p.sent / p.of) / total;
+  if (p.stage === "analysing") f = Math.max(f, (total - 8) / total);
+  $("#arc").style.strokeDashoffset = (402 * (1 - f)).toFixed(1);
+  $("#pct").textContent = Math.round(100 * f) + "%";
+  $("#runof").textContent = `run ${p.run || a.run_in_pos + 1} of ${a.runs_per_position}`;
+  let t = STAGES[p.stage] || "Starting…";
+  if (p.stage === "connected" && p.name) t += ` to ${p.name}`;
+  $("#stage").textContent = t;
+  const sent = p.stage === "chirps" ? p.sent : p.stage === "analysing" ? a.chirps : 0;
+  $$("#ticks span").forEach((s, k) => s.classList.toggle("on", k < sent));
+  $("#detail").textContent = p.stage === "settling" ? `silent: ${left} s more, then the stream starts`
+    : p.stage === "lead" ? `silent stream: the chirps start in ${left} s` : p.stage === "chirps" ? `${p.sent} of ${p.of} chirps sent` : "";
+}
+async function renderSoFar(a) {
+  const el = $("#sofar"); if (!el) return;
+  el.innerHTML = `<div class="panel" style="margin-top:18px"><div class="ph"><h2>Runs so far</h2><span class="grow"></span>${legend(a.positions, a.runs)}</div><div class="chart" id="c-live"></div></div>`;
+  drawStrip($("#c-live"), a, null, null);
+}
+
+/* ---------------- history ---------------- */
+async function renderHistory() {
+  app.innerHTML = `<div class="fade"><div class="kicker">History</div><h1>Every measurement</h1><p class="sub" style="margin:2px 0 22px">Kept on the station, with each run's recording, by Echo.</p><div id="hist"><div class="faint"><span class="spin"></span></div></div></div>`;
+  let list = [];
+  try { list = (await api("/api/sessions")).sessions; } catch { }
+  if (!$("#hist")) return;                              /* left before the list came */
+  if (!list.length) { $("#hist").innerHTML = `<div class="panel empty">Nothing measured yet. <a href="#/">Start one</a>.</div>`; return; }
+  /* one group per Echo, the one measured last first; in each the newest session first (the list comes newest first) */
+  const groups = new Map();
+  for (const s of list) { if (!groups.has(s.player)) groups.set(s.player, []); groups.get(s.player).push(s); }
+  const picked = new Set();
+  const row = s => `<label class="hsel" data-id="${s.id}"><input type="checkbox" value="${s.id}"${s.active ? ` disabled title="under way: close it first"` : ` aria-label="Select ${esc(s.started)}"`}>
+    <a class="hrow" href="#/s/${s.id}">
+    <div><div style="font-weight:650">${esc(s.started)}${s.active ? `<span class="tag live">under way</span>` : s.state === "place" || s.state === "error" ? `<span class="tag part">stopped halfway</span>` : ""}</div>
+      <div class="meta">${s.positions.map(cm).join(", ")} · ${s.runs} run${s.runs === 1 ? "" : "s"}${s.assumed_ms != null ? ` · ${+s.assumed_ms} ms counted` : ""}${s.note ? " · " + esc(s.note) : ""}</div></div>
+    <div style="display:flex;gap:18px;align-items:center">${spark(s)}<div class="n">${s.final_ms == null ? `<span class="faint">no result</span>` : `${sgn(s.final_ms)}<span class="faint" style="font-size:12px"> ms</span>`}</div></div></a></label>`;
+  $("#hist").innerHTML = `<div class="hbar"><button class="ghost" id="h-old">Select all but each Echo's newest result</button><button class="ghost" id="h-none">Select none</button>
+      <span class="grow"></span><span class="faint" id="h-n"></span><button class="danger" id="h-del" disabled>Delete</button></div>
+    ${[...groups].map(([name, ss]) => `<section class="hgroup"><div class="hhead"><h2>${esc(name)}</h2>${ss[0].codename ? `<span class="tag">${esc(ss[0].codename)}</span>` : ""}
+      <span class="faint">${ss.length} session${ss.length === 1 ? "" : "s"}</span></div>${ss.map(row).join("")}</section>`).join("")}`;
+  const sync = () => {
+    $$("#hist .hsel").forEach(l => { const on = picked.has(l.dataset.id); l.classList.toggle("on", on); l.querySelector("input").checked = on; });
+    $("#h-n").textContent = picked.size ? `${picked.size} selected` : "";
+    $("#h-del").disabled = !picked.size; $("#h-del").textContent = picked.size ? `Delete ${picked.size}` : "Delete";
+  };
+  $$("#hist .hsel input").forEach(c => c.onchange = () => { c.checked ? picked.add(c.value) : picked.delete(c.value); sync(); });
+  /* old: all but each Echo's newest session with a result (its newest of all where none has one); never the one under way */
+  $("#h-old").onclick = () => {
+    picked.clear();
+    for (const ss of groups.values()) { const keep = ss.find(s => s.final_ms != null) || ss[0]; ss.forEach(s => { if (s !== keep && !s.active) picked.add(s.id); }); }
+    sync();
+  };
+  $("#h-none").onclick = () => { picked.clear(); sync(); };
+  $("#h-del").onclick = async () => {
+    const ids = [...picked], n = ids.length;
+    if (!n || !confirm(`Delete ${n} session${n === 1 ? "" : "s"} with every run and recording? This cannot be undone.`)) return;
+    try {
+      const r = await api("/api/sessions/delete", { ids });
+      if (r.kept.length) alert(`Not deleted: ${r.kept.map(k => `${k.id} (${k.why})`).join(", ")}`);
+      if (view && r.deleted.includes(view.id)) view = null;
+    } catch (e) { alert(e.message); }
+    renderHistory();
+  };
+  sync();
+}
+function spark(s) {
+  const v = s.run_medians.filter(x => x != null); if (v.length < 2) return "";
+  const lo = Math.min(...v), hi = Math.max(...v), W = 90, H = 26, span = hi - lo || 1;
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${v.map((x, i) => `<circle cx="${4 + (W - 8) * i / (v.length - 1)}" cy="${H - 4 - (H - 8) * (x - lo) / span}" r="2.6" fill="${posHex(s.positions, s.run_positions[i])}"/>`).join("")}</svg>`;
+}
+
+/* ---------------- session report ---------------- */
+async function renderSession(sid, runName, chirpI) {
+  if (view?.id !== sid || view.active) {
+    app.innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+    try { view = (await api("/api/sessions/" + sid)).session; if (route !== "session") return; } catch { app.innerHTML = `<div class="panel empty">No such session. <a href="#/history">History</a></div>`; return; }
+  }
+  const s = view, sm = s.summary;
+  const partial = !s.active && (s.state === "place" || s.state === "error") && s.pos < s.positions.length;
+  app.innerHTML = `<div class="fade">
+    <div class="ph"><div><div class="kicker">${esc(s.started)}${s.finished ? " – " + esc(s.finished.slice(11)) : ""}</div><h1>${esc(s.player.name)}</h1>
+      <div class="faint">${s.positions.map(cm).join(" · ")} — ${s.runs_per_position} run${s.runs_per_position === 1 ? "" : "s"} each, ${s.chirps} chirps, ${s.volume ?? "its own"} volume, ${s.lead} s before the chirps${s.note ? " — " + esc(s.note) : ""}</div></div>
+      <span class="grow"></span>${s.active ? `<a href="#/">Back to the measurement →</a>` : partial ? `<button id="cont">Continue at ${cm(s.positions[s.pos])}</button>` : ""}
+      <button class="ghost" id="dl">Download</button>${s.active ? "" : `<button class="danger" id="del">Delete</button>`}</div>
+    ${sm ? heroPanel(s, sm) : `<div class="panel empty">No run finished in this session.</div>`}
+    ${sm ? `
+    <div class="panel"><div class="ph"><h2>Every chirp</h2><span class="faint">click one to look inside</span><span class="grow"></span>${legend(s.positions, s.runs)}</div><div class="chart" id="c1"></div>
+      <div class="faint">How late each chirp arrived against the moment it was due, flight time and the microphone's own delay taken off. Dashed: the result.</div></div>
+    <div class="panel"><div class="ph"><h2>Inside a chirp</h2><span class="grow"></span><div class="tabs" id="runtabs"></div></div><div id="insp"><div class="empty"><span class="spin"></span></div></div></div>
+    <div class="grid2"><div class="panel"><div class="ph"><h2>Each run</h2><span class="grow"></span>${legend(s.positions, s.runs)}</div><div class="chart" id="c2"></div>
+        <div class="faint">The run's median; its bar the middle 80 % of its chirps.</div></div>
+      <div class="panel"><div class="ph"><h2>The clock tie</h2><span class="grow"></span><span class="faint" id="tie-run"></span></div><div class="chart" id="c4"></div>
+        <div class="faint" id="tie-note">Every DMA timestamp of the run against the fitted line: the samples on the server's clock.</div></div></div>
+    <div class="panel"><div class="ph"><h2>The recording</h2><span class="grow"></span><span class="faint" id="rec-run"></span></div><div class="chart" id="c3"></div>
+      <div class="faint">The microphone's level over the run (dBFS); each chirp marked where it was due and where it was heard. Click one.</div></div>
+    <div class="panel"><div class="ph"><h2>Runs</h2></div>${runTable(s)}</div>` : ""}
+  </div>`;
+  $("#dl").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(s, null, 1)], { type: "application/json" })); a.download = `latency-${s.id}.json`; a.click(); };
+  if ($("#assumed")) $("#assumed").onchange = async e => {       /* corrected: kept with the session, the suggestion follows */
+    const v = e.target.value; if (v === "") return;
+    try {
+      view = (await api(`/api/sessions/${s.id}/assumed`, { ms: +v })).session;
+      $("#sugg").textContent = view.summary.suggested_ms.toFixed(1) + " ms";
+      $("#sugc").textContent = `.music_latency_ms = ${Math.round(view.summary.suggested_ms)},`;
+    } catch (err) { alert(err.message); }
+  };
+  if ($("#del")) $("#del").onclick = async () => {
+    if (!confirm(`Delete this session (${s.player.name}, ${s.started}) with every run and recording? This cannot be undone.`)) return;
+    try { const r = await api("/api/sessions/delete", { ids: [s.id] }); if (r.kept.length) return alert(`Not deleted: ${r.kept[0].why}`); view = null; location.hash = "#/history"; } catch (e) { alert(e.message); }
+  };
+  if ($("#cont")) $("#cont").onclick = async () => { try { STATE.active = (await api(`/api/sessions/${s.id}/continue`, {})).active; view = null; location.hash = "#/"; } catch (e) { alert(e.message); } };
+  if (!sm) return;
+  drawRuler($("#ruler"), sm);
+  const runs = s.runs.filter(r => r.chirps.length);
+  const run = runs.find(r => r.name === runName) || runs[0];
+  const ci = chirpI != null ? +chirpI : run.chirps[Math.floor(run.chirps.length / 2)].i;
+  drawStrip($("#c1"), s, run.name, ci);
+  drawRuns($("#c2"), s);
+  $("#runtabs").innerHTML = runs.map(r => `<button class="${r.name === run.name ? "on" : ""}" style="--c:${posColor(s.positions, r.position_cm)}" data-r="${esc(r.name)}"><i></i>${cm(r.position_cm)} · ${r.run}</button>`).join("");
+  $$("#runtabs button").forEach(b => b.onclick = () => select(s, b.dataset.r, null));
+  $$("tbody tr").forEach(tr => tr.onclick = () => select(s, tr.dataset.r, null));
+  inspector(s, run, ci);
+  overview(s, run, ci);
+}
+function select(s, rn, i) { const r = s.runs.find(x => x.name === rn); const ci = i ?? r.chirps[Math.floor(r.chirps.length / 2)].i; history.replaceState(null, "", `#/s/${s.id}/${rn}/${ci}`); renderSessionLight(s, rn, ci); }
+function renderSessionLight(s, rn, ci) {          /* the same page, another run or chirp: no reload of the rest */
+  const r = s.runs.find(x => x.name === rn);
+  $$("#runtabs button").forEach(b => b.classList.toggle("on", b.dataset.r === rn));
+  drawStrip($("#c1"), s, rn, ci);
+  inspector(s, r, ci);
+  if ($("#c3").dataset.run !== rn) overview(s, r, ci); else markOverview(s, r, ci);
+}
+
+function heroPanel(s, sm) {
+  const multiPos = sm.positions.length > 1;
+  const badge = (ok, k, v) => `<span class="badge ${ok ? "ok" : "no"}"><span class="ic">${ok ? "✓" : "!"}</span>${k} <b>${v}</b></span>`;
+  return `<div class="panel" style="padding:26px 28px"><div class="hero">
+    <div><div class="kicker">The sound comes</div><div class="bignum">${sgn(sm.final_ms)}<span class="u">ms</span></div>
+      <div class="verdict" style="color:${Math.abs(sm.final_ms) <= 1 ? "var(--good)" : "var(--text)"}">${Math.abs(sm.final_ms) <= 1 ? "on time" : `${Math.abs(sm.final_ms).toFixed(1)} ms ${word(sm.final_ms)}`}</div></div>
+    <div><div class="chart" id="ruler"></div>
+      <div class="badges">${badge(true, "chirps", sm.chirps)}${sm.runs > 1 ? badge(sm.run_spread_ms <= 1, "runs agree within", sm.run_spread_ms.toFixed(2) + " ms") : ""}
+        ${multiPos ? badge(sm.position_spread_ms <= 1, "positions agree within", sm.position_spread_ms.toFixed(2) + " ms") : ""}
+        ${badge(true, "middle 80 %", `${sgn(sm.p10_ms)} … ${sgn(sm.p90_ms)}`)}</div></div></div>
+    <div class="suggest"><span>The Echo counted <input id="assumed" class="mono" type="number" step="0.5" value="${s.assumed_ms ?? ""}" style="width:84px;padding:4px 8px"> ms during these runs; to play on time it should count
+      <b class="mono" id="sugg">${sm.suggested_ms != null ? sm.suggested_ms.toFixed(1) + " ms" : "–"}</b></span><span class="grow"></span><code id="sugc">${sm.suggested_ms != null ? `.music_latency_ms = ${Math.round(sm.suggested_ms)},` : "what does it count?"}</code></div>
+    ${sm.runs > 1 && sm.run_spread_ms > 1 ? `<div class="faint" style="margin-top:12px">Runs more than 1 ms apart: more than the Echo's own clock sync wanders (a few tenths); each stream starts somewhere else.</div>` : ""}
+  </div>`;
+}
+function drawRuler(el, sm) {
+  const W = chartW(el, () => drawRuler(el, sm)), H = 92, L = 26, R = 26, v = sm.final_ms;
+  const m = Math.max(Math.abs(v), Math.abs(sm.p10_ms), Math.abs(sm.p90_ms)) * 1.2;
+  const span = m <= 2 ? 2 : m <= 5 ? 5 : m <= 10 ? 10 : Math.ceil(m / 10) * 10;
+  const x = t => L + (W - L - R) * (t + span) / (2 * span);
+  const step = span <= 2 ? .5 : span <= 10 ? 1 : span <= 30 ? 5 : 10;
+  let ticks = ""; for (let t = -span; t <= span + 1e-9; t += step) ticks += `<line x1="${x(t)}" x2="${x(t)}" y1="${Math.abs(t) % (span / 2) < 1e-9 ? 40 : 44}" y2="52" stroke="${t === 0 ? "#e8edf4" : "rgba(255,255,255,.18)"}" stroke-width="${t === 0 ? 2 : 1}"/>`;
+  let labs = ""; for (const t of [-span, -span / 2, 0, span / 2, span]) labs += `<text x="${x(t)}" y="70" text-anchor="middle">${t === 0 ? "0" : sgn(t, Number.isInteger(t) ? 0 : 1)}</text>`;
+  const lx = Math.min(W - R - textW(msu(v)) / 2, Math.max(L + textW(msu(v)) / 2, x(v)));     /* the value's label kept inside */
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="the result on a scale from early to late">
+    <rect x="${L}" y="46" width="${W - L - R}" height="2" fill="rgba(255,255,255,.1)"/>
+    <rect x="${Math.min(x(0), x(v))}" y="44" width="${Math.abs(x(v) - x(0))}" height="6" rx="3" fill="#5ac8ff" fill-opacity=".3"/>
+    <rect x="${x(sm.p10_ms)}" y="40" width="${Math.max(2, x(sm.p90_ms) - x(sm.p10_ms))}" height="14" rx="4" fill="rgba(90,200,255,.18)"/>
+    ${ticks}${labs}
+    <text x="${L}" y="88" style="fill:var(--text-2)">← early</text><text x="${W - R}" y="88" text-anchor="end" style="fill:var(--text-2)">late →</text>
+    <text x="${x(0)}" y="88" text-anchor="middle" style="fill:var(--text-2)">on time</text>
+    <path d="M${x(v)} 36 l-7 -12 h14 z" fill="#5ac8ff"/><text x="${lx}" y="18" text-anchor="middle" style="fill:#e8edf4;font-weight:700">${msu(v)}</text>
+  </svg>`;
+}
+function legend(positions, runs) {
+  const used = [...new Set(runs.map(r => r.position_cm))];
+  return used.length > 1 ? `<div class="legend">${positions.filter(p => used.includes(p)).map(p => `<span style="--c:${posColor(positions, p)}">${cm(p)}</span>`).join("")}</div>` : "";
+}
+/* each cell carries its column's name: on a phone the table is a card a run, the name over each value */
+const RUN_COLS = ["Run", "Temp.", "Median", "10 %", "90 %", "Std", "Chirps", "Peak", "Clock ppm"];
+function runTable(s) {
+  const rows = s.runs.map(r => `<tr data-r="${esc(r.name)}">${[
+    `<span class="sw" style="--c:${posColor(s.positions, r.position_cm)}"></span>${cm(r.position_cm)} · ${r.run}`, degC(r.temp_c),
+    msu(r.median_ms), sgn(r.p10_ms), sgn(r.p90_ms), r.std_ms == null ? "–" : r.std_ms.toFixed(2),
+    `${r.chirps.length}${r.skipped.length ? ` <span class="faint">+${r.skipped.length} left out</span>` : ""}`,
+    r.chirps.length ? med(r.chirps.map(c => c.peak_db)).toFixed(0) + " dB" : "–", r.clock_ppm.toFixed(2)].map((v, k) => `<td data-k="${RUN_COLS[k]}">${v}</td>`).join("")}</tr>`).join("");
+  return `<table class="runs"><thead><tr>${RUN_COLS.map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/* ---------------- charts ---------------- */
+/* Every chart is drawn at the width it is shown, a unit a pixel, so its text is the same size on a phone as on a
+   desk, and drawn again whenever that width changes (a turned phone, a window made narrower).  Narrow, a chart keeps
+   what it needs: fewer ticks (spaced by pixels, not by count), smaller dots where the chirps crowd, a run's number
+   under it with its position named once below its runs, the result's label on its line */
+const chartRO = new ResizeObserver(es => es.forEach(e => {
+  const el = e.target, w = Math.round(e.contentRect.width);
+  if (w && el._draw && w !== el._w) requestAnimationFrame(() => document.body.contains(el) && el._draw());
+}));
+function chartW(el, redraw) { el._draw = redraw; chartRO.observe(el); return el._w = Math.max(240, Math.round(el.clientWidth || 600)); }
+const textW = t => String(t).length * 7;                /* 11.5 px monospace: what a label needs */
+function niceTicks(lo, hi, n = 5) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => span / k <= n) || 10 * mag;
+  const t = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) t.push(+v.toFixed(10));
+  return { t, step };
+}
+function yAxis(W, H, M, lo, hi, unit = "ms", fmt) {
+  const { t, step } = niceTicks(lo, hi, Math.max(3, Math.min(6, Math.floor((H - M.t - M.b) / 32))));
+  const y = v => M.t + (H - M.t - M.b) * (1 - (v - lo) / (hi - lo));
+  const d = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  let g = t.map(v => `<line class="grid" x1="${M.l}" x2="${W - M.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${M.l - 8}" y="${y(v) + 4}" text-anchor="end">${fmt ? fmt(v) : sgn(v, d)}</text>`).join("");
+  g += `<text x="${M.l - 8}" y="${M.t - 10}" text-anchor="end">${unit}</text>`;
+  return { y, g };
+}
+/* time ticks along x, about one every `every` pixels; none under a label at the right end (`keep` pixels) */
+function xTicks(W, M, lo, hi, X, every, fmt, y1, y2, yt, keep = 0) {
+  const { t } = niceTicks(lo, hi, Math.max(2, Math.floor((W - M.l - M.r) / every)));
+  return t.map(v => `<line class="grid" x1="${X(v)}" x2="${X(v)}" y1="${y1}" y2="${y2}"/>`
+    + (X(v) + textW(fmt(v)) / 2 <= W - M.r - keep && X(v) - textW(fmt(v)) / 2 >= 0 ? `<text x="${X(v)}" y="${yt}" text-anchor="middle">${fmt(v)}</text>` : "")).join("");
+}
+/* the runs' names under the chart: "10 cm · 1" under each where they fit, else each run's number and its position once
+   below its runs.  span(r): the run's room [left, right] */
+function runLabels(runs, span, y0, style = () => "") {
+  if (runs.every(r => { const [a, b] = span(r); return textW(`${cmT(r.position_cm)} · ${r.run}`) + 8 <= b - a; }))
+    return runs.map(r => { const [a, b] = span(r); return `<text x="${(a + b) / 2}" y="${y0}" text-anchor="middle"${style(r)}>${cmS(r.position_cm)} · ${r.run}</text>`; }).join("");
+  let out = "";
+  for (let i = 0; i < runs.length;) {
+    let j = i; while (j + 1 < runs.length && runs[j + 1].position_cm === runs[i].position_cm) j++;
+    for (let k = i; k <= j; k++) { const [a, b] = span(runs[k]); out += `<text x="${(a + b) / 2}" y="${y0}" text-anchor="middle"${style(runs[k])}>${runs[k].run}</text>`; }
+    out += `<text x="${(span(runs[i])[0] + span(runs[j])[1]) / 2}" y="${y0 + 16}" text-anchor="middle">${cmS(runs[i].position_cm)}</text>`;
+    i = j + 1;
+  }
+  return out;
+}
+function drawStrip(el, s, selRun, selI) {
+  const runs = s.runs.filter(r => r.chirps.length); if (!runs.length) { el.innerHTML = ""; return; }
+  const W = chartW(el, () => drawStrip(el, s, selRun, selI)), nw = W < 640;
+  const all = runs.flatMap(r => r.chirps.map(c => c.late_ms)), fin = s.summary ? s.summary.final_ms : med(all);
+  const H = nw ? 250 : 300, M = nw ? { l: 50, r: 12, t: 26, b: 48 } : { l: 62, r: 92, t: 24, b: 48 }, gap = 5;
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max(.15, (hi - lo) * .1); lo -= pad; hi += pad;
+  const n = all.length + gap * (runs.length - 1), x = i => M.l + (W - M.l - M.r) * (i + .5) / n;
+  const dot = Math.max(2, Math.min(4, (W - M.l - M.r) / n * 1.1));        /* a chirp's dot: no wider than its room */
+  const { y, g } = yAxis(W, H, M, lo, hi);
+  let marks = "", bands = "", k = 0; const room = new Map();
+  runs.forEach(r => {
+    const c = posHex(s.positions, r.position_cm), x0 = x(k), xe = x(k + r.chirps.length - 1);
+    room.set(r, [x0 - 6, xe + 6]);
+    bands += `<rect x="${x0 - 6}" y="${M.t}" width="${xe - x0 + 12}" height="${H - M.t - M.b}" fill="${c}" fill-opacity="${r.name === selRun ? .07 : .025}" rx="6"/>`
+           + `<line x1="${x0}" x2="${xe}" y1="${y(r.median_ms)}" y2="${y(r.median_ms)}" stroke="${c}" stroke-opacity=".55" stroke-width="2"/>`;
+    r.chirps.forEach(ch => {
+      const cx = x(k++), cy = y(ch.late_ms), sel = r.name === selRun && ch.i === selI;
+      marks += `<circle class="hit" cx="${cx}" cy="${cy}" r="9" data-r="${esc(r.name)}" data-i="${ch.i}" data-tip="${esc(`${cm(r.position_cm)} · run ${r.run} · chirp ${ch.i + 1}<br><b>${msu(ch.late_ms)}</b> · peak ${ch.peak_db.toFixed(0)} dB`)}"/>`
+             + `<circle class="mark ${sel ? "sel" : ""}" cx="${cx}" cy="${cy}" r="${sel ? 6 : dot}" fill="${c}" stroke="${sel ? "#fff" : "#0f141b"}" stroke-width="${sel ? 2.5 : dot < 3 ? 1 : 1.5}"/>`;
+    });
+    k += gap;
+  });
+  const labels = runLabels(runs, r => room.get(r), H - M.b + 20, r => ` style="fill:${r.name === selRun ? "var(--text)" : "var(--text-3)"}"`);
+  const ref = `<line class="ref" x1="${M.l}" x2="${W - M.r}" y1="${y(fin)}" y2="${y(fin)}"/>` + (nw
+    ? `<text class="halo" x="${W - M.r}" y="${y(fin) - 7}" text-anchor="end" style="fill:var(--text);font-weight:600">${msu(fin)}</text>`
+    : `<text x="${W - M.r + 8}" y="${y(fin) + 4}" style="fill:var(--text);font-weight:600">${msu(fin)}</text>`);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="every chirp's lateness in the order played">${bands}${g}${labels}${marks}${ref}</svg>`;
+  hover(el);
+  if (view && el.id === "c1") $$(".hit", el).forEach(h => h.onclick = () => select(view, h.dataset.r, +h.dataset.i));
+}
+function drawRuns(el, s) {
+  const runs = s.runs.filter(r => r.chirps.length);
+  const W = chartW(el, () => drawRuns(el, s)), nw = W < 480;
+  const H = nw ? 240 : 270, M = { l: nw ? 50 : 62, r: nw ? 10 : 20, t: 24, b: 48 };
+  let lo = Math.min(...runs.map(r => r.p10_ms)), hi = Math.max(...runs.map(r => r.p90_ms)); const pad = Math.max(.15, (hi - lo) * .12); lo -= pad; hi += pad;
+  const { y, g } = yAxis(W, H, M, lo, hi);
+  const slots = []; let prev = null;
+  runs.forEach(r => { if (prev !== null && prev !== r.position_cm) slots.push(null); slots.push(r); prev = r.position_cm; });
+  const x = i => M.l + (W - M.l - M.r) * (i + .5) / slots.length, half = (W - M.l - M.r) / slots.length / 2;
+  let marks = "";
+  slots.forEach((r, i) => {
+    if (!r) return;
+    const c = posHex(s.positions, r.position_cm), cx = x(i);
+    marks += `<rect x="${cx - 5}" y="${y(r.p90_ms)}" width="10" height="${Math.max(2, y(r.p10_ms) - y(r.p90_ms))}" rx="5" fill="${c}" fill-opacity=".28"/>`
+           + `<rect class="hit" x="${cx - 18}" y="${y(r.p90_ms) - 10}" width="36" height="${y(r.p10_ms) - y(r.p90_ms) + 20}" data-tip="${esc(`${cm(r.position_cm)} · run ${r.run}<br>median <b>${msu(r.median_ms)}</b><br>10–90 %: ${sgn(r.p10_ms)} to ${sgn(r.p90_ms)}`)}"/>`
+           + `<circle class="mark" cx="${cx}" cy="${y(r.median_ms)}" r="6.5" fill="${c}" stroke="#0f141b" stroke-width="2"/>`;
+  });
+  const labels = runLabels(runs, r => { const cx = x(slots.indexOf(r)); return [cx - half, cx + half]; }, H - M.b + 20);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="each run's median and middle 80 percent">${g}${labels}${marks}</svg>`;
+  hover(el);
+}
+
+/* spectrogram colours: one hue, dark to bright (the surface to the accent to white) */
+const CMAP = (() => {
+  const stops = [[0, [9, 12, 17]], [.35, [16, 52, 98]], [.6, [35, 112, 205]], [.8, [90, 200, 255]], [1, [235, 248, 255]]];
+  const out = new Uint8ClampedArray(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255; let k = 0; while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
+    const [t0, c0] = stops[k], [t1, c1] = stops[k + 1], f = (t - t0) / (t1 - t0);
+    for (let j = 0; j < 3; j++) out[i * 3 + j] = c0[j] + (c1[j] - c0[j]) * f;
+  }
+  return out;
+})();
+function specImage(spec) {
+  const bin = atob(spec.data), cv = document.createElement("canvas");
+  cv.width = spec.cols; cv.height = spec.rows;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(spec.cols, spec.rows);
+  for (let p = 0; p < spec.cols * spec.rows; p++) { const v = bin.charCodeAt(p); img.data[p * 4] = CMAP[v * 3]; img.data[p * 4 + 1] = CMAP[v * 3 + 1]; img.data[p * 4 + 2] = CMAP[v * 3 + 2]; img.data[p * 4 + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+  return cv.toDataURL();
+}
+
+let inspSeq = 0;
+async function inspector(s, run, ci) {
+  const el = $("#insp"), seq = ++inspSeq;
+  el.style.opacity = ".55";
+  let v;
+  try { v = await api(`/api/sessions/${s.id}/runs/${encodeURIComponent(run.name)}/chirp/${ci}`); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (seq !== inspSeq || !document.body.contains(el)) return;
+  el.style.opacity = "1";
+  drawInspector(el, s, run, ci, v);
+}
+function drawInspector(el, s, run, ci, v) {
+  const idx = run.chirps.findIndex(c => c.i === ci);
+  const color = posHex(s.positions, run.position_cm);
+  const W = chartW(el, () => drawInspector(el, s, run, ci, v)), nw = W < 640;
+  const M = { l: nw ? 46 : 62, r: nw ? 10 : 22 }, laneS = [16, 196], laneW = [212, 292], laneE = [306, 366], H = 400;
+  const X = t => M.l + (W - M.l - M.r) * (t - v.from_ms) / (v.to_ms - v.from_ms);
+  const fy = f => laneS[1] - (laneS[1] - laneS[0]) * f / v.spec.hz;
+  // time grid
+  const unit = nw ? "ms" : "ms after due";
+  let grid = xTicks(W, M, v.from_ms, v.to_ms, X, 90, tt => sgn(tt, 0), laneS[0], laneE[1], H - 14, textW(unit) + 10);
+  grid += `<text x="${W - M.r}" y="${H - 14}" text-anchor="end" style="fill:var(--text-2)">${unit}</text>`;
+  const kHz = [0, 3, 6, 9, 12].map(k => `<text x="${M.l - 8}" y="${fy(k * 1000) + 4}" text-anchor="end">${k}k</text>`).join("");
+  // waveform: min/max columns
+  const wy = a => (laneW[0] + laneW[1]) / 2 - (laneW[1] - laneW[0]) / 2 * a;
+  let wave = "M", wave2 = "";
+  for (let c = 0; c < v.cols; c++) { const xx = M.l + (W - M.l - M.r) * (c + .5) / v.cols; wave += `${xx.toFixed(1)} ${wy(v.wmax[c]).toFixed(1)} L`; }
+  for (let c = v.cols - 1; c >= 0; c--) { const xx = M.l + (W - M.l - M.r) * (c + .5) / v.cols; wave2 += `${xx.toFixed(1)} ${wy(v.wmin[c]).toFixed(1)} L`; }
+  const wavePath = (wave + wave2).replace(/ L$/, " Z");
+  // envelope
+  const ey = a => laneE[1] - (laneE[1] - laneE[0]) * a;
+  let env = `M${M.l} ${laneE[1]}`;
+  for (let c = 0; c < v.cols; c++) env += ` L${(M.l + (W - M.l - M.r) * (c + .5) / v.cols).toFixed(1)} ${ey(v.env[c]).toFixed(1)}`;
+  env += ` L${W - M.r} ${laneE[1]} Z`;
+  // the moments; narrow, the lines go unlabelled: the legend above names them
+  const due = X(0), mic = X(v.at_mic_ms), heard = v.heard_ms == null ? null : X(v.heard_ms);
+  const sw = (t0, dash, col, op) => `<line x1="${X(t0)}" y1="${fy(v.sweep.f0)}" x2="${X(t0 + v.sweep.ms)}" y2="${fy(v.sweep.f1)}" stroke="${col}" stroke-width="2" ${dash ? `stroke-dasharray="${dash}"` : ""} stroke-opacity="${op}"/>`;
+  const vline = (x, col, dash, label, anchor, yl) => `<line x1="${x}" x2="${x}" y1="${laneS[0] - 2}" y2="${laneE[1] + 4}" stroke="${col}" stroke-width="1.5" ${dash ? `stroke-dasharray="${dash}"` : ""}/>`
+    + (nw ? "" : `<text x="${x + (anchor === "end" ? -6 : 6)}" y="${yl}" text-anchor="${anchor}" style="fill:${col};font-weight:600">${label}</text>`);
+  const bandL = heard == null ? null : Math.min(heard, mic), bandW = heard == null ? 0 : Math.abs(mic - heard);
+  const refl = v.reflections_ms.map(r => `<line x1="${X(r)}" x2="${X(r)}" y1="${laneE[0]}" y2="${laneE[1]}" stroke="#d29922" stroke-width="1" stroke-dasharray="2 3"/>`).join("");
+  const big = msu(v.late_ms), bigX = heard == null ? 0 : Math.min(W - M.r - textW(big) * .7, Math.max(M.l + textW(big) * .7, bandL + bandW / 2));
+  const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="the chirp's spectrogram, waveform and matched filter, with the moments it was due and heard">
+    <defs><linearGradient id="eg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".75"/><stop offset="1" stop-color="${color}" stop-opacity=".05"/></linearGradient>
+      <clipPath id="clipS"><rect x="${M.l}" y="${laneS[0]}" width="${W - M.l - M.r}" height="${laneS[1] - laneS[0]}" rx="6"/></clipPath></defs>
+    <image href="${specImage(v.spec)}" x="${M.l}" y="${laneS[0]}" width="${W - M.l - M.r}" height="${laneS[1] - laneS[0]}" preserveAspectRatio="none" clip-path="url(#clipS)" style="image-rendering:auto"/>
+    ${heard != null ? `<rect x="${bandL}" y="${laneS[0]}" width="${bandW}" height="${laneE[1] - laneS[0]}" fill="#5ac8ff" fill-opacity=".07"/>` : ""}
+    ${grid}${kHz}
+    <text x="${M.l - 8}" y="${(laneW[0] + laneW[1]) / 2 + 4}" text-anchor="end">wave</text>
+    <text x="${M.l - 8}" y="${(laneE[0] + laneE[1]) / 2 + 4}" text-anchor="end">match</text>
+    <line class="axis" x1="${M.l}" x2="${W - M.r}" y1="${(laneW[0] + laneW[1]) / 2}" y2="${(laneW[0] + laneW[1]) / 2}"/>
+    <path d="${wavePath}" fill="${color}" fill-opacity=".85"/>
+    <path d="${env}" fill="url(#eg)" stroke="${color}" stroke-width="1.5"/>${refl}
+    ${sw(v.at_mic_ms, "5 5", "#ffffff", .75)}${heard != null ? sw(v.heard_ms, "", "#ffd166", .95) : ""}
+    ${vline(due, "#9ba8b8", "3 4", "due at the speaker", "end", 48)}
+    ${vline(mic, "#e8edf4", "6 4", "expected at the mic", mic > W - 200 ? "end" : "start", 30)}
+    ${heard != null ? vline(heard, "#ffd166", "", "heard", heard < mic ? "end" : "start", 30) : ""}
+    ${heard != null && (bandW > 40 || nw) ? `<text class="halo" x="${bigX}" y="${laneS[1] - 10}" text-anchor="middle" style="fill:#fff;font-size:15px;font-weight:700;stroke:#090c11">${big}</text>` : ""}
+  </svg>`;
+  el.innerHTML = `<div class="insp-head">
+      <button id="prev" ${idx <= 0 ? "disabled" : ""}>←</button><span class="mono">chirp ${ci + 1} <span class="faint">of ${run.chirps.length}</span></span><button id="next" ${idx >= run.chirps.length - 1 ? "disabled" : ""}>→</button>
+      <span class="faint">${cm(run.position_cm)} · run ${run.run}</span><span class="grow"></span>
+      <span class="legend"><span style="--c:#ffd166">heard</span><span style="--c:#e8edf4">expected at the mic</span><span style="--c:#9ba8b8">due at the speaker</span>${v.reflections_ms.length ? `<span style="--c:#d29922">later arrivals</span>` : ""}</span></div>
+    <div class="chart">${svg}</div>
+    <div class="readouts">
+      <div class="ro"><div class="k">late</div><div class="v" style="color:#ffd166">${msu(v.late_ms)}</div></div>
+      <div class="ro"><div class="k">heard</div><div class="v">${msu(v.heard_ms)}</div></div>
+      <div class="ro"><div class="k">flight + mic</div><div class="v">${(v.at_mic_ms * 1000).toFixed(0)} µs</div></div>
+      <div class="ro"><div class="k">match peak</div><div class="v">${v.peak_db == null ? "–" : v.peak_db.toFixed(0) + " dB"}</div></div>
+      <div class="ro"><div class="k">loudest sample</div><div class="v">${v.peak_dbfs.toFixed(1)} dBFS</div></div>
+      <div class="ro"><div class="k">later arrivals</div><div class="v">${v.reflections_ms.length ? v.reflections_ms.map(r => sgn(r - v.heard_ms, 1)).join(" ") + " ms" : "none"}</div></div>
+    </div>`;
+  $("#prev").onclick = () => select(s, run.name, run.chirps[idx - 1].i);
+  $("#next").onclick = () => select(s, run.name, run.chirps[idx + 1].i);
+}
+
+let ovCache = {};
+async function overview(s, run, ci) {
+  const el = $("#c3"), key = s.id + "/" + run.name;
+  el.dataset.run = run.name; $("#rec-run").innerHTML = `${cm(run.position_cm)} · run ${+run.run}`; $("#tie-run").innerHTML = `${cm(run.position_cm)} · run ${+run.run}`;
+  if (!ovCache[key]) { el.innerHTML = `<div class="empty"><span class="spin"></span></div>`; try { ovCache[key] = await api(`/api/sessions/${s.id}/runs/${encodeURIComponent(run.name)}/overview`); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; } }
+  if (!document.body.contains(el)) return;
+  const o = ovCache[key];
+  drawTie($("#c4"), o.tie);
+  markOverview(s, run, ci);
+}
+function markOverview(s, run, ci) {
+  const el = $("#c3"), o = ovCache[s.id + "/" + run.name]; if (!o || !el) return;
+  const W = chartW(el, () => markOverview(s, run, ci)), nw = W < 640;
+  const H = 190, M = { l: nw ? 46 : 62, r: nw ? 10 : 22, t: 34, b: 30 }, color = posHex(s.positions, run.position_cm);
+  const X = t => M.l + (W - M.l - M.r) * t / o.seconds;
+  const Y = d => M.t + (H - M.t - M.b) * (1 - (Math.max(-90, d) + 90) / 90);
+  let area = `M${M.l} ${Y(-90)}`;
+  o.level_dbfs.forEach((d, c) => area += ` L${(M.l + (W - M.l - M.r) * (c + .5) / o.level_dbfs.length).toFixed(1)} ${Y(d).toFixed(1)}`);
+  area += ` L${W - M.r} ${Y(-90)} Z`;
+  let g = xTicks(W, M, 0, o.seconds, X, 70, tt => `${tt}s`, M.t, H - M.b, H - 10);
+  g += [-80, -40, 0].map(d => `<text x="${M.l - 8}" y="${Y(d) + 4}" text-anchor="end">${d}</text>`).join("");
+  const first = o.chirps.length ? o.chirps[0].due_s : 0, lead = "stream before the chirps", leadW = X(first) - M.l - 4;
+  let marks = `<rect x="${M.l}" y="${M.t - 22}" width="${Math.max(0, leadW)}" height="14" rx="4" fill="rgba(255,255,255,.05)"/><text x="${(M.l + X(first)) / 2}" y="${M.t - 11}" text-anchor="middle">${first > 3 ? leadW > textW(lead) + 8 ? lead : leadW > textW("stream") + 8 ? "stream" : "" : ""}</text>`;
+  o.chirps.forEach(c => {
+    const sel = c.i === ci;
+    marks += `<line x1="${X(c.due_s)}" x2="${X(c.due_s)}" y1="${M.t - 4}" y2="${H - M.b}" stroke="#9ba8b8" stroke-opacity="${sel ? .9 : .25}" stroke-dasharray="2 3"/>`
+           + `<line x1="${X(c.heard_s)}" x2="${X(c.heard_s)}" y1="${M.t}" y2="${H - M.b}" stroke="${sel ? "#ffd166" : color}" stroke-width="${sel ? 2.5 : nw ? 1 : 1.5}" stroke-opacity="${sel ? 1 : .8}"/>`
+           + `<rect class="hit" x="${X(c.heard_s) - 7}" y="${M.t - 6}" width="14" height="${H - M.t - M.b + 6}" data-i="${c.i}" data-tip="${esc(`chirp ${c.i + 1} · <b>${msu(c.late_ms)}</b>`)}"/>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="the recording's level over the run with each chirp marked">
+    <defs><linearGradient id="lg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".7"/><stop offset="1" stop-color="${color}" stop-opacity=".04"/></linearGradient></defs>
+    ${g}<path d="${area}" fill="url(#lg)" stroke="${color}" stroke-opacity=".6" stroke-width="1"/>${marks}
+    <text x="${M.l - 8}" y="${M.t - 12}" text-anchor="end">dBFS</text></svg>`;
+  hover(el);
+  $$(".hit", el).forEach(h => h.onclick = () => select(s, run.name, +h.dataset.i));
+}
+function drawTie(el, tie) {
+  const W = chartW(el, () => drawTie(el, tie)), nw = W < 480;
+  const H = nw ? 230 : 270, M = { l: nw ? 46 : 62, r: nw ? 10 : 20, t: 36, b: 40 };
+  const xs = tie.sample.s, us = tie.sample.us, tmax = xs.at(-1) || 1;
+  const hi = Math.max(50, Math.ceil(Math.max(...us) / 25) * 25);
+  const { y, g } = yAxis(W, H, M, 0, hi, "µs", v => v.toFixed(0));
+  const X = t => M.l + (W - M.l - M.r) * t / tmax;
+  let dots = ""; for (let i = 0; i < xs.length; i++) dots += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${y(us[i]).toFixed(1)}" r="1.3" fill="#5ac8ff" fill-opacity=".35"/>`;
+  const xt = xTicks(W, M, 0, tmax, X, 70, tt => `${tt}s`, H - M.b, H - M.b, H - M.b + 20), edge = `the edge: ${sgn(tie.ppm, 2)} ppm`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="the DMA timestamps above the fitted clock line">${g}${xt}${dots}
+    <line x1="${M.l}" x2="${W - M.r}" y1="${y(0)}" y2="${y(0)}" stroke="#ffd166" stroke-width="2"/>
+    <rect x="${W - M.r - textW(edge) - 6}" y="${y(0) - 22}" width="${textW(edge) + 6}" height="18" rx="4" fill="var(--panel)" fill-opacity=".9"/>
+    <text x="${W - M.r - 3}" y="${y(0) - 9}" text-anchor="end" style="fill:#ffd166">${edge}</text></svg>`;
+  $("#tie-note").innerHTML = `Every ALSA timestamp of the run (${tie.stamps.toLocaleString()}) above the fitted line: a stamp is late, never early. 80 % within <b class="mono">${(tie.above_us.p90 - tie.above_us.p10).toFixed(0)} µs</b>; the microphone's clock against the server's <b class="mono">${sgn(tie.ppm, 2)} ppm</b>.`;
+}
+
+/* ---------------- start ---------------- */
+(async () => { try { STATE = await api("/api/state"); } catch { } pill(); go(); poll(); })();
+</script>
+</body>
+</html>

@@ -27,6 +27,10 @@ void      music_close(void);
 /* Silence a freshly opened music output wants before music_queued_us says what is in front of the speaker: 0 where
  * the queue drains as it plays (the Dots' mixer); audio_android.c's player takes AudioTrack's buffer's worth at once */
 long long music_prime_us(void);
+/* What plays before the next frame written: music_queued_us where the backend knows nothing better (the Dots' model
+ * steered onto the mixer's count); audio_android.c from AudioTrack's presentation timestamp, the slots, which
+ * music_queued_us counts and the writer paces itself by, and whatever AudioTrack and the HAL hold behind them */
+long long music_ahead_us(void);
 /* How far the music queue's model was moved since its reference (audio_mixer.c, mixsteer.h: the mixer's own count
  * against the model), for the log; MUSIC_UNSTEERED where nothing steers it (other backends, before the reference) */
 #define MUSIC_UNSTEERED LLONG_MIN

@@ -27,7 +27,7 @@ WORKFLOW = ".github/workflows/release.yml"          # and its release workflow (
 SOURCE = "https://github.com/Gamer92000/"          # the index's OFFICIAL_SOURCE
 SIGN_INDEX, SIGN_REVOKED = b"hassmic plugin index 1\n", b"hassmic plugin revoked 1\n"
 CAPS = ("storage", "files", "state", "log.read", "log.read.full", "net.server", "net.lan", "net.internet", "net.udp", "net.discover",
-        "audio.music", "audio.volume", "call", "wake", "request.audio", "request.text", "ha.entities", "ha.actions", "button")
+        "audio.music", "audio.volume", "call", "wake", "request.audio", "request.text", "ha.entities", "ha.actions", "button", "net.listen", "net.announce", "net.ptp")
 
 
 def tiny_elf():

@@ -20,6 +20,7 @@
  *   ui_test [dir]     also writes the frames named as PPM into dir
  */
 #include "../../src/ui/ui.h"                               /* (the scene's state, to look at) */
+#include "../../src/third_party/qrcodegen/qrcodegen.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -216,6 +217,17 @@ static void hit_mid(int act, int arg, int *x, int *y)
     fprintf(stderr, "no hit %d\n", act); exit(1);
 }
 static int tab_y(int t) { return (int)(76 + (t + 0.5f) * (H - 76) / 5); }   /* the rail, music.c's layout */
+static int tab6_y(int t) { return (int)(76 + (t + 0.5f) * (H - 76) / 6); }  /* (with Party: six) */
+static int count_sent(const char *l) { int n = 0; for (int i = 0; i < nsent; i++) n += !strcmp(sent[i], l); return n; }
+/* the last frame's item that draws this image: where (-1 none) */
+static int image_at(const struct ui_image *im, int *x, int *y)
+{
+    for (int i = 0; i < S->n[S->cur]; i++) {
+        const struct item *it = &S->list[S->cur][i];
+        if (it->kind == K_IMG && it->ref == im) { *x = (int)it->f[0]; *y = (int)it->f[1]; return 0; }
+    }
+    return -1;
+}
 
 int main(int argc, char **argv)
 {
@@ -1030,6 +1042,97 @@ int main(int argc, char **argv)
     msg("ma connecting"); run(600); nsent = 0;
     msg("ma up Music Assistant"); run(1000);
     assert(sent_prefix("ml ") && strstr(sent[nsent - 1], "search 0 re") && !drawn_text("Searching"));
+
+    /* Music Assistant's Party plugin (mass.c's "party"): asked for as the pages open and once a minute while they show;
+     * a sixth tab only while guest access is on, its QR code whole pixels a module as qrcodegen encodes the address,
+     * drawn as made; the screen kept on while it is in front, and not under the drawer or an app */
+    FRESH(); msg("ma up Music Assistant"); nsent = 0; music_show(S, 0); run(300);
+    assert(count_sent("mparty") == 1);
+    run(58000); assert(count_sent("mparty") == 1); run(3000); assert(count_sent("mparty") == 2);
+    nsent = 0; tap(46, tab6_y(5)); run(300); assert(S->m.tab != 5 && !sent_prefix("keep "));   /* (no Party: five tabs) */
+    { static const char *url = "http://192.168.1.10:8095/?join=K7Q2M9XA";
+      char l[200]; snprintf(l, sizeof l, "party %s\tSummer party\t\t1", url); msg(l); run(100);
+      tap(46, tab6_y(5)); run(300);
+      assert(S->m.tab == 5 && music_party_shown(S) && sent_has("keep 1") && count_sent("mparty") == 1);   /* (asked as it opens) */
+      assert(drawn_text("Summer party") && drawn_text("192.168.1.10:8095/?join=K7Q2M9XA") && drawn_text("Scan the code"));
+      ppm("music_party", inc);
+      static uint8_t qr[qrcodegen_BUFFER_LEN_MAX], tmp[qrcodegen_BUFFER_LEN_MAX];
+      assert(qrcodegen_encodeText(url, tmp, qr, qrcodegen_Ecc_LOW, qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true));
+      const struct ui_image *im = &S->m.party_qr; int n = qrcodegen_getSize(qr), k = im->w / (n + 8), ix, iy;
+      assert(im->px && im->w == im->h && im->w == k * (n + 8) && k >= 4 && !image_at(im, &ix, &iy));
+      for (int y = -4; y < n + 4; y++)
+          for (int x = -4; x < n + 4; x++)
+              for (int dy = 0; dy < k; dy += k - 1)               /* (each module's corners: whole pixels, no seam) */
+                  for (int dx = 0; dx < k; dx += k - 1) {
+                      int px = (x + 4) * k + dx, py = (y + 4) * k + dy;
+                      uint32_t want = qrcodegen_getModule(qr, x, y) ? 0xFF000000u : 0xFFFFFFFFu;
+                      assert(im->px[py * im->w + px] == want && (inc[(iy + py) * W + ix + px] | 0xFF000000u) == want);
+                  }
+      int x0 = ix;
+      nsent = 0; run(9000); assert(count_sent("mparty") == 0); run(2000); assert(count_sent("mparty") == 1);   /* 10 s on it */
+      nsent = 0; pull_drawer(); assert(sent_has("keep 0") && !sent_has("keep 1"));
+      FRESH(); msg("ma up Music Assistant"); msg(l); music_show(S, 5); run(300); assert(music_party_shown(S) && sent_has("keep 1"));
+      nsent = 0; scene_top(S, "org.example.app", now); run(100); assert(sent_has("keep 0"));
+      nsent = 0; scene_top(S, UI_HOME_PKG, now); run(100); assert(sent_has("keep 1"));
+      /* the plugin's anti burn-in: code and words change sides every 10 min; off, they stay */
+      image_at(im, &x0, &iy); run(600000); assert(!image_at(&S->m.party_qr, &ix, &iy) && ix != x0);
+      snprintf(l, sizeof l, "party %s\tSummer party\tScan me\t0", url); msg(l); run(100);
+      image_at(&S->m.party_qr, &x0, &iy); run(600000); assert(!image_at(&S->m.party_qr, &ix, &iy) && ix == x0 && drawn_text("Scan me"));
+      /* guest access switched off: the tab gone, Playing, the screen's own timeout; the connection lost: the same */
+      nsent = 0; msg("party-"); run(300); assert(S->m.tab == 0 && !music_party_shown(S) && sent_has("keep 0"));
+      snprintf(l, sizeof l, "party %s\t\t\t1", url); msg(l); run(100); tap(46, tab6_y(5)); run(300); assert(music_party_shown(S));
+      assert(drawn_text("Add your songs"));                     /* (no name: the UI's own words) */
+      nsent = 0; msg("ma connecting"); run(300); assert(S->m.tab == 0 && sent_has("keep 0") && !S->m.party);
+      nsent = 0; run(120000); assert(!count_sent("mparty")); }   /* (not up: not asked) */
+
+    /* the music page as home ("home @music", the Screen page): our screen rests on it; a request brings the face and the
+     * page comes back where it was 15 s after the face is calm; the face's button the same, counted from the last touch;
+     * back from an app: at once; the face chosen again: the face, now */
+    FRESH(); msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0");
+    msg("home @music"); run(300); assert(S->view == V_MUSIC && home_music(S) && !home_app(S)[0]);
+    tap(46, tab6_y(5)); run(300); assert(music_party_shown(S));
+    msg("p+ active-start"); run(300); assert(S->view == V_FACE);
+    msg("p- active-start"); msg("p+ active-end"); run(1000); msg("p- active-end");
+    run(12500); assert(S->view == V_FACE); run(2000); assert(S->view == V_MUSIC && music_party_shown(S) && sent_has("keep 1"));
+    { int x, y; hit_mid(A_M_HOME, -1, &x, &y); tap(x, y); } run(300); assert(S->view == V_FACE);
+    run(10000); tap(W / 2, H / 2); run(10000); assert(S->view == V_FACE); run(6000); assert(S->view == V_MUSIC);
+    scene_top(S, "org.example.app", now); run(500); scene_top(S, UI_HOME_PKG, now); run(100); assert(S->view == V_MUSIC);
+    pull_drawer(); { int x, y; hit_mid(A_DR_FACE, -1, &x, &y); tap(x, y); } run(600); assert(S->view == V_FACE);   /* (the drawer's Face too) */
+    run(16000); assert(S->view == V_MUSIC);
+    msg("home "); run(300); assert(S->view == V_FACE && !home_music(S)); run(20000); assert(S->view == V_FACE);
+    msg("home @music"); run(300); assert(S->view == V_MUSIC);   /* (from the face: no package changed, applied all the same) */
+    FRESH(); msg("home @music"); assert(S->view == V_MUSIC);   /* (at a UI's start: no face first) */
+    /* with "Music on screen" too: the page as home decides, its tab kept (not the auto page's Playing at once) */
+    FRESH(); msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0"); msg("mpage 1");
+    msg("mt Song\tArtist\tAlbum"); msg("mp 1 0 200000 1000"); msg("home @music"); run(300);
+    tap(46, tab6_y(5)); run(300); assert(music_party_shown(S));
+    msg("p+ active-start"); run(300); msg("p- active-start"); run(2000); assert(S->view == V_FACE);
+    run(14000); assert(S->view == V_MUSIC && music_party_shown(S));
+    /* "Clock when idle": the resting page waits as the face does ("front 1"), the clock after its timeout, held until a
+     * touch; the Party tab keeps the screen on instead ("front 0", "keep 1") */
+    FRESH(); msg("home @music"); msg("ck 1 1"); nsent = 0; run(300); assert(S->view == V_MUSIC && S->front_sent == 1);
+    run(59000); assert(S->view == V_MUSIC); run(2000); assert(S->view == V_FACE && S->saver_on);
+    run(120000); assert(S->view == V_FACE && S->saver_on);
+    tap(W / 2, H / 2); run(300); assert(!S->saver_on && S->view == V_FACE); run(16000); assert(S->view == V_MUSIC);
+    msg("ma up Music Assistant"); msg("party http://h/?join=X\t\t\t0"); run(100); tap(46, tab6_y(5)); run(300);
+    assert(music_party_shown(S) && S->front_sent == 0 && sent_has("keep 1")); run(120000); assert(S->view == V_MUSIC && !S->saver_on);
+    /* away from the music page as home: to an app, the face under it and after it; to the face, its own wait for the
+     * clock from then (not the clock at once after a page resting long) */
+    FRESH(); msg("home @music"); run(300); assert(S->view == V_MUSIC);
+    msg("home org.example.app"); run(100); assert(S->view == V_FACE); scene_top(S, "org.example.app", now); run(500);
+    scene_top(S, UI_HOME_PKG, now); run(300); assert(S->view == V_FACE);
+    FRESH(); msg("home @music"); msg("ck 1 1"); run(50000); msg("home "); run(300); assert(S->view == V_FACE && !S->saver_on);
+    run(30000); assert(!S->saver_on); run(35000); assert(S->saver_on);
+    /* the resting page waits only while the face would: a pattern that asks for attention (a call going out) holds it */
+    FRESH(); msg("home @music"); msg("ck 1 1"); run(300); msg("p+ call_outbound_ringing"); run(300);
+    assert(S->front_sent == 0 || S->view == V_FACE);
+    msg("p- call_outbound_ringing"); run(300);
+    /* picked while an app is in front of an Echo not set up: the face, never the page */
+    FRESH(); msg("oobe 1"); scene_top(S, "org.example.app", now); run(300); msg("home @music"); run(300);
+    scene_top(S, UI_HOME_PKG, now); run(300); assert(S->view == V_FACE);
+    /* the setup screen (an Echo not set up, told after the choice): the face's, the page never over it */
+    FRESH(); msg("home @music"); msg("oobe 1"); run(300); assert(S->view == V_FACE && face_setup(S));
+    run(30000); assert(S->view == V_FACE); msg("oobe 0"); run(16000); assert(S->view == V_MUSIC);
 
     /* the words and timers (words.c): a layer of their own, drawn on a change, faded by its alpha */
     {

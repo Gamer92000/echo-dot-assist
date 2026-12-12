@@ -10,8 +10,9 @@ It makes the namespace (unshare), says so (<path>.ns), waits for the shell to ha
 (<path>.link), puts the hosts' addresses on it: 10.250.0.2/24 (a private network; the Echo's side is 10.250.0.1) and
 198.51.100.7/24 (TEST-NET-2, outside the local network, routed by the Echo's side through 10.250.0.2), 10.250.0.3 for a
 server that never answers (the test fills its queue), and then makes
-sockets in there for the test on its asking over the Unix socket <path>: a line "udp <host> <port>" or "tcp <host>
-<port> <backlog>", answered with the socket's descriptor (SCM_RIGHTS), bound (and listening).  The test uses them as
+sockets in there for the test on its asking over the Unix socket <path>: a line "udp <host> <port>", "tcp <host>
+<port> <backlog>" or "tcpc <host> <port>" (a TCP client's: bound, to connect from), answered with the socket's
+descriptor (SCM_RIGHTS), bound (and listening, "tcp").  The test uses them as
 its own; they stay in this namespace.  It ends with the process that started it (PR_SET_PDEATHSIG)."""
 import ctypes, os, signal, socket, subprocess, sys, time
 

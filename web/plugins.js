@@ -480,6 +480,12 @@ function plgUses(p) {
     'Each request\'s words as Home Assistant understood them and its answer, as text (with Wyoming the words only), whether or not Home Assistant shows them as "Last heard" and "Last reply". A "stop" that the Echo acts on itself is not passed on.', null));
   if (has('net.udp') || has('net.discover')) rows.push(infoRow('Its ports', (p.ports || []).length ? `UDP ${(p.ports || []).join(', ')}` : 'None open now',
     'Ports of its own on this Echo, the same at every start. Only devices on your network reach them: the Echo\'s firewall and the socket itself drop what comes from anywhere else, and it sends only to devices on your network.', null));
+  if (has('net.listen')) rows.push(infoRow('Takes connections', (p.tcp_ports || []).length ? `TCP ${(p.tcp_ports || []).join(', ')}: ${plural(p.connections || 0, 'connection')} since hassmic started` : 'Not listening now',
+    'TCP ports of its own on this Echo, the same at every start, that devices on your network connect to (a phone that plays to it, say). Only devices on your network reach them: the Echo\'s firewall drops what comes from anywhere else, and hassmic looks at where each connection comes from before it hands it to the plugin.', null));
+  if (has('net.announce')) rows.push(infoRow('Announces itself', (p.announced || []).length ? p.announced.map((a) => `"${a.name}" (${a.type}, port ${a.port})`).join('; ') : 'Nothing now',
+    'What devices on your network find this Echo as, besides itself: the name and the kind of service are the plugin\'s, the port always one of its own. It ends when the plugin stops.', null));
+  if (has('net.ptp')) rows.push(infoRow('Keeps time (PTP)', (p.ptp_ports || []).length ? `UDP ${(p.ptp_ports || []).join(', ')}` : 'Not now',
+    'The Precision Time Protocol\'s own ports on this Echo, UDP 319 and 320, which keep its clock in step with speakers on your network (AirPlay 2 plays by it). Only devices on your network reach them: the Echo\'s firewall and the socket itself drop what comes from anywhere else, and the plugin sends from them only to devices on your network, to those two ports. One plugin at a time has them.', null));
   for (const pr of p.proposals || []) rows.push(infoRow(`Found ${pr.value}`, `For "${pr.label}". Use it?`,
     'The plugin found this on your network. Nothing is written until you say so here: what a plugin connects to is yours to choose.',
     h('span', {}, h('button', { class: 'small', disabled: !!plgBusy, onclick: () => plgDo('Writing…', () => echo.call('POST', `/api/plugins/${p.id}/propose`, `take ${pr.setting} ${pr.value}`)) }, 'Use it'), ' ',
@@ -618,6 +624,8 @@ const hmbrowse = (() => {
   // what a capability is about (the manifest's names are the Echo's; these are the words people type)
   const CAP_WORDS = { storage: 'keeps data storage', files: 'files models you give it', state: 'state of the echo', 'log.read': 'log', 'log.read.full': 'whole log',
     'net.server': 'network server port', 'net.lan': 'network local lan', 'net.internet': 'internet network cloud', 'net.udp': 'network udp', 'net.discover': 'network discovery mdns',
+    'net.listen': 'network connections server tcp airplay receiver', 'net.announce': 'network announce mdns bonjour zeroconf airplay',
+    'net.ptp': 'network time clock ptp sync airplay',
     'audio.music': 'music player audio', 'audio.volume': 'volume', call: 'calls telephone sip', wake: 'wake word engine microphone listens',
     'request.audio': 'microphone requests audio', 'request.text': 'requests text transcript', 'ha.entities': 'home assistant entities', 'ha.actions': 'home assistant actions' };
   const words = (list) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;

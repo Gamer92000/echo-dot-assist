@@ -191,6 +191,7 @@ class JavaEnv:
         if key == "str.length": return len(a[0])
         if key == "str.idx": return a[0].find(a[1])
         if key == "str.valueO": return self.jstr(a[0])
+        if key == "str.repl": return a[0].replace(a[1], a[2])
         if key == "int.parse": return int(a[0])
         if key == "int.value": return int(a[0])
         if key == "int.intval": return a[0]

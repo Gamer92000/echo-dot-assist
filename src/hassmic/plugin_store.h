@@ -76,6 +76,14 @@ struct ps_reach { int udp, any, nports; unsigned short ports[PS_PORTS]; };
 #define PS_DISCOVER_OWN_FIRST 28928
 #define PS_DISCOVER_OWN_LAST  28999
 #define PS_DISCOVER_KIOSK     2330
+/* docs/plugins.md 4.6: net.listen, a count of TCP ports of its own that devices on the network connect to (the same
+ * range, kept per plugin in state/plugins/<id>/tcp_ports); net.announce, services of its own announced by the Echo's
+ * mDNS responder, each of a type the manifest names on one of its own ports (a net.listen entry for a ._tcp type, a
+ * net.udp entry for a ._udp one) */
+#define PS_LISTEN_MAX   4
+#define PS_ANNOUNCE     4
+#define PS_MDNS_TYPE    26              /* "_" + 1..15 + "._tcp" + NUL, with room */
+struct ps_announce { char type[PS_MDNS_TYPE]; int udp, entry; };
 #define PS_ENTITIES     16
 #define PS_ACTIONS      8
 #define PS_ARGS         4
@@ -124,6 +132,8 @@ struct ps_manifest {
     struct ps_reach inet[PS_NET]; int ninet;    /* net.internet's */
     int udp_ports;                              /* net.udp's count */
     int discover_port; uint32_t discover_group; /* net.discover's port, its group (host order; 0: the broadcast) */
+    int listen_ports;                           /* net.listen's count */
+    struct ps_announce announce[PS_ANNOUNCE]; int nannounce;   /* net.announce's entries, in their order */
     struct ps_entity entities[PS_ENTITIES]; int nentities;     /* ha.entities, in their order */
     struct ps_action actions[PS_ACTIONS]; int nactions;        /* ha.actions */
     struct ps_setting settings[PS_SETTINGS]; int nsettings;
@@ -175,6 +185,13 @@ const char *ps_dir(void);                                   /* state/plugins */
  * every start (a server that keeps its address, a phone's other end).  Lock held.  The count of NEED written into
  * OUT, or -1 when no port is left */
 int  ps_udp_ports(const char *id, int need, unsigned short *out);
+/* ID's TCP ports (net.listen's count), as ps_udp_ports gives the UDP ones: state/plugins/<id>/tcp_ports, a port no other
+ * installed plugin has for TCP.  Lock held.  The count of NEED written into OUT, or -1 */
+int  ps_tcp_ports(const char *id, int need, unsigned short *out);
+/* a service type a plugin may announce (net.announce): "_<name>._tcp" or "._udp", the name 1 to 15 of a-z, 0-9 and -
+ * (a letter in it, no - first, last or twice in a row: RFC 6335), and none of the types the Echo announces itself or
+ * that would pass for one of its own services (ps_mdns_type_ok's list) */
+int  ps_mdns_type_ok(const char *type, char *why, size_t cap);
 /* entity and action names (ha.entities, ha.actions): the manifest's, [a-z0-9_]{1,32} */
 const char *ps_entity_kind(int kind);                       /* "sensor", "switch", ... */
 void ps_lock(void);

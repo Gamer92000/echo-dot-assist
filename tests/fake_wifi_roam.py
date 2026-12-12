@@ -5,7 +5,7 @@ What the Dots showed (2026-11-25) is in the world: Amazon's BSS picker going els
 the target, a Dot 5's extra country column in scan_results, an access point that takes BSS transition queries.  Held:
 nothing while strong; weak for 30 s, then a scan of every channel first, of the network's own channels after; a move only
 to one 8 dB stronger and at least -67 dBm, pinned for the move and unpinned after (also a pin a killed netwatch left); a
-target that refuses left alone; the 802.11v query where the access point offers it, and its move told apart; a network
+target that refuses left alone, each on its own; one that never answers (issue #282): straight back, pinned; the 802.11v query where the access point offers it, and its move told apart; a network
 the owner pinned left alone; the setting off; wifi.sh's lock; a link lost and joined elsewhere recorded; the record
 for the page (wifi.c reads it)."""
 import json, os, shutil, subprocess, sys, tempfile
@@ -172,6 +172,29 @@ def main():
         calls, said = e.until(lambda c, w: "did not take" in w, 30)
         check(f"roam {A}" in calls and "left alone for 20 min" in said, "after them tried again; refused again: left alone twice as long")
         e.edit(lambda w: w.__setitem__("refuse", []))
+        print("--- issue #282: a target whose authentication is never answered: straight back, pinned; each target its own hold")
+        h = Echo(os.path.join(tmp, "h"), world([-60, -75, -62], bssid=B, hang=[A, C]))     # A and C: a repeater's two bands
+        h.look()
+        calls, said = h.until(lambda c, w: "did not take" in w, 12)
+        at = lambda c: next((i for i, x in enumerate(calls) if x == c), -1)
+        check(0 <= at(f"set_network 0 bssid {A}") < at(f"roam {A}") < at(f"set_network 0 bssid {B}") < at(f"roam {B}")
+              < at("set_network 0 bssid any"), "the move that hangs: pinned to the target, then pinned back to where it was and told to go there, unpinned")
+        w = h.get()
+        check(w["bssid"] == B and not w.get("authing") and "bssid" not in w["networks"][0], "back on the old access point, nothing pinned")
+        check(f"back on {B} in " in said and f"{A} left alone for 10 min" in said, "said: back, and the target left alone: " + said)
+        calls, said = h.until(lambda c, w: "did not take" in w, 12)
+        check(f"roam {C}" in calls and f"back on {B}" in said and f"{C} left alone for 10 min" in said,
+              "the other band next (the first one held): back again")
+        calls, said = h.look(50)
+        check(not any(c in (f"roam {A}", f"roam {C}") for c in calls),
+              "neither tried again within their 10 minutes (one hold for all let the first back in after the second's refusal)")
+        calls, said = h.until(lambda c, w: "did not take" in w, 40)      # the scans back off meanwhile: 1, 2, 4, 5 min
+        check(f"roam {A}" in calls and f"{A} left alone for 20 min" in said, "the first again after its 10 minutes; refused again: twice as long: " + said)
+        h.edit(lambda w: w.__setitem__("hang", [A, B, C]))                      # the way back unanswered too
+        calls, said = h.until(lambda c, w: "did not take" in w, 20)
+        check(f"not back on {B} within 10 s either: left to wpa_supplicant" in said and "bssid" not in h.get()["networks"][0],
+              "the way back not answered either: said, unpinned, left to wpa_supplicant")
+        h.close()
         set_sig(e, 2, 50)                                   # a level a driver makes up in a scan (SIGNAL_UNSPEC's 0..100)
         set_sig(e, 0, -90)
         calls, said = e.look(30)

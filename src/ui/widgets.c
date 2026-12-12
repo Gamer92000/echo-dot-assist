@@ -136,6 +136,15 @@ void icon(struct scene *s, int id, int which, float cx, float cy, float r, uint3
         rrect(s, id + 1, cx - 0.75f * r, cy + 0.05f * r, cx + 0.75f * r, cy + 1.2f * r, 0.6f * r, col, 255);
         rrect(s, id + 2, cx - r, cy + 0.85f * r, cx + r, cy + 1.3f * r, 0, bg, 255);
         break;
+    case IC_QR:                                                 /* a QR code's three finders and a few modules (8 ids) */
+        for (int i = 0; i < 3; i++) {
+            float fx = cx + (i == 1 ? 0.35f : -0.85f) * r, fy = cy + (i == 2 ? 0.35f : -0.85f) * r;
+            stroke(s, id + 2 * i, fx, fy, fx + 0.5f * r, fy + 0.5f * r, 0.08f * r, fmaxf(1.4f, 0.13f * r), col, 255);
+            rrect(s, id + 2 * i + 1, fx + 0.17f * r, fy + 0.17f * r, fx + 0.33f * r, fy + 0.33f * r, 0, col, 255);
+        }
+        rrect(s, id + 6, cx + 0.35f * r, cy + 0.35f * r, cx + 0.55f * r, cy + 0.55f * r, 0, col, 255);
+        rrect(s, id + 7, cx + 0.65f * r, cy + 0.65f * r, cx + 0.85f * r, cy + 0.85f * r, 0, col, 255);
+        break;
     case IC_ALBUM: case IC_DISC:
         arc(s, id, cx, cy, 0.7f * r, t, 0, 2 * PI, col, 255);
         rrect(s, id + 1, cx - 0.17f * r, cy - 0.17f * r, cx + 0.17f * r, cy + 0.17f * r, 0.17f * r, col, 255);

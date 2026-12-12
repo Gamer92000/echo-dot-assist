@@ -1,0 +1,6 @@
+{ "id": "testlisten", "name": "Test receiver", "version": 1, "version_name": "0.1", "requires": {"core": 1, "net.listen": 1, "net.announce": 1},
+  "author": "hassmic's tests", "description": "Takes connections from devices on your network and announces itself.", "license": "MIT",
+  "memory_mb": 16, "threads": 2,
+  "capabilities": { "net.listen": 1, "net.announce": [ { "type": "_hmtest._tcp", "listen": 0 } ] },
+  "settings": [
+    { "name": "name", "label": "Name", "type": "text", "default": "Echo test" } ] }

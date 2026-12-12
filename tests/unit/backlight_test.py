@@ -33,14 +33,14 @@ delete) rm -f "$f"
 esac
 '''
 
-# cmd uimode night [auto|no|yes] (Android 9); $T/cmd-unsupported mimics Android 7 (no night subcommand); $T/cmd-fail mimics a failed call
+# cmd uimode night [no|yes] (Android 9); $T/cmd-unsupported mimics Android 7 (no night subcommand); $T/cmd-fail mimics a failed call
 CMD = r'''#!/bin/sh
 echo "$*" >> "$T/cmd-calls"
 [ "$1 $2" = "uimode night" ] || exit 1
 [ -f "$T/cmd-unsupported" ] && { echo "Unknown command: night"; exit 1; }
 [ -f "$T/cmd-fail" ] && exit 1
 case "$3" in
-auto) n=0;; no) n=1;; yes) n=2;;
+no) n=1;; yes) n=2;;
 *) exit 1;;
 esac
 printf '%s\n' "$n" > "$T/store/secure_ui_night_mode"
@@ -265,7 +265,19 @@ with tempfile.TemporaryDirectory() as tmp:
     st, calls, saved, out = run(tmp, "", TLOOP.replace("$1", ":"), STOCK)
     check("android theme unset: Android left alone", "ui_night_mode" not in st and cmd_calls(tmp) == []
           and not any("ui_night_mode" in c for c in calls) and "secure ui_night_mode" not in saved, (st, calls, cmd_calls(tmp)))
-    for val, arg, num in (("auto", "auto", "0"), ("light", "no", "1"), ("dark", "yes", "2")):
+    st, calls, saved, out = run(tmp, "android_theme=default\n", TLOOP.replace("$1", ":"), STOCK,
+                                secure_stock={"ui_night_mode": "2"})
+    check("android theme default (Android's own): existing Android dark mode left untouched",
+          st.get("ui_night_mode") == "2" and cmd_calls(tmp) == []
+          and not any("ui_night_mode" in c for c in calls) and "secure ui_night_mode" not in saved,
+          (st, calls, cmd_calls(tmp), saved))
+    st, calls, saved, out = run(tmp, "android_theme=auto\n", TLOOP.replace("$1", ":"), STOCK,
+                                secure_stock={"ui_night_mode": "2"})
+    check("android theme auto ignored: Android left untouched",
+          st.get("ui_night_mode") == "2" and cmd_calls(tmp) == []
+          and not any("ui_night_mode" in c for c in calls) and "secure ui_night_mode" not in saved,
+          (st, calls, cmd_calls(tmp), saved))
+    for val, arg, num in (("light", "no", "1"), ("dark", "yes", "2")):
         st, calls, saved, out = run(tmp, f"android_theme={val}\n", TLOOP.replace("$1", ":"), STOCK)
         check(f"android theme {val}: applied via cmd uimode night {arg}",
               st.get("ui_night_mode") == num and cmd_calls(tmp) == [f"uimode night {arg}"]
@@ -305,6 +317,11 @@ with tempfile.TemporaryDirectory() as tmp:
           st.get("ui_night_mode") == "2" and cmd_calls(tmp) == ["uimode night no", "uimode night yes"]
           and saved.count("secure ui_night_mode") == 1 and "android theme: light" in out and "android theme: dark" in out,
           (st, cmd_calls(tmp), saved, out))
+    st, calls, saved, out = run(tmp, "android_theme=dark\n",
+                                TLOOP.replace("$1", "echo android_theme=default >> $T/hassmic/state/config"), STOCK)
+    check("android theme switched back to default: leaves Android untouched",
+          st.get("ui_night_mode") == "2" and cmd_calls(tmp) == ["uimode night yes"]
+          and out.count("android theme:") == 1, (st, cmd_calls(tmp), out))
     st, _, _, out = run(tmp, "android_theme=dark\n",
                         TLOOP.replace("$1", "touch $T/hassmic/state/android-theme-request"), STOCK,
                         secure_stock={"ui_night_mode": "2"},

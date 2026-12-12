@@ -190,6 +190,34 @@ static void m_writable(void *c, int fd) { static int16_t z[960]; (void)c; m_writ
 static void m_cmd(void *c, int cmd, int why) { (void)c; fprintf(stderr, "cmd %d why %d\n", cmd, why); if (cmd == HM_MCMD_PAUSE) { m_paused = 1; hm_music_state(HM_MUSIC_PAUSED, "t", "a"); } }
 static void m_stop(void *c) { (void)c; fprintf(stderr, "writes %d, while paused %d\n", m_writes, m_paused_writes); }
 
+/* net.listen, net.announce: a port, its announcement, a connection handed over, the announcement withdrawn */
+static void n_tick(void *c)
+{
+    static int n; int why = 0, port = 0, r; static const char *const txt[33] = { "tp=UDP", "am=Echo", "a=1", "b=1", "c=1", "d=1", "e=1", "f=1", "g=1", "h=1", "i=1",
+        "j=1", "k=1", "l=1", "m=1", "n=1", "o=1", "p=1", "q=1", "r=1", "s=1", "t=1", "u=1", "v=1", "w=1", "x=1", "y=1", "z=1", "aa=1", "ab=1", "ac=1", "ad=1", "ae=1" }; (void)c;
+    if (n++) return;
+    r = hm_listen(0, &port, &why); fprintf(stderr, "listen -> %d port %d (%d)\n", r, port, why);
+    r = hm_announce(0, "Kitchen", txt, 2, &why); fprintf(stderr, "announce -> %d (%d)\n", r, why);
+    r = hm_announce(0, "Kitchen", txt, 33, &why); fprintf(stderr, "announce 33 -> %d (%d)\n", r, why);
+}
+static void n_accepted(void *c, int entry, int fd, uint32_t address, int port)
+{
+    (void)c; fprintf(stderr, "accepted %d from %08x:%d\n", entry, (unsigned)address, port);
+    if (write(fd, "hi", 2) != 2) fprintf(stderr, "write failed\n");
+    close(fd); fprintf(stderr, "withdraw -> %d\n", hm_withdraw(0));
+}
+
+/* net.ptp: the socket on 319, a datagram out of it to 320, one too long refused by the client */
+static void t_tick(void *c)
+{
+    static int n; int why = 0, fd, r; static char big[1473]; (void)c;
+    if (n++) return;
+    fd = hm_ptp_open(HM_PTP_EVENT_PORT, &why); fprintf(stderr, "ptp open -> %s (%d)\n", fd >= 0 ? "fd" : "-1", why);
+    if (fd >= 0) { if (write(fd, "x", 1) != 1) fprintf(stderr, "write failed\n"); close(fd); }
+    r = hm_ptp_send(HM_PTP_EVENT_PORT, 0xc0a80107u, HM_PTP_GENERAL_PORT, "announce", 8, &why); fprintf(stderr, "ptp send -> %d (%d)\n", r, why);
+    r = hm_ptp_send(HM_PTP_EVENT_PORT, 0xc0a80107u, HM_PTP_GENERAL_PORT, big, sizeof big, &why); fprintf(stderr, "ptp send 1473 -> %d (%d)\n", r, why);
+}
+
 /* call: a call going out with the action's token, live, the room's frames echoed back, ended by hassmic */
 static int c_frames;
 static void c_action(void *c, const char *name, int from, const struct hm_arg *a, int n)
@@ -443,6 +471,55 @@ int main(void)
       CHECK(strstr(errs, "music -> fd (0)") && strstr(errs, "udp -> fd handle 3 port 28941 (0)") && strstr(errs, "cmd 1 why 1"), "hm_music_open and hm_udp_open: their descriptors, the handle and the port");
       CHECK(strstr(errs, "bad state -> -1, bad kind -> -1 (3)") != NULL, "a MUSIC_STATE and a UDP_OPEN with values their enums do not have: refused by the client (BAD), not sent");
       CHECK(strstr(errs, "while paused 0\n") != NULL, "paused: the writable callback is not called, though the stream takes more"); if (fails) printf("     (%s)\n", errs); }
+
+    /* LISTEN's answer is LISTENING (the port), ANNOUNCE carries its name and items, ACCEPTED brings the connection's
+     * socket to the accepted callback, WITHDRAW names the entry */
+    { static const struct hm_callbacks cb = { .tick = n_tick, .accepted = n_accepted };
+      int cs[2], t; struct pm_announce am; struct pm_announce_txt it; char name[64] = "", items[200] = ""; size_t il = 0;
+      p = plugin(&cb, PM_CAPBIT(PM_CAP_NET_LISTEN) | PM_CAPBIT(PM_CAP_NET_ANNOUNCE), &s, &e);
+      next(s, 5000, &h, &body, &bl);                                   /* READY */
+      CHECK(next(s, 5000, &h, &body, &bl) == PM_LISTEN, "the tick's LISTEN");
+      { struct pm_listening o = { 0, 28940 }; pm_winit(&w, b, sizeof b); pm_put_listening(&w, h.id, &o); sendw(s, &w); }
+      t = next(s, 5000, &h, &body, &bl);
+      if (t == PM_ANNOUNCE && !pm_get_announce(body, bl, &am)) { pm_cstr(name, sizeof name, am.name); while (pm_next_announce_txt(&am.txt, &it)) il += (size_t)snprintf(items + il, sizeof items - il, "%.*s;", (int)it.item.n, (const char *)it.item.s); }
+      CHECK(t == PM_ANNOUNCE && am.entry == 0 && !strcmp(name, "Kitchen") && !strcmp(items, "tp=UDP;am=Echo;"), "ANNOUNCE: the entry, the name and the TXT items in order");
+      pm_winit(&w, b, sizeof b); pm_put_ok(&w, h.id); sendw(s, &w);
+      socketpair(AF_UNIX, SOCK_STREAM, 0, cs);
+      { union { struct cmsghdr c; char x[CMSG_SPACE(sizeof(int))]; } u; struct iovec iov; struct msghdr mh = { 0 }; struct pm_accepted a = { 0, 0xc0a80105u, 50123 };
+        pm_winit(&w, b, sizeof b); pm_put_accepted(&w, 0, &a); iov.iov_base = w.b; iov.iov_len = (size_t)pm_wlen(&w);
+        mh.msg_iov = &iov; mh.msg_iovlen = 1; mh.msg_control = u.x; mh.msg_controllen = sizeof u.x;
+        u.c.cmsg_level = SOL_SOCKET; u.c.cmsg_type = SCM_RIGHTS; u.c.cmsg_len = CMSG_LEN(sizeof(int)); memcpy(CMSG_DATA(&u.c), &cs[1], sizeof(int));
+        sendmsg(s, &mh, 0); close(cs[1]); }
+      t = next(s, 5000, &h, &body, &bl);
+      { struct pm_withdraw wd = { 9 }; CHECK(t == PM_WITHDRAW && !pm_get_withdraw(body, bl, &wd) && wd.entry == 0, "the callback's WITHDRAW"); }
+      pm_winit(&w, b, sizeof b); pm_put_ok(&w, h.id); sendw(s, &w);
+      { char got[4] = ""; struct pollfd pf = { cs[0], POLLIN, 0 }; poll(&pf, 1, 2000); CHECK(recv(cs[0], got, sizeof got, MSG_DONTWAIT) == 2 && !memcmp(got, "hi", 2), "the connection's socket reaches the accepted callback, the plugin's to write to"); }
+      stop_and_wait(s, p, 3000, NULL); read_errs(e); close(s); close(e); close(cs[0]);
+      CHECK(strstr(errs, "listen -> 0 port 28940 (0)") && strstr(errs, "announce -> 0 (0)") && strstr(errs, "accepted 0 from c0a80105:50123") && strstr(errs, "withdraw -> 0"),
+            "hm_listen: the port; hm_announce: OK; accepted: entry, address, port; hm_withdraw: OK");
+      CHECK(strstr(errs, "announce 33 -> -1") != NULL, "33 TXT items: refused by the client, not sent"); if (fails) printf("     (%s)\n", errs); }
+
+    /* PTP_OPEN names the port, PTP_OPENED brings the socket, PTP_SEND carries from, address, port and data */
+    { static const struct hm_callbacks cb = { .tick = t_tick };
+      int ds[2], t; struct pm_ptp_open po = { 0 }; struct pm_ptp_send ps; char got[4] = "";
+      p = plugin(&cb, PM_CAPBIT(PM_CAP_NET_PTP), &s, &e);
+      next(s, 5000, &h, &body, &bl);                                   /* READY */
+      t = next(s, 5000, &h, &body, &bl);
+      CHECK(t == PM_PTP_OPEN && !pm_get_ptp_open(body, bl, &po) && po.port == 319, "the tick's PTP_OPEN: port 319");
+      socketpair(AF_UNIX, SOCK_DGRAM, 0, ds);
+      { union { struct cmsghdr c; char x[CMSG_SPACE(sizeof(int))]; } u; struct iovec iov; struct msghdr mh = { 0 }; struct pm_ptp_opened o = { 319 };
+        pm_winit(&w, b, sizeof b); pm_put_ptp_opened(&w, h.id, &o); iov.iov_base = w.b; iov.iov_len = (size_t)pm_wlen(&w);
+        mh.msg_iov = &iov; mh.msg_iovlen = 1; mh.msg_control = u.x; mh.msg_controllen = sizeof u.x;
+        u.c.cmsg_level = SOL_SOCKET; u.c.cmsg_type = SCM_RIGHTS; u.c.cmsg_len = CMSG_LEN(sizeof(int)); memcpy(CMSG_DATA(&u.c), &ds[1], sizeof(int));
+        sendmsg(s, &mh, 0); close(ds[1]); }
+      t = next(s, 5000, &h, &body, &bl);
+      CHECK(t == PM_PTP_SEND && !pm_get_ptp_send(body, bl, &ps) && ps.from == 319 && ps.address == 0xc0a80107u && ps.port == 320 && ps.data.n == 8 && !memcmp(ps.data.s, "announce", 8),
+            "PTP_SEND: from, address, port and the datagram");
+      pm_winit(&w, b, sizeof b); pm_put_ok(&w, h.id); sendw(s, &w);
+      { struct pollfd pf = { ds[0], POLLIN, 0 }; poll(&pf, 1, 2000); CHECK(recv(ds[0], got, sizeof got, MSG_DONTWAIT) == 1 && got[0] == 'x', "the socket of PTP_OPENED is the plugin's"); }
+      stop_and_wait(s, p, 3000, NULL); read_errs(e); close(s); close(e); close(ds[0]);
+      CHECK(strstr(errs, "ptp open -> fd (0)") && strstr(errs, "ptp send -> 0 (0)"), "hm_ptp_open: the descriptor; hm_ptp_send: OK");
+      CHECK(strstr(errs, "ptp send 1473 -> -1 (3)") != NULL, "a datagram over 1472 bytes: refused by the client (BAD), not sent"); if (fails) printf("     (%s)\n", errs); }
 
     /* the action's token reaches the callback (hm_action_token), CALL_OUT carries it, CALL_LIVE's OK brings the
      * audio socket, the loop hands the room's frames to call_audio, hm_call_audio sends; CALL_HANGUP closes it */

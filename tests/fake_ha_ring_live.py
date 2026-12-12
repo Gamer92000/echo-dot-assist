@@ -281,10 +281,11 @@ async def main():
         for _ in range(int(2.4 / 0.02)):
             await asyncio.sleep(0.02); vals.append(bright5())
         lo, hi = min(vals), max(vals)
-        # 0x90, not more: sampled every 20 ms (later under load) the bloom's top is often missed by a step or two
-        # (9F of the B9 it reaches, tests/run.py -j 6)
+        # 0x80, not more: the bloom's top as sampled depends on where the frames (every 33 ms) fall against the beat,
+        # 89 to B9, and at 120 bpm (15 frames a beat) that phase hardly moves within a run, so one run sees 8E at every
+        # kick (CI, alone too); the kicks are counted at 0x80 anyway
         flashes = 1 + sum(1 for a, b in zip(vals, vals[1:]) if b >= 0x80 and a < 0x80)
-        check(hi >= 0x90 and lo <= 0x40 and 4 <= flashes <= 6, f"  the kick plays: it pumps with it (between {lo:02X} and {hi:02X}, {flashes} kicks in 2.4 s at 120 bpm)")
+        check(hi >= 0x80 and lo <= 0x40 and 4 <= flashes <= 6, f"  the kick plays: it pumps with it (between {lo:02X} and {hi:02X}, {flashes} kicks in 2.4 s at 120 bpm)")
         httpd.shutdown()
         await asyncio.sleep(2.5)
         c.light_command(ring.key, effect="None", rgb=(1.0, 0.5, 0.0), transition_length=0.0)
@@ -303,7 +304,8 @@ async def main():
         await c.execute_service(svc["light_ring_frame"], {"colors": ["ffffff"], "brightness": 128, "timeout": 1})
         await until(lambda: pixels(read())[11] == "373737")
         check(pixels(read())[11] == "373737", "a frame at brightness 128: (128/255)^2.2 x 255 x 0.993 = 37")
-        await until(lambda: read() == DARK, 3)
+        # both: hassmic tells Home Assistant before it writes the dark frame, but the state reaches this loop later
+        await until(lambda: read() == DARK and not last(lights[0].key, LightState).state, 3)
         check(read() == DARK and not last(lights[0].key, LightState).state, "  its timeout: dark, the light off")
         await c.execute_service(svc["light_ring_frame"], {"colors": ["ff0000"], "brightness": 255, "timeout": 0})
         await until(lambda: read() != DARK)

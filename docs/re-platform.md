@@ -303,7 +303,10 @@ ace mw buttonmanager get_button_number
 - `healthcheck` (`init.mt8516.rc:442`) is a boot-time oneshot gated by `/proc/idme/dev_flags`; it checks the A/B slot, not Alexa.
 - `perfrecoveryd` (`system/etc/perfrecoveryd/perfrecoveryd_config.json`): reboots only on critical memory pressure after
   ≥ 7 days uptime and 15 min idle; kills named processes over a memory limit (`perfrecoveryd_memory_guardrail.json`).
-  It does not care whether PuffinApp exists. Our daemon is not in its list, so it has no limit.
+  It does not care whether PuffinApp exists. Our daemon is not in its list, so it has no limit.  The Dots' list is
+  Alexa's daemons and `wifisvc`, all stopped by us; on the Echo Input it named `system_server` with a limit a satellite's
+  is always over, so it is stopped there and on the Shows, whose lists name system_server too (`MEMGUARD_SERVICES`,
+  docs/re-cupcake.md).
 - Power: `system/etc/pwrsvc_config.json` has `"autosleep_forbidden": true`, and low-power mode is only switched on when
   PuffinApp sets `com.amazon.puffin.LPM_ELIGIBLE=1` (`system/etc/init/pwrsvcd.rc:24`). Without PuffinApp the device never autosleeps.
 - PuffinApp start chain: boot animation `anim_start_phase2` ends → `ledcontroller` sets

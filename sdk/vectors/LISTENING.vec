@@ -1,0 +1,24 @@
+# LISTENING: a sample and its packet, made by tools/mkplugmsg.py from sdk/messages.def (sdk/PROTOCOL.md, Test vectors)
+message LISTENING 131
+id 65667
+entry u8 174
+port u16 61392
+packet 8300000083000100aed0ef
+case empty
+id 65667
+entry u8 0
+port u16 0
+packet 8300000083000100000000
+case long
+id 65667
+entry u8 255
+port u16 65535
+packet 8300000083000100ffffff
+case full
+id 65667
+entry u8 1
+port u16 1
+packet 8300000083000100010100
+refuse short 83000000830001
+refuse truncated 8300000083000100aed0
+refuse trailing 8300000083000100aed0ef00

@@ -1,0 +1,50 @@
+# Once a month: is there a newer ESPHome release for hassmic to name (src/hassmic/esphome_api.h), or one that changed
+# the protocol and wants a look?  tools/esphome-version.py decides; while it says so (exit 3) one issue labelled
+# `tracking` (no triage automation) holds its words, edited in place, never a second.  Nothing is committed from here:
+# the maintainer runs the tool's --write, --to or --looked (DEVELOPMENT.md "ESPHome version").
+# Its texts come from ESPHome's tags and api.proto: read from a file by gh, never put into a command here.
+name: esphome-version
+
+on:
+  schedule:
+    - cron: '41 5 4 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: esphome-version
+  cancel-in-progress: false
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.repository.fork }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          sparse-checkout: |
+            tools/esphome-version.py
+            src/hassmic/esphome_api.h
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Look at ESPHome's releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          report="$RUNNER_TEMP/report.md"
+          rc=0
+          python3 tools/esphome-version.py --report "$report" || rc=$?
+          [ "$rc" = 0 ] && exit 0
+          [ "$rc" = 3 ] || exit "$rc"
+          title='ESPHome protocol: a newer release to look at'
+          n=$(gh issue list --state open --label tracking --limit 100 --json number,title \
+                --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$n" ]; then
+            gh issue edit "$n" --body-file "$report"
+          else
+            gh issue create --title "$title" --label tracking --body-file "$report"
+          fi

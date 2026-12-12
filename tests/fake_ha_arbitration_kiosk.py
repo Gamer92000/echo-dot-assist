@@ -7,6 +7,9 @@ from arbecho import KIOSK, BCAST, Echo, HA, check, until, start, run
 
 key = os.urandom(32)
 a, b = Echo("Echo Kitchen", 16961, 500, net=(2, key)), Echo("Echo Living Room", 16962, 900, net=(2, key))
+# a stand-in front end on the kitchen Echo: read for the talker's beam in Kiosk mode too (issue #22).  Its 699
+# (1000 * log10(1000001 / 200000)) stays under the living room's 900 back in our own mode, at the end
+a.env["HASSMIC_FAKE_AFE"] = "100:1000000:200000"
 
 
 async def main():
@@ -34,10 +37,13 @@ async def main():
           and "arbitration_mode=kiosk" in open(os.path.join(a.state, "config")).read().split(),
           "Kiosk Satellite mode on both: port open, the other Echo's beacon says so, in state/config for the firewall")
     await asyncio.sleep(0.5); heard()
-    na, nb = len(a.starts), len(b.starts)
+    na, nb, at = len(a.starts), len(b.starts), len(a.text())
     a.wake(); b.wake(); t0 = time.monotonic()
     await asyncio.sleep(2)
     check(len(b.starts) == nb + 1 and len(a.starts) == na, f"the louder one (9 dB over 5) answers alone: {len(a.starts) - na} / {len(b.starts) - nb}")
+    t = a.text()[at:]
+    check(0 <= t.find("front end: voice energy") < t.find("front end: stream stopped"),
+          "the front end read for the talker's beam (issue #22), its utterance state ended once the round was lost")
     check(b.starts and 0.38 < b.starts[-1] - t0 < 1.0, f"after the 400 ms window: {b.starts[-1] - t0 if b.starts else -1:.2f} s")
     claims = [json.loads(x) for x in heard()]
     by = {}

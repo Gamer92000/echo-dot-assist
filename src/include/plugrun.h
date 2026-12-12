@@ -9,7 +9,9 @@
 #include <stdint.h>
 
 /* 2: PLUGRUN_USAGE and PLUGRUN_USED.  3: SPAWN's d, its flags (PLUGRUN_SPAWN_DEVELOP), which a launcher before
- * reads nothing of (a plugin with the development flag starts without it there, said in the log).  A version
+ * reads nothing of (a plugin with the development flag starts without it there, said in the log).  4: PLUGRUN_PTP
+ * and PLUGRUN_PTP_SOCKET (hassmic asks only a launcher of 4: under an older one net.ptp's PTP_OPEN answers FAILED
+ * where hassmic cannot bind the port itself).  A version
  * otherwise only ever adds messages.  Launcher and hassmic come in one bundle
  * and main.sh starts both from one folder, so the two differ only when one was pushed by hand:
  *  - an older launcher (1) under this hassmic: plugins run; hassmic never sends it PLUGRUN_USAGE (an unknown type
@@ -17,7 +19,7 @@
  *  - this launcher under a hassmic of version 1: that hassmic takes only its own version in READY and runs no
  *    plugin ("the plugins' launcher did not answer"); a wake word engine's plugin counts as missing there, and
  *    Amazon's wake word listens. */
-#define PLUGRUN_VERSION 3
+#define PLUGRUN_VERSION 4
 #define PLUGRUN_SLOTS   8               /* users 6900..6907, one per slot */
 #define PLUGRUN_UID     6900
 #define PLUGRUN_FD_ENV  "HASSMIC_PLUGIN_FD"
@@ -45,6 +47,16 @@ enum {
     PLUGRUN_USED,           /* launcher -> hassmic: slot, a = pid (0: nothing runs in the slot), b = its CPU time so
                              * far in ms, user and system, all threads living and gone (/proc/<pid>/stat), c = the
                              * launcher's CLOCK_MONOTONIC in ms at that reading, both modulo 2^32; d = 1 read, 0 not */
+    /* net.ptp (docs/plugins.md 4.6 "As built", net.ptp): PTP's own ports, UDP 319 and 320, are below 1024, and hassmic
+     * (a user, its real group not its effective one: runas -r, which makes the kernel drop an ambient capability at
+     * the exec) may not bind them.  Root's launcher binds the one asked for, a UDP socket on every address in
+     * hassmic's SELinux context (a plugin's domain may use hassmic's sockets only), and hands it over; hassmic keeps
+     * it, filters it to the local network and gives the plugin a copy.  Those two ports and nothing else: a port is
+     * not hassmic's word, only which of the two */
+    PLUGRUN_PTP,            /* hassmic -> launcher (version 4): slot 0, a = 0 for 319, 1 for 320, c = a number of
+                             * hassmic's; no descriptors */
+    PLUGRUN_PTP_SOCKET,     /* launcher -> hassmic: slot 0, a and c = as asked, b = errno (0: the socket comes with it;
+                             * EACCES-like where hassmic's SELinux label could not be set: no socket in another) */
 };
 enum { PLUGRUN_DOMAIN_NONE, PLUGRUN_DOMAIN_HASSMIC, PLUGRUN_DOMAIN_PLUGIN };   /* stays in su / u:r:hassmic:s0 / u:r:hassmic_plugin:s0 */
 enum { PLUGRUN_CPU_ORDINARY, PLUGRUN_CPU_WAKE };    /* the plugins' shared group / a group of its own, a thread's full weight */
@@ -53,6 +65,8 @@ enum { PLUGRUN_CPU_ORDINARY, PLUGRUN_CPU_WAKE };    /* the plugins' shared group
  * It widens nothing: the call is not made either way, and a plugin that catches SIGSYS gets what EPERM gives (the
  * calls above 386 still answer ENOSYS: musl's and Go's fallbacks).  The owner's, per plugin, on its card */
 #define PLUGRUN_SPAWN_DEVELOP 1
+#define PLUGRUN_PTP_EVENT   319         /* sdk/messages.def PTP_EVENT_PORT, PTP_GENERAL_PORT */
+#define PLUGRUN_PTP_GENERAL 320
 
 struct plugrun_msg { uint32_t type, slot, a, b, c, d; };
 

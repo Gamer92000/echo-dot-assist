@@ -15,6 +15,8 @@ What protects an Echo running hassmic, and where that ends. Nobody has audited a
 
 **Kiosk Satellite**, where you install it, is an app you trust like adb. Its update helper runs the app's own code as the shell user, every few minutes, so the app and each update of it can do what an adb shell can, `pm grant` included. It also gets storage and location without asking. The "microphone" and "camera" switches are Android's permissions, no wall against the app itself. Setup and `scripts/kiosk-install.sh` check who signed the APK against a pinned certificate on the PC, before it reaches the Echo; a copy you install by hand and the app's own updates are not checked by this project. The helper's provider is exported with no manifest permission, so another app on the Echo might reach it: install nothing else you do not trust. Ports 2324 and 6053 are open only while the app is installed, its DLNA renderer's only while you switch that on and the renderer listens. Its page on 2324 asks for a login once the app's remote admin password is set (seen on 2026.10.45): set one. Beyond that its pages are the app's own, and this project has not reviewed them.
 
+**The clock** comes from Home Assistant, over its encrypted link. With **Time from the internet** on (System page, off by default) an NTP server sets it while Home Assistant has not since the Echo started: hassmic sends one question at a time to the server you name (pool.ntp.org by default) and takes an answer only from that address, to the 64 random bits it asked with, from a synchronised server, and no earlier than 2026. NTP has no signature, so someone on the network path to the server can set the clock to a time of their choosing, and with it which certificates count as valid: one that expired, or one not valid yet. That matters only together with a certificate's key they hold; updates and plugins are signature-checked whatever the clock says. The plugin index's serials go by Home Assistant's time alone. Home Assistant's time replaces an NTP time whenever it comes, and root takes no NTP time after it.
+
 Put the Echo on a network without internet as a second layer.
 
 ## Links
@@ -164,7 +166,7 @@ take at most 3 MB of the partition, and root checks the room before it writes.
 ## adb
 
 A root shell without authentication: the unlock turns adbd's key check off. Over Wi-Fi it is closed: adbd runs without
-its network listener and the firewall drops port 5555. The [ways to open it](GUIDE.md#adb-over-wi-fi) need an
+its network listener and the firewall drops port 5555. The [ways to open it](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#adb-over-wi-fi) need an
 approved browser plus a press of the action button for that one request, a fresh challenge signed with your update key
 (a recorded exchange does not work twice), or `ADB_WIFI=1` in root's `hassmic.conf`.
 
@@ -405,6 +407,32 @@ someone else's native code on the Echo, so what holds it matters:
     Echo's own, first in INPUT (chain `hassmic_self`, the addresses read again every 5 s: for up to 5 s after a new
     lease a broadcast to a port of Amazon's or avahi's could still come back; until 2026-11-21 the first address of
     wlan0 only, so a second one's broadcast came back past it).
+  - `net.listen` (2026-12-08, issue #206): up to four TCP ports of its own in 28940-28999 that devices connect to.
+    hassmic listens and accepts (the plugin's seccomp filter has no `accept`; its user still owns no socket) and hands
+    each connection over, keeping no copy. Inbound only from private and link-local addresses that are not the
+    Echo's own, three times: the firewall's chain `hassmic_in`, jumped to for TCP as for UDP (a SYN from outside is
+    never answered); the listener's socket filter, inherited by each connection, where the kernel takes one (a PC's
+    Linux 7.3 refuses it on TCP without `CAP_NET_ADMIN`; the Echos' kernels are not known to, not tried there); and
+    hassmic's look at each connection's source before the plugin gets it (else closed). Ten connections a second.
+    What a connected device sends, the plugin reads, and what it chooses to send goes to that device: so beside
+    `request.audio` it asks for the second press, as every way to the network does.
+  - `net.ptp` (2026-12-08, issue #206: AirPlay 2's clock): PTP's own ports, UDP 319 and 320, as sockets root binds
+    and hassmic hands over. hassmic has no right to ports below 1024; root's plugin launcher binds one of those two
+    when hassmic asks (`PLUGRUN_PTP`: which of the two is all hassmic says, never a port), in hassmic's SELinux
+    context, and passes the socket; a hassmic taken over gets those two ports out of root and nothing more. Inbound only
+    from private and link-local sources, twice: the firewall jumps UDP 319:320 to `hassmic_in` and accepts only what
+    returns (no stock rule admits a port below 16384), and the socket's locked filter. The plugin sends only through
+    hassmic (`PTP_SEND`: its seccomp filter has no `sendto` with an address), out of those two sockets, to a device on
+    the network at its 319 or 320, twenty datagrams a second. One plugin at a time has the ports. Beside
+    `request.audio` the second press, as every way to the network.
+  - `net.announce` (2026-12-08): mDNS announcements (avahi's service files, which hassmic writes; one a plugin's
+    entry) of the types its manifest names, each on one of its own ports and on no other, with a name and TXT record
+    of its choosing (every character written as XML text: it cannot add a service of its own making to the file).
+    Never a type the Echo or Home Assistant announces or that would pass for one (`_esphomelib._tcp`,
+    `_home-assistant._tcp`, `_sendspin._tcp`, Music Assistant's `_mass._tcp`, Thread's, adb's and the rest: Home Assistant, Music Assistant and the
+    companion apps connect to, and sign in to, what they find). Not closed: a name of its choosing may say what it
+    likes ("Living room TV"), and a device that trusts names more than the owner does may connect to it; the card shows
+    what it announces now. Five at once, then one every ten seconds; gone when the plugin stops.
   - Proposals: what a search found goes to the plugin's card; only the owner's click writes it into its server
     row, and only a private or link-local address is taken. So a plugin cannot point its `net.server` at a server
     of its choosing, which is what keeps the server the owner's (3.3).

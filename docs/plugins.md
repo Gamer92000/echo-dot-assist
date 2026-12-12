@@ -149,6 +149,8 @@ writes the call's number to the log and ends the plugin; the broker says "the sa
 and takes the refusal (Go's file probes) cannot start with the flag; glibc's static start on the PC asks
 `readlinkat` for its own path, which the PC's rows answer `ENOSYS` (a `pc` row, never in the ARM program). A launcher
 of version 2 reads nothing of `d`: hassmic sends the flag to version 3 only and says so in the log otherwise.
+Version 4 (2026-12-08) adds `PLUGRUN_PTP`/`PLUGRUN_PTP_SOCKET`: net.ptp's two ports bound by root (4.6 "As built",
+net.ptp).
 
 The launcher never checks what the program is: a hassmic taken over that has it run something gets a process that can
 do less than hassmic itself. Signatures are hassmic's business (5).
@@ -804,6 +806,9 @@ log (50 a minute) and learn the Echo's model, name, API version, clock state and
 | `ha.entities` (list) | entities in Home Assistant, named by the manifest | "Shows in Home Assistant: *the list*" |
 | `ha.actions` (list) | actions Home Assistant, or a button on its card, can call, named by the manifest | "Home Assistant can tell it to: *the list*" (an action marked `calls`: "...and have it place a call") |
 | `button` | the presses and holds of the Echo's buttons that Home Assistant's "Button" event entity hears, as they come | "Hears presses of this Echo's buttons, as Home Assistant's "Button" does" |
+| `net.listen` (count) | TCP ports of its own that devices on the network connect to; hassmic listens and accepts, the plugin gets each connection (4.6 "As built", 2026-12-08) | "Takes connections from devices on your network (*N* TCP ports of its own)" |
+| `net.announce` (list of type and port) | its services announced on the network by mDNS, each on one of its own ports (4.6 "As built", 2026-12-08) | "Announces itself on your network, for devices to find (*type* on its TCP port *n*; ...)" |
+| `net.ptp` | the Precision Time Protocol's own ports, UDP 319 and 320, as sockets root's launcher binds for hassmic; it sends from them only to devices on the network at their 319 or 320 (4.6 "As built", net.ptp, 2026-12-08) | "Keeps time with AirPlay 2 speakers and other devices on your network (PTP, UDP ports 319 and 320)" |
 
 The network kinds are what earlier sections write as `net` entries (4.6): `net.server` is `"to": "setting:<name>"`,
 `net.lan` is `"to": "lan"`, `net.internet` is `"to": "any"`, `net.udp` and `net.discover` are the entries of those
@@ -1048,6 +1053,7 @@ group arrives in is in brackets.
 | Music [4] | `> MUSIC_OPEN { rate, channels }` `< fd`, `> MUSIC_STATE { playing/paused/stopped, title, artist }`, `> MUSIC_CLOSE`, `< MUSIC_POS { frames played, at (monotonic µs), queued µs }` 5/s, `< MUSIC_CMD { pause, resume, stop, next, previous }`; with `audio.volume`: `> VOLUME_SET`, `< VOLUME` |
 | Entities, actions [4] | `> ENTITY_STATE { name, value }`, `> EVENT { name, type }`, `< ENTITY_SET { name, value }`; `< ACTION { name, args, token }` |
 | Call [5] | `> CALL_INCOMING { who }`, `< CALL_ANSWER` / `< CALL_HANGUP { why }`, `> CALL_OUT { token, who }`, `> CALL_RINGING_THERE`, `> CALL_LIVE` `< fd`, `> CALL_END { result }` |
+| Listen, announce [2026-12-08] | `> LISTEN { entry }` `< LISTENING { entry, port }`, `< ACCEPTED { entry, address, port }` + `fd` (a connection); `> ANNOUNCE { entry, name, txt }`, `> WITHDRAW { entry }` |
 | Request [6] | `< REQ_START { run, source: wake word / button / follow-up / Home Assistant's wake word, slot, phrase }` + `fd` (the first time), `< REQ_END { run, why: Home Assistant heard enough / end heard here / cancelled / timeout / error / link lost; samples sent, samples dropped }`; with `request.text`: `< REQ_TEXT { run, heard / reply, text }` |
 
 Phase 1's set is 23 types as built (Core with `TIME`, `OK` and `ERR`; Files; Wake: `sdk/messages.def`), phase 2's
@@ -1089,6 +1095,16 @@ only the first time (3.5 "As built").  None is the plugin's to send: answered `E
 button, volume up, volume down; `BUTTON_HOW_*`: pressed, held a second), an event (id 0, no answer), from the broker
 only, none before `READY`, five a second (3.3 "As built", button and rows).  The rows of a plugin's own (an entity's
 `"page"`) need no message: `ENTITY_STATE` is theirs too.
+
+*As built (2026-12-08), 5 types more, 65 in all:* `LISTEN { entry }` answered `LISTENING { entry, port }` (`net.listen`;
+no socket goes with it: the broker keeps the listener), `ACCEPTED { entry, address, port }` with the connection's
+socket (an event, id 0), `ANNOUNCE { entry, name, txt: list of item }` and `WITHDRAW { entry }` (`net.announce`;
+`ANNOUNCE_TXT_MAX` 1300).  `NET` is net.listen's too (`net.announce` has a port only by another capability).  None
+before `READY` (4.6 "As built").
+
+*As built (2026-12-08), 3 types more, 68 in all:* `PTP_OPEN { port }` answered `PTP_OPENED { port }` with the socket
+(`net.ptp`; `PTP_EVENT_PORT` 319, `PTP_GENERAL_PORT` 320), `PTP_SEND { from, address, port, data }` (at most 1472
+bytes, to 319 or 320, twenty a second).  None before `READY` (4.6 "As built", net.ptp).
 
 ### 3.5 Audio
 
@@ -1310,7 +1326,7 @@ Left, accepted (docs/SECURITY.md): the volume it sets, its CPU time, when it act
 | The ESPHome link itself | entities only, named by the manifest |
 | JavaScript or HTML on the settings page | the page's origin holds the browser's key K; text only |
 | IPv6 | hassmic speaks IPv4 only, and the firewall's rules for plugins are IPv4's; every socket is `AF_INET` |
-| TCP listeners, mDNS announcements | none of the cases needs one; a listener would be the broker's to `accept` on (2.4) |
+| Ports of the plugin's choosing | a plugin's ports are 28940–28999, given out by hassmic (4.6): one range the firewall admits and the walls hold.  PTP's 319 and 320, fixed and privileged, are a capability of their own with their own rule: `net.ptp` (4.6 "As built", net.ptp; built 2026-12-08 for issue #206) |
 
 ## 4. Capabilities in detail, and what changes in hassmic
 
@@ -1810,6 +1826,100 @@ nothing for `lan`. A plugin with `lan` or `setting:` cannot spell data into DNS 
   The refusal lines name no host the plugin gave.
 - **The firewall** is unchanged: the plugin's user owns no socket, a plain socket of hassmic's reaches local
   addresses only, a `net_socket` one goes out.
+
+*As built (2026-12-08, `net.listen`, `net.announce`, issue #206: AirPlay as a plugin; `plugin.c`, `plugin_store.c`,
+`lockdown.sh`):*
+- **The entries.** `"net.listen": <1..4>` (its TCP ports); `"net.announce"`: a list of 1 to 4 `{ "type":
+  "_<name>._tcp", "listen": <entry> }` or `{ "type": "_<name>._udp", "udp": <entry> }`, exactly those keys: the
+  service on the port of that entry of `net.listen` (a `._tcp` type) or of `net.udp` (a `._udp` type), the plugin's
+  own, never another; one type on one port once.  A type's name is 1 to 15 of a-z, 0-9 and `-` (lower case, a
+  letter in it, no `-` first, last or twice in a row: RFC 6335's rule for a service name), and none that the Echo
+  or Home Assistant announces or that would pass for it: `esphomelib`, `wyoming`, `sendspin`, `sendspin-server`,
+  `zigbee-coordinator`, `meshcop`, `meshcop-e`, `trel`, `srpl-tls`, `adb`, `adb-tls-connect`, `adb-tls-pairing`,
+  `home-assistant`, `mass` (`ps_mdns_type_ok`).  Home Assistant offers what it discovers, Music Assistant connects to a
+  Sendspin player it finds, the companion apps sign in to the Home Assistant they find and Music Assistant's apps
+  and Home Assistant's integration hand a token to the Music Assistant server they find: an announcement of a
+  plugin's under one of those would hand that client, or its login, to the plugin.  The name and TXT record are the
+  plugin's at run time (AirPlay's TXT carries the receiver's features and state, its name the one the owner gave):
+  what the owner accepts is that it announces such a service at all, and the card shows what it announces now.
+- **The update rules** (3.3, a capability built brings its rule for less): `net.listen`'s count smaller is less,
+  as `net.udp`'s (the ports kept are the first ones); `net.announce` value for value, any change asks.  Both count
+  for the second press beside `request.audio` (`ps_second`: "your network"): a device that connects reads what the
+  plugin chooses to send.  Neither with `wake` (the seal: `files` and `storage` only).
+- **The ports.** 28940–28999 as `net.udp`'s, the lowest free ones, kept in `state/plugins/<id>/tcp_ports` and the
+  same at every start (`ps_tcp_ports`; TCP and UDP are two spaces of ports, so a plugin's TCP port may have another's
+  UDP number).  `LISTEN { entry }` after `READY`: the broker makes the socket (plain, `SO_REUSEADDR`, bound to every
+  address, backlog 8), keeps it, polls it in its loop and answers `LISTENING { entry, port }`; again for an entry
+  open is `BUSY`.  Nothing is handed over but the connections.
+- **Reachable from your network only, three times.** `lockdown.sh`'s chain `hassmic_in` (4.6, phase 4) is jumped to
+  for TCP 28940:28999 too (`IN_TCP`, the third rule of INPUT after `hassmic_self`'s and UDP's jump, checked by
+  `wrong()`): a SYN from outside the private and link-local ranges is never answered.  The listener carries
+  `private_only`'s socket filter where the kernel takes it, and every connection inherits it, locked: Linux 7.3 on a
+  PC refuses a filter on a TCP socket to a process without `CAP_NET_ADMIN` over its network namespace (`EPERM`, also
+  in `tests/run.py`'s namespaces), so there the listener goes on without it and says so; the Echos' kernels (3.18 to
+  5.4) are not known to refuse it, untried there.  And the broker looks at each connection's source after `accept4`
+  (`accept_ready`): a private or link-local address that is not the Echo's own, else it is closed and said (once in
+  `REFUSAL_MS`).  A connection from the Echo itself (Amazon's daemons, adbd) never reaches a plugin.
+- **The connections.** `ACCEPTED { entry, address, port }` with the socket (non-blocking, close-on-exec), the
+  plugin's only copy: hassmic keeps none, the plugin's `close` ends it.  Ten a second, twenty at once
+  (`ACCEPT_PER_SEC`); past that the listener is left unpolled for 100 ms and what comes waits in its queue (8).  The
+  plugin's seccomp filter has no `accept`, so the broker does it (2.4, H2 of the first review).  The card counts them.
+- **The announcement.** `ANNOUNCE { entry, name, txt }`: the name 1 to 63 bytes of UTF-8 without control characters,
+  each TXT item `key=value` or `key` (the key 1 to 32 printable ASCII characters but `=`, RFC 6763 6.4), all of
+  them within `ANNOUNCE_TXT_MAX` 1300 bytes (a byte for each one's length, as on the wire: one mDNS packet carries the
+  record whole), the entry's port open (`LISTEN`, `UDP_OPEN`), five at once and then one every ten seconds; again with
+  other words: the announcement as now said.  The broker's thread (never under `bl`: the flash) writes avahi's
+  service file for it, `hassmic-plugin-<id>-<entry>.service` beside hassmic's own (`HASSMIC_MDNS_FILE`'s folder,
+  `/data/misc/avahi/services` on the Echo), its name with `replace-wildcards="no"` and every text as XML text
+  (`xml_text`: `&`, `<`, `>`, quotes as entities), 0644 through statefile.c; avahi watches the folder (as for the
+  Zigbee coordinator's announcement).  `WITHDRAW`, the plugin's end, a stop, an update take the file away; one left by
+  a run before (a crash, init's `SIGKILL`) is swept when hassmic starts (`mdns_sweep`, before the broker), and
+  root's factory reset and `alexa-on.sh` remove them with hassmic's own.  Avahi names a service again on a conflict.
+- **Not tried on an Echo:** avahi taking a plugin's file, a phone finding it, the TCP socket filter on the Echos'
+  kernels.
+
+*As built (2026-12-08, `net.ptp`, issue #206: AirPlay 2's clock; `plugin.c` `ptp_message`, `plugin_store.c`,
+`lockdown.sh`, `main.sh`):*
+- **Why a capability of its own.** AirPlay 2 keeps its receivers in step by PTP (IEEE 1588): a sender's clock sends
+  Sync and Follow_Up to UDP 319 (event messages, timestamped as they pass) and 320 (general messages: Announce,
+  Follow_Up), and nqptp, the clock of every open receiver, sends its "awakening" Announce from its 320 to the
+  sender's 320.  Fixed ports below 1024, outside the plugins' range: neither `net.udp` (a port hassmic gives out)
+  nor a redirect of the firewall's does it (a reply would leave from 28940-something, the sender drops it; and a nat
+  table is not on every Echo's kernel).  `"net.ptp": true`, no parameters.
+- **The sockets.** `PTP_OPEN { port }` (319 or 320; else `DENIED`) after `READY`: hassmic (on an Echo root's launcher, below) binds a plain UDP socket
+  to that port on every address, without `SO_REUSEADDR` (the port is one socket's: open already here, or by another
+  plugin or program, `BUSY`), with `private_only`'s locked filter, and answers `PTP_OPENED { port }` with a copy; the
+  broker keeps its own to send from.  The plugin receives (`recv`, `recvfrom`); its seccomp filter has no `sendto`
+  with an address, so it sends by `PTP_SEND { from, address, port, data }`: out of the socket of port `from` (opened;
+  else `BAD`), to a device on the network (`udp_dest_ok`, as `SENDTO`: private, not the Echo's own, not a broadcast,
+  routed out of an interface; else `DENIED`, said once in `REFUSAL_MS`) at its 319 or 320 only (else `DENIED`), at
+  most 1472 bytes, twenty a second (`PTP_SEND_PER_SEC`: AirPlay's Announce pairs and Delay_Reqs are a few a second).
+  Both closed with the plugin; the card lists them (`ptp_ports`).
+- **The right to the ports.** Below 1024 needs `CAP_NET_BIND_SERVICE`, which hassmic has not: an ambient one from
+  `runas -C` does not survive its exec, since `runas -r` (the real group the daemon's, not root's) makes that exec a
+  set-id one and the kernel clears the ambient set there (*measured* on the Echo Dot 4, 2026-12-08: CapAmb 0).  So
+  root binds: hassmic tries its own bind first (`ptp_own`: the PC, a hassmic run as root), and on `EACCES`/`EPERM`
+  asks the plugins' launcher (`PLUGRUN_PTP` with which of the two and a number of its own, launcher version 4), which
+  binds a UDP socket on every address in hassmic's SELinux context (`/proc/self/attr/sockcreate`: a plugin's domain
+  may use hassmic's sockets only; where that label cannot be set, no socket: an errno), without `SO_REUSEADDR`, and
+  answers `PLUGRUN_PTP_SOCKET` with the number and the socket or the bind's errno (`EADDRINUSE`: `BUSY`); it keeps no
+  copy, so the port is free once hassmic and the plugin let go.  The broker waits for nothing: one ask a port is out
+  (`ptp_ask`; another `PTP_OPEN` of that port meanwhile `BUSY`), the broker's loop takes the answer with its socket
+  (`launcher_read`, `ptp_answer`: an answer of another number, a late one or one to a plugin that ended meanwhile,
+  is closed), and an ask unanswered for 2 s
+  (`PTP_ASK_MS`) answers `FAILED`.  Under an older launcher `PTP_OPEN` answers `FAILED`, said once.  The launcher binds those two ports only: a hassmic taken over
+  gets nothing else of root's by it.  Every model, the Dot 2 and the Echo 2 too.
+  `HASSMIC_PTP_PORTS=<event>:<general>` binds other ports in their place (the unit test), `HASSMIC_PTP_SELF=0` skips
+  hassmic's own bind (the tests of the launcher's way).
+- **Reachable from your network only, twice.** `lockdown.sh` jumps UDP 319:320 to `hassmic_in` (`IN_PTP`, after
+  the plugins' jumps: private and link-local sources return, the rest is dropped) and accepts what returns
+  (`PTP_OK`, right after it: no stock rule admits a port below 16384); `wrong()` holds both in place, `PTP_OK` is only
+  put in where the jump went in.  The socket's filter holds the same where the chain is missing.
+- **The update rules** (3.3): taking it away is less; adding it asks.  It counts for the second press beside
+  `request.audio` ("your network"), and is sealed away from `wake` (a way out).
+- **Not built:** IPv6 (PTP over UDP/IPv6, which AirPlay does not need: nqptp listens on IPv4 too).  **Not tried on
+  an Echo:** root's bind in hassmic's context, an iPhone's PTP reaching the plugin, a whole AirPlay 2 plugin
+  (none exists yet: the receiver is a plugin's repository's to make).
 
 ### 4.7 Music source (`main.c`, `sendspin.c`, `a2dp.c`, `duck.c`, `audio.h`)
 
@@ -4323,6 +4433,38 @@ back's card), `unit-plugin_broker` (HELLO against requires, what is sent and tak
 WELCOME's versions, a message not spoken dropped), `unit-plugin_index`, `tests/fake_plugins_selftest.py` (a fall back:
 not waited for, refused at install), `fake_plugins_ha.py`, `fake_plugins_fetch.py`, `fake_plugins_button.py`
 (lowered builds).
+
+**`net.listen` and `net.announce` (2026-12-08), on the PC only.**  Issue #206 (an AirPlay receiver as a plugin):
+the owner kept it open "as the request for those two capabilities", a TCP listener and an mDNS announcement, which
+3.7 had left out until a plugin needed one.  Built (4.6 "As built", 3.3, 3.4): two scopes at version 1
+(`sdk/messages.def`: `LISTEN`, `LISTENING`, `ACCEPTED`, `ANNOUNCE`, `WITHDRAW`, `ANNOUNCE_TXT_MAX`; `NET` in
+`net.listen` too; `sdk/scopes.lock` recorded), the store's reading, lines, update rules, second press and ports
+(`plugin_store.c` `announce_parse`, `ps_mdns_type_ok`, `ps_tcp_ports`), the broker's listener, accept and service
+files (`plugin.c` "net.listen, net.announce (4.6)"), the firewall's TCP jump (`lockdown.sh` `IN_TCP`), the SDK's
+`hm_listen`, `hm_announce`, `hm_withdraw` and the `accepted` callback, the card's rows (`web/plugins.js`).  Tests:
+`make unit-plugin_store` (every refusal, the lines, the rules, the ports), `unit-plugin_broker` (each answer, a
+connection from loopback never the plugin's, the file and its XML, rate, withdraw, the end, the sweep),
+`unit-hmplugin`, `unit-plugmsg` (the vectors), `tests/unit/kiosk_test.py` (the jump), `tests/fake_plugins_listen.py`
+(a stand-in receiver, `tests/plugins/testlisten.c`, under the launcher: a device on the network connects and is
+answered, one outside it and the Echo itself never reach it, the file written, renamed, withdrawn, gone with the
+plugin).  AirPlay 2's fixed PTP ports came after it (`net.ptp`, below).  Not tried on an Echo (4.6 "As built").
+
+**`net.ptp` (2026-12-08), on the PC only.**  The rest of issue #206: AirPlay 2's clock (nqptp) on PTP's own ports,
+UDP 319 and 320, which the owner wanted as real sockets of hassmic's ("hassmic being able to open privileged ports is
+a non-issue").  Built (4.6 "As built", net.ptp; 3.3, 3.4, 3.7): a scope at version 1 (`sdk/messages.def`:
+`PTP_OPEN`, `PTP_OPENED`, `PTP_SEND`, `PTP_EVENT_PORT`, `PTP_GENERAL_PORT`; `sdk/scopes.lock` recorded), the
+store's line, rules, seal and second press (`plugin_store.c`), the broker's sockets and sends (`plugin.c`
+`ptp_message`), the firewall's jump and accept (`lockdown.sh` `IN_PTP`, `PTP_OK`), root's bind (the first way,
+hassmic's `CAP_NET_BIND_SERVICE` by `runas -C`, failed on the Echo Dot 4: CapAmb 0 under `runas -r`; launcher version
+4, `PLUGRUN_PTP`, `ptp_answer`), the SDK's `hm_ptp_open`, `hm_ptp_send` (the client took `PTP_OPENED` as no answer
+at first: `make unit-hmplugin` found it), the card's row (`web/plugins.js`).  Tests: `make unit-plugin_store`,
+`unit-plugin_broker` (every answer, the port another's, loopback's datagram never the plugin's, every refused send,
+the rate, the end), `unit-hmplugin`, `unit-plugmsg`, `tests/unit/kiosk_test.py` (the rules and their order; its
+stand-in iptables now inserts at the position asked, as iptables does), `tests/fake_plugins_listen.py` (a stand-in
+clock, `tests/plugins/testptp.c`: a device on the network heard on both ports and answered from each at its 320,
+one outside never heard, every refused send, the ports free again after it; the test's namespace lowers
+`ip_unprivileged_port_start` to 319, `tests/run.py` `LO_ADDRS`; `HASSMIC_PTP_SELF=0`: plugrun-host binds),
+`unit-plugrun` (the launcher's bind, in an `unshare -rn` namespace).  Not tried on an Echo: root's bind there.
 
 **A second index key (2026-11-22), 5.2's step (1), on the PC only.**  A build takes either of two index keys for every
 list and listing; nothing else changes.

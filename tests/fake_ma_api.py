@@ -131,6 +131,7 @@ class FakeMA:
         self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids, self.img_secure = [], None, False, [], [], []
         self.self_id, self.merged, self.stall, self.extra, self.no_queue = None, False, False, 0, False
         self.queue_delay, self.queue_stall = 0, False
+        self.party_url, self.party_cfg, self.party_err = None, {}, False   # the Party plugin: guest access off
         self.queue = {"queue_id": "", "active": True, "display_name": "Kitchen + 1", "available": True, "items": 12, "shuffle_enabled": False,
                       "repeat_mode": "off", "current_index": 3, "state": "playing", "elapsed_time": 42}
 
@@ -196,7 +197,7 @@ class FakeMA:
             if cmd == "player_queues/get_active_queue" and self.queue_stall: continue
             r = await self.answer(cmd, a)
             if cmd == "player_queues/get_active_queue" and self.queue_delay: await asyncio.sleep(self.queue_delay)   # (as it was asked)
-            if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 999, "details": str(r)}))
+            if isinstance(r, Exception): await ws.send_str(json.dumps({"message_id": mid, "error_code": 12 if str(r).startswith("Invalid command") else 999, "details": str(r)}))
             elif cmd == "music/podcasts/podcast_episodes":            # an async generator: 500 a message, "partial", then the rest
                 while len(r) > 500: await ws.send_str(json.dumps({"message_id": mid, "result": r[:500], "partial": True})); r = r[500:]
                 await ws.send_str(json.dumps({"message_id": mid, "result": r}))
@@ -205,6 +206,10 @@ class FakeMA:
 
     async def answer(self, cmd, a):
         if cmd == "players/all": return self.players()
+        if cmd == "party/url":
+            if self.party_err: return Exception("Invalid command: party/url" if self.party_err is True else self.party_err)
+            return self.party_url
+        if cmd == "party/config": return self.party_cfg
         if cmd == "player_queues/get_active_queue":
             if self.no_queue: return None                # (its leader plays from a source: AirPlay into a sync group)
             self.queue["queue_id"] = a["player_id"]; return self.queue
@@ -337,6 +342,13 @@ async def main():
         st, _, body = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home -")
         await until(lambda: "home -" in text(log)[-5:], 5)
         check(st == 200 and json.loads(body)["home"] is None and not os.path.exists(os.path.join(state, "screen_home")), "none chosen again: the file gone")
+        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home @music")
+        await until(lambda: "home @music" in text(log), 5)
+        check(st == 200 and json.loads(body)["home"] == "@music" and "home @music" in text(log)
+              and open(os.path.join(state, "screen_home")).read().strip() == "@music", "the music page as home: kept, the UI told")
+        st, _, _ = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home @other")
+        check(st == 400, "another @ name: refused")
+        st, _, body = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home -")
         st, _, _ = await asyncio.to_thread(b.call, "POST", "/api/screen", b"home ../etc")
         check(st == 400 and req(WEB, "POST", "/api/screen", b"home x")[0] == 401, "a bad package, an unsigned request: refused")
         t = text(log)
@@ -369,6 +381,42 @@ async def main():
         await ma.send({"event": "queue_items_updated", "object_id": ma.self_id, "data": q})
         await until(lambda: "qc" in text(log), 5)
         check("pq playing\t1\tall\t4\t12\tKitchen + 1" in text(log) and "qc" in text(log), "the queue's shuffle, repeat and place; its items changed")
+
+        # Music Assistant's Party plugin: the guests' join address for the screen's QR code, asked at login and as the
+        # UI asks ("mparty"), told only when it changes, never logged; none while guest access is off
+        since = lambda mark: text(log)[text(log).index(mark):]
+        np = lambda: len(cmds("party/url"))
+        check(np() >= 1 and "party-" in text(log), "at login: asked, guest access off: none")
+        open(log, "ab").write(b"#party\n"); n0 = np()
+        jurl = f"http://127.0.0.1:{MA_PORT}/?join=K7Q2M9XA"
+        ma.party_url, ma.party_cfg = jurl, {"party_name": "Summer\tparty", "qr_text": "Scan me", "anti_burn_in": False, "mode": "venue"}
+        say("mparty")
+        await until(lambda: any(l.startswith("party ") for l in since("#party")), 5)
+        pl_ = [l for l in since("#party") if l.startswith("party")]
+        check(pl_ == [f"party {jurl}\tSummer party\tScan me\t0"] and cmds("party/config"), f"the address, its words (a tab made a space): {pl_}")
+        check(not any("K7Q2M9XA" in l for l in errlog), "the guests' code never in the log")
+        say("mparty"); await until(lambda: np() == n0 + 2, 5); await asyncio.sleep(0.3)
+        check(len([l for l in since("#party") if l.startswith("party")]) == 1, "the same again: nothing told")
+        ma.party_err = "Something went wrong"; say("mparty"); await until(lambda: np() == n0 + 3, 5); await asyncio.sleep(0.3)
+        ma.party_err = False; say("mparty"); await until(lambda: np() == n0 + 4, 5); await asyncio.sleep(0.3)
+        check(len([l for l in since("#party") if l.startswith("party")]) == 1, "another error: what shows stays, asked again at once")
+        open(log, "ab").write(b"#party-off\n"); ma.party_url = None
+        say("mparty"); await until(lambda: "party-" in since("#party-off"), 5)
+        check("party-" in since("#party-off"), "guest access switched off: none")
+        # a server without the plugin: an error, asked again 10 min on (it logs each unknown command), at once when
+        # its providers change
+        ma.party_err = True; n1 = np()
+        say("mparty"); await until(lambda: np() == n1 + 1, 5)
+        say("mparty"); say("mparty"); await asyncio.sleep(0.5)
+        check(np() == n1 + 1, f"no plugin: not asked again at once ({np() - n1})")
+        open(log, "ab").write(b"#party-loaded\n"); ma.party_err = False; ma.party_url = jurl; ma.party_cfg = {}
+        await ma.send({"event": "providers_updated", "object_id": None, "data": []})
+        await until(lambda: any(l.startswith("party ") for l in since("#party-loaded")), 5)
+        check(f"party {jurl}\t\t\t1" in since("#party-loaded"), "providers changed: asked at once; no words: the UI's own, anti burn-in on")
+        open(log, "ab").write(b"#party-long\n"); ma.party_url = "http://x/?join=" + "A" * 600
+        say("mparty"); await until(lambda: "party-" in since("#party-long"), 5)
+        check("party-" in since("#party-long") and any("longer than the screen takes" in l for l in errlog), "an address too long for the line: none, said so")
+        ma.party_url = None; say("mparty"); await asyncio.sleep(0.3)
 
         # issue #222: AirPlay into a sync group this Echo plays in.  While it plays Music Assistant has no queue for this
         # Echo; as it ends it moves the players a few ms before it clears the source, so the answer to the move is

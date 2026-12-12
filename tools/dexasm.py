@@ -176,6 +176,7 @@ METHODS = {
     "str.length": (STR, "length", ((), "I")),
     "str.idx":    (STR, "indexOf", ((STR,), "I")),
     "str.valueO": (STR, "valueOf", ((OBJ,), STR)),
+    "str.repl":   (STR, "replace", ((J + "CharSequence;", J + "CharSequence;"), STR)),
     "int.parse":  (INTG, "parseInt", ((STR,), "I")),
     "int.value":  (INTG, "valueOf", (("I",), INTG)),
     "int.intval": (INTG, "intValue", ((), "I")),

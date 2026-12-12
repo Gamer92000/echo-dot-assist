@@ -24,6 +24,12 @@
 # a pin a killed netwatch left (ROAM_PIN) at its next look.  On the gen4m drivers (donut, cannoli) a roam is a
 # deauthentication and a fresh authentication; on the Dot 2's gen2 a reassociation: both kept the address and dhcpcd
 # (-K) noticed nothing.
+# A move that does not take goes straight back to where it came from, pinned there (issue #282: an Echo 2 whose
+# authentications to a FRITZ!Repeater were never answered).  Unpinned at once, wpa_supplicant went on authenticating to
+# the target until its own 10 s were up, and then Amazon's picker tried every access point of the network, strongest
+# first, 10 s each (ASSOC-REJECT status 16, the authentication's timeout), the repeater's other band included: 43 to
+# 65 s off the network, every 2.5 minutes.  A target that refused is left alone on its own, 10 minutes, twice as long
+# each time it refuses again: one hold for all let the other band of the same repeater in after half of it.
 # What counts as weak, better and how often is a client's rule of thumb (Apple's and Android's are alike): under
 # -70 dBm for 30 s, a candidate 8 dB stronger and at least -67; a scan a minute while weak, 2, 4, then every 5 min
 # while none is found, every channel every 10 min, 20, 40, up to every hour (one router far away: nothing to move
@@ -46,13 +52,46 @@ ROAM_FULL_MAX=360       # nothing to move to (1 h at most)
 ROAM_BAD_LOOKS=60       # a target that refused: left alone that long (10 min), twice as long each time it refuses again
 ROAM_BAD_MAX=360        # (1 h at most)
 ROAM_SETTLE=6           # looks after any move before the next look for one (60 s)
-ROAM_WAIT=20            # quarter seconds a move may take before it counts as failed
+ROAM_WAIT=20            # quarter seconds a move may take before it counts as failed (it took 160 to 360 ms)
+ROAM_BACK=40            # quarter seconds the way back may take before it is left to wpa_supplicant
+ROAM_HELD=8             # targets that refused, remembered (each with its own hold) per network
 ROAM_PIN=$WIFI/roam-pin
 rm_bss= rm_freq= rm_rssi= rm_ssid= rm_weak=0 rm_wait=0 rm_full=0 rm_gap=$ROAM_SCAN_GAP rm_fgap=$ROAM_FULL_GAP rm_scanned=
-rm_bad= rm_bad_n=0 rm_bad_len=$ROAM_BAD_LOOKS rm_freqs= rm_next= rm_said= rm_asked= rm_btm_bss= rm_btm= rm_cand=
+rm_bad= rm_freqs= rm_next= rm_said= rm_asked= rm_btm_bss= rm_btm= rm_cand= rm_len=
 
 rfield() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1; }
 rm_num() { case $1 in -[0-9]*|[0-9]*) [ "${1#-}" -eq "${1#-}" ] 2>/dev/null;; *) return 1;; esac; }
+
+# The targets that refused: rm_bad, "<bssid>/<looks left>/<hold>" each, the oldest first.  One is kept after its hold
+# is over, so that a second refusal waits twice as long; ROAM_HELD at most (the oldest goes).
+rm_held() {     # bssid: still left alone
+    local t r
+    for t in $rm_bad; do
+        [ "${t%%/*}" = "$1" ] || continue
+        r=${t#*/}; [ "${r%%/*}" -gt 0 ]; return
+    done
+    return 1
+}
+rm_hold() {     # bssid: refused (again); rm_len its hold in looks
+    local t l keep=
+    rm_len=$ROAM_BAD_LOOKS
+    for t in $rm_bad; do
+        if [ "${t%%/*}" = "$1" ]; then l=${t##*/}; rm_len=$((l * 2)); [ $rm_len -le $ROAM_BAD_MAX ] || rm_len=$ROAM_BAD_MAX
+        else keep="$keep $t"; fi
+    done
+    set -- $keep "$1/$rm_len/$rm_len"
+    [ $# -le $ROAM_HELD ] || shift $(($# - ROAM_HELD))
+    rm_bad="$*"
+}
+rm_held_tick() {
+    local t b r n out=
+    for t in $rm_bad; do
+        b=${t%%/*} r=${t#*/}; n=${r%%/*}
+        [ $n -gt 0 ] && n=$((n - 1))
+        out="$out $b/$n/${r#*/}"
+    done
+    rm_bad=${out# }
+}
 
 # The access point says it takes BSS transition queries: Extended Capabilities (element 127), bit 19 (octet 2, 0x08).
 # The element walk is over wpa_cli bss's ie= hex; at most once per access point.
@@ -116,40 +155,59 @@ EOF
         rm_num "$f" && rm_num "$s" && [ $s -lt 0 ] && [ $s -gt -100 ] || continue
         [ -z "$cf" ] || [ "$(echo "$fl" | sed 's/\[WPS\]//g')" = "$cf" ] || continue
         case " $rm_freqs " in *" $f "*) ;; *) rm_freqs="$rm_freqs $f";; esac
-        [ "$b" != "$rm_bss" ] && { [ "$b" != "$rm_bad" ] || [ $rm_bad_n = 0 ]; } && [ $s -gt $bs ] || continue
+        [ "$b" != "$rm_bss" ] && [ $s -gt $bs ] && ! rm_held "$b" || continue
         rm_cand="$b $f $s"; bs=$s
     done <<EOF
 $sr
 EOF
 }
 
-rm_move() {     # id bssid freq signal
-    local t0 t1 i=0 st ok= ms=- fb=$rm_bss ff=$rm_freq fr=$rm_rssi
-    [ -d $WIFI ] || mkdir -p $WIFI
+rm_on() {       # status bssid: associated to that access point
+    case "$1" in *"bssid=$2"*wpa_state=COMPLETED*|*wpa_state=COMPLETED*"bssid=$2"*) return 0;; esac
+    return 1
+}
+
+# Pinned to an access point and told to go there: there within that many quarter seconds?  Sets t0, t1 (uptime, cs).
+rm_go() {       # id bssid quarters [back]
+    local i=0 ok=1
     echo "$1 $2" > $ROAM_PIN
     wpa set_network $1 bssid $2 > /dev/null
     t0=$(cut -d' ' -f1 /proc/uptime | tr -d .)
-    # FAIL: no longer in wpa_supplicant's BSS table (gone for 3 minutes; it was in the scan of the look before)
-    [ "$(wpa roam $2)" = OK ] || i=$ROAM_WAIT
-    while [ $i -lt $ROAM_WAIT ]; do
-        st=$(wpa status)
-        case "$st" in *"bssid=$2"*wpa_state=COMPLETED*|*wpa_state=COMPLETED*"bssid=$2"*) ok=1; break;; esac
+    # FAIL: no longer in wpa_supplicant's BSS table (gone for 3 minutes; it was in the scan of the look before), or, on
+    # the way back, no network current any more (the target's authentication given up): a reassociation, which the
+    # pin keeps to that access point
+    [ "$(wpa roam $2)" = OK ] || { [ -n "$4" ] && [ "$(wpa reassociate)" = OK ]; } || i=$3
+    while [ $i -lt $3 ]; do
+        rm_on "$(wpa status)" $2 && { ok=0; break; }
         sleep 0.25; i=$((i + 1))
     done
     t1=$(cut -d' ' -f1 /proc/uptime | tr -d .)
-    wpa set_network $1 bssid any > /dev/null
-    rm -f $ROAM_PIN
-    [ -n "$t0" ] && [ -n "$t1" ] && ms=$(( (t1 - t0) * 10 ))
-    if [ -n "$ok" ]; then
+    return $ok
+}
+
+rm_move() {     # id bssid freq signal
+    local t0 t1 ms=- back fb=$rm_bss ff=$rm_freq fr=$rm_rssi
+    [ -d $WIFI ] || mkdir -p $WIFI
+    if rm_go $1 $2 $ROAM_WAIT; then
+        wpa set_network $1 bssid any > /dev/null
+        rm -f $ROAM_PIN
+        [ -n "$t0" ] && [ -n "$t1" ] && ms=$(( (t1 - t0) * 10 ))
         rm_bss=$2 rm_freq=$3 rm_rssi=$4 rm_wait=$ROAM_SETTLE rm_weak=0 rm_said= rm_gap=$ROAM_SCAN_GAP
         echo "netwatch: Wi-Fi moved to $2 ($3 MHz, $4 dBm) from $fb ($fr dBm) in $ms ms"
         rm_record "$(date +%s) roam $fb $ff $fr $2 $3 $4 $ms"
-    else
-        if [ "$rm_bad" = "$2" ]; then rm_bad_len=$((rm_bad_len * 2)); [ $rm_bad_len -le $ROAM_BAD_MAX ] || rm_bad_len=$ROAM_BAD_MAX
-        else rm_bad_len=$ROAM_BAD_LOOKS; fi
-        rm_bad=$2 rm_bad_n=$rm_bad_len rm_wait=$ROAM_SCAN_GAP
-        echo "netwatch: Wi-Fi move to $2 ($3 MHz, $4 dBm) did not take within $((ROAM_WAIT / 4)) s: left alone for $((rm_bad_len / 6)) min"
+        return 0
     fi
+    rm_hold $2
+    rm_wait=$ROAM_SCAN_GAP
+    # back where it came from, pinned there (the target's pin replaced, its authentication ended), unless it never left
+    if rm_on "$(wpa status)" $fb; then back="still on $fb"
+    elif rm_go $1 $fb $ROAM_BACK back; then
+        [ -n "$t0" ] && [ -n "$t1" ] && ms=$(( (t1 - t0) * 10 ))
+        back="back on $fb in $ms ms"
+    else back="not back on $fb within $((ROAM_BACK / 4)) s either: left to wpa_supplicant"; fi
+    wpa set_network $1 bssid any > /dev/null
+    rm -f $ROAM_PIN
+    echo "netwatch: Wi-Fi move to $2 ($3 MHz, $4 dBm) did not take within $((ROAM_WAIT / 4)) s, $back; $2 left alone for $((rm_len / 6)) min"
 }
 
 roam_look() {
@@ -173,7 +231,7 @@ roam_look() {
             echo "netwatch: Wi-Fi on $bss ($freq MHz, $rssi dBm)"; c=
         fi
         # another network (wifi.sh's switch): its channels and access points are none of the old one's, and no move
-        [ "$ssid" = "$rm_ssid" ] || { [ -z "$rm_ssid" ] || c=; rm_freqs= rm_bad= rm_bad_n=0 rm_bad_len=$ROAM_BAD_LOOKS rm_full=0; }
+        [ "$ssid" = "$rm_ssid" ] || { [ -z "$rm_ssid" ] || c=; rm_freqs= rm_bad= rm_full=0; }
         rm_bss=$bss rm_freq=$freq rm_rssi=$rssi rm_ssid=$ssid rm_weak=0 rm_next= rm_said= rm_asked= rm_wait=$ROAM_SETTLE
         rm_gap=$ROAM_SCAN_GAP rm_fgap=$ROAM_FULL_GAP
         rm_record "$c"
@@ -183,7 +241,7 @@ roam_look() {
     case " $rm_freqs " in *" $freq "*) ;; *) rm_freqs="$rm_freqs $freq";; esac
     [ $rm_wait -gt 0 ] && rm_wait=$((rm_wait - 1))
     [ $rm_full -gt 0 ] && rm_full=$((rm_full - 1))
-    [ $rm_bad_n -gt 0 ] && rm_bad_n=$((rm_bad_n - 1))      # rm_bad kept after: a second refusal waits twice as long
+    rm_held_tick
     grep -qx 'wifi_roaming=off' $(cfg) && { rm_weak=0 rm_next=; return 0; }
     # strong again: the next weak spell starts afresh (its 30 s, a scan a minute)
     if [ $rssi -lt $ROAM_BELOW ]; then rm_weak=$((rm_weak + 1)); else rm_weak=0 rm_said= rm_gap=$ROAM_SCAN_GAP rm_fgap=$ROAM_FULL_GAP rm_wait=0; fi
@@ -207,7 +265,7 @@ roam_look() {
     case "$(wpa get_network $id bssid)" in ''|FAIL|any|00:00:00:00:00:00) ;; *) rm_weak=0; return 0;; esac
     # weak for 30 s: the access point asked first where the Echo should go (once per stay on it), then a scan
     if [ "$rm_asked" != "$bss" ] && rm_btm_of $bss && [ "$(wpa wnm_bss_query 16)" = OK ]; then
-        echo "netwatch: Wi-Fi weak ($rssi dBm on $bss, $freq MHz), access point asked for a better one (802.11v)"
+        echo "netwatch: Wi-Fi weak ($rssi dBm on $bss, $freq MHz): asked the access point for a better one (802.11v)"
         rm_asked=$bss rm_next=btm rm_said=1 rm_wait=1
         return 0
     fi

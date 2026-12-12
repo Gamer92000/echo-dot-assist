@@ -21,6 +21,7 @@ body:
         - Echo Show 8 2nd gen (athena)
         - Echo 4 (laser)
         - Echo Dot 5 (cannoli)
+        - Echo Dot 4 (brownie)
         - Another one (say which below)
     validations:
       required: true

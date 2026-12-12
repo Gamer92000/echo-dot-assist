@@ -151,7 +151,7 @@ rmaffeo noted in #80).
 ## Making it again
 
 ```sh
-git lfs pull --include "testdata/corpus/**"                         # the corpus (or tools/speechcorpus/run.sh)
+git lfs pull --include "testdata/corpus/**" --exclude ""             # the corpus (or tools/speechcorpus/run.sh)
 .venv/bin/python tools/wakealign/corpus_eval.py --publish docs/wake-word-end
 build/ha-venv/bin/python tools/vad_leadin.py --publish docs/wake-word-end
 ```

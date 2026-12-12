@@ -205,6 +205,9 @@ kmod() {
 # Home Assistant's keyed link; here only a time from 2026 on counts, and only a fresh one (a file from before a reboot
 # speaks of another boot's clock).  mksh's numbers end at 2^31 on these Echos (2038 for the time, 248 days of uptime
 # in centiseconds): so seconds and centiseconds apart, and nothing larger is formed.
+# A third word "ntp": an NTP server's time (src/hassmic/sntp.c, the owner's setting "Time from the internet"), taken
+# only while the clock is not Home Assistant's since boot (hassmic.clock.from says whose it is; hassmic asks no NTP
+# server then either: Home Assistant's time comes over its keyed link, NTP's over anything on the path).
 WIFI=/data/local/hassmic/wifi                   # scripts/device/wifi.sh's answers and lock
 # A request or file of the daemon's (state/NAME) taken into root's own folder before root looks at it: a rename moves a
 # link as a link, and there nothing can swap it between the look and the read (no link, no FIFO that would hold this
@@ -220,23 +223,26 @@ take() {
     rm -rf $t; return 1
 }
 clock_set() {
-    local t= at= up now was d a first ds c
+    local t= at= src= up now was d a first ds c who
     c=$(take clock) || return 0
-    read -r t at < $c; rm -f $c
+    read -r t at src < $c; rm -f $c
     read -r up _ < /proc/uptime
     case "$t" in ''|*[!0-9]*) t=x;; esac
     case "$at" in [0-9]*.[0-9][0-9]) case "${at%.*}${at#*.}" in *[!0-9]*) t=x;; esac;; *) t=x;; esac
+    case "$src" in '') who="Home Assistant" src=ha;; ntp) who="the internet (NTP)";; *) t=x;; esac
     [ "$t" = x ] && { echo "clock: state/clock not understood, ignored"; return; }
+    if [ $src = ntp ] && [ "$(getprop hassmic.clock.from)" = ha ]; then echo "clock: Home Assistant's time stands, NTP's ignored"; return; fi
     if [ ${#t} -ne 10 ] || [ $t -lt 1767225600 ]; then echo "clock: $t is not a time of ours, ignored"; return; fi
     ds=$(( ${up%.*} - ${at%.*} ))                   # whole seconds since hassmic had the time
-    if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: Home Assistant's time is stale, ignored"; return; fi
+    if [ ${#at} -gt 12 ] || [ $ds -lt 0 ] || [ $ds -gt 600 ]; then echo "clock: the time from $who is stale, ignored"; return; fi
     now=$(( t + (ds * 100 + 1${up#*.} - 1${at#*.} + 50) / 100 )) was=$(date +%s)     # 1xx: centiseconds without octal
     if ! date -u @$now > /dev/null 2>&1 || [ $(( $(date +%s) - now )) -gt 2 ]; then echo "clock: could not be set"; return; fi
     hwclock -w -u 2>/dev/null
     first=; [ "$(getprop hassmic.clock.synced)" = 1 ] || first=1
+    setprop hassmic.clock.from $src                 # before .synced: hassmic reads "synced" first, then whose
     setprop hassmic.clock.synced 1
     d=$((now - was)); a=behind; [ $d -lt 0 ] && { d=$((-d)); a=ahead; }
-    echo "clock: set from Home Assistant, $d s $a${first:+ (times in this log are UTC from here on, seconds since boot before)}"
+    echo "clock: set from $who, $d s $a${first:+ (times in this log are UTC from here on, seconds since boot before)}"
 }
 
 # Home Assistant's time zone (src/hassmic/clock.c, tz.c): state/timezone holds a zone name of this Echo's time zone
@@ -599,21 +605,24 @@ colour_tick() {     # a round of the backlight loop: 5 tries for a value, then l
     ac_left=$((ac_left - 1))
     [ $ac_left = 0 ] && echo "adaptive colour: could not be switched $w (service ambientdisplayinfo), left until the setting changes"
 }
-# Android's dark/light theme (UiModeManager: ui_night_mode 0 auto, 1 light, 2 dark) on the Echo Shows.  Applies to
-# Android apps, WebView and dashboards such as Kiosk Satellite.  Left alone until state/config names android_theme;
-# when it does, Android 9's `cmd uimode night` switches live (native binder call) and updates SettingsProvider,
-# falling back to `settings put secure ui_night_mode` where `cmd uimode` has no `night` subcommand (Android 7).
-# Stock's value goes into alexa-settings ("secure ui_night_mode <v>"), for alexa-on.sh.  Up to 5 tries on a change
-# or an explicit request from the page / Home Assistant (state/android-theme-request), then left until it changes.
+# Android's dark/light theme (UiModeManager: ui_night_mode 1 light, 2 dark) on the Echo Shows.  Applies to Android
+# apps, WebView and dashboards such as Kiosk Satellite.  Left alone while android_theme is unset or "default"
+# ("Android's own": settings_save() writes every setting to state/config, so the default must be a no-op rather than
+# overriding Shows whose owner set dark mode another way; Android's auto mode also stays light without a location
+# provider).  When set to light or dark, Android 9's `cmd uimode night` switches live (native binder call) and updates
+# SettingsProvider, falling back to `settings put secure ui_night_mode` where `cmd uimode` has no `night` subcommand
+# (Android 7).  Stock's value goes into alexa-settings ("secure ui_night_mode <v>"), for alexa-on.sh.  Up to 5 tries
+# on a change or an explicit request from the page / Home Assistant (state/android-theme-request), then left until it
+# changes.
 theme_want() {
     case "$(grep '^android_theme=' $(cfg) 2>/dev/null | tail -n 1)" in
-    *=auto) echo auto;; *=light) echo light;; *=dark) echo dark;;
+    *=light) echo light;; *=dark) echo dark;;
     esac
 }
 theme_ok() {
     grep -qF "name=\"ui_night_mode\" value=\"$1\"" /data/system/users/0/settings_secure.xml 2>/dev/null
 }
-theme_apply() {     # <auto|no|yes> <0|1|2>
+theme_apply() {     # <no|yes> <1|2>
     if command -v cmd > /dev/null; then
         case "$(cmd uimode night "$1" 2>/dev/null | tr -d '\r')" in "Night mode: $1") return 0;; esac
     fi
@@ -631,7 +640,7 @@ theme_tick() {
     fi
     [ -n "$want" ] || { theme_seen= theme_left=0 theme_force=0; return 0; }
     [ $theme_left -gt 0 ] || return 0
-    case "$want" in auto) num=0 arg=auto;; light) num=1 arg=no;; dark) num=2 arg=yes;; esac
+    case "$want" in light) num=1 arg=no;; dark) num=2 arg=yes;; esac
     if [ $theme_force = 0 ] && theme_ok "$num"; then theme_left=0; return 0; fi
     if ! grep -q '^secure ui_night_mode ' /data/local/hassmic/alexa-settings 2>/dev/null; then
         was=$(settings get secure ui_night_mode 2>/dev/null | tr -d '\r')
@@ -707,6 +716,23 @@ psk_only() {
     [ -n "$fixed" ] || return 0
     wpa reassociate > /dev/null
     echo "netwatch: network$fixed cut back to WPA-PSK, associating again"
+}
+
+# Issue #289 (Dot 5, 2026-12-01, once in about six boots): wpa_supplicant on the network at boot+31 s, but wifisvc never
+# started dhcpcd-wlan0 (init.svc.dhcpcd-wlan0 never set) and kept running, so netwatch's start of wifisvc never came: no
+# IPv4 address 5 minutes on, only SLAAC's IPv6, Home Assistant locked out.  "start dhcpcd-wlan0" by hand: a lease within
+# a second.  So after 30 s on the network (the fourth look in a row, as psk_only's) with no address and neither of
+# init's dhcpcd services running, dhcpcd-wlan0 is started here.  It is what wifisvc starts at every boot, and a fixed
+# address goes the same way from it (wifi.sh keep, once the address stopped wifisvc).  Not oneshot: it stays running,
+# so this fires once per such link (once every 40 s should dhcpcd keep dying).  Only with wifisvc (the Dots: Android's
+# framework runs its own DHCP); during a switch the link is wifi.sh's.  Called only while there is no address.
+dhcp_nudge() {
+    [ -n "$WIFI_SERVICE" ] && [ ! -d $WIFI/lock ] && [ "$(getprop init.svc.dhcpcd-$WLAN)" != running ] &&
+        [ "$(getprop init.svc.dhcpcd-static)" != running ] && wpa status | grep -q '^wpa_state=COMPLETED$' || { nodhcp=0; return 0; }
+    nodhcp=$((nodhcp + 1))
+    [ $nodhcp = 4 ] || return 0
+    start dhcpcd-$WLAN
+    echo "netwatch: on the network 30 s without an address or a DHCP client, dhcpcd-$WLAN started"
 }
 
 # Roaming between the access points of one network (issue #234): scripts/device/roam.sh, roam_look below.  A copy
@@ -789,7 +815,7 @@ wifi_awake() {
 # Whenever the address changes, wifi.sh writes down which network the Echo is on, for the page: wpa_supplicant can also
 # move to another saved network by itself when the one it is on goes away.
 netwatch() {
-    miss=0 addr= down=0
+    miss=0 addr= down=0 nodhcp=0
     while :; do
         reach_check                                     # first: nothing below may keep it from seeing a link
         rotate_log
@@ -801,19 +827,20 @@ netwatch() {
             [ -f $AVAHI_SVC ] && { echo "mDNS: announcing again (${why:-asked for}), avahi restarted"; avahi_start; }
         fi
         if a=$(ifconfig $WLAN 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'); [ -n "$a" ]; then
-            miss=0
+            miss=0 nodhcp=0
             [ "$a" = "$addr" ] || { addr=$a; [ -f $D/wifi.sh ] && sh $D/wifi.sh status; }
             kmod
             wifi_awake
             [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" = running ] && [ ! -d $WIFI/lock ] && { sleep 5; stop $WIFI_SERVICE; echo "netwatch: link up, $WIFI_SERVICE stopped"; }
         elif [ -d $WIFI/lock ]; then
-            miss=0 addr=
+            miss=0 addr= nodhcp=0
         else
             miss=$((miss + 1)) addr=
             # No saved network (a reset, a new install): nothing for wifisvc to bring up; the phone's setup (Improv) does
             # (checkers has no WIFI_SERVICE of its own: Android's WifiService brings its networks up)
             [ $miss -ge 6 ] && [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" != running ] && [ "$(sh $D/wifi.sh saved 2>/dev/null)" != 0 ] &&
                 { start $WIFI_SERVICE; echo "netwatch: no address for 60 s, $WIFI_SERVICE started"; miss=0; }
+            dhcp_nudge
         fi
         psk_only
         roam_look
@@ -994,7 +1021,7 @@ ota_watch() {
                 fi
                 for f in $st/* $st/.[!.]*; do [ -e "$f" ] || [ -L "$f" ] && rm -rf "$f"; done
                 rm -f $PAGE_PUB                     # (the settings page's Sources: gone with state/sources)
-                rm -f /data/misc/avahi/services/hassmic.service
+                rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service   # (plugins' announcements: plugin.c)
                 [ -z "$RADIO_RCP" ] || : > $RADIO_FORGET          # radio_watch stops the radio and forgets its network
                 start hassmic
                 say "== factory reset done, the satellite starts again"
@@ -1133,8 +1160,10 @@ BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
 # ledcontroller itself in place of init's service, with the shim preloaded.  Its binary carries a file capability
 # (CAP_WAKE_ALARM), and exec of such a file marks the process secure: the linker then ignores LD_PRELOAD.  So a copy
 # without it (cp keeps no xattrs), which runs as init's does otherwise (user ledcontroller, groups aipc dbus als; in su,
-# not ledcontroller's domain: the copy is no ledcontroller_exec).  Neither it nor its libraries ask for alarm timers, and
-# without the capability its HAL came up and played as stock's (2026-11-15).  One LED manager session at a time: init's
+# not ledcontroller's domain: the copy is no ledcontroller_exec), and with the capability as an ambient one (runas -C:
+# that leaves the exec as it is).  Without it every pattern's start logged "PowerServiceTimer: Error while creating
+# alarm timer" and the ring kept one frame of the first pattern for good, patterns piling up as active (a Dot 5 whose
+# SCP runs 8349's image, 2026-11-30).  One LED manager session at a time: init's
 # is stopped first.  ledc_watch (netwatch) starts it again when it died or init's came back.
 LEDC=/data/local/hassmic/ledcontroller-hm
 ledc_ours() { [ -f $D/libhmled.so ] && [ -x /system/bin/ledcontroller ]; }
@@ -1144,7 +1173,7 @@ ledc_start() {
     cmp -s /system/bin/ledcontroller $LEDC 2>/dev/null ||
         { cp /system/bin/ledcontroller $LEDC.new && chmod 755 $LEDC.new && mv $LEDC.new $LEDC; } ||
         { echo "light ring: cannot copy ledcontroller, init's runs (no light from Home Assistant)"; start ledcontroller; return 1; }
-    setsid $D/runas ledcontroller aipc,dbus,als env LD_PRELOAD=$D/libhmled.so HASSMIC_LED_UID=$(id -u $DAEMON_USER) $LEDC \
+    setsid $D/runas -C WAKE_ALARM ledcontroller aipc,dbus,als env LD_PRELOAD=$D/libhmled.so HASSMIC_LED_UID=$(id -u $DAEMON_USER) $LEDC \
         < /dev/null > /dev/null 2>&1 &
 }
 ledc_restart() { if ledc_ours; then ledc_start; else stop ledcontroller; start ledcontroller; fi; }

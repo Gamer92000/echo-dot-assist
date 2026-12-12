@@ -69,4 +69,9 @@ const struct board board = {
      * a plain socket too: Spinel 4.3, RCP API 11 (min host 4), radio caps ack timeout, energy scan, retries, CSMA,
      * sleep to transmit (measured 2026-11-27) */
     .radio_rcp = "/system/bin/ot-rcp",
+    /* Sendspin's output latency from the mixer's count (2026-12-02, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 22 C, 70 s of stream before the chirps): with 70 counted, five runs of 30
+     * chirps +20.02 ms late (run medians +19.76..+20.33; std 0.11-0.20 ms a run; a sixth's chirps fell outside its
+     * recording).  70 + 20, so 90 */
+    .music_latency_ms = 90,
 };

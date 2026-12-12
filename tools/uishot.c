@@ -347,6 +347,10 @@ int main(int argc, char **argv)
     tap(92 + (W - 92) / 2, (int)(H - 30)); run(100);            /* space... then Done */
     { float kw = (W - 92) / 10.0f; tap((int)(92 + 8.9f * kw), H - 20); } run(600); png("music_results");
     tap(46, (int)(76 + 4.5f * (H - 76) / 5)); run(400); png("music_speakers");
+    /* Music Assistant's Party plugin lets guests in: a sixth tab, its QR code */
+    line("party http://192.168.1.10:8095/?join=K7Q2M9XA\tSummer party\t\t1"); run(100);
+    tap(46, (int)(76 + 5.5f * (H - 76) / 6)); run(400); png("music_party");
+    line("party-"); run(300);
     /* the drawer over an app: the app's picture under it */
     line("kiosk me.jxl.kiosk_satellite");
     tap(46, 38); run(300);

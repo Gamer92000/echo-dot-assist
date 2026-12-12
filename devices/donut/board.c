@@ -45,4 +45,8 @@ const struct board board = {
     .sco_route = (const char *const[]){ "O00 I07 Switch", "O01 I08 Switch", "O13 I00 Switch", "O14 I01 Switch", "O11 I10 Switch", NULL },
     .bt_sco_cmd = (const unsigned char[]){ 0x72, 0xfc, 4, 0x03, 0x10, 0x00, 0x4a },
     .sco_msbc_chip = 1,             /* the MT7668 codes mSBC from DL2 / the 2nd I2S at 16 kHz, set up and accepted (2026-11-25) */
+    /* Sendspin's output latency from the mixer's count (2026-12-03, the latency station, docs/sendspin-latency.md: an
+     * INMP441 10 and 20 cm from the grille, 23 C, 70 s of stream before the chirps): with 70 counted, six runs of 30
+     * chirps -9.75 ms early (run medians -9.05..-10.24; std 0.07-0.25 ms a run).  70 - 9.75, so 60 */
+    .music_latency_ms = 60,
 };

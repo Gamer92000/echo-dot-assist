@@ -41,7 +41,7 @@ from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.noise.pairing import PairingAttempt
 from aiosendspin.models.types import PairMethod, MediaCommand
 from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
-from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
+from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
 
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from webclient import wait_port, Browser
@@ -79,6 +79,20 @@ async def until(cond, secs=5.0):
         if asyncio.iscoroutine(r): r = await r
         if r or time.monotonic() - t0 >= secs: return r
         await asyncio.sleep(0.05)
+
+
+async def pair(server, cid, tok, ok, secs=10):
+    """initiate_pairing, then OK() awaited.  aiosendspin 9.1.1 (--legacy) starts the re-handshake unannounced and takes
+    the next frame from the player as Noise message 2: a client/time hassmic had on the wire already broke it now and
+    then ("malformed noise/handshake (Noise message 2)", CI; 10.x drops such frames, discard_old_key_messages).  There,
+    once more, as an owner would"""
+    await server.initiate_pairing(cid, psk_attempt(tok))
+    if await until(ok, secs) or not LEGACY: return
+    print("(aiosendspin 9.1.1's pairing failed, as it may: asked once more)", flush=True)
+    await until(lambda: server.get_client(cid) is not None, 10)
+    try: await server.initiate_pairing(cid, psk_attempt(tok))
+    except Exception as e: print(f"(asked again: {e!r})", flush=True)
+    await until(ok, secs)
 
 
 def player(state, port, http, env, web=0, logname="log"):
@@ -196,12 +210,11 @@ async def paired(env, state):
         token = subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip()
         tok = decode_token(token)
         check(token.startswith("SP:0") and tok.client_id == cid, f"pairing token decodes to this player: {token[:14]}…")
-        await server.initiate_pairing(cid, psk_attempt(tok))
         records = os.path.join(state, "sendspin.records")
         async def done():
             return (len(await server.pairing_store.list_records()) == 1 and os.path.exists(records) and os.path.getsize(records) > 0
-                    and "long" in str(server.get_client(cid).connection_security.psk_category).lower())
-        await until(done)
+                    and (c := server.get_client(cid)) is not None and "long" in str(c.connection_security.psk_category).lower())
+        await pair(server, cid, tok, done, 5)
         recs = await server.pairing_store.list_records()
         sec = server.get_client(cid).connection_security
         check(len(recs) == 1 and os.path.getsize(records) > 0, "pairing finalised: record on both sides")
@@ -257,8 +270,7 @@ async def server_restart(env, state):
         cid = await asyncio.wait_for(added.get(), 15)
         await server.trust_unpaired(cid)                # paired, as the part above does it: the server comes back to it
         tok = decode_token(subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip())
-        await server.initiate_pairing(cid, psk_attempt(tok))
-        await until(lambda: "sendspin: player role active (paired)" in log(), 10)
+        await pair(server, cid, tok, lambda: "sendspin: player role active (paired)" in log())
         check("sendspin: player role active (paired)" in log() and not os.path.exists(mreq),
               "another player, paired with its server, which holds its role: no mDNS announcements")
         await server.close()
@@ -299,8 +311,7 @@ async def unpaired_off(env, state):
         check(server.get_client(cid).role("player@v1") is None,
               "unpaired access off: approved unpaired, still no player role")
         tok = decode_token(subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip())
-        await server.initiate_pairing(cid, psk_attempt(tok))
-        await until(lambda: (c := server.get_client(cid)) is not None and c.role("player@v1") is not None, 10)
+        await pair(server, cid, tok, lambda: (c := server.get_client(cid)) is not None and c.role("player@v1") is not None)
         check(server.get_client(cid).role("player@v1") is not None, "unpaired access off: plays once paired with the token")
     finally:
         proc.terminate(); await server.close()
@@ -420,6 +431,23 @@ async def stop_music(env, state, quiet=False):
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop!"})
         await until(lambda: va.stopped and "ControllerPauseEvent" in ctl[n:])
         check(bool(va.stopped) and "ControllerPauseEvent" in ctl[n:], f'without the keyword, the transcript "Stop!" pauses the music and is cancelled: {ctl[n:]}, stops {va.stopped}')
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+
+        # a timer rings over the music: the action button stops the ring and leaves the music playing (it used to
+        # pause the music and leave the timer ringing)
+        await pause()
+        n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
+        await until(lambda: log().count("sendspin: stream start") > n)
+        cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t1", "tea", 60, 0, False); await sync(cli)
+        await asyncio.sleep(0.5)
+        n, off = len(ctl), log().count("alarm: off (button)")
+        proc.send_signal(signal.SIGUSR2)
+        await until(lambda: log().count("alarm: off (button)") > off); await asyncio.sleep(0.5)
+        check(log().count("alarm: off (button)") > off and "ControllerPauseEvent" not in ctl[n:],
+              f"the action button over music stops a ringing timer, the music plays on: {ctl[n:]}")
+        n = len(ctl); proc.send_signal(signal.SIGUSR2)
+        await until(lambda: "ControllerPauseEvent" in ctl[n:])
+        check("ControllerPauseEvent" in ctl[n:], f"with the ring stopped, the next press pauses the music again: {ctl[n:]}")
     finally:
         if feeder: feeder.cancel()
         await cli.disconnect(); proc.terminate(); await server.close()

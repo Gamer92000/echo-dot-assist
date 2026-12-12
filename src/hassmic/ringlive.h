@@ -70,8 +70,14 @@ int  ringlive_writes(void);             /* frames written since the start (the t
  * HAL does (scaleDutyCycle: multiplied and truncated).  Never above 255 x pwm */
 void ringlive_duty(const float seen[3], float pwm, unsigned char out[3]);
 /* The brightness table: pwm per level 0..100 of led_mute_ring_config.json's rgbTable for the cap colour (idme alsparams
- * capcolor; -1: unknown, the lower of each level).  0, or -1 */
-int  ringlive_table(const char *json, size_t n, int capcolor, float pwm[101]);
+ * capcolor; -1: unknown, the lower of each level).  chip: where rgbTable holds a table set per LED driver (the Echo Dot
+ * 4's: lp5036, is31fl3246, aw21036, each with its cap colours), that driver's; NULL: none.  0, or -1 */
+int  ringlive_table(const char *json, size_t n, const char *chip, int capcolor, float pwm[101]);
+/* The LED driver of board.ring_led_chips that is there: the first whose LED 0 exists, as libacehal_led.so's
+ * findLedDrvName takes the first of led_mute_ring_config.json's led_driver list whose sysfs_node does.  color: a pattern
+ * with one %s (the driver's name) and after it one %d (the LED); pat: it with the name put in (the %d left), chip: the
+ * name.  0, or -1: none there, or a pattern that is not one */
+int  ringlive_chip(const char *const *chips, const char *color, char *pat, size_t cap, char *chip, size_t chip_cap);
 /* The frame file's text: 12 x "RRGGBB" and a newline, out at least leds * 6 + 2 */
 void ringlive_text(const unsigned char (*px)[3], int leds, char *out);
 /* An effect of ring.h's list over n LEDs in the fill's order at time t (ms): as seen, colour rgb (largest 1) at level */
