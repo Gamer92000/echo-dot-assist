@@ -62,6 +62,9 @@ action button, so not there.
   [Music and volume](Music-and-volume.md).
 - **Both held together for 2 seconds** pair two Echos, so they can share wake words without Home Assistant's help:
   see [The shared key](Several-Echos.md#the-shared-key).
+- **Held one second**, Volume up skips to the next track and Volume down to the previous one of what plays: Music
+  Assistant, a phone over Bluetooth or a plugin's music. A short press still steps the volume, and Home Assistant's
+  `volume_up_hold` and `volume_down_hold` events still fire.
 
 The volume steps when you let go of the button within a second, so a step comes as you let go.
 
@@ -70,6 +73,10 @@ The volume steps when you let go of the button within a second, so a step comes 
 The hardware mute, as on a stock Echo: the microphones are cut and the ring turns red.
 
 - Home Assistant can mute the Echo too (its **Mute** switch), but only this button unmutes a hardware mute.
+- **Mute also pauses the music**, from every source: Music Assistant, a phone over Bluetooth and a plugin's music are
+  paused at their source, and unmuting resumes only what this mute paused (a track you paused from the phone or
+  Music Assistant stays paused). Music that cannot be paused at its source, such as Home Assistant's media player, is
+  silenced instead. Replies, sounds, timers and calls still play.
 - It plays Alexa's own sounds for off and on ([Sounds](Sounds.md)). If the microphones are already off when the
   Echo's software starts, the ring shows it, but no sound plays.
 

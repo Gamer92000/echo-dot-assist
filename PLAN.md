@@ -7555,3 +7555,26 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Mute pauses music, a held volume key skips — 2026-12-12
+
+The hardware mute button (or Home Assistant's **Mute** switch) now pauses what plays, not only the microphones;
+a volume key held a second skips to the next or previous track. Both are in the core, so every model and every
+music source gets them.
+
+- [x] **Mute** (`main.c` `music_mute`): each music source's own pause through `music_source.button(0)` — AVRCP for a
+      phone over Bluetooth, the controller for Sendspin, `MUSIC_CMD` for a plugin. `mute_paused` remembers the
+      sources this mute paused, so unmute resumes those alone: a track paused from the phone or Music Assistant
+      stays paused. `a2dp_mute()` zeroes the decoded PCM of a phone without AVRCP (its jitter buffer keeps running,
+      so unmuting resumes); `mix_apply()` zeroes the music and media gains, which silences Home Assistant's
+      `media_player` (it cannot be paused at its source) — replies, sounds, timers and calls keep their levels.
+- [x] **Volume hold** (`main.c` `button_event`): a hold of Volume up or Volume down calls `music_skip(±1)` before
+      Home Assistant's `volume_*_hold` event, the same first-source rule as the action button's double and triple
+      presses; a short press still steps the volume (the step comes as the button is let go).
+- [ ] **On a Dot** (deployed to two Dot 3 refreshes, `crumpet`, the donut build, 2026-12-12; the button presses not
+      yet written down here): mute pausing a phone's Bluetooth stream and Music Assistant, unmute resuming each, a
+      resume with the phone paused on itself staying paused, Volume up and down held skipping tracks on both, and
+      the `volume_up_hold`/`volume_down_hold` events still reaching Home Assistant. Sendspin's resume replays only
+      what this Echo itself paused in the last 30 minutes (`sendspin_resume`).
+- [ ] On other models and on the Echo Show (the screen's buttons answer calls and timers; the volume hold is the
+      panel's, not the ring's).
