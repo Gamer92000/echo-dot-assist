@@ -6,7 +6,7 @@ record][firmware], `update-kindle-laser_mt8512-NS6575_user_8349_0013323246980.bi
 126850620 bytes, SHA-256 `a117deba…f88218f`.
 
 **Status (2026-11-27): installed on one unit and working as a voice satellite.** That
-Echo was rooted and installed with Firebreak's laser route, from a firmware bundle with
+Echo was rooted and installed with the laser route of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/firebreak) of [firebreak](https://github.com/bboe/firebreak)), from a firmware bundle with
 this port baked in (laser-os-builder `--port`); the same build had run on it before from
 a trial deploy. On its first boot the overlay came up, Alexa was switched off, the
 egress lockdown applied, the ring's animations installed, and hassmic started,
@@ -58,7 +58,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   `gpio-privacy` driver for the mute latch and its button.
 - **USB**: no connector. It comes out on three of the six large round test pads
   printed `TM1` to `TM6` (GND on `TM6`, D+ on `TM1`, D− on `TM2`): wired up in
-  [the second step](#2-wire-usb) below, the same wires Firebreak's route needs.
+  [the second step](#2-wire-usb) below, the same wires gamer-firebreak's route needs.
 
 ## Read this first
 
@@ -66,7 +66,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   writes only slot B (the rooted 8349 system, stock boot image and loader) and selects it;
   it never touches slot A, the TEE (`tee1`, `tee2`) or the LK, and it does not require the
   Echo to be on 8349. Whether an older TEE runs the 8349 system is not analysed, here or
-  in [Firebreak's laser guide](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
+  in [gamer-firebreak's laser guide](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
   The ways it could fail that are known are recoverable: an older bootloader could refuse
   the 8349 loader in the preloader window (nothing is written, and you are back where you
   started), or slot B could fail to boot (slot A is untouched, and `firebreak unlock
@@ -75,7 +75,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
 - **Never let the Echo update.** An update moves it off 8349, which the rest of this page is
   pinned to: do not set it up with the Alexa app, and keep it off Wi-Fi until the install is
   done.
-- **Read Firebreak's laser guide before the first flash**, and take its warning
+- **Read gamer-firebreak's laser guide before the first flash**, and take its warning
   seriously: it opens with how a wrong loader image bricks this Echo.
   [firebreak/docs/laser.md](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
 - **Keep the wires on.** The preloader's USB window is the way in when nothing else
@@ -102,7 +102,7 @@ git clone https://github.com/Gamer92000/firebreak
 git clone https://github.com/Gamer92000/laser-os-builder
 ```
 
-Once, in the firebreak checkout (always run it from there as `uv run firebreak`):
+Once, in the gamer-firebreak checkout (always run it from there as `uv run firebreak`):
 
 ```sh
 cd firebreak
@@ -197,7 +197,7 @@ the old one) when you rebuild.
 
 ### 5. Unlock and install
 
-From the firebreak checkout. Read-only first: it loads the loader into RAM through the
+From the gamer-firebreak checkout. Read-only first: it loads the loader into RAM through the
 preloader's window, checks what answered, and practises the rescue move with nothing
 written.
 
@@ -222,7 +222,7 @@ root adb, SELinux enforcing, and no adb network listener (USB only). If slot B d
 come up, `firebreak unlock --device laser --select-a` (the [Going back to
 stock](#going-back-to-stock) command) selects slot A again.
 
-No step needs the Echo's USB serial: one bundle serves every Echo, and firebreak reads
+No step needs the Echo's USB serial: one bundle serves every Echo, and gamer-firebreak reads
 the serial from the loader it starts in the Echo and finds the Echo by it over adb
 afterwards. `--serial` only names the Echo beforehand, for when other devices are on
 USB.

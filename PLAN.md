@@ -5197,20 +5197,20 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
 - [ ] **No USB serial at the install, 2026-11-30** (asked of the firebreak fork upstream, bboe/firebreak#202: no bundle built
       for one unit, no serial typed at the install).  Only one line of one image ever carried a serial, the recovery's USB gadget
       in `init.recovery.usb.rc`; it reports `ro.serialno` now.  `cannoli_twrp.pack`, `cannoli_os.build` and `laser_os.build` take
-      no `--serial` and their manifests carry none; firebreak reads the serial from the loader it starts in RAM (on Laser it also
+      no `--serial` and their manifests carry none; gamer-firebreak reads the serial from the loader it starts in RAM (on Laser it also
       finds the Echo by it over adb after the boot, as the one serial given on 2026-11-26 served both), records it in the Cannoli
       backup and takes a bundle made for any serial.  Both device READMEs lose their "find the USB serial" step.  Tests and lint
-      pass in the four repositories (firebreak: 1758 on Python 3.12 and 3.14); nothing pushed.  Open: none of it has run on an
+      pass in the four repositories (gamer-firebreak: 1758 on Python 3.12 and 3.14); nothing pushed.  Open: none of it has run on an
       Echo — that the recovery's `ro.serialno` holds the Dot's serial is to be read at the next recovery build, and an install
       with no serial given on each model.
-- [ ] **Firebreak builds nothing from the user, 2026-11-30** (the rest of bboe/firebreak#202: nothing to build, the pieces downloaded and
+- [ ] **gamer-firebreak builds nothing from the user, 2026-11-30** (the rest of bboe/firebreak#202: nothing to build, the pieces downloaded and
       pinned as boot-root.zip is).  Measured, all on this machine: the TWRP tree builds end to end on Arch from an empty `work/` (26 GB
       synced, recovery compiled in 1 min 43 s); the publishable recovery is its ramdisk and headless graphics library, which contain
       nothing of Amazon's, as `cannoli_twrp.prebuilt` packs them (`twrp-cannoli-3.7.0_9-0-2026-11-30.zip`, 11,723,559 bytes,
-      `124f8820…579c`, the same from a second run); `boot_b.img` keeps Amazon's kernel and is never published.  Firebreak now makes the
+      `124f8820…579c`, the same from a second run); `boot_b.img` keeps Amazon's kernel and is never published.  gamer-firebreak now makes the
       five loaders and packs the recovery itself (`firebreak/cannoli_build.py`) and, given the 2026-11-20 bundle's own inputs, makes all
       eight of its images byte for byte; `cannoli-upgrade` downloads the pinned 8349 OTA and reads the nine images out of it with
-      firebreak's own reader, the same bytes `payload_dump.py` writes.  `ubivol` rebuilt from its source with NDK r21e is the bundle's,
+      gamer-firebreak's own reader, the same bytes `payload_dump.py` writes.  `ubivol` rebuilt from its source with NDK r21e is the bundle's,
       byte for byte.  The ramdisk differs from the 2026-11-14 build only in the build's date and the account and machine it names
       (`ro.build.user`, `ro.build.host`); it has not run on a Dot.  Decided the same day (Julian): today's ramdisk is taken as working,
       since nothing else differs; a published one names neither an account nor a machine; keyless adb stays.  So the TWRP tree's
@@ -5219,7 +5219,7 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       the build after a new commit in the tree had failed in `repo sync` (the shallow manifest checkout); `build.sh` takes that one
       checkout whole now.  Open: where the keyless `adbd` comes from when no bundle is built, and `system_a`, which is to be repacked
       on the Dot in TWRP from `/data` with a static `mksquashfs` and `magiskpolicy` and has not been tried.  The remaining route work
-      (the recovery and `ubivol` pins in Firebreak, the repack, the device plugin with its Unlock plan, the upgrade state, the
+      (the recovery and `ubivol` pins in gamer-firebreak, the repack, the device plugin with its Unlock plan, the upgrade state, the
       `brhgptlk` step) waits on those.
 - [ ] **The keyless `adbd` is ours to publish, 2026-11-30** (asked: may Google's emulator daemon be published, and if not, build it).  Google's SDK
       terms pass a component under an open-source licence on under that licence, and Google's own notices name the daemon Apache-2.0.  Built here from
@@ -5243,20 +5243,20 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       user, unsquashfs applies the umask); the seven edited files are rewritten in place, which keeps each inode's attributes, and equal
       `cannoli_os.system`'s byte for byte; `magiskpolicy` under qemu gives the builder's `sepolicy` byte for byte; the ARM `mksquashfs`
       and the PC's build the same 119,918,592 bytes.  mksquashfs's append mode is no use (it leaves duplicate directory entries, the old
-      file first), so the image is built whole.  Firebreak: Cannoli is a device plugin now (`firebreak/devices/cannoli.py`) with a declared
+      file first), so the image is built whole.  gamer-firebreak: Cannoli is a device plugin now (`firebreak/devices/cannoli.py`) with a declared
       plan (loader, TWRP to slot B, loader, reboot, the upgrade, the backup, the repack, three writes to slot A, loader, reboot), and
       `unlock --device cannoli` and `stock --device cannoli` are its two targets; `--bundle`, `--serial`, `--check`, `--backup` and
       `cannoli-upgrade` are gone for it (Laser keeps its options).  Found on the way: `brhgptlk_0..3` are raw MTD partitions, not UBI
       volumes, so they are written with recovery's `flash_image` and read with `dump_image`, and only those that differ from 8349's.
-      Tests and lint pass (firebreak 1800 on Python 3.12 and 3.14, OS builder 86).  Open: none of it has run on a Dot (the published
+      Tests and lint pass (gamer-firebreak 1800 on Python 3.12 and 3.14, OS builder 86).  Open: none of it has run on a Dot (the published
       recovery archive, the daemon built for publishing, the recovery without a serial, the repack on the Dot, the upgrade and the
-      bootloader step inside the install, `stock`), and the four releases firebreak's pins name are staged, not published.  And the port:
+      bootloader step inside the install, `stock`), and the four releases gamer-firebreak's pins name are staged, not published.  And the port:
       nothing puts it on a Dot rooted this way.  It went on only baked into the OS builder's bundle, `scripts/install-system.sh` refuses
       `cannoli-ubi`, and bboe/firebreak#202 asks for nothing of this port in `/system`.  Two ways, not decided (Julian's call): a
-      separate, optional firebreak step that repacks this port's update bundle in as the builder did, which needs this checkout for its
+      separate, optional gamer-firebreak step that repacks this port's update bundle in as the builder did, which needs this checkout for its
       policy rules; or a small hook in the rooted stock that starts the port from `/data` after boot, its policy rules baked in.  The
       device page says so up front and keeps the old route's steps folded away.
-      Run afterwards against the real cached inputs, with no Dot: firebreak's own check stopped on `brhgptlk_0`, whose image starts with
+      Run afterwards against the real cached inputs, with no Dot: gamer-firebreak's own check stopped on `brhgptlk_0`, whose image starts with
       MediaTek's `NANDCFG!` header and not with Android's boot image magic, as the check assumed (the test fixtures carried the same wrong
       guess).  Every image the route writes is pinned by size and SHA-256 now (`STOCK` in `firebreak/cannoli.py`); the bootloader's is
       `86e7da89…`, the one written by hand, and the others equal what `payload_dump.py` read out of the OTA.  From the published recovery's
@@ -5266,14 +5266,14 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       `/sepolicy` included, `u:object_r:rootfs:s0`; `/system/etc/hosts` `u:object_r:system_file:s0`.  The repack insists on both now, so a
       `/data` mounted with one label for all cannot pass; it drops the stock image once its tree is out (253 MB unpacked, so `/data` holds
       about 385 MB at the peak); and `unsquashfs` and `mksquashfs` get half an hour where other recovery commands get three minutes, and
-      say what failed when they do.  The four staged files sit in firebreak's cache under their pinned names, hashes checked, so a Dot can
+      say what failed when they do.  The four staged files sit in gamer-firebreak's cache under their pinned names, hashes checked, so a Dot can
       be tested before anything is published.  Then the data partition: recovery mounts none, since its mount table names
       `/dev/storage/by-name/userdata`, a link only Amazon's own `init.nand.ubi.rc` makes (`ubi0_12`, per that script: `uboot_a` 0,
       `uboot_b` 1, `tee1` 2, `tee2` 3, `idme_nand` 4, `persist` 5, `misc` 6, `boot_a` 7, `boot_b` 8, `system_a` 9, `system_b` 10,
-      `cache` 11, `userdata` 12, `mcupm_a` 13, `mcupm_b` 14, `scp_a` 15, `scp_b` 16).  Firebreak mounts it now, `ubifs` with stock's
+      `cache` 11, `userdata` 12, `mcupm_a` 13, `mcupm_b` 14, `scp_a` 15, `scp_b` 16).  gamer-firebreak mounts it now, `ubifs` with stock's
       `noatime,nosuid,nodev`, and asks for room from the stock image's own numbers: 131 MB beside the 253 MB tree unpacked from it, then
       the tree beside the 120 MB image, a tenth for UBIFS: 415 MiB, where 800 MB was asked for before, which no Dot has.  That no volume
-      is larger than 512 MiB follows from the inventory firebreak ran on the unit on 2026-11-20 (`backups/cannoli-keyless-20261120`,
+      is larger than 512 MiB follows from the inventory gamer-firebreak ran on the unit on 2026-11-20 (`backups/cannoli-keyless-20261120`,
       made through `Recovery.volumes()`), which refuses any volume above that and passed.  The check runs before the upgrade asks about
       the eFuse.  **Read on the unit over adb (2026-11-30, `scripts/adb-wifi.sh`; the Echo Show's `/api/hello` lists the household's
       Echos, the Dot at `192.168.103.82`; `secrets/ota.host` is the Show's): `/data` is `/dev/ubi0_12`, `ubifs
@@ -5283,22 +5283,22 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       `boot_a` and `boot_b` 53, `uboot_*` 4), and on this unit `system_b` is the 2022 launch image (2,834 inodes, made 2022-11-03),
       not 8349's.  The data partition holds 83 MB of this port (`/data/local` 64 MB, `/data/hassmic-system` 19 MB) and 69 MB of `davs`.
       So the repack on the Echo, as designed, cannot run on any Dot: the tree alone (253 MB) is larger than the data partition, and a
-      fresh Dot has no more of it.  Firebreak stops there before anything one-way and says so.  The ask of bboe/firebreak#202 (nothing
-      to build, no builder) still stands, so the image is to be made another way, not decided (Julian's call): on the PC, by firebreak
+      fresh Dot has no more of it.  gamer-firebreak stops there before anything one-way and says so.  The ask of bboe/firebreak#202 (nothing
+      to build, no builder) still stands, so the image is to be made another way, not decided (Julian's call): on the PC, by gamer-firebreak
       itself, in Python — the stock image's blocks copied as they are, only the metadata and the nine changed files written anew, the
       one policy patch still run by `magiskpolicy` in recovery's RAM, the result pushed to `/tmp` and written as the old route wrote
       its image — which needs no tool, no privilege and no room on the Dot, and runs on Windows too; or on the Echo, by a new static
       binary that does the same from a stream of the stock image, which keeps to the letter of the ask at the price of a component
       to publish.
-- [ ] **The image is built on the computer, and the port goes on as a layer, 2026-12-01** (decided, Julian's call: the best answer for firebreak and
-      for this port alike, complexity no object; nothing pushed, nothing published).  Firebreak reads the stock SquashFS image and writes the
+- [ ] **The image is built on the computer, and the port goes on as a layer, 2026-12-01** (decided, Julian's call: the best answer for gamer-firebreak and
+      for this port alike, complexity no object; nothing pushed, nothing published).  gamer-firebreak reads the stock SquashFS image and writes the
       rooted one in Python, on the PC (`firebreak/squashfs.py`: the layout of `mksquashfs`, checked against the reference tools on Amazon's
       image and on one they made, `unsquashfs -pf` descriptions alike), with the seven edits the OS builder made; the one policy patch is still
       `magiskpolicy`'s, run in recovery's RAM on the stock policy and then each step's rules; and before a byte goes to flash, recovery
       loop-mounts the image it holds and the Dot's kernel reads the changed files back.  A port is an optional layer
       (`unlock --overlay LAYER.zip`): a ZIP with `overlay.json` naming files (each taking the owner and label of a node the image holds), init
       files to import and policy steps — rules for `magiskpolicy`, or a mirror script that is given the printed rules and runs on the computer
-      firebreak runs on.  This port ships one made from its own release bundle (`scripts/overlay.py pack`): `hassmic-cannoli-overlay.zip`
+      gamer-firebreak runs on.  This port ships one made from its own release bundle (`scripts/overlay.py pack`): `hassmic-cannoli-overlay.zip`
       beside the bundle in every release, packed in CI's build job and held by the release job to that one's bytes; it holds what the OS
       builder baked in — the bundle's files under `/system/hassmic`, `update.pub`, the key the bundle is signed with (the
       release key's public half for a released one, which CI names; an owner's `secrets/update.pub` for one of their own, taken by
@@ -5310,20 +5310,20 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       that image's policy rule for rule (27,881 printed lines alike once sorted; the binary differs in 1,158 bytes, the order of
       entries: another build of `magiskpolicy`, NDK r29 against r21e); the port's files have the builder's modes and labels and
       `system/bin`'s owner, root:shell, as `sysinstall.sh` writes them (the builder wrote root:root), and `/system/hassmic` carries
-      `system_file`'s label, which the builder's directory lacked; firebreak's `init.firebreak.rc` is imported before `/init.hassmic.rc`
+      `system_file`'s label, which the builder's directory lacked; gamer-firebreak's `init.firebreak.rc` is imported before `/init.hassmic.rc`
       and the builder's after it (both set the same three properties on boot).  Tests and lint pass on both sides (`tests/overlay_test.py`
-      here; firebreak's on 3.12 and 3.14).
+      here; gamer-firebreak's on 3.12 and 3.14).
       Corrected the same day, on Julian's word: no personal key of his in git or in a public layer.  `keys/update.pub` is out of the
       tree; a layer's `update.pub` is the key its bundle was signed with — the release key's public half in a released layer (CI names
       `RELEASE_PUB`), the owner's `secrets/update.pub` in one packed from a bundle of their own, which `scripts/overlay.py` takes by
       itself when it verifies the bundle's signature.  And the Dot runs nothing of the SquashFS tools now: they left the tools archive
       with their build (`cannoli-os-builder`, `repack-tools/` gone), which holds `magiskpolicy` alone, the same bytes as before:
-      `cannoli-tools-0ff82b74.zip`, 163,912 bytes, `7a637662…`, staged and pinned in firebreak (`tools-0ff82b74`, unpublished).
-      Then, on Julian's word that only firebreak, this port and the TWRP tree's prebuilt archive are left: cannoli-os-builder is
+      `cannoli-tools-0ff82b74.zip`, 163,912 bytes, `7a637662…`, staged and pinned in gamer-firebreak (`tools-0ff82b74`, unpublished).
+      Then, on Julian's word that only gamer-firebreak, this port and the TWRP tree's prebuilt archive are left: cannoli-os-builder is
       retired.  Its three publishable artifacts moved to `twrp_device_amazon_cannoli` with their scripts — `adbd/`, the daemon's
       manifest, patch and build, and `cannoli_twrp.adbd_prebuilt`; `cannoli_twrp.tools_prebuilt`, with the Magisk download it lacked
-      (`--fetch`); `ubivol/`, whose `build.sh` gives the staged `ubivol.img` byte for byte with echo-dot-assist's NDK — and firebreak's
-      pins name that tree's releases for all four files.  The hook's assembly (`uboot_buttons.S`) went to firebreak's assets, beside
+      (`--fetch`); `ubivol/`, whose `build.sh` gives the staged `ubivol.img` byte for byte with echo-dot-assist's NDK — and gamer-firebreak's
+      pins name that tree's releases for all four files.  The hook's assembly (`uboot_buttons.S`) went to gamer-firebreak's assets, beside
       the patch tables it explains.  The daemon's archive was not rebuilt: its notice still names cannoli-os-builder, whose script
       built it, and the packer keeps that text so a rebuild gives the same bytes.  Open: none of it has run on a Dot — the image
       built here, read back by recovery's kernel, the layer with it — and the four staged releases are still unpublished, now from
@@ -5332,17 +5332,17 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
 
 - [ ] **First run on a Dot, 2026-12-01.** Julian's Dot, in recovery over the soldered wires; nothing pushed, nothing published.  `stock` wrote
       Amazon's 8349 to slot A, and slot A held the OTA's system, boot image and bootloader afterwards, by hash; the Dot came up in stock
-      Fire OS with adb off.  `unlock --device cannoli --overlay` then took firebreak's own loaders through the bootloader's USB loader
+      Fire OS with adb off.  `unlock --device cannoli --overlay` then took gamer-firebreak's own loaders through the bootloader's USB loader
       (the prompt had been hidden under a progress line, and `--device cannoli` had not named the route: both fixed that day), booted the
       published recovery, which names no builder, backed up slot A, slot B and `misc`, patched the policy in recovery's memory with the
       published `magiskpolicy`, built the image on the computer and pushed it — and stopped at the readback, twice, on things only a Dot
       could show.  (1) The writer padded nothing: an image of 125,032,367 bytes is cut to 125,031,936 by a block device, which holds
       whole 512-byte sectors, and the kernel refuses a filesystem whose `bytes_used` lies beyond its device.  `unsquashfs` reads files,
       not block devices, so every check without a Dot had passed.  The writer pads to 4 KiB now, as mksquashfs does; the image is
-      125,034,496 bytes, and four small images by the reference tool and firebreak's, mounted through a loop device on the Dot, showed
+      125,034,496 bytes, and four small images by the reference tool and gamer-firebreak's, mounted through a loop device on the Dot, showed
       which was which.  (2) This recovery's toybox 0.7.6 gives a loop device only to `losetup -fs` with the file in the same call; `-f`
       alone fails on every free device, and says so on stderr, which the shell never brought back: it does now, with its last line.
-      With both fixed, firebreak's own readback read every changed file of the real image back through the Dot's kernel, alike, in 5 s.
+      With both fixed, gamer-firebreak's own readback read every changed file of the real image back through the Dot's kernel, alike, in 5 s.
       The run again: slot A got the rooted image, the stock boot image and the rooted bootloader, read back and compared; select-a, and
       the reboot; the new system started (logd's file of that boot is on /data, 14 s after the reboot).  Then the route, seeing
       nothing on USB and the RAM loader's fastboot for a moment, went straight back into the bootloader stage 20 s into that first
@@ -6932,7 +6932,7 @@ Open, in this order:
 
 See `devices/laser/README.md`.  Started in a worktree of its own (branch `laser-port`, from 120b3f3).
 
-What one unit showed (stock 8349, rooted by Firebreak's laser route): laser's software is cannoli's
+What one unit showed (stock 8349, rooted by gamer-firebreak's laser route): laser's software is cannoli's
 build.  `libmixerAPI.so` and `libpryon.so` are byte-identical to cannoli's (`devices/laser/probe.md5`);
 the Alexa client is `puffin`, with aipc davs dbus inet ace_kvstore ace_group drmrpc system audio
 keystore cache shell ace_maplite, so `DAEMON_GROUPS` is cannoli's; `/dev/stpbt`, `btmanagerd`, the wake
@@ -6958,7 +6958,7 @@ them), and no Wi-Fi motion.
       16: the first boot from the install says so), and a Sendspin server on the LAN was connected,
       unpaired.
 - [x] **The install (2026-11-26).**  laser-os-builder `--port` baked `build/laser/hassmic.bundle` into
-      the image; Firebreak's route ran end to end on the unit: its check (the window, the loader's
+      the image; gamer-firebreak's route ran end to end on the unit: its check (the window, the loader's
       identity, the rescue rehearsal: the loader's `reboot` hung, the watchdog reset the Echo, the
       next window was caught), then `boot_b`, `uboot_b`, `system_b` as ten pieces and `misc`, and its
       checks of the booted Echo.  The route had a bug on its first run that day: `fastboot devices`
@@ -7444,7 +7444,7 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
 See `devices/brownie/README.md`.  The Echo Dot 4 (B7W64E, the Kids Edition the same), worked out from the firmware
 alone (`update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin`, payload unpacked with
 tools/payload_dump.py, the SquashFS with unsquashfs, boot.img's FIT and its 14 device trees): no Dot 4 has run the
-port.  Since then firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
+port.  Since then gamer-firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
 Echo's TWRP with the layer, has put the port on it; then `stock` and the whole command from stock ran on it, and the
 port was set up there: all at the end of this section.
 
@@ -7453,7 +7453,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 `wlan_mt76x3_sdio`; `libmixerAPI.so` and `libpryon.so` byte-identical to laser's and cannoli's, the mixer daemon,
 `libasp.so` and PuffinApp builds of their own (`devices/brownie/probe.md5`); `fstab.mt8512` cannoli's but the names
 (NAND, UBI, a SquashFS system as root, A/B), U-Boot 2019.04 as a FIT with `hashed-nodes`: cannoli's route
-(firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
+(gamer-firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
 
 - [x] **Builds.**  `make DEVICE=brownie all`; with `STUBS=1` every binary byte-identical (`devices/brownie/stubs`,
       tools/mkstubs.sh).  Wi-Fi motion's module (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way): the driver is
@@ -7462,7 +7462,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
@@ -7488,17 +7488,17 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       screws, above the amplifier (AR1); `docs/img/src/brownie-pads.typ` traced from it, the README's step 1.  Which
       pad is which name is read off the photo (the stack of three names beside the right column, TM92's pad the one
       of it without a cleared ring).  Wired since: an Echo Dot 4 answered on these pads, its boot loader caught by
-      firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
+      gamer-firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
       README says to tape over it first.
 - [x] **The second amplifier.**  The photographed board has the TAS5805M (TI's logo and "5805" on AR1): vendor
       mixer_paths.xml's "speaker-ti" sets "Master TAS5805m Playback Volume A" 110, one channel.  `speaker_gain_alt`
       as cronos': stock 110, 0.5 dB a step assumed, to 118 (+4 dB) until heard; spkgain.c takes whichever control
       card 0 has.  The control's range is not in a table of the Image (Amazon's driver; athena measured 0..158).
 - [x] **Read off a Dot 4.**  One Echo Dot 4, on Fire OS 8149 as it came, its boot loader reached over the pads and
-      rooted by firebreak's route a stage at a time, through firebreak's own functions (TWRP from slot B, the backup,
+      rooted by gamer-firebreak's route a stage at a time, through gamer-firebreak's own functions (TWRP from slot B, the backup,
       the policy tool and the UBI helper in that TWRP, the rooted image built and read back by the Echo's kernel, slot
       A written and read back, rooted Fire OS booted).  `devices/brownie/README.md`, "What a Dot 4 showed", has the
-      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree firebreak's recovery boots), not the MP tree
+      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree gamer-firebreak's recovery boots), not the MP tree
       this port was read from, and every path board.c names is there: the mute switch's state, /dev/stpbt,
       /proc/idme/bt_mac_addr, the wake word's manifest, the light sensor as iio:device1 with calibrated_lux, the
       twelve lp5036 color files, /system/etc/led_mute_ring_config.json, 70 earcon files, DL6's and UL5's PCM devices.
@@ -7511,8 +7511,8 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       the rooted boot loader's hook started TWRP, whose ring fills in TWRP's orange; with it up, rooted Fire OS; out
       of that TWRP, rooted Fire OS again.  Not read: the TEE volumes, left 8149's.
 - [x] **The image fits, on the PC.**  The stock `system_a` volume is 124,944,384 bytes, the stock image all of it;
-      firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
-      bytes) applied by firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
+      gamer-firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
+      bytes) applied by gamer-firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
       6,168,576 inside the volume, with the policy as the Echo runs it (the root rules; the port's own rules weigh
       kilobytes, as the root rules do: 12,288 in the image).  The rooted image read and written back unchanged came
       out alike.  No Dot involved.
@@ -7521,7 +7521,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       key).  On a Dot in rooted Fire OS `firebreak unlock --device brownie --overlay` says it is rooted and writes
       nothing.  With the Dot in TWRP (Volume Up held at power-on) the command carries out the second half: it found the
       backup of the run through `stage_root` and validated it; `magiskpolicy` patched the policy in recovery with
-      Firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
+      gamer-firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
       layer 118,788,096 bytes; `system_a`, `boot_a` and `uboot_a` written and each read back; `select-a` started in the
       loader (the boot loader 23 s into its listening); rooted Fire OS with the port starting.  Two runs: the first
       wrote all three and stopped at the listening (no power cycle came in its three minutes), the second, from TWRP
@@ -7537,9 +7537,9 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] **On a Dot: `stock`, the whole command from stock, set up.**  `firebreak stock --device brownie` put Amazon's
       8349 back on the Echo, which came up in stock Fire OS.  From that stock Echo `firebreak unlock --device brownie
       --overlay` ran in one go: TWRP to slot B through the boot loader's window, the backup, the image with the layer,
-      slot A written and selected, rooted Fire OS with the port running.  The recovery came from firebreak's cache (a
+      slot A written and selected, rooted Fire OS with the port running.  The recovery came from gamer-firebreak's cache (a
       build of twrp_device_amazon_brownie on that PC), not from its download: that tree has released none, and
-      firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
+      gamer-firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
       Assistant took this Echo on`), clock and time zone from Home Assistant, Sendspin paired with Music Assistant
       (`player role active (paired)`), the arbitration network of three other Echos joined (each key confirmed by
       Home Assistant's tag scan), rollback's `reached from the network`.  Over adb: SELinux enforcing,

@@ -180,9 +180,9 @@ What changed for people using the Echo, newest first. Details and measurements a
 ## 2026-12-06 — Echo Dot 4th gen: a port, running on one Echo
 
 - **The Echo Dot 4th gen (2020, `brownie`) has a port**, worked out from its firmware (Fire OS 8349): it has the Echo
-  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with firebreak
+  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with gamer-firebreak
   and this port's layer, `hassmic-brownie-overlay.zip`, published in every release from now on
-  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: firebreak's command rooted it from
+  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: gamer-firebreak's command rooted it from
   stock with the layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
   Assistant. Voice is not tried on a Dot 4 yet: expect things to need fixing.
 - **The Echo Dot 4 plays Music Assistant's music when it is due**: its output delay measured with the latency station
@@ -328,10 +328,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   page shows the name of the network the Echo is on as it is.** Their Wi-Fi tool did not escape names as the Dots' does, so a
   backslash was taken for an escape: the Echo looked for another name, and the page showed the current one wrong.
 
-## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
+## 2026-12-01 — This port goes on a Dot 5 that gamer-firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
-  hassmic-cannoli-overlay.zip` roots the Dot with nothing to build and this port on it: firebreak makes the rooted system image on the
+  hassmic-cannoli-overlay.zip` roots the Dot with nothing to build and this port on it: gamer-firebreak makes the rooted system image on the
   computer from Amazon's stock one, with the edits the OS builder made, and bakes the layer in as the builder baked the port in — every
   file of this release's `hassmic-cannoli.bundle` under `/system/hassmic`, `hassmic.rc` as `/init.hassmic.rc`, and the SELinux chain
   `install-system.sh` applies on the Dot. Without `--overlay` the Dot is plain rooted stock. `scripts/overlay.py pack` makes a layer
@@ -339,49 +339,49 @@ What changed for people using the Echo, newest first. Details and measurements a
   own `secrets/update.pub` in one packed from a bundle of theirs. A change to a Dot 5 rule file or to the mirror script publishes a
   beta again (its content ID is the layer's now). The page for the Dot 5 (`devices/cannoli/README.md`) says all of it; the old route's build steps
   are gone from it, and so is the note that the Dot could not build the image on its data partition: nothing is built on the Dot.
-- **cannoli-os-builder is retired.** Firebreak needs no bundle, so the repository that assembled them is not needed: the three files it
-  published for firebreak, the adb daemon, the policy tool and the UBI helper, moved to the TWRP tree (`twrp_device_amazon_cannoli`) with
-  their scripts, and are published from its releases beside the recovery. For a Dot 5 there are two repositories now: firebreak, and this
+- **cannoli-os-builder is retired.** gamer-firebreak needs no bundle, so the repository that assembled them is not needed: the three files it
+  published for gamer-firebreak, the adb daemon, the policy tool and the UBI helper, moved to the TWRP tree (`twrp_device_amazon_cannoli`) with
+  their scripts, and are published from its releases beside the recovery. For a Dot 5 there are two repositories now: gamer-firebreak, and this
   one for the layer.
-- **The Dot 5's rooted image is not built on the Dot.** Firebreak builds it in Python on the computer, and the Dot's own kernel reads
+- **The Dot 5's rooted image is not built on the Dot.** gamer-firebreak builds it in Python on the computer, and the Dot's own kernel reads
   the changed files back in recovery before a byte is written. That route stopped on every Dot yesterday, on the size of the data
   partition.
 - **The route has run on one Dot from end to end (2026-12-01), this port started from the new image and answering.** `stock` put
   Amazon's 8349 back; `unlock` with this port's layer did the bootloader handshake, booted the published recovery, backed up,
   patched the policy in recovery, built the image on the computer, had the Dot's kernel read every changed file of it back, wrote
   it, and the Dot booted it with root adb. Three runs that day stopped first, on things only a Dot could show, all fixed in
-  firebreak: the image has to be padded to 4 KiB, this recovery's toybox wants `losetup -fs`, and the route had gone back into the
+  gamer-firebreak: the image has to be padded to 4 KiB, this recovery's toybox wants `losetup -fs`, and the route had gone back into the
   bootloader instead of waiting for the first boot. What has run on a Dot for longer is the port as the OS builder baked it in.
 
 ## 2026-11-30 — A Dot 5 is rooted with nothing to build; this port cannot yet go on it that way
 
 - **The Echo Dot 5's install needs no builder and no 26 GB source tree.** `devices/cannoli/README.md` has two steps now: wire USB to
-  the test pads, and `uv run firebreak unlock --device cannoli` from a firebreak checkout. Firebreak downloads a recovery, an adb daemon, the
+  the test pads, and `uv run firebreak unlock --device cannoli` from a gamer-firebreak checkout. gamer-firebreak downloads a recovery, an adb daemon, the
   tools the Dot repacks its system image with and a volume helper, each checked against its hash, besides Amazon's pinned 8349 update; the Dot
   builds its own rooted system image in TWRP, with the edits the OS builder made on a PC (they equal its files, checked without a Dot). The
   `cannoli-upgrade` command is gone: a Dot on older firmware is upgraded inside the install, after one question, and the boot loader that
   leaves the light ring dark is written in the same install, with a question of its own. Back to stock: `uv run firebreak stock --device cannoli`.
-- **This port does not go on a Dot rooted that way.** It only ever went on baked into the OS builder's bundle (`--port`), firebreak takes no
+- **This port does not go on a Dot rooted that way.** It only ever went on baked into the OS builder's bundle (`--port`), gamer-firebreak takes no
   bundle for cannoli any more, and `scripts/install-system.sh` still refuses this device. The page says so up front and keeps the old route's
   build steps folded away; two ways out are noted there, none chosen.
 - **None of the new route has run on a Dot.** What has is the old route, with a bundle built on a PC; the firmware upgrade and the light-ring
-  fix have each run only in their older, manual form. It needs the firebreak, cannoli-os-builder and twrp_device_amazon_cannoli checkouts
+  fix have each run only in their older, manual form. It needs the gamer-firebreak, cannoli-os-builder and twrp_device_amazon_cannoli checkouts
   that come with this change.
 - **The Dot cannot build the rooted image on its own data partition.** Measured on a Dot: the data partition is 179 MiB, with
   56 MiB free on one that is set up and carries this port; the repack needs about 415 MiB. `unlock` stops there on every Dot, before
   anything one-way happens, until the image is made another way. Recovery mounts no data volume by itself (its mount table names links
-  that only Amazon's own init makes), so firebreak mounts it, as the stock firmware does.
+  that only Amazon's own init makes), so gamer-firebreak mounts it, as the stock firmware does.
 
 ## 2026-11-30 — The Echo Dot 5 and the Echo 4 install without a USB serial; a factory Dot 5 upgrades without unpacking
 
-- **A factory Echo Dot 5 on older firmware is upgraded without unpacking the update by hand.** Firebreak's
+- **A factory Echo Dot 5 on older firmware is upgraded without unpacking the update by hand.** gamer-firebreak's
   `cannoli-upgrade` downloads Amazon's pinned 8349 update itself and takes the nine images out of it, where the page
   had the reader unpack it with `payload_dump.py` first. Unpacking is still shown, for the one step that needs it:
   the light-ring fix's four boot loader images.
 - **No USB serial to find, write down or type.** The install pages of the Echo Dot 5 (`cannoli`) and the Echo 4 (`laser`) lose their
-  "find the USB serial" step: no image builder takes one, one recovery and one bundle serve every unit, and Firebreak reads the
+  "find the USB serial" step: no image builder takes one, one recovery and one bundle serve every unit, and gamer-firebreak reads the
   Echo's serial from the loader it starts in the Echo. The Cannoli recovery now reports the serial of the Dot it runs on instead
-  of one substituted when it was packaged. It needs the Firebreak, cannoli-os-builder, laser-os-builder and
+  of one substituted when it was packaged. It needs the gamer-firebreak, cannoli-os-builder, laser-os-builder and
   twrp_device_amazon_cannoli checkouts that come with this change; none of it has run on an Echo yet, and whether the recovery's
   `ro.serialno` is set is to be checked at the next recovery build.
 
