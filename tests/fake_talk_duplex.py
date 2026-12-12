@@ -3,8 +3,9 @@
 ends at audio-stop as before.  Without -D the same reply stops the microphone, which is checked too.  The action
 button still cuts a reply with -D (barge-in, a new run), and -D under ESPHome is ignored. With -Y, an allowed Wyoming
 peer takes voice between turns while ESPHome keeps its management connection, and gives it back after pause or loss."""
-import asyncio, contextlib, fcntl, os, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, threading, time
+import asyncio, contextlib, errno, fcntl, os, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, threading, time
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerEntityState, MediaPlayerInfo, MediaPlayerState, VoiceAssistantEventType as Ev
@@ -287,6 +288,7 @@ async def stop_open_duplex_reply(secondary, session, remote=False):
 
             if session:
                 proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "button during an open reply: left to the client", secs=0))
                 await receive(client, "audio-chunk", reject="run-pipeline")
             new_pcm = b"\2\0" * (rate // 2)
             await client.write_event(AudioChunk(rate=rate, width=2, channels=2, audio=new_pcm).event())
@@ -3917,27 +3919,45 @@ async def verified_arbitration_with_repeated_wake():
 
     net = 2, os.urandom(32)
     first = Echo("Verified Echo", 16980, 300, net=net)
-    peer = Echo("Silent Peer", 17000, 400, net=net)
+    peer = Echo("Paired Echo", 17000, 400, net=net)
     keyword = os.path.join(first.state, "keyword")
     first.env["HASSMIC_FAKE_WAKE_CALLBACK"] = keyword
+    first.env["HASSMIC_FAKE_AFE"] = "0:10000:100"
     with open(os.path.join(first.state, "config"), "w") as f:
-        f.write("arbitration_window_auto=off\narbitration_window=1000\n")
+        f.write("arbitration_window_auto=off\narbitration_window=1000\nstop_ends_listening=on\n")
     try:
         await start((first, peer), HA([first, peer]), login=False)
-        assert await until(lambda: first.st("arbitration_peers") == 1)
+        assert await until(lambda: first.st("arbitration_peers") == peer.st("arbitration_peers") == 1)
+        await first.cli.set_voice_assistant_configuration(["alexa", "echo-de"])
+        assert await until(lambda: logged(first.log, 'second "Echo"', secs=0))
         requests = asyncio.Queue()
         conn = first.cli._get_connection()
         conn.add_message_callback(lambda req: requests.put_nowait(req) if req.start else None, (VoiceAssistantRequest,))
         # API compatibility: the native request subscribes to voice audio plus WAKE_WORD_AUDIO.
         conn.send_message(SubscribeVoiceAssistantRequest(subscribe=True, flags=12))
         await sync(first.cli)
+
         after = os.path.getsize(first.log)
-        await vendor_keyword(keyword, first.log, "a")
+        await vendor_keyword(keyword, first.log, "b")   # Alexa in slot 0, then Echo in slot 1 in the same capture block
+        assert await until(lambda: logged(first.log, "test: vendor callback e", secs=0, after=after))
+        assert await until(lambda: logged(first.log, "arbitration: heard it, score", secs=0, after=after))
+        assert logged(first.log, "test: front end reading score (100-115)", secs=0, after=after)
+        await vendor_keyword(keyword, first.log, "s")   # STOP from Alexa's detector
+        assert await until(lambda: logged(first.log, "stop: came during the round, nothing started", secs=0, after=after))
+        assert requests.empty() and not first.starts and not peer.starts
+        print("ok   ESPHome: a second detector cannot replace the accepted wake's clock marks or disqualify its STOP")
+
+        # A competing claim still loses to the accepted detector's score.
+        after = os.path.getsize(first.log)
+        peer_after = os.path.getsize(peer.log)
+        await vendor_keyword(keyword, first.log, "b")
         assert await until(lambda: logged(first.log, "arbitration: heard it, score", secs=0, after=after))
         await vendor_keyword(keyword, first.log, "a")
         assert requests.empty()
+        peer.wake()
         req = await asyncio.wait_for(requests.get(), 3)
         assert req.wake_word_id == "alexa" and req.wake_word_audio_bytes > 0, req
+        assert await until(lambda: logged(peer.log, "another Echo answers", secs=0, after=peer_after))
         assert await until(lambda: len(first.starts) == 1)
         assert not peer.starts
     finally:
@@ -3949,6 +3969,68 @@ async def verified_arbitration_with_repeated_wake():
                 e.proc.wait(timeout=5)
             shutil.rmtree(e.state)
     print("ok   ESPHome: a repeated detection during arbitration retains the winner's verified wake")
+
+
+async def verified_wake_during_model_change(port):
+    with tempfile.TemporaryDirectory() as state:
+        models = Path(state)
+        alexa, echo_id = "alexa-de-DE", "echo-de"
+        for model in (alexa, echo_id):
+            (models / model).mkdir()
+            (models / model / "pryon.manifest").touch()
+        words = models / alexa / "words.shrunk.txt"
+        os.mkfifo(words)
+        keyword = str(models / "keyword")
+        env = {"HASSMIC_MODELS": state, "HASSMIC_FAKE_WAKE_CALLBACK": keyword}
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (_, _, log):
+            async with esphome_voice(port=port, wake_word_audio=True) as (ha, starts, _):
+                await asyncio.sleep(0.25)
+                await ha.set_voice_assistant_configuration([alexa])
+                # The reader is opening the Alexa model. Hold that load while Home Assistant selects Echo.
+                async with asyncio.timeout(3):
+                    while True:
+                        try:
+                            fd = os.open(words, os.O_WRONLY | os.O_NONBLOCK)
+                            break
+                        except OSError as e:
+                            if e.errno != errno.ENXIO:
+                                raise
+                            await asyncio.sleep(0.01)
+                with os.fdopen(fd, "wb") as gate:
+                    await ha.set_voice_assistant_configuration([echo_id])
+                    await sync(ha)
+                    write_vendor_keyword(keyword, "a")
+                    gate.write(b"ALEXA 1\n")
+                flags, wake = await asyncio.wait_for(starts.get(), 3)
+                assert flags == 1 and wake and wake.wake_word_id == alexa and wake.audio_bytes > 0, wake
+                await finish_button(ha, starts, log)
+    print("ok   ESPHome: wake verification names the model that opened while another selection was pending")
+
+
+async def transcript_keeps_accepted_wake(port, spoken):
+    with tempfile.TemporaryDirectory() as state:
+        files = Path(state)
+        (files / "echo-de").mkdir()
+        (files / "echo-de" / "pryon.manifest").touch()
+        (files / "config").write_text("wake_word_in_request=on\n")
+        keyword = str(files / "keyword")
+        env = {"HASSMIC_MODELS": state, "HASSMIC_STATE": state, "HASSMIC_FAKE_WAKE_CALLBACK": keyword}
+        with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (_, _, log):
+            stops = []
+            async with esphome_voice(stops, port=port) as (ha, starts, audio):
+                await vendor_keyword(keyword, log, "a")
+                assert await asyncio.wait_for(starts.get(), 2) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await ha.set_voice_assistant_configuration(["echo-de"])
+                assert await until(lambda: logged(log, 'wake word: now "Echo"', secs=0) and len(audio) > 36000)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": spoken})
+                await sync(ha)
+                if spoken == "Alexa":
+                    assert await until(lambda: stops == [True] and logged(log, "wake word alone", secs=0))
+                else:
+                    assert await until(lambda: logged(log, "listening -> thinking", secs=0))
+                    assert not stops
+    print(f"ok   ESPHome: the Alexa turn interprets {spoken!r} using its original wake word after selection changes")
 
 
 async def automatic_chime_suppresses_its_full_echo(port, seconds):
@@ -4772,7 +4854,10 @@ async def main():
                          verified_barge_in_with_repeated_wake(port=PORT + 55),
                          verified_arbitration_with_repeated_wake(),
                          automatic_chime_suppresses_its_full_echo(port=PORT + 56, seconds=0.65),
-                         automatic_chime_suppresses_its_full_echo(port=PORT + 57, seconds=2))
+                         automatic_chime_suppresses_its_full_echo(port=PORT + 57, seconds=2),
+                         verified_wake_during_model_change(port=PORT + 58),
+                         transcript_keeps_accepted_wake(port=PORT + 59, spoken="Alexa"),
+                         transcript_keeps_accepted_wake(port=PORT + 60, spoken="Echo"))
     await esphome_buffered_start_audio()
     for method in ("button", "wake", "mute"):
         await esphome_cancels_before_replacement(method)

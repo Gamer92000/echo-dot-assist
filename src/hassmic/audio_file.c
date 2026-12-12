@@ -283,10 +283,9 @@ void afe_stream_stopped(void) { if (getenv("HASSMIC_FAKE_AFE")) fprintf(stderr, 
 int  afe_arbitration(long ts, long te, char *json, size_t n)
 {
     const char *e = getenv("HASSMIC_FAKE_AFE"); int ms; double voice, ambient;
-    (void)ts; (void)te;
     if (n) json[0] = 0;
     if (!e || sscanf(e, "%d:%lf:%lf", &ms, &voice, &ambient) != 3) return 0;
-    fprintf(stderr, "test: front end reading score\n");
+    fprintf(stderr, "test: front end reading score (%ld-%ld)\n", ts, te);
     usleep((useconds_t)ms * 1000);
     snprintf(json, n, "{\"voiceEnergy\":%.0f,\"ambientEnergy\":%.0f}", voice, ambient);
     return 1;

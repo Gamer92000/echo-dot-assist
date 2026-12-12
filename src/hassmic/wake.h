@@ -14,9 +14,12 @@
 
 #define WAKE_SLOTS 2
 
-/* slot: the one that heard it.  begin, end: where the keyword lies, counted in samples passed to wake_feed() since the
- * start (whichever engine) */
-typedef void (*wake_cb)(int slot, const char *keyword, uint64_t begin, uint64_t end);
+/* Optional clock marks for this detection on Amazon's front end (ms, 16 bit, wraps). */
+struct wake_afe { long start, end; };
+
+/* slot: the one that heard it. begin, end: where the keyword lies, counted in samples passed to wake_feed() since the
+ * start (whichever engine). The front-end marks, if present, are valid for the duration of the callback. */
+typedef void (*wake_cb)(int slot, const char *keyword, uint64_t begin, uint64_t end, const struct wake_afe *afe);
 
 int  wake_open(int slot, const char *manifest, wake_cb cb);
 /* Near misses (Pryon's detection type 0: close to the keyword, not accepted): slot, keyword.  Set once before the
@@ -28,9 +31,6 @@ void wake_feed(const int16_t *samples, size_t count);   /* every open slot */
 void wake_reset(void);                 /* a run is over (main.c): every engine that has a reset */
 void wake_property(const char *name, int value);   /* engine hint, e.g. "AlarmState" 1: the model lowers its threshold */
 void wake_close(int slot);             /* -1: every slot */
-/* Where the last accepted keyword (whichever slot) lies on the clock of Amazon's front end (ms, 16 bit, wraps), which
- * the engine reads from the stream itself.  0: not known (no such marks in the stream, PC build). */
-int  wake_afe_times(long *start, long *end);
 /* The engine's attributes line (JSON: wakeword_ecids, aed_ecids, ...), NULL without an engine.  DAVS asks for model
  * sets with the ids of the engine that will load them; an older engine (radar's) cannot load a set it did not name. */
 const char *wake_attributes(void);
@@ -42,7 +42,6 @@ struct wake_engine {
     void (*reset)(int slot);           /* NULL: the engine has none */
     void (*property)(const char *name, int value);
     void (*close)(int slot);
-    int  (*afe_times)(int slot, long *start, long *end);
 };
 extern const struct wake_engine wake_vendor, wake_mww, wake_plugin;
 int wake_is_mww(const char *model);    /* a microWakeWord manifest rather than one of the vendor engine's */
