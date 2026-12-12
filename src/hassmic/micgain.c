@@ -49,7 +49,7 @@ void micgain_start(struct micgain *g, float keyword_db)
     g->applied = db_to_lin(g->gain_db);
 }
 
-static void frame(struct micgain *g, const int16_t *in, int16_t *out, size_t n)
+static void frame(struct micgain *g, const float *in, int16_t *out, size_t n)
 {
     float sum = 0, peak = 1;
     for (size_t i = 0; i < n; i++) { float v = in[i]; sum += v * v; if (fabsf(v) > peak) peak = fabsf(v); }
@@ -85,11 +85,22 @@ static void frame(struct micgain *g, const int16_t *in, int16_t *out, size_t n)
     g->applied = to;
 }
 
-void micgain_run(struct micgain *g, const int16_t *in, int16_t *out, size_t n)
+void micgain_run_f(struct micgain *g, const float *in, int16_t *out, size_t n)
 {
     while (n) {
         size_t k = n < FRAME ? n : FRAME;
         frame(g, in, out, k);
+        in += k; out += k; n -= k;
+    }
+}
+
+void micgain_run(struct micgain *g, const int16_t *in, int16_t *out, size_t n)
+{
+    float f[FRAME];
+    while (n) {
+        size_t k = n < FRAME ? n : FRAME;
+        for (size_t i = 0; i < k; i++) f[i] = in[i];
+        frame(g, f, out, k);
         in += k; out += k; n -= k;
     }
 }
