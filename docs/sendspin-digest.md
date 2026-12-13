@@ -591,6 +591,39 @@ same ordered per-role queue as the audio. A `stream/start` without `player` conc
 in force when it was *received*, timeline continues (spec:1303-1305). LIB detail: on a format change the server drops
 its own queued old-format chunks and resets its buffer accounting (`v1.py:832-850`) and comments that "the client
 flushes its invalidated buffer only on a stream/start"; with a single-format client you never see this.
+### 8.1a The source role (sendspin_source, 2026-12-07; hassmic as the input)
+D22's "irrelevant for a player" no longer holds for the source role hassmic speaks since the phone's audio goes to
+Music Assistant. What the LIB (10.2.1, `models/source.py`, `server/roles/source/v1.py`) expects of a source client,
+and what hassmic sends:
+
+- `client/hello`: `"source@v1"` in `supported_roles`, and nothing else — the `source@v1_support` object is a removed
+  key (spec-pr-335; Music Assistant's 11+ flags it, and `signal` in the source state needs no `line_sense` mark any
+  more).
+- `client/state` carries `"source":{"signal":"present"|"absent","supported_commands":["set_name"],"name":"..."}`
+  while the role is active — `signal` is required (a state without it is a strict-mode deviation), and `set_name`
+  must be listed for the server to name the input. The initial state satisfies the role's `requires_initial_state`.
+- The server activates the role on a **paired** session only (spec:1406: source audio is a microphone's sibling). Its
+  `request_start()` sends `server/command` `{"source":{"command":"start"}}` once the client's state is in and it is
+  `available` (clock synced); each start authorizes exactly one opening. `stop` and `set_name` (name ≤ 64 bytes,
+  `""` removes) complete the commands.
+- The client answers with `client-stream/start` (the **hyphen** spelling is the spec's and the library's current one;
+  `SUPERSEDED_NAME_BY_CURRENT` maps it to the underscore, which the server flags and a library without the alias
+  ignores as an unknown type — the underscore looks like it works until the stream never opens and the chunks are
+  flagged "without an open input stream"):
+  `{"source":{"codec":"pcm","channels":2,"sample_rate":44100,"bit_depth":16}}`, then binary chunks, type **12**
+  (`SOURCE_AUDIO_CHUNK`; the player's inbound audio is type 4), header `[type byte][int64 timestamp_us, big-endian]`,
+  timestamp = capture time mapped through the clock filter to **server** time (the player's direction inverted).
+  The capture line is a sample-count line, slewn toward the wall a bounded slice per feed (200 us of a 20 ms
+  chunk): raw arrival times carry the phone packets' air jitter, and the server treats a timestamp jump as a gap
+  — the stutter of the first on-device build.  The line jumps only at a start, a renegotiation and a stall's
+  resumption.
+  Chunks at most 150 ms of decoded frames (`v1.py` flags more); whole frames only; no codec_header for PCM.
+  `client-stream/end` (empty payload object: `{}`) flushes and closes.
+- A renegotiated codec **replaces the open stream's format in place**: a fresh `client-stream/start` while the stream
+  is open, never an `end` first (after an `end` the next `client-stream/start` needs a new server start, spec:115).
+- The stream stays open across pauses of the input (a line input's silence: the signal reports it); MA's own capture
+  (`client/source.py`) ends and needs a new start after each stop — hassmic's source behaves like a live input instead.
+
 ### 8.2 `stream/clear`, `stream/end`
 `{"type":"stream/clear","payload":{"server_transmitted":N,"roles":["player"]}}` - flush buffered audio, keep the
 stream and decoder, continue with later chunks (seek / track jump). `roles` omitted = player + visualizer.
