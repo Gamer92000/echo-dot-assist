@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Turns Amazon Echos into Home Assistant voice satellites. Supported so far: Echo Dot 3 (2018, `donut`, Fire OS 6574.1 /
 `donut_puffin` NS65741 only); the repo is laid out for more models (`devices/`, see "Models" below; the Echo Input, `cupcake`: donut's
 platform with the Shows' Android software, one LED, no speaker, running on one, `docs/re-cupcake.md`; the Echo Dot 4,
-`brownie`: the Echo 4's platform with the Dot 5's storage and boot chain, from the firmware, running on one Dot 4, rooted from stock by firebreak's whole route with the layer and set up from a phone into Home Assistant; voice not tried there). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
+`brownie`: the Echo 4's platform with the Dot 5's storage and boot chain, from the firmware, running on one Dot 4, rooted from stock by gamer-firebreak's whole route with the layer and set up from a phone into Home Assistant; voice not tried there). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
 (`libpryon.so`) stay; the Alexa client `PuffinApp` is replaced by `hassmic`, a C daemon that is a client of the mixer
 through the reverse-engineered C API of `libmixerAPI.so` and speaks the ESPHome native API (default) or Wyoming.
 
@@ -67,7 +67,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                                    #   (HASSMIC_FAKE_AMBTEMP: a stand-in atsd, HASSMIC_AMBTEMP_TIMES), the
                                                    #   audio jack (HASSMIC_FAKE_JACK: a stand-in switch)
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
-.venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
+.venv/bin/python tests/fake_ha_esphome_address.py  #   a link that reads nothing stalls only itself, a new address: links
+                                                   #   closed, mDNS announced again
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
 .venv/bin/python tests/fake_radio.py          # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge
                                              # (build/rcpbridge-host) before a stand-in RCP (tests/fake_rcp.py), a
@@ -315,9 +316,9 @@ signed in the `release` job only (secret `RELEASE_SIGNING_KEY` of the GitHub env
 build jobs sign with a throwaway key) with the release key (base64 of `secrets/release.key`; public half `keys/release.pub`,
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
-own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models firebreak roots
+own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models gamer-firebreak roots
 (device.conf `LAYER=1`: cannoli, brownie) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
-for firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
+for gamer-firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
 the model from its device.conf's PRODUCT and LAYER=1, the bundle's files, the release key's public half as
 `update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
 script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
@@ -510,7 +511,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   end of audio only (`stop()`'s `start = false` is an abort to HA).  The VAD: `afemeta.c` decodes the front end's
   record in the lowest bit of every 128 micAsr samples (version 3.3; clock, RMS, playback, mute, DNN VAD 2 bits;
   docs/re-vad.md), `main.c` `ring_speech` reads it from the ring (phase found again after lost samples); none on the
-  PC or where a HAL drops the bits (then level only). `core_lock` guards state and client socket writes; `core.h`
+  PC or where a HAL drops the bits (then level only). `core_lock` guards state and client socket writes (Wyoming's; ESPHome's messages from `send_to` are queued under it and written by each link's own thread, `struct outq`, issue #358: never a write under the lock; the handshake's hello and refusals are queued without it, `noise_handshake`); `core.h`
   documents per function whether the lock is held.
 - **Protocols (`struct proto` in `core.h`)**: `proto_esphome.c` (ESPHome native API incl. Noise encryption provisioned
   by HA, voice assistant, media player, timers, settings entities, Bluetooth proxy messages, API 1.15's device
@@ -829,7 +830,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   Name: one, made at start and stored nowhere (`main.c` `name_make`): `board.default_name` (the model: "Echo Dot 3")
   plus the Wi-Fi MAC's last 3 bytes ("Echo Dot 3 5695c4", node `echo-dot-3-5695c4`), as ESPHome's name_add_mac_suffix;
   people name the Echo in Home Assistant.  No rename anywhere (page "Name" row only shows it; the owner's note beside
-  it, `state/note`, issue #153: web.c, in the unsigned hello, not exported); `-n` only for the PC
+  it, `state/note`, issue #153: web.c, in the unsigned hello, not exported; the page labels other Echos and Drop In
+  peers by theirs (app.js `peerLabel`, screen.c `peer_labels` from the peer's hello), and setting
+  `bluetooth_note_name` (off, not exported: anyone in range reads it) makes it the Bluetooth name, `web_bluetooth_name`,
+  live: a2dp.c `class_eir`, improv.c `advertise`, `a2dp_name_changed` wakes the controller's thread); `-n` only for the PC
   (no MAC).  Old `state/name`/`state/node` are deleted at start, hassmic.conf `NAME` is ignored.  `state/restart`
   (its text says why: wake word engine), which root's `ota_watch` turns into `stop hassmic; start hassmic`.
   Identify (`POST /api/identify`, HA button `identify`, device class identify): `core_identify` sets `zzz_rainbow`

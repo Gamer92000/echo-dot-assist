@@ -47,7 +47,8 @@ log ([Reading the log](Reading-the-log.md)) for these lines:
 | `wake: ALEXA type=2` | The Echo heard you. |
 | `client connected`, then `voice assistant: subscribed` | Home Assistant is there and listening. |
 | `wake word: no Home Assistant link, nothing started` | No connection to Home Assistant. |
-| `wake word: a client is linked, no voice assistant running, nothing started` | Something is connected, but Home Assistant's voice assistant is not: no Assist pipeline picked, or the connection is another program's (ESPHome's dashboard reading the log). |
+| `wake word: a client is linked, no voice assistant running, nothing started` | Something is connected, but Home Assistant's voice assistant is not: no Assist pipeline picked, or the connection is another program's (ESPHome's dashboard reading the log). After Wi-Fi trouble it can also be Home Assistant itself: its connection came up, but setting up the voice assistant on it timed out. Reloading the Echo in Home Assistant brings it back: **Settings › Devices & services › ESPHome**, the ⋮ menu of the Echo's entry, **Reload**. |
+| `esphome: a client took nothing for 15 s, link closed`, or `esphome: a client takes too little (1 MB waits for it), link closed` | Home Assistant stopped taking what the Echo sent, or took it too slowly, mostly because of Wi-Fi. It connects again by itself. |
 | nothing after the last `client disconnected` | No connection to Home Assistant. |
 
 What to check:

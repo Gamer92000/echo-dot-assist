@@ -565,8 +565,8 @@ jobs:
               git log --no-merges --format='- %s' ${prev:+$prev..}HEAD | head -40
               echo
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
-              echo "Echo Dot 5th gen rooted with firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
-              echo "Echo Dot 4th gen rooted with firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
+              echo "Echo Dot 5th gen rooted with gamer-firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
+              echo "Echo Dot 4th gen rooted with gamer-firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
           } > notes.md
           cat notes.md; ls -l dist
       - name: Publish

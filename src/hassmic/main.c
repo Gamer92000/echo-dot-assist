@@ -5680,6 +5680,7 @@ int main(int argc, char **argv)
 
     a2dp_music_join();                                  /* first in the table: the button's order (core.h) */
     if (core_sendspin_port) sendspin_start(core_sendspin_port);
+    web_note_load();                    /* before Bluetooth: its name may be the note (bluetooth_note_name, web_bluetooth_name) */
     if (use_bt) a2dp_start(NULL);
     fake_source_start();                                /* (the tests' stand-in, HASSMIC_FAKE_SOURCE) */
     static const struct improv_hooks improv_hooks = { improv_attention, improv_authorized };
@@ -5709,6 +5710,7 @@ int main(int argc, char **argv)
         int c = net_accept_kept(&ls, core_port, proto->id);        /* never ends the loop (netio.h, issue #241) */
         if (c < 0) continue;
         if (atomic_load(&quit)) { close(c); break; }                /* the capture ended while accept() waited */
+        /* ESPHome's separate writer uses its own send timeout. */
         net_client_timeouts(c);
         netaddr_link(c, 1);
         if (proto->threaded) {

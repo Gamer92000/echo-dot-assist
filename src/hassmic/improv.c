@@ -196,6 +196,7 @@
 #include "board.h"
 #include "core.h"
 #include "wifi.h"
+#include "web.h"
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -311,17 +312,19 @@ static void show(time_t now)
 static int stale(void) { return mode == M_OOBE && !core_oobe() && !join_id && !provisioned; }
 
 /* mu held.  What it advertises: flags, the service, its data (state, capabilities); the name in the scan response */
+static char advertised_name[249];                 /* mu: name used by the last scan response */
 static void advertise(void)
 {
     static const unsigned char head[] = { 2, 0x01, 0x06, 17, 0x07, 0x00, 0x80, 0x26, 0x78, 0x74, 0x27, 0x63, 0x46, 0x72, 0x22, 0x28, 0x62, 0x68, 0x77, 0x46, 0x00 };
-    unsigned char a[31], r[31]; size_t n = sizeof head, k = strlen(core_name);
     if (mode == M_OFF) { ble_advertise(NULL, 0, NULL, 0); return; }
+    web_bluetooth_name(advertised_name, sizeof advertised_name);
+    unsigned char a[31], r[31]; size_t n = sizeof head, k = strlen(advertised_name);
     memcpy(a, head, n);
     a[n++] = 9; a[n++] = 0x16; a[n++] = 0x77; a[n++] = 0x46; a[n++] = (unsigned char)st; a[n++] = CAPS;
     memset(a + n, 0, 4); n += 4;
     int cut = k > 29;
-    if (cut) { k = 29; while (k && ((unsigned char)core_name[k] & 0xc0) == 0x80) k--; }  /* not inside a UTF-8 character */
-    r[0] = (unsigned char)(k + 1); r[1] = cut ? 0x08 : 0x09; memcpy(r + 2, core_name, k);
+    if (cut) { k = 29; while (k && ((unsigned char)advertised_name[k] & 0xc0) == 0x80) k--; }  /* not inside a UTF-8 character */
+    r[0] = (unsigned char)(k + 1); r[1] = cut ? 0x08 : 0x09; memcpy(r + 2, advertised_name, k);
     ble_advertise(a, n, r, k + 2);
 }
 
@@ -337,7 +340,10 @@ static size_t on_read(int c, uint8_t *out, size_t cap)
     if (!cap) return 0;
     pthread_mutex_lock(&mu);
     switch (c) {
-    case -1: n = strlen(core_name); if (n > cap) n = cap; memcpy(out, core_name, n); break;
+    case -1: {
+        char name[249]; web_bluetooth_name(name, sizeof name);
+        n = strlen(name); if (n > cap) n = cap; memcpy(out, name, n); break;
+    }
     case C_STATE: out[0] = (uint8_t)st; n = 1; break;
     case C_ERROR: out[0] = (uint8_t)err; n = 1; break;
     case C_CAPS: out[0] = CAPS; n = 1; break;
@@ -653,7 +659,10 @@ static void *worker(void *arg)
         } else wait_since = 0;
         show(now);                                          /* the button's time running out, a switch's end */
         static int last_st;
-        if (mode != M_OFF && st != last_st) advertise();    /* the state is in the advertising too */
+        if (mode != M_OFF) {
+            char name[249]; web_bluetooth_name(name, sizeof name);
+            if (st != last_st || strcmp(advertised_name, name)) advertise();
+        }
         last_st = st;
 
     }

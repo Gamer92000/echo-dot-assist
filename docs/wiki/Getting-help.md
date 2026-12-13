@@ -8,7 +8,7 @@ Where to ask what, and what a bug report needs so that it can be acted on. First
 | What | Where |
 |---|---|
 | How to do something, whether something is possible, what a setting does | [Discussions › Q&A](https://github.com/Gamer92000/echo-dot-assist/discussions/categories/q-a) |
-| The unlock itself (the exploit, the boot loader, TWRP) | the model's XDA thread, linked from its page: R0rt1z2's tools, not this project's. Echo Dot 5, Dot 4, Echo 4: [firebreak](https://github.com/Gamer92000/firebreak) |
+| The unlock itself (the exploit, the boot loader, TWRP) | the model's XDA thread, linked from its page: R0rt1z2's tools, not this project's. Echo Dot 5, Dot 4, Echo 4: [gamer-firebreak](https://github.com/Gamer92000/gamer-firebreak) |
 | The guided setup or the install after the unlock | an issue with the [install form](https://github.com/Gamer92000/echo-dot-assist/issues/new?template=install.yml) |
 | Something on a running Echo does not work as it should | an issue with the [bug form](https://github.com/Gamer92000/echo-dot-assist/issues/new?template=bug.yml) |
 | An idea for something new | an issue with the [feature form](https://github.com/Gamer92000/echo-dot-assist/issues/new?template=feature.yml) |

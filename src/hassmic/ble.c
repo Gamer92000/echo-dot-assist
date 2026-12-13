@@ -271,6 +271,17 @@ static void free_conn(struct conn *c)
     ftail = &fhead; while (*ftail) ftail = &(*ftail)->next;
     credits += c->unacked;                                      /* the controller forgets them at disconnection */
     memset(c, 0, sizeof *c);
+}
+
+/* a proxy link ended, or never came up: Home Assistant told, then its slot given back.  In that order, as ESPHome's
+ * proxy (send_device_connection, then set_address(0)'s connections free): bleak_esphome takes a free list without an
+ * address it still holds connected for a stale link and logs "Reconciling stale connection ... not in allocated list"
+ * (issue #352: every disconnect of a SwitchBot lock).  Both go out through the same link's queue, in order */
+static void conn_end(struct conn *c, int err)
+{
+    uint64_t a = c->addr;
+    free_conn(c);
+    if (H->connection) H->connection(a, 0, 0, err);
     set_slot(c, 0);
 }
 
@@ -1117,8 +1128,7 @@ static void conn_complete(const unsigned char *q, size_t n)
     if (q[0]) {                                             /* failed or cancelled */
         int err = c->cancel == 1 ? 0 : c->cancel == 2 ? HCI_E_TIMEOUT : q[0];
         fprintf(stderr, "bluetooth: connecting to %012llx failed (0x%02x)\n", (unsigned long long)c->addr, c->cancel ? err : q[0]);
-        uint64_t a = c->addr; free_conn(c);
-        if (H->connection) H->connection(a, 0, 0, err);
+        conn_end(c, err);
         return;
     }
     c->handle = u16(q + 1) & 0x0fff; c->state = C_MTU; c->mtu = ATT_MTU; c->ival = u16(q + 11); now(&c->t);
@@ -1144,8 +1154,7 @@ static void event(const unsigned char *p, size_t n)            /* p: event code,
             int err = c->state == C_CLOSING ? 0 : q[3]; uint64_t a = c->addr;
             fprintf(stderr, "bluetooth: %012llx disconnected (0x%02x)\n", (unsigned long long)a, q[3]);
             if (c->srv) { srv_gone(c); break; }
-            free_conn(c);
-            if (H->connection) H->connection(a, 0, 0, err);
+            conn_end(c, err);
         }
         break;
     case EV_ENC_CHANGE: case EV_ENC_REFRESH:
@@ -1324,7 +1333,7 @@ static void op_queue(struct conn *c, int kind, const struct req *r)
  * answering */
 static int drop(struct conn *c)
 {
-    if (c->state == C_WAIT) { uint64_t a = c->addr; free_conn(c); if (H->connection) H->connection(a, 0, 0, 0); }
+    if (c->state == C_WAIT) conn_end(c, 0);
     else if (c->state == C_CONNECTING) { if (!c->cancel) { c->cancel = 1; if (cmd(OP_LE_CONNECT_CANCEL, NULL, 0) < 0) return -1; } }
     else if (c->state != C_CLOSING) c->close_now = 1;
     return 0;
@@ -1458,8 +1467,7 @@ static int upkeep(void)
         }
         if (c->state == C_CLOSING && ms_since(&c->t) > 5000) {    /* never confirmed: forget it */
             if (c->srv) { srv_gone(c); continue; }
-            uint64_t a = c->addr; free_conn(c);
-            if (H->connection) H->connection(a, 0, 0, 0);
+            conn_end(c, 0);
         }
     }
     return 0;
@@ -1481,8 +1489,7 @@ static int connect_next(void)                               /* scanning is off w
     if (st < 0) return -1;
     if (st) {
         fprintf(stderr, "bluetooth: connect to %012llx refused (0x%02x)\n", (unsigned long long)c->addr, st);
-        uint64_t a = c->addr; free_conn(c);
-        if (H->connection) H->connection(a, 0, 0, st);
+        conn_end(c, st);
     }
     return 0;
 }
@@ -1492,8 +1499,7 @@ static void drop_all(void)                                  /* controller lost: 
     if (conns[SRV].state != C_FREE) srv_gone(&conns[SRV]);
     advertising = 0; adv_applied = -1;                      /* a new controller knows nothing of it */
     for (int i = 0; i < BLE_MAX_CONN; i++) if (conns[i].state != C_FREE) {
-        uint64_t a = conns[i].addr; free_conn(&conns[i]);
-        if (H->connection) H->connection(a, 0, 0, HCI_E_TIMEOUT);
+        conn_end(&conns[i], HCI_E_TIMEOUT);
     }
     for (struct frag *f = fhead, *n; f; f = n) { n = f->next; free(f); }
     fhead = NULL; ftail = &fhead;

@@ -594,7 +594,7 @@ every plugin that is not official (`web/plugins.js` `hmwall.of`, from the instal
 `sandbox`, `install_method`), have the warning above in full where the sandbox is "hassmic" or "su", worded by
 `install_method` (the Makefile's `INSTALL_METHOD`, device.conf `INSTALL`): `twrp-ab` and `running` "run the system install again: `scripts/install-system.sh` (or `scripts/setup.sh
 <model> --from install`)", `boot` the boot image flashed again from fastboot, `cannoli-ubi` the firmware ZIP built and
-flashed again, `laser-emmc` the firmware bundle built with laser-os-builder again and flashed by Firebreak. Off: `ps_stage_check` refuses whatever is not official (a file, the index's community listing; a
+flashed again, `laser-emmc` the firmware bundle built with laser-os-builder again and flashed by gamer-firebreak. Off: `ps_stage_check` refuses whatever is not official (a file, the index's community listing; a
 listing under the build's least counts as a file's), at the check and again as the package is written; `ps_scan`
 marks such a plugin installed `community_off` (refused with the switch's words: stopped, kept, its card says why, its
 entities leave Home Assistant, the update's self test does not wait for it); a community wake word engine is down with words naming the switch and is not chosen while it is off

@@ -6,10 +6,10 @@ unlocked from stock by the bundle route, set up from a phone, adopted by Home As
 (2026-11-14/15;
 [PLAN.md](../../PLAN.md)).
 
-This is the one model with no guided setup yet: you solder three wires and run firebreak, which
+This is the one model with no guided setup yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
 builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a
 file of about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS
-with TWRP and this port on it**: firebreak makes the rooted system image on your computer from
+with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from
 Amazon's stock one and bakes the layer in, as the OS builder used to bake the port in. Without
 `--overlay` the Dot is plain rooted stock. What makes it all tick sits at the end of this page:
 [the boot chain and the unlock](#reference-the-boot-chain-and-the-unlock).
@@ -35,10 +35,10 @@ Amazon's stock one and bakes the layer in, as the OS builder used to bake the po
 - **Do not use TWRP's generic wipe, format or ZIP-install menus** on this Dot's NAND — only the
   commands this route uses.
 - **Keep the wires soldered.** They are the only way back if both system slots are ever broken
-  ([why](#reference-the-boot-chain-and-the-unlock)). firebreak also keeps a backup of slot A, slot
+  ([why](#reference-the-boot-chain-and-the-unlock)). gamer-firebreak also keeps a backup of slot A, slot
   B and the boot metadata on the PC, under `~/.local/share/firebreak-backups/` on Linux.
 - A Dot on any build older than 8349 — every factory-fresh one, and not only those — needs one
-  **one-way step**, which firebreak now does by itself during the install after asking (an
+  **one-way step**, which gamer-firebreak now does by itself during the install after asking (an
   anti-rollback fuse, the same one an Amazon update would burn) —
   [details](#troubleshooting).
 - **The route has run on one Dot from end to end (2026-12-01)**, with this port started from the
@@ -55,17 +55,17 @@ Besides the [general requirements](../../README.md#requirements) of the project:
 
 - A T8 Torx screwdriver, a fine-tip soldering iron, flux, thin wire (26–30 AWG), and a USB cable to
   sacrifice or a USB breakout board — only its data and ground wires are used
-- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, or Windows with firebreak
-  run natively ([firebreak's guide][firebreak-guide])
+- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, or Windows with gamer-firebreak
+  run natively ([gamer-firebreak's guide][firebreak-guide])
 
-### firebreak
+### gamer-firebreak
 
-firebreak runs from its checkout: the `firebreak` on PyPI has no cannoli yet, whatever its
+gamer-firebreak runs from its checkout: the official `firebreak` on PyPI has no cannoli yet, whatever its
 "outdated" notice says. Set it up once:
 
 ```sh
-git clone https://github.com/Gamer92000/firebreak
-cd firebreak
+git clone https://github.com/Gamer92000/gamer-firebreak
+cd gamer-firebreak
 uv sync
 sudo install -m 644 contrib/73-cannoli.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -77,8 +77,8 @@ Log out and back in if your account was added to either group.
 ### The layer
 
 This port's **layer** is the file `hassmic-cannoli-overlay.zip`, in every release of this
-repository beside `hassmic-cannoli.bundle`: about 7 MB. It is this port as firebreak installs it:
-everything an update of this port would put on the Dot, in the form firebreak bakes into the
+repository beside `hassmic-cannoli.bundle`: about 7 MB. It is this port as gamer-firebreak installs it:
+everything an update of this port would put on the Dot, in the form gamer-firebreak bakes into the
 system image while it makes it. Without it the Dot comes up as rooted stock with nothing of this
 port on it. Take it from the newest release, beta or not:
 
@@ -91,7 +91,7 @@ xargs curl -LO
 
 GitHub lists the newest release first, betas included; by hand, it is the top one on the
 [releases page][releases]. Download it anywhere and note where: [step 3 of the install](#3-unlock-and-install)
-takes its path. Leave the file as it is. firebreak reads it the moment the command starts, and
+takes its path. Leave the file as it is. gamer-firebreak reads it the moment the command starts, and
 stops before the Echo is touched if it is missing or is not a layer.
 
 ## Install
@@ -127,16 +127,16 @@ unplug it for the install, or set `ANDROID_SERIAL` to the Dot's.
 ### 3. Unlock and install
 
 The Dot keeps two system slots: A runs Fire OS, B holds the recovery this install puts there. In
-the firebreak checkout, with the path of the layer from [The layer](#the-layer):
+the gamer-firebreak checkout, with the path of the layer from [The layer](#the-layer):
 
 ```sh
-cd firebreak
+cd gamer-firebreak
 uv run firebreak unlock --device cannoli --overlay ~/Downloads/hassmic-cannoli-overlay.zip
 ```
 
 What you do, and what it does, in order:
 
-1. **"Type yes to continue"**: firebreak has checked the layer and Amazon's pinned 8349 update,
+1. **"Type yes to continue"**: gamer-firebreak has checked the layer and Amazon's pinned 8349 update,
    and asks before the first write. Answer `yes`.
 2. **The first power cycle.** It says *Disconnect the Echo's power, wait 5 s, then press Enter*:
    unplug the Dot's power cable, wait 5 s, press Enter. It listens, and at *connect the Echo's
@@ -149,19 +149,19 @@ What you do, and what it does, in order:
 4. **The backup and the image.** It backs up slot A, slot B and the boot metadata to the PC, under
    `~/.local/share/firebreak-backups/` on Linux. It patches the SELinux policy in the recovery's
    memory and builds the rooted system image **on the computer**, in about a minute: Amazon's stock
-   image with firebreak's edits and this port's files and policy rules from the layer baked in.
+   image with gamer-firebreak's edits and this port's files and policy rules from the layer baked in.
    The Dot's own kernel reads every file it changed back before anything is written.
 5. **The writes.** The image, the stock boot image and the rooted boot loader go to slot A, each
    read back and compared: about four minutes, most of it the 131 MB image.
 6. **The third power cycle**, the same way: it selects slot A, and the Dot reboots into the new
-   system. firebreak waits for its adb, for up to ten minutes; a first boot after a new image is
+   system. gamer-firebreak waits for its adb, for up to ten minutes; a first boot after a new image is
    slow, and after a minute of nothing it suggests a power cycle, which does no harm. When adb
    answers it checks the Dot and says it is rooted.
 
 The Dot then runs this port on rooted stock Fire OS with TWRP in slot B. `--force` skips the
 questions.
 
-No button is pressed at any point: firebreak catches the boot loader in the second after
+No button is pressed at any point: gamer-firebreak catches the boot loader in the second after
 power-on. So a Dot whose buttons no longer work installs the same way (a heat-damaged one did,
 2026-12-01, [issue #289](https://github.com/Gamer92000/echo-dot-assist/issues/289)). Once it runs,
 its settings page still asks for the action button to let a browser in; another Echo of the same
@@ -176,10 +176,10 @@ again too: that starts the Dot in its boot loader and puts TWRP back.
 `/system` is a read-only SquashFS image and `scripts/install-system.sh`, the installer the other
 models use, refuses this device (`INSTALL=cannoli-ubi`), so the port goes into the image while it
 is made. Before, only the OS builder did that, baked into a bundle it built from a 26 GB source
-tree; firebreak takes no bundle for cannoli now. A **layer** is the same thing without the builder:
+tree; gamer-firebreak takes no bundle for cannoli now. A **layer** is the same thing without the builder:
 a ZIP with a manifest, `overlay.json`, that names what goes into the image and how — where each
 file takes its owner and its SELinux label from a node the stock image already holds, which init
-files `init.rc` imports, and which policy rules follow firebreak's root rules. The layer is the
+files `init.rc` imports, and which policy rules follow gamer-firebreak's root rules. The layer is the
 port's own update bundle: every file of it under `/system/hassmic` as an update installs it, plus
 `update.pub`, `VERSION`, and `hassmic.rc` as `/init.hassmic.rc`; and the SELinux chain
 `install-system.sh` applies on the Dot, the model's rules and hassmic's own with the mirror
@@ -208,7 +208,7 @@ is, and a key named last is taken as named.
 `hassmic-cannoli.bundle` from a release. Nothing is compiled for a layer: it takes a bundle and
 three files of this checkout, the two rule files and the mirror script.
 
-**What a layer may do.** firebreak bakes what the manifest names into the image and runs a mirror
+**What a layer may do.** gamer-firebreak bakes what the manifest names into the image and runs a mirror
 script on the computer it runs on. Take a layer from a release you trust, as you take the bundle.
 
 ## After the install
@@ -234,7 +234,7 @@ build here. Volume Up at power-on enters the recovery in slot B.
 ## Going back to stock
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak stock --device cannoli
 ```
 
@@ -255,7 +255,7 @@ in its older, manual form; in the install they have not run yet.
 ### A Dot on firmware older than 8349
 
 A Dot on any build older than 8349 cannot boot the rooted system: its TEE, SCP and MCUPM predate
-it. firebreak sees this from the recovery it just installed, asks once — the upgrade is one-way,
+it. gamer-firebreak sees this from the recovery it just installed, asks once — the upgrade is one-way,
 the same commitment an Amazon update to 8349 makes — writes the nine volumes from the pinned OTA
 with readback verification, and goes on with the install. A Dot already on 8349 is asked nothing
 ([#216][i216] has the history).
@@ -263,7 +263,7 @@ with readback verification, and goes on with the install. A Dot already on 8349 
 ### The light ring stays dark
 
 The 2022 launch boot loader (BL2) never starts the 8349 LED co-processor, so nothing ever owns the
-ring: dark, or an endless boot swirl. firebreak compares the four `brhgptlk_0..3` partitions — raw
+ring: dark, or an endless boot swirl. gamer-firebreak compares the four `brhgptlk_0..3` partitions — raw
 MTD, not UBI — with 8349's and writes only those that differ, asking first: after that upgrade,
 and during the install that follows it, so a Dot brought to 8349 by an earlier route, whose ring
 was dark, gets them there. The step runs only in an install: on a Dot that is rooted already,
@@ -271,16 +271,16 @@ was dark, gets them there. The step runs only in an install: on a Dot that is ro
 
 ### The layer is refused
 
-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
-not finish or is not the layer), *no overlay.json*, or *the layer is not one firebreak can read*.
+gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
+not finish or is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*.
 Download it again from [the releases][releases]. A layer that is read but does not fit the image
 — *the image already has …* for a file of the stock image it would replace — is one made for
-another image or another firebreak: use the layer of the release you took the rest from.
+another image or another gamer-firebreak: use the layer of the release you took the rest from.
 
 ### The image does not fit its volume
 
 The stock `system_a` volume holds 131,088,384 bytes; the rooted image with this port is about
-125 MB, read without a Dot on 2026-12-01. Should a later port outgrow it, firebreak stops with
+125 MB, read without a Dot on 2026-12-01. Should a later port outgrow it, gamer-firebreak stops with
 *Repacked system image exceeds its UBI volume* before anything is written, and no layer is to be
 had for that port until it is smaller.
 
@@ -290,7 +290,7 @@ The port keeps the stock kernel (5.4.86), Amazon's mixer, Pryon wake word engine
 (source identity `cannoli8349-037875a37199e1c67784b51c`). It installs as `INSTALL=cannoli-ubi`: the
 files and the SELinux policy have to go straight into the SquashFS image — the ext4 installer the
 other models use refuses this device — and `/system` gets a writable OverlayFS on `/data`, mounted
-early in boot by `prepare.sh`. firebreak puts them there when it makes the image, from the layer;
+early in boot by `prepare.sh`. gamer-firebreak puts them there when it makes the image, from the layer;
 nothing is written to the image afterwards. The satellite starts from storage and mixer readiness
 instead of Alexa's launch flag, which lockdown clears; rooted stock keeps upstream automatic updates
 disabled.
@@ -300,7 +300,7 @@ microphone capture, Wi-Fi (with a DHCP `INFORM6` fix) kept out of power save, ph
 Assistant adoption, push updates, adb over Wi-Fi, Music Assistant, announcements, the buttons, the
 light sensor, Wi-Fi motion, the wake word and echo cancellation in a room, and the ring — the
 stock ring after the BL2 step above, Home Assistant's light, settings-page designs and the ring
-live, frame by frame ([PLAN.md](../../PLAN.md) has the log). The image firebreak makes from the
+live, frame by frame ([PLAN.md](../../PLAN.md) has the log). The image gamer-firebreak makes from the
 same stock with a layer holds the same files with the same modes and labels, and the same policy
 rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Bluetooth
 audio from a phone works (a user's Dot 5, issue #309: an iPhone over AAC, 19 minutes with a pause,
@@ -331,7 +331,7 @@ CVE-2026-46728 lives here: U-Boot's `fit_config_check_sig()` reads the `hashed-n
 the FIT being verified (attacker-controlled, itself unsigned) — confirmed in the disassembly at
 0x44E2FB90 (`fdt_getprop(fit, noffset, "hashed-nodes", …)`), strings `Can't get hashed-nodes
 property` / `hashed-nodes property must be null-terminated`. The BL2→uboot check falls to the same
-flaw. Firebreak's `shadow()` (`firebreak/cannoli_build.py`) weaponizes it: the stock `kernel-1` node moves into an
+flaw. gamer-firebreak's `shadow()` (`firebreak/cannoli_build.py`) weaponizes it: the stock `kernel-1` node moves into an
 `archive/` subnode, the signature's `hashed-nodes` is repointed at the archive copy, and the
 patched payload replaces the real node — the signed byte stream is unchanged, so **Amazon's stock
 signature verifies over a fully patched U-Boot** (proved offline against the real key).
@@ -339,16 +339,16 @@ signature verifies over a fully patched U-Boot** (proved offline against the rea
 This is also the recovery story: the preloader's USB route needs no working system at all, so even
 a Dot with both slots broken answers on the pads again — keep the wires on. The route is tested
 end-to-end in its earlier form, with a bundle built on a PC (rooted slot A, recovery slot B,
-Volume-Up entry), and lives in [firebreak], whose [cannoli guide][firebreak-guide] tells this same
-story at full length; [twrp_device_amazon_cannoli] builds and publishes the four files firebreak
+Volume-Up entry), and lives in [gamer-firebreak], whose [cannoli guide][firebreak-guide] tells this same
+story at full length; [twrp_device_amazon_cannoli] builds and publishes the four files gamer-firebreak
 downloads besides the OTA: the recovery, the adb daemon, the policy tool and the volume helper.
-The bundle builder of the earlier route, cannoli-os-builder, is retired: firebreak needs no
+The bundle builder of the earlier route, cannoli-os-builder, is retired: gamer-firebreak needs no
 bundle. The pinned OTA is the one [FTVDB's 8349 record][firmware] names
 (sha256 `a55e7223…f5996d9`); if you keep a copy, it and its unpacked parts sit under
 `firmware/cannoli/` (git-ignored, never in the repository).
 
-[firebreak]: https://github.com/Gamer92000/firebreak
-[firebreak-guide]: https://github.com/Gamer92000/firebreak/blob/main/docs/cannoli.md
+[gamer-firebreak]: https://github.com/Gamer92000/gamer-firebreak
+[firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/cannoli.md
 [releases]: https://github.com/Gamer92000/echo-dot-assist/releases
 [i216]: https://github.com/Gamer92000/echo-dot-assist/issues/216
 [firmware]: https://ftvdb.com/echo/firmware/com.amazon.cannoli.android.os/0bf96b3cd8fca30fdd12f61208e44d76-13323246980-fire-os-6-5-7-5-ns6575-8349-2026-10-27/
