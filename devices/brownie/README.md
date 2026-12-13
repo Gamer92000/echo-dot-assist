@@ -1,7 +1,7 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
 Assistant. Voice is not tried on a Dot 4 yet. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
@@ -72,8 +72,8 @@ gamer-firebreak runs from its checkout: the official `firebreak` on PyPI has no 
 says. Set it up once:
 
 ```sh
-git clone https://github.com/Gamer92000/firebreak
-cd firebreak
+git clone https://github.com/Gamer92000/gamer-firebreak
+cd gamer-firebreak
 uv sync
 sudo install -m 644 contrib/73-brownie.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -143,7 +143,7 @@ The Dot keeps two system slots: A runs Fire OS, B holds the recovery this instal
 checkout, with the path of the layer from [The layer](#the-layer):
 
 ```sh
-cd firebreak
+cd gamer-firebreak
 uv run firebreak unlock --device brownie --overlay ~/Downloads/hassmic-brownie-overlay.zip
 ```
 
@@ -230,7 +230,7 @@ unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as 
 ## Going back to stock
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak stock --device brownie
 ```
 
@@ -370,7 +370,7 @@ Dot with both slots broken answers on the pads again: keep the wires on.
 `device.conf`); unpacked, it sits under `firmware/brownie/` (git-ignored, never in the repository):
 `devices/README.md` and the Dot 5's page say how.
 
-[gamer-firebreak]: https://github.com/Gamer92000/firebreak
-[firebreak-guide]: https://github.com/Gamer92000/firebreak/blob/main/docs/brownie.md
+[gamer-firebreak]: https://github.com/Gamer92000/gamer-firebreak
+[firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/brownie.md
 [releases]: https://github.com/Gamer92000/echo-dot-assist/releases
 [twrp_device_amazon_brownie]: https://github.com/Gamer92000/twrp_device_amazon_brownie

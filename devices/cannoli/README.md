@@ -6,7 +6,7 @@ unlocked from stock by the bundle route, set up from a phone, adopted by Home As
 (2026-11-14/15;
 [PLAN.md](../../PLAN.md)).
 
-This is the one model with no guided setup yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
+This is the one model with no guided setup yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
 builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a
 file of about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS
 with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from
@@ -64,8 +64,8 @@ gamer-firebreak runs from its checkout: the official `firebreak` on PyPI has no 
 "outdated" notice says. Set it up once:
 
 ```sh
-git clone https://github.com/Gamer92000/firebreak
-cd firebreak
+git clone https://github.com/Gamer92000/gamer-firebreak
+cd gamer-firebreak
 uv sync
 sudo install -m 644 contrib/73-cannoli.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -130,7 +130,7 @@ The Dot keeps two system slots: A runs Fire OS, B holds the recovery this instal
 the gamer-firebreak checkout, with the path of the layer from [The layer](#the-layer):
 
 ```sh
-cd firebreak
+cd gamer-firebreak
 uv run firebreak unlock --device cannoli --overlay ~/Downloads/hassmic-cannoli-overlay.zip
 ```
 
@@ -234,7 +234,7 @@ build here. Volume Up at power-on enters the recovery in slot B.
 ## Going back to stock
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak stock --device cannoli
 ```
 
@@ -347,8 +347,8 @@ bundle. The pinned OTA is the one [FTVDB's 8349 record][firmware] names
 (sha256 `a55e7223…f5996d9`); if you keep a copy, it and its unpacked parts sit under
 `firmware/cannoli/` (git-ignored, never in the repository).
 
-[gamer-firebreak]: https://github.com/Gamer92000/firebreak
-[firebreak-guide]: https://github.com/Gamer92000/firebreak/blob/main/docs/cannoli.md
+[gamer-firebreak]: https://github.com/Gamer92000/gamer-firebreak
+[firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/cannoli.md
 [releases]: https://github.com/Gamer92000/echo-dot-assist/releases
 [i216]: https://github.com/Gamer92000/echo-dot-assist/issues/216
 [firmware]: https://ftvdb.com/echo/firmware/com.amazon.cannoli.android.os/0bf96b3cd8fca30fdd12f61208e44d76-13323246980-fire-os-6-5-7-5-ns6575-8349-2026-10-27/

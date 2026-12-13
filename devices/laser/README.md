@@ -6,7 +6,7 @@ record][firmware], `update-kindle-laser_mt8512-NS6575_user_8349_0013323246980.bi
 126850620 bytes, SHA-256 `a117deba…f88218f`.
 
 **Status (2026-11-27): installed on one unit and working as a voice satellite.** That
-Echo was rooted and installed with the laser route of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/firebreak) of [firebreak](https://github.com/bboe/firebreak)), from a firmware bundle with
+Echo was rooted and installed with the laser route of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), from a firmware bundle with
 this port baked in (laser-os-builder `--port`); the same build had run on it before from
 a trial deploy. On its first boot the overlay came up, Alexa was switched off, the
 egress lockdown applied, the ring's animations installed, and hassmic started,
@@ -66,7 +66,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   writes only slot B (the rooted 8349 system, stock boot image and loader) and selects it;
   it never touches slot A, the TEE (`tee1`, `tee2`) or the LK, and it does not require the
   Echo to be on 8349. Whether an older TEE runs the 8349 system is not analysed, here or
-  in [gamer-firebreak's laser guide](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
+  in [gamer-firebreak's laser guide](https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/laser.md).
   The ways it could fail that are known are recoverable: an older bootloader could refuse
   the 8349 loader in the preloader window (nothing is written, and you are back where you
   started), or slot B could fail to boot (slot A is untouched, and `firebreak unlock
@@ -77,7 +77,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   done.
 - **Read gamer-firebreak's laser guide before the first flash**, and take its warning
   seriously: it opens with how a wrong loader image bricks this Echo.
-  [firebreak/docs/laser.md](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
+  [firebreak/docs/laser.md](https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/laser.md).
 - **Keep the wires on.** The preloader's USB window is the way in when nothing else
   boots; `firebreak unlock --device laser --select-a` is the way back to stock slot A.
 - **Only data and ground go on the USB pads.** The Echo runs on its own adapter.
@@ -98,14 +98,14 @@ Besides the [general requirements](../../README.md#requirements) of the project:
 
 ```sh
 git clone https://github.com/Gamer92000/echo-dot-assist
-git clone https://github.com/Gamer92000/firebreak
+git clone https://github.com/Gamer92000/gamer-firebreak
 git clone https://github.com/Gamer92000/laser-os-builder
 ```
 
 Once, in the gamer-firebreak checkout (always run it from there as `uv run firebreak`):
 
 ```sh
-cd firebreak
+cd gamer-firebreak
 uv sync
 sudo install -m 644 contrib/73-laser.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -202,7 +202,7 @@ preloader's window, checks what answered, and practises the rescue move with not
 written.
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak unlock --device laser \
   --bundle ../laser-os-builder/work/bundle \
   --check
@@ -257,7 +257,7 @@ A, the loader or the TEE, so it cannot move the Echo off build 8349.
 Slot A is never written. This selects it again, through the preloader's window:
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak unlock --device laser \
   --bundle ../laser-os-builder/work/bundle \
   --select-a
