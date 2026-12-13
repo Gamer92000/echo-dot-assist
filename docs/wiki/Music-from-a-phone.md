@@ -27,6 +27,11 @@ off. Phones the Echo does not know are turned away while the switch is off.
 With **Bluetooth audio from phones** off, no new phone can pair, and the "Bluetooth pairing" switch is gone from Home
 Assistant. Phones paired before still connect.
 
+To see a label such as "Kitchen" in your phone's Bluetooth list, set an [Echo note](Settings-page.md#a-note)
+and turn on **Music & Bluetooth › Use the note as the Bluetooth name**. It also applies when setting up the Echo
+from a phone. It is off by default because anyone in Bluetooth range can read the advertised name. Turning it off
+or clearing the note restores the fixed name without a restart. This option is not copied with settings.
+
 ## Playing
 
 - **Codecs:** SBC, AAC, aptX and aptX HD, whichever the phone offers.
