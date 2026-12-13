@@ -7576,3 +7576,52 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## A phone's Bluetooth audio into Music Assistant — 2026-12-07
+
+The Echo as Music Assistant's input (the Sendspin source role, aiosendspin 10.2.1's, which has it complete): the
+setting `sendspin_source` ("Bluetooth audio into Music Assistant", Music page; Home Assistant's switch of the same
+name, `KEY_SS_SOURCE`, at the end of the key enum so every key before it keeps its number) sends what a phone plays
+over Bluetooth not to the Echo's speaker but up to Music Assistant, which plays it on any of its players, this Echo's
+included where its owner picks it there.  Kept in `state/sendspin.source` (sendspin.c's own, like
+`sendspin.unpaired`); the hello lists `source@v1` alone (the `source@v1_support` object is a removed key, spec-pr-335) only when it is on and the
+server speaks 1.0, and a change of it closes the live sessions so the server dials back and reads the new hello (as
+`sendspin_unpaired` does with its own).
+
+- [x] The source role in sendspin.c: `client-stream/start` (the hyphen spelling the spec and the library both carry;
+      the underscore is the superseded one and a library without the alias ignores it as an unknown type — the first
+      on-device test streamed nothing and MA flagged the chunks "without an open input stream"), type-12 chunks (`[type][int64 server time, big-endian][s16le PCM]`, 20 ms, at the
+      codec's own rate, `bit_depth` 16), `client-stream/end`, the `server/command` `source` `start`/`stop`/`set_name`
+      (one opening per start; `stop` also takes it back), the `signal` in `client/state` (present while the feed
+      came within 1.5 s, required while the role is active) with `supported_commands` `["set_name"]` (the server
+      names the input only to a client that lists it), the name in it too (sanitised for the JSON and the log).  Only
+      a paired server: the role
+      never activates on a Sentinel session, and hassmic's own unpaired refusal would turn it away first.  A pause of
+      the phone does not close the stream (a line input's silence; the signal says it), and a renegotiated codec is a
+      fresh `client-stream/start` in place (the spec's rule: an open stream's format is replaced, not ended — an `end`
+      would leave the next start without a server's command).  `tf_server_time` is the clock filter used the other
+      way round, the exact inverse of `tf_client_time`; the capture time is re-anchored at the feed whenever the
+      accumulator is empty, so the phone's clock against ours (0.2 % fast, measured) never drifts the timestamps off
+      the wall clock by more than the 250 ms the accumulator holds.  The feed never waits: it appends (drop newest
+      past 250 ms, once a minute said) and the sender thread sends under `adm_lock` as `sendspin_volume_changed`'s
+      sends do — its `core_volume` read before the lock, since `core_set_volume` holds `core_lock` across
+      `sendspin_volume_changed`'s `adm_lock` (a sender taking `core_lock` under `adm_lock` would deadlock with it).
+- [x] a2dp.c: the tap at `ring_push` (the decode path, so the feed runs whatever local playback does), and the
+      player thread writing nothing, opening nothing and showing nothing on the ring while the setting sends the
+      audio to Music Assistant — switched under a stream, the output closes and primes from scratch on the way back.
+      The phone is the input, so nothing ever pauses it: `a2dp_pause` returns at once (the newest-wins table calls it
+      when Sendspin's own stream takes the mixer, MA having sent the input back here; pausing the phone would end the
+      very audio the source feeds), and the button, skip and "stop" fall through to Sendspin's, which work on the
+      group.
+- [x] The test, `fake_ma_sendspin.py` `source_input`: `HASSMIC_SOURCE_PCM=<file>[:<rate>[:<ch>]]` (sendspin.c's own
+      feeder, the PC has no Bluetooth) streams 3 s of a 440 Hz sine at 44100 Hz stereo, looped while the file is
+      there; the server's own source role asks, the PCM comes back out of its stream handle bit-exact from wherever
+      in the loop it opened, the timestamps monotone and ~20 ms apart, the file unlinked is the phone stopping (the
+      signal goes absent), the server's stop ends the stream, and the Home Assistant switch (ESPHome API) moves the
+      whole thing: off, the re-hello lists no source role and `sendspin.source` says 0; on, it is advertised again.
+- [ ] **On a Dot.** A phone over Bluetooth actually streaming while Music Assistant plays it elsewhere: the feed's
+      real-time behaviour over Wi-Fi beside the A2DP link (the antenna: BLE's scanning pauses while a phone plays,
+      `ble_quiet`), the CPU of a 44100 Hz stream over Noise on a Dot 3's A7 (PCM needs no encode; expect little), and
+      the loop where MA sends the input back to this Echo's player while the newest-wins table would pause the phone
+      (a2dp_pause now declines in this mode; to watch on the device, `core_music`'s pause of a source whose stream is
+      the input).

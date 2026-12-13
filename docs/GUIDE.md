@@ -62,6 +62,7 @@ Now on the wiki: [Music Assistant on the Echo Show](https://github.com/Gamer9200
 
 Now on the wiki: [Music and volume](https://github.com/Gamer92000/echo-dot-assist/wiki/Music-and-volume), [Music from a phone over Bluetooth](https://github.com/Gamer92000/echo-dot-assist/wiki/Music-from-a-phone).
 
+
 ### Even volume steps
 
 Now on the wiki: [Music and volume › Even volume steps](https://github.com/Gamer92000/echo-dot-assist/wiki/Music-and-volume#even-volume-steps).

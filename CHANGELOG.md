@@ -106,6 +106,17 @@ What changed for people using the Echo, newest first. Details and measurements a
   start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
   always did). They are read now, the volume steps too.
 
+## 2026-12-07 — A phone's Bluetooth audio into Music Assistant
+
+- **The Echo as Music Assistant's input** ("Bluetooth audio into Music Assistant", Music page, and the switch of the
+  same name in Home Assistant, off by default): the music a phone plays over Bluetooth no longer plays on the Echo
+  but streams up to Music Assistant, which you can then play on any of its players, grouped and in sync like its own
+  music — phone → Echo → Music Assistant → wherever you want it. This Echo's speaker stays out of it; include its
+  player where you want to hear the phone. Off (the default), a phone plays on the Echo as ever. Only a paired Music
+  Assistant server gets the input (pair with the Sendspin token as before), and the phone keeps streaming for as long
+  as it plays: nothing on the Echo pauses it, and the action button and "stop" work on what you hear, the Music
+  Assistant group while this is on.
+
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
 - **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
