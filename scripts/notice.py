@@ -97,7 +97,9 @@ def main():
     own = project_repo()
     if repo != own:
         text = text.replace("github.com/" + own, "github.com/" + repo)
-    sys.stdout.write(text)
+    # Bytes, not text: on Windows (Git Bash) stdout is cp1252, which cannot hold the NOTICE text, and text mode
+    # would also turn every \n into \r\n.  UTF-8 with \n is what a Linux run writes.
+    sys.stdout.buffer.write(text.encode("utf-8"))
 
 
 main()
