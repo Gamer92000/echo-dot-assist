@@ -616,7 +616,7 @@ static void put(enum id i, int v)
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: core_set_eq(i - EQ_BASS, v); break;     /* the mixer keeps it */
     case BT_PROXY: bt_proxy = v; break;                    /* the links close (feature): proto_esphome.c ends scan and links */
     case BT_AUDIO: bt_audio = v; if (!v) a2dp_pair(0); break;                        /* paired phones still connect */
-    case BT_NOTE_NAME: atomic_store(&bt_note_name, v); break;
+    case BT_NOTE_NAME: atomic_store(&bt_note_name, v); a2dp_name_changed(); break;
     case BT_SPEAKER:                                            /* back on the Echo, and the link goes */
         bt_speaker = v; a2dp_out_stay(bt_stay && v); if (!v && a2dp_out_enabled()) a2dp_out_enable(0); break;
     case WHISPER: whisper = v; core_whisper_enable(v); break;

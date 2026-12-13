@@ -355,6 +355,35 @@ def note_name():
     finally:
         e.end()
         if check.failed or sys.exc_info()[0]: print(e.logtext()[-6000:])
+    # Set up and on its network: nothing advertised and nothing else to wake the controller's thread, which waits for
+    # good while it has nothing to do (ble.c's poll).  A change of the note or the switch has to wake it itself
+    e = Echo("1 600 4 3 3 18 2", "60000:300")
+    open(e.online, "w").close()
+    ctl = e.ctl
+    try:
+        def up():
+            try: return Browser(WEB)
+            except OSError: return None
+        check(wait(up, 8), "Bluetooth note, idle: settings page up")
+        owner = Browser(WEB)
+        check(owner.login_with_button(e.proc), "Bluetooth note, idle: settings browser approved")
+        fixed = owner.state()["device"]["name"].encode()
+        check(wait(lambda: ctl.local_name == fixed, 5), "Bluetooth note, idle: the fixed name at start")
+        time.sleep(1)
+        owner.set(bluetooth_note_name="on")
+        check(owner.call("POST", "/api/note", b"Kitchen")[0] == 200 and wait(lambda: ctl.local_name == ctl.inquiry_name == b"Kitchen", 3),
+              "Bluetooth note, idle: a new note reaches the controller")
+        ctl.local_name = ctl.inquiry_name = b""
+        check(e.restart() and wait(lambda: ctl.local_name == ctl.inquiry_name == b"Kitchen", 5),
+              "Bluetooth note, idle: note and switch kept over a restart, the name set at start")
+        owner = Browser(WEB)
+        check(owner.login_with_button(e.proc), "Bluetooth note, idle: browser approved again after the restart")
+        owner.set(bluetooth_note_name="off")
+        check(wait(lambda: ctl.local_name == ctl.inquiry_name == fixed, 3), "Bluetooth note, idle: the switch off reaches the controller")
+        check(not ctl.adv["on"], "Bluetooth note, idle: nothing advertised meanwhile (Improv did not wake the thread)")
+    finally:
+        e.end()
+        if check.failed or sys.exc_info()[0]: print(e.logtext()[-6000:])
 
 
 def more():

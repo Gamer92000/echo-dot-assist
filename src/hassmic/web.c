@@ -65,6 +65,7 @@
 #include "sound.h"
 #include "hash.h"
 #include "improv.h"
+#include "a2dp.h"
 #include "mww.h"
 #include "plugin.h"
 #include "plugmsg.h"
@@ -1385,7 +1386,7 @@ static int note_save(const char *s, size_t len)
     pthread_mutex_lock(&note_save_lk);         /* the fsync without note_lk: every hello would wait on the flash */
     if (!t[0]) e = unlink(p) && errno != ENOENT ? -1 : 0;
     else { size_t n = strlen(t); t[n] = '\n'; e = statefile_write(p, 0600, t, n + 1); t[n] = 0; }
-    if (!e) { pthread_mutex_lock(&note_lk); memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk); }
+    if (!e) { pthread_mutex_lock(&note_lk); memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk); a2dp_name_changed(); }
     pthread_mutex_unlock(&note_save_lk);
     return e;
 }

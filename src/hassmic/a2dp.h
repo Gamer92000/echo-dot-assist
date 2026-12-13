@@ -7,6 +7,8 @@
 
 void a2dp_start(void (*changed)(void));    /* takes the radio (ble.c's thread) if nothing has yet; changed(): a2dp_pairing()
                                               changed, called on the controller thread without locks.  Call again to set it */
+void a2dp_name_changed(void);             /* any thread: the Bluetooth name (web_bluetooth_name) may differ: the controller's
+                                         * thread looks again (it waits for good while it has nothing to do) */
 void a2dp_pair(int on);                    /* any thread: discoverable and pairable for A2DP_PAIR_SECONDS, or stop */
 int  a2dp_pairing(void);                   /* 1 while pairable */
 /* any thread */

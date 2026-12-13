@@ -737,9 +737,11 @@ static void *peer_labels(void *arg)
         if (dropin_status(node, sizeof node) == DROPIN_IDLE) node[0] = 0;
         long long now = mono_ms();
         if (strcmp(last, node) || (node[0] && now >= next)) {
+            int again = !strcmp(last, node);
             snprintf(last, sizeof last, "%s", node);
             next = now + 30000;
-            if (node[0]) lookup_peer_label(node, label);
+            if (again) { pthread_mutex_lock(&lock); snprintf(label, sizeof label, "%s", peer_label); pthread_mutex_unlock(&lock); }
+            if (node[0]) lookup_peer_label(node, label);    /* (a refresh that fails keeps the label it had) */
             pthread_mutex_lock(&lock);
             snprintf(peer_node, sizeof peer_node, "%s", node);
             snprintf(peer_label, sizeof peer_label, "%s", label);

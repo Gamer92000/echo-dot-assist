@@ -1787,6 +1787,7 @@ unsigned a2dp_link_cod(int link) { return link >= 0 && link < MAX_LINKS && links
 /* ---------------------------------------------------------------- API */
 
 void a2dp_pair(int on) { atomic_store(&pair_req, on != 0); hci_poke(); }
+void a2dp_name_changed(void) { hci_poke(); }            /* a2dp_upkeep's class_eir compares the name */
 void a2dp_volume_changed(int percent) { atomic_store(&echo_volume, percent); atomic_store(&vol_dirty, 1); hci_poke(); }
 void a2dp_speaker_volume(int percent) { if (atomic_exchange(&out_volume, percent) != percent) hci_poke(); }
 
