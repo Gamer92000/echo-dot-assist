@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-13 — A held volume key skips
+
+- **Hold a volume key for a second** to skip to the next track (Volume up) or the previous one (Volume down) of
+  whichever source plays: Music Assistant, a phone over Bluetooth or plugin music. A short press still steps the
+  volume, and Home Assistant's `volume_up_hold` and `volume_down_hold` events still fire.
+
 ## 2026-12-13 — A slim log, without what was said
 
 - **The log no longer keeps what was said to the Echo** (issue #363). Every request used to leave what you said and

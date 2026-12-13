@@ -62,6 +62,11 @@ action button, so not there.
   [Music and volume](Music-and-volume.md).
 - **Both held together for 2 seconds** pair two Echos, so they can share wake words without Home Assistant's help:
   see [The shared key](Several-Echos.md#the-shared-key).
+- **Held one second**, Volume up skips to the next track and Volume down to the previous one of what plays: Music
+  Assistant, a phone over Bluetooth or a plugin's music. A short press still steps the volume.
+
+Home Assistant's `volume_up_hold` and `volume_down_hold` events still fire for that hold, so an automation on
+them runs as well and would skip a second track if it asks for a skip itself.
 
 The volume steps when you let go of the button within a second, so a step comes as you let go.
 
