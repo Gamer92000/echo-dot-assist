@@ -420,7 +420,8 @@ async def expect_voice_reset(disconnected, log, reason, timeout=6):
     assert await until(lambda: logged(log, message, secs=0), timeout=1)
 
 
-async def esphome_writer_backlog(shim, port, case, *, encrypted=False):
+@contextlib.contextmanager
+def esphome_writer_echo(shim, port, wake, encrypted):
     import base64
 
     with tempfile.TemporaryDirectory() as state:
@@ -428,67 +429,120 @@ async def esphome_writer_backlog(shim, port, case, *, encrypted=False):
         key = base64.b64encode(os.urandom(32)).decode() if encrypted else None
         if key: (Path(state) / "api_key").write_text(key + "\n")
         env = {"HASSMIC_STATE": state, "LD_PRELOAD": shim, "HASSMIC_TEST_ESPHOME_WRITE": str(hold)}
-        wake = "local" if case == "resubscribe" else "remote"
         with echo("-w", wake, "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, _, log):
-            ha = APIClient("127.0.0.1", port, None, noise_psk=key)
-            starts, stops = asyncio.Queue(), asyncio.Queue()
-            disconnected, acknowledge = asyncio.Event(), asyncio.Event()
-            audio = bytearray()
-
-            async def bye(_expected): disconnected.set()
-            async def start(_conversation, flags, _settings, _phrase, _wake=None):
-                starts.put_nowait(flags)
-                if case == "start": await acknowledge.wait()
-                return 0
-            async def stop(abort): stops.put_nowait(abort)
-            async def mic(pcm, *_): audio.extend(pcm)
-
-            def subscribe():
-                return ha.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic)
-
-            await ha.connect(login=True, on_stop=bye)
             try:
-                if case != "start": unsubscribe = subscribe()
-                if case == "abort":
-                    assert await asyncio.wait_for(starts.get(), 3) == 3
-                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
-                await sync(ha)
-                hold.touch()
-                ha._get_connection().send_message(DeviceInfoRequest())
-                assert await until(lambda: logged(log, "test: held ESPHome write", secs=0))
-                if case == "start":
-                    subscribe()
-                    assert await until(lambda: logged(log, "voice assistant: subscribed", secs=0))
-                else:
-                    proc.send_signal(signal.SIGUSR2)
-                    assert await until(lambda: logged(log, "idle -> listening", secs=0))
-                if case == "resubscribe":
-                    unsubscribe()
-                    subscribe()
-                    assert await until(lambda: logged(log, "cannot reuse connection after unfinished request", secs=0))
-                    hold.unlink()
-                    await asyncio.wait_for(disconnected.wait(), 3)
-                    assert starts.empty() and not audio, "the replacement subscription received retired voice frames"
-                else:
-                    # The prior frame occupies most of the old deadline. HA then responds after it would have expired.
-                    await asyncio.sleep(4.1)
-                    hold.unlink()
-                    if case == "start": assert await asyncio.wait_for(starts.get(), 2) == 3
-                    else: assert await asyncio.wait_for(stops.get(), 2)
-                    await asyncio.sleep(1.5)
-                    if case == "start": acknowledge.set()
-                    else:
-                        ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-                        assert await asyncio.wait_for(starts.get(), 2) == 1
-                    await sync(ha)
-                    assert not disconnected.is_set(), "the response deadline included time in the writer queue"
+                yield proc, log, hold, key
             finally:
-                acknowledge.set()
                 hold.unlink(missing_ok=True)
-                await ha.disconnect()
+
+
+async def hold_esphome_writer(ha, hold, log):
+    hold.touch()
+    ha._get_connection().send_message(DeviceInfoRequest())
+    assert await until(lambda: logged(log, "test: held ESPHome write", secs=0))
+
+
+async def esphome_writer_backlog(shim, port, case, *, encrypted=False):
+    with esphome_writer_echo(shim, port, "remote", encrypted) as (proc, log, hold, key):
+        ha = APIClient("127.0.0.1", port, None, noise_psk=key)
+        starts, stops = asyncio.Queue(), asyncio.Queue()
+        disconnected, acknowledge = asyncio.Event(), asyncio.Event()
+
+        async def bye(_expected): disconnected.set()
+        async def start(_conversation, flags, _settings, _phrase, _wake=None):
+            starts.put_nowait(flags)
+            if case == "start": await acknowledge.wait()
+            return 0
+        async def stop(abort): stops.put_nowait(abort)
+        async def mic(_pcm, *_): pass
+
+        await ha.connect(login=True, on_stop=bye)
+        try:
+            if case == "abort":
+                ha.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic)
+                assert await asyncio.wait_for(starts.get(), 3) == 3
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+            await hold_esphome_writer(ha, hold, log)
+            if case == "start":
+                ha.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic)
+                assert await until(lambda: logged(log, "voice assistant: subscribed", secs=0))
+            else:
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "idle -> listening", secs=0))
+            # The prior frame occupies most of the old deadline. HA then responds after it would have expired.
+            await asyncio.sleep(4.1)
+            hold.unlink()
+            if case == "start": assert await asyncio.wait_for(starts.get(), 2) == 3
+            else: assert await asyncio.wait_for(stops.get(), 2)
+            await asyncio.sleep(1.5)
+            if case == "start": acknowledge.set()
+            else:
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await asyncio.wait_for(starts.get(), 2) == 1
+            await sync(ha)
+            assert not disconnected.is_set(), "the response deadline included time in the writer queue"
+        finally:
+            acknowledge.set()
+            hold.unlink(missing_ok=True)
+            await ha.disconnect()
 
     framing = "encrypted" if encrypted else "plaintext"
     print(f"ok   ESPHome writer: {case} under {framing} backpressure")
+
+
+async def esphome_writer_resubscribe(shim, port, case, *, encrypted=False):
+    with esphome_writer_echo(shim, port, "local", encrypted) as (proc, log, hold, key):
+        disconnected = asyncio.Queue()
+        async with contextlib.AsyncExitStack() as stack:
+            ha, starts, audio = await stack.enter_async_context(
+                esphome_voice(port=port, disconnected=disconnected, noise_psk=key))
+            if case.startswith("completed"):
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
+                assert await until(lambda: len(audio) > 25600)
+            if case != "completed clean": await hold_esphome_writer(ha, hold, log)
+            if case.startswith("completed"):
+                if case == "completed": await asyncio.sleep(0.2)  # Keep several capture blocks behind the held write.
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+                ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await until(lambda: logged(log, "thinking -> idle", secs=0))
+                if case == "completed clean": await sync(ha)
+            else:
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "idle -> listening", secs=0))
+
+            old_audio = len(audio)
+            conn = ha._get_connection()
+            conn.send_message(SubscribeVoiceAssistantRequest(subscribe=False))
+            assert await until(lambda: logged(log, "voice assistant: unsubscribed", secs=0))
+            if case == "competing":
+                peer, peer_starts, peer_audio = await stack.enter_async_context(esphome_voice(port=port, noise_psk=key))
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(peer_starts.get(), 3) == 1
+                assert await until(lambda: len(peer_audio) > 25600)
+            conn.send_message(SubscribeVoiceAssistantRequest(subscribe=True))
+            if case == "completed clean":
+                await sync(ha)
+                assert disconnected.empty() and starts.empty() and len(audio) == old_audio
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+            else:
+                try:
+                    assert await until(lambda: logged(log, "cannot reuse connection after unfinished request", secs=0))
+                finally:
+                    hold.unlink()
+                await expect_voice_reset(disconnected, log, "cannot reuse connection after unfinished request")
+                assert starts.empty() and len(audio) == old_audio, "the replacement subscription received retired voice frames"
+                if case == "competing":
+                    before = len(peer_audio)
+                    await sync(peer)
+                    assert await until(lambda: len(peer_audio) > before), "closing the old link stopped the current subscriber"
+
+    framing = "encrypted" if encrypted else "plaintext"
+    print(f"ok   ESPHome writer: {framing} resubscription after {case}")
 
 
 async def esphome_writer_backlog_cases():
@@ -498,8 +552,11 @@ async def esphome_writer_backlog_cases():
                         "-o", shim, "-ldl"], check=True)
         await asyncio.gather(esphome_writer_backlog(shim, PORT + 65, "start"),
                              esphome_writer_backlog(shim, PORT + 66, "abort", encrypted=True),
-                             esphome_writer_backlog(shim, PORT + 67, "resubscribe"),
-                             esphome_writer_backlog(shim, PORT + 68, "resubscribe", encrypted=True))
+                             esphome_writer_resubscribe(shim, PORT + 67, "uncancelled"),
+                             esphome_writer_resubscribe(shim, PORT + 68, "uncancelled", encrypted=True),
+                             esphome_writer_resubscribe(shim, PORT + 69, "competing", encrypted=True),
+                             esphome_writer_resubscribe(shim, PORT + 70, "completed"),
+                             esphome_writer_resubscribe(shim, PORT + 71, "completed clean", encrypted=True))
 
 
 async def esphome_missing_start_ack(remote, port):
@@ -967,8 +1024,8 @@ async def receive(client, event_type, *, reject=None, timeout=5):
 
 
 @contextlib.asynccontextmanager
-async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnected=None, wake_word_audio=False):
-    client = APIClient("127.0.0.1", port, None)
+async def esphome_voice(stops=None, *, respond_start=None, port=PORT, disconnected=None, wake_word_audio=False, noise_psk=None):
+    client = APIClient("127.0.0.1", port, None, noise_psk=noise_psk)
     async def on_stop(expected):
         disconnected.put_nowait(expected)
     await client.connect(login=True, on_stop=on_stop if disconnected is not None else None)

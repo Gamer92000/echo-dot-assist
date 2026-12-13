@@ -2378,17 +2378,22 @@ static void clear_va_state(void)
     tts_expected = 0; tts_failed_gen = 0; tts_url[0] = 0;
 }
 
+/* The writer's mutex is held. A completed write may still be waiting for the peer in TCP's send buffer. */
+static int out_voice_pending(struct outq *q)
+{
+    if (q->voice_end > q->written) return 1;
+    int unacked;
+    return q->voice_end && ioctl(q->fd, TIOCOUTQ, &unacked) == 0 &&
+           unacked > 0 && (uint64_t)unacked > q->written - q->voice_end;
+}
+
 static void close_va_client(int fd, const char *why)
 {
     int c = client_of(fd);
     if (c < 0) return;
     struct outq *q = clients[c].out;
     pthread_mutex_lock(&q->mu);
-    int unacked = 0;
-    int pending = q->voice_end > q->written;
-    /* A completed write may still be waiting for the peer in TCP's send buffer. */
-    if (!pending && q->voice_end && ioctl(fd, TIOCOUTQ, &unacked) == 0)
-        pending = unacked > 0 && (uint64_t)unacked > q->written - q->voice_end;
+    int pending = out_voice_pending(q);
     if (pending) {
         /* Discard the whole stream: skipping queued frames would break Noise's nonce order. */
         struct linger reset = { 1, 0 };
@@ -3272,24 +3277,30 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
     case SUBSCRIBE_VA: {
         int sub = 0; unsigned flags = 0;
         while (pb_next(&p, end, &f)) { if (f.field == 1) sub = f.v != 0; else if (f.field == 2) flags = (unsigned)f.v; }
+        /* Retire a dirty connection even if another client now owns voice. */
+        if (sub && c >= 0 && clients[c].va_dirty) {
+            close_va_client(reply_fd, "cannot reuse connection after unfinished request"); keep = 0;
+            break;
+        }
         if (sub && va_fd >= 0 && va_fd != reply_fd) { fprintf(stderr, "voice assistant: a second client tried to subscribe, ignored\n"); break; }
         if (!sub && va_fd != reply_fd) break;
         int wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         fprintf(stderr, "voice assistant: %s%s\n", sub ? "subscribed" : "unsubscribed",
                 wake_audio ? ", with the wake word's audio" : "");
         if (!sub) {
-            if (c >= 0 && (start_in_flight || cancel_drain || run_active || cancelled != CANCEL_NONE || error_ended))
-                clients[c].va_dirty = 1;
+            if (c >= 0) {
+                struct outq *q = clients[c].out;
+                pthread_mutex_lock(&q->mu);
+                if (start_in_flight || cancel_drain || run_active || cancelled != CANCEL_NONE || error_ended ||
+                    out_voice_pending(q)) clients[c].va_dirty = 1;
+                pthread_mutex_unlock(&q->mu);
+            }
             va_fd = -1; clear_va_state(); core_link(1, 0);
         } else if (va_fd < 0) {
-            if (c >= 0 && clients[c].va_dirty) {
-                close_va_client(reply_fd, "cannot reuse connection after unfinished request"); keep = 0;
-            } else {
-                clear_va_state(); va_fd = reply_fd;
-                if (!++va_sub_gen) ++va_sub_gen;
-                va_wake_audio = wake_audio;
-                core_link(1, 1);
-            }
+            clear_va_state(); va_fd = reply_fd;
+            if (!++va_sub_gen) ++va_sub_gen;
+            va_wake_audio = wake_audio;
+            core_link(1, 1);
         } else va_wake_audio = wake_audio;
     } break;
     case VA_RESPONSE: {
