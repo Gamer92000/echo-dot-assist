@@ -71,6 +71,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -211,17 +212,16 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static enum { CANCEL_NONE, CANCEL_WAITING, CANCEL_RESTARTING, CANCEL_YIELDED } cancelled;
 static int cancelled_wake;              /* the cancelled run had not heard a remote wake word */
 static int cancel_drain;
-static long long cancel_sent_ms;
+static long long cancel_drain_ms;       /* drain started by an incoming event, or 0 to time the outgoing abort */
 static void clear_cancelled(void)
 {
     cancelled = CANCEL_NONE; cancelled_wake = 0;
-    cancel_drain = 0; cancel_sent_ms = 0;
+    cancel_drain = 0; cancel_drain_ms = 0;
 }
 static int run_active;                  /* lock held: Home Assistant still owes an end for this run */
 static int run_progress;                /* lock held: pipeline events arrived while a start acknowledgement was pending */
 /* Lock held. VA_RESPONSE has no request ID, so only one start can await a response. */
 static int start_in_flight, start_queued, start_queued_end;
-static long long start_sent_ms;
 #define START_ACK_TIMEOUT_MS 5000
 #define START_AUDIO_MAX (256 * 1024)
 static unsigned char start_buf[160];
@@ -296,9 +296,12 @@ static int write2(int fd, const void *h, size_t hn, const void *d, size_t dn)
                                          * setting it up anew over the same weak Wi-Fi */
 #define OUT_KEEP (64 << 10)             /* the buffer's size once it emptied again */
 #define OUT_DRAIN_MS 2000               /* what a link that ends still gets to send: a DisconnectResponse, a refusal */
+enum out_kind { OUT_START, OUT_ABORT, OUT_VOICE, OUT_OTHER };
 struct outq {
     pthread_mutex_t mu; pthread_cond_t cv, ended;       /* cv: the writer waits; ended: out_close waits (monotonic) */
     unsigned char *buf; size_t head, tail, cap;         /* mu: the bytes [head, tail) wait */
+    uint64_t queued, written, voice_end;                /* stream offsets, independent of buffer compaction */
+    struct { uint64_t end; long long sent_ms; } control[OUT_VOICE];  /* latest start and abort */
     int fd, closing, dead, done; long long close_at;    /* mu */
     pthread_t thr;
 };
@@ -313,6 +316,11 @@ static void *out_thread(void *arg)
         while (!q->dead && !q->closing && q->head == q->tail) pthread_cond_wait(&q->cv, &q->mu);
         size_t k = q->dead || (q->closing && now_ms() >= q->close_at) ? 0 : q->tail - q->head;
         if (k > sizeof chunk) k = sizeof chunk;
+        /* Time the response as soon as the control frame is written, even if later audio stalls. */
+        for (int i = 0; i < OUT_VOICE; i++) {
+            uint64_t end = q->control[i].end;
+            if (end > q->written && end - q->written < k) k = (size_t)(end - q->written);
+        }
         if (k) {                                        /* copied out: put() may move or grow the buffer meanwhile */
             memcpy(chunk, q->buf + q->head, k); q->head += k;
             if (q->head == q->tail) {
@@ -329,6 +337,12 @@ static void *out_thread(void *arg)
             shutdown(q->fd, SHUT_RDWR);                 /* its reader cleans up */
             break;
         }
+        pthread_mutex_lock(&q->mu);
+        q->written += k;
+        for (int i = 0; i < OUT_VOICE; i++)
+            if (q->control[i].end && !q->control[i].sent_ms && q->control[i].end <= q->written)
+                q->control[i].sent_ms = now_ms();
+        pthread_mutex_unlock(&q->mu);
     }
     pthread_mutex_lock(&q->mu); q->done = 1; pthread_cond_signal(&q->ended); pthread_mutex_unlock(&q->mu);
     return NULL;
@@ -363,7 +377,7 @@ static void out_close(struct outq *q)
 
 /* Header and message into the queue, whole or not at all: a message left out would break the stream (Noise's nonces,
  * protobuf framing), so a queue that cannot take one closes the link.  Never waits */
-static int out_put(struct outq *q, const void *h, size_t hn, const void *d, size_t dn)
+static int out_put(struct outq *q, const void *h, size_t hn, const void *d, size_t dn, enum out_kind kind)
 {
     size_t n = hn + dn, used; int was, dead;
     pthread_mutex_lock(&q->mu);
@@ -377,7 +391,17 @@ static int out_put(struct outq *q, const void *h, size_t hn, const void *d, size
         unsigned char *nb = realloc(q->buf, cap);
         if (nb) { q->buf = nb; q->cap = cap; } else dead = 3;
     }
-    if (!dead) { memcpy(q->buf + q->tail, h, hn); if (dn) memcpy(q->buf + q->tail + hn, d, dn); q->tail += n; pthread_cond_signal(&q->cv); }
+    if (!dead) {
+        memcpy(q->buf + q->tail, h, hn);
+        if (dn) memcpy(q->buf + q->tail + hn, d, dn);
+        q->tail += n; q->queued += n;
+        if (kind != OUT_OTHER) q->voice_end = q->queued;
+        if (kind < OUT_VOICE) {
+            q->control[kind].end = q->queued;
+            q->control[kind].sent_ms = 0;
+        }
+        pthread_cond_signal(&q->cv);
+    }
     q->dead = dead;
     pthread_mutex_unlock(&q->mu);
     if (dead && !was) {
@@ -388,10 +412,10 @@ static int out_put(struct outq *q, const void *h, size_t hn, const void *d, size
 }
 
 /* Noise frame: 0x01, big-endian length, then a handshake message or ciphertext */
-static int write_frame(struct outq *q, const void *data, size_t len)
+static int write_frame(struct outq *q, const void *data, size_t len, enum out_kind kind)
 {
     unsigned char h[3] = { 1, len >> 8, len & 0xff };
-    return len > 0xffff ? -1 : out_put(q, h, 3, data, len);
+    return len > 0xffff ? -1 : out_put(q, h, 3, data, len, kind);
 }
 
 /* lock held */
@@ -400,15 +424,16 @@ static void send_to(int fd, unsigned type, const struct pb *b)
     unsigned char h[12]; struct pb hb = { h, 0, sizeof h, 0 }; size_t n = b ? b->n : 0; int c = client_of(fd);
     if (c < 0 || !clients[c].out || clients[c].closing) return;
     if (b && b->over) { fprintf(stderr, "esphome: message %u did not fit its buffer (%zu bytes), not sent\n", type, b->cap); return; }
+    enum out_kind kind = type == VA_REQUEST ? (b ? OUT_START : OUT_ABORT) : type == VA_AUDIO ? OUT_VOICE : OUT_OTHER;
     if (clients[c].enc) {                               /* inside: big-endian type and length, then the message */
         static unsigned char pt[4 + 8192], ct[sizeof pt + NOISE_TAG];
         if (4 + n > sizeof pt) { fprintf(stderr, "esphome: message %u too long (%zu)\n", type, n); return; }
         pt[0] = type >> 8; pt[1] = type; pt[2] = n >> 8; pt[3] = n;
         if (n) memcpy(pt + 4, b->p, n);
-        write_frame(clients[c].out, ct, noise_encrypt(&clients[c].tx, pt, 4 + n, ct));
+        write_frame(clients[c].out, ct, noise_encrypt(&clients[c].tx, pt, 4 + n, ct), kind);
     } else {
         pb_raw(&hb, "", 1); pb_varint(&hb, n); pb_varint(&hb, type);
-        out_put(clients[c].out, h, hb.n, n ? b->p : NULL, n);
+        out_put(clients[c].out, h, hb.n, n ? b->p : NULL, n, kind);
     }
 }
 
@@ -2346,7 +2371,7 @@ static void clear_va_state(void)
     esphome_clear_start_conversation();
     abort_reply_fetch(1);
     clear_cancelled(); error_ended = 0;
-    start_in_flight = 0; start_sent_ms = 0;
+    start_in_flight = 0;
     start_queued = 0; start_queued_end = 0;
     clear_queued_audio();
     run_active = 0; run_progress = 0; turn_open = 0;
@@ -2355,13 +2380,31 @@ static void clear_va_state(void)
 
 static void close_va_client(int fd, const char *why)
 {
-    fprintf(stderr, "voice assistant: %s, closing voice link\n", why);
     int c = client_of(fd);
     if (c < 0) return;
-    send_to(fd, DISCONNECT_REQ, NULL);
+    struct outq *q = clients[c].out;
+    pthread_mutex_lock(&q->mu);
+    int unacked = 0;
+    int pending = q->voice_end > q->written;
+    /* A completed write may still be waiting for the peer in TCP's send buffer. */
+    if (!pending && q->voice_end && ioctl(fd, TIOCOUTQ, &unacked) == 0)
+        pending = unacked > 0 && (uint64_t)unacked > q->written - q->voice_end;
+    if (pending) {
+        /* Discard the whole stream: skipping queued frames would break Noise's nonce order. */
+        struct linger reset = { 1, 0 };
+        setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof reset);
+        q->dead = 1;
+        shutdown(fd, SHUT_RDWR);
+        pthread_cond_signal(&q->cv);
+    }
+    pthread_mutex_unlock(&q->mu);
+    if (!pending) {
+        send_to(fd, DISCONNECT_REQ, NULL);
+        /* Stop reads and let the writer send the disconnect on its normal drain deadline. */
+        shutdown(fd, SHUT_RD);
+    }
     clients[c].closing = 1;
-    /* Stop the reader. Its cleanup drains the writer with a deadline, outside core_lock. */
-    shutdown(fd, SHUT_RD);
+    fprintf(stderr, "voice assistant: %s, closing voice link%s\n", why, pending ? " with pending voice frames" : "");
 }
 
 /* VA responses and events have no request ID. Retire the connection before accepting another subscriber. */
@@ -2407,18 +2450,32 @@ static void send_start(const struct pb *b)
     } else if (cancelled == CANCEL_WAITING) cancelled = CANCEL_RESTARTING;
     else if (cancelled == CANCEL_NONE) core_clear_abort();
     start_in_flight = 1;
-    start_sent_ms = now_ms();
     send_va(VA_REQUEST, b);
+}
+
+static long long voice_sent_ms(enum out_kind kind)
+{
+    int c = client_of(va_fd);
+    if (c < 0) return 0;
+    struct outq *q = clients[c].out;
+    pthread_mutex_lock(&q->mu);
+    long long sent = q->control[kind].sent_ms;
+    pthread_mutex_unlock(&q->mu);
+    return sent;
 }
 
 static int start_ack_overdue(void)
 {
-    return start_in_flight && now_ms() - start_sent_ms >= START_ACK_TIMEOUT_MS;
+    if (!start_in_flight) return 0;
+    long long sent = voice_sent_ms(OUT_START);
+    return sent && now_ms() - sent >= START_ACK_TIMEOUT_MS;
 }
 
 static int cancel_drain_overdue(void)
 {
-    return cancel_drain && now_ms() - cancel_sent_ms >= START_ACK_TIMEOUT_MS;
+    if (!cancel_drain) return 0;
+    long long since = cancel_drain_ms ? cancel_drain_ms : voice_sent_ms(OUT_ABORT);
+    return since && now_ms() - since >= START_ACK_TIMEOUT_MS;
 }
 
 static const char *overdue_voice_request(void)
@@ -2567,7 +2624,7 @@ static void abort_run(int keep_deferred)
     if (run_active && !start_queued) {
         send_va(VA_REQUEST, NULL);                             /* start = false: abort */
         cancelled = CANCEL_WAITING; cancelled_wake = !stt_run && !turn_open;
-        if (!cancel_drain) { cancel_drain = 1; cancel_sent_ms = now_ms(); }
+        if (!cancel_drain) { cancel_drain = 1; cancel_drain_ms = 0; }
     }
     start_queued = 0; start_queued_end = 0;
     clear_queued_audio();
@@ -2617,7 +2674,7 @@ void esphome_voice_yield(void)
     if (run_active) cancel();
     if (cancelled != CANCEL_NONE) {
         cancelled = CANCEL_YIELDED;
-        if (!cancel_drain) { cancel_drain = 1; cancel_sent_ms = now_ms(); }
+        if (!cancel_drain) { cancel_drain = 1; cancel_drain_ms = now_ms(); }
     }
 }
 
@@ -2767,7 +2824,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (core_streaming()) end_audio();
         esphome_cancel_turn_follow_up();
         run_active = 0; run_progress = 0; turn_open = 0; tts_expected = 0;
-        cancel_drain = 1; cancel_sent_ms = now_ms(); error_ended = 1;
+        cancel_drain = 1; cancel_drain_ms = now_ms(); error_ended = 1;
         core_mic_off(); core_pipeline_finish();
         break;
     case EV_ERROR: {
@@ -2777,18 +2834,18 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
             run_active = 0;
             clear_cancelled();
-            cancel_drain = 1; cancel_sent_ms = now_ms(); error_ended = 1;
+            cancel_drain = 1; cancel_drain_ms = now_ms(); error_ended = 1;
             core_run_over(); break;
         }
         /* Release the turn before core_pipeline_finish() can hand voice to Wyoming. */
         int was_cancelled = cancelled, was_cw = cancelled_wake;
         int was_drain = cancel_drain;
-        long long was_drain_ms = cancel_sent_ms;
+        long long was_drain_ms = cancel_drain_ms;
         if (was_cancelled == CANCEL_RESTARTING && stt_run && was_cw && !is_wake_error(code)) core_clear_abort();
         clear_cancelled();
         int was_run = run_active, was_turn = turn_open, was_tts = tts_expected;
         if (was_tts && was_cancelled == CANCEL_NONE && core_state() != SPEAKING) abort_reply_fetch(0);
-        if (was_run && !cancel_drain) { cancel_drain = 1; cancel_sent_ms = now_ms(); }
+        if (was_run && !cancel_drain) { cancel_drain = 1; cancel_drain_ms = now_ms(); }
         run_active = 0; turn_open = 0; tts_expected = 0;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
@@ -2808,7 +2865,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!error_ended) {
             if (core_state() == SPEAKING && was_cancelled == CANCEL_NONE) reply_failed(turn_gen);
             run_active = was_run; turn_open = was_turn; tts_expected = was_tts;
-            cancel_drain = was_drain; cancel_sent_ms = was_drain_ms;
+            cancel_drain = was_drain; cancel_drain_ms = was_drain_ms;
             /* A live speech turn can wait for its own RUN_START. A passive wake run relies on RUN_END to retry. */
             if (was_cancelled == CANCEL_RESTARTING && stt_run) {
                 cancelled = CANCEL_RESTARTING; cancelled_wake = was_cw;
@@ -3243,7 +3300,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             if (refused) fprintf(stderr, "pipeline: ignored unsolicited start refusal\n");
             break;
         }
-        start_in_flight = 0; start_sent_ms = 0;
+        start_in_flight = 0;
         if (start_queued) {
             if (refused) {
                 clear_cancelled(); error_ended = 0;
@@ -3352,11 +3409,11 @@ static int noise_handshake(int fd, struct outq *q, int slot, unsigned char *buf)
     pthread_mutex_unlock(&core_lock);
     size_t hl = 1 + snprintf(hello + 1, sizeof hello - 1, "%s%c%s", node_name(), 0, mac_plain()) + 1;
     hello[0] = 1;                                       /* chosen protocol: Noise */
-    if (write_frame(q, hello, hl) < 0) return -1;
+    if (write_frame(q, hello, hl, OUT_OTHER) < 0) return -1;
     noise_nn_responder_init(&hs, "NoiseAPIInit\0\0", 14);
     if (n - 1 > 32 + NOISE_TAG + (long)sizeof payload || noise_nn_read_msg1(&hs, psk, buf + 1, n - 1, payload) < 0) {
         static const char fail[] = "\x01Handshake MAC failure";           /* what the client turns into "invalid key" */
-        write_frame(q, fail, sizeof fail - 1);
+        write_frame(q, fail, sizeof fail - 1, OUT_OTHER);
         fprintf(stderr, "encryption: handshake with the wrong key (%s)\n", keyed ? "not the device key" : "no key set yet, expected the zero PSK");
         memset(psk, 0, sizeof psk);
         return -1;
@@ -3366,7 +3423,7 @@ static int noise_handshake(int fd, struct outq *q, int slot, unsigned char *buf)
     size_t ml = noise_nn_write_msg2(&hs, NULL, 0, out + 1, &tx, &rx);
     pthread_mutex_lock(&core_lock);
     clients[slot].tx = tx; clients[slot].rx = rx; clients[slot].enc = 1; clients[slot].keyed = keyed;
-    int rc = write_frame(q, out, ml + 1);               /* under the lock: no state may overtake it */
+    int rc = write_frame(q, out, ml + 1, OUT_OTHER);    /* under the lock: no state may overtake it */
     pthread_mutex_unlock(&core_lock);
     memset(&tx, 0, sizeof tx); memset(&rx, 0, sizeof rx);
     return rc;
@@ -3403,7 +3460,7 @@ static void serve(int fd)
     } else if (keyed) {                                 /* the client sees 0x01 and reports "requires encryption"
                                                          * (no lock: nothing else queues here yet, noise_handshake) */
         fprintf(stderr, "encryption: plaintext connection refused, the device has a key\n");
-        write_frame(q, "", 0);
+        write_frame(q, "", 0, OUT_OTHER);
         goto done;
     }
     fprintf(stderr, "client connected (%d, %s)\n", n + 1, enc ? (keyed ? "encrypted" : "zero-PSK, to set the key") : "plaintext");

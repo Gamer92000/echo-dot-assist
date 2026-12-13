@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient, MediaPlayerCommand, MediaPlayerEntityState, MediaPlayerInfo, MediaPlayerState, VoiceAssistantEventType as Ev
-from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest, VoiceAssistantAnnounceFinished, VoiceAssistantAnnounceRequest, VoiceAssistantRequest
+from aioesphomeapi.api_pb2 import DeviceInfoRequest, SubscribeVoiceAssistantRequest, VoiceAssistantAnnounceFinished, VoiceAssistantAnnounceRequest, VoiceAssistantRequest
 from esphome_common import Handler, https_server, sync, tls_files, tone, until, wav_bytes
 from fake_ha_end import capture
 from webclient import Browser, wait_port
@@ -414,8 +414,92 @@ async def serialized_esphome_button(old_refused, cancel=False, port=PORT):
 
 
 async def expect_voice_reset(disconnected, log, reason, timeout=6):
-    assert await asyncio.wait_for(disconnected.get(), timeout), "the client did not receive a disconnect request"
-    assert logged(log, f"voice assistant: {reason}, closing voice link", secs=0)
+    graceful = await asyncio.wait_for(disconnected.get(), timeout)
+    message = f"voice assistant: {reason}, closing voice link"
+    if not graceful: message += " with pending voice frames"
+    assert await until(lambda: logged(log, message, secs=0), timeout=1)
+
+
+async def esphome_writer_backlog(shim, port, case, *, encrypted=False):
+    import base64
+
+    with tempfile.TemporaryDirectory() as state:
+        hold = Path(state) / "hold_write"
+        key = base64.b64encode(os.urandom(32)).decode() if encrypted else None
+        if key: (Path(state) / "api_key").write_text(key + "\n")
+        env = {"HASSMIC_STATE": state, "LD_PRELOAD": shim, "HASSMIC_TEST_ESPHOME_WRITE": str(hold)}
+        wake = "local" if case == "resubscribe" else "remote"
+        with echo("-w", wake, "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, _, log):
+            ha = APIClient("127.0.0.1", port, None, noise_psk=key)
+            starts, stops = asyncio.Queue(), asyncio.Queue()
+            disconnected, acknowledge = asyncio.Event(), asyncio.Event()
+            audio = bytearray()
+
+            async def bye(_expected): disconnected.set()
+            async def start(_conversation, flags, _settings, _phrase, _wake=None):
+                starts.put_nowait(flags)
+                if case == "start": await acknowledge.wait()
+                return 0
+            async def stop(abort): stops.put_nowait(abort)
+            async def mic(pcm, *_): audio.extend(pcm)
+
+            def subscribe():
+                return ha.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=mic)
+
+            await ha.connect(login=True, on_stop=bye)
+            try:
+                if case != "start": unsubscribe = subscribe()
+                if case == "abort":
+                    assert await asyncio.wait_for(starts.get(), 3) == 3
+                    ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                await sync(ha)
+                hold.touch()
+                ha._get_connection().send_message(DeviceInfoRequest())
+                assert await until(lambda: logged(log, "test: held ESPHome write", secs=0))
+                if case == "start":
+                    subscribe()
+                    assert await until(lambda: logged(log, "voice assistant: subscribed", secs=0))
+                else:
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await until(lambda: logged(log, "idle -> listening", secs=0))
+                if case == "resubscribe":
+                    unsubscribe()
+                    subscribe()
+                    assert await until(lambda: logged(log, "cannot reuse connection after unfinished request", secs=0))
+                    hold.unlink()
+                    await asyncio.wait_for(disconnected.wait(), 3)
+                    assert starts.empty() and not audio, "the replacement subscription received retired voice frames"
+                else:
+                    # The prior frame occupies most of the old deadline. HA then responds after it would have expired.
+                    await asyncio.sleep(4.1)
+                    hold.unlink()
+                    if case == "start": assert await asyncio.wait_for(starts.get(), 2) == 3
+                    else: assert await asyncio.wait_for(stops.get(), 2)
+                    await asyncio.sleep(1.5)
+                    if case == "start": acknowledge.set()
+                    else:
+                        ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                        assert await asyncio.wait_for(starts.get(), 2) == 1
+                    await sync(ha)
+                    assert not disconnected.is_set(), "the response deadline included time in the writer queue"
+            finally:
+                acknowledge.set()
+                hold.unlink(missing_ok=True)
+                await ha.disconnect()
+
+    framing = "encrypted" if encrypted else "plaintext"
+    print(f"ok   ESPHome writer: {case} under {framing} backpressure")
+
+
+async def esphome_writer_backlog_cases():
+    with tempfile.TemporaryDirectory() as tmp:
+        shim = os.path.join(tmp, "esphome_writer_hold.so")
+        subprocess.run(["cc", "-shared", "-fPIC", os.path.join(ROOT, "tests", "esphome_writer_hold.c"),
+                        "-o", shim, "-ldl"], check=True)
+        await asyncio.gather(esphome_writer_backlog(shim, PORT + 65, "start"),
+                             esphome_writer_backlog(shim, PORT + 66, "abort", encrypted=True),
+                             esphome_writer_backlog(shim, PORT + 67, "resubscribe"),
+                             esphome_writer_backlog(shim, PORT + 68, "resubscribe", encrypted=True))
 
 
 async def esphome_missing_start_ack(remote, port):
@@ -4982,7 +5066,8 @@ async def main():
                          transcript_keeps_accepted_wake(port=PORT + 59, spoken="Alexa"),
                          transcript_keeps_accepted_wake(port=PORT + 60, spoken="Echo"),
                          failed_mww_load_with_selection(port=PORT + 61, replace_selection=True),
-                         failed_mww_load_with_selection(port=PORT + 62, replace_selection=False))
+                         failed_mww_load_with_selection(port=PORT + 62, replace_selection=False),
+                         esphome_writer_backlog_cases())
     await esphome_buffered_start_audio()
     for method in ("button", "wake", "mute"):
         await esphome_cancels_before_replacement(method)
