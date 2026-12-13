@@ -123,7 +123,7 @@ Up to 50 packs; their designs count towards the 100.
 
 ### The settings page says the ring's animations are not installed
 
-Then your designs cannot show either. The log says why: look for `light ring`
+Then your designs cannot show either. The log says why: look for `ring:` and `stock's animations only`
 ([Reading the log](Reading-the-log.md)).
 
 ### My design does not show

@@ -84,7 +84,8 @@ of the last 64 claims took, plus 50 ms, kept between 0.15 and 1 second. Until it
   claims come latest.
 - Switched off, the fixed **Arbitration window** applies instead.
 
-The log notes how late each claim came, and `after the decision` for one that missed it:
+With **Arbitration and Drop In in detail** on (System page, **What the log keeps**), the log notes how late each
+claim came, and `after the decision` for one that missed it:
 
 ```
 arbitration: a0dbbafe heard it, score 1791, +233 ms
@@ -195,8 +196,8 @@ If it happens often, send the `arbitration:` lines of both Echos' logs from arou
 
 - **Late claims.** Each Echo waits for the others' claims for a window it learns from your network, 0.15 to
   1 second. Wi-Fi repeaters, and routers that hold broadcasts back for devices saving power, make claims late. The
-  settings page shows the window under **Learn the wait from the network**, and which Echo's claims come latest. The
-  log has each claim, `arbitration: a0dbbafe heard it, score 1791, +233 ms`, and `after the decision` for one that
+  settings page shows the window under **Learn the wait from the network**, and which Echo's claims come latest. With
+  **Arbitration and Drop In in detail** on, the log has each claim, `arbitration: a0dbbafe heard it, score 1791, +233 ms`, and `after the decision` for one that
   came too late.
 - **An Echo in a conversation, or ringing, keeps the next wake word**, wherever you are
   ([issue #255](https://github.com/Gamer92000/echo-dot-assist/issues/255) is about a far Echo that woke by mistake

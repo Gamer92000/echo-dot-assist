@@ -266,6 +266,19 @@ Run in this order. Each step says what it proves.
       S_ENC, or a bonded link's Start Encryption never answered) left `enc_pending` set, which held GATT requests (and now
       both updates) until the link ended; 30 s after Start Encryption went out (`enc_t`, SMP_MS) the link is closed now (not
       tested). Left: a key refresh event clears `enc_pending` early (older, harmless here).
+- [x] A slim log (issue #363, 2026-12-13): `log_private()` lines without their words unless `log_words` is on (the head
+      up to the format's first ": " and a length in characters for each string, the mark kept), and ~250 routine lines (each step of a request,
+      rounds, streams, links, LED patterns, plugin chatter) behind seven topics (logread.h `LOGT`, settings `log_<topic>`,
+      page only, not exported), off again 24 h after the last was switched on (`state/log_until`: the boot's clock
+      within a boot, the wall clock across one, kept on until the clock is set, a day of the new boot at most;
+      tests/fake_log_detail.py).  A string argument becomes its length, the format's own words stay (logread.c
+      `blanked`: each conversion again with its own argument; the head is the format's, never a value's ": "; "%-s"
+      marks hassmic's own words, kept); the plugin broker's and plugin_net.c's lines whole (`log_marked_whole`: private
+      only to keep them from plugins, their values hassmic's words, ids, addresses).  Errors, the start, owner-visible
+      changes and one line per request (transcript, reply, "nothing said") stay.  Tests run with
+      `HASSMIC_LOG_TOPICS=all` (tests/run.py, the shared helpers, the Makefile's unit tests); `make unit-logread`
+      checks the switches and the words' placeholder without it.  Not yet: root's own lines (main.sh, wifi.sh) are as
+      before; a request's log on a real Echo measured before and after.
 - [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
       <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
       slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list

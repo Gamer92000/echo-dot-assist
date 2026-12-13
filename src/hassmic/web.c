@@ -1460,7 +1460,8 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     n += hello_json(o + n, cap - n, 0);
     pthread_mutex_lock(&core_lock);
     /* volume: the main one, for the page's Volume card to say what each kind of audio plays at now */
-    n = app(o, n, cap, ",\"ha\":%s,\"volume\":%d,\"kiosk_app\":%s,\"settings\":[", core_ha_linked() ? "true" : "false", core_volume(), kiosk_app() ? "true" : "false");
+    /* log_left: seconds until the log's detail goes off again (settings.c, issue #363), -1 none on, -2 once the clock is set */
+    n = app(o, n, cap, ",\"ha\":%s,\"volume\":%d,\"kiosk_app\":%s,\"log_left\":%ld,\"settings\":[", core_ha_linked() ? "true" : "false", core_volume(), kiosk_app() ? "true" : "false", settings_log_left());
     for (int i = 0, k = settings_count(); i < k && n < cap - 600; i++) {
         const struct setting *s = settings_at(i); const char *const *names; int nc = settings_choices(s, &names);
         n = app(o, n, cap, "%s{\"name\":\"%s\",\"label\":\"%s\",\"group\":\"%s\",\"type\":\"%s\",\"value\":%d,\"min\":%d,\"max\":%d,\"export\":%s,\"feature\":%s,\"unit\":\"%s\",\"choices\":[",
@@ -1856,10 +1857,10 @@ static void mww_migrate(int fd, struct req *r)
         char why[200] = "", note[200] = ""; int kp = 0;
         if (mww_to_plugin(&l[i], why, sizeof why, note, sizeof note, &kp)) {
             snprintf(bad[nbad].id, sizeof bad[0].id, "%s", l[i].id); snprintf(bad[nbad++].why, sizeof bad[0].why, "%s", why[0] ? why : "it cannot be used");
-            log_private("wake word: microWakeWord model %s not copied to the plugin: %s", l[i].id, why);
+            log_private("wake word: microWakeWord model %s not copied to the plugin: %s", l[i].id, why);     /* (why: maybe the plugin's own words) */
         } else if (note[0]) {
             snprintf(adj[nadj].id, sizeof adj[0].id, "%s", l[i].id); snprintf(adj[nadj++].why, sizeof adj[0].why, "%s", note);
-            log_private("wake word: microWakeWord model %s copied to the plugin: %s", l[i].id, note);
+            log_private("wake word: microWakeWord model %s copied to the plugin: %-s", l[i].id, note);
         } else if (kp) snprintf(kept[nkept++], sizeof kept[0], "%s", l[i].id);
     }
     if (copy && n && !err[0]) {
@@ -1898,7 +1899,7 @@ static void mww_migrate(int fd, struct req *r)
         else switched = 1;
         eng = core_wake_engine(-1);
         pthread_mutex_unlock(&core_lock);
-        if (switched) log_private("wake word: the engine is the microWakeWord plugin now, listening for %s%s%s", act[0], na > 1 ? " and " : "", na > 1 ? act[1] : "");
+        if (switched) log_private("wake word: the engine is the microWakeWord plugin now, listening for %s%-s%s", act[0], na > 1 ? " and " : "", na > 1 ? act[1] : "");
     }
     if (!(o = malloc(cap))) { pthread_mutex_unlock(&one); respond_sjson(fd, r, 503, "{\"error\":\"no memory\"}"); return; }
     { const char *const *names; int ne; pthread_mutex_lock(&core_lock); ne = core_wake_engines(&names); jesc(w, sizeof w, eng >= 0 && eng < ne ? names[eng] : ""); pthread_mutex_unlock(&core_lock); }

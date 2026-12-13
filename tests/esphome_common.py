@@ -7,6 +7,7 @@ One file was 90 s of mostly waiting; split, tests/run.py runs the parts at once.
     async def main(e): ...                            # e: Echo
     run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT))"""
 import asyncio, io, math, os, signal, socket, struct, subprocess, sys, tempfile, threading, time, types, wave
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from aioesphomeapi import APIClient, MediaPlayerInfo
 

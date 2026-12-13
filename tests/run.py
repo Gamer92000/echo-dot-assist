@@ -48,6 +48,7 @@ TESTS = [
     ("zigbee", [PY, "tests/fake_zigbee.py"]),
     ("zigbee-z2m", [PY, "tests/fake_zigbee_z2m.py"]),
     ("esphome", [PY, "tests/fake_ha_esphome.py"]),
+    ("log-detail", [PY, "tests/fake_log_detail.py"]),
     ("esphome-buttons", [PY, "tests/fake_ha_esphome_buttons.py"]),
     ("esphome-timers", [PY, "tests/fake_ha_esphome_timers.py"]),
     ("end-of-request", [PY, "tests/fake_ha_end.py"]),
@@ -130,7 +131,7 @@ DURATIONS = {
     "sendspin-9": 15, "timer-sound": 13, "radio": 13, "talk-duplex": 12, "plugins-button": 12, "volumes": 12,
     "plugins-listen": 11, "arb-join": 10, "arb-ring": 9, "arb-afe": 9, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 3, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25
 }
 DEFAULT_SECS = 60
 
@@ -209,7 +210,7 @@ def run(name, argv, timeout, logdir):
         f.write("$ " + shlex.join(argv) + "\n"); f.flush()
         try:
             rc = subprocess.run(netns(argv, peer=name in PEER_TESTS, name=name), cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                timeout=timeout, env=dict(os.environ, TMPDIR=tmp)).returncode
+                                timeout=timeout, env=dict(os.environ, TMPDIR=tmp, HASSMIC_LOG_TOPICS="all")).returncode
         except subprocess.TimeoutExpired:
             rc = "timeout"
             f.write(f"\n*** killed after {timeout} s\n")

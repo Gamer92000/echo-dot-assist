@@ -441,7 +441,7 @@ static void login_run(unsigned mine, const char *dom)
         state = *refresh_token ? D_ON : D_NONE;               /* an older registration survives a failed try */
         say_err("Amazon refused to start the login (HTTP %ld)", code);
         pthread_mutex_unlock(&lk);
-        log_private("davs: codepair: HTTP %ld %.120s %s", code, ans[0] ? ans : "", err);                /* (Amazon's answer may hold the code) */
+        log_private("davs: codepair: HTTP %ld %.120s %-s", code, ans[0] ? ans : "", err);                /* (Amazon's answer may hold the code) */
         return;
     }
     if (json_find(ans, ans + strlen(ans), "secureSessionToken", sst, sizeof sst)) sst[sizeof sst - 1] = 0;

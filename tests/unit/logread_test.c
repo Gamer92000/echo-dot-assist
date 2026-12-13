@@ -38,8 +38,72 @@ static void rotate(void)                                    /* main.sh rotate_lo
     char cmd[900]; snprintf(cmd, sizeof cmd, "cp '%s' '%s' && : > '%s'", path, path1, path); if (system(cmd)) abort();
 }
 
-int main(void)
+/* ---- topics and words (issue #363): fd 2 into a file, the lines read back */
+static char got[4096];
+static const char *captured(void (*what)(void))
 {
+    char t[] = "/tmp/logtopicsXXXXXX"; int fd = mkstemp(t), saved = dup(2); ssize_t n;
+    unlink(t); fflush(stderr); dup2(fd, 2);
+    what();
+    fflush(stderr); dup2(saved, 2); close(saved);
+    n = pread(fd, got, sizeof got - 1, 0); close(fd);
+    got[n > 0 ? n : 0] = 0;
+    return got;
+}
+static void music(void) { LOGT(LOG_MUSIC, "music: detail\n"); }
+static void said(void) { log_private("transcript: %s", "turn on the light"); }
+static void said_utf8(void) { log_private("reply: %s", "Größe"); }
+static void said_bare(void) { log_private("%s and more", "a name with no head"); }
+static void said_timer(void) { log_private("timer %s: %s (%u s, %u s left%s)", "started", "kitchen", 300u, 280u, ""); }
+static void said_error(void) { log_private("net: cannot resolve %s (%s)", "ha.example", "Name or service not known"); }
+static void said_kinds(void) { log_private("x: %zu %lld %.*s|%5d|%-4s|%c%%", (size_t)7, -3LL, 3, "abcdef", 42, "ab", 'q'); }
+static void said_plugin(void) { log_private("plugin %s: %s", "radio", "connected to my secret server"); }
+static void said_colon(void) { log_private("%s said %s", "room: kitchen", "hello"); }
+static void said_own(void) { log_private("call: %-s%s%s", "ringing", " ", "Kitchen"); log_private("x: %-5s|", "ab"); }
+static void sealed(void) { log_sealed("plugin w: what it heard"); }
+
+static int topics(void)
+{
+    if (log_topics_forced()) {      /* HASSMIC_LOG_TOPICS=all: everything, whatever is set */
+        log_topic_set(LOG_MUSIC, 0); log_words_set(0);
+        CHECK(!strcmp(captured(music), "music: detail\n"), "forced: a topic switched off still writes");
+        CHECK(!strcmp(captured(said), LOG_PRIVATE_MARK "transcript: turn on the light\n"), "forced: the words whole");
+        return 0;
+    }
+    CHECK(!*captured(music), "a topic off: nothing written");
+    log_topic_set(LOG_MUSIC, 1);
+    CHECK(!strcmp(captured(music), "music: detail\n") && log_on(LOG_MUSIC) && !log_on(LOG_REQUESTS), "switched on: written, the others still off");
+    log_topic_set(LOG_MUSIC, 0);
+    CHECK(!*captured(music), "off again: nothing");
+    CHECK(!log_words_on(), "words: off by default");
+    CHECK(!strcmp(captured(said), LOG_PRIVATE_MARK "transcript: (17 characters, not logged)\n"), "words off: the head and the length, marked");
+    CHECK(!strcmp(captured(said_utf8), LOG_PRIVATE_MARK "reply: (5 characters, not logged)\n"), "... counted in characters, not bytes");
+    CHECK(!strcmp(captured(said_bare), LOG_PRIVATE_MARK "(19 characters, not logged) and more\n"), "... no head: the strings' length, the format's words kept");
+    CHECK(!strcmp(captured(said_timer), LOG_PRIVATE_MARK "timer started: (7 characters, not logged) (300 s, 280 s left)\n"), "... strings within the head kept, numbers kept");
+    CHECK(!strcmp(captured(said_error), LOG_PRIVATE_MARK "net: cannot resolve (10 characters, not logged) ((25 characters, not logged))\n"), "... an error's words stay");
+    CHECK(!strcmp(captured(said_kinds), LOG_PRIVATE_MARK "x: 7 -3 (3 characters, not logged)|   42|(2 characters, not logged)|q%\n"), "... every kind of argument read as it is (%zu, %lld, %.*s, widths)");
+    CHECK(!strcmp(captured(said_plugin), LOG_PRIVATE_MARK "plugin radio: (29 characters, not logged)\n"), "... a plugin's id in the head kept");
+    CHECK(!strcmp(captured(said_colon), LOG_PRIVATE_MARK "(13 characters, not logged) said (5 characters, not logged)\n"), "... a value's own \": \" is no head");
+    CHECK(!strcmp(captured(said_own), LOG_PRIVATE_MARK "call: ringing(1 character, not logged)(7 characters, not logged)\n" LOG_PRIVATE_MARK "x: (2 characters, not logged)|\n"), "... \"%-s\": hassmic's own words kept (a width: not that), one character singular");
+    CHECK(!strcmp(captured(sealed), LOG_SEALED_MARK "plugin w: what it heard\n"), "a sealed line: as it is");
+    { char u[80];
+      CHECK(!strcmp(log_unnamed(u, sizeof u, "the certificate of nas.home does not check out: nas.home", "nas.home"), "the certificate of (the name) does not check out: (the name)"),
+            "an error's host: (the host), the reason kept");
+      CHECK(!strcmp(log_unnamed(u, 12, "cannot resolve nas.home", "nas.home"), "cannot reso"), "... cut at the buffer");
+      CHECK(!strcmp(log_unnamed(u, 25, "cannot resolve nas.home", "nas.home"), "cannot resolve "), "... the placeholder whole or not at all");
+      CHECK(!strcmp(log_unnamed(u, 26, "cannot resolve nas.home", "nas.home"), "cannot resolve (the name)"), "... just fits");
+      CHECK(!strcmp(log_unnamed(u, sizeof u, "malformed handshake from ma", "ma"), "malformed handshake from (the name)"), "... whole names only");
+      CHECK(!strcmp(log_unnamed(u, sizeof u, "TLS handshake with fd00::1: no answer", "fd00::1"), "TLS handshake with (the name): no answer"), "... an IPv6 address (http.c keeps it bare)");
+      CHECK(!strcmp(log_unnamed(u, sizeof u, "no answer in 10 s", ""), "no answer in 10 s"), "... no name: as it is"); }
+    log_words_set(1);
+    { char u[80]; CHECK(!strcmp(log_unnamed(u, sizeof u, "cannot resolve nas.home", "nas.home"), "cannot resolve nas.home"), "words on: the host kept"); }
+    CHECK(!strcmp(captured(said), LOG_PRIVATE_MARK "transcript: turn on the light\n"), "words on: whole");
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "topics")) { topics(); printf("logread topics: %s\n", fails ? "FAILED" : "all passed"); return fails != 0; }
     static char lines[64][1024]; struct logpos at, next; int gap, n; char cur[41], big[3000];
     /* ---- the filter */
     CHECK(!strcmp(pub("2026-11-21 10:00:00.123Z hello world"), "2026-11-21 10:00:00.123Z hello world"), "hassmic's own line (its stamp has milliseconds): kept");
@@ -159,6 +223,7 @@ int main(void)
       got = read(pp[0], out, sizeof out); close(pp[0]);
       CHECK(got > 2 && out[got - 1] == '\n' && ((unsigned char)out[got - 2] & 0xC0) != 0xC0 && got - 1 <= LOG_MARKED_MAX, "Q5: a marked line cut at its bound: not inside a character"); }
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir); if (system(cmd)) { } }
+    topics();
     printf("logread: %s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

@@ -21,6 +21,7 @@ Assistant up to 2.10.6, from build/aiosendspin-9.1.1 as tests/fake_ma_sendspin.p
     until a UI that never stays up is given up; the server gone: "mx"
 """
 import asyncio, io, os, random, re, signal, subprocess, sys, tempfile, threading, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 if len(sys.argv) > 1 and sys.argv[1] == "--ui":           # the stand-in UI, as hassmic runs it
     log, fifo = os.environ["FAKE_UI_LOG"], os.environ["FAKE_UI_FIFO"]

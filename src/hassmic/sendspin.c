@@ -250,7 +250,7 @@ static void prime_output(void)
     usleep(30000);
     q = music_queued_us();
     long long at_once = p - q - (raw_us() - first);
-    fprintf(stderr, "sendspin: output primed with %lld ms of silence, %lld ms of it taken at once\n", p / 1000, at_once > 0 ? at_once / 1000 : 0);
+    LOGT(LOG_MUSIC, "sendspin: output primed with %lld ms of silence, %lld ms of it taken at once\n", p / 1000, at_once > 0 ? at_once / 1000 : 0);
 }
 
 /* Each chunk is due at its timestamp.  A snap (the start, an underrun, a new delay, an error past SNAP_US) pads with
@@ -258,7 +258,7 @@ static void prime_output(void)
  * (resample.h): an output clock that is off, as the Echo Show 5's, is followed without a frame skipped or repeated. */
 static void *player_thread(void *arg)
 {
-    static int16_t silence[RATE / 50 * CHANNELS]; int open = 0; long long stat_t = 0; int resyncs = 0, routed = -1, stats = 0;
+    static int16_t silence[RATE / 50 * CHANNELS]; int open = 0; long long stat_t = 0; int resyncs = 0, resyncs_said = 0, routed = -1, stats = 0;
     float duck_g = 1; double step = 1, rate_sum = 0, drift_of[2], drift_kept[2]; long rate_n = 0;   /* rate_sum: the log's mean */
     struct resampler rs; struct rate_servo servo = { 0 };    /* the drift kept across streams: the same output clock */
     int16_t *out = NULL; size_t out_cap = 0; long long wrote_at = 0;
@@ -278,7 +278,7 @@ static void *player_thread(void *arg)
         if (!atomic_load(&stream_on)) {
             if (c) free(c);
             if (open) {
-                music_close(); open = 0; fprintf(stderr, "sendspin: output closed\n");
+                music_close(); open = 0; LOGT(LOG_MUSIC, "sendspin: output closed\n");
                 if (routed >= 0) { drift_of[routed] = servo.drift; drift_save(drift_of, drift_kept); }
             }
             usleep(20000);
@@ -345,8 +345,11 @@ static void *player_thread(void *arg)
              * what the output fell behind (+) or ran ahead since the stream's start, which the error alone never shows */
             long long st = music_steered_us(); char steer[40] = "";
             if (st != MUSIC_UNSTEERED) snprintf(steer, sizeof steer, ", mixer %+.2f ms", st / 1000.0);
-            fprintf(stderr, "sendspin: sync err %+.2f ms, clock ±%.2f ms, queued %zu KB, rate %+.0f ppm (integral %+.0f), %d resyncs%s\n",
-                    servo.smooth * 1e3, e / 1000, q_bytes / 1024, rate_sum / rate_n * 1e6, servo.drift * 1e6, resyncs, steer);
+            /* (always where it resynced since the last: the sound jumped; else detail) */
+            if (resyncs != resyncs_said || log_on(LOG_MUSIC))
+                fprintf(stderr, "sendspin: sync err %+.2f ms, clock ±%.2f ms, queued %zu KB, rate %+.0f ppm (integral %+.0f), %d resyncs%s\n",
+                        servo.smooth * 1e3, e / 1000, q_bytes / 1024, rate_sum / rate_n * 1e6, servo.drift * 1e6, resyncs, steer);
+            resyncs_said = resyncs;
             rate_sum = 0; rate_n = 0;
             if (++stats % 60 == 0) { drift_of[routed] = servo.drift; drift_save(drift_of, drift_kept); }      /* 10 min */
         }
@@ -963,7 +966,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
     } else if (!strcmp(type, "noise/handshake")) {
         if (rehandshake(s, j)) { fprintf(stderr, "sendspin: re-handshake failed\n"); s->closing = 1; shutdown(s->ws.fd, SHUT_RDWR); }
     } else if (!strcmp(type, "server/hello")) {
-        js_str(j, "name", str, sizeof str); log_private("sendspin: server \"%s\"", str);
+        js_str(j, "name", str, sizeof str); LOGT_PRIVATE(LOG_MUSIC, "sendspin: server \"%s\"", str);
         /* 1.0: the player's commands go to client/state, the pairing methods are an object keyed by method.  The
          * 9.1.1 shapes are what that library requires, and what marks a client as its dialect for 10.x.  Forced: 9.1.1
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
@@ -1019,7 +1022,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
         if (s->player_active && (!had_player || first)) {
-            fprintf(stderr, "sendspin: player role active (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : "unpaired");
+            LOGT(LOG_MUSIC, "sendspin: player role active (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : "unpaired");
             suggest_peer(s);
         }
         if (rekeyed && had_player && s->player_active && s->state_owed) send_state(s);       /* a client/state held back */
@@ -1084,7 +1087,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (a != RATE || b != CHANNELS || (strcmp(str, "opus") && c != 16) || decoder_open(str, hdr, hl < 0 ? 0 : (size_t)hl)) {
             fprintf(stderr, "sendspin: cannot play %s %lld Hz x%lld %lld bit, ignoring the stream\n", str, a, b, c); return;
         }
-        fprintf(stderr, "sendspin: stream start (%s)\n", str);
+        LOGT(LOG_MUSIC, "sendspin: stream start (%s)\n", str);
         if (!atomic_load(&stream_on)) q_flush();
         stream_set(1);
         send_json(s, "{\"type\":\"client/time\",\"payload\":{\"client_transmitted\":%lld}}", raw_us());
@@ -1092,11 +1095,11 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (!js_section(j, "roles", sec, sizeof sec) || strstr(sec, "player")) q_flush();
     } else if (!strcmp(type, "stream/end")) {
         int all = !js_section(j, "roles", sec, sizeof sec);
-        if (all || strstr(sec, "player")) { stream_set(0); q_flush(); fprintf(stderr, "sendspin: stream end\n"); }
+        if (all || strstr(sec, "player")) { stream_set(0); q_flush(); LOGT(LOG_MUSIC, "sendspin: stream end\n"); }
         if (s->spec && s->admitted && screen_present() && (all || strstr(sec, "artwork"))) art_gone(s);   /* 1.0: its images with it (9.1.1 ends every track) */
     } else if (!strcmp(type, "group/update")) {
         if (js_str(j, "playback_state", str, sizeof str)) {
-            s->group_playing = !strcmp(str, "playing"); fprintf(stderr, "sendspin: group %s\n", str);
+            s->group_playing = !strcmp(str, "playing"); LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
             if (screen_present() && s->admitted) {
                 pthread_mutex_lock(&s->meta_lock); music_progress(s, !strcmp(str, "playing") ? 1 : !strcmp(str, "paused") ? 2 : 0); pthread_mutex_unlock(&s->meta_lock);
             }
@@ -1156,7 +1159,7 @@ static int rehandshake(struct session *s, const char *j)
     if (noise_respond(s, prev, 32, data, 0, out_b64, &tx, &rx)) return -1;
     if (send_json_forced(s, &tx, "{\"type\":\"noise/handshake\",\"payload\":{\"data\":\"%s\"}}", out_b64)) return -1;  /* still under the old keys */
     s->rx = rx;
-    fprintf(stderr, "sendspin: re-handshake done (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel");
+    LOGT(LOG_MUSIC, "sendspin: re-handshake done (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel");
     return 0;
 }
 
@@ -1213,7 +1216,7 @@ static void *serve(void *arg)
     pthread_mutex_init(&s->send_lock, NULL); pthread_mutex_init(&s->art_lock, NULL); pthread_mutex_init(&s->meta_lock, NULL);
     if (ws_accept(&s->ws, fd, path, sizeof path)) { close(fd); free(s); free(plain); return NULL; }
     if (handshake(s)) { fprintf(stderr, "sendspin: handshake failed\n"); ws_close(&s->ws); free(s); free(plain); return NULL; }
-    fprintf(stderr, "sendspin: encrypted session up (%s, %s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel key",
+    LOGT(LOG_MUSIC, "sendspin: encrypted session up (%s, %s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel key",
             s->spec ? "spec 1.0" : "aiosendspin 9 dialect");
     pthread_create(&tt, NULL, time_thread, s);
     pthread_mutex_lock(&adm_lock);
@@ -1239,7 +1242,7 @@ static void *serve(void *arg)
     pthread_mutex_unlock(&adm_lock);
     if (was) screen_music_gone();
     ws_close(&s->ws); pthread_mutex_destroy(&s->send_lock); pthread_mutex_destroy(&s->art_lock); pthread_mutex_destroy(&s->meta_lock);
-    fprintf(stderr, "sendspin: session closed\n");
+    LOGT(LOG_MUSIC, "sendspin: session closed\n");
     free(plain); free(s->frag); free(s->art_in); free(s->due); free(s->meta_due); free(s);
     return NULL;
 }
@@ -1292,7 +1295,7 @@ int sendspin_button(void)
         }
     }
     pthread_mutex_unlock(&adm_lock);
-    if (used) fprintf(stderr, "sendspin: button -> %s\n", paused_by_button_at ? "pause" : "play");
+    if (used) LOGT(LOG_MUSIC, "sendspin: button -> %s\n", paused_by_button_at ? "pause" : "play");
     return used;
 }
 
@@ -1305,7 +1308,7 @@ int sendspin_skip(int dir)
     if (s && s->activated && s->controller_active && s->group_playing && atomic_load(&stream_on) && strstr(s->ctl_commands, dir > 0 ? "\"next\"" : "\"previous\""))
         used = send_json(s, "{\"type\":\"client/command\",\"payload\":{\"controller\":{\"command\":\"%s\"}}}", dir > 0 ? "next" : "previous") == 0;
     pthread_mutex_unlock(&adm_lock);
-    if (used) fprintf(stderr, "sendspin: button -> %s\n", dir > 0 ? "next" : "previous");
+    if (used) LOGT(LOG_MUSIC, "sendspin: button -> %s\n", dir > 0 ? "next" : "previous");
     return used;
 }
 
@@ -1316,7 +1319,7 @@ int sendspin_stop(void)
     int sent = send_pause(admitted);
     if (sent) paused_by_button_at = raw_us();
     pthread_mutex_unlock(&adm_lock);
-    if (sent) fprintf(stderr, "sendspin: paused, told to stop\n");
+    if (sent) LOGT(LOG_MUSIC, "sendspin: paused, told to stop\n");
     return sent;
 }
 
@@ -1329,7 +1332,7 @@ void sendspin_pause(void)
         paused_by_button_at = 0;                        /* the button does not resume what another source paused or
                                                            took over, even where the server offers no pause */
     pthread_mutex_unlock(&adm_lock);
-    if (sent) fprintf(stderr, "sendspin: paused, another source took over\n");
+    if (sent) LOGT(LOG_MUSIC, "sendspin: paused, another source took over\n");
 }
 
 /* The screen's music view: a controller command for the group, if the server allows it.  0 sent */

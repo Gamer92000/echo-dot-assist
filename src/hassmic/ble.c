@@ -72,6 +72,7 @@
 #include "ble_crypto.h"
 #include "hci.h"
 #include "scoaudio.h"
+#include "logread.h"
 #include "statefile.h"
 
 #define SCAN_INTERVAL 512                       /* 320 ms, units of 0.625 ms */
@@ -346,7 +347,7 @@ static void disc_next(struct conn *c)
             att_send(c, p, 7); return;
         }
         if (c->idx >= d->nchr) {                                /* all found */
-            fprintf(stderr, "bluetooth: %012llx has %d services, %d characteristics, %d descriptors\n",
+            LOGT(LOG_BLUETOOTH, "bluetooth: %012llx has %d services, %d characteristics, %d descriptors\n",
                     (unsigned long long)c->addr, d->nsvc, d->nchr, d->ndsc);
             if (H->services) H->services(c->addr, d);
             op_done(c); return;
@@ -474,7 +475,7 @@ static void att_rx(struct conn *c, const unsigned char *p, size_t n)
         /* ESPHome's interval (fast) unless the device asked for its own or the link is that fast already.  2 tries: a
          * refusal is most likely a collision with a procedure the device started, over a second later */
         c->state = C_UP; c->fast = !c->asked && c->ival > FAST_MAX ? 2 : 0;
-        fprintf(stderr, "bluetooth: connected to %012llx, MTU %u, interval %.2f ms\n", (unsigned long long)c->addr, c->mtu, c->ival * 1.25);
+        LOGT(LOG_BLUETOOTH, "bluetooth: connected to %012llx, MTU %u, interval %.2f ms\n", (unsigned long long)c->addr, c->mtu, c->ival * 1.25);
         if (H->connection) H->connection(c->addr, 1, c->mtu, 0);
         start_op(c);
         return;
@@ -1120,7 +1121,7 @@ static void conn_complete(const unsigned char *q, size_t n)
         memset(c, 0, sizeof *c);
         c->srv = 1; c->state = C_UP; c->handle = u16(q + 1) & 0x0fff; c->mtu = 23; c->addr_type = q[4]; now(&c->t);
         for (int b = 5; b >= 0; b--) c->addr = c->addr << 8 | q[5 + b];
-        fprintf(stderr, "bluetooth: %012llx connected to us\n", (unsigned long long)c->addr);
+        LOGT(LOG_BLUETOOTH, "bluetooth: %012llx connected to us\n", (unsigned long long)c->addr);
         if (S->connection) S->connection(1, c->addr);
         return;
     }
@@ -1152,7 +1153,7 @@ static void event(const unsigned char *p, size_t n)            /* p: event code,
     case EV_DISCONNECT:
         if (n >= 4 && !q[0] && (c = by_handle(u16(q + 1) & 0x0fff))) {
             int err = c->state == C_CLOSING ? 0 : q[3]; uint64_t a = c->addr;
-            fprintf(stderr, "bluetooth: %012llx disconnected (0x%02x)\n", (unsigned long long)a, q[3]);
+            LOGT(LOG_BLUETOOTH, "bluetooth: %012llx disconnected (0x%02x)\n", (unsigned long long)a, q[3]);
             if (c->srv) { srv_gone(c); break; }
             conn_end(c, err);
         }
@@ -1178,7 +1179,7 @@ static void event(const unsigned char *p, size_t n)            /* p: event code,
             if (q[1]) fprintf(stderr, "bluetooth: %012llx: connection update failed (0x%02x)\n", (unsigned long long)c->addr, q[1]);
             else if (u16(q + 4) != c->ival) {
                 c->ival = u16(q + 4);
-                fprintf(stderr, "bluetooth: %012llx: interval %.2f ms\n", (unsigned long long)c->addr, c->ival * 1.25);
+                LOGT(LOG_BLUETOOTH, "bluetooth: %012llx: interval %.2f ms\n", (unsigned long long)c->addr, c->ival * 1.25);
             }
         }
         else if (q[0] == LE_LTK_REQUEST && n >= 3 && (c = by_handle(u16(q + 1) & 0x0fff))) c->ltk_neg = 1;   /* never the peripheral */
@@ -1548,7 +1549,7 @@ static void *thread(void *arg)
             }
             int now_sc = atomic_load(&scanning) ? 1 + active : 0;
             if (!brief && now_sc != told) {
-                fprintf(stderr, "bluetooth: %s\n", now_sc == 2 ? "scanning (active)" : now_sc ? "scanning (passive)" : "scan off");
+                LOGT(LOG_BLUETOOTH, "bluetooth: %s\n", now_sc == 2 ? "scanning (active)" : now_sc ? "scanning (passive)" : "scan off");
                 told = now_sc; atomic_store(&shown, told);
                 if (H->scan_changed) H->scan_changed();
             }

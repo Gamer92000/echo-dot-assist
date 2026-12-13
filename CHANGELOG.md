@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-13 — A slim log, without what was said
+
+- **The log no longer keeps what was said to the Echo** (issue #363). Every request used to leave what you said and
+  what the Echo answered in its log, for days and across restarts. Now such a line only says how long the text was,
+  `transcript: (23 characters, not logged)`: you can still see when the Echo was spoken to, but not what was said. The
+  same goes for names people give (timers, Wi-Fi networks, Bluetooth devices) and the addresses of what it plays.
+  **Words and names in the log** (System page, card **What the log keeps**) brings them back.
+- **The log is slim by default.** It keeps the start, errors, what changed and a line per request. The step-by-step
+  detail of each part of the Echo (requests and wake words, arbitration and Drop In, music and volume, Bluetooth,
+  network, plugins, lights and screen) has a switch of its own on the same card, for looking into trouble. They go
+  off again by themselves a day after the last one was switched on. A slim log reaches back days instead of hours.
+
 ## 2026-12-13 — A weak link to Home Assistant no longer stalls the whole Echo
 
 - **One slow connection no longer holds up everything else** (issue #358). When Wi-Fi dropped out for a few seconds,

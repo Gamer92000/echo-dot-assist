@@ -294,6 +294,7 @@ each.
 | When something is wrong › **Debug access** | adb over Wi-Fi for 30 minutes | [adb over Wi-Fi](Advanced.md#adb-over-wi-fi) |
 | When something is wrong › **Restart** | Reboots the Echo | [below](#restart) |
 | When something is wrong › **Factory reset** | Forgets everything | [Factory reset](Reset-and-undo.md#factory-reset) |
+| **What the log keeps** | What was said, and each part's detail, in the log | [The log](#the-log) |
 | **Backup** | The settings file | [Export and import](#export-and-import) |
 | **Approved browsers** | Who may change settings; **Log out** takes one back | [Logging in](#logging-in) |
 
@@ -317,6 +318,10 @@ Echo", rename it in Home Assistant; to tell Echos apart on the settings page, gi
 **Show log…** opens the Echo's log (`boot.log`) with a filter, its older part, and a download for bug reports.
 The Sendspin token is blanked out in it; the rest travels unencrypted, as the whole page does. How to read it:
 [Reading the log](Reading-the-log.md).
+
+**What the log keeps**: the log is slim by default and leaves out what was said. **Words and names in the log**
+keeps it; the other switches add each part's detail for troubleshooting and go off again a day later. See
+[What the log keeps](Reading-the-log.md#what-the-log-keeps).
 
 ### Restart
 

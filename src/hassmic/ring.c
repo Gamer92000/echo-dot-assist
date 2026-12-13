@@ -49,6 +49,7 @@
 #include "ringdesign.h"
 #include "board.h"
 #include "hash.h"
+#include "logread.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -1184,7 +1185,7 @@ static void light_apply_acs(long long now, const struct ring_light *l, int flash
     if (t.bad) { t.bad = 0; return; }
     if (t.n == acs_shown.n && (!t.n || !memcmp(t.p, acs_shown.p, t.n))) return;
     if (!t.n) {
-        fprintf(stderr, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
+        LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
         if (light_shown[0]) run("-u", light_shown);
         light_shown[0] = 0; acs_shown.n = 0; light_remember();
         return;
@@ -1197,7 +1198,7 @@ static void light_apply_acs(long long now, const struct ring_light *l, int flash
         return;
     }
     said = 0;
-    fprintf(stderr, "light ring: Home Assistant's light drawn into %s%s\n", slot, flashing ? " (flash)" : "");
+    LOGT(LOG_LIGHTS, "light ring: Home Assistant's light drawn into %s%s\n", slot, flashing ? " (flash)" : "");
     run("-s", slot);
     if (light_shown[0]) run("-u", light_shown);
     snprintf(light_shown, sizeof light_shown, "%s", slot);
@@ -1243,10 +1244,10 @@ static void light_apply(long long now)
     changed = strcmp(want, light_shown) != 0;
     for (int i = 0; i < leds; i++) { changed |= strcmp(wled[i], led_shown[i]) != 0; nled += wled[i][0] != 0; }
     if (!changed) return;
-    if (want[0]) fprintf(stderr, "light ring: Home Assistant's light %s%s\n", want, flashing ? " (flash)" : "");
-    else if (nled) fprintf(stderr, "light ring: Home Assistant's light on %d LED%s from %d%s\n", nled, nled == 1 ? "" : "s", start,
+    if (want[0]) LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s%s\n", want, flashing ? " (flash)" : "");
+    else if (nled) LOGT(LOG_LIGHTS, "light ring: Home Assistant's light on %d LED%s from %d%s\n", nled, nled == 1 ? "" : "s", start,
                            l->nleds > 0 && !flashing ? ", LED by LED" : "");
-    else fprintf(stderr, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
+    else LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
     /* Every new one on before an old one goes: the ring is never dark between two colours or two fills */
     if (want[0] && strcmp(want, light_shown)) run("-s", want);
     for (int i = 0; i < leds; i++) if (wled[i][0] && strcmp(wled[i], led_shown[i])) run("-s", wled[i]);
@@ -1518,7 +1519,7 @@ void ring_reload(void)
 void ring_light_live(int on)
 {
     pthread_mutex_lock(&lock);
-    if (live_light != !!on) fprintf(stderr, "light ring: Home Assistant's light %s\n", on ? "drawn by the live ring, in its own colours" : "from the palette again");
+    if (live_light != !!on) LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s\n", on ? "drawn by the live ring, in its own colours" : "from the palette again");
     live_light = !!on;
     /* an effect only the live ring draws is gone with it: Home Assistant's state must name one of the list it gets */
     if (!live_light && (light.effect < 0 || light.effect >= E_COUNT)) light.effect = E_NONE;
@@ -1596,7 +1597,7 @@ void ring_light_set(const struct ring_light *l, unsigned flash_ms)
     if (custom && (light.on || flash_until) && !light_shown[0])
         for (int i = 0; i < nshown; i++)
             if (shown[i].ms < 0 || now < shown[i].at + shown[i].ms) {
-                fprintf(stderr, "light ring: Home Assistant's light waits for the Echo's own (%s)\n", shown[i].logical); break;
+                LOGT(LOG_LIGHTS, "light ring: Home Assistant's light waits for the Echo's own (%s)\n", shown[i].logical); break;
             }
     pthread_mutex_unlock(&lock);
 }

@@ -21,6 +21,7 @@
 #include "board.h"
 #include "btout.h"
 #include "statefile.h"
+#include "logread.h"
 #include <stdatomic.h>
 #include <sys/system_properties.h>
 #include <SLES/OpenSLES.h>
@@ -807,7 +808,7 @@ static long long t_queued_us(struct pstream *s)
     long long q = llround((w - presented) * 1e6 / s->rate);
     if (!s->d_from) {
         s->d_from = now; s->d_first = q - slots;
-        fprintf(stderr, "audio: music stream: AudioTrack's first timestamp %+.1f ms against the guess\n",
+        LOGT(LOG_MUSIC, "audio: music stream: AudioTrack's first timestamp %+.1f ms against the guess\n",
                 (s->d_first - behind_us - waking_us) / 1000.0);
     }
     if (s->d_from > 0) {
@@ -815,7 +816,7 @@ static long long t_queued_us(struct pstream *s)
         if (now - s->d_from > 10000000000LL) {
             behind_us = llround(s->d_sum / s->d_n);
             waking_us = s->d_first > behind_us ? s->d_first - behind_us : 0;
-            fprintf(stderr, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots (mean of %ld; at its first "
+            LOGT(LOG_MUSIC, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots (mean of %ld; at its first "
                     "%+.1f ms more), timed by it\n", behind_us / 1000.0, s->d_n, (s->d_first - behind_us) / 1000.0);
             s->d_from = -1;
         }

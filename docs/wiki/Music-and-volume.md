@@ -98,7 +98,8 @@ command and the reply. An Echo in another room, which did not hear you, plays on
 - **Sound › Speaker › Duck for other Echos** (on by default) switches this off for one Echo: its music then drops
   only when it answers itself.
 
-The log says `duck: echo-living-room answers what we heard too, music down until it is done`, then
+With **Arbitration and Drop In in detail** on (System page, **What the log keeps**), the log says
+`duck: echo-living-room answers what we heard too, music down until it is done`, then
 `duck: echo-living-room is done, music back`, or, when the "done" was lost,
 `duck: nothing from echo-living-room for 6500 ms, music back`.
 

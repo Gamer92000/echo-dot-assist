@@ -603,7 +603,7 @@ static void *player(void *arg)
             pthread_mutex_unlock(&r_lock);
             if (primed && !have) { primed = 0; if (atomic_load(&streaming)) { atomic_fetch_add(&dry_count, 1); fprintf(stderr, "a2dp: buffer ran dry\n"); } }
             if (open && !atomic_load(&streaming) && (quiet ? ms() - quiet > 3000 : (quiet = ms(), 0))) {
-                bt_close(); open = 0; fprintf(stderr, "a2dp: output closed\n");
+                bt_close(); open = 0; LOGT(LOG_MUSIC, "a2dp: output closed\n");
             }
             continue;
         }
@@ -631,7 +631,7 @@ static void *player(void *arg)
         if (open && rate != rr) { bt_close(); open = 0; }
         if (!open) {
             if (bt_open(rr, 2)) { usleep(200000); continue; }
-            open = 1; rate = rr; fprintf(stderr, "a2dp: output open, %u Hz\n", rr);
+            open = 1; rate = rr; LOGT(LOG_MUSIC, "a2dp: output open, %u Hz\n", rr);
         }
         music_duck(buf, out, rr, &duck_g, duck_active() ? settings_duck_gain() : 1);       /* under the voice assistant, ours or another Echo's (duck.c) */
         while (bt_queued_us() > MIXER_US) usleep(5000);
@@ -640,8 +640,12 @@ static void *player(void *arg)
         if (out && bt_write(buf, out * 4) < 0) fprintf(stderr, "a2dp: mixer write failed\n");   /* 0: a frame or two held back */
         if (ms() - stat > 60000 && atomic_load(&streaming)) {     /* peak: whether the source sends more than silence */
             stat = ms();
-            fprintf(stderr, "a2dp: buffer %.0f ms, source clock %+.0f ppm, peak %.0f dBFS; packets: longest gap %d ms, %d gaps > 100 ms; ran dry %d times\n",
-                    avg, (base - 1) * 1e6, 20 * log10((peak + 1) / 32768.0), atomic_exchange(&gap_max, 0), atomic_exchange(&gaps_long, 0), atomic_exchange(&dry_count, 0));
+            /* (the counters each minute whether written or not: switched on, the line says that minute's; ran dry or
+             * long gaps: always, the sound broke up) */
+            int gm = atomic_exchange(&gap_max, 0), gl = atomic_exchange(&gaps_long, 0), dry = atomic_exchange(&dry_count, 0);
+            if (dry || gl || log_on(LOG_MUSIC))
+                fprintf(stderr, "a2dp: buffer %.0f ms, source clock %+.0f ppm, peak %.0f dBFS; packets: longest gap %d ms, %d gaps > 100 ms; ran dry %d times\n",
+                        avg, (base - 1) * 1e6, 20 * log10((peak + 1) / 32768.0), gm, gl, dry);
             peak = 0;
         }
     }
@@ -667,7 +671,7 @@ static int music_src = -1;              /* our number in the core's table of mus
 static void set_streaming(int on)
 {
     if (atomic_exchange(&streaming, on) == on) return;
-    fprintf(stderr, "a2dp: %s\n", on ? "streaming" : "stream stopped");
+    LOGT(LOG_MUSIC, "a2dp: %s\n", on ? "streaming" : "stream stopped");
     core_music(music_src, on);
 }
 
@@ -729,7 +733,7 @@ static int av_config(int seid, const unsigned char *d, size_t n, unsigned *cat, 
 static void log_config(struct link *l)
 {
     char hex[40] = ""; for (unsigned i = 0; i < av.ncfg && i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", av.cfg[i]);
-    fprintf(stderr, "a2dp: %012llx configured %s (%s)%s\n", (unsigned long long)l->addr, sep_codec(av.sep)->name, hex,
+    LOGT(LOG_MUSIC, "a2dp: %012llx configured %s (%s)%s\n", (unsigned long long)l->addr, sep_codec(av.sep)->name, hex,
             av.delay ? ", delay reporting" : "");
 }
 
@@ -893,7 +897,7 @@ static void avrcp_rx(struct link *l, const unsigned char *p, size_t n)
     }
     if (p[0] & 2) {                                         /* answers to our pass-through commands */
         if (n >= 7 && p[5] == AVC_PASS_THROUGH && !(p[6] & 0x80))
-            fprintf(stderr, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : (p[6] & 0x7f) == KEY_FORWARD ? "next" : (p[6] & 0x7f) == KEY_BACKWARD ? "previous" : "pause",
+            LOGT(LOG_BLUETOOTH, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : (p[6] & 0x7f) == KEY_FORWARD ? "next" : (p[6] & 0x7f) == KEY_BACKWARD ? "previous" : "pause",
                     p[3] == AVC_ACCEPTED ? "accepted" : p[3] == AVC_NOT_IMPLEMENTED ? "not implemented" : "rejected");
         return;
     }
@@ -984,7 +988,7 @@ static void avrcp_upkeep(void)
             unsigned char a[5] = { AVC_CONTROL, PANEL, AVC_PASS_THROUGH, key | (release ? 0x80 : 0), 0 };
             avctp_send(l, l->av_label++ & 15, 0, a, 5);
         }
-        fprintf(stderr, "a2dp: %012llx: %s\n", (unsigned long long)l->addr, key == KEY_PLAY ? "play" : key == KEY_FORWARD ? "next" : key == KEY_BACKWARD ? "previous" : "pause");
+        LOGT(LOG_BLUETOOTH, "a2dp: %012llx: %s\n", (unsigned long long)l->addr, key == KEY_PLAY ? "play" : key == KEY_FORWARD ? "next" : key == KEY_BACKWARD ? "previous" : "pause");
     }
     if (atomic_exchange(&vol_dirty, 0)) for (int i = 0; i < MAX_LINKS; i++) {
         l = &links[i]; int pct = volume_now();
@@ -1050,7 +1054,7 @@ static void speaker_load(void)                  /* address, play on it, latency 
         out.addr = a; out.on = on != 0; out.psrm = 1; atomic_store(&out_enabled, out.on);   /* page scan R1: most devices */
         atomic_store(&out_delay, d >= 0 && d <= 2000 ? d : OUT_DELAY_MS);
         snprintf(out.name, sizeof out.name, "%s", l + n);
-        log_private("a2dp: speaker %012llx \"%s\"%s", a, out.name, out.on ? ", playing on it" : "");
+        log_private("a2dp: speaker %012llx \"%s\"%-s", a, out.name, out.on ? ", playing on it" : "");
         btout_route(out.on);
     }
     fclose(f);
@@ -1200,7 +1204,7 @@ static void out_command(struct link *l, unsigned label, unsigned sig, const unsi
         }
         if (!bp) { r[0] = 7; r[1] = E_UNSUPPORTED_CONF; av_reply(l, label, sig, 0, r, 2); return; }
         out.rseid = d[1] >> 2; out.bitpool = bp; out.sig = 0; out.int_at = 0; out_phase(O_ACP);
-        fprintf(stderr, "a2dp: speaker %012llx configured us, SBC bitpool %d\n", (unsigned long long)l->addr, bp);
+        LOGT(LOG_BLUETOOTH, "a2dp: speaker %012llx configured us, SBC bitpool %d\n", (unsigned long long)l->addr, bp);
         av_reply(l, label, sig, 1, NULL, 0);
         return; }
     case AV_OPEN:
@@ -1216,13 +1220,13 @@ static void out_command(struct link *l, unsigned label, unsigned sig, const unsi
         return;
     case AV_CLOSE: case AV_ABORT:
         av_reply(l, label, sig, 1, NULL, 0);
-        fprintf(stderr, "a2dp: speaker %012llx closed the stream\n", (unsigned long long)l->addr);
+        LOGT(LOG_BLUETOOTH, "a2dp: speaker %012llx closed the stream\n", (unsigned long long)l->addr);
         out_stream_reset(); out.int_at = ms() + 2000;    /* configure again unless it does */
         return;
     case AV_DELAY:                                      /* its latency, 1/10 ms: logged, Sendspin goes by the setting */
         if (dn >= 3 && (d[1] << 8 | d[2]) != out.delay_report) {
             out.delay_report = d[1] << 8 | d[2];
-            fprintf(stderr, "a2dp: speaker reports %d ms of delay\n", out.delay_report / 10);
+            LOGT(LOG_BLUETOOTH, "a2dp: speaker reports %d ms of delay\n", out.delay_report / 10);
         }
         av_reply(l, label, sig, 1, NULL, 0);
         return;
@@ -1257,7 +1261,7 @@ static void out_found(const unsigned char *r, size_t n, int eir)
         memcpy(name, r + i + 2, k); name[k] = 0;
     }
     if (cand.addr && rssi <= cand.rssi && a != cand.addr) return;
-    if (a != cand.addr) log_private("a2dp: found speaker %012llx \"%s\", %d dBm", (unsigned long long)a, name, rssi);
+    if (a != cand.addr) LOGT_PRIVATE(LOG_BLUETOOTH, "a2dp: found speaker %012llx \"%s\", %d dBm", (unsigned long long)a, name, rssi);
     cand.addr = a; cand.rssi = rssi; cand.psrm = r[6]; cand.clock = u16(r + 11) | 0x8000;
     if (name[0] || !cand.name[0]) snprintf(cand.name, sizeof cand.name, "%s", name);
 }
@@ -1304,7 +1308,7 @@ static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *p
     if (pdu == PDU_REGISTER) {
         if (code == AVC_INTERIM && n >= 2 && par[0] == EVENT_VOLUME && out.absvol == A_ASKED) {
             unsigned v = par[1] & 0x7f; int pct = (v * 100 + 63) / 127, want = out_volume_now();     /* the loudest kind (separate volumes) */
-            fprintf(stderr, "a2dp: speaker has absolute volume, at %d %%: asked to take the Echo's %d %%\n", pct, want);
+            LOGT(LOG_BLUETOOTH, "a2dp: speaker has absolute volume, at %d %%: asked to take the Echo's %d %%\n", pct, want);
             out.absvol = A_PENDING; out.avol_at = ms() + 3000;
             out_set_volume(want);
         } else if (code == AVC_CHANGED && n >= 2 && par[0] == EVENT_VOLUME) {
@@ -1325,7 +1329,7 @@ static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *p
         int got = code == AVC_ACCEPTED && n >= 1 ? par[0] & 0x7f : -1;
         if (got >= 0 && abs(got - out.sent_v) <= 2) {          /* a step of rounding either way */
             out.absvol = A_ON; out.sent_v = got;
-            fprintf(stderr, "a2dp: speaker took the Echo's volume: it sets the volume now\n");
+            LOGT(LOG_BLUETOOTH, "a2dp: speaker took the Echo's volume: it sets the volume now\n");
             btout_absvol(1, (got * 100 + 63) / 127);
         } else {
             out.absvol = A_NO;
@@ -1440,7 +1444,7 @@ static void chan_opened(struct link *l, struct chan *c)
 {
     if (c->psm == PSM_RFCOMM) { hfp_rfcomm_up((int)(l - links), l->addr, l->cod); return; }
     if (c->psm == PSM_AVCTP && !l->avctp) { l->avctp = c->lcid; l->vol_label = -1; atomic_fetch_add(&avrcp_links, 1);
-                                            fprintf(stderr, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr); }
+                                            LOGT(LOG_BLUETOOTH, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr); }
     if (c->psm != PSM_AVDTP) return;
     if (!l->av_sig) {
         l->av_sig = c->lcid;
@@ -1579,7 +1583,7 @@ int a2dp_event(const unsigned char *e, size_t n)
             l = &links[i]; memset(l, 0, sizeof *l);
             l->used = 1; l->handle = u16(q + 1) & 0x0fff; l->addr = addr_of(q + 3); l->enc = q[10];
             l->cod = req_class;
-            fprintf(stderr, "a2dp: %012llx connected\n", (unsigned long long)l->addr);
+            LOGT(LOG_BLUETOOTH, "a2dp: %012llx connected\n", (unsigned long long)l->addr);
             { unsigned char r[4] = { 0x01, 0, 0, 0 }; later_addr(OP_REMOTE_NAME, q + 3, r, 4); }   /* page scan R1, clock offset unknown */
             if (is_speaker(l)) out_link_up(l, paged);
             return 1;
@@ -1593,7 +1597,7 @@ int a2dp_event(const unsigned char *e, size_t n)
     case EV_DISCONNECT:
         if (qn >= 4 && !q[0] && !link_by(u16(q + 1) & 0x0fff) && hfp_sco_down(u16(q + 1) & 0x0fff)) return 1;
         if (qn < 4 || q[0] || !(l = link_by(u16(q + 1) & 0x0fff))) return 0;
-        fprintf(stderr, "a2dp: %012llx disconnected (0x%02x)\n", (unsigned long long)l->addr, q[3]);
+        LOGT(LOG_BLUETOOTH, "a2dp: %012llx disconnected (0x%02x)\n", (unsigned long long)l->addr, q[3]);
         link_gone(l);
         return 1;
     case EV_REMOTE_NAME: {                                  /* status, address, name (UTF-8, NUL padded to 248) */
@@ -1608,7 +1612,7 @@ int a2dp_event(const unsigned char *e, size_t n)
         for (size_t i = 0; i < nl; i++) if ((unsigned char)l->name[i] < 0x20) l->name[i] = ' ';
         if (is_speaker(l) && nl && strcmp(out.name, l->name)) { out_name(l->name); atomic_store(&out_save_req, 1); if (notify) notify(); }
         if (q[0]) fprintf(stderr, "a2dp: %012llx: no name (0x%02x)\n", (unsigned long long)a, q[0]);
-        else log_private("a2dp: %012llx is \"%s\"", (unsigned long long)a, l->name);
+        else LOGT_PRIVATE(LOG_BLUETOOTH, "a2dp: %012llx is \"%s\"", (unsigned long long)a, l->name);
         l->named = 1;
         maybe_tell(l);
         return 1; }
@@ -1766,7 +1770,7 @@ int a2dp_setup(void)
     hf_shown = -1;
     if (class_eir() < 0 || sco_chip_setup() < 0) return -1;
     char name[249]; web_bluetooth_name(name, sizeof name);
-    fprintf(stderr, "a2dp: ready as \"%s\", ACL %u x %u\n", name, acl_num, acl_len);
+    log_private("a2dp: ready as \"%s\", ACL %u x %u", name, acl_num, acl_len);      /* (the owner's note, bluetooth_note_name) */
     return 0;
 }
 
@@ -1820,7 +1824,7 @@ void a2dp_pause(void)
     if (!atomic_load(&streaming)) return;
     atomic_store(&button_paused_at, 0);
     if (atomic_load(&avrcp_links)) { atomic_store(&key_req, KEY_PAUSE); hci_poke(); return; }
-    if (!atomic_exchange(&yielded, 1)) fprintf(stderr, "a2dp: no remote control: silent while the other source plays\n");
+    if (!atomic_exchange(&yielded, 1)) LOGT(LOG_MUSIC, "a2dp: no remote control: silent while the other source plays\n");
 }
 
 /* "<wake word>, stop": pause as the button does (the button resumes it); without AVRCP, play nothing until the
@@ -1830,11 +1834,11 @@ int a2dp_stop(void)
     if (!atomic_load(&streaming) || atomic_load(&yielded)) return 0;
     if (atomic_load(&avrcp_links)) { atomic_store(&button_paused_at, ms()); atomic_store(&key_req, KEY_PAUSE); hci_poke(); }
     else atomic_store(&yielded, 1);
-    fprintf(stderr, "a2dp: told to stop: %s\n", atomic_load(&avrcp_links) ? "paused" : "no remote control, silent");
+    LOGT(LOG_MUSIC, "a2dp: told to stop: %s\n", atomic_load(&avrcp_links) ? "paused" : "no remote control, silent");
     return 1;
 }
 
-void a2dp_unyield(void) { if (atomic_exchange(&yielded, 0)) fprintf(stderr, "a2dp: audible again\n"); }
+void a2dp_unyield(void) { if (atomic_exchange(&yielded, 0)) LOGT(LOG_MUSIC, "a2dp: audible again\n"); }
 
 static const struct music_source source = { "bluetooth", a2dp_pause, a2dp_stop, a2dp_button, a2dp_skip, a2dp_volume_changed, a2dp_unyield };
 void a2dp_music_join(void) { if (music_src < 0) music_src = music_register(&source); }

@@ -26,6 +26,7 @@
  */
 #include "wifimotion.h"
 #include "statefile.h"
+#include "logread.h"
 #include <limits.h>
 #include <linux/wireless.h>
 #include <math.h>

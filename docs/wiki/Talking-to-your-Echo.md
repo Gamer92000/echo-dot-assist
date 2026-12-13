@@ -72,8 +72,9 @@ How Automatic decides:
   from.
 - With Home Assistant's own wake word engine, the second starts when Home Assistant reports the wake word.
 
-The log says each time what it did: `wake sound: speech followed the wake word, none` or
-`wake sound: nothing said within 1000 ms of the wake word, played`.
+With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says each time what it
+did: `wake sound: speech followed the wake word, none` or `wake sound: nothing said within 1000 ms of the wake word,
+played`.
 
 ### Wake sound removal
 
@@ -83,7 +84,8 @@ pitches, then sends everything at once.
 
 - The first second of what you said reaches Home Assistant about a second late.
 - If you speak much louder than the tone, it changes nothing.
-- The log says what it found each time (`wake sound removal: ...`).
+- The log says when it found nothing (`wake sound removal: ...`); with **Requests and wake words in detail** on, also
+  what it found each time.
 
 Automatic is the simpler choice; try removal if you want the tone every time.
 
@@ -120,7 +122,8 @@ With this setting on, the Echo sends the whole sentence from just before the wak
 it still ends quietly. It has no effect when Home Assistant listens for the wake word itself (the "Home Assistant"
 wake word engine).
 
-The log says `wake: the wake word sent too, from 670 ms before its end`.
+With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says `wake: the wake
+word sent too, from 670 ms before its end`.
 
 ### When Home Assistant checks the wake word itself
 
@@ -135,7 +138,8 @@ word, leaves it out of speech-to-text, and gets your command as usual.
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for
   example) hears the wake word too.
-- The log says `wake: Home Assistant told the first 580 ms are the wake word`.
+- With **Requests and wake words in detail** on, the log says `wake: Home Assistant told the first 580 ms are the
+  wake word`.
 
 ## When a request ends
 
@@ -159,9 +163,9 @@ speech detector helps as well: a kettle or a door as loud as your voice does not
 - A voice as loud as yours counts as yours.
 - Home Assistant's own end (its "Finished speaking detection") still applies: a request never runs longer than
   without the setting.
-- The log says `end of request: heard here (talker -41.2 dBFS, ...)` when the Echo ended it, and
-  `not heard here first` with the numbers when Home Assistant was first. If it ends too soon or too late, send those
-  lines along with your report.
+- With **Requests and wake words in detail** on, the log says `end of request: heard here (talker -41.2 dBFS, ...)`
+  when the Echo ended it, and `not heard here first` with the numbers when Home Assistant was first. If it ends too
+  soon or too late, send those lines along with your report.
 
 **When nothing is said** after the wake word, the button or a follow-up question, the ring simply goes dark, as on
 a stock Echo. No error.
@@ -208,7 +212,8 @@ What it costs:
 - Now and then the engine hears "stop" in a short command, and that command is lost (on one Echo: 2 of 354
   requests in a week). Say it again.
 
-The log says `stop: listening ended` or `stop: came during the round, nothing started`.
+With **Requests and wake words in detail** on, the log says `stop: listening ended` or `stop: came during the round,
+nothing started`.
 
 ## When something goes wrong
 

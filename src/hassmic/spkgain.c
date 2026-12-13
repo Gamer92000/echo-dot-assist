@@ -44,6 +44,7 @@
  */
 #include "spkgain.h"
 #include "board.h"
+#include "logread.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -138,7 +139,7 @@ static void apply(void)
     if (cur < 0 || cur == target) { if (cur == target) written = target; return; }
     if (cur != stock && cur != written) return;
     if (ctl_write(target) < 0) { fprintf(stderr, "speaker gain: cannot set %d: %s\n", target, strerror(errno)); return; }
-    fprintf(stderr, "speaker gain: %+d dB (%s %d, was %d)\n", wanted, fake ? "fake" : ctl_name, target, cur);
+    LOGT(LOG_MUSIC, "speaker gain: %+d dB (%s %d, was %d)\n", wanted, fake ? "fake" : ctl_name, target, cur);
     written = target;
 }
 

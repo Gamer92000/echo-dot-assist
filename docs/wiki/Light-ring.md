@@ -249,7 +249,7 @@ without them: the light works, but without fill, rotation or that action.
   <img alt="The Light ring animations card saying: The ring's own animations are not installed on this Echo, so your designs cannot show either. The log says why (look for light ring)." src="img/settings/card-lights--light-ring-animations-light.png">
 </picture>
 
-Then your designs cannot show either. Look for `light ring` in the log.
+Then your designs cannot show either. Look for `ring:` in the log: `stock's animations only` says why.
 
 ### My colour does not show, or goes away
 

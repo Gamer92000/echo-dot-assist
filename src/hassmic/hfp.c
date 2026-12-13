@@ -161,8 +161,8 @@ static void at_pump(void)
     rf_send(ag.dlci, 0, UIH, line, n, -1);
     if (ag.cfc) ag.tx_cred--;
     ag.waiting = 1; ag.sent_at = ms();
-    if (!strncmp(ag.sent, "ATD", 3)) log_private("phone: > %s", ag.sent);
-    else fprintf(stderr, "phone: > %s\n", ag.sent);
+    if (!strncmp(ag.sent, "ATD", 3)) LOGT_PRIVATE(LOG_BLUETOOTH, "phone: > %s", ag.sent);
+    else LOGT(LOG_BLUETOOTH, "phone: > %s\n", ag.sent);
 }
 
 static void slc_next(void);
@@ -204,7 +204,7 @@ static void slc_next(void)
         if (three_way() && ag.chld) at_queue("AT+CCWA=1");
         at_queue("AT+CMEE=1");
         if (ag.feat & 0x02) at_queue("AT+NREC=0");                 /* the phone's EC/NR off: the Echo has its own */
-        log_private("phone: %s connected for calls (features 0x%x%s%s)", a2dp_link_name(ag.link), ag.feat, wide() ? ", mSBC" : "",
+        log_private("phone: %s connected for calls (features 0x%x%-s%-s)", a2dp_link_name(ag.link), ag.feat, wide() ? ", mSBC" : "",    /* (always: HA's Phone entities follow) */
                     ag.chld ? ", two calls" : "");
         apply();
         break;
@@ -314,18 +314,18 @@ static void ind_moved(int i, int v)
 static void vgs_from_phone(int g)
 {
     if (g < 0 || g > 15) return;
-    if (!ag.gen) { fprintf(stderr, "phone: its volume (%d of 15) not taken outside a call\n", g); return; }
+    if (!ag.gen) { LOGT(LOG_BLUETOOTH, "phone: its volume (%d of 15) not taken outside a call\n", g); return; }
     int v = core_call_volume((g * 100 + 7) / 15);
     /* what it became told as what the phone has: a linked Call volume that clamps lands elsewhere, and telling the
      * phone that at once moved its own slider back under its user's finger */
     ag.vgs = (v * 15 + 50) / 100;
-    fprintf(stderr, "phone: volume %d of 15 from the phone: %d\n", g, v);
+    LOGT(LOG_BLUETOOTH, "phone: volume %d of 15 from the phone: %d\n", g, v);
 }
 
 static void at_line(const char *l)
 {
-    if (!strncmp(l, "+CLIP", 5) || !strncmp(l, "+CCWA", 5) || !strncmp(l, "+CLCC", 5)) log_private("phone: < %s", l);
-    else fprintf(stderr, "phone: < %s\n", l);
+    if (!strncmp(l, "+CLIP", 5) || !strncmp(l, "+CCWA", 5) || !strncmp(l, "+CLCC", 5)) LOGT_PRIVATE(LOG_BLUETOOTH, "phone: < %s", l);
+    else LOGT(LOG_BLUETOOTH, "phone: < %s\n", l);
     if (!strcmp(l, "OK")) { at_done(1); return; }
     if (!strcmp(l, "ERROR") || !strncmp(l, "+CME ERROR", 10) || !strcmp(l, "NO CARRIER") || !strcmp(l, "BUSY")) { at_done(0); return; }
     if (!strncmp(l, "+BRSF:", 6)) { ag.feat = strtoul(l + 6, NULL, 10); return; }
@@ -355,7 +355,7 @@ static void at_line(const char *l)
         int c = atoi(l + 5); char b[16];
         if (c == SCO_CVSD || (c == SCO_MSBC && wide())) {
             ag.codec = c; snprintf(b, sizeof b, "AT+BCS=%d", c); at_queue(b);
-            fprintf(stderr, "phone: codec %s\n", c == SCO_MSBC ? "mSBC" : "CVSD");
+            LOGT(LOG_BLUETOOTH, "phone: codec %s\n", c == SCO_MSBC ? "mSBC" : "CVSD");
         } else { fprintf(stderr, "phone: asks for codec %d, not ours\n", c); at_queue(wide() ? "AT+BAC=1,2" : "AT+BAC=1"); }
         return;
     }
@@ -557,7 +557,7 @@ void hfp_rfcomm_up(int link, uint64_t addr, unsigned cod)
     }
     if (!crc_t[1]) crc_init();
     if (!ag.on) { memset(&ag, 0, sizeof ag); ag.on = 1; ag.link = link; ag.addr = addr; ag.cod = cod; ag.n1 = N1; ag.codec = SCO_CVSD; ag.vgs = -1; }
-    fprintf(stderr, "phone: %012llx opened RFCOMM (class 0x%06x)\n", (unsigned long long)addr, cod);
+    LOGT(LOG_BLUETOOTH, "phone: %012llx opened RFCOMM (class 0x%06x)\n", (unsigned long long)addr, cod);
 }
 
 static void ag_gone(void)
@@ -573,7 +573,7 @@ void hfp_rfcomm_down(int link)
 {
     wait_drop(link);
     if (!ag.on || link != ag.link) return;
-    fprintf(stderr, "phone: RFCOMM closed\n");
+    LOGT(LOG_BLUETOOTH, "phone: RFCOMM closed\n");
     ag_gone();
     int w = -1;
     for (int i = 0; i < 4; i++) if (wait_live(i) && (w < 0 || (is_phone(waitq[i].cod) && !is_phone(waitq[w].cod)))) w = i;
@@ -729,7 +729,7 @@ void hfp_sco_up(int status, unsigned handle, uint64_t addr, int air)
     ag.sco = handle; ag.answer_until = 0; ag.air = air == 3 && wide() ? SCO_MSBC : SCO_CVSD;
     ag.msbc_fails = 0; ag.answer_rearmed = 0;
     if (air == 3 && !wide()) fprintf(stderr, "phone: a transparent audio link without mSBC agreed: taken as CVSD\n");
-    fprintf(stderr, "phone: audio link up (handle 0x%03x, %s)\n", handle, ag.air == SCO_MSBC ? "mSBC" : "CVSD");
+    LOGT(LOG_BLUETOOTH, "phone: audio link up (handle 0x%03x, %s)\n", handle, ag.air == SCO_MSBC ? "mSBC" : "CVSD");
     apply();
 }
 
@@ -737,7 +737,7 @@ int hfp_sco_down(unsigned handle)
 {
     if (!ag.sco || handle != ag.sco) return 0;
     ag.sco = 0;
-    fprintf(stderr, "phone: audio link closed\n");
+    LOGT(LOG_BLUETOOTH, "phone: audio link closed\n");
     apply();
     return 1;
 }

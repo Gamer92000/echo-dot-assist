@@ -32,6 +32,8 @@
 #include "buttons.h"
 #include "hfp.h"
 #include "radio.h"
+#include "logread.h"
+#include "clock.h"
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -39,6 +41,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 const char *const denoise_names[4] = { "Off", "Low", "Medium", "High" };
 static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
@@ -116,6 +120,108 @@ static int adaptive_colour, loading_preset;
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 static void path(char *out, size_t cap, const char *file) { snprintf(out, cap, "%s/%s", state_dir(), file); }
 
+/* ---------------------------------------------------------------- the log's detail, off again after a day (issue #363) */
+
+static int log_detail[LOG_TOPICS];                      /* log_requests .. log_lights, as state/config has them */
+static int log_words_v;                                 /* log_words as stored: logread.c's own may be forced on (tests) */
+/* When the detail goes off: state/log_until, "<boot id> <CLOCK_BOOTTIME ms> <wall s, 0 none>".  Within one boot the
+ * boot's own clock (the wall clock jumps when root sets it); after a reboot the wall clock, once it is set (Home
+ * Assistant's, NTP's), and until then the detail stays on, a day of this boot at the most: a reboot is often part of
+ * the trouble it is on for, and an Echo that never gets the time again must not keep it for good.  A deadline with no
+ * wall time (the clock was never set while it ran: Wyoming, no time from anyone) lasts a day of the next boot.  Written on
+ * a switch and once more when the clock comes: not per tick, /data is flash */
+static struct { char boot[48]; long long boot_ms, wall; int read, mine; } until;
+static int settings_write(void);                 /* settings_save's, 0 written */
+
+static long long detail_ms(void) { const char *e = getenv("HASSMIC_LOG_DETAIL_MS"); return e ? atoll(e) : 24LL * 3600 * 1000; }  /* tests */
+static long long boottime_ms(void) { struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static const char *this_boot(void)
+{
+    static char id[48];
+    if (!id[0]) {
+        const char *e = getenv("HASSMIC_BOOT_ID"); FILE *f = fopen(e ? e : "/proc/sys/kernel/random/boot_id", "r");
+        if (!f || !fgets(id, sizeof id, f)) snprintf(id, sizeof id, "-");
+        if (f) fclose(f);
+        id[strcspn(id, "\n ")] = 0;
+        if (!id[0]) snprintf(id, sizeof id, "-");
+    }
+    return id;
+}
+static void until_write(void)
+{
+    char p[300], t[120]; path(p, sizeof p, "log_until");
+    int n = snprintf(t, sizeof t, "%s %lld %lld\n", until.boot, until.boot_ms, until.wall);
+    if (statefile_write(p, 0666, t, (size_t)n)) fprintf(stderr, "log: cannot write %s\n", p);
+}
+static void log_arm(void)
+{
+    snprintf(until.boot, sizeof until.boot, "%s", this_boot());
+    until.boot_ms = boottime_ms() + detail_ms();
+    until.wall = clock_synced() ? (long long)time(NULL) + detail_ms() / 1000 : 0;
+    until.read = 1; until.mine = 1; until_write();
+}
+/* the deadline's boot is this one: by the boot id, or, where none can be read ("-" in every boot), only one this run
+ * armed itself (CLOCK_BOOTTIME starts again at a reboot: another boot's would last as long as that one had been up) */
+/* No boot id ("-": none readable) is this boot's only where its uptime is past the moment it was armed (a day before
+ * its deadline): a plain restart of hassmic keeps its day, a deadline armed further on in uptime is another boot's.
+ * One that only looks this boot's (a later boot up longer than that) goes off by the wall clock too (settings_log_tick) */
+static int same_boot(void)
+{
+    if (until.mine) return 1;
+    if (strcmp(until.boot, "-")) return !strcmp(until.boot, this_boot());
+    return !strcmp(this_boot(), "-") && boottime_ms() >= until.boot_ms - detail_ms();
+}
+static void until_read(void)
+{
+    char p[300]; path(p, sizeof p, "log_until"); FILE *f = fopen(p, "r");
+    until.read = 1; until.mine = 0;
+    if (!f || fscanf(f, "%47s %lld %lld", until.boot, &until.boot_ms, &until.wall) != 3) until.boot[0] = 0, until.boot_ms = until.wall = 0;
+    if (f) fclose(f);
+}
+
+/* core_lock held: main.c's volume_led_thread, every 10 s */
+void settings_log_tick(void)
+{
+    int any = 0;
+    for (int i = 0; i < LOG_TOPICS; i++) any |= log_detail[i];
+    if (!any || log_topics_forced()) return;
+    if (!until.read) until_read();
+    /* on with no deadline (state/config by hand, or its write failed): a day from now, armed here only (never by a
+     * look at the page), and in memory too where the flash refuses the file */
+    if (!until.boot[0]) log_arm();
+    long long now = boottime_ms(); const char *why = NULL;
+    if (same_boot()) {
+        if (now >= until.boot_ms) why = "a day after it was switched on";
+        else if (!strcmp(until.boot, "-") && until.wall && clock_synced() && (long long)time(NULL) >= until.wall) why = "a day after it was switched on";
+        else if (!until.wall && clock_synced()) { until.wall = (long long)time(NULL) + (until.boot_ms - now) / 1000; until_write(); }
+    } else if (until.wall && clock_synced()) { if ((long long)time(NULL) >= until.wall) why = "a day after it was switched on"; }
+    else if (now >= detail_ms())                        /* (no clock now, or none when it was armed: a day of this boot) */
+        why = until.wall ? "after a restart, a day up without the time: its day is over for sure"
+            : "a day up since a restart, switched on before the Echo knew the time";
+    if (!why) return;
+    for (int i = 0; i < LOG_TOPICS; i++) { log_detail[i] = 0; log_topic_set((enum log_topic)i, 0); }
+    fprintf(stderr, "log: detail switched off again, %s\n", why);
+    /* the deadline goes only once state/config says off: with it gone and the config still on (a full flash, a kill
+     * in between), the next start armed a new day, again and again */
+    if (!settings_write()) { char p[300]; path(p, sizeof p, "log_until"); unlink(p); until.read = 0; }
+    core_settings_changed();
+}
+
+/* seconds until the detail goes off (the page), -1 when none is on, -2 not known until the clock is set (another
+ * boot's deadline: the tick keeps it on until then) */
+long settings_log_left(void)
+{
+    int any = 0;
+    for (int i = 0; i < LOG_TOPICS; i++) any |= log_detail[i];
+    if (!any || log_topics_forced()) return -1;
+    if (!until.read) until_read();                      /* (only read: the tick arms one that is missing) */
+    if (!until.boot[0]) return (long)(detail_ms() / 1000);
+    if (same_boot()) { long long l = (until.boot_ms - boottime_ms()) / 1000; return l > 0 ? (long)l : 0; }
+    if (!until.wall) { long long up = (detail_ms() - boottime_ms()) / 1000; return up > 0 ? (long)up : 0; }   /* (armed without the time: a day of this boot) */
+    if (!clock_synced()) return -2;                     /* on until the clock is set, then as long as is left (a day up at most) */
+    long long l = until.wall - (long long)time(NULL); return l > 0 ? (long)l : 0;
+}
+
 static int colour_supported(void) { return board.adaptive_colour || getenv("HASSMIC_FAKE_ADAPTIVE_COLOUR"); }
 
 static int colour_actual(void)
@@ -134,7 +240,8 @@ enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, 
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
-          VOL_EVEN, BT_NOTE_NAME, NSET };
+          VOL_EVEN, BT_NOTE_NAME,
+          LOG_WORDS, LOG_REQ, LOG_ARB, LOG_MUS, LOG_BT, LOG_NET, LOG_PLUG, LOG_LIGHT, NSET };
 
 /* Features ("Features" group, feature = 1): Home Assistant lists their entities only while they are on (proto_esphome.c
  * listed()); everything else here is on the settings page only, except what Home Assistant always shows (wake sound,
@@ -341,6 +448,18 @@ static const struct setting table[NSET] = {
     [CALL_LINK]   = { "call_volume_linked", "Calls follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [CALL_LEVEL]  = { "call_volume", "Call volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [CALL_OFFSET] = { "call_volume_offset", "Calls above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
+    /* What boot.log keeps (logread.h, issue #363).  The words: off by default, so what was said and answered is not
+     * kept on the Echo; exported, a household's choice.  The detail of each topic: off, and off again detail_ms() (a day)
+     * after the last was switched on (settings_log_tick): a switch left on from one evening's trouble wrote the flash for
+     * months.  Not exported: for one Echo's trouble.  In LOG_REQ.. order = enum log_topic's */
+    [LOG_WORDS]   = { "log_words", "Words and names in the log", "Log", NULL, S_BOOL, 0, 1, 1, 0 },
+    [LOG_REQ]     = { "log_requests", "Requests and wake words in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_ARB]     = { "log_arbitration", "Arbitration and Drop In in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_MUS]     = { "log_music", "Music and volume in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_BT]      = { "log_bluetooth", "Bluetooth in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_NET]     = { "log_network", "Network and links in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_PLUG]    = { "log_plugins", "Plugins in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_LIGHT]   = { "log_lights", "Lights, screen and sensors in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
 };
 
 static int present(enum id i)
@@ -549,6 +668,8 @@ int settings_get(const struct setting *s)
     case SCR_SLEEP: return screen_sleep_min(-1);
     case SCR_MOTION_KEEP: return screen_motion_keep(-1);
     case SCR_MOTION_WAKE: return screen_motion_wake(-1);
+    case LOG_WORDS: return log_words_v;
+    case LOG_REQ: case LOG_ARB: case LOG_MUS: case LOG_BT: case LOG_NET: case LOG_PLUG: case LOG_LIGHT: return log_detail[s - table - LOG_REQ];
     default: return 0;
     }
 }
@@ -658,6 +779,16 @@ static void put(enum id i, int v)
     case SCR_SLEEP: screen_sleep_min(v); break;
     case SCR_MOTION_KEEP: screen_motion_keep(v); break;
     case SCR_MOTION_WAKE: screen_motion_wake(v); break;
+    case LOG_WORDS: log_words_v = v; log_words_set(v); break;
+    case LOG_REQ: case LOG_ARB: case LOG_MUS: case LOG_BT: case LOG_NET: case LOG_PLUG: case LOG_LIGHT:
+        /* switched on (not read from the file): the 24 h begin again for all of them */
+        if (v && !log_detail[i - LOG_REQ] && !loading) log_arm();
+        log_detail[i - LOG_REQ] = v; log_topic_set((enum log_topic)(i - LOG_REQ), v);
+        if (!v && !loading) {                           /* the last one off: its deadline gone too (never a stale one for the next) */
+            int any = 0; for (int k = 0; k < LOG_TOPICS; k++) any |= log_detail[k];
+            if (!any) { char p[300]; path(p, sizeof p, "log_until"); unlink(p); until.read = 0; until.boot[0] = 0; }
+        }
+        break;
     default: break;
     }
 }
@@ -715,11 +846,13 @@ static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
 static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
 
 static int peek_in(const char *rel, const char *name, const struct setting *s, char *out, size_t cap);
-void settings_save(void)
+void settings_save(void) { settings_write(); }
+/* 0 written, -1 not (said) */
+static int settings_write(void)
 {
     char p[300], v[48]; struct statefile s;
     path(p, sizeof p, "config");
-    if (statefile_open(&s, p, 0666)) { fprintf(stderr, "settings: cannot write %s.tmp\n", p); return; }
+    if (statefile_open(&s, p, 0666)) { fprintf(stderr, "settings: cannot write %s.tmp\n", p); return -1; }
     fprintf(s.f, "# hassmic settings: name=value; the web page and Home Assistant write it\n");
     for (int i = 0; i < NSET; i++) if (ours(i)) {
         /* Keep the requested colour even while the service is down, and never save a video's temporary override. */
@@ -736,7 +869,8 @@ void settings_save(void)
         } else { if (!present(i)) continue; format(&table[i], v, sizeof v); }
         fprintf(s.f, "%s=%s\n", table[i].name, v);
     }
-    if (statefile_commit(&s)) fprintf(stderr, "settings: cannot write %s\n", p);
+    if (statefile_commit(&s)) { fprintf(stderr, "settings: cannot write %s\n", p); return -1; }
+    return 0;
 }
 
 /* The file before names (one line of numbers): 5 fields (before Bluetooth announcements), 6 (before do not disturb), 7
@@ -1030,4 +1164,14 @@ int settings_apply_text(const char *text, char *err, size_t errsz)
      * changed rows) has no export's first line, and a newer export lists the four */
     if (export_from_before_switches(text)) { int n = wake_sound_was_all(); if (n) { applied += n; settings_save(); } }
     return applied;
+}
+
+/* before the first lines of a start (main()): the switches as state/config has them, which settings_load sets again
+ * later; until then every detail line was dropped and every private line cut, the start's own included */
+void settings_log_early(void)
+{
+    char v[8]; int x;           /* as settings_load reads them: "1" and "true" are on too */
+    log_words_set(!settings_peek(table[LOG_WORDS].name, v, sizeof v) && !parse(&table[LOG_WORDS], v, &x) && x);
+    for (int i = 0; i < LOG_TOPICS; i++)
+        log_topic_set((enum log_topic)i, !settings_peek(table[LOG_REQ + i].name, v, sizeof v) && !parse(&table[LOG_REQ + i], v, &x) && x);
 }

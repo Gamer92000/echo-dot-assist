@@ -2,6 +2,7 @@
 #include "resample.h"
 #include "audio.h"
 #include "board.h"
+#include "logread.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -129,7 +130,7 @@ static long long s_queued_us(struct stream *s)
         long long d = ms_update(&s->ms, (long long)MixerGetNumBytes(s->h) * 1000000 / s->bps, q, now);
         s->t0 += d; q += d;
         if (s->ms.locked > 0 && !was)
-            fprintf(stderr, "audio: %s stream: the mixer counts %+.1f ms against the model, the model steered onto the count\n",
+            LOGT(LOG_MUSIC, "audio: %s stream: the mixer counts %+.1f ms against the model, the model steered onto the count\n",
                     s->name, s->ms.base / 1000);
         else if (s->ms.locked < 0 && !was)
             fprintf(stderr, "audio: %s stream: the mixer's count never moved, the model alone\n", s->name);

@@ -1221,7 +1221,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         if (!listed(key)) return;
         char e[120];
         if (!strcmp(opt, "None")) ringlive_stop();
-        else if (ringlive_design(opt, 0, 1, e, sizeof e)) log_private("light ring live: %s", e);         /* (a design's name, the owner's) */
+        else if (ringlive_design(opt, 0, 1, e, sizeof e)) { char e2[200]; log_private("light ring live: %-s", log_unnamed(e2, sizeof e2, e, opt)); }   /* (a design's name, the owner's: kept out) */
         else log_private("light ring live: design \"%s\"", opt);
         send_setting(key); return;
     }
@@ -1399,7 +1399,7 @@ static int http_get_host(const char *host, const char *port, const char *path)
         size_t i = 0; char c;
         while (i < sizeof line - 1 && read(fd, &c, 1) == 1 && c != '\n') line[i++] = c;
         line[i] = 0;
-        if (first && !strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %s", host, port, path, line); close(fd); return -1; }
+        if (first && !strstr(line, " 200")) { log_private("media: http://%s:%s%s -> %-s", host, port, path, line);     /* (the server's status line) */ close(fd); return -1; }
         if (i <= 1) return fd;                          /* "\r": end of headers */
     }
 }
@@ -1459,7 +1459,7 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
         for (len += len & 1; len; ) { ssize_t r = read(fd, buf, len < sizeof buf ? len : sizeof buf); if (r <= 0) return -1; len -= r; }
     }
     if (bits != 16 || !rate || !ch) { fprintf(stderr, "media: unsupported WAV (%u Hz, %u ch, %u bit)\n", rate, ch, bits); return -1; }
-    fprintf(stderr, "media: WAV %u Hz x%u\n", rate, ch);
+    LOGT(LOG_REQUESTS, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
     size_t odd = 0;
     for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
@@ -1487,7 +1487,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         if (!info.frame_bytes) { if (eof) break; n = 0; continue; }     /* no sync in the whole buffer */
         if (samples > 0) {
             if (!began) {
-                fprintf(stderr, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
+                LOGT(LOG_REQUESTS, "media: MP3 %d Hz x%d\n", info.hz, info.channels);
                 if (tts_begin(job, info.hz, info.channels) < 0) break;
                 began = 1;
             }
@@ -1559,7 +1559,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     announcing = announce; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
-    log_private("media: %s%s", announce ? "announce " : "", url1);
+    LOGT_PRIVATE(LOG_REQUESTS, "media: %-s%s", announce ? "announce " : "", url1);
     pthread_create(&t, NULL, media_thread, job); pthread_detach(t);
 }
 
@@ -1779,7 +1779,7 @@ static void bt_ask(const char *msg)
                                                        the announce schema takes a real bool only: a template renders one */
     for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0 && clients[i].actions) { send_to(clients[i].fd, HA_ACTION, &b); n++; }
     if (n) bt_asked_ms = now_ms();
-    log_private("bluetooth: \"%s\" %s", msg, n ? "asked of Home Assistant" : "not spoken: no client takes actions");
+    log_private("bluetooth: \"%s\" %-s", msg, n ? "asked of Home Assistant" : "not spoken: no client takes actions");
 }
 
 static void bt_try(void)                /* lock held */
@@ -1906,14 +1906,15 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         else if (f.field == 2 && f.wire == 2) {
             const unsigned char *q = f.data; key[0] = val[0] = 0;
             while (pb_next(&q, f.data + f.len, &g)) { if (g.field == 1 && g.data) pbf_str(&g, key, sizeof key); else if (g.field == 2 && g.data) pbf_str(&g, val, sizeof val); }
-            if (!strcmp(key, "text") || !strcmp(key, "message") || !strcmp(key, "code")) snprintf(text + strlen(text), sizeof text - strlen(text), "%s ", val);
+            if (!strcmp(key, "text") || !strcmp(key, "message")) snprintf(text + strlen(text), sizeof text - strlen(text), "%s ", val);
             if (!strcmp(key, "code")) snprintf(code, sizeof code, "%s", val);
-            if (!strcmp(key, "text")) snprintf(said, sizeof said, "%s", val);    /* whole: text holds 512 bytes of all three */
+            if (!strcmp(key, "text")) snprintf(said, sizeof said, "%s", val);    /* whole: text holds 512 bytes of both */
             if (!strcmp(key, "continue_conversation") && !strcmp(val, "1")) cont = 1;
             if (!strcmp(key, "tts_start_streaming") && !strcmp(val, "1")) stream_now = 1;
             if (!strcmp(key, "url")) snprintf(tts_url, sizeof tts_url, "%s", val);
         }
     }
+    { size_t tl = strlen(text); if (tl && text[tl - 1] == ' ') text[tl - 1] = 0; }     /* (the last value's space: the log's length is the text's) */
     /* Home Assistant may still report the aborted run (what was on the way: intent, TTS, end).  An error after a new
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
@@ -1954,7 +1955,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         /* Home Assistant's wake word check (voice_support) refused the word whose audio opened the run: not a request,
          * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped.  The "Wake word" event says so with
          * a type of its own: "no_speech" is something else (the word taken, nothing said after it) */
-        fprintf(stderr, "pipeline: Home Assistant did not take the wake word\n");
+        LOGT(LOG_REQUESTS, "pipeline: Home Assistant did not take the wake word\n");
         tts_expected = 0; wake_event("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
@@ -1962,7 +1963,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
-            else { fprintf(stderr, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
+            else { LOGT(LOG_REQUESTS, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
             cancelled = 1; core_run_over(); break;
         }
         tts_expected = 0;
@@ -1972,11 +1973,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         /* Another satellite reported the same wake word first (Home Assistant takes the first per phrase in 2 s): not
          * this Echo's turn, and nothing went wrong, so no error ring */
         if (!strcmp(code, "duplicate_wake_up_detected")) {
-            fprintf(stderr, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
+            LOGT(LOG_REQUESTS, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
         }
         /* nothing said: no failure to show (core_no_speech) */
         if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); error_ended = core_no_speech(); break; }
-        log_private("pipeline error: %s", text); error_ended = core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
+        log_private("pipeline error: %-s: %s", code[0] ? code : "(no code)", text); error_ended = core_error(); break;           /* (Home Assistant's words, which may quote what was said) */
     }
 }
 
@@ -1990,7 +1991,7 @@ static void on_timer(const unsigned char *p, const unsigned char *end)
         else if (f.field == 5) left = f.v; else if (f.field == 6) active = f.v != 0;
     }
     static const char *const names[] = { "started", "updated", "cancelled", "finished" };
-    if (type < 2) log_private("timer %s: %s (%u s, %u s left%s)", names[type], tname, total, left, active ? "" : ", paused");
+    if (type < 2) log_private("timer %s: %s (%u s, %u s left%-s)", names[type], tname, total, left, active ? "" : ", paused");
     else log_private("timer %s: %s (%u s)", type < 4 ? names[type] : "?", tname, total);
     if (type == 3) core_timer_finished(id, tname, total); else if (type == 2) core_timer_cancelled(id);
     else if (type < 2) core_timer_running(id, tname, total, left, active);
@@ -2328,7 +2329,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             else if (key == KEY_LIVE_ANIM) rc = ringlive_animate(lines ? lines : "", nl, ints[1], bri, e, sizeof e);
             else if (key == KEY_LIVE_DESIGN_SVC) rc = ringlive_design(args[0], ints[1], bri, e, sizeof e);
             else ringlive_clear();
-            if (rc) log_private("light ring live: %s", e);              /* (a design's name, the owner's) */
+            if (rc) { char e2[200]; log_private("light ring live: %-s", log_unnamed(e2, sizeof e2, e, key == KEY_LIVE_DESIGN_SVC ? args[0] : "")); }   /* (a design's name, the owner's: kept out) */
             send_live_states();
             free(lines);
             break;
@@ -2353,7 +2354,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (key == KEY_DROPIN_SERVICE && listed(KEY_DROPIN_SERVICE)) {
             char e[120];
             if (c < 0 || !clients[c].keyed) fprintf(stderr, "drop in: refused, the action did not come over the keyed connection\n");
-            else if (dropin_call(args[0], e, sizeof e)) log_private("drop in: %s: %s", args[0], e);       /* (whom, as a person named it) */
+            else if (dropin_call(args[0], e, sizeof e)) { char e2[200]; log_private("drop in: %s: %-s", args[0], log_unnamed(e2, sizeof e2, e, args[0])); }   /* (whom, as a person named it: kept out; the reason kept) */
             break;
         }
         /* the network key only from Home Assistant itself: a client holding the device key (without one, anyone on the
@@ -2367,7 +2368,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         while (pb_next(&p, end, &f)) { if (f.field == 1) sub = f.v != 0; else if (f.field == 2) flags = (unsigned)f.v; }
         if (sub && va_fd >= 0 && va_fd != reply_fd) { fprintf(stderr, "voice assistant: a second client tried to subscribe, ignored\n"); break; }
         if (!sub && va_fd != reply_fd) break;
-        fprintf(stderr, "voice assistant: %s%s\n", sub ? "subscribed" : "unsubscribed",
+        LOGT(LOG_NETWORK, "voice assistant: %s%s\n", sub ? "subscribed" : "unsubscribed",
                 sub && (flags & SUB_WAKE_WORD_AUDIO) ? ", with the wake word's audio" : "");
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
@@ -2501,7 +2502,7 @@ static void serve(int fd)
         write_frame(q, "", 0);
         goto done;
     }
-    fprintf(stderr, "client connected (%d, %s)\n", n + 1, enc ? (keyed ? "encrypted" : "zero-PSK, to set the key") : "plaintext");
+    LOGT(LOG_NETWORK, "client connected (%d, %s)\n", n + 1, enc ? (keyed ? "encrypted" : "zero-PSK, to set the key") : "plaintext");
 
     for (int first = 1;; first = 0) {
         const unsigned char *msg = buf;
@@ -2540,7 +2541,7 @@ done:
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
     free(buf); free(pt);
-    fprintf(stderr, "client disconnected (%d left)\n", n);
+    LOGT(LOG_NETWORK, "client disconnected (%d left)\n", n);
 }
 
 /* lock held: another Echo's "arbitration_key" action, run by Home Assistant (needs "Allow the device to perform Home
@@ -2614,7 +2615,7 @@ static void button(const char *event)   /* lock held */
 static void wake_event(const char *event)       /* lock held */
 {
     PB(b, 64); pb_fixed32(&b, 1, KEY_WAKE); pb_str(&b, 2, event);
-    if (listed(KEY_WAKE)) { send_state(EVENT, &b); fprintf(stderr, "wake event: %s\n", event); }
+    if (listed(KEY_WAKE)) { send_state(EVENT, &b); LOGT(LOG_REQUESTS, "wake event: %s\n", event); }
 }
 
 /* lock held.  How many of Home Assistant's own links it went out on (core.h): subscribed to states, and with the

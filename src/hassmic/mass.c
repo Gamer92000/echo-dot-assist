@@ -577,14 +577,14 @@ static void queue_put(struct json *j, int q)               /* lk held */
 {
     char id[96] = "", st[16] = "", rp[8] = "", name[96] = "";
     if (json_type(j, q) != J_OBJ) {                         /* none: its leader plays from a source, or it is new */
-        if (queue[0]) fprintf(stderr, "mass: this Echo's queue: none\n");
+        if (queue[0]) LOGT(LOG_LIGHTS, "mass: this Echo's queue: none\n");
         queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq); return;
     }
     json_str(j, json_get(j, q, "queue_id"), id, sizeof id);
     json_str(j, json_get(j, q, "state"), st, sizeof st);
     json_str(j, json_get(j, q, "repeat_mode"), rp, sizeof rp);
     json_str(j, json_get(j, q, "display_name"), name, sizeof name); clean(name);
-    if (strcmp(queue, id)) fprintf(stderr, "mass: this Echo's queue: %s\n", id[0] ? id : "none");
+    if (strcmp(queue, id)) LOGT(LOG_LIGHTS, "mass: this Echo's queue: %s\n", id[0] ? id : "none");
     snprintf(queue, sizeof queue, "%s", id);
     char line[sizeof last_pq];
     snprintf(line, sizeof line, "pq %s\t%d\t%s\t%lld\t%lld\t%s", st, json_bool(j, json_get(j, q, "shuffle_enabled"), 0), rp[0] ? rp : "off",
@@ -813,7 +813,7 @@ static void session(unsigned seen)
     char why[300] = "";
     if (t ? ws_connect_tls(&w, h, p, "/ws", https_verify(-1), why, sizeof why) : ws_connect(&w, h, p, "/ws")) {
         wipe(tok, sizeof tok);
-        if (why[0]) log_private("mass: %s", why);                 /* (the household's own name, maybe) */
+        if (why[0]) { char w2[400]; log_private("mass: %-s", log_unnamed(w2, sizeof w2, why, h)); }     /* (the server's name, maybe the household's own: kept out) */
         pthread_mutex_lock(&lk);
         if (t && http_cert_refused(why)) set_state(4, "%s:%d: its certificate does not check out", h, p);
         else set_state(4, "%s:%d does not answer", h, p);
@@ -1233,7 +1233,7 @@ int mass_set(const char *u, const char *t)
     pthread_mutex_lock(&wslk);
     if (wsopen) shutdown(w.fd, SHUT_RDWR);                     /* the session sees the new settings at once */
     pthread_mutex_unlock(&wslk);
-    log_private("mass: %s, %s", u && u[0] ? u : "server found by itself", token[0] ? "a token" : "no token");      /* (the address the owner entered) */
+    log_private("mass: %s, %-s", u && u[0] ? u : "server found by itself", token[0] ? "a token" : "no token");      /* (the address the owner entered) */
     return rc;
 }
 

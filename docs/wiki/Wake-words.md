@@ -246,9 +246,9 @@ Good to know:
 
 - **Muted?** A red ring means the microphones are off (the button on top). Home Assistant's mute switch also keeps
   every request from starting.
-- **Near misses.** Amazon's engine reports words it heard but did not take: `wake: ALEXA type=0` in the log, with no
-  sound and no light. Switch on **Features › Wake word events** and Home Assistant gets a `near_miss` event for each,
-  so you can count them. microWakeWord has no near misses.
+- **Near misses.** Amazon's engine reports words it heard but did not take: `wake: ALEXA type=0` in the log (with
+  **Requests and wake words in detail** on), with no sound and no light. Switch on **Features › Wake word events**
+  and Home Assistant gets a `near_miss` event for each, so you can count them. microWakeWord has no near misses.
 - **German (and other non-English) speakers saying "Alexa":** the firmware's "Alexa" is Amazon's US English model.
   Amazon's model for your language hears you better: **Download from Amazon** on the settings page, then pick it in
   Home Assistant's "Wake word" select. On one Echo in a German household, near misses went from 12 % to 3.5 % of the

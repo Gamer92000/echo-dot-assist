@@ -8,6 +8,7 @@ slot of its own meanwhile), an effect streaming frames; the Echo's own first: th
 ring and while muted, not one frame meanwhile, set again after; ledcontroller started again (the shim's connection
 gone): set again; stop and off: unset; killed outright: the next start unsets it."""
 import asyncio, os, shutil, signal, subprocess, sys, tempfile
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from aioesphomeapi import APIClient, LightInfo, LightState, SelectInfo, SwitchInfo, VoiceAssistantEventType as Ev
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

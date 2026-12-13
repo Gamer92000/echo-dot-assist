@@ -85,6 +85,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_zigbee_z2m.py     # zigbeed against Zigbee2MQTT's library (tests/zigbee-js, npm ci): its deconz
                                              # adapter on our coordinator; zigbee-on-host as the trust center our router
                                              # joins, an end device joining through our router
+.venv/bin/python tests/fake_log_detail.py     # the log's detail off again by itself (settings.c settings_log_tick):
+                                             # this boot's deadline, another boot's by the wall clock, none, no clock
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud
                                              # (no speech in the front end's records written into the capture), quieter
                                              # voices on another pitch; end of audio, not an abort; the gain left alone;
@@ -732,6 +734,17 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   10-30 % of Wi-Fi broadcasts (unicast is retried), i.e. the other Echos' claims.  After every reset the controller's
   address is checked against the idme's (`board.bt_mac`) and set with MediaTek's 0xfc1a where it differs: cannoli's
   MT7663 is left at 00:0c:43:29:50:01 by its driver, the same on every Echo Dot 5.
+- **The log's topics** (`logread.h`, issue #363): boot.log is slim by default.  A routine line (a step of a request,
+  a round, a stream's detail, a link coming and going, an LED pattern) is `LOGT(LOG_<topic>, ...)`, written only while
+  the setting `log_<topic>` is on (seven topics, page card "What the log keeps", off again 24 h after the last was
+  switched on: settings.c `settings_log_tick`, `state/log_until`); errors, the start and owner-visible changes stay
+  `fprintf(stderr, ...)`; a LOGT's arguments are not evaluated while its topic is off (no side effects in them).
+  `log_private()` lines keep their words only with `log_words` (off: each `%s` after the format's head becomes its
+  length; numbers, the format's words and `%-s`, hassmic's own words, stay; a person's words only ever as a `%s`);
+  `log_marked_whole` for a line private only to keep it from plugins (plugin.c `say`, plugin_net.c).  main()
+  applies the switches before the first lines (`settings_log_early`).  Tests set
+  `HASSMIC_LOG_TOPICS=all` (tests/run.py, esphome_common.py, webclient.py, arbecho.py, the Makefile); a new test file
+  that starts hassmic and reads detail lines without those helpers sets it too.
 - **State files** (`statefile.c`, issue #46): every file hassmic keeps or hands to root is written through
   `statefile_open`/`_commit` or `statefile_write` (temp file, fsync, rename, fsync of the folder): `/data` is ext4,
   a rename without them can reach the flash before the data, and a hard reset left empty files (#36). New writers too.
