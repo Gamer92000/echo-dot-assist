@@ -41,6 +41,9 @@ anew. A phone looks at what the Echo offers only when it pairs.
 
 While the feature is on, every phone paired with the Echo sends its calls here whenever it is connected.
 
+When a phone drops off (out of range, the Echo restarting), the Echo calls it back and connects for calls again, as
+for music: see [When a phone drops off](Music-from-a-phone.md#when-a-phone-drops-off).
+
 ## When a call comes in
 
 The Echo rings with its call animation, and the phone rings too.
@@ -148,6 +151,8 @@ encrypted connection, as with Drop In.
 - **Another device holds the Echo's calls.** One device at a time: a phone takes the place from a TV box or the like
   that has no call, and another phone waits until the first disconnects.
 - **A Drop In is running.** The phone's call stays on the phone.
+- **The phone dropped off** and is not back yet. The Echo calls it back by itself
+  ([When a phone drops off](Music-from-a-phone.md#when-a-phone-drops-off)); pick the Echo on the phone to be quicker.
 
 ### A call answered on the phone talks on the Echo, or the other way round
 

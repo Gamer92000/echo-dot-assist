@@ -11,6 +11,7 @@ what the Echo says when it connects. The other way round, the Echo playing on a 
 - [Pairing a phone](#pairing-a-phone)
 - [Playing](#playing)
 - [When a phone connects or leaves](#when-a-phone-connects-or-leaves)
+- [When a phone drops off](#when-a-phone-drops-off)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## Pairing a phone
@@ -63,6 +64,25 @@ You hear a chime, and then, as on a stock Echo, "Connected to &lt;phone&gt;" or 
 Any of the three (the words, either chime) can be off with the others on. **Bluetooth announcements** and
 **Announcement language** are in Home Assistant too.
 
+## When a phone drops off
+
+When a paired phone, tablet or TV box loses its connection (it went out of range, Bluetooth had a hiccup, or the Echo
+restarted), the Echo calls it back, as a stock Echo does: within seconds, then less and less often (every five minutes
+after the first ten), for up to twelve hours. The phone connects again without you touching it, for music and, with
+[Phone calls over Bluetooth](Phone-calls.md) on, for calls.
+
+- **A device you disconnect yourself** (in its Bluetooth settings, or usually by switching its Bluetooth off) is
+  left alone until it connects to the Echo again.
+- **A device that keeps dropping off** right after it connects (at the edge of range) is called back less and less
+  often, as one that is away.
+- **During a call, and while music plays**, the Echo calls back rarely or not at all: calling takes the radio for a
+  few seconds.
+- **Phones come first**: when several devices dropped off, the Echo calls the phones back before the others.
+- **Music & Bluetooth › Connections › Reconnect to phones** (on by default) switches calling back off: then a phone
+  connects only when you pick the Echo on it.
+
+The Echo calls back only devices that were connected to it before: a phone paired but never connected is not called.
+
 ## When something goes wrong
 
 ### A phone does not pair
@@ -81,6 +101,16 @@ Any of the three (the words, either chime) can be off with the others on. **Blue
 
 Set **Announcement language** to the language of your voice assistant. Home Assistant does not tell the Echo, so it
 cannot follow by itself.
+
+### The phone does not come back after it dropped off
+
+- Check that **Reconnect to phones** is on.
+- Within twelve hours the Echo keeps trying, at most every five minutes after the first ten: bring the phone near and
+  wait, or pick the Echo on the phone.
+- If you disconnected the phone yourself, the Echo leaves it alone: pick the Echo on the phone once, and from then on
+  it is called back again.
+- A phone that forgot the Echo (unpaired on the phone) is forgotten on the Echo as well when it is called: pair it
+  again.
 
 ### Music Assistant stopped when the phone started
 

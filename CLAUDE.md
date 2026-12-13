@@ -107,6 +107,10 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # data over HCI (HASSMIC_SCO=hci); remote volume, a second call (+CCWA,
                                              # CHLD, +CLCC answered from the fake's call list); codec negotiation and
                                              # mSBC both ways (sbcenc/sbcdec -m); the feature off
+.venv/bin/python tests/fake_bt_reconnect.py   # sources called back (a2dp.c "reconnecting", issue #324): pages answered by a
+                                             # fake controller, a quiet gateway phone (SDP, RFCOMM as initiator, SLC, its
+                                             # stream configured by us), an Android-like box, lost/left/restart/off/forgotten
+                                             # (HASSMIC_RECONNECT_SCALE divides the times)
 .venv/bin/python tests/blueprint_dropin.py    # the Drop In voice blueprint against stand-ins of HA's registries, states,
                                              # actions and template engine: renamed ids, other devices, failures, replies
 .venv/bin/python tests/ha_real_end.py         # the Echo's end of audio in a real Home Assistant (stand-in STT and TTS as a
@@ -624,7 +628,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   learnt per route, the Echo's speaker or a Bluetooth one, kept in `state/sendspin.drift`, held 5 s after a snap; a
   fresh output primed with silence first, `music_prime_us()`: Android's AudioTrack takes its buffer at once as it
   starts, ~137 ms on the Show 5, which the queue leaves out; on Android the timing (`music_ahead_us`) is AudioTrack's own timestamp of the OpenSL player's track (audio_android.c `track_of`, `t_queued_us`; the pacing stays `music_queued_us`'s slots; `src/tools/sltime.c` measured why); the A2DP sink resamples through resample.c too). `a2dp.c` + `a2dp_codecs.c` + `sbc.c` = Bluetooth A2DP sink (SBC, AAC via firmware FFmpeg
-  loaded with dlopen, aptX/aptX HD via `freeaptx`) with AVRCP. Only one music source plays at a time (newest wins). "<wake word>, stop" pauses it when nothing else was
+  loaded with dlopen, aptX/aptX HD via `freeaptx`) with AVRCP; sources that were connected are paged again after a
+  link loss or a restart ("reconnecting", issue #324: `state/bt_sources`, setting `bluetooth_reconnect`, reasons
+  0x13-0x15 or profiles closed first = left; phones first, backoff to 5 min, 12 h; a source that configures no stream
+  within 12 s configured by us as AVDTP initiator, SBC). Only one music source plays at a time (newest wins). "<wake word>, stop" pauses it when nothing else was
   stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.
   Ducked (`duck.c` `duck_active()`, issue #165): our own run, our own round from the wake word on, or another member
   answering a wake word we claimed too (its 2-byte `T_MSG` "on" every 2 s / "off" to every member, `arb_tell(NULL)`,
@@ -711,7 +718,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   "Switch phone call", the action button with one waiting), AT+CHLD=1 ending beside a held one; HA's "Phone call
   waiting" (`hfp_second`).  On a2dp.c's links (hooks in
   `hci.h`): a Hands-Free SDP record (RFCOMM channel `HFP_CHANNEL`), PSM 3, the class of device's telephony bit and the
-  EIR's UUID, all only while it is on; RFCOMM as responder (the phone opens it), credit flow, the AT exchange of the
+  EIR's UUID, all only while it is on; RFCOMM as responder (the phone opens it) or, for a phone a2dp.c called back,
+  as initiator (`hfp_connect`: SDP client for the AG's channel in a2dp.c, C/R flipped, `hfp_may_connect` the place's rules), credit flow, the AT exchange of the
   service level connection, calls from the phone's indicators.  One gateway at a time: a phone (class of device major 0x02, a2dp.c `cod` from the Connection Request)
   takes the place from one that is no phone and has no call (`hfp_rfcomm_up`: the old DLC and mux sent DISC; a TV box, issue
   #233); a refused phone or unknown class waits (`waitq`, its DLCI 0 SABM kept within `SABM_T1_MS` and answered UA when it gets the place: `hfp_rfcomm_down`, `wait_retake` from upkeep once a non-phone holder is idle), one that is no phone is answered DM.  call.c's claim `CALL_HFP`: ringing (not with do not

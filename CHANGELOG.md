@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-13 — Phones come back by themselves
+
+- **The Echo calls a phone back when it drops off** (issue #324). A phone, tablet or TV box that went out of range,
+  lost its Bluetooth link, or was connected when the Echo restarted, used to stay away until you picked the Echo on
+  it again. Now the Echo calls it back, as a stock Echo does: within seconds, then less and less often, for up to
+  twelve hours; phones first. It connects for music and, with **Phone calls over Bluetooth** on, for calls. A device
+  you disconnect yourself is left alone. **Music & Bluetooth › Connections › Reconnect to phones** (on by default)
+  switches it off. A phone is called back from its next connection on: connect it once after the update.
+
 ## 2026-12-13 — A slim log, without what was said
 
 - **The log no longer keeps what was said to the Echo** (issue #363). Every request used to leave what you said and

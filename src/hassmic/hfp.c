@@ -3,9 +3,11 @@
  *
  *   SDP       a2dp.c lists a Hands-Free record (RFCOMM channel HFP_CHANNEL, features: EC/NR, CLI) while the feature
  *             is on; a phone paired before it was on keeps what it read then: pair it again.
- *   RFCOMM    the phone opens it (an audio gateway connects to a hands-free unit; we never page): the multiplexer on
- *             DLCI 0 and our channel's DLC, credit based flow control (PN), modem status (MSC).  We are the responder:
- *             our commands carry C/R 0, our responses C/R 1 (TS 07.10 5.2.1.2, as Linux's rfcomm core).
+ *   RFCOMM    the phone opens it (an audio gateway connects to a hands-free unit): the multiplexer on DLCI 0 and our
+ *             channel's DLC, credit based flow control (PN), modem status (MSC).  We are the responder: our commands
+ *             carry C/R 0, our responses C/R 1 (TS 07.10 5.2.1.2, as Linux's rfcomm core).  A phone a2dp.c called
+ *             back after a link loss (issue #324) we connect to ourselves, as a car kit does (hfp_connect): the
+ *             initiator then, C/R the other way round (rf_send), the DLC on its gateway channel (direction bit 0).
  *   AT        the service level connection: AT+BRSF, AT+BAC=1,2 (where both negotiate codecs and this model codes
  *             the link itself: sco_wideband()), AT+CIND=?, AT+CIND?, AT+CMER=3,0,0,1, AT+CHLD=? (both with three-way
  *             calling), then AT+CLIP=1 (who calls), AT+CCWA=1 (who waits), AT+CMEE=1, and AT+NREC=0 where the phone
@@ -93,7 +95,10 @@ static struct ag {
     unsigned sco; int air;                                      /* the audio link and what it carries (SCO_*) */
     long long answer_until;
     int claimed, shown, gen;
+    int init, istep; long long istep_at;                       /* we opened the session (hfp_connect): its step, since */
 } ag;
+enum { I_MUX = 1, I_PN, I_DLC, I_UP };                          /* SABM on DLCI 0 sent, PN sent, SABM on the DLC sent, up */
+#define INIT_MS 10000                                           /* each step's answer */
 
 enum { S_BRSF = 1, S_BAC, S_CIND_TEST, S_CIND_READ, S_CMER, S_CHLD, S_UP };
 
@@ -132,7 +137,8 @@ static void rf_send_on(int link, int dlci, int cr, unsigned ctrl, const void *in
     f[h + n] = 0xff - crc8(f, (ctrl & ~PF) == UIH ? 2 : fh);
     a2dp_rfcomm_send(link, f, h + n + 1);
 }
-static void rf_send(int dlci, int cr, unsigned ctrl, const void *info, size_t n, int credits) { rf_send_on(ag.link, dlci, cr, ctrl, info, n, credits); }
+/* on the gateway's link, CR as the responder sends it: the initiator's frames carry it the other way round */
+static void rf_send(int dlci, int cr, unsigned ctrl, const void *info, size_t n, int credits) { rf_send_on(ag.link, dlci, cr ^ ag.init, ctrl, info, n, credits); }
 
 static void mcc_send(unsigned type, int command, const unsigned char *v, size_t n)    /* a multiplexer command on DLCI 0 */
 {
@@ -200,6 +206,7 @@ static void slc_next(void)
         /* fall through */
     case S_CHLD:
         ag.step = S_UP; ag.slc = 1;
+        a2dp_source_hf(ag.link);                                    /* a gateway: called back for calls after a loss */
         at_queue("AT+CLIP=1");
         if (three_way() && ag.chld) at_queue("AT+CCWA=1");
         at_queue("AT+CMEE=1");
@@ -384,6 +391,30 @@ static void dlc_close(void)
     apply();
 }
 
+/* our DLC up (its SABM answered, or ours answered): modem status, then the service level connection */
+static void dlc_up(void)
+{
+    ag.dlc = 1; ag.step = 0;
+    if (!ag.cfc) ag.tx_cred = 1 << 30;
+    msc_send();
+    slc_next();
+}
+
+static void ag_gone(void);
+static void place_over(void);
+/* the session we opened did not come up, or is over: closed, L2CAP too (a2dp.c), the place free and handed to a phone
+ * that waits for it, as the end of a phone's own session does (hfp_rfcomm_down: the L2CAP channel's close reaches it
+ * while the place is still ours; a channel that never got configured does not, so the same here) */
+static void init_fail(const char *why)
+{
+    int link = ag.link;
+    if (why) fprintf(stderr, "phone: %012llx: connecting for calls: %s\n", (unsigned long long)ag.addr, why);
+    if (ag.dlc) rf_send(ag.dlci, 0, DISC | PF, NULL, 0, -1);
+    if (ag.mux) rf_send(0, 0, DISC | PF, NULL, 0, -1);
+    a2dp_rfcomm_close(link);
+    if (ag.on && ag.link == link) { ag_gone(); place_over(); }
+}
+
 static void mcc_rx(const unsigned char *p, size_t n)
 {
     while (n >= 2) {
@@ -414,6 +445,15 @@ static void mcc_rx(const unsigned char *p, size_t n)
         case 0x08: mcc_send(0x08, 0, v, len < 12 ? len : 12); break; /* Test */
         case 0x28: case 0x18: mcc_send(type, 0, NULL, 0); break;   /* FCon, FCoff */
         default: { unsigned char r = p[0]; mcc_send(0x04, 0, &r, 1); }   /* NSC */
+        }
+        else if (type == 0x20 && len >= 8 && ag.init && ag.istep == I_PN && (v[0] & 0x3f) == ag.dlci) {
+            /* PN's answer to ours: credit based flow control if it took it (0xe0), its frame size, its credits */
+            unsigned n1 = v[4] | v[5] << 8;
+            ag.cfc = (v[1] & 0xf0) == 0xe0;
+            ag.n1 = n1 && n1 <= N1 ? n1 : N1;
+            if (ag.cfc) { ag.tx_cred = v[7] & 7; ag.rx_cred = CREDITS; }
+            rf_send(ag.dlci, 0, SABM | PF, NULL, 0, -1);
+            ag.istep = I_DLC; ag.istep_at = ms();
         }
         p += 2 + len; n -= 2 + len;
     }
@@ -489,22 +529,27 @@ void hfp_rfcomm_rx(int link, const unsigned char *p, size_t n)
     switch (ctrl) {
     case SABM:
         if (dlci == 0) { ag.mux = 1; rf_send(0, 1, UA | PF, NULL, 0, -1); break; }
-        if (!ag.mux || dlci >> 1 != HFP_CHANNEL || (ag.dlc && dlci != (unsigned)ag.dlci)) { rf_send(dlci, 1, DM | PF, NULL, 0, -1); break; }
+        /* (in a session we opened, only our DLC: one the gateway opens while ours is being set up would take its
+         * place in ag.dlci) */
+        if (!ag.mux || dlci >> 1 != HFP_CHANNEL || (ag.dlc && dlci != (unsigned)ag.dlci) || (ag.init && !ag.dlc)) { rf_send(dlci, 1, DM | PF, NULL, 0, -1); break; }
         rf_send(dlci, 1, UA | PF, NULL, 0, -1);
-        if (!ag.dlc) {
-            ag.dlc = 1; ag.dlci = dlci; ag.step = 0;
-            if (!ag.cfc) ag.tx_cred = 1 << 30;
-            msc_send();
-            slc_next();
-        }
+        if (!ag.dlc) { ag.dlci = dlci; dlc_up(); }
         break;
     case DISC:
         rf_send(dlci, 1, UA | PF, NULL, 0, -1);
         if (dlci == 0) { ag.mux = 0; if (ag.dlc) dlc_close(); }
         else if ((int)dlci == ag.dlci) dlc_close();
         break;
-    case UA: case DM:
-        if (ctrl == DM && (int)dlci == ag.dlci) dlc_close();
+    case UA:                                                    /* (ours: hfp_connect's steps) */
+        if (ag.init && ag.istep == I_MUX && dlci == 0) {
+            unsigned char v[8] = { ag.dlci, 0xf0, 7, 0, N1, 0, 0, CREDITS };    /* PN: credit based flow, our frames, credits */
+            ag.mux = 1; mcc_send(0x20, 1, v, 8);
+            ag.istep = I_PN; ag.istep_at = ms();
+        } else if (ag.init && ag.istep == I_DLC && (int)dlci == ag.dlci && !ag.dlc) { ag.istep = I_UP; dlc_up(); }
+        break;
+    case DM:
+        if (ag.init && ag.istep && ag.istep != I_UP && (dlci == 0 || (int)dlci == ag.dlci)) { init_fail("refused"); return; }
+        if ((int)dlci == ag.dlci) dlc_close();
         break;
     case UIH:
         if (dlci == 0) { mcc_rx(info, len); break; }
@@ -553,11 +598,37 @@ void hfp_rfcomm_up(int link, uint64_t addr, unsigned cod)
          * connects for calls again by itself (the Mi Box at every connection), and the phone is what was wanted */
         if (ag.dlc) rf_send(ag.dlci, 0, DISC | PF, NULL, 0, -1);
         if (ag.mux) rf_send(0, 0, DISC | PF, NULL, 0, -1);
+        int ours = ag.init, old = ag.link;
         ag_gone();
+        /* a session we opened (a2dp.c called it back): our L2CAP channel too, else it stays configured on that link
+         * and a2dp.c refuses the device's own RFCOMM for as long as the link lasts (its close finds the place not
+         * the old link's: hfp_rfcomm_down does nothing more) */
+        if (ours) a2dp_rfcomm_close(old);
     }
     if (!crc_t[1]) crc_init();
     if (!ag.on) { memset(&ag, 0, sizeof ag); ag.on = 1; ag.link = link; ag.addr = addr; ag.cod = cod; ag.n1 = N1; ag.codec = SCO_CVSD; ag.vgs = -1; }
     LOGT(LOG_BLUETOOTH, "phone: %012llx opened RFCOMM (class 0x%06x)\n", (unsigned long long)addr, cod);
+}
+
+/* A phone a2dp.c called back (issue #324): a connection for calls only where the place is free, or held by a device
+ * that is no phone and has no call while this one is a phone (hfp_rfcomm_up's rule; a device of no known class
+ * takes nothing: we would not put it in waitq, it sends no SABM to keep) */
+int hfp_may_connect(uint64_t addr, unsigned cod)
+{
+    if (!atomic_load(&enabled)) return 0;
+    if (!ag.on) return 1;
+    return ag.addr != addr && is_phone(cod) && ag.cod && !is_phone(ag.cod) && !call_on() && !ag.sco && !ag.claimed;
+}
+
+int hfp_connect(int link, uint64_t addr, unsigned cod, int channel)
+{
+    if (channel < 1 || channel > 30 || !hfp_may_connect(addr, cod)) return -1;
+    hfp_rfcomm_up(link, addr, cod);                             /* the place: free, or taken from one that is no phone */
+    if (!ag.on || ag.link != link) return -1;
+    ag.init = 1; ag.dlci = channel << 1; ag.istep = I_MUX; ag.istep_at = ms();
+    LOGT(LOG_BLUETOOTH, "phone: %012llx called back: connecting for calls (channel %d)\n", (unsigned long long)addr, channel);
+    rf_send(0, 0, SABM | PF, NULL, 0, -1);
+    return 0;
 }
 
 static void ag_gone(void)
@@ -575,6 +646,12 @@ void hfp_rfcomm_down(int link)
     if (!ag.on || link != ag.link) return;
     LOGT(LOG_BLUETOOTH, "phone: RFCOMM closed\n");
     ag_gone();
+    place_over();
+}
+
+/* the place free: to the phone that waits for it (one of no known class after a known phone) */
+static void place_over(void)
+{
     int w = -1;
     for (int i = 0; i < 4; i++) if (wait_live(i) && (w < 0 || (is_phone(waitq[i].cod) && !is_phone(waitq[w].cod)))) w = i;
     if (w >= 0) {
@@ -756,7 +833,7 @@ static int vgs_due(void) { return ag.gen && ag.slc && vgs_now() >= 0 && vgs_now(
 
 /* (a phone waiting for the place: upkeep looks each round, so wait_retake hands it over once the holder is idle) */
 static int waiting_any(void) { for (int i = 0; i < 4; i++) if (waitq[i].on) return 1; return 0; }
-int hfp_busy(void) { return ag.waiting || ag.qn || ag.answer_until || ag.dialed || ag.clcc_due || vgs_due() || (ag.on && ag.slc && (ag.setup || in_call()) && !ag.claimed) || waiting_any(); }
+int hfp_busy(void) { return (ag.on && ag.init && ag.istep != I_UP) || ag.waiting || ag.qn || ag.answer_until || ag.dialed || ag.clcc_due || vgs_due() || (ag.on && ag.slc && (ag.setup || in_call()) && !ag.claimed) || waiting_any(); }
 
 /* A phone that waited because the holder (no phone) had a call, an audio link or the claim: the place once it is idle
  * again (controller thread, from upkeep: not inside apply/ag_gone) */
@@ -777,12 +854,19 @@ static void wait_retake(void)
 
 int hfp_upkeep(void)
 {
+    /* a session we opened: a step unanswered, or its DLC gone (the phone's DISC or DM, no answer to a command): nobody
+     * opens it again on our channel, so it goes whole and the place is free */
+    if (ag.on && ag.init && ag.istep != I_UP && ms() - ag.istep_at > INIT_MS) init_fail("no answer");
+    else if (ag.on && ag.init && ag.istep == I_UP && !ag.dlc) init_fail(NULL);
     if (atomic_load(&enabled)) wait_retake();
     if (!atomic_load(&enabled)) memset(waitq, 0, sizeof waitq);    /* off: nobody waits for the place */
     if (ag.on && !atomic_load(&enabled)) {                          /* switched off: the phone loses us */
-        if (ag.dlc) rf_send(ag.dlci, 0, DISC | PF, NULL, 0, -1);
-        if (ag.mux) rf_send(0, 0, DISC | PF, NULL, 0, -1);
-        ag_gone();
+        if (ag.init) init_fail(NULL);                               /* (our L2CAP channel too) */
+        else {
+            if (ag.dlc) rf_send(ag.dlci, 0, DISC | PF, NULL, 0, -1);
+            if (ag.mux) rf_send(0, 0, DISC | PF, NULL, 0, -1);
+            ag_gone();
+        }
     }
     if (ag.on && ag.slc) {
         if (atomic_exchange(&req_answer, 0) && ag.setup == 1 && !in_call() && !at_queue("ATA")) { ag.answer_until = ms() + ANSWER_MS; ag.answer_rearmed = 0; }
