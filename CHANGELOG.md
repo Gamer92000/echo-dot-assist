@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-13 — A weak link to Home Assistant no longer stalls the whole Echo
+
+- **One slow connection no longer holds up everything else** (issue #358). When Wi-Fi dropped out for a few seconds,
+  the Echo waited for Home Assistant to take each message, and while it waited it did nothing else: the microphone's
+  audio was lost (`capture: a block took 10003 ms` in the log), and Home Assistant's new connection got no answers in
+  time. Home Assistant then sometimes set up the Echo without its voice assistant, and the wake word did nothing until
+  the next reconnect (`a client is linked, no voice assistant running`). Now each connection sends from a queue of its
+  own: a stalled one waits alone, and rides out up to 15 s of Wi-Fi trouble instead of being dropped after 5 s.
+
 ## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
 
 - **The user guide moved to the wiki**

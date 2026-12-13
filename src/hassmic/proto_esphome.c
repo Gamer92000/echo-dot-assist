@@ -195,8 +195,10 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
  * client that subscribed to the voice assistant (first come, first served - also like the firmware). */
 #define MAX_CLIENTS 4
 /* lock held.  enc: Noise frames (tx is used under the lock, rx by the client's reader only); keyed: with the device key;
- * actions: runs Home Assistant actions for us; plain_key: sent the key over plaintext, refused (key_refused) */
-static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states, plain_key; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
+ * actions: runs Home Assistant actions for us; plain_key: sent the key over plaintext, refused (key_refused); out: what
+ * goes to it (below) */
+struct outq;
+static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states, plain_key; struct noise_cs tx, rx; struct outq *out; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
 static int va_wake_audio;               /* lock held: it subscribed with WAKE_WORD_AUDIO */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
@@ -239,30 +241,134 @@ static int write2(int fd, const void *h, size_t hn, const void *d, size_t dn)
     return 0;
 }
 
+/* Each client's own writer (issue #358).  Every message was written where it was made, under core_lock, with the
+ * socket's SO_SNDTIMEO (5 s, main.c) the only bound: a link whose peer took nothing (Wi-Fi gone for seconds) held the
+ * lock 5 s a write, and with it the capture (the mic's audio lost: "a block took 10003 ms"), the other clients, and
+ * Home Assistant's new link, whose setup requests timed out; one that times out is VoiceAssistantConfigurationResponse,
+ * and Home Assistant 2026.12 then adds no satellite on that link until it drops: the wake word ran nothing.  Now a
+ * message is framed (and encrypted: Noise's nonces are the queue's order) under core_lock into the client's queue, and
+ * its own thread writes it out without any lock.  A link that takes nothing for OUT_STALL_S or lets OUT_MAX pile up is
+ * shut down; its reader cleans up, as before.  mu is a leaf: taken under core_lock or alone, never over a write. */
+#define OUT_MAX (1 << 20)               /* 32 s of the voice assistant's audio (16 kHz s16); a wake word's replay is 5 s */
+#define OUT_STALL_S 15                  /* the writer's SO_SNDTIMEO, main.c's 5 s before: blocking nobody now, a link
+                                         * rides out the reporter's Wi-Fi stalls (10 s) rather than Home Assistant
+                                         * setting it up anew over the same weak Wi-Fi */
+#define OUT_KEEP (64 << 10)             /* the buffer's size once it emptied again */
+#define OUT_DRAIN_MS 2000               /* what a link that ends still gets to send: a DisconnectResponse, a refusal */
+struct outq {
+    pthread_mutex_t mu; pthread_cond_t cv, ended;       /* cv: the writer waits; ended: out_close waits (monotonic) */
+    unsigned char *buf; size_t head, tail, cap;         /* mu: the bytes [head, tail) wait */
+    int fd, closing, dead, done; long long close_at;    /* mu */
+    pthread_t thr;
+};
+
+static long long now_ms(void);
+
+static void *out_thread(void *arg)
+{
+    struct outq *q = arg; unsigned char chunk[32 << 10];
+    for (;;) {
+        pthread_mutex_lock(&q->mu);
+        while (!q->dead && !q->closing && q->head == q->tail) pthread_cond_wait(&q->cv, &q->mu);
+        size_t k = q->dead || (q->closing && now_ms() >= q->close_at) ? 0 : q->tail - q->head;
+        if (k > sizeof chunk) k = sizeof chunk;
+        if (k) {                                        /* copied out: put() may move or grow the buffer meanwhile */
+            memcpy(chunk, q->buf + q->head, k); q->head += k;
+            if (q->head == q->tail) {
+                q->head = q->tail = 0;
+                if (q->cap > OUT_KEEP) { unsigned char *nb = realloc(q->buf, OUT_KEEP); if (nb) { q->buf = nb; q->cap = OUT_KEEP; } }
+            }
+        }
+        pthread_mutex_unlock(&q->mu);
+        if (!k) break;
+        if (write2(q->fd, chunk, k, NULL, 0) < 0) {
+            int e = errno;
+            pthread_mutex_lock(&q->mu); int was = q->dead; q->dead = 1; pthread_mutex_unlock(&q->mu);
+            if (!was && (e == EAGAIN || e == EWOULDBLOCK)) fprintf(stderr, "esphome: a client took nothing for %d s, link closed\n", OUT_STALL_S);
+            shutdown(q->fd, SHUT_RDWR);                 /* its reader cleans up */
+            break;
+        }
+    }
+    pthread_mutex_lock(&q->mu); q->done = 1; pthread_cond_signal(&q->ended); pthread_mutex_unlock(&q->mu);
+    return NULL;
+}
+
+static struct outq *out_open(int fd)
+{
+    struct outq *q = calloc(1, sizeof *q);
+    if (!q) return NULL;
+    q->fd = fd; pthread_mutex_init(&q->mu, NULL); pthread_cond_init(&q->cv, NULL);
+    { pthread_condattr_t ca; pthread_condattr_init(&ca); pthread_condattr_setclock(&ca, CLOCK_MONOTONIC); pthread_cond_init(&q->ended, &ca); pthread_condattr_destroy(&ca); }
+    if (pthread_create(&q->thr, NULL, out_thread, q)) { pthread_mutex_destroy(&q->mu); pthread_cond_destroy(&q->cv); pthread_cond_destroy(&q->ended); free(q); return NULL; }
+    return q;
+}
+
+/* no lock held: what is queued goes out within OUT_DRAIN_MS, then the writer ends.  A write still under way then (a peer
+ * that acknowledges a little at a time never trips SO_SNDTIMEO) is cut by shutdown, so serve() returns within that time
+ * and its caller closes the socket */
+static void out_close(struct outq *q)
+{
+    pthread_mutex_lock(&q->mu);
+    q->closing = 1; q->close_at = now_ms() + OUT_DRAIN_MS; pthread_cond_signal(&q->cv);
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    t.tv_sec += OUT_DRAIN_MS / 1000; t.tv_nsec += OUT_DRAIN_MS % 1000 * 1000000L;
+    if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    while (!q->done && pthread_cond_timedwait(&q->ended, &q->mu, &t) != ETIMEDOUT) ;
+    if (!q->done) shutdown(q->fd, SHUT_RDWR);
+    pthread_mutex_unlock(&q->mu);
+    pthread_join(q->thr, NULL);
+    pthread_mutex_destroy(&q->mu); pthread_cond_destroy(&q->cv); pthread_cond_destroy(&q->ended); free(q->buf); free(q);
+}
+
+/* Header and message into the queue, whole or not at all: a message left out would break the stream (Noise's nonces,
+ * protobuf framing), so a queue that cannot take one closes the link.  Never waits */
+static int out_put(struct outq *q, const void *h, size_t hn, const void *d, size_t dn)
+{
+    size_t n = hn + dn, used; int was, dead;
+    pthread_mutex_lock(&q->mu);
+    was = dead = q->dead; used = q->tail - q->head;
+    if (!dead && used + n > OUT_MAX) dead = 2;
+    if (!dead && q->tail + n > q->cap && q->head) { memmove(q->buf, q->buf + q->head, used); q->head = 0; q->tail = used; }
+    if (!dead && q->tail + n > q->cap) {
+        size_t cap = q->cap ? q->cap : OUT_KEEP;
+        while (cap < q->tail + n) cap *= 2;
+        if (cap > OUT_MAX) cap = OUT_MAX;               /* tail + n <= OUT_MAX: used + n is, and tail == used here */
+        unsigned char *nb = realloc(q->buf, cap);
+        if (nb) { q->buf = nb; q->cap = cap; } else dead = 3;
+    }
+    if (!dead) { memcpy(q->buf + q->tail, h, hn); if (dn) memcpy(q->buf + q->tail + hn, d, dn); q->tail += n; pthread_cond_signal(&q->cv); }
+    q->dead = dead;
+    pthread_mutex_unlock(&q->mu);
+    if (dead && !was) {
+        fprintf(stderr, "esphome: %s, link closed\n", dead == 2 ? "a client takes too little (1 MB waits for it)" : "out of memory for a client's messages");
+        shutdown(q->fd, SHUT_RDWR);                     /* its reader cleans up */
+    }
+    return dead ? -1 : 0;
+}
+
 /* Noise frame: 0x01, big-endian length, then a handshake message or ciphertext */
-static int write_frame(int fd, const void *data, size_t len)
+static int write_frame(struct outq *q, const void *data, size_t len)
 {
     unsigned char h[3] = { 1, len >> 8, len & 0xff };
-    return len > 0xffff || write2(fd, h, 3, data, len) < 0 ? -1 : 0;
+    return len > 0xffff ? -1 : out_put(q, h, 3, data, len);
 }
 
 /* lock held */
 static void send_to(int fd, unsigned type, const struct pb *b)
 {
-    unsigned char h[12]; struct pb hb = { h, 0, sizeof h, 0 }; size_t n = b ? b->n : 0; int c = client_of(fd), rc;
-    if (fd < 0) return;
+    unsigned char h[12]; struct pb hb = { h, 0, sizeof h, 0 }; size_t n = b ? b->n : 0; int c = client_of(fd);
+    if (c < 0 || !clients[c].out) return;               /* gone (its reader took it out) */
     if (b && b->over) { fprintf(stderr, "esphome: message %u did not fit its buffer (%zu bytes), not sent\n", type, b->cap); return; }
-    if (c >= 0 && clients[c].enc) {                     /* inside: big-endian type and length, then the message */
+    if (clients[c].enc) {                               /* inside: big-endian type and length, then the message */
         static unsigned char pt[4 + 8192], ct[sizeof pt + NOISE_TAG];
         if (4 + n > sizeof pt) { fprintf(stderr, "esphome: message %u too long (%zu)\n", type, n); return; }
         pt[0] = type >> 8; pt[1] = type; pt[2] = n >> 8; pt[3] = n;
         if (n) memcpy(pt + 4, b->p, n);
-        rc = write_frame(fd, ct, noise_encrypt(&clients[c].tx, pt, 4 + n, ct));
+        write_frame(clients[c].out, ct, noise_encrypt(&clients[c].tx, pt, 4 + n, ct));
     } else {
         pb_raw(&hb, "", 1); pb_varint(&hb, n); pb_varint(&hb, type);
-        rc = write2(fd, h, hb.n, n ? b->p : NULL, n);
+        out_put(clients[c].out, h, hb.n, n ? b->p : NULL, n);
     }
-    if (rc < 0) shutdown(fd, SHUT_RDWR);                /* its reader cleans up */
 }
 
 static void send_msg(unsigned type, const struct pb *b) { send_to(reply_fd, type, b); }          /* answer to a request */
@@ -2330,8 +2436,11 @@ static long read_frame(int fd, unsigned char *buf)
 }
 
 /* Client hello (ignored), handshake message 1, our server hello and message 2.  With a key only that key gets through;
- * without one only the all-zero PSK, which is what Home Assistant uses to set the key.  0 = encrypted from here on. */
-static int noise_handshake(int fd, int slot, unsigned char *buf)
+ * without one only the all-zero PSK, which is what Home Assistant uses to set the key.  0 = encrypted from here on.
+ * The hello and a refusal are queued without core_lock: until the handshake every flag of the slot is 0, so no other
+ * thread queues to this link yet (send_to's callers go by them).  A message to a link before its handshake would have to
+ * change that.  Message 2 goes under the lock with enc set. */
+static int noise_handshake(int fd, struct outq *q, int slot, unsigned char *buf)
 {
     static const uint8_t zero[32]; uint8_t psk[32], payload[64], out[32 + NOISE_TAG + 1]; unsigned char pre;
     struct noise_hs hs; struct noise_cs tx, rx; char hello[160]; int keyed; long n;
@@ -2341,11 +2450,11 @@ static int noise_handshake(int fd, int slot, unsigned char *buf)
     pthread_mutex_unlock(&core_lock);
     size_t hl = 1 + snprintf(hello + 1, sizeof hello - 1, "%s%c%s", node_name(), 0, mac_plain()) + 1;
     hello[0] = 1;                                       /* chosen protocol: Noise */
-    if (write_frame(fd, hello, hl) < 0) return -1;
+    if (write_frame(q, hello, hl) < 0) return -1;
     noise_nn_responder_init(&hs, "NoiseAPIInit\0\0", 14);
     if (n - 1 > 32 + NOISE_TAG + (long)sizeof payload || noise_nn_read_msg1(&hs, psk, buf + 1, n - 1, payload) < 0) {
         static const char fail[] = "\x01Handshake MAC failure";           /* what the client turns into "invalid key" */
-        write_frame(fd, fail, sizeof fail - 1);
+        write_frame(q, fail, sizeof fail - 1);
         fprintf(stderr, "encryption: handshake with the wrong key (%s)\n", keyed ? "not the device key" : "no key set yet, expected the zero PSK");
         memset(psk, 0, sizeof psk);
         return -1;
@@ -2355,7 +2464,7 @@ static int noise_handshake(int fd, int slot, unsigned char *buf)
     size_t ml = noise_nn_write_msg2(&hs, NULL, 0, out + 1, &tx, &rx);
     pthread_mutex_lock(&core_lock);
     clients[slot].tx = tx; clients[slot].rx = rx; clients[slot].enc = 1; clients[slot].keyed = keyed;
-    int rc = write_frame(fd, out, ml + 1);              /* under the lock: no state may overtake it */
+    int rc = write_frame(q, out, ml + 1);               /* under the lock: no state may overtake it */
     pthread_mutex_unlock(&core_lock);
     memset(&tx, 0, sizeof tx); memset(&rx, 0, sizeof rx);
     return rc;
@@ -2364,7 +2473,9 @@ static int noise_handshake(int fd, int slot, unsigned char *buf)
 static void serve(int fd)
 {
     unsigned char *buf = malloc(1 << 16), *pt = malloc(1 << 16), pre; uint32_t len, type, cap = 1 << 16; int slot = -1, n = 0, enc = 0;
-    if (!buf || !pt) { free(buf); free(pt); return; }
+    struct outq *q = buf && pt ? out_open(fd) : NULL;
+    if (!q) { free(buf); free(pt); fprintf(stderr, "client refused: out of memory\n"); return; }
+    { struct timeval tv = { OUT_STALL_S, 0 }; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); }
     pthread_mutex_lock(&core_lock);
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
@@ -2374,19 +2485,20 @@ static void serve(int fd)
                                        update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
-    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; if (!n) core_link(1, 0); }
+    if (slot >= 0) { clients[slot].fd = fd; clients[slot].out = q; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; if (!n) core_link(1, 0); }
     int keyed = have_key;
     pthread_mutex_unlock(&core_lock);
-    if (slot < 0) { fprintf(stderr, "client refused: %d connections already\n", MAX_CLIENTS); free(buf); free(pt); return; }
+    if (slot < 0) { fprintf(stderr, "client refused: %d connections already\n", MAX_CLIENTS); out_close(q); free(buf); free(pt); return; }
     reply_fd = fd;
 
     if (read_full(fd, &pre, 1) != 1) goto done;
     if (pre == 1) {
-        if (noise_handshake(fd, slot, buf)) goto done;
+        if (noise_handshake(fd, q, slot, buf)) goto done;
         enc = 1;
-    } else if (keyed) {                                 /* the client sees 0x01 and reports "requires encryption" */
+    } else if (keyed) {                                 /* the client sees 0x01 and reports "requires encryption"
+                                                         * (no lock: nothing else queues here yet, noise_handshake) */
         fprintf(stderr, "encryption: plaintext connection refused, the device has a key\n");
-        write_frame(fd, "", 0);
+        write_frame(q, "", 0);
         goto done;
     }
     fprintf(stderr, "client connected (%d, %s)\n", n + 1, enc ? (keyed ? "encrypted" : "zero-PSK, to set the key") : "plaintext");
@@ -2413,7 +2525,7 @@ static void serve(int fd)
 done:
 
     pthread_mutex_lock(&core_lock);
-    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; n = 0;
+    clients[slot].fd = -1; clients[slot].out = NULL; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; n = 0;
     ble_update();
     if (!ble_subscribers()) {                           /* nobody left to use them */
         int users = 0;
@@ -2426,6 +2538,7 @@ done:
     if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
+    out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
     free(buf); free(pt);
     fprintf(stderr, "client disconnected (%d left)\n", n);
 }

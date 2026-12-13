@@ -5046,8 +5046,9 @@ int main(int argc, char **argv)
         int c = net_accept_kept(&ls, core_port, proto->id);        /* never ends the loop (netio.h, issue #241) */
         if (c < 0) continue;
         if (atomic_load(&quit)) { close(c); break; }                /* the capture ended while accept() waited */
-        /* A link that went away must not hold a client slot (or core_lock, in a blocked write) for ever:
-         * writes give up after 5 s, keepalive notices a dead peer within ~25 s.  Both make serve() return.  Keepalive
+        /* A link that went away must not hold a client slot (or core_lock, in Wyoming's blocked write) for ever:
+         * writes give up after 5 s (ESPHome's own writer threads after 15 s: proto_esphome.c OUT_STALL_S, issue
+         * #358), keepalive notices a dead peer within ~25 s.  Both make serve() return.  Keepalive
          * only probes while nothing waits for an acknowledgement, though; with a state update unacknowledged the
          * kernel retransmits for some 15 min (tcp_retries2): the user timeout ends that after 60 s.  A link over an
          * address the Echo no longer has is closed at once (netaddr.c). */

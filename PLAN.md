@@ -791,6 +791,18 @@ Run in this order. Each step says what it proves.
       the page's warning on every page (app.js `keyCallout`) and `clockCallout`'s reason.  README asks for 2026.8;
       GUIDE "The encryption key" has the manual key.  `fake_ha_esphome_timers.py`: a link that never subscribed does
       not count, HA's does, gone once keyed.
+      A link that stops reading (2026-12-13, issue #358; reporter's three Echos on weak Wi-Fi: 59, 13 and 0 capture
+      stalls of 1 s or more in a boot): every message was written under `core_lock`, each write up to SO_SNDTIMEO's 5 s,
+      so a peer that took nothing stalled the capture (`a block took 10003 ms`, micAsr status 112), the other clients and
+      Home Assistant's reconnect, whose `VoiceAssistantConfigurationResponse` (5 s) timed out; HA 2026.12's
+      `assist_satellite.async_added_to_hass` catches `TimeoutError` only, not aioesphomeapi's `TimeoutAPIError`, so the
+      link stayed up without a satellite until it dropped.  Now `send_to` frames (and encrypts) into the client's queue
+      (`struct outq`, `out_put`: whole messages or the link closed, 1 MB at most) and a writer thread per link writes it
+      without a lock; SO_SNDTIMEO 15 s on ESPHome links (`OUT_STALL_S`), a link closing still sends 2 s of what waits.
+      `fake_ha_esphome_address.py`: a client with a 4 kB receive window asks for the entity list 2000 times and reads
+      nothing; before: HA's `device_info` 5.01 s, `a block took`; after: 0.00 s, none, that link closed at 1 MB.
+      SO_SNDTIMEO ends only a write that made no progress: a peer that takes a little at a time is closed only once 1 MB waits for it.
+      A thread more per link (4 links at most).  Wyoming still writes under the lock (one client).  Not on a device yet.
       Found on the way: every push update left one more `lockdown.sh watch` running (18 on the device; `main.sh firewall` re-runs
       by exec without stopping the old one), and the satellite's one-shot `lockdown.sh` rebuilt the chain concurrently with the
       watcher (duplicate rules seen). Now `main.sh firewall` kills earlier watchers first and the satellite runs

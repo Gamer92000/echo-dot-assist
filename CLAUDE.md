@@ -67,7 +67,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                                    #   (HASSMIC_FAKE_AMBTEMP: a stand-in atsd, HASSMIC_AMBTEMP_TIMES), the
                                                    #   audio jack (HASSMIC_FAKE_JACK: a stand-in switch)
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
-.venv/bin/python tests/fake_ha_esphome_address.py  #   a new address: links closed, mDNS announced again
+.venv/bin/python tests/fake_ha_esphome_address.py  #   a link that reads nothing stalls only itself, a new address: links
+                                                   #   closed, mDNS announced again
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
 .venv/bin/python tests/fake_radio.py          # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge
                                              # (build/rcpbridge-host) before a stand-in RCP (tests/fake_rcp.py), a
@@ -510,7 +511,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   end of audio only (`stop()`'s `start = false` is an abort to HA).  The VAD: `afemeta.c` decodes the front end's
   record in the lowest bit of every 128 micAsr samples (version 3.3; clock, RMS, playback, mute, DNN VAD 2 bits;
   docs/re-vad.md), `main.c` `ring_speech` reads it from the ring (phase found again after lost samples); none on the
-  PC or where a HAL drops the bits (then level only). `core_lock` guards state and client socket writes; `core.h`
+  PC or where a HAL drops the bits (then level only). `core_lock` guards state and client socket writes (Wyoming's; ESPHome's messages from `send_to` are queued under it and written by each link's own thread, `struct outq`, issue #358: never a write under the lock; the handshake's hello and refusals are queued without it, `noise_handshake`); `core.h`
   documents per function whether the lock is held.
 - **Protocols (`struct proto` in `core.h`)**: `proto_esphome.c` (ESPHome native API incl. Noise encryption provisioned
   by HA, voice assistant, media player, timers, settings entities, Bluetooth proxy messages, API 1.15's device
