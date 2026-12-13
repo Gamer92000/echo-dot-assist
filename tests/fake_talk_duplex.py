@@ -4018,6 +4018,7 @@ async def verified_arbitration_with_repeated_wake():
     keyword = os.path.join(first.state, "keyword")
     first.env["HASSMIC_FAKE_WAKE_CALLBACK"] = keyword
     first.env["HASSMIC_FAKE_AFE"] = "150:10000:100"
+    first.env["HASSMIC_ARB_RIVALS"] = "0"  # Wait for the peer after the two rounds where it stays silent.
     with open(os.path.join(first.state, "config"), "w") as f:
         f.write("arbitration_window_auto=off\narbitration_window=1000\nstop_ends_listening=on\n")
     try:
