@@ -113,7 +113,7 @@ by side to copy settings and wake words between them, the log. A press of the ac
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
   USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
   about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
-  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only firebreak's cache, under 1 GB
+  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only gamer-firebreak's cache, under 1 GB
   ([its page](devices/cannoli/README.md#what-you-need)), and an Echo 4 about 4 GB for laser-os-builder's inputs and
   image ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
   the session's own disk is RAM: keep the repository on a drive.

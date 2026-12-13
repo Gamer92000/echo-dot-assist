@@ -1,16 +1,16 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: firebreak's command rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
 Assistant. Voice is not tried on a Dot 4 yet. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
 motion's module links against the kernel's own CRCs.
 
-It is installed the way the [Echo Dot 5](../cannoli/README.md) is: you solder three wires and run firebreak,
+It is installed the way the [Echo Dot 5](../cannoli/README.md) is: you solder three wires and run gamer-firebreak,
 which builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a file of
 about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS with TWRP and this port on
-it**: firebreak makes the rooted system image on your computer from Amazon's stock one and bakes the layer in.
+it**: gamer-firebreak makes the rooted system image on your computer from Amazon's stock one and bakes the layer in.
 Without `--overlay` the Dot is plain rooted stock. Why the Dot 5's route fits the Dot 4 is at the end of this
 page: [the boot chain](#reference-the-boot-chain).
 
@@ -33,12 +33,12 @@ page: [the boot chain](#reference-the-boot-chain).
 
 ## Read this first
 
-- **This port and firebreak's whole route have run on one Echo Dot 4**: `stock`, and then `unlock` with the layer
+- **This port and gamer-firebreak's whole route have run on one Echo Dot 4**: `stock`, and then `unlock` with the layer
   from that stock Dot, in one run. That is one Echo ([what has and what has not][firebreak-guide]), and its run took
   the recovery from a build on that computer: the recovery's download is not published yet, and a run without that
   build stops there, before the Echo is touched. Keep the wires on and expect to run a command again; read
-  [firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
-  believe firebreak.
+  [gamer-firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
+  believe gamer-firebreak.
 - **`TM91`, one of the six USB pads, carries 12 V.** Tape over it before soldering anything else
   ([step 1](#1-open-the-dot-and-wire-usb)).
 - **The older the Echo's firmware, the likelier the unlock works.** Every unlock uses a hole in Amazon's
@@ -50,10 +50,10 @@ page: [the boot chain](#reference-the-boot-chain).
 - **Do not use TWRP's generic wipe, format or ZIP-install menus** on this Dot's NAND: only the commands this
   route uses.
 - **Keep the wires soldered.** They are the only way back if both system slots are ever broken
-  ([why](#reference-the-boot-chain)). firebreak also keeps a backup of slot A, slot B and the boot metadata
+  ([why](#reference-the-boot-chain)). gamer-firebreak also keeps a backup of slot A, slot B and the boot metadata
   on the PC, under `~/.local/share/firebreak-backups/` on Linux.
 - A Dot on a build older than 8349 needs **no one-way step**: every Brownie build ships the same bootloader, U-Boot and
-  TEE, so firebreak asks for none, and the install brings the Dot to 8349
+  TEE, so gamer-firebreak asks for none, and the install brings the Dot to 8349
   ([details](#a-dot-on-firmware-older-than-8349)).
 
 ## What you need
@@ -63,17 +63,17 @@ Besides the [general requirements](../../README.md#requirements) of the project:
 - A screwdriver for the case (the Dot 4 is held by screws under its base's rubber foot; a T8 Torx on the
   Dot 5), a spudger, a fine-tip soldering iron, flux, thin wire (26–30 AWG), and a USB cable to sacrifice or a
   USB breakout board: only its data and ground wires are used
-- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, or Windows with firebreak run natively
-  ([firebreak's guide][firebreak-guide])
+- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, or Windows with gamer-firebreak run natively
+  ([gamer-firebreak's guide][firebreak-guide])
 
-### firebreak
+### gamer-firebreak
 
-firebreak runs from its checkout: the `firebreak` on PyPI has no brownie yet, whatever its "outdated" notice
+gamer-firebreak runs from its checkout: the official `firebreak` on PyPI has no brownie yet, whatever its "outdated" notice
 says. Set it up once:
 
 ```sh
-git clone https://github.com/Gamer92000/firebreak
-cd firebreak
+git clone https://github.com/Gamer92000/gamer-firebreak
+cd gamer-firebreak
 uv sync
 sudo install -m 644 contrib/73-brownie.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -81,14 +81,14 @@ sudo usermod -aG plugdev,dialout "$USER"
 ```
 
 Log out and back in if your account was added to either group. The udev rules let your account reach the Echo's
-boot loader in the second after power-on, the loader firebreak starts in the Echo's RAM, and the Dot's adb, in TWRP
+boot loader in the second after power-on, the loader gamer-firebreak starts in the Echo's RAM, and the Dot's adb, in TWRP
 and in rooted Fire OS.
 
 ### The layer
 
 This port's **layer** is the file `hassmic-brownie-overlay.zip`, in every release of this repository beside
-`hassmic-brownie.bundle`. It is this port as firebreak installs it: everything an update of this port would put
-on the Dot, in the form firebreak bakes into the system image while it makes it. Take it from the newest
+`hassmic-brownie.bundle`. It is this port as gamer-firebreak installs it: everything an update of this port would put
+on the Dot, in the form gamer-firebreak bakes into the system image while it makes it. Take it from the newest
 release, beta or not:
 
 ```sh
@@ -100,7 +100,7 @@ xargs curl -LO
 
 GitHub lists the newest release first, betas included; by hand, it is the top one on the
 [releases page][releases]. Note where you put it: [step 3 of the install](#3-unlock-and-install) takes its path.
-Leave the file as it is: firebreak reads it the moment the command starts, and stops before the Echo is touched
+Leave the file as it is: gamer-firebreak reads it the moment the command starts, and stops before the Echo is touched
 if it is missing or is not a layer.
 
 ## Install
@@ -126,7 +126,7 @@ one of its three pads, carries 12 V. Tape over it before you solder anything.** 
 | D− | `TM49`, the middle pad of the right column | white |
 | D+ | `TM48`, the bottom pad of the right column | green |
 
-These are the pads an Echo Dot 4 answered on: firebreak's own listener caught its boot loader through them, and
+These are the pads an Echo Dot 4 answered on: gamer-firebreak's own listener caught its boot loader through them, and
 that Echo was rooted that way. Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints,
 route the wires out under the foot, put the screws back in, stick the foot loosely back on, and plug the USB end
 into the PC.
@@ -139,23 +139,23 @@ starts with unplugging it anyway. If another device is on adb (a phone counts), 
 
 ### 3. Unlock and install
 
-The Dot keeps two system slots: A runs Fire OS, B holds the recovery this install puts there. In the firebreak
+The Dot keeps two system slots: A runs Fire OS, B holds the recovery this install puts there. In the gamer-firebreak
 checkout, with the path of the layer from [The layer](#the-layer):
 
 ```sh
-cd firebreak
+cd gamer-firebreak
 uv run firebreak unlock --device brownie --overlay ~/Downloads/hassmic-brownie-overlay.zip
 ```
 
 What you do, and what it does, in order. It is the Dot 5's sequence, and it has run on a Dot 4 as written here; where
-firebreak's words differ from these, believe them:
+gamer-firebreak's words differ from these, believe them:
 
-1. **"Type yes to continue"**: firebreak has checked the layer and Amazon's pinned 8349 update, and asks before
+1. **"Type yes to continue"**: gamer-firebreak has checked the layer and Amazon's pinned 8349 update, and asks before
    the first write. Answer `yes`.
 2. **The first power cycle.** At *Disconnect the Echo's power, wait 5 s, then press Enter*: unplug the Dot's power
    cable, wait 5 s, press Enter, and at *connect the Echo's power now* plug it back in. The boot loader answers
    on USB for under a second after power-on, so it only works in that order; if it says *did not answer*, cut the
-   power and connect it again. firebreak then starts its `access` loader in the Dot's RAM.
+   power and connect it again. gamer-firebreak then starts its `access` loader in the Dot's RAM.
 3. **The second power cycle**, the same way: it starts the loader that keeps slot A the slot to boot, and through
    that loader it writes TWRP to slot B.
 4. **The third power cycle**, the same way: it starts the loader that selects slot B and has the Dot start its own
@@ -163,16 +163,16 @@ firebreak's words differ from these, believe them:
    TWRP's orange** once TWRP is up.
 5. **The backup and the image.** It backs up slot A, slot B and the boot metadata to the PC, patches the SELinux
    policy in the recovery's memory, and builds the rooted system image **on the computer**: Amazon's stock image
-   with firebreak's edits and this port's files and policy rules from the layer baked in. The Dot's own kernel
+   with gamer-firebreak's edits and this port's files and policy rules from the layer baked in. The Dot's own kernel
    reads every file it changed back before anything is written.
 6. **The writes.** The image, the stock boot image and the rooted boot loader go to slot A, each read back and
    compared.
-7. **The fourth power cycle**, the same way: it selects slot A, and the Dot reboots into the new system. firebreak
+7. **The fourth power cycle**, the same way: it selects slot A, and the Dot reboots into the new system. gamer-firebreak
    waits for its adb; a first boot after a new image is slow. When adb answers it checks the Dot and says it is
    rooted.
 
 The Dot then runs this port on rooted stock Fire OS with TWRP in slot B. No button is pressed at any point:
-firebreak catches the boot loader in the second after power-on. A run that stops is resumed by running the same
+gamer-firebreak catches the boot loader in the second after power-on. A run that stops is resumed by running the same
 command again; it carries on from wherever the Dot is, and from TWRP it makes the image again and writes slot A
 again. A Dot on another build is brought to 8349 by these writes and asked for nothing more
 ([below](#a-dot-on-firmware-older-than-8349)).
@@ -200,7 +200,7 @@ DEVICE=brownie scripts/bundle.sh secrets/update.key "$(DEVICE=brownie make -s ve
 scripts/overlay.py pack build/brownie/hassmic.bundle hassmic-brownie-mine.zip
 ```
 
-**What a layer may do.** firebreak bakes what the manifest names into the image and runs a mirror script on the
+**What a layer may do.** gamer-firebreak bakes what the manifest names into the image and runs a mirror script on the
 computer it runs on. Take a layer from a release you trust, as you take the bundle.
 
 ## After the install
@@ -211,7 +211,7 @@ pointer to this README. Set the Dot up from your phone as the other models' page
 way, joined Wi-Fi and was taken on by Home Assistant.
 
 **Volume Up, held from before the power goes on, enters the recovery in slot B.** The rooted boot loader
-firebreak writes to the Dot carries a button hook, and it has started TWRP on an Echo Dot 4 that way. TWRP has no
+gamer-firebreak writes to the Dot carries a button hook, and it has started TWRP on an Echo Dot 4 that way. TWRP has no
 screen and says it is up on the light ring, which fills in TWRP's orange; Fire OS takes the ring back at its next
 start. A restart out of that TWRP, with the button up, boots rooted Fire OS again. The Echo's USB loader over the
 pads is the other way in, as it was for the install.
@@ -230,7 +230,7 @@ unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as 
 ## Going back to stock
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak stock --device brownie
 ```
 
@@ -245,23 +245,23 @@ nothing to start them. It ran on one Echo Dot 4, which had this port on it, and 
 
 Nothing is asked of a Dot on an older build. Every Brownie build ships the same bootloader, U-Boot and TEE, so
 the route has no upgrade step, and the install's writes bring the Dot to 8349 as an Amazon update would. The Echo
-Dot 4 that firebreak's route ran on came on 8149; its TEE volumes, left as they were, were not read.
+Dot 4 that gamer-firebreak's route ran on came on 8149; its TEE volumes, left as they were, were not read.
 
 ### The layer is refused
 
-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did not finish or
-is not the layer), *no overlay.json*, or *the layer is not one firebreak can read*. Download it again from
+gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did not finish or
+is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*. Download it again from
 [the releases][releases]. A layer of another model (`hassmic-cannoli-overlay.zip`) carries the Dot 5's files and
 rules: take the one named `brownie`. A layer that is read but does not fit the image, *the image already has …*
-for a file of the stock image it would replace, is one made for another image or another firebreak: use the layer
+for a file of the stock image it would replace, is one made for another image or another gamer-firebreak: use the layer
 of the release you took the rest from.
 
 ### The image does not fit its volume
 
-The stock `system_a` volume holds 124,944,384 bytes, and the stock image all of it. firebreak's rooted image
+The stock `system_a` volume holds 124,944,384 bytes, and the stock image all of it. gamer-firebreak's rooted image
 without a port is 114,307,072 bytes. With this port's files baked in it is 118,775,808 bytes, measured on the PC
 with no Dot involved and before the port's few policy rules are added: 6,168,576 bytes to spare. Should a later
-port outgrow it, firebreak stops with *Repacked system image exceeds its UBI volume* before anything is written,
+port outgrow it, gamer-firebreak stops with *Repacked system image exceeds its UBI volume* before anything is written,
 and no layer is to be had for that port until it is smaller.
 
 ### The Dot is rooted already
@@ -277,7 +277,7 @@ writes slot A again and goes on.
 
 Run the command again: it starts the recovery itself when the Echo is not in TWRP. What it asks of the Dot for
 that is good for one boot, so a Dot that misses TWRP is in its own system again at its next restart. A TWRP that
-firebreak entered over the pads leaves slot B the slot to boot, so a restart out of it brings up slot B's stock
+gamer-firebreak entered over the pads leaves slot B the slot to boot, so a restart out of it brings up slot B's stock
 system, not rooted Fire OS: run the command again, which ends by selecting slot A. A restart out of the TWRP that
 Volume Up started brings up rooted Fire OS.
 
@@ -306,13 +306,13 @@ untried on a Dot 4:
 
 ## What a Dot 4 showed
 
-One Echo Dot 4, on Fire OS 8149 as it came. Its boot loader was reached through the pads of step 1, firebreak's
+One Echo Dot 4, on Fire OS 8149 as it came. Its boot loader was reached through the pads of step 1, gamer-firebreak's
 route rooted it, `stock` put it back, and the whole command rooted it again from stock with the layer. This is what
 it read, in that recovery, in the rooted Fire OS it booted into, and over adb since:
 
 | Read off the Echo | What it says |
 |---|---|
-| The board | DVT/PVT: its device tree is `Amazon Brownie DVT/PVT`, `amzn,brownie-mt8512-nand-dvt` and `-pvt`, which firebreak's recovery boots; `brownie-mt8512-nand-mp` is another board's tree |
+| The board | DVT/PVT: its device tree is `Amazon Brownie DVT/PVT`, `amzn,brownie-mt8512-nand-dvt` and `-pvt`, which gamer-firebreak's recovery boots; `brownie-mt8512-nand-mp` is another board's tree |
 | Fire OS | `NS6575/8349N`, `ro.product.model` `AEOBN`, on the Echo that came on 8149, with the OTA's `4.9.77+` kernel; adb as root, no key, SELinux enforcing |
 | The amplifier | a TAS5805M at `2c`; the mixer's `Master TAS5805m Playback Volume A` reads 110, stock's value; no MAX98396 node in its tree |
 | The light ring | an LP5036 at `31`: `lp5036:ledmod_0` to `lp5036:ledmod_11`, each with `red`, `green`, `blue`, `brightness`, `trigger` and `color` |
@@ -321,27 +321,27 @@ it read, in that recovery, in the rooted Fire OS it booted into, and over adb si
 | The buttons | `gpio-keys`: volume up, volume down and the action button (`KEY_HELP`); `gpio-privacy-state` and `gpio-privacy-button` for the mute switch |
 | Wi-Fi and Bluetooth | `wlan_mt76x3_sdio` and `btmtksdio` loaded; `/dev/stpbt`; `/system/bin/btmanagerd` |
 | Storage | `/proc/mtd`: `brhgptlk_0..3`, 256 KiB each, with `reserve_0..2` between them, then `ubi0` of `0x1fac0000`, in erase blocks of `0x40000`. Thirteen UBI volumes: `system` `0x7728000` each, `boot` `0xc1c000`, `uboot` `0xf8000` |
-| USB | the boot loader `0e8d:2000` after power-on, and not for long; the loader firebreak starts in the RAM `1949:02b0`; TWRP `18d1:d001`; rooted Fire OS `1949:02b8` |
+| USB | the boot loader `0e8d:2000` after power-on, and not for long; the loader gamer-firebreak starts in the RAM `1949:02b0`; TWRP `18d1:d001`; rooted Fire OS `1949:02b8` |
 | What the port names | every path of [`board.c`](board.c) is there: the mute switch's state, `/dev/stpbt`, `/proc/idme/bt_mac_addr`, the wake word's manifest, the light sensor, the twelve `color` files, `/system/etc/led_mute_ring_config.json`, 70 earcon files, and the `DL6` and `UL5` PCM devices |
 | The port, put on by the command | from TWRP, `firebreak unlock --device brownie --overlay`: the image with the layer's files in it is 118,788,096 bytes; `system_a`, `boot_a` and `uboot_a` written, each read back; slot A selected through the USB loader |
 | The port's first boot | an OverlayFS on `/system` over `/data/hassmic-system`, with the ring's set in it, 2424 files; `hassmic` running in its own domain, `u:r:hassmic:s0`, SELinux enforcing, the plugins' launcher beside it and the firewall service up; Alexa's client stopped; the mixer up; `ledcontroller` up with the port's animations loaded; the settings page answering on 28931 as "Echo Dot 4 (brownie)" |
 | Back to stock | `firebreak stock --device brownie`: Amazon's 8349 back on both slots; the Echo came up in stock Fire OS |
-| The whole route, from stock | from that stock Echo, on 8349 now, `firebreak unlock --device brownie --overlay` in one run: TWRP to slot B through the boot loader's window, the backup, the image with the layer, slot A written and selected, rooted Fire OS with the port running; the recovery from a build on that computer, in firebreak's cache |
+| The whole route, from stock | from that stock Echo, on 8349 now, `firebreak unlock --device brownie --overlay` in one run: TWRP to slot B through the boot loader's window, the backup, the image with the layer, slot A written and selected, rooted Fire OS with the port running; the recovery from a build on that computer, in gamer-firebreak's cache |
 | Set up | from a phone over Bluetooth (Improv): the Dot joined Wi-Fi, Home Assistant took it on and set its encryption key, its clock and time zone came from Home Assistant, Music Assistant paired with it over Sendspin, and it joined the other Echos' arbitration network, each key confirmed by Home Assistant; `calibrated_lux` read 216 |
 
 What has run on that Echo, and what has not:
 
-- **firebreak's whole route and `stock`, through its commands.** `stock` brought the Echo back to Amazon's 8349, and
+- **gamer-firebreak's whole route and `stock`, through its commands.** `stock` brought the Echo back to Amazon's 8349, and
   `unlock --overlay` from that stock Echo rooted it again with the port on it, in one run. The recovery came from
-  firebreak's cache, a build on that computer, not from its download, which is not published yet. Then the port was
+  gamer-firebreak's cache, a build on that computer, not from its download, which is not published yet. Then the port was
   set up from a phone, taken on by Home Assistant and paired with Music Assistant.
-- **firebreak's command, with this port's layer, from TWRP.** Started with Volume Up held, the Echo in TWRP, the
+- **gamer-firebreak's command, with this port's layer, from TWRP.** Started with Volume Up held, the Echo in TWRP, the
   command found the backup the earlier run had made and validated it; the policy tool patched the policy in
-  recovery with firebreak's rules and then the layer's own four steps, dropping none; the image with the layer was
+  recovery with gamer-firebreak's rules and then the layer's own four steps, dropping none; the image with the layer was
   built on the computer; slot A was written and each volume read back; slot A was selected through the USB loader;
   and the Echo came up in rooted Fire OS with the port starting. A first run wrote slot A the same way and stopped
   at the power cycle: it listened for three minutes, and the Echo was not power-cycled.
-- **firebreak's route, a stage at a time, through firebreak's own functions.** Its boot loader took firebreak's
+- **gamer-firebreak's route, a stage at a time, through gamer-firebreak's own functions.** Its boot loader took gamer-firebreak's
   loaders over the pads; TWRP started from slot B and answered adb as root with no key; the backup ran; the policy
   tool and the UBI helper ran in that TWRP; the rooted image was built on the computer, and the Echo's kernel read
   every changed file of it back; slot A was written and read back; and the Echo booted rooted Fire OS.
@@ -358,19 +358,19 @@ and a key store), `uboot_a`/`uboot_b` with **U-Boot 2019.04** as a FIT verified 
 DVT/PVT one; `brownie-mt8512-nand-mp`, the tree this port was read from, is another board's, with nodes for the
 other LED drivers and the MAX98396. U-Boot's `fit_config_check_sig()` reads the `hashed-nodes` hint from the FIT
 being verified (CVE-2026-46728), so the route that roots the Dot 5 applies: Amazon's stock signature verifies over a
-patched U-Boot, and the Echo's bootloader started firebreak's resealed loaders. firebreak starts each of its loaders
+patched U-Boot, and the Echo's bootloader started gamer-firebreak's resealed loaders. gamer-firebreak starts each of its loaders
 in the Echo's RAM and writes the rooted one to `uboot_a` alone: nothing of the route goes to `uboot_b`. Both boot
 volumes are 12,697,600 bytes, so the Dot 4's recovery leaves out nano, bash, Python and MTP, which the Dot 5's
 carries: an adb shell in it has `sh` and toybox. The boot loader's USB loader needs no working system, so even a
 Dot with both slots broken answers on the pads again: keep the wires on.
 
-[firebreak]'s [guide for the Dot 4][firebreak-guide] tells the same story at full length;
-[twrp_device_amazon_brownie] builds the recovery firebreak downloads. The pinned firmware is
+[gamer-firebreak]'s [guide for the Dot 4][firebreak-guide] tells the same story at full length;
+[twrp_device_amazon_brownie] builds the recovery gamer-firebreak downloads. The pinned firmware is
 `update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin` (sha256 `8e928cc7…dacd59f5`,
 `device.conf`); unpacked, it sits under `firmware/brownie/` (git-ignored, never in the repository):
 `devices/README.md` and the Dot 5's page say how.
 
-[firebreak]: https://github.com/Gamer92000/firebreak
-[firebreak-guide]: https://github.com/Gamer92000/firebreak/blob/main/docs/brownie.md
+[gamer-firebreak]: https://github.com/Gamer92000/gamer-firebreak
+[firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/brownie.md
 [releases]: https://github.com/Gamer92000/echo-dot-assist/releases
 [twrp_device_amazon_brownie]: https://github.com/Gamer92000/twrp_device_amazon_brownie

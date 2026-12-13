@@ -45,7 +45,7 @@ Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this 
 and boot-root are only ever run by hand, as his XDA thread for the model says, never from an installer or a script.
 So the setup shows you the thread, waits, and checks the Echo afterwards.
 
-The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with `firebreak`
+The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
 ([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 4](../../devices/brownie/README.md),
 [Echo 4](../../devices/laser/README.md)): ask about it there.
 
