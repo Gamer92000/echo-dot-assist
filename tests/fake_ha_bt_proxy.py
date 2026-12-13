@@ -162,13 +162,23 @@ async def main(e):
     await proxy_works(cli, "on again")             # 3 of 3 free: the tag's slot was given back
 
     # ---- a device that asks for its own connection parameters gets them, and never ours
-    ctl.ask, ops, up = True, len(ctl.ops), []
-    try: await cli.bluetooth_device_connect(TAG, lambda c, m, err: up.append(c), timeout=5, feature_flags=FLAGS, address_type=0)
+    ctl.ask, ops, up, seq = True, len(ctl.ops), [], []
+    try: await cli.bluetooth_device_connect(TAG, lambda c, m, err: (up.append(c), seq.append(("link", c))), timeout=5, feature_flags=FLAGS, address_type=0)
     except Exception as x: up.append(x)
     check(up[:1] == [True], f"the tag connects again, asking for 30-50 ms itself: {up}")
     check(await until(lambda: updates(ops), 3) and updates(ops) == [(24, 40)], f"it gets what it asked for, nothing faster: {updates(ops)}")
     await asyncio.sleep(0.5)
     check(updates(ops) == [(24, 40)], f"and keeps it: {updates(ops)}")
+
+    # ---- issue #352: a link that ends is told ended before its slot is free, as ESPHome's proxy does (bleak_esphome
+    # takes a free list without an address it holds connected for a stale link: "Reconciling stale connection")
+    cli.subscribe_bluetooth_connections_free(lambda f, l, a: seq.append(("free", TAG in a)))
+    await sync(cli)
+    seq.clear()
+    await cli.bluetooth_device_disconnect(TAG)
+    freed = lambda: [i for i, x in enumerate(seq) if x == ("free", False)]
+    check(await until(lambda: ("link", False) in seq and freed(), 3), f"Home Assistant hears the link end and the slot free: {seq}")
+    check(seq.index(("link", False)) < freed()[0], f"the end first, then the slot: {seq}")
     await cli.disconnect()
 
 

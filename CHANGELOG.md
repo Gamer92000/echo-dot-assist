@@ -10,6 +10,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   time. Home Assistant then sometimes set up the Echo without its voice assistant, and the wake word did nothing until
   the next reconnect (`a client is linked, no voice assistant running`). Now each connection sends from a queue of its
   own: a stalled one waits alone, and rides out up to 15 s of Wi-Fi trouble instead of being dropped after 5 s.
+- **No more "Reconciling stale connection" warnings from the Bluetooth proxy** (issue #352). When a Bluetooth device
+  connected through the Echo (a SwitchBot lock, for one) disconnected, the Echo told Home Assistant the connection
+  slot was free before it said the device was gone, and Home Assistant logged a warning about a stale connection.
+  It now says it in the order ESPHome's own proxies do. Nothing worked differently: only the warning is gone.
 
 ## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
 
