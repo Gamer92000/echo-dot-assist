@@ -518,31 +518,90 @@ async def esphome_writer_resubscribe(shim, port, case, *, encrypted=False):
             conn = ha._get_connection()
             conn.send_message(SubscribeVoiceAssistantRequest(subscribe=False))
             assert await until(lambda: logged(log, "voice assistant: unsubscribed", secs=0))
-            if case == "competing":
-                peer, peer_starts, peer_audio = await stack.enter_async_context(esphome_voice(port=port, noise_psk=key))
-                proc.send_signal(signal.SIGUSR2)
-                assert await asyncio.wait_for(peer_starts.get(), 3) == 1
-                assert await until(lambda: len(peer_audio) > 25600)
-            conn.send_message(SubscribeVoiceAssistantRequest(subscribe=True))
             if case == "completed clean":
+                conn.send_message(SubscribeVoiceAssistantRequest(subscribe=True))
                 await sync(ha)
                 assert disconnected.empty() and starts.empty() and len(audio) == old_audio
                 proc.send_signal(signal.SIGUSR2)
                 assert await asyncio.wait_for(starts.get(), 3) == 1
             else:
                 try:
-                    assert await until(lambda: logged(log, "cannot reuse connection after unfinished request", secs=0))
+                    # Resume the writer without sending a replacement subscription.
+                    assert await until(lambda: logged(log, "unsubscribed, closing voice link with pending voice frames", secs=0))
                 finally:
                     hold.unlink()
-                await expect_voice_reset(disconnected, log, "cannot reuse connection after unfinished request")
-                assert starts.empty() and len(audio) == old_audio, "the replacement subscription received retired voice frames"
+                await expect_voice_reset(disconnected, log, "unsubscribed")
+                assert starts.empty() and len(audio) == old_audio, "the old link delivered voice after unsubscribe"
                 if case == "competing":
-                    before = len(peer_audio)
-                    await sync(peer)
-                    assert await until(lambda: len(peer_audio) > before), "closing the old link stopped the current subscriber"
+                    _, peer_starts, peer_audio = await stack.enter_async_context(esphome_voice(port=port, noise_psk=key))
+                    proc.send_signal(signal.SIGUSR2)
+                    assert await asyncio.wait_for(peer_starts.get(), 3) == 1
+                    assert await until(lambda: len(peer_audio) > 25600), "retiring the old link held voice"
 
     framing = "encrypted" if encrypted else "plaintext"
     print(f"ok   ESPHome writer: {framing} resubscription after {case}")
+
+
+async def esphome_management_backlog_after_voice(shim, port):
+    from aioesphomeapi.api_pb2 import HelloRequest, VoiceAssistantEventResponse
+    from google.protobuf.internal.encoder import _VarintBytes
+
+    def frame(kind, msg=None):
+        body = msg.SerializeToString() if msg is not None else b""
+        return b"\0" + _VarintBytes(len(body)) + _VarintBytes(kind) + body
+
+    async def varint(reader):
+        n = 0
+        for offset in range(0, 35, 7):
+            octet = (await reader.readexactly(1))[0]
+            n |= (octet & 127) << offset
+            if octet < 128: return n
+        raise ValueError("invalid ESPHome varint")
+
+    async def receive_frame(reader, expected, *, forbidden=None):
+        async with asyncio.timeout(5):
+            while True:
+                assert await reader.readexactly(1) == b"\0"
+                length, kind = await varint(reader), await varint(reader)
+                await reader.readexactly(length)
+                assert kind not in (5, forbidden)
+                if kind == expected: return
+
+    env = {"LD_PRELOAD": shim, "HASSMIC_TEST_ESPHOME_SMALL_BUFFER": "1"}
+    with echo("-w", "local", "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, _, log):
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sock.setblocking(False)
+            await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", port))
+            reader, writer = await asyncio.open_connection(sock=sock)
+            try:
+                writer.write(frame(1, HelloRequest(api_version_major=1, api_version_minor=13)))
+                await receive_frame(reader, 2)
+                subscribe = frame(89, SubscribeVoiceAssistantRequest(subscribe=True, flags=4))
+                writer.write(subscribe)
+                assert await until(lambda: logged(log, "voice assistant: subscribed", secs=0))
+                proc.send_signal(signal.SIGUSR2)
+                await receive_frame(reader, 90)
+                writer.write(frame(91) + frame(92, VoiceAssistantEventResponse(event_type=Ev.VOICE_ASSISTANT_RUN_START)))
+                await receive_frame(reader, 106)
+                writer.write(frame(92, VoiceAssistantEventResponse(event_type=Ev.VOICE_ASSISTANT_STT_VAD_END)) +
+                             frame(92, VoiceAssistantEventResponse(event_type=Ev.VOICE_ASSISTANT_RUN_END)) + frame(7))
+                await receive_frame(reader, 8)
+
+                after = os.path.getsize(log)
+                writer.transport.pause_reading()
+                writer.write(frame(11) * 48)  # ListEntitiesRequest: fill TCP with management frames only.
+                assert await until(lambda: logged(log, "test: ESPHome send buffer filled", secs=0, after=after))
+                writer.write(frame(89) + subscribe + frame(7))
+                assert await until(lambda: logged(log, "voice assistant: unsubscribed", secs=0))
+                writer.transport.resume_reading()
+                await receive_frame(reader, 8, forbidden=106)
+                proc.send_signal(signal.SIGUSR2)
+                await receive_frame(reader, 90)
+            finally:
+                writer.close()
+
+    print("ok   ESPHome writer: management backpressure preserves a completed turn's connection")
 
 
 async def esphome_writer_backlog_cases():
@@ -556,7 +615,8 @@ async def esphome_writer_backlog_cases():
                              esphome_writer_resubscribe(shim, PORT + 68, "uncancelled", encrypted=True),
                              esphome_writer_resubscribe(shim, PORT + 69, "competing", encrypted=True),
                              esphome_writer_resubscribe(shim, PORT + 70, "completed"),
-                             esphome_writer_resubscribe(shim, PORT + 71, "completed clean", encrypted=True))
+                             esphome_writer_resubscribe(shim, PORT + 71, "completed clean", encrypted=True),
+                             esphome_management_backlog_after_voice(shim, PORT + 72))
 
 
 async def esphome_missing_start_ack(remote, port):

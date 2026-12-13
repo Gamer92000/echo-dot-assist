@@ -67,6 +67,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <math.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,8 +75,6 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
-#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
@@ -267,31 +266,16 @@ static int client_of(int fd)            /* lock held */
     return -1;
 }
 
-/* Header and message in one write: as two (TCP_NODELAY is on, net_accept), every message went out as two TCP
- * segments, so two Wi-Fi frames and, expected, two wakeups of HA's reader (issue #167: what a device driven through the
- * Bluetooth proxy waits for; the gain is not measured) */
-static int write2(int fd, const void *h, size_t hn, const void *d, size_t dn)
-{
-    struct iovec v[2] = { { (void *)h, hn }, { (void *)d, dn } }, *p = v;
-    for (int k = dn ? 2 : 1; k; ) {
-        ssize_t w = writev(fd, p, k);
-        if (w < 0) { if (errno == EINTR) continue; return -1; }
-        while (k && (size_t)w >= p->iov_len) { w -= p->iov_len; p++; k--; }
-        if (k) { p->iov_base = (char *)p->iov_base + w; p->iov_len -= w; }
-    }
-    return 0;
-}
-
 /* Each client's own writer (issue #358).  Every message was written where it was made, under core_lock, with the
  * socket's SO_SNDTIMEO (5 s, main.c) the only bound: a link whose peer took nothing (Wi-Fi gone for seconds) held the
  * lock 5 s a write, and with it the capture (the mic's audio lost: "a block took 10003 ms"), the other clients, and
  * Home Assistant's new link, whose setup requests timed out; one that times out is VoiceAssistantConfigurationResponse,
  * and Home Assistant 2026.12 then adds no satellite on that link until it drops: the wake word ran nothing.  Now a
  * message is framed (and encrypted: Noise's nonces are the queue's order) under core_lock into the client's queue, and
- * its own thread writes it out without any lock.  A link that takes nothing for OUT_STALL_S or lets OUT_MAX pile up is
- * shut down; its reader cleans up, as before.  mu is a leaf: taken under core_lock or alone, never over a write. */
+ * its own thread sends it without waiting under any lock. A link that takes nothing for OUT_STALL_S or lets OUT_MAX
+ * pile up is shut down. mu is a leaf: taken under core_lock or alone, never while waiting for the socket. */
 #define OUT_MAX (1 << 20)               /* 32 s of the voice assistant's audio (16 kHz s16); a wake word's replay is 5 s */
-#define OUT_STALL_S 15                  /* the writer's SO_SNDTIMEO, main.c's 5 s before: blocking nobody now, a link
+#define OUT_STALL_S 15                  /* the writer's poll deadline: blocking nobody now, a link
                                          * rides out the reporter's Wi-Fi stalls (10 s) rather than Home Assistant
                                          * setting it up anew over the same weak Wi-Fi */
 #define OUT_KEEP (64 << 10)             /* the buffer's size once it emptied again */
@@ -308,41 +292,60 @@ struct outq {
 
 static long long now_ms(void);
 
+static int out_wait_writable(int fd, long long deadline)
+{
+    struct pollfd p = { .fd = fd, .events = POLLOUT };
+    for (;;) {
+        long long wait = deadline - now_ms();
+        if (wait <= 0) return 0;
+        int ready = poll(&p, 1, (int)wait);
+        if (ready >= 0 || errno != EINTR) return ready;
+    }
+}
+
 static void *out_thread(void *arg)
 {
-    struct outq *q = arg; unsigned char chunk[32 << 10];
+    struct outq *q = arg;
+    long long stall_at = 0;
     for (;;) {
         pthread_mutex_lock(&q->mu);
         while (!q->dead && !q->closing && q->head == q->tail) pthread_cond_wait(&q->cv, &q->mu);
         size_t k = q->dead || (q->closing && now_ms() >= q->close_at) ? 0 : q->tail - q->head;
-        if (k > sizeof chunk) k = sizeof chunk;
+        if (!k) { pthread_mutex_unlock(&q->mu); break; }
+        if (k > (32 << 10)) k = 32 << 10;
         /* Time the response as soon as the control frame is written, even if later audio stalls. */
         for (int i = 0; i < OUT_VOICE; i++) {
             uint64_t end = q->control[i].end;
             if (end > q->written && end - q->written < k) k = (size_t)(end - q->written);
         }
-        if (k) {                                        /* copied out: put() may move or grow the buffer meanwhile */
-            memcpy(chunk, q->buf + q->head, k); q->head += k;
+        /* Keep the stream offset and the socket's pending byte count in sync, even on a partial send. */
+        ssize_t sent = send(q->fd, q->buf + q->head, k, MSG_DONTWAIT);
+        int e = errno;
+        if (sent > 0) {
+            q->written += (size_t)sent;
+            q->head += (size_t)sent;
+            stall_at = 0;
+            for (int i = 0; i < OUT_VOICE; i++)
+                if (q->control[i].end && !q->control[i].sent_ms && q->control[i].end <= q->written)
+                    q->control[i].sent_ms = now_ms();
             if (q->head == q->tail) {
                 q->head = q->tail = 0;
                 if (q->cap > OUT_KEEP) { unsigned char *nb = realloc(q->buf, OUT_KEEP); if (nb) { q->buf = nb; q->cap = OUT_KEEP; } }
             }
         }
         pthread_mutex_unlock(&q->mu);
-        if (!k) break;
-        if (write2(q->fd, chunk, k, NULL, 0) < 0) {
-            int e = errno;
-            pthread_mutex_lock(&q->mu); int was = q->dead; q->dead = 1; pthread_mutex_unlock(&q->mu);
-            if (!was && (e == EAGAIN || e == EWOULDBLOCK)) fprintf(stderr, "esphome: a client took nothing for %d s, link closed\n", OUT_STALL_S);
-            shutdown(q->fd, SHUT_RDWR);                 /* its reader cleans up */
-            break;
+        if (sent > 0 || (sent < 0 && e == EINTR)) continue;
+        int timed_out = 0;
+        if (sent < 0 && (e == EAGAIN || e == EWOULDBLOCK)) {
+            if (!stall_at) stall_at = now_ms() + 1000 * OUT_STALL_S;
+            int ready = out_wait_writable(q->fd, stall_at);
+            if (ready > 0) continue;
+            timed_out = ready == 0;
         }
-        pthread_mutex_lock(&q->mu);
-        q->written += k;
-        for (int i = 0; i < OUT_VOICE; i++)
-            if (q->control[i].end && !q->control[i].sent_ms && q->control[i].end <= q->written)
-                q->control[i].sent_ms = now_ms();
-        pthread_mutex_unlock(&q->mu);
+        pthread_mutex_lock(&q->mu); int was = q->dead; q->dead = 1; pthread_mutex_unlock(&q->mu);
+        if (!was && timed_out) fprintf(stderr, "esphome: a client took nothing for %d s, link closed\n", OUT_STALL_S);
+        shutdown(q->fd, SHUT_RDWR);                    /* its reader cleans up */
+        break;
     }
     pthread_mutex_lock(&q->mu); q->done = 1; pthread_cond_signal(&q->ended); pthread_mutex_unlock(&q->mu);
     return NULL;
@@ -358,9 +361,7 @@ static struct outq *out_open(int fd)
     return q;
 }
 
-/* no lock held: what is queued goes out within OUT_DRAIN_MS, then the writer ends.  A write still under way then (a peer
- * that acknowledges a little at a time never trips SO_SNDTIMEO) is cut by shutdown, so serve() returns within that time
- * and its caller closes the socket */
+/* No lock held. Give the writer OUT_DRAIN_MS for its remaining messages, then shut down the socket to wake its poll. */
 static void out_close(struct outq *q)
 {
     pthread_mutex_lock(&q->mu);
@@ -2387,6 +2388,16 @@ static int out_voice_pending(struct outq *q)
            unacked > 0 && (uint64_t)unacked > q->written - q->voice_end;
 }
 
+static void out_discard(struct outq *q)              /* writer's mutex held */
+{
+    /* Discard the whole stream: skipping queued frames would break Noise's nonce order. */
+    struct linger reset = { 1, 0 };
+    setsockopt(q->fd, SOL_SOCKET, SO_LINGER, &reset, sizeof reset);
+    q->dead = 1;
+    shutdown(q->fd, SHUT_RDWR);
+    pthread_cond_signal(&q->cv);
+}
+
 static void close_va_client(int fd, const char *why)
 {
     int c = client_of(fd);
@@ -2394,14 +2405,7 @@ static void close_va_client(int fd, const char *why)
     struct outq *q = clients[c].out;
     pthread_mutex_lock(&q->mu);
     int pending = out_voice_pending(q);
-    if (pending) {
-        /* Discard the whole stream: skipping queued frames would break Noise's nonce order. */
-        struct linger reset = { 1, 0 };
-        setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof reset);
-        q->dead = 1;
-        shutdown(fd, SHUT_RDWR);
-        pthread_cond_signal(&q->cv);
-    }
+    if (pending) out_discard(q);
     pthread_mutex_unlock(&q->mu);
     if (!pending) {
         send_to(fd, DISCONNECT_REQ, NULL);
@@ -3291,8 +3295,13 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             if (c >= 0) {
                 struct outq *q = clients[c].out;
                 pthread_mutex_lock(&q->mu);
-                if (start_in_flight || cancel_drain || run_active || cancelled != CANCEL_NONE || error_ended ||
-                    out_voice_pending(q)) clients[c].va_dirty = 1;
+                if (out_voice_pending(q)) {
+                    out_discard(q);
+                    clients[c].closing = 1;
+                    keep = 0;
+                    fprintf(stderr, "voice assistant: unsubscribed, closing voice link with pending voice frames\n");
+                } else if (start_in_flight || cancel_drain || run_active || cancelled != CANCEL_NONE || error_ended)
+                    clients[c].va_dirty = 1;
                 pthread_mutex_unlock(&q->mu);
             }
             va_fd = -1; clear_va_state(); core_link(1, 0);
@@ -3445,7 +3454,6 @@ static void serve(int fd)
     unsigned char *buf = malloc(1 << 16), *pt = malloc(1 << 16), pre; uint32_t len, type, cap = 1 << 16; int slot = -1, n = 0, enc = 0;
     struct outq *q = buf && pt ? out_open(fd) : NULL;
     if (!q) { free(buf); free(pt); fprintf(stderr, "client refused: out of memory\n"); return; }
-    { struct timeval tv = { OUT_STALL_S, 0 }; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); }
     pthread_mutex_lock(&core_lock);
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
