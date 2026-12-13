@@ -23,15 +23,18 @@ ECHO = "C4:95:00:56:95:C4"                       # the Echo's Bluetooth address
 class Scanner(Controller):
     """The controller, keeping every command: LE Set Scan Enable says whether it scans.  A connection the Echo asks for
     comes up at once with the tag as the peer (handle CONN), its MTU request answered, then writes and reads (the value
-    VALUE); a disconnect is done at once.  ask: the tag asks for 30-50 ms itself (L2CAP Connection Parameter Update)"""
+    VALUE); a disconnect is done at once.  fail: the connection fails instead.  ask: the tag asks for 30-50 ms itself
+    (L2CAP Connection Parameter Update)"""
     def __init__(self):
-        self.ops, self.ask = [], False
+        self.ops, self.ask, self.fail = [], False, False
         super().__init__()
 
     def command(self, op, par):
         self.ops.append((op, bytes(par)))
         super().command(op, par)
-        if op == OP_CONNECT: threading.Thread(target=self.central, daemon=True).start()
+        if op == OP_CONNECT and self.fail:     # LE Connection Complete: Connection Failed to be Established
+            self.event(0x3e, bytes([1, 0x3e]) + struct.pack("<HBB", 0, 0, 0) + TAG.to_bytes(6, "little") + struct.pack("<HHHB", 0, 0, 0, 0))
+        elif op == OP_CONNECT: threading.Thread(target=self.central, daemon=True).start()
         elif op == OP_DISCONNECT: self.disconnect()
 
     def central(self):                          # LE Connection Complete, role central, then ATT Exchange MTU
@@ -171,14 +174,34 @@ async def main(e):
     check(updates(ops) == [(24, 40)], f"and keeps it: {updates(ops)}")
 
     # ---- issue #352: a link that ends is told ended before its slot is free, as ESPHome's proxy does (bleak_esphome
-    # takes a free list without an address it holds connected for a stale link: "Reconciling stale connection")
+    # takes a free list without an address it holds connected for a stale link: "Reconciling stale connection"), on
+    # every way it ends: Home Assistant's disconnect, the device's, a connect that fails
     cli.subscribe_bluetooth_connections_free(lambda f, l, a: seq.append(("free", TAG in a)))
     await sync(cli)
+
+    async def ended_first(what):
+        freed = lambda: [i for i, x in enumerate(seq) if x == ("free", False)]
+        ok = await until(lambda: ("link", False) in seq and freed(), 3)
+        check(ok and seq.index(("link", False)) < freed()[0], f"{what}: Home Assistant hears the link end, then the slot free: {seq}")
+
     seq.clear()
     await cli.bluetooth_device_disconnect(TAG)
-    freed = lambda: [i for i, x in enumerate(seq) if x == ("free", False)]
-    check(await until(lambda: ("link", False) in seq and freed(), 3), f"Home Assistant hears the link end and the slot free: {seq}")
-    check(seq.index(("link", False)) < freed()[0], f"the end first, then the slot: {seq}")
+    await ended_first("Home Assistant disconnects")
+
+    ctl.ask, up = False, []
+    try: await cli.bluetooth_device_connect(TAG, lambda c, m, err: (up.append(c), seq.append(("link", c))), timeout=5, feature_flags=FLAGS, address_type=0)
+    except Exception as x: up.append(x)
+    check(up[:1] == [True], f"the tag connects again: {up}")
+    await sync(cli)
+    seq.clear()
+    ctl.event(0x05, struct.pack("<BHB", 0, CONN, 0x08))       # Disconnection Complete: supervision timeout, the tag gone
+    await ended_first("the tag goes away")
+
+    ctl.fail, seq[:] = True, []
+    try: await cli.bluetooth_device_connect(TAG, lambda c, m, err: seq.append(("link", c)), timeout=5, feature_flags=FLAGS, address_type=0)
+    except Exception: pass
+    ctl.fail = False
+    await ended_first("a connect that fails")
     await cli.disconnect()
 
 

@@ -13,7 +13,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **No more "Reconciling stale connection" warnings from the Bluetooth proxy** (issue #352). When a Bluetooth device
   connected through the Echo (a SwitchBot lock, for one) disconnected, the Echo told Home Assistant the connection
   slot was free before it said the device was gone, and Home Assistant logged a warning about a stale connection.
-  It now says it in the order ESPHome's own proxies do. Nothing worked differently: only the warning is gone.
+  Home Assistant then tidied the connection up itself. It now says it in the order ESPHome's own proxies do, and Home
+  Assistant hears the disconnect the normal way.
 
 ## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
 

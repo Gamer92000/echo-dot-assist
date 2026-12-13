@@ -266,6 +266,15 @@ Run in this order. Each step says what it proves.
       S_ENC, or a bonded link's Start Encryption never answered) left `enc_pending` set, which held GATT requests (and now
       both updates) until the link ended; 30 s after Start Encryption went out (`enc_t`, SMP_MS) the link is closed now (not
       tested). Left: a key refresh event clears `enc_pending` early (older, harmless here).
+- [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
+      <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
+      slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list
+      without an address it holds connected as a stale link, untracks the client and runs its disconnect handler
+      itself, then the real connected=0 comes.  ESPHome sends `send_device_connection` first, then `set_address(0)`'s
+      connections free: `conn_end()` does that on every proxy path (HA's disconnect, the device's, a connect failed or
+      refused, dropped while waiting, a close never confirmed, the controller lost).  `tests/fake_ha_bt_proxy.py`
+      holds the order for HA's disconnect, the device's (Disconnection Complete 0x08) and a failed connect (LE
+      Connection Complete 0x3e); all three failed with the old order.  Not tried with a lock.
 - [x] Bluetooth proxy as a feature (issue #152, 2026-11-09): setting `bluetooth_proxy` (Features, on by default, exported).
       Disabling HA's entities left the scanner: HA subscribes to raw advertisements whenever the device info carries
       proxy flags. Off: `proto_esphome.c` `bt_proxy()` leaves fields 11, 15 and 18 out of the device info, refuses
