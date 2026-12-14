@@ -72,7 +72,8 @@ conversation agent that you whispered, so it can answer quietly too.
   [debug access](Advanced.md#adb-over-wi-fi) first.
 
 The model stays through updates. Without it there is no sensor. Amazon does not hand this model to the Echo Show 5
-(it refuses that device type); "Copy models" from an Echo Dot that has it is the way there, not yet tried on a Show.
+(it refuses that device type), nor to a login as the Alexa app (tried, issue #238); "Copy models" from an Echo Dot
+that has it is the way there, not yet tried on a Show.
 
 **Features › Whisper detection** switches it on and off; it is on by default once the model is there.
 
