@@ -21,6 +21,9 @@ if [ ! -f "$HASSMIC_STATE/mww_word" ]; then
     printf 'okay_nabu\n' > "$HASSMIC_STATE/mww_word"
 fi
 # Echo 1 native ledd backend, local microWakeWord, activation sound enabled.
-# Separate state leaves the original run.sh/server-wake settings available.
-exec ./hassmic -P esphome -p 6053 -n 'Echo 1' -w local \
+echo_name='Echo 1'
+if [ -s ./name-local ]; then
+    IFS= read -r echo_name < ./name-local
+fi
+exec ./hassmic -P esphome -p 6053 -n "$echo_name" -w local \
     -V -B -z 28928 -o 0 -a 28930 -i 28932 -W 28931

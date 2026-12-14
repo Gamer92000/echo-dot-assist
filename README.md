@@ -1,7 +1,7 @@
 # echo-dot-assist
 
 > **Vibe-coded:** the Echo 1 / EchoRoot port on this branch was developed with AI
-> assistance and is experimental. See [port status and limitations](devices/misto/README.md).
+> assistance and is experimental. See the [Echo 1 installation guide and port status](devices/misto/README.md).
 
 **Turn an old Amazon Echo into a Home Assistant voice satellite that never talks to Amazon.**
 
