@@ -37,6 +37,8 @@ To stop or carry on:
 - **"Alexa, stop"** (your wake word, then "stop") pauses the music. More in
   ["Alexa, stop"](Talking-to-your-Echo.md#alexa-stop).
 - **The action button** pauses and resumes it.
+- **Hold a volume key** for a second: Volume up is the next track, Volume down the previous one. A short press
+  still steps the volume.
 
 ## Music Assistant
 

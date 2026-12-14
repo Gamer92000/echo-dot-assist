@@ -7664,3 +7664,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## A held volume key skips — 2026-12-13
+
+A volume key held a second skips to the next or previous track of what plays, in the core, so every model and
+every music source gets it.
+
+- [x] **Volume hold** (`main.c` `button_event`): a hold of Volume up or Volume down calls `music_skip(±1)` before
+      Home Assistant's `volume_*_hold` event, the same first-source rule as the action button's double and triple
+      presses; a short press still steps the volume (the step comes as the button is let go).
+- [ ] **On a Dot** (not yet written down): Volume up and down held skipping tracks on Music Assistant, a phone over
+      Bluetooth and plugin music, and the `volume_up_hold`/`volume_down_hold` events still reaching Home Assistant.
+- [ ] On other models and on the Echo Show (the volume hold is the panel's, not the ring's).

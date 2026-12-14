@@ -3741,6 +3741,10 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
     pthread_mutex_lock(&core_lock);
     if (connected && proto->button) proto->button(e);
     pthread_mutex_unlock(&core_lock);
+    /* a volume key held a second: the track before or after, when something plays (the same first-source rule
+     * as the action button's double and triple presses); a short press still steps the volume */
+    if (hold && (key == BUTTON_VOLUME_UP || key == BUTTON_VOLUME_DOWN) && music_skip(key == BUTTON_VOLUME_UP ? 1 : -1))
+        fprintf(stderr, "button: volume hold -> %s\n", key == BUTTON_VOLUME_UP ? "next" : "previous");
     /* and the plugins with `button`: the same presses, from the same place.  Every exclusion of Home
      * Assistant's (a press that served a wait for the button, a hold that served a note: on_action, on_held and
      * buttons.c never call this for those) holds for them by being this one call */
