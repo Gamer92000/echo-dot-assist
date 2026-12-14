@@ -118,6 +118,8 @@ Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints
 out through the recess, put the screws back in, stick the foot loosely back on, and plug the USB
 end into the PC.
 
+Please note: Soldering to the GND pad might be a challenge. Alternatively, connect the GND of the USB cable to the metal shield of the Echo Dot using tape or a crocodile clip.
+
 ### 2. Connect the Dot
 
 Plug the USB cable into the PC. The Dot's own power cable can stay out: the first power cycle in
