@@ -926,6 +926,12 @@ Run in this order. Each step says what it proves.
       at INTENT_PROGRESS `tts_start_streaming=1` when offered, and reports VoiceAssistantAnnounceFinished. Before: 16 kHz over the
       API connection. Test 22/22. Installed; with real HA 2026-09-21: reply arrives as `tts_proxy/….wav`, 48 kHz, playback starts before
       TTS_START (streaming), follow-up question re-opens the mic (continue conversation). User verdict: fine
+- [~] The reply heard out before a follow-up listens (issue #226, 2026-12-14): `audio_mixer.c` `play_close(1)` closed
+      right after `MixerDrain`, which returns at once, and the core opened the follow-up while the mixer still played the
+      reply (Echo Dot 2: the last frame 549 ms after the switch to listening, part of the question in the recording).  Now
+      as `audio_android.c` `s_close`: `MixerGetNumBytes` down to 0 (2 s at most), then 200 ms for the transient that
+      followed it in micRaw and micAsr.  The reporter's local build of that rule on a Dot 2: no transient, a "Yes" at the
+      cue heard and transcribed.  PC tests only here (audio_file.c has no queue); not yet tried on a Dot 3, 4 or 5
 - [~] Sendspin player (`src/hassmic/sendspin.c`, port 28928, mDNS `_sendspin._tcp`, `-z 0` disables): dialect of aiosendspin 9.1.1 = Music
       Assistant 2.10.4, which differs from the published spec in 22 places (`docs/sendspin-digest.md` §0). WebSocket (`ws.c`), Noise
       KKpsk2 responder (`noise.c`, Monocypher), Sentinel PSK + unpaired access (operator approves in MA), player@v1 PCM 48k stereo,

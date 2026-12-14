@@ -91,10 +91,22 @@ int play_write(const void *data, size_t len)
     return 0;
 }
 
+/* A drained close waits for the reply to be heard out, as audio_android.c's s_close does: MixerDrain returns at once
+ * (as for earcons, play_earcon_while), and the core went on to the follow-up's listening while the mixer still played
+ * the reply's last 0.5 s, which the follow-up then heard (issue #226, Echo Dot 2: the last frame 549 ms after the
+ * switch).  So the queue first (MixerGetNumBytes 0), at most PLAY_DRAIN_MS, then PLAY_TAIL_MS for what the mixer and
+ * the codec hold behind it: with the queue alone a short transient still opened the follow-up in micRaw and micAsr,
+ * gone with 200 ms more (measured by the reporter on a Dot 2, a "Yes" right at the cue still heard). */
+#define PLAY_DRAIN_MS 2000
+#define PLAY_TAIL_MS  200
 void play_close(int drain)
 {
     if (!play) return;
-    if (drain) MixerDrain(play); else MixerFlush(play);
+    if (drain) {
+        MixerDrain(play);
+        for (int t = 0; t < PLAY_DRAIN_MS && MixerGetNumBytes(play) > 0; t += 10) usleep(10000);
+        usleep(PLAY_TAIL_MS * 1000);
+    } else MixerFlush(play);
     MixerClose(play);
     play = NULL;
 }
