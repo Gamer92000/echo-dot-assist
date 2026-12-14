@@ -36,6 +36,7 @@ static void taps_done(int n)           /* n presses in a row: 1 is the press its
 }
 static int muted_state;                /* latch: what was last reported; no latch: the software toggle */
 static pthread_mutex_t muted_lock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int misto_privacy = -1;  /* -1 on other boards */
 
 /* 1 if the kernel tells the mute state (board.privacy_state).  Without that file the mute key can only be counted, and
  * the count is wrong as soon as the latch moved while nobody counted: radar was run that way, and a daemon restarted
@@ -69,6 +70,8 @@ static int latch_read(void)
 
 int buttons_muted(void)
 {
+    int privacy = atomic_load(&misto_privacy);
+    if (privacy >= 0) return privacy;
     if (!have_latch()) {               /* no sysfs truth: what we last toggled to */
         pthread_mutex_lock(&muted_lock);
         int m = muted_state;
@@ -319,24 +322,49 @@ static void grab(const struct input *in)
     else fprintf(stderr, "buttons: %s grabbed: its keys reach nothing else\n", in->dev);
 }
 
+static int misto_key_level(int fd, unsigned key)
+{
+    unsigned long keys[(KEY_MAX + 1 + 8 * sizeof(unsigned long) - 1) / (8 * sizeof(unsigned long))] = {0};
+    if (ioctl(fd, EVIOCGKEY(sizeof keys), keys) < 0) return -1;
+    return !!(keys[key / (8 * sizeof *keys)] & (1UL << (key % (8 * sizeof *keys))));
+}
+
+static void misto_report_privacy(int muted)
+{
+    if (atomic_exchange(&misto_privacy, muted) != muted && handler.mute_changed)
+        handler.mute_changed(muted);
+}
+
+static void misto_privacy_sync(int fd)
+{
+    /* The Echo 1 privacy input holds low while muted. */
+    misto_report_privacy(misto_key_level(fd, KEY_MUTE) != 1);
+}
+
 /* Echo 1 keeps buttond in charge of mute/volume. KEY_HELP's polarity is
  * board-specific: sample its idle bit at start, while the key is released.
  * Observe without EVIOCGRAB; never open the rotary encoder's event1. */
 static void *misto_reader(void *arg)
 {
     const struct input *in = arg;
-    unsigned long keys[(KEY_MAX + 1 + 8 * sizeof(unsigned long) - 1) / (8 * sizeof(unsigned long))];
-    int idle = 1;  /* observed on this Echo; ioctl normally supplies the truth */
-    memset(keys, 0, sizeof keys);
-    if (!ioctl(in->fd, EVIOCGKEY(sizeof keys), keys))
-        idle = !!(keys[KEY_HELP / (8 * sizeof *keys)] & (1UL << (KEY_HELP % (8 * sizeof *keys))));
-    else fprintf(stderr, "buttons: misto cannot read idle state, default released=1\n");
+    int idle = misto_key_level(in->fd, KEY_HELP);
+    if (idle < 0) { idle = 1; fprintf(stderr, "buttons: misto cannot read idle state, default released=1\n"); }
     const char *override = getenv("HASSMIC_MISTO_ACTION_IDLE");
     if (override && (!strcmp(override, "0") || !strcmp(override, "1"))) idle = override[0] - '0';
     fprintf(stderr, "buttons: misto %s KEY_HELP=138, released=%d; observing, no grab\n", in->dev, idle);
     int down = 0; long long since = 0, last = 0;
     struct input_event ev;
-    while (read(in->fd, &ev, sizeof ev) == sizeof ev) {
+    for (;;) {
+        struct pollfd input = { .fd = in->fd, .events = POLLIN };
+        int ready = poll(&input, 1, 1000);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0 || (input.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if (!ready) { misto_privacy_sync(in->fd); continue; }
+        if (read(in->fd, &ev, sizeof ev) != sizeof ev) break;
+        if ((ev.type == EV_KEY && ev.code == KEY_MUTE) || (ev.type == EV_SYN && ev.code == SYN_DROPPED)) {
+            misto_privacy_sync(in->fd);
+            continue;
+        }
         if (ev.type != EV_KEY || ev.code != KEY_HELP || (ev.value != 0 && ev.value != 1)) continue;
         long long now = now_ms();
         if (ev.value != idle) {
@@ -350,6 +378,8 @@ static void *misto_reader(void *arg)
             }
         }
     }
+    misto_report_privacy(1);
+    close(in->fd);
     fprintf(stderr, "buttons: misto reader stopped\n");
     return NULL;
 }
@@ -360,11 +390,19 @@ int buttons_start(const char *device, const struct button_handler *h)
     const char *times = getenv("HASSMIC_HOLD_TIMES");
     handler = *h;
     if (times) sscanf(times, "%d %d", &HOLD_WARN_MS, &HOLD_RESET_MS);
+    int misto = board.codename && !strcmp(board.codename, "misto");
+    if (misto) atomic_store(&misto_privacy, 1);
     int f1 = open_input(device);
     if (f1 < 0) return -1;
     keypads[0] = (struct input){ f1, device };
-    if (board.codename && !strcmp(board.codename, "misto")) {
-        if (pthread_create(&t, NULL, misto_reader, &keypads[0])) { close(f1); return -1; }
+    if (misto) {
+        /* Fail closed until the keypad supplies a state. */
+        atomic_store(&misto_privacy, misto_key_level(f1, KEY_MUTE) != 1);
+        if (pthread_create(&t, NULL, misto_reader, &keypads[0])) {
+            atomic_store(&misto_privacy, 1);
+            close(f1);
+            return -1;
+        }
         pthread_detach(t);
         return 0;
     }
