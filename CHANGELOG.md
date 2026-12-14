@@ -7,6 +7,23 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Hold a volume key for a second** to skip to the next track (Volume up) or the previous one (Volume down) of
   whichever source plays: Music Assistant, a phone over Bluetooth or plugin music. A short press still steps the
   volume, and Home Assistant's `volume_up_hold` and `volume_down_hold` events still fire.
+## 2026-12-13 — Clips of false wakes
+
+- **Keep what the wake word engine heard** (issue #356). For training a wake word model of your own against its false
+  wakes: **Wake word › Finding false wakes › Keep wake word clips** keeps the 7 seconds before each wake word and each
+  of Amazon's near misses, exactly as the engine heard them, with what came of each (nothing said, refused by Home
+  Assistant, answered by another Echo). Play them on the settings page, or save them all with an index for a
+  training script. Off by default; the newest 50 stay on the Echo, none older than a week, and nothing sends them
+  anywhere.
+
+## 2026-12-13 — Phones come back by themselves
+
+- **The Echo calls a phone back when it drops off** (issue #324). A phone, tablet or TV box that went out of range,
+  lost its Bluetooth link, or was connected when the Echo restarted, used to stay away until you picked the Echo on
+  it again. Now the Echo calls it back, as a stock Echo does: within seconds, then less and less often, for up to
+  twelve hours; phones first. It connects for music and, with **Phone calls over Bluetooth** on, for calls. A device
+  you disconnect yourself is left alone. **Music & Bluetooth › Connections › Reconnect to phones** (on by default)
+  switches it off. A phone is called back from its next connection on: connect it once after the update.
 
 ## 2026-12-13 — A slim log, without what was said
 

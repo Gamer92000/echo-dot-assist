@@ -125,6 +125,7 @@ void core_pipeline_finish(void);
 int  core_follow_up(void);                       /* the pipeline being started answers a question: no wake word stage, even with -w remote */
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
+void core_wake_clip_outcome(const char *event);   /* lock held: what Home Assistant said of this run's own wake word, onto its clip (wakeclip.h) */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */

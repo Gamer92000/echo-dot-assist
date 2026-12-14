@@ -1559,6 +1559,8 @@ static void *thread(void *arg)
             busy |= adv_failed.tv_sec != 0;                 /* advertising refused: asked again in a while */
             struct pollfd p[2] = { { fd, POLLIN, 0 }, { wake[0], POLLIN, 0 } };
             int wait = busy ? 500 : nbatch ? 100 : -1;
+            int pg = a2dp_wake_in();                        /* a source to call back (a2dp.c): minutes away, maybe */
+            if (pg >= 0 && (wait < 0 || pg < wait)) wait = pg;
             if (quiet && (wait < 0 || qleft < wait)) wait = (int)qleft + 1;          /* back to scanning when the pause ends */
             /* left unreported by the pause just ended: told within 100 ms (the next pass), not at the next packet */
             if (!quiet && now_sc != told && (wait < 0 || wait > 100)) wait = 100;
@@ -1599,6 +1601,7 @@ void ble_quiet(int ms)
     if (until > atomic_load(&quiet_until)) atomic_store(&quiet_until, until);
     poke();
 }
+int ble_quiet_left(void) { long long d = atomic_load(&quiet_until) - mono_ms(); return d > 0 ? (int)d : 0; }
 void ble_connect(uint64_t addr, unsigned addr_type)
 {
     pthread_mutex_lock(&qlock); connects++; pthread_mutex_unlock(&qlock);

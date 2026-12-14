@@ -279,6 +279,72 @@ Run in this order. Each step says what it proves.
       `HASSMIC_LOG_TOPICS=all` (tests/run.py, the shared helpers, the Makefile's unit tests); `make unit-logread`
       checks the switches and the words' placeholder without it.  Not yet: root's own lines (main.sh, wifi.sh) are as
       before; a request's log on a real Echo measured before and after.
+- [x] Wake word clips (issue #356, 2026-12-13): a Dot 5 owner training a Polish microWakeWord model wanted the false
+      wakes as the engine heard them; Home Assistant's debug recordings start 1 s before the word's end at the earliest
+      and are the pipeline's audio after micgain, and one false wake played back through the same model got 0.37
+      against its cutoff 0.97 at any gain.  `wakeclip.c`, setting `wake_clips` (Wake word page, off, not exported, no
+      entity, listed only with a local engine): each detection (`on_wake`) and Pryon near miss (`on_near_miss`, which now
+      carries the end sample: `wake_miss_cb`'s third argument, `r->endSampleIndex`) marks a clip, not while muted; the
+      capture thread copies [end - 7 s, end + 0.5 s] out of the ring once the tail is in (`wakeclip_feed` after
+      `ring_put`; the ring is 8 s now, was 4), the writer thread writes `state/wakeclips/<id>.wav` (statefile) and the
+      `index` ("id wall kind slot outcome word"; wall 0 without a set clock); the outcome (no_speech, rejected,
+      answered_elsewhere) onto the clip of the detection it is about within 2 min, found by its end sample: the run's
+      (`run_end`, `pipeline_start`'s from, which is that detection's end all the way from `on_wake`), a lost round's
+      (`arb_from`).  Until a review of d3e760da it went onto the last detection's clip: a wake word heard again while
+      a run listened (`trigger` does nothing then) or while its round ran took the run's outcome, and the first kept
+      "detected" (the test now has that case; it failed so on the old code).  The lost round's path is read, not
+      tested (two Echos).  The list from memory (no disk under
+      the lock the capture thread takes); the page's GETs keep no counter on the flash (`signed_ok(r, !get)`).  The newest 50 (`HASSMIC_WAKECLIP_MAX` for tests), none older than 7 days, nothing with less
+      than 32 MB free; files the index does not name removed at start.  `/api/wakeclips` (list, a WAV, delete all;
+      signed), page card "Finding false wakes" (play in the browser, save one, save all as a tar with index.json).
+      `tests/fake_web_wakeclips.py` (a ramp of prime period as the microphone: every sample of the window checked
+      against the word's end the log names).  Pryon's near miss end, measured on the speech corpus under qemu
+      (build/corpus-eval's pryon_test results, the firmware's Alexa and the DAVS sets): all 186 near misses carry an
+      `endSampleIndex` on the pushed-sample clock, none 0; it comes 1.12 s after the word's end as MFA timed it
+      (median; 1.02 to 1.24 s for 80 %, 0.38 to 1.43 s), where accepts end at it (median -0.01 s, 2899 of them).  So a
+      near miss's word ends ~1.1 s before the mark, 5.9 s of it ahead of the word in the clip: inside, as wanted.
+      Not tested in hassmic itself: the PC's SIGTTOU stands in for Pryon's near miss.  Not done: no Home Assistant entity naming the clip (ESPHome's event carries only
+      its type; the owner's decision: matched by time); no near misses from plugins (the owner's decision).  Not tried
+      on an Echo: whether a 240 kB write per wake word shows in the capture's timing on a Dot 2 (it is the writer
+      thread's, never the capture's).
+- [~] Phones called back after a link loss or a restart (issue #324, 2026-12-13): stock pages its last sources; we
+      only ever waited for the phone (page scan), and a Redmi 12C or an Android TV box out of range, or any phone
+      after the Echo restarted, stayed away until someone picked the Echo on it.  a2dp.c "reconnecting": up to 4
+      sources in `state/bt_sources` (0600, "addr cod want av hf": wanted, had AVDTP, had a hands-free SLC), written
+      only on a change; `src_gone` by the Disconnection Complete's reason (0x13/0x14/0x15: left, want 0; a link whose
+      profiles the device closed first: left too, `src_closed`; else lost: paged after 2 s), `src_failed` backoff 5,
+      10, 20, 40 s, then 60 s, 5 min after 10 min, given up after 12 h; a link that ends within 60 s of coming up
+      (`SRC_STABLE_MS`: the edge of range, a device dropping our call back) pages on that backoff, not anew (no tight
+      loop, no "Connected to" every few seconds); phones (class of device major 0x02) first; a source with neither
+      A2DP nor a hands-free connection had is not paged; one page at a time, none while the speaker pages or
+      searches (nor they beside ours), pairing is on or a wake word round keeps the radio quiet (`ble_quiet_left`; a
+      page out when a round begins is cancelled, Create Connection Cancel, and tried again after it without counting
+      as a failure), none during a call (call.c's claim), one per 5 min while music streams either way
+      (`a2dp_streaming`); one link kept free for the speaker; the controller's thread woken for the next page
+      (`a2dp_wake_in`), not every 500 ms for hours.  A
+      paged link: Authentication then Encryption by us (an auth failure 0x06 forgets the key as before), then AVDTP's
+      signalling channel and, for a source that had calls and with `bluetooth_calls` on and the place free or a phone
+      taking it from a non-phone (`hfp_may_connect`), SDP for the Hands-Free AG's RFCOMM channel (a client of our own,
+      continuation followed) and RFCOMM as the initiator (hfp.c `hfp_connect`: C/R flipped, the DLC's direction bit
+      0, PN asking credit flow, MSC, then the SLC as before).  A source that configures nothing within 12 s (Android
+      does after ~8 s, from memory of Fluoride's BTA_AV_SIGNALLING_TIMEOUT_MS; iOS waits for the sink) is configured
+      by us: DISCOVER, GET_CAPABILITIES, SBC intersected with ours (`sbc_pick`), SET_CONFIGURATION, OPEN, the media
+      channel.  Collisions on a link we paged (both sides opening AVDTP or RFCOMM): a channel of ours already
+      configured wins, else ours is closed (`chan_close`, or `drop` until its answer); a request of ours unanswered
+      for 10 s gives its slot back.  hfp.c: a session of ours that fails (DM, no answer, closed) hands the place to a
+      phone that waits, as a phone's own end does (`place_over`); a phone taking the place from a box we connected
+      closes our L2CAP channel there; a gateway's own DLC while ours is set up is refused.  Setting
+      `bluetooth_reconnect` (Music & Bluetooth › Connections, on, exported).  `tests/fake_bt_reconnect.py` (a
+      controller that answers pages, a quiet gateway phone, an Android-like box; `HASSMIC_RECONNECT_SCALE` divides
+      the times): the order, the backoff while away, auth and encryption, SDP with continuation, RFCOMM as initiator
+      to the SLC, our configuring for a quiet source and leaving it to one that configures, lost/left/closed
+      profiles, a link that comes and goes, a restart, the setting off at start, a forgotten key, an AVDTP collision,
+      a refused DLC.  Not in a test: the setting switched at run time, the gates (streaming, a call, a round and its
+      cancel, pairing, the speaker), give-up, PN without credit flow, the place handed to a waiting phone after our
+      session.  **Open:** not tried on an Echo with a real phone; what a page costs a stream it runs beside (the
+      5 min is a guess); whether a phone refuses or ignores a call back while its own reconnect runs (collisions in
+      the air, not only in L2CAP); the box and a phone both wanting the one A2DP stream (the second is refused, as
+      before); "Connected to <phone>" spoken at every call back, also after a night's update restart.
 - [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
       <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
       slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list

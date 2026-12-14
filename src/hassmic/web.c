@@ -82,6 +82,7 @@
 #endif
 #include "sounds.h"
 #include "soundpack.h"
+#include "wakeclip.h"
 #include "update.h"
 #include "sources.h"
 #include "wifi.h"
@@ -1713,6 +1714,37 @@ static void sound_pack_api(int fd, struct req *r)
     if (!rc) { respond_sjson(fd, r, 200, "{\"ok\":true}"); return; }
     jesc(ej, sizeof ej, err[0] ? err : "not found"); snprintf(o, sizeof o, "{\"error\":\"%s\"}", ej);
     respond_sjson(fd, r, 400, o);
+}
+
+/* /api/wakeclips             GET   {"on","max","days","clips":[{id,time,kind,outcome,slot,word,ms}],"bytes"}, newest first
+ * /api/wakeclips/<id>        GET   the clip as a WAV (16 kHz mono, what the wake word engine was fed)
+ * /api/wakeclips/delete      POST  every clip
+ * Signed: seconds of the room's sound before each wake word (wakeclip.h, issue #356).  Nothing else reads them */
+static void wakeclips_api(int fd, struct req *r)
+{
+    int get = !strcmp(r->method, "GET");
+    if (!signed_ok(r, !get))                    /* (a GET's counter not on the flash: the page asks for the list every 15 s) */ { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    const char *p = r->path + 14;
+    if (!*p && get) {
+        size_t cap = 65536, n; char *j = malloc(cap);
+        if (!j) { respond_sjson(fd, r, 500, "{\"error\":\"out of memory\"}"); return; }
+        if (!(n = wakeclip_json(j, cap))) { free(j); respond_sjson(fd, r, 500, "{\"error\":\"the list does not fit\"}"); return; }
+        respond_s(fd, r, 200, "application/json", NULL, j, n);
+        free(j); return;
+    }
+    if (!strcmp(p, "/delete") && !get) {
+        if (wakeclip_delete_all()) { respond_sjson(fd, r, 500, "{\"error\":\"cannot delete every clip\"}"); return; }
+        fprintf(stderr, "wake clips: all deleted from the settings page\n");
+        respond_sjson(fd, r, 200, "{\"ok\":true}"); return;
+    }
+    char *end; unsigned long id = *p == '/' && p[1] >= '0' && p[1] <= '9' ? strtoul(p + 1, &end, 10) : 0;
+    if (get && id && id <= 0xffffffffUL && !*end) {
+        size_t n = 0; unsigned char *w = wakeclip_wav((unsigned)id, &n);
+        if (!w) { respond_sjson(fd, r, 404, "{\"error\":\"no such clip\"}"); return; }
+        respond_s(fd, r, 200, "audio/wav", NULL, w, n);
+        free(w); return;
+    }
+    respond_sjson(fd, r, 404, "{\"error\":\"not found\"}");
 }
 
 /* ---- the move from the built-in microWakeWord engine (deprecated) to the plugin (docs/plugins.md 5.9, as built).
@@ -4189,6 +4221,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound/", 11)) sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound-pack", 15)) sound_pack_api(fd, &r);
+    else if (!strcmp(r.path, "/api/wakeclips") || !strncmp(r.path, "/api/wakeclips/", 15)) wakeclips_api(fd, &r);
     else if (!strcmp(r.method, "GET") && !strncmp(r.path, "/api/log/", 9)) log_api(fd, &r);
     else respond_json(fd, 404, "{\"error\":\"not found\"}");
     free(r.body);
