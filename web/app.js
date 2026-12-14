@@ -320,6 +320,7 @@ const HELP = {
       return h('p', { class: 'f-model' }, a.kiosk_heard_s == null ? 'No claim from another Kiosk Satellite device heard yet.'
         : `Last claim from another Kiosk Satellite device: ${a.kiosk_heard_s < 90 ? a.kiosk_heard_s + ' s' : Math.round(a.kiosk_heard_s / 60) + ' min'} ago.`);
     } },
+  wake_clips: { help: 'Keeps a clip of what the wake word engine heard before each wake word: the 7 seconds before the word ended and half a second after it, as the engine got it (before the Echo raises the level for speech-to-text). Amazon\'s near misses get one too. Listen to them below, or save them all to train a wake word model of your own against its false wakes. The newest 50 are kept, none longer than 7 days. They stay on this Echo: nothing sends them anywhere, only an approved browser can read them, and exports and copies leave them out. A clip can hold whatever was said in the room in those seconds. Off by default; switched off, the clips there stay until you delete them or they are a week old.' },
   wake_word_adaptation: { help: 'The Echo learns from your requests how the wake word sounds here, in your voices, your room and through its microphone. It then finds where the word ends a little more often (in tests 163 of 220 instead of 158, from the sixth request on). What it learns stays on the Echo; it forgets the oldest as new requests come. On by default.' },
   speech_language: { help: 'The language you and the others at home speak. After a wake word the Echo finds where the word ends by its sounds, and it hears those best when it knows how you say them: a German speaker\'s "Alexa" is found far better with German sounds, even with the English wake word. Those sounds come for German, English, French, Spanish and Japanese so far; for the other languages the Echo finds the word\'s end as it did before they were listed: by your time zone where it has sounds for that zone\'s language (in Brazil: English), else by the wake word\'s own (English for "Alexa"). The Echo Show also writes the date on its screen in this language. Automatic takes it from your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Spanish-speaking America: Latin American Spanish; Romania, Moldova: Romanian; ...), else from the wake word\'s own language. Home Assistant tells the Echo only the zone\'s offset and summer time, which many countries share, so the country comes from Home Assistant\'s home location (its Home zone); near a border, or without a location, from your Wi-Fi router; with neither, only a zone set on the Echo before counts. What Automatic found shows under this row.',
     status: () => {
@@ -552,6 +553,7 @@ const SUB = {
   online_updates: 'Where new versions come from',
   arbitration: 'Only the Echo that heard you best answers',
   wake_word_adaptation: 'Learns how the wake word sounds in your home',
+  wake_clips: 'What the engine heard before each wake word, to train false wakes away',
   speech_language: 'Helps find where the wake word ends; the date on the screen',
   wake_engine: 'What listens for the wake word',
   arbitration_mode: 'How the Echos agree on who answers',
@@ -828,6 +830,7 @@ async function load() {
   $('app').classList.remove('hidden');            // before render(): a hidden page has no widths to place cards by, nothing to scroll to
   render();
   if (mwwBox) getMww().catch(() => {});                                  // the engine and its models, as Home Assistant may have picked
+  if (clipBox && !clipBusy) getClips().catch(() => {});                  // new clips, and outcomes Home Assistant told since
   if (plgBox && plgShown()) getPlugins().catch(() => {});      // plugins.js
   if (load.started && unseen()) refreshDevices().catch(() => {});        // a new Echo in the beacons: show it now, not next round
   else if (load.started && !devRun && othersShown()) refreshMine().catch(() => {});   // a setting changed here or from HA: copy offers the new value
@@ -1398,7 +1401,11 @@ function settingCards(list, id) {
 const PAGE_BUILD = {
   overview: (el) => buildOverview(el),
   voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
-  wake: (el, list) => { el.append(flow(settingCards(list, 'wake'))); buildWake(el); },
+  wake: (el, list) => {
+    const clipSet = list.find((x) => x.name === 'wake_clips');
+    el.append(flow([...settingCards(list.filter((x) => x !== clipSet), 'wake'), clipSet ? clipsCard(clipSet) : null].filter(Boolean)));
+    buildWake(el);
+  },
   sound: (el, list) => {
     const vol = h('div', {}), cards = [];
     if (list.some((s) => s.name === 'separate_volumes')) { buildVolumes(vol); cards.push(vol.firstChild); }
@@ -2294,6 +2301,86 @@ function mwwTune(m) {
       'How long it must stay that sure. Longer: fewer false wakes from short sounds, slower to answer.'));
   d.open = mwwOpen.has(m.id);
   return d;
+}
+
+// ---------------------------------------------------------------- wake word clips (wakeclip.c, issue #356)
+
+// What the wake word engine heard before each wake word (and each of Amazon's near misses), kept on this Echo: played
+// here in the browser, saved one by one, or all at once as a tar (index.json with each clip's time, word and outcome,
+// then the WAVs: what a training script reads); deleted all at once.  One list of rows, newest first
+let clipBox = null, clipFoot = null, clipActs = null, clips = null, clipBusy = '', clipAudio = null, clipPlaying = 0, clipAsk = 0;
+const CLIP_OUTCOME = { detected: 'Taken, nothing known yet', no_speech: 'Nothing said after it', rejected: 'Home Assistant did not hear the word',
+  answered_elsewhere: 'Another device answered', near_miss: 'Near miss, not taken' };
+const clipTime = (c) => (c.time ? new Date(c.time * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Time unknown (clock not set)');
+const clipFile = (c) => `${c.time ? new Date(c.time * 1000).toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-') : 'no-clock'}_${c.id}_${(c.word || 'word').replace(/[^\w-]+/g, '-').slice(0, 40)}_${c.outcome}.wav`;   // (40: a tar's names are 100 bytes)
+const clipBytes = async (c) => (await echo.call('GET', `/api/wakeclips/${c.id}`)).bytes;
+
+async function getClips() { clips = (await echo.call('GET', '/api/wakeclips')).json(); renderClips(); }
+const clipDo = (what, fn) => { clipBusy = what; renderClips(); return fn().catch((e) => toast(errText(e))).finally(() => { clipBusy = ''; return getClips().catch(() => {}); }); };
+
+// one at a time: a click while the bytes are on their way makes the earlier one's answer stale (clipAsk), never a
+// second Audio that nothing can stop
+function clipStop() { clipAsk++; if (clipAudio) { clipAudio.pause(); URL.revokeObjectURL(clipAudio.src); } clipAudio = null; clipPlaying = 0; renderClips(); }
+async function clipPlay(c) {
+  const was = clipPlaying; clipStop();
+  if (was === c.id) return;
+  const ask = clipAsk; clipPlaying = c.id; renderClips();
+  try {
+    const bytes = await clipBytes(c);
+    if (ask !== clipAsk) return;
+    const a = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+    clipAudio = a; a.onended = () => { if (clipAudio === a) clipStop(); };
+    await a.play();
+  } catch (e) { if (ask === clipAsk) { clipStop(); toast(errText(e)); } }
+}
+const clipSave = (c) => clipDo('Reading…', async () => {
+  const url = URL.createObjectURL(new Blob([await clipBytes(c)], { type: 'audio/wav' }));
+  const link = h('a', { href: url, download: clipFile(c) });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+const clipSaveAll = () => clipDo('Reading…', async () => {
+  const list = (clips && clips.clips) || [], files = [], index = []; let unread = 0;
+  for (const c of list) {
+    const name = clipFile(c);
+    // the oldest go last, and a wake word meanwhile can take the 50th's place: one gone (or one the Echo could not
+    // read: the same answer) is left out and counted, not the whole tar
+    let bytes;
+    try { bytes = await clipBytes(c); } catch (e) { if (e.message === 'no such clip') { unread++; continue; } throw e; }
+    files.push({ path: `wake-clips/${name}`, parts: [bytes] });
+    index.push({ file: name, time: c.time ? new Date(c.time * 1000).toISOString() : null, word: c.word, slot: c.slot, kind: c.kind, outcome: c.outcome, ms: c.ms });
+  }
+  files.unshift({ path: 'wake-clips/index.json', parts: [new TextEncoder().encode(JSON.stringify({ echo: echo.hello.node, rate: 16000, before_ms: 7000, after_ms: 500, clips: index }, null, 1))] });
+  const url = URL.createObjectURL(new Blob(hmtar.write(files), { type: 'application/x-tar' }));
+  const link = h('a', { href: url, download: `wake-clips-${echo.hello.node}-${new Date().toISOString().slice(0, 10)}.tar` });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Saved ${plural(index.length, 'clip')}${unread ? `, ${unread} could not be read (deleted meanwhile, or the Echo failed to read them)` : ''}`);
+});
+async function clipDeleteAll() {
+  const n = ((clips && clips.clips) || []).length;
+  if (await ask({ title: `Delete ${plural(n, 'clip')}?`, ok: 'Delete', danger: true, body: 'Every wake word clip on this Echo is deleted. New ones are kept while the switch is on.' })) {
+    clipStop(); clipDo('Deleting…', () => echo.call('POST', '/api/wakeclips/delete'));
+  }
+}
+
+function clipsCard(s) {
+  clipBox = h('div', { class: 'clients' }); clipFoot = h('span', { class: 'help' });
+  clipActs = h('div', { class: 'ctl btns' });
+  const card = titled('Finding false wakes', settingRow(s), h('div', { class: 'row info', id: 'wake-clips' },
+    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, 'Clips on this Echo')), h('p', { class: 'help' }, clipFoot)), clipActs), clipBox);
+  getClips().catch(() => {});
+  return card;
+}
+
+function renderClips() {
+  if (!clipBox || !clips) return;
+  const list = clips.clips || [];
+  clipFoot.textContent = clipBusy || (list.length ? `${plural(list.length, 'clip')} of ${clips.max}, ${mb(clips.bytes)}, none older than ${clips.days} days` : clips.on ? 'None yet: one comes with the next wake word' : 'None');
+  clipActs.replaceChildren(
+    h('button', { class: 'small', disabled: !list.length || !!clipBusy, title: 'Every clip with index.json, as a .tar file', onclick: clipSaveAll }, icon('down'), 'Save all'),
+    h('button', { class: 'small danger', disabled: !list.length || !!clipBusy, onclick: clipDeleteAll }, icon('trash'), 'Delete all'));
+  clipBox.replaceChildren(...list.map((c) => infoRow(clipTime(c), `${c.word && c.word !== '-' ? `${c.word} · ` : ''}${CLIP_OUTCOME[c.outcome] || c.outcome} · ${(c.ms / 1000).toFixed(1)} s`, null,
+    [h('button', { class: 'link', disabled: !!clipBusy, onclick: () => clipPlay(c) }, clipPlaying === c.id ? 'Stop' : 'Play'),
+      h('button', { class: 'link', disabled: !!clipBusy, title: 'Save it as a .wav file', onclick: () => clipSave(c) }, 'Save')])));
 }
 
 function renderWake() {

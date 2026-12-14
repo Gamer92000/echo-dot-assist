@@ -279,6 +279,34 @@ Run in this order. Each step says what it proves.
       `HASSMIC_LOG_TOPICS=all` (tests/run.py, the shared helpers, the Makefile's unit tests); `make unit-logread`
       checks the switches and the words' placeholder without it.  Not yet: root's own lines (main.sh, wifi.sh) are as
       before; a request's log on a real Echo measured before and after.
+- [x] Wake word clips (issue #356, 2026-12-13): a Dot 5 owner training a Polish microWakeWord model wanted the false
+      wakes as the engine heard them; Home Assistant's debug recordings start 1 s before the word's end at the earliest
+      and are the pipeline's audio after micgain, and one false wake played back through the same model got 0.37
+      against its cutoff 0.97 at any gain.  `wakeclip.c`, setting `wake_clips` (Wake word page, off, not exported, no
+      entity, listed only with a local engine): each detection (`on_wake`) and Pryon near miss (`on_near_miss`, which now
+      carries the end sample: `wake_miss_cb`'s third argument, `r->endSampleIndex`) marks a clip, not while muted; the
+      capture thread copies [end - 7 s, end + 0.5 s] out of the ring once the tail is in (`wakeclip_feed` after
+      `ring_put`; the ring is 8 s now, was 4), the writer thread writes `state/wakeclips/<id>.wav` (statefile) and the
+      `index` ("id wall kind slot outcome word"; wall 0 without a set clock); the outcome (no_speech, rejected,
+      answered_elsewhere) onto the clip of the detection it is about within 2 min, found by its end sample: the run's
+      (`run_end`, `pipeline_start`'s from, which is that detection's end all the way from `on_wake`), a lost round's
+      (`arb_from`).  Until a review of d3e760da it went onto the last detection's clip: a wake word heard again while
+      a run listened (`trigger` does nothing then) or while its round ran took the run's outcome, and the first kept
+      "detected" (the test now has that case; it failed so on the old code).  The lost round's path is read, not
+      tested (two Echos).  The list from memory (no disk under
+      the lock the capture thread takes); the page's GETs keep no counter on the flash (`signed_ok(r, !get)`).  The newest 50 (`HASSMIC_WAKECLIP_MAX` for tests), none older than 7 days, nothing with less
+      than 32 MB free; files the index does not name removed at start.  `/api/wakeclips` (list, a WAV, delete all;
+      signed), page card "Finding false wakes" (play in the browser, save one, save all as a tar with index.json).
+      `tests/fake_web_wakeclips.py` (a ramp of prime period as the microphone: every sample of the window checked
+      against the word's end the log names).  Pryon's near miss end, measured on the speech corpus under qemu
+      (build/corpus-eval's pryon_test results, the firmware's Alexa and the DAVS sets): all 186 near misses carry an
+      `endSampleIndex` on the pushed-sample clock, none 0; it comes 1.12 s after the word's end as MFA timed it
+      (median; 1.02 to 1.24 s for 80 %, 0.38 to 1.43 s), where accepts end at it (median -0.01 s, 2899 of them).  So a
+      near miss's word ends ~1.1 s before the mark, 5.9 s of it ahead of the word in the clip: inside, as wanted.
+      Not tested in hassmic itself: the PC's SIGTTOU stands in for Pryon's near miss.  Not done: no Home Assistant entity naming the clip (ESPHome's event carries only
+      its type; the owner's decision: matched by time); no near misses from plugins (the owner's decision).  Not tried
+      on an Echo: whether a 240 kB write per wake word shows in the capture's timing on a Dot 2 (it is the writer
+      thread's, never the capture's).
 - [~] Phones called back after a link loss or a restart (issue #324, 2026-12-13): stock pages its last sources; we
       only ever waited for the phone (page scan), and a Redmi 12C or an Android TV box out of range, or any phone
       after the Echo restarted, stayed away until someone picked the Echo on it.  a2dp.c "reconnecting": up to 4

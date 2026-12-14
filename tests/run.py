@@ -62,6 +62,7 @@ TESTS = [
     ("volumes", [PY, "tests/fake_ha_volumes.py"]),
     ("timer-sound", [PY, "tests/fake_ha_timer_sound.py"]),
     ("sounds", [PY, "tests/fake_web_sounds.py"]),
+    ("wake-clips", [PY, "tests/fake_web_wakeclips.py"]),
     ("improv", [PY, "tests/fake_improv.py"]),
     ("bt-proxy", [PY, "tests/fake_ha_bt_proxy.py"]),
     ("dropin", [PY, "tests/fake_ha_dropin.py"]),
@@ -132,7 +133,7 @@ DURATIONS = {
     "sendspin-9": 15, "timer-sound": 13, "radio": 13, "talk-duplex": 12, "plugins-button": 12, "volumes": 12,
     "plugins-listen": 11, "arb-join": 10, "arb-ring": 9, "arb-afe": 9, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 3, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24
 }
 DEFAULT_SECS = 60
 

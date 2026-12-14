@@ -293,6 +293,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # Play, delete, restart, the beep without the tone
 .venv/bin/python tests/fake_web_sounds.py      # sounds of one's own in place of stock's (Sounds card): the list, stock's
                                              # as a WAV, uploads within each sound's length, Play, the wake word, restart
+.venv/bin/python tests/fake_web_wakeclips.py   # wake word clips (wakeclip.c): 7.5 s of what the engine was fed per wake
+                                             # word and near miss, outcomes from HA, muted, off, the newest kept
+                                             # (HASSMIC_WAKECLIP_MAX), a week, a restart, delete all
 .venv/bin/python tests/fake_ha_ring.py        # light ring: the animation set from stand-in stock files, HA's light,
                                              # the Echo's own patterns first, the listening ring turned by the beam
 .venv/bin/python tests/fake_ha_ring_live.py   # the light ring live: LEDs, frames, animations, designs into a stand-in
@@ -541,6 +544,14 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
 - **Sound packs** (`soundpack.c`, `soundpack.h`): sets of the Sounds card's sounds in `state/sound-packs/<id>/` (`name`,
   `<sound>.wav`), `/api/sound-pack`, page `packsCard`, a `.soundpack` file = a tar of `pack.json` + WAVs (`web/tar.js`).
   A pack is a whole set; 16 packs, 30 MB, 32 MB left on the partition (`HASSMIC_SOUNDPACK_MAX`, `_FREE_MIN` for tests).
+- **Wake word clips** (`wakeclip.c`, `wakeclip.h`, issue #356; setting `wake_clips`, Wake word page, off, not
+  exported, no entity): per detection and Pryon near miss (`wake_miss_cb` carries the end sample) the 7 s before the
+  word's end and 0.5 s after it, out of main.c's ring (8 s; what every engine was fed, before micgain): marked from
+  the engines' threads (`main.c` `wake_clip`: never while muted), copied by the capture thread (`wakeclip_feed` after
+  `ring_put`), written by wakeclip.c's writer thread only (`state/wakeclips/<id>.wav` + `index`, statefile.c; never
+  flash under `core_lock`); the outcome onto the clip of the detection it is about, found by its end sample (the run's `run_end`, its
+  `pipeline_start` from; a lost round's `arb_from`; proto_esphome.c `wake_result` -> `core_wake_clip_outcome`).
+  The newest 50, 7 days, 32 MB free; `/api/wakeclips` (signed), page `clipsCard`.  Never readable by plugins.
 - **Whisper detection (`whisper.h`)**: `whisper_pryon.c` (libpryon `WhisperApi_*`, one detector per request fed from the
   ring at the request's start as HA gets it (`main.c` `whisper_from`: the wake word's tail end; live with `-w remote`),
   end of utterance on HA's VAD end (`core_mic_off`), finished in a thread at once, cut-off 500, result into the ESPHome

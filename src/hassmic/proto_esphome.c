@@ -1898,6 +1898,8 @@ static void mute_changed(int muted) { (void)muted; send_setting(KEY_MUTE); setti
 /* ---------------------------------------------------------------- requests from Home Assistant */
 
 static void wake_event(const char *event);
+/* lock held.  What came of a wake word, as Home Assistant said it: its event, and onto the run's wake word's clip (core_wake_clip_outcome) */
+static void wake_result(const char *event) { core_wake_clip_outcome(event); wake_event(event); }
 static void on_event(const unsigned char *p, const unsigned char *end)
 {
     struct pbf f, g; unsigned type = 0; char key[48], val[1024], text[512] = "", said[1024] = "", code[48] = ""; int cont = 0, stream_now = 0;
@@ -1956,14 +1958,14 @@ static void on_event(const unsigned char *p, const unsigned char *end)
          * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped.  The "Wake word" event says so with
          * a type of its own: "no_speech" is something else (the word taken, nothing said after it) */
         LOGT(LOG_REQUESTS, "pipeline: Home Assistant did not take the wake word\n");
-        tts_expected = 0; wake_event("rejected"); core_pipeline_finish(); error_ended = 1; break;
+        tts_expected = 0; wake_result("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */
         if (core_wake_run_ended(strcmp(code, "duplicate_wake_up_detected") != 0)) {
             if (strcmp(code, "duplicate_wake_up_detected")) fprintf(stderr, "pipeline: wake word run ended (%s)\n", code);
-            else { LOGT(LOG_REQUESTS, "pipeline: another satellite answers, the reply goes on\n"); wake_event("answered_elsewhere"); }
+            else { LOGT(LOG_REQUESTS, "pipeline: another satellite answers, the reply goes on\n"); wake_result("answered_elsewhere"); }
             cancelled = 1; core_run_over(); break;
         }
         tts_expected = 0;
@@ -1973,7 +1975,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         /* Another satellite reported the same wake word first (Home Assistant takes the first per phrase in 2 s): not
          * this Echo's turn, and nothing went wrong, so no error ring */
         if (!strcmp(code, "duplicate_wake_up_detected")) {
-            LOGT(LOG_REQUESTS, "pipeline: another satellite answers\n"); wake_event("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
+            LOGT(LOG_REQUESTS, "pipeline: another satellite answers\n"); wake_result("answered_elsewhere"); core_pipeline_finish(); error_ended = 1; break;
         }
         /* nothing said: no failure to show (core_no_speech) */
         if (!strcmp(code, "stt-no-text-recognized")) { fprintf(stderr, "pipeline: nothing said\n"); error_ended = core_no_speech(); break; }

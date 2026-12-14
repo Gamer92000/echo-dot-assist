@@ -112,7 +112,7 @@ static int run_mem_of(long kb)
 #define CRASH_WINDOW  600000
 #define CRASHES_MAX   5
 /* What a detection may claim (4.13).  Arbitration waits 150 to 1000 ms for the other Echos' claims: one reported
- * later than this claims after they decided, and two Echos answer.  The ring holds 4 s and has to cover the word, the
+ * later than this claims after they decided, and two Echos answer.  The ring (8 s, 4 s until issue #356) has to cover the word, the
  * aligner's 1.5 s back from its end and the time the report took */
 #define HEARD_LATE    (RATE * 3 / 10)
 #define HEARD_MIN     (RATE * 3 / 10)
@@ -3549,9 +3549,9 @@ _Static_assert((int)PLUGIN_REQEND_HA == (int)PM_REQEND_HA && (int)PLUGIN_REQEND_
 _Static_assert((int)PLUGIN_TEXT_HEARD == (int)PM_REQTEXT_HEARD && (int)PLUGIN_TEXT_REPLY == (int)PM_REQTEXT_REPLY, "plugin.h's texts are the protocol's");
 /* The request socket's send buffer.  A request's start comes at once, under core_lock, before the plugin can read any
  * of it (its REQ_START goes through the broker's queue first): the lead-in's 0.8 s (main.c LEAD_IN_MS) and the ring's
- * replay from the wake word on (stream_ring), which is at most the ring's 4 s (RING_SAMPLES: older is gone); in
- * practice the word (with wake_word_in_request from 100 ms ahead of it; Pryon's up to ~1.5 s), Pryon's lag behind its
- * end (116 to 128 ms), the arbitration round (up to 1000 ms) and the aligner's wait (up to 1.5 s past Pryon's end,
+ * replay from the wake word on (stream_ring), which the ring bounds only at 8 s (RING_SAMPLES since issue #356, 4 s
+ * before; older is gone); in practice the word (with wake_word_in_request from 100 ms ahead of it; Pryon's up to
+ * ~1.5 s), Pryon's lag behind its end (116 to 128 ms), the arbitration round (up to 1000 ms) and the aligner's wait (up to 1.5 s past Pryon's end,
  * ALIGN_LATE).  So 4.8 s at the most, all of it before the first read.  The kernel takes SO_SNDBUF up to
  * net.core.wmem_max and doubles it for its bookkeeping, and a SOCK_SEQPACKET packet of 1024 samples costs ~4.3 kB of
  * that (the skb around its 2056 bytes; measured: 31 packets in the 131072 that 65536 gave, 98 in 425984).  212992 is
