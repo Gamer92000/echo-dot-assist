@@ -50,6 +50,9 @@ struct board {
     const char *light_sensor[3];    /* files the stock light sensor HAL reads lux from, first that opens; {NULL}: none.  "tcs3400:<dir>": raw channels of
                                        a TCS3400 under <dir>/input*, main.c lux_tcs3400.  "tsl2540:<i2c dir>": a TSL2540's
                                        iio:device* there, calibrated from idme, main.c lux_tsl2540 */
+    const char *light_sensor_adc;  /* raw hexadecimal ADC output when calibrated lux is unavailable */
+    void (*led_brightness_start)(void);
+    int (*led_auto_level)(void);   /* applied level in percent, or -1 if unavailable */
     int volume_steps;               /* volume_step-NN animations of ledcontroller */
     /* LEDs the light really shows, where that is fewer than stock's animations draw (12): 1 = one RGB LED that shows the
      * first of each frame (the Echo Input's LP5562): nothing turned towards the talker, no LED's own layer (ring.c).

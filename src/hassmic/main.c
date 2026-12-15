@@ -4060,7 +4060,7 @@ int core_led_auto(int set)
     if (set >= 0 && set != led_auto) {
         if (!set) led_level = core_led_brightness(-1);
         led_auto = set;
-        if (use_led) ledq_run("-a", set ? "on" : "off");        /* off: the level stays where auto left it */
+        if (use_led && !board.led_auto_level) ledq_run("-a", set ? "on" : "off");
         fprintf(stderr, "LED brightness: %s\n", set ? "auto" : "fixed");
     }
     return led_auto;
@@ -4071,9 +4071,13 @@ int core_led_brightness(int set)
     if (set >= 0) {
         char n[8]; snprintf(n, sizeof n, "%d", set > 100 ? 100 : set);
         const char *args[] = { "-a", "off", "-b", n };
-        if (use_led) ledq_args(4, args);            /* queued with the ring's: levels ms apart land in the order sent */
-        led_auto = 0; led_level = atoi(n);
+        if (use_led && !board.led_auto_level) ledq_args(4, args);
+        led_level = atoi(n); led_auto = 0;
         fprintf(stderr, "LED brightness: fixed at %d\n", led_level);
+    }
+    if (led_auto && board.led_auto_level) {
+        int level = board.led_auto_level();
+        if (level >= 0) return level;
     }
 #ifdef __ANDROID__
     char v[PROP_VALUE_MAX] = "";                   /* fixed: ours, the property may not have it yet (ledctrl queued) */
@@ -4174,10 +4178,24 @@ float core_lux(void)
     return NAN;
 }
 
+float core_light_reading(void)
+{
+    if (!board.light_sensor_adc) return core_lux();
+    const char *path = getenv("HASSMIC_LIGHT_ADC");  /* tests */
+    FILE *f = fopen(path ? path : board.light_sensor_adc, "r");
+    if (!f) return NAN;
+    unsigned value;
+    int parsed = fscanf(f, "%x", &value);
+    fclose(f);
+    return parsed == 1 && value <= 255 ? (float)value : NAN;
+}
+
 /* Auto brightness is stock's engine (ledcontroller, above), which only the LED ring has: the Echo Show's band
  * (ring_band.c) has a light sensor but nothing that follows it, so the switch is not offered there. */
 int core_led_has_auto(void)
 {
+    if (board.led_auto_level)
+        return board.led_auto_level() >= 0 && !isnan(core_light_reading());
     return ring_band_rows(-1) < 0 && !isnan(core_lux());
 }
 
@@ -4841,6 +4859,7 @@ int main(int argc, char **argv)
     if (ota_port) ota_start(ota_port);
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
+    if (board.led_brightness_start) board.led_brightness_start();
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */

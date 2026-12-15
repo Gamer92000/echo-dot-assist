@@ -39,7 +39,16 @@ the stock volume animation remains under `buttond`.
 
 The Home Assistant mic-mute switch reports the effective mute state. It can
 mute the microphone in software. The physical mute remains under `buttond`
-and must be released using the button.
+and must be released using the button. The ring shows the red privacy pattern
+while either mute is active.
+
+The **Lights** page and the ESPHome **Ambient light (raw)** sensor show the
+Echo 1's ambient-light ADC reading in counts. This reading has no lux
+calibration. **LED auto brightness** uses the reading to adjust the ring
+and choose the factory bright or dim setting for the red mute button. A fixed
+**LED brightness** turns off automatic adjustment. The **Light sensor**
+feature controls whether ESPHome publishes readings and is enabled by
+default on this model.
 
 ## Build
 

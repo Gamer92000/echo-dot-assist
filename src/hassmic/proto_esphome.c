@@ -576,7 +576,7 @@ static void *light_thread(void *arg)
     (void)arg;
     for (;;) {
         sleep(1);
-        float lux = core_lux(); time_t now = time(NULL);
+        float lux = core_light_reading(); time_t now = time(NULL);
         pthread_mutex_lock(&core_lock);
         int any = 0, level = core_led_brightness(-1);
         for (int i = 0; i < MAX_CLIENTS; i++) any |= clients[i].fd >= 0 && clients[i].states;
@@ -598,7 +598,7 @@ static void *light_thread(void *arg)
 
 static void send_light_states(void)     /* lock held */
 {
-    if (listed(KEY_LUX)) { sent_lux = core_lux(); sent_at = time(NULL); send_sensor(KEY_LUX, sent_lux); }
+    if (listed(KEY_LUX)) { sent_lux = core_light_reading(); sent_at = time(NULL); send_sensor(KEY_LUX, sent_lux); }
     sent_level = core_led_brightness(-1); level_at = time(NULL);
     send_setting(KEY_LED_AUTO); send_setting(KEY_LED_BRIGHTNESS); send_setting(KEY_LIGHT);
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);
@@ -662,8 +662,18 @@ static void send_light_entities(void)
         for (int i = 0; i < n; i++) if (strcmp(names[i], "None")) pb_str(&b, 6, names[i]);
         send_msg(LIST_SELECT, &b);
     }
-    if (listed(KEY_LUX)) { PB(b, 192); pb_str(&b, 1, "illuminance"); pb_fixed32(&b, 2, KEY_LUX); pb_str(&b, 3, "Illuminance"); pb_str(&b, 6, "lx");
-          pb_uint(&b, 7, 0); pb_str(&b, 9, "illuminance"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b); }
+    if (listed(KEY_LUX)) {
+        int raw = !!board.light_sensor_adc;
+        PB(b, 192);
+        pb_str(&b, 1, raw ? "ambient_light_raw" : "illuminance");
+        pb_fixed32(&b, 2, KEY_LUX);
+        pb_str(&b, 3, raw ? "Ambient light (raw)" : "Illuminance");
+        pb_str(&b, 6, raw ? "ADC counts" : "lx");
+        pb_uint(&b, 7, 0);
+        if (!raw) pb_str(&b, 9, "illuminance");
+        pb_uint(&b, 10, 1);
+        send_msg(LIST_SENSOR, &b);
+    }
     if (have_auto) {
         { PB(b, 160); pb_str(&b, 1, "led_auto_brightness"); pb_fixed32(&b, 2, KEY_LED_AUTO); pb_str(&b, 3, "LED auto brightness");
           pb_str(&b, 5, "mdi:brightness-auto"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
@@ -2236,7 +2246,7 @@ static void serve(int fd)
     unsigned char *buf = malloc(1 << 16), *pt = malloc(1 << 16), pre; uint32_t len, type, cap = 1 << 16; int slot = -1, n = 0, enc = 0;
     if (!buf || !pt) { free(buf); free(pt); return; }
     pthread_mutex_lock(&core_lock);
-    { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
+    { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_light_reading()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
                                        adbwifi_start(adb_changed); wifimotion_start(wifi_changed); update_start(update_changed);

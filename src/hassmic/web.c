@@ -1498,6 +1498,11 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     n = isnan(t) ? app(o, n, cap, "null") : app(o, n, cap, "%.1f", t);
     n = app(o, n, cap, ",\"cpu\":");
     n = isnan(cpu) ? app(o, n, cap, "null") : app(o, n, cap, "%.0f", cpu);
+    if (board.light_sensor_adc) {
+        float light = core_light_reading();
+        n = app(o, n, cap, ",\"ambient_light_raw\":");
+        n = isnan(light) ? app(o, n, cap, "null") : app(o, n, cap, "%.0f", light);
+    }
     { static const char *const models[] = { "none", "firmware", "newer" };
       n = app(o, n, cap, "},\"sound\":{\"model\":\"%s\",\"failed\":%s", models[sound_model()], core_sound_failed() ? "true" : "false"); }
     /* what "Language you speak" on Automatic stands on: the zone, how it was found (clock.c), the language it gives */

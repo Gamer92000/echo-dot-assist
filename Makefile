@@ -859,7 +859,7 @@ clean:
 # and static opus/zlib archives in MISTO_DEPS (see devices/misto/README.md).
 MISTO_CC ?= arm-linux-musleabi-gcc
 MISTO_DEPS ?= /tmp/misto-deps
-MISTO_SRC := $(HASSMIC) devices/misto/board.c src/hassmic/audio_misto.c src/hassmic/misto_lipc.c src/hassmic/wake_none.c src/hassmic/sound_none.c src/hassmic/whisper_none.c
+MISTO_SRC := $(HASSMIC) devices/misto/board.c src/hassmic/audio_misto.c src/hassmic/misto_light.c src/hassmic/misto_lipc.c src/hassmic/wake_none.c src/hassmic/sound_none.c src/hassmic/whisper_none.c
 MISTO_OBJ := $(patsubst %.c,build/misto/obj/%.o,$(MISTO_SRC))
 MISTO_MBED_OBJ := $(patsubst $(MBEDTLS_DIR)/library/%.c,build/misto/musl-mbedtls/%.o,$(MBEDTLS_C))
 MISTO_CFLAGS ?= -O2 -march=armv7-a -mfloat-abi=soft

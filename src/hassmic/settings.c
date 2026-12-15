@@ -71,7 +71,7 @@ static int mic_level = MICGAIN_LEVEL, bt_lang;
 static _Atomic int duck_db = 16;                        /* music_duck: what the music is turned down by while the assistant listens, thinks or speaks (was a fixed 1/6 = 15.6 dB; 16: about that in whole dB) */
 static int bt_audio = 1, bt_speaker, whisper = 1;      /* features kept here; bt_speaker's default: settings_load */
 static int bt_proxy = 1;                                /* on: what every Echo did before the switch came (issue #152) */
-static int light_sensor;                                /* off: auto brightness moved the level in HA's history all day (forum, 2026-10-15) */
+static int light_sensor = -1;                           /* unset: enabled on boards publishing raw light readings */
 #ifndef WIFI_ROAMING
 #define WIFI_ROAMING 0                  /* the Makefile's: 1 where device.conf has WIFI_SERVICE (root stops wifisvc, roam.sh roams) */
 #endif
@@ -329,7 +329,7 @@ static int present(enum id i)
     case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
     case WHISPER: return core_whisper_model();
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
-    case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
+    case LIGHT_SENSOR: { float light = core_light_reading(); return light == light; }
     case LED_AUTO: return core_led_has_auto();
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
     case RING_LIVE: return ringlive_available();
@@ -483,7 +483,7 @@ int settings_get(const struct setting *s)
     case BT_OUT_AWAKE: return btout_keep_awake(-1);
     case BT_OUT_STAY: return bt_stay;
     case WHISPER: return whisper;
-    case LIGHT_SENSOR: return light_sensor;
+    case LIGHT_SENSOR: return light_sensor < 0 ? !!board.light_sensor_adc : light_sensor;
     case WAKE_EVENTS: return wake_events;
     case PLUGINS: return plugins;
     case COMMUNITY: return community;
