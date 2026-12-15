@@ -269,6 +269,16 @@ and during the install that follows it, so a Dot brought to 8349 by an earlier r
 was dark, gets them there. The step runs only in an install: on a Dot that is rooted already,
 `unlock` stops with "is rooted" and writes nothing.
 
+### Ring dark although the LED chip works: the ring's co-processor does not answer
+
+Seen on units whose boot loader is already the 8349 one. The ring never lights in normal use, although the LED chip works: writing the brightness and colour files of one LED under `/sys/class/leds/` (for example `is31fl3246:ledmod_0/`) lights it. Three places show the same fault:
+
+- The settings page log (System, Log) says `light ring live: cannot write the LED manager's slot (I/O error), tries again in 2 s`.
+- `logcat` shows `mpcClient_init:Send fail: -2` and `aceLedMgr_init failed -2`, then `LedMgr not initialized` every 2 s.
+- `dmesg` shows `scp_ipidev IPI 3 timeout`.
+
+That is the ring's co-processor (SCP) not answering the LED manager; the LED chip and hassmic are not the cause. A healthy unit shows none of the three (no `mpcClient_init` failure, no SCP timeout). Issue #271 reports one cause and a repair: the SCP and power-management images still being the 2022 ones even with the 8349 boot loader in place. That issue is still open, and we have not compared the images on the units where we saw this, so take it as a lead and not a verified cause. This section is about a ring that never lights; a ring that lights and then freezes is a different fault.
+
 ### The layer is refused
 
 gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
