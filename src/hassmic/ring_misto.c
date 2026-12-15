@@ -20,6 +20,7 @@ const int ring_neffects=10;
 const struct ring_slot ring_slots[]={{"listening","active-start",RING_LISTEN}};
 const int ring_nslots=0;
 static const char *const effects[]={"solid_cyan","solid_blue","solid_cyan","solid_green","solid_orange","solid_red","solid_white","zzz_rainbow","zzz_comets","zzz_magenta-pulse"};
+static const char mic_off_pattern[] = "mics-off_on";
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static struct ring_light light={.brightness=1,.color_brightness=1,.g=1,.b=1,.fill=100};
@@ -31,7 +32,8 @@ static void queue(const char *s){snprintf(pending,sizeof pending,"%s",s);dirty=1
 static const char *base(void){return light.on?effects[light.effect]:"off";}
 static int muted(void){unsigned char bits[(KEY_MAX+8)/8]={0};int fd=open("/dev/input/event0",O_RDONLY|O_NONBLOCK);if(fd<0)return 0;int ok=ioctl(fd,EVIOCGKEY(sizeof bits),bits);close(fd);return ok>=0 && !(bits[KEY_MUTE/8]&(1<<(KEY_MUTE%8)));}
 static void play(const char *s){
- if(muted() && !getenv("MISTO_RING_IGNORE_MUTE")) {
+ /* The privacy pattern itself must reach ledd while KEY_MUTE is held. */
+ if(strcmp(s,mic_off_pattern) && muted() && !getenv("MISTO_RING_IGNORE_MUTE")) {
   fprintf(stderr,"ring: skipped %s: EVIOCGKEY reports KEY_MUTE=0 (active low)\n",s);return;
  }
  const char *cmd=getenv("MISTO_LIPC_SET");if(!cmd)cmd="/usr/local/bin/lipc-set-prop";
@@ -82,13 +84,17 @@ void ring_set(const char *s){if(!enabled)return;
  else if(!strcmp(s,"anim_start_error_short")){p=s;ms=1500;}
  else if(!strcmp(s,"zzz_rainbow")){p=s;ms=3000;}
  else if(!strcmp(s,"ready-timer")||!strcmp(s,"ready-timer-short"))p="ready-timer";
- else if(!strcmp(s,"mics-off_on"))p=s;
+ else if(!strcmp(s,mic_off_pattern))p=mic_off_pattern;
  else if(!strcmp(s,"mics-off_end")){p=s;ms=700;}
  else if(!strcmp(s,"call_incoming")||!strcmp(s,"call_outbound_ringing"))p="call_incoming";
  else if(!strcmp(s,"call_connected"))p="solid_green";
  else if(!strcmp(s,"call_connected_end")){p=s;ms=700;}
  if(!p)return;
- pthread_mutex_lock(&mu);snprintf(current,sizeof current,"%s",s);until=ms?now()+ms:0;queue(p);pthread_mutex_unlock(&mu);
+ pthread_mutex_lock(&mu);
+ if(strcmp(current,mic_off_pattern) || p==mic_off_pattern){
+  snprintf(current,sizeof current,"%s",s);until=ms?now()+ms:0;queue(p);
+ }
+ pthread_mutex_unlock(&mu);
 }
 void ring_unset(const char *s){if(!enabled)return;pthread_mutex_lock(&mu);if(!strcmp(current,s)){current[0]=0;until=0;queue(base());}pthread_mutex_unlock(&mu);}
 void ring_tick(void){if(!enabled)return;pthread_mutex_lock(&mu);if(until&&now()>=until){until=0;current[0]=0;queue(base());}pthread_mutex_unlock(&mu);}
