@@ -23,6 +23,11 @@ back to is the set an update installs):
                            (devices/<codename>/sepolicy.rules as <codename>.rules, scripts/system/sepolicy-hassmic.rules), each followed by
                            what scripts/system/sepolicy-mirror.sh makes of the policy as it stands then; the mirror
                            script runs on the computer firebreak runs on
+  build                    the Fire OS the layer is made for, 8349 or 8888 as `firebreak builds` names it: a port is
+                           worked out against one system's programs, so firebreak refuses a layer that names none, and
+                           puts the build a layer names on the Echo before it bakes the layer in, whatever the Echo
+                           held.  The bundle's own word too: the `_user_<build>_` of its device.conf's FIRMWARE_FILE,
+                           the stock update devices/<codename>/device.conf pins (fireos_build below)
 
 The layer of a bundle is the same bytes whoever packs it (sorted members, one fixed time): CI holds the release job's
 to the build job's, as it does the bundle.  The model is the bundle's own word: its device.conf's PRODUCT, the folder
@@ -73,11 +78,29 @@ def conf_var(text, name):
     return found[2].decode() if found else None
 
 
-def model(files):
-    """the codename of the model the bundle is for (its device.conf's PRODUCT), which must have a layer (LAYER=1)"""
+def conf_of(files):
+    """the bundle's device.conf, as the bundle carries it: the model's word for what it is and which stock update it was
+worked out against"""
     conf = {name: data for name, _, data in files}.get("device.conf")
     if conf is None:
         die("the bundle carries no device.conf: which model it is for is its word")
+    return conf
+
+
+def fireos_build(conf):
+    """the Fire OS build the layer is made for, as `firebreak builds` names it: the `_user_<build>_` of the device.conf's
+FIRMWARE_FILE, the stock update the model was worked out against (cannoli's update-kindle-cannoli-NS6575_user_8349_…: 8349)"""
+    firmware = conf_var(conf, "FIRMWARE_FILE")
+    found = re.search(r"_user_(\d+)_", firmware or "")
+    if found is None:
+        die("the bundle's device.conf names no Fire OS build: no FIRMWARE_FILE with _user_<build>_ in it"
+            + (f", but {firmware}" if firmware else ""))
+    return found[1]
+
+
+def model(files):
+    """the codename of the model the bundle is for (its device.conf's PRODUCT), which must have a layer (LAYER=1)"""
+    conf = conf_of(files)
     product = conf_var(conf, "PRODUCT")
     if conf_var(conf, "LAYER") != "1":
         die(f"the bundle's model ({product or '?'}) is not one firebreak roots: its device.conf has no LAYER=1")
@@ -141,8 +164,10 @@ def pack(source, out, named=None):
     version, files = bundle(source)
     if "hassmic.rc" not in [name for name, _, _ in files]:
         die(f"{source}: the bundle carries no hassmic.rc")
+    conf = conf_of(files)                # where the bundle names no model, it ends here, before anything is read of one
+    codename, build = model(files), fireos_build(conf)
     members = {name: data for name, _, data in files}
-    files_of_tree, policy = tree(model(files))
+    files_of_tree, policy = tree(codename)
     mine = sorted(set(members) & {"VERSION", "update.pub", "overlay.json", *files_of_tree})
     if mine:
         die(f"{source}: the bundle names a file of the layer's own: " + " ".join(mine))
@@ -153,7 +178,7 @@ def pack(source, out, named=None):
     entries += [{"path": f"{PLACE}/update.pub", "member": "update.pub", "mode": "644", "like": "system/bin"},
                 {"path": f"{PLACE}/VERSION", "member": "VERSION", "mode": "644", "like": "system/bin"},
                 {"path": "init.hassmic.rc", "member": "hassmic.rc", "mode": "644", "like": "init.rc"}]
-    manifest = {"format": 1, "name": NAME, "version": version, "files": entries,
+    manifest = {"format": 1, "name": NAME, "version": version, "build": build, "files": entries,
                 "imports": ["init.hassmic.rc"], "policy": policy}
     members.update({name: slurp(os.path.join(ROOT, path)) for name, path in files_of_tree.items()})
     members["update.pub"], members["VERSION"] = key, version.encode()
@@ -164,7 +189,7 @@ def pack(source, out, named=None):
         for name in sorted(members):
             z.writestr(zipfile.ZipInfo(name, STAMP), members[name])
     os.chmod(out, 0o644)
-    print(f"{out}: {policy[0]['rules'][:-6]}, version {version}, {len(files)} files of the bundle, update key {key[:4].hex()} ({why}), {os.path.getsize(out)} bytes")
+    print(f"{out}: {codename}, Fire OS {build}, version {version}, {len(files)} files of the bundle, update key {key[:4].hex()} ({why}), {os.path.getsize(out)} bytes")
 
 
 def main(a):

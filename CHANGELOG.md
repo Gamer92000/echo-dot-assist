@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-16 — A layer names the Fire OS it is made for
+
+- **Every layer for gamer-firebreak says which Fire OS it was made for**, in its manifest: `hassmic-cannoli-overlay.zip`
+  and `hassmic-brownie-overlay.zip` name 8349. gamer-firebreak puts the build a layer names on the Echo before it bakes
+  the layer in, whatever the Echo held, and refuses a layer that names none. A layer from a release before this one is
+  refused as one that names none (*names no Fire OS build*): take this release's. Nothing else in a layer changes.
+
 ## 2026-12-13 — Clips of false wakes
 
 - **Keep what the wake word engine heard** (issue #356). For training a wake word model of your own against its false

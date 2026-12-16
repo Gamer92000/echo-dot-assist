@@ -328,7 +328,8 @@ shipped in every bundle; `keys/release.conf` names it and the repository, `UPDAT
 own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models gamer-firebreak roots
 (device.conf `LAYER=1`: cannoli, brownie) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
 for gamer-firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
-the model from its device.conf's PRODUCT and LAYER=1, the bundle's files, the release key's public half as
+the model from its device.conf's PRODUCT and LAYER=1, the Fire OS build the layer is made for from its FIRMWARE_FILE
+(`_user_<build>_`: gamer-firebreak refuses a layer that names none, and puts the build a layer names on the Echo), the bundle's files, the release key's public half as
 `update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
 script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
 `tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/brownie/README.md`).  No key may be of small order

@@ -285,7 +285,8 @@ Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Ec
 
 The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
-the bundle's `device.conf`; [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
+the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
+[the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
 model's SELinux chain, packed again by the release job and held to the build job's as the bundle is
 (`<codename>.overlay-sha256`). It is
 not signed: gamer-firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
