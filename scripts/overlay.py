@@ -23,7 +23,7 @@ back to is the set an update installs):
                            (devices/<codename>/sepolicy.rules as <codename>.rules, scripts/system/sepolicy-hassmic.rules), each followed by
                            what scripts/system/sepolicy-mirror.sh makes of the policy as it stands then; the mirror
                            script runs on the computer firebreak runs on
-  build                    the Fire OS the layer is made for, 8349 or 8888 as `firebreak builds` names it: a port is
+  build                    the Fire OS the layer is made for, as `firebreak builds` names them (8349): a port is
                            worked out against one system's programs, so firebreak refuses a layer that names none, and
                            puts the build a layer names on the Echo before it bakes the layer in, whatever the Echo
                            held.  The bundle's own word too: the `_user_<build>_` of its device.conf's FIRMWARE_FILE,
@@ -98,9 +98,8 @@ FIRMWARE_FILE, the stock update the model was worked out against (cannoli's upda
     return found[1]
 
 
-def model(files):
-    """the codename of the model the bundle is for (its device.conf's PRODUCT), which must have a layer (LAYER=1)"""
-    conf = conf_of(files)
+def model(conf):
+    """the codename of the model a bundle's device.conf is for (its PRODUCT), which must have a layer (LAYER=1)"""
     product = conf_var(conf, "PRODUCT")
     if conf_var(conf, "LAYER") != "1":
         die(f"the bundle's model ({product or '?'}) is not one firebreak roots: its device.conf has no LAYER=1")
@@ -164,8 +163,8 @@ def pack(source, out, named=None):
     version, files = bundle(source)
     if "hassmic.rc" not in [name for name, _, _ in files]:
         die(f"{source}: the bundle carries no hassmic.rc")
-    conf = conf_of(files)                # where the bundle names no model, it ends here, before anything is read of one
-    codename, build = model(files), fireos_build(conf)
+    conf = conf_of(files)
+    codename, build = model(conf), fireos_build(conf)   # the model first: a bundle of one without a layer is refused as such
     members = {name: data for name, _, data in files}
     files_of_tree, policy = tree(codename)
     mine = sorted(set(members) & {"VERSION", "update.pub", "overlay.json", *files_of_tree})
