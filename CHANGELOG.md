@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-16 — Echo Dot 3rd gen refresh (`crumpet`)
+
+- **A new model: the Echo Dot 3rd gen refresh (C78MP8, 2019-2020)**, running on one unit (manual install only, no
+  guided setup yet). Unlocked and rooted by a separate project
+  ([Devily0204/echo-mt8167-installer](https://github.com/Devily0204/echo-mt8167-installer)); installed by a new
+  `INSTALL=twrp-ubi` mode (`scripts/install-system-ubi.sh`), since `/` here is squashfs on a UBI volume with no
+  writable A/B partition the running OS can remount. `/sepolicy` lives in `boot.img`'s ramdisk rather than on the
+  system partition, so hassmic's SELinux domain is reapplied to the live kernel policy at every boot instead of
+  patched once. Voice and audio confirmed working, including a speaker amplifier difference from `donut` (TI
+  TAS5770, not TAS2770) found and worked around with
+  [Devily0204/echo-mt8167-installer](https://github.com/Devily0204/echo-mt8167-installer)'s own board-selector fix.
+
 ## 2026-12-09 — Wake sound Automatic: the tone after a pause again
 
 - **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
