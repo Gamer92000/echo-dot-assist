@@ -186,6 +186,12 @@ port's own update bundle: every file of it under `/system/hassmic` as an update 
 script's after each. So the factory copy a boot falls back to is the set an update installs, and
 [How the port runs](#how-the-port-runs) below is unchanged by it.
 
+**The Fire OS it is made for.** A layer is made for one Fire OS build, and its manifest names it: the
+`_user_<build>_` of the bundle's `device.conf` `FIRMWARE_FILE`, the stock update this port was worked out
+against, so 8349 for `hassmic-cannoli-overlay.zip`. gamer-firebreak refuses a layer that names none, and
+puts the build a layer names on the Dot before it bakes the layer in, whatever the Dot held: a Dot on
+another build comes out on the layer's, with this port on it.
+
 **The update key.** A layer carries `update.pub`: the Dot asks for that file before it installs
 any update, and checks a pushed bundle against it. It is the key the bundle was signed with, so
 a Dot takes what whoever built the bundle signs afterwards. The released layer has the project's
@@ -272,8 +278,9 @@ was dark, gets them there. The step runs only in an install: on a Dot that is ro
 ### The layer is refused
 
 gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
-not finish or is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*.
-Download it again from [the releases][releases]. A layer that is read but does not fit the image
+not finish or is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*,
+which a layer is that *names no Fire OS build*: one packed before its manifest named the build it was made
+for, so take a newer release's. Download it again from [the releases][releases]. A layer that is read but does not fit the image
 — *the image already has …* for a file of the stock image it would replace — is one made for
 another image or another gamer-firebreak: use the layer of the release you took the rest from.
 

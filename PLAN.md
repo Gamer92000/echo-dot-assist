@@ -7107,9 +7107,9 @@ them), and no Wi-Fi motion.
       there wins), whose self test main.sh rightly did not take for the update's; moved aside, the update ran.
 - [x] **Volume curve (2026-11-28).**  `board_vol_laser` (volcurve.c), measured on the unit, `make unit-volcurve`
       passes.  How, and why laser needed its own method, in the "Volume curve" note above.
-- [ ] The rollback, as on cannoli.  The ring set's install on a first boot (228 s of 4.5 minutes:
-      `sysinstall.sh leds` ran a chmod and a chcon a file, ~8400 processes through the overlay): now in batches by
-      toybox's xargs (2026-11-27), to be timed on the next install.
+- [ ] The rollback, as on cannoli.  The ring set's install on a first boot was 228 s of 4.5 minutes (2026-11-26:
+      `sysinstall.sh leds` ran a chmod and a chcon a file, ~8400 processes through the overlay); in batches by toybox's
+      xargs since 2026-11-27, timed on the layer's first boot: 6.4 s, boot+33.3 to boot+39.7 (2026-12-17, below).
 - [x] **The beam on 24 LEDs (2026-11-27).**  The front end runs on the DSP; libasp passes its beam index on unchanged
       (`lasp_onEvent`, `beam_index` over LIPC), and so does ledcontroller: LipcMonitor (0x1cd38) drops negatives and
       calls 0x19260, which runs the store's beam task, `LaserAnimationStore::getBeamIndexTask` in libled_resources.so
@@ -7170,6 +7170,38 @@ them), and no Wi-Fi motion.
 - [x] **The root README's table and the CHANGELOG (2026-11-28).**  The install is verified on a unit: the README's
       table lists the Echo 4 as cannoli, by hand without a guided setup; the CHANGELOG has it under 2026-11-27.  The
       Licence section and NOTICE name the radio programs' own licences and Qorvo's notice.
+- [x] **The layer (2026-12-17).**  gamer-firebreak roots an Echo 4 as the Dots now: TWRP in slot B's boot image and
+      the rooted system image made on the PC, which ran on the unit that day without a port.  So the port goes on as
+      the Dots' does, as a layer for `firebreak unlock --device laser --overlay`: `device.conf` `LAYER=1`,
+      `hassmic-laser-overlay.zip` from `scripts/overlay.py pack`, CI's and a release's.  Built here with zig 0.17.1 on
+      the path: the bundle of 81 files at 14,262,825 bytes, the layer at 14,291,197 (83 manifest entries, 82 under
+      `system/hassmic`, for 8349; `laser.rules` and `hassmic.rules` with the mirror's after each).  Checked on the PC
+      with gamer-firebreak's own code, `magiskpolicy` under qemu-arm where TWRP runs it: the stock 8349 ext4 image
+      with firebreak's root and the layer in it reads back as its own tree, the four policy steps drop no rule, and
+      `e2fsck` reports on it what it reports on stock's and nothing more.  Space, in blocks of 4 KiB: stock's 173,160
+      free, firebreak's root alone 173,154, with the layer 169,620 (694,923,264 bytes): the layer takes 3,534 for its
+      14,260,524 bytes of files.
+- [x] **The layer on an Echo 4 (2026-12-17, the unit above).**  `unlock --device laser --overlay build/laser/overlay.zip`
+      from the rooted Fire OS of the day's run without a port: 2 min 32 s, through the preloader's window and TWRP
+      (the route's 83 s for the image with the layer, 77 s without), TWRP dropping no rule of the four steps, the
+      rooted Fire OS up and enforcing.  Read on it: the image holds the layer's 82 files under `/system/hassmic`,
+      `VERSION` `2026.12.16.165609+laser8349-4b79e0af…`, and `/init.rc` imports `/init.hassmic.rc`.  The port that
+      started was the old one: `== satellite start … 2026.11.28.145003+… from /data/local/hassmic/ota/current`, the
+      unit's installed update, its factory copy in the overlay and the test binary `deploy.sh` pushed on 2026-12-07,
+      all left in `/data` by the route before; the overlay shows them over the layer's files, by design (prepare.sh:
+      an installed copy runs, the flashed one only where there is none).  Those moved aside
+      (`/data/hassmic-before-the-layer`: `upper/hassmic`, `upper/etc`, `previous`, `reached`, `ota`, the test binary
+      and its mark; `hassmic.conf` and `state/` kept) and `adb reboot`: the rooted system back on adb in 65 s, the
+      first restart of a rooted Laser.  The layer's copy then ran as on a fresh Echo: `== satellite start, uptime 24s,
+      2026.12.16.165609+laser8349-4b79e0af59f5f912eb316bef from /system/hassmic`; lockdown at boot+33; the ring's set
+      (4,221 animations, digest b778a5e6f4f07d9b) installed boot+33.3 to boot+39.7, 6.4 s (228 s on 2026-11-26); the
+      ring live on the 24 LEDs; `hassmic 2026.12.16.165609 … self test: passed` at boot+47.3; Wi-Fi on at boot+52;
+      `rollback: reached from the network, boot count 0` at boot+63.0, the setup kept (adoption, Sendspin pairing);
+      the settings page on 28931 answering 200.  The daemon in `u:r:hassmic:s0` (uid 5100), plugrun in `su`, enforcing;
+      at boot+130, 198 denials in all, none with hassmic's domain as source: 128 dbus-daemon searching hassmic's
+      `/proc` entries, 16 `ifconfig`/`iwpriv` ioctls from su.  No `!!` line in that boot's log.
+- [ ] From the layer: a voice request, setup from a phone on a unit without a setup, the settings page's Amazon
+      downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
 
 ## Thread and Zigbee — 2026-11-27
 
@@ -7577,11 +7609,11 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie, laser); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
-      `tests/overlay_test.py` packs a brownie bundle and refuses laser's, one without device.conf or LAYER=1, and an
+      `tests/overlay_test.py` packs a brownie bundle and laser's, and refuses one without device.conf or LAYER=1 and an
       unknown product.
 - [x] **The light ring on three drivers.**  The MP device tree has lp5036@31, is31fl3246@31 and aw21036@36, all
       disabled: U-Boot enables the one the board has.  libacehal_led.so (`findLedDrvName`) takes the first of
