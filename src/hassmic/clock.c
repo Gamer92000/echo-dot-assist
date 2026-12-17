@@ -305,6 +305,13 @@ static void zone_from_ha(const char *posix, int names)
     else snprintf(why, sizeof why, "no home location from Home Assistant, no country from the Wi-Fi");
     if (!found) { snprintf(zone, sizeof zone, "%s", posix); how = ZONE_RULE; }
     zone_note(zone, how, cc, home, wifi, why);
+    /* The display thread (display.c) renders this process's localtime, and bionic reads persist.sys.timezone once and
+     * caches it: a zone that first arrives after that thread's first render -- Home Assistant's, handed over at a
+     * link's start -- would otherwise reach the clock only after a restart (seen on a Dot 5 with clock: the display
+     * stayed on UTC).  Apply it to this process too, so the next second's render follows; root still sets
+     * persist.sys.timezone system-wide (below), for every other process. */
+    setenv("TZ", zone, 1);
+    tzset();
     if (!strcmp(zone, cur)) return;
     snprintf(p, sizeof p, "%s/timezone", state_dir()); snprintf(line, sizeof line, "%s\n", zone);
     if (statefile_write(p, 0666, line, strlen(line))) { fprintf(stderr, "time zone: cannot write %s\n", p); return; }

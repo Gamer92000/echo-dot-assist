@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-17 — Echo Dot 5 with clock: the display takes Home Assistant's time zone at once
+
+- **The clock no longer stays on UTC** when the time zone first arrives after the display started. Until now it took a
+  restart.
+
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
 - **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
