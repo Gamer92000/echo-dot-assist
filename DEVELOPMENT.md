@@ -266,8 +266,9 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4) the ID is that of the gamer-firebreak layer
-(below), the bundle's files with the policy files: a rule or the mirror script changed publishes too.
+to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4 and the Echo 4) the ID is that
+of the gamer-firebreak layer (below), the bundle's files with the policy files: a rule or the mirror script changed
+publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -283,7 +284,8 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
+The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, and the
+Echo 4, `laser`) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
 the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
 [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the

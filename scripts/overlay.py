@@ -4,18 +4,18 @@
   overlay.py pack BUNDLE OUT.zip [UPDATE_PUB]    OUT.zip = what `firebreak unlock --device <codename> --overlay OUT.zip`
                                                  bakes into the rooted system image it builds on the computer
 
-The models firebreak roots (device.conf LAYER=1: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`, which has
-cannoli's storage and boot chain) are rooted with nothing to build (firebreak, devices/<codename>/README.md): firebreak
-takes Amazon's stock
-system image, makes the edits the OS builder made, and writes it; that image is plain rooted stock unless it is given a
+The models firebreak roots (device.conf LAYER=1: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, which has
+cannoli's storage and boot chain, and the Echo 4, `laser`, on eMMC) are rooted with nothing to build (firebreak,
+devices/<codename>/README.md): firebreak takes Amazon's stock system image, makes the edits the OS builder made, and
+writes it; that image is plain rooted stock unless it is given a
 layer.  A layer is a ZIP with an overlay.json (firebreak/overlay.py says what it reads): the files to add, each taking
 its owner and its SELinux label from a node the image holds, the init files to import, and the policy to apply after
-firebreak's root rules.  This one holds what the OS builder baked in for --port (cannoli-os-builder,
-cannoli_os/system.py install_port and root_policy: the same files, places and modes, so the factory copy a boot falls
-back to is the set an update installs):
+firebreak's root rules.  This one holds what the OS builders baked in for --port (cannoli-os-builder's and
+laser-os-builder's system.py, install_port and root_policy: the same files, places and modes, so the factory copy a
+boot falls back to is the set an update installs):
 
   /system/hassmic/<name>   every file of the update bundle but hassmic.rc, with the mode the bundle gives it
-  /system/hassmic/update.pub  the key the bundle is signed with (update_key below): nothing is installed on the Dot
+  /system/hassmic/update.pub  the key the bundle is signed with (update_key below): nothing is installed on the Echo
                            without that file, and a pushed bundle has to verify under it
   /system/hassmic/VERSION  the bundle's version line
   /init.hassmic.rc         hassmic.rc, imported by init.rc after firebreak's own file

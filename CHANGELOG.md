@@ -2,6 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-17 — A layer for the Echo 4
+
+- **The Echo 4 is put on by gamer-firebreak itself**, as the Echo Dot 5 and the Echo Dot 4 are:
+  `firebreak unlock --device laser --overlay ~/Downloads/hassmic-laser-overlay.zip`. Every release now carries
+  `hassmic-laser-overlay.zip` beside `hassmic-laser.bundle`. Before, the port went onto an Echo 4 only inside a
+  firmware image that another program built from 4 GB of sources; gamer-firebreak's route for the Echo 4 now puts
+  TWRP in slot B and rooted Fire OS in slot A itself, and bakes this layer into the system image while it makes it:
+  about 14 MB, which leaves 662 MiB of the image free. It went onto one Echo 4 on 2026-12-17, where the port ran from
+  it and reached Home Assistant a minute after the restart; a voice request has not been made of it there yet. An
+  Echo 4 that had the port from the earlier route keeps running the copies in its data, working as before, until they
+  are moved aside; [the Echo 4's page](devices/laser/README.md) says how, and what has run and what has not.
+
 ## 2026-12-16 — A layer names the Fire OS it is made for
 
 - **Every layer for gamer-firebreak says which Fire OS it was made for**, in its manifest: `hassmic-cannoli-overlay.zip`
