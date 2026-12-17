@@ -2479,6 +2479,30 @@ static int echo_own(uint32_t a)
     return own;
 }
 
+/* A connection from one of the Echo's own addresses made by a process that runs as root: a companion service that root
+ * runs on the Echo beside hassmic (a local audio or Connect daemon, say, which a plugin plays or controls) reaches its
+ * plugin's net.listen port over TCP, flow controlled, where a UDP datagram could not wait.  Every other process of the
+ * Echo (Amazon's daemons, adbd, the plugins' own users, hassmic itself) stays refused, as before.  The owner of the
+ * connecting socket is in /proc/net/tcp (root reads it): the line whose local address and port are the connection's
+ * source and whose remote port is the listener's.  Unreadable or not there: not root's.  HASSMIC_LISTEN_SELF_UID: the
+ * uid taken for root's (tests/fake_plugins_listen.py, where the test's own uid connects); HASSMIC_PROC_NET_TCP: another
+ * file in /proc/net/tcp's place */
+static int self_root(uint32_t src, unsigned sport, unsigned lport)
+{
+    const char *u = getenv("HASSMIC_LISTEN_SELF_UID"), *path = getenv("HASSMIC_PROC_NET_TCP");
+    unsigned want = u && *u ? (unsigned)strtoul(u, NULL, 10) : 0, la, lp, ra, rp, st, uid;
+    char line[256]; int r = 0;
+    FILE *f = fopen(path && *path ? path : "/proc/net/tcp", "re");
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f))
+        /* "  12: 13C8A8C0:A1B2 13C8A8C0:710E 01 00000000:00000000 00:00000000 00000000     0 ..." (the address as the
+         * kernel keeps it, network order read as a number) */
+        if (sscanf(line, " %*u: %8X:%4X %8X:%4X %2X %*X:%*X %*X:%*X %*X %u", &la, &lp, &ra, &rp, &st, &uid) == 6
+            && la == htonl(src) && lp == sport && rp == lport) { r = uid == want; break; }
+    fclose(f);
+    return r;
+}
+
 /* An item of an announcement's TXT record (RFC 6763 6.4): key=value or key alone, the key 1 to 32 printable ASCII
  * characters but "=" and space, the value UTF-8 without control characters: what avahi's service file carries as
  * text (XML has no place for a control character) and what devices show.  A name the same without the key's rule */
@@ -2596,13 +2620,14 @@ static void listen_message(struct plug *p, const char *id, const struct pm_hdr *
 }
 
 /* The broker's thread, no lock held: listener E of entry I has connections.  Each is the plugin's (ACCEPTED, its socket
- * with it) when it comes from a private or link-local address that is not the Echo's own; else closed.  ACCEPT_PER_SEC:
+ * with it) when it comes from a private or link-local address that is not the Echo's own, or is the Echo's own and a
+ * process of root's made it (self_root); else closed.  ACCEPT_PER_SEC:
  * past it the socket is left unpolled for ACCEPT_HOLD_MS, what came meanwhile waits in its queue */
 static void accept_ready(int i, int e, int lfd)
 {
     struct plug *p = &plugs[i];
     for (int round = 0; round < 2 * ACCEPT_PER_SEC; round++) {
-        struct sockaddr_in a; socklen_t al = sizeof a; int c, ok; unsigned gen; uint32_t src; long long now = now_ms();
+        struct sockaddr_in a; socklen_t al = sizeof a; int c, ok, self = 0; unsigned gen, lport; uint32_t src; long long now = now_ms();
         pthread_mutex_lock(&bl);
         if (p->state != P_RUN || !p->lis_open[e] || p->lis[e] != lfd) { pthread_mutex_unlock(&bl); return; }
         if (!bucket_take(&p->r_accept, ACCEPT_PER_SEC, now)) { p->accept_held = now + ACCEPT_HOLD_MS; pthread_mutex_unlock(&bl); return; }
@@ -2619,10 +2644,11 @@ static void accept_ready(int i, int e, int lfd)
             }
             pthread_mutex_unlock(&bl); return;
         }
-        gen = p->gen;
+        gen = p->gen; lport = p->lis_port[e];
         pthread_mutex_unlock(&bl);
         src = a.sin_family == AF_INET && al >= (socklen_t)sizeof a ? ntohl(a.sin_addr.s_addr) : 0;
-        ok = src && private4(src) && !echo_own(src);          /* (getifaddrs: not under bl) */
+        ok = src && private4(src) && !echo_own(src);          /* (getifaddrs, /proc: not under bl) */
+        if (!ok && src && private4(src) && echo_own(src) && self_root(src, ntohs(a.sin_port), lport)) ok = self = 1;
         pthread_mutex_lock(&bl);
         if (p->gen != gen || p->state != P_RUN || !p->lis_open[e]) { close(c); pthread_mutex_unlock(&bl); return; }
         if (!ok) {
@@ -2633,6 +2659,8 @@ static void accept_ready(int i, int e, int lfd)
             uint8_t b[32]; struct pm_w w; struct pm_accepted m = { (uint8_t)e, src, ntohs(a.sin_port) };
             pm_winit(&w, b, sizeof b); pm_put_accepted(&w, 0, &m);
             if (!psend(p, &w, c)) p->lis_conns++;
+            static long long self_said;     /* (its own clock: a refusal said just before must not hide it) */
+            if (self && now - self_said >= REFUSAL_MS) { self_said = now; say("%s: a connection to its TCP port %u from a process of root's on the Echo itself: the plugin's", p->id, lport); }
         }
         close(c);                       /* (hassmic keeps no copy: the plugin's only, its close ends it) */
         pthread_mutex_unlock(&bl);
