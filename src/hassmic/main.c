@@ -2998,13 +2998,15 @@ static void *playback_thread(void *arg)
         pthread_mutex_unlock(&q_lock);
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
-            if (open) { play_close(0); open = 0; }
+            if (open) { play_close(PLAY_CUT); open = 0; }
             free(it);
             continue;
         }
         switch (it->kind) {
         case Q_START:
-            if (open) play_close(1);        /* e.g. announcement chime followed by the message */
+            if (open) play_close(PLAY_NEXT);        /* e.g. announcement chime followed by the message */
+            open = 0;
+            if (atomic_load(&flush_playback)) break;        /* cut during the chime: the message is not opened */
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
@@ -3028,10 +3030,10 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
-            if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
+            if (open && play_write(it->data, it->len) < 0) { play_close(PLAY_CUT); open = 0; }
             break;
         case Q_STOP:
-            if (open) { play_close(1); open = 0; }
+            if (open) { play_close(PLAY_OUT); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */

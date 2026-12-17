@@ -93,7 +93,7 @@ int play_write(const void *data, size_t len)
     return 0;
 }
 
-void play_close(int drain) { (void)drain; if (play) fclose(play); play = NULL; }
+void play_close(enum play_end how) { (void)how; if (play) fclose(play); play = NULL; }
 
 void play_earcon(const short *pcm, size_t samples, unsigned rate)
 {

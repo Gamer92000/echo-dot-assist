@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-17 — Follow-ups no longer hear the question
+
+- **A follow-up starts listening once the question has been heard out** (issue #226). When Home Assistant asked a
+  question and then listened for the answer, the Echo Dots, the Echo 2 and the Echo 4 started listening while the end of
+  the question was still playing, so its last words, or a click after them, ended up in your answer. Now the Echo waits
+  until the question has played out, plus a fifth of a second. The wake word, the action button or "stop" in a reply's
+  last moment now also silence it at once there; before, its last words played on. The Echo Shows already waited, and
+  nothing changes on them.
+
 ## 2026-12-17 — A layer for the Echo 4
 
 - **The Echo 4 is put on by gamer-firebreak itself**, as the Echo Dot 5 and the Echo Dot 4 are:
@@ -20,14 +29,6 @@ What changed for people using the Echo, newest first. Details and measurements a
   and `hassmic-brownie-overlay.zip` name 8349. gamer-firebreak puts the build a layer names on the Echo before it bakes
   the layer in, whatever the Echo held, and refuses a layer that names none. A layer from a release before this one is
   refused as one that names none (*names no Fire OS build*): take this release's. Nothing else in a layer changes.
-
-## 2026-12-14 — Follow-ups no longer hear the question
-
-- **A follow-up starts listening once the reply has been heard out** (issue #226). When Home Assistant asked a
-  question and then listened for the answer, the Echo Dots started listening while the end of the question was
-  still playing, so the question's last words, or a click after them, ended up in your answer. Now the Echo waits
-  until the reply has played out, plus a fifth of a second, and a short "Yes" right at the listening sound is still
-  heard. The Echo Shows already did this.
 
 ## 2026-12-13 — Clips of false wakes
 
