@@ -1504,8 +1504,63 @@ radio_nat64() {
         echo 0 > /proc/sys/net/ipv4/ip_forward
     fi
 }
-# a border router's switches (ot-ctl to the daemon's socket, as root): $1 = command words, $2 = enable | disable
-radio_ctl() { $D/ot-ctl -I ot0 $1 $2 2>/dev/null | grep -q '^Done' ; }
+# >>> Thread OMR
+# ot-ctl exits successfully even for a CLI error. Only a complete answer counts.
+radio_ctl() { "$D/ot-ctl" -I ot0 "$@" 2>/dev/null | tr -d '\r' | grep -qx Done ; }
+RADIO_OMR=/data/local/hassmic/state/thread-omr
+RADIO_OMR_INFO=/data/local/hassmic/radio-omr
+radio_omr_read() {
+    # radio.c writes one canonical private /64 and its network. Never split a setting into command words.
+    local id prefix extra
+    [ -f "$RADIO_OMR" ] && [ ! -L "$RADIO_OMR" ] || return 0
+    read -r id prefix extra < "$RADIO_OMR" || return 0
+    [ "${#id}" = 16 ] && [ -z "$extra" ] && [ "${#prefix}" -le 24 ] || return 0
+    case $id in *[!0-9a-f]*) return 0;; esac
+    case $prefix in *[!0-9a-f:/]*) ;; fd*::/64) echo "$id $prefix";; esac
+}
+radio_omr_info() {
+    # The page distinguishes the saved prefix from the mesh's choice. Write only on a change.
+    [ "$omr_said" != "$1" ] || return 0
+    echo "$1" > "$RADIO_OMR_INFO.new" && chmod 0644 "$RADIO_OMR_INFO.new" &&
+        mv -f "$RADIO_OMR_INFO.new" "$RADIO_OMR_INFO" && omr_said=$1
+}
+radio_omr_value() {
+    local value
+    value=$("$D/ot-ctl" -I ot0 "$@" 2>/dev/null | tr -d '\r')
+    case $value in *$'\nDone') printf '%s\n' "${value%?Done}";; *) return 1;; esac
+}
+radio_omr_apply() {
+    # Called with prefix delegation already set. Only a fixed prefix postpones the usual automatic attachment.
+    local saved=$1 id prefix=auto pan fav
+    if [ -n "$saved" ]; then
+        id=$(radio_omr_value extpanid) || return 1
+        [ "${#id}" = 16 ] || return 1
+        case $id in *[!0-9a-f]*) return 1;; esac
+        [ "$id" != "${saved%% *}" ] || prefix=${saved#* }
+    fi
+    if [ "$prefix" != auto ]; then
+        # A private OMR has low preference. Medium would mark it as infrastructure-derived in OpenThread.
+        radio_ctl br omrconfig custom "$prefix" low || return 1
+    elif [ -n "$omr_set" ] && [ "$omr_set" != auto ]; then
+        radio_ctl br omrconfig auto || return 1
+    fi
+    omr_set=$prefix
+    if [ -n "$omr_hold" ]; then
+        # As ot-br-posix's TryResumeNetwork, never start Thread on a blank radio or invent a network.
+        pan=$(radio_omr_value panid) || return 1
+        case $pan in
+            0xffff) ;;
+            0x????) radio_ctl ifconfig up && radio_ctl thread start || return 1;;
+            *) return 1;;
+        esac
+        omr_hold=
+    fi
+    fav=$(radio_omr_value br omrprefix favored) || fav=
+    fav=${fav%% *}
+    case $fav in *[!0-9a-f:/]*) fav=;; esac
+    radio_omr_info "$prefix $fav"
+}
+# <<< Thread OMR
 radio_sysctl() {    # $1 = 1 while a border router runs: forwarding and router advertisements as stock's rc set them
     local v=/proc/sys/net/ipv6/conf
     echo $1 > $v/all/forwarding; echo $1 > $v/$WLAN/forwarding
@@ -1515,6 +1570,7 @@ radio_sysctl() {    # $1 = 1 while a border router runs: forwarding and router a
 radio_watch() {
     # pid files on tmpfs (/dev): a reboot takes them with the processes, so no pid of a boot before is ever killed
     local want have=off run=/dev/hassmic-radio pb po pz tb=0 to=0 tz=0 now s zr nat=off a64= apd= w prog rcp fails=0
+    local pd= omr= omr_hold= omr_set= omr_said= omr_last= omr_next=0
     [ -n "$RADIO_RCP" ] || return 0
     pb=$run/bridge.pid; po=$run/otbr.pid; pz=$run/zigbee.pid
     mkdir -p $run; chmod 0700 $run
@@ -1576,7 +1632,12 @@ radio_watch() {
                     -d $RADIO_DIR/zigbee-$zr -C $RADIO_DIR/zb.ctl $([ $zr = coordinator ] && echo "-H $RADIO_DIR/zb.sock")
             fi;;
         esac
-        [ ${have%%:*} = br ] && radio_dns               # before otbr-agent's start: its resolver reads it then
+        omr=
+        if [ ${have%%:*} = br ]; then
+            radio_dns           # before otbr-agent's start: its resolver reads it then
+            pd=$(radio_opt thread_pd)
+            [ "$pd" = on ] || omr=$(radio_omr_read)
+        fi
         case ${have%%:*} in br|router)
             if ! radio_alive $po otbr-agent && [ $((now - to)) -ge 10 ] && [ -S $RADIO_DIR/rcp.sock ]; then
                 to=$now
@@ -1586,7 +1647,12 @@ radio_watch() {
                 # otbr-build.sh); ours has both.  A border router: TREL (Thread over the Wi-Fi to other border
                 # routers) as a second radio link
                 ob=$D/otbr-agent; case $have in *:csl) ob=$D/otbr-agent-csl;; esac
-                radio_spawn otbr $po $D/runas -c NET_ADMIN,NET_RAW $RADIO_USER $RADIO_GROUPS $ob -I ot0 \
+                omr_set=; omr_hold=; omr_next=0
+                if [ ${have%%:*} = br ]; then
+                    radio_omr_info waiting
+                    [ -z "$omr" ] || omr_hold=--auto-attach=0
+                fi
+                radio_spawn otbr $po $D/runas -c NET_ADMIN,NET_RAW $RADIO_USER $RADIO_GROUPS $ob -I ot0 $omr_hold \
                     $([ ${have%%:*} = br ] && echo "-B $WLAN") -s -d 5 --rest-listen-address $RADIO_DIR/rest.sock \
                     "spinel+hdlc+unix://$RADIO_DIR/rcp.sock$([ $prog = gprcp ] || echo '?skip-rcp-compatibility-check')" \
                     $([ ${have%%:*} = br ] && echo "trel://$WLAN")
@@ -1600,8 +1666,12 @@ radio_watch() {
             [ "$w" = "$nat" ] || { radio_nat64 $w; nat=$w; echo "radio: NAT64 $w"; }
             if radio_alive $po otbr-agent; then
                 [ "$a64" = "$w" ] || { radio_ctl nat64 $([ $w = on ] && echo enable || echo disable) && a64=$w; }
-                w=$(radio_opt thread_pd)
-                [ "$apd" = "$w" ] || { radio_ctl "br pd" $([ $w = on ] && echo enable || echo disable) && { apd=$w; echo "radio: prefix delegation $w"; }; }
+                [ "$apd" = "$pd" ] || { radio_ctl br pd $([ $pd = on ] && echo enable || echo disable) && { apd=$pd; omr_next=0; echo "radio: prefix delegation $pd"; }; }
+                # Recheck after an in-process reset or a dataset replacement through Home Assistant as well.
+                if [ "$pd" = "$apd" ] && { [ "$omr" != "$omr_last" ] || [ "$now" -ge "$omr_next" ]; }; then
+                    if radio_omr_apply "$omr"; then omr_last=$omr; omr_next=$((now + 30))
+                    else omr_next=0; radio_omr_info waiting; fi
+                fi
             fi
         fi
         sleep 2
