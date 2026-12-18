@@ -66,6 +66,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | No sound from replies, announcements or media | [Music and volume](Music-and-volume.md#no-sound-from-replies-announcements-or-media) |
 | Replies stay silent with Home Assistant on HTTPS | [Music and volume](Music-and-volume.md#replies-stay-silent-with-home-assistant-on-https) |
 | Music Assistant does not find the Echo, or cannot play on it | [Music and volume](Music-and-volume.md#music-assistant-does-not-find-the-echo-or-cannot-play-on-it) |
+| Music hangs at 0:00 after the Echo sat idle, until Music Assistant is restarted | [Music and volume](Music-and-volume.md#music-assistant-does-not-find-the-echo-or-cannot-play-on-it) |
 | Commands over loud music are not understood | [Music and volume](Music-and-volume.md#commands-over-loud-music-are-not-understood) |
 | The Echo is too quiet at full volume | [Music and volume](Music-and-volume.md#the-echo-is-too-quiet-at-full-volume) |
 | Low volumes are too loud, or the volume jumps | [Music and volume](Music-and-volume.md#low-volumes-are-too-loud-or-the-volume-jumps) |

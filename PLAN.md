@@ -3615,6 +3615,25 @@ Run in this order. Each step says what it proves.
       ever): in GUIDE and donut's README. fake_ma_sendspin: no announcement while a server is connected, server
       closed -> `state/mdns` "no Sendspin server for 4 s", again after a longer wait, the restarted server (same
       identity and pairing store) plays again paired, then no announcements (25/25). Open (device): the reporter's VLAN.
+- [~] Music Assistant's reconnect turned away after an idle drop (2026-12-18, GitHub issue #382; Echo Input, MA as HA
+      app, Spotify Connect through it): after ~15 min idle MA logged `WebSocket closed, close_code=1006` and never
+      dialled again; only an MA restart brought the player back; the ESPHome link stayed up throughout.  1006 on MA's
+      side: no close frame (its aiohttp heartbeat gave up, or the link was cut) and no FIN reached the Echo, which
+      notices only by its 75 s receive timeout.  MA redials 1 s later (no goodbye, idle: `should_retry_server_initiated
+      _connection` true in 9.1.1, 10.2.1, 14.0.0), while the Echo still held the old session from the same server, the
+      one that last played here.  `arbitrate()`: two idle sessions, the incoming one takes over only if it is the last
+      player's server and the current one is not, so the redial was turned away with goodbye `concurrent_attempt`,
+      which 10.2.1 and 14.0.0 take as "do not dial again" (`_AUTO_RECONNECT_GOODBYE_REASONS` restart/shutdown only;
+      `_ended_without_redial` true for a client whose hello came, so `_block_mdns_redial`: mDNS updates do not dial it
+      either; 9.1.1 still retried it).  Reproduced on the PC with real aiosendspin 10.2.1 and a relay that cuts the
+      server's side silently: "second server turned away", "Not reconnecting ... (goodbye reason:
+      concurrent_attempt)", nothing in 110 s.  Now the same `server_id` (its static key, proven by the KK handshake)
+      always takes over, at any rank, and the old session is shut down without a goodbye (`another_server` would block
+      mDNS redials of the same URL); aiosendspin does the same on its side (`client.py` `attach_connection`: the older
+      connection disconnected with `retry_connection=False`), so the two ends cannot bounce.  fake_ma_sendspin
+      `stale_link` (all three versions): the redial taken, the old session closed at once, plays again; it fails on the
+      build before.  Why the link dies after ~15 min idle on the reporter's network is not known (Wi-Fi power save and
+      Doze ruled out by the reporter).  Open (device): the reporter's Echo with the build.
 - [~] Media from a Home Assistant on HTTPS (2026-10-13, GitHub issues #29, #30; HA with a Let's Encrypt
       certificate in `http: ssl_certificate`, external URL `https://<name>:8124` forwarded to 8123, no plain HTTP).
       HA 2026.10 `helpers/network.py` `get_url()`: with `api.use_ssl` it defaults to `prefer_external=True` and

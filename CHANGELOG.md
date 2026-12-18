@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-18 — Music Assistant finds the Echo again after it lost it
+
+- **Music Assistant no longer loses the Echo after a dropped connection** (issue #382). When Music Assistant's
+  connection to an idle Echo broke without the Echo noticing, Music Assistant connected again a second later, but the
+  Echo still held the old connection and turned the new one away as if it came from a second server. Music Assistant
+  took that as "do not connect again", and the Echo stayed silent in it until Music Assistant was restarted: music
+  started from Spotify or anywhere else hung at 0:00. Now a new connection from the same Music Assistant replaces the
+  old one. Thanks to the reporter.
+
 ## 2026-12-18 — Home Assistant's wake word check no longer passes the Echo over
 
 - **With Home Assistant's Voice Support app, the Echo next to you answers again** (issue #393). Where Home Assistant

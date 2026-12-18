@@ -474,6 +474,61 @@ async def stop_music(env, state, quiet=False):
         await cli.disconnect(); proc.terminate(); await server.close()
 
 
+async def stale_link(env, state):
+    # ---- the server's side of an idle link dies and nothing reaches the player (issue #382: Music Assistant's heartbeat
+    # gave up, close_code=1006, no FIN came through).  The server dials again within a second, while the player still
+    # holds the old session (75 s receive timeout).  Turned away as a second server (concurrent_attempt), 10.2.1 and 14
+    # never dialled again; the same server's new connection replaces its old one, quietly
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    port, http, relay, srv = 16975, 16976, 16977, 16978
+    proc, log = player(state, port, http, env)
+    links = []                                          # [server side's writer, live, player side's]: the relay's
+    async def relay_one(r, w):                          # (the player's side held: a writer let go closes its socket)
+        er, ew = await asyncio.open_connection("127.0.0.1", port)
+        link = [w, True, ew]; links.append(link)
+        async def pipe(src, dst):
+            try:
+                while d := await src.read(65536):
+                    if link[1]: dst.write(d); await dst.drain()     # dead: swallowed, the player hears nothing
+            except (ConnectionError, OSError): pass
+        await asyncio.gather(pipe(r, ew), pipe(er, w))
+    rs = await asyncio.start_server(relay_one, "127.0.0.1", relay)
+    loop = asyncio.get_running_loop()
+    server = server_of(loop, Identity.generate(), "fake-ma", InMemoryServerPairingStore())
+    added = asyncio.Queue()
+    server.add_event_listener(lambda _srv, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    fmt = AudioFormat(sample_rate=48000, bit_depth=16, channels=2)
+    async def play_a_moment(client):
+        stream = client.group.start_stream()
+        for _ in range(10):
+            stream.prepare_audio(b"\0" * 4800 * 4, fmt); await stream.commit_audio(); await asyncio.sleep(0.1)
+        await client.group.stop()
+    try:
+        await server.start_server(port=srv, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{relay}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        client = server.get_client(cid)
+        await approve(server, cid)
+        await until(lambda: client.role("player@v1") is not None)
+        await play_a_moment(client)                     # this server is the one that last played here; then idle
+        await until(lambda: "sendspin: stream end" in log())
+        await asyncio.sleep(1)
+        links[-1][1] = False; links[-1][0].transport.abort()
+        await until(lambda: len(links) > 1 and server.get_client(cid) is not None and server.get_client(cid).is_connected
+                    and server.get_client(cid).role("player@v1") is not None, 15)
+        c = server.get_client(cid)
+        check(c is not None and c.is_connected and c.role("player@v1") is not None and "second server turned away" not in log(),
+              f"the server's side died: its next connection is taken ({len(links)} connections, "
+              f"{'turned away' if 'second server turned away' in log() else 'not turned away'})")
+        check(await until(lambda: "sendspin: the server connected again, its old session closed" in log()),
+              "the old session closed at once, not after the receive timeout")
+        starts = log().count("sendspin: stream start")
+        await play_a_moment(c)
+        check(await until(lambda: log().count("sendspin: stream start") > starts), "and it plays again")
+    finally:
+        proc.terminate(); await server.close(); rs.close()
+
+
 async def multichannel(env, state):
     # ---- Music Assistant 2.11's sets (aiosendspin 14): the group the server stores on a speaker, which mass.c finds the
     # set's player by (issue #385).  Offered while the player holds no pairing record (as set_output_delay), then only
@@ -595,7 +650,7 @@ async def main():
             lines.append("     the player's log, last lines:\n" + "\n".join("       " + l for l in tail))
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
-             part(lambda env, state: stop_music(env, state, quiet=True))] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_music(env, state, quiet=True)), part(stale_link)] + ([part(multichannel)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

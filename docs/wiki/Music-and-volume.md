@@ -285,6 +285,9 @@ address Home Assistant gives out, or the Echo's clock is wrong. See
   ([Music Assistant](#music-assistant)).
 - **After Music Assistant restarted:** give it a moment. The Echo announces itself again, after 30 seconds and then
   less often.
+- **It worked, then after a while of nothing playing music hangs at 0:00, until Music Assistant is restarted:** a
+  dropped connection that Music Assistant was not allowed to make again. Fixed in the updates from 18 December 2026;
+  update the Echo.
 
 ### A phone does not pair, or no "Connected to …" words
 

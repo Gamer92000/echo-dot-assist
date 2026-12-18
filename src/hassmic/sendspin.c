@@ -917,17 +917,29 @@ static void *time_thread(void *arg)
 }
 
 /* First server/activate of a connection: may it replace the admitted one?  Rank: playback 2 > pairing 1 > nothing 0;
- * incoming >= current wins; two idle ones: only the server that last played here may take over. */
+ * incoming >= current wins; two idle ones: only the server that last played here may take over.
+ * The same server again always wins, whatever either rank (issue #382): a server holds one connection to a player
+ * (aiosendspin's client.py attach_connection replaces the older one, closed without a redial), so a second one from it
+ * means it lost the first, which we have not noticed yet: its side died without a FIN reaching us (Music Assistant's
+ * heartbeat gave up, close_code=1006) and our receive timeout is 75 s.  Turned away as a second server, it took our
+ * concurrent_attempt as "do not dial again" (aiosendspin 10.2.1 and 14: no retry, and its mDNS redials blocked) and the
+ * player stayed gone until Music Assistant restarted.  The server_id is the server's static key, which the KK handshake
+ * proved: nobody else can claim it.  No goodbye to the old session: another_server would block mDNS redials of the very
+ * address the new one came from (server.py _block_mdns_redial). */
 static int arbitrate(struct session *s)
 {
-    int win, gone = 0;
+    int win, gone = 0, again = 0;
     pthread_mutex_lock(&adm_lock);
     struct session *cur = admitted;
     if (!cur || cur == s) win = 1;
+    else if (!strcmp(s->server_id, cur->server_id)) win = again = 1;
     else if (s->rank == 0 && cur->rank == 0) win = !strcmp(s->server_id, last_playback_server) && strcmp(cur->server_id, last_playback_server);
     else win = s->rank >= cur->rank;
     if (win) {
-        if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
+        if (cur && cur != s && again) {
+            fprintf(stderr, "sendspin: the server connected again, its old session closed\n");
+            cur->admitted = 0; cur->closing = 1; shutdown(cur->ws.fd, SHUT_RDWR); gone = 1;
+        } else if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
         if (cur != s) { stream_set(0); q_flush(); tf_reset(); }
         admitted = s; s->admitted = 1;
     }
