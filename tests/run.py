@@ -55,6 +55,7 @@ TESTS = [
     ("wakealign", [PY, "tests/fake_ha_wakealign.py"]),
     ("sendspin", [PY, "tests/fake_ma_sendspin.py"]),
     ("sendspin-9", [PY, "tests/fake_ma_sendspin.py", "--legacy"]),
+    ("sendspin-14", [PY, "tests/fake_ma_sendspin.py", "--v14"]),
     ("wifi", [PY, "tests/fake_web_wifi.py"]),
     ("time", [PY, "tests/fake_web_time.py"]),
     ("wifi-join", [PY, "tests/fake_wifi_join.py"]),
@@ -113,7 +114,8 @@ TESTS = [
 ]
 # what a test needs from the network, made here before the namespaces (each a no-op once done); a test whose setup
 # failed says so itself
-SETUP = {"sendspin-9": [PY, "tests/fake_ma_sendspin.py", "--setup"],      # aiosendspin 9.1.1 beside .venv's
+SETUP = {"sendspin-9": [PY, "tests/fake_ma_sendspin.py", "--setup"],      # aiosendspin 9.1.1 and 14.0.0 beside .venv's
+         "sendspin-14": [PY, "tests/fake_ma_sendspin.py", "--setup"],
          "screen-9": [PY, "tests/fake_ma_sendspin.py", "--setup"]}
 RETRY_MAX = 4           # more failing at once than load makes (at most 2 a run seen): something is broken, no reruns
 
@@ -129,7 +131,7 @@ DURATIONS = {
     "mww-migrate": 42, "wakealign": 40, "ring-live": 38, "stop-word": 35, "bt-reconnect": 35, "hfp": 34, "bt-chime": 32,
     "end-of-request": 25, "esphome-timers": 25, "ota-push": 25, "esphome": 24, "arbitration": 23, "sounds": 22,
     "plugins-lan": 21, "arb-kiosk": 19, "arb-rounds": 19, "wakesound": 19, "mww": 19, "wake-sound-auto": 19,
-    "sendspin": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
+    "sendspin": 17, "sendspin-14": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
     "sendspin-9": 15, "timer-sound": 13, "radio": 13, "talk-duplex": 12, "plugins-button": 12, "volumes": 12,
     "plugins-listen": 11, "arb-join": 10, "arb-ring": 9, "arb-afe": 9, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 3, "remote-followup": 2,

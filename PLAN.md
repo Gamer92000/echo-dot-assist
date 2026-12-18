@@ -4373,9 +4373,26 @@ Run in this order. Each step says what it proves.
       output is `"native"` in `output_protocols`; the client id only in the new `protocols[].protocol_id`
       (`Player._protocol_infos`; a SendspinPlayer's protocol_id is its client id).  mass.c matched neither and the
       Shows had no queue ("not one of its players yet").  `outs_of` adds `protocols[]` to what `self_rank` and
-      `player_put` look in; fake_ma_api.py has 2.11's layout.  Not yet: a real Music Assistant 2.11; an Echo that is
-      a speaker of a Sendspin multi-channel set (providers/sendspin/multi_channel.py: its client has no protocol of
-      its own then, so no player names it) still finds no player of its own.
+      `player_put` look in; fake_ma_api.py has 2.11's layout.  On the Show 5 with Music Assistant 2.11.0 (schema
+      133): its queue found (a player id 2.10 had, migrated).
+      2.11's multi-channel sets (2026-12-18; providers/sendspin/multi_channel.py, aiosendspin 14.0.0, which 2.11.0
+      pins): a speaker of a set has no player or protocol of its own; the set's protocol is `sendspin_mc_` + the
+      group's id (43 base64url characters), and the server stores the group on each speaker with the player command
+      `set_multichannel_group` where the speaker offers it, which reports it back in client/state
+      (`multichannel_group`).  sendspin.c offers it on spec 1.0 sessions as aiosendspin 14's client does: paired
+      ones, or any while no pairing record is held (`keeps_offered`, as `set_output_delay` now: 14's
+      `_PAIRED_ONLY_PLAYER_COMMANDS`), takes a group within the spec's limits (`mc_parse`: one speaker, or as many as
+      a supported format has channels), keeps it in `state/sendspin.mcgroup` and reports it to every server; mass.c's
+      `is_me` takes a player whose protocols end in that id, `mass_self_changed` picks again as it comes and goes.
+      aiosendspin 10.2.1 (Music Assistant 2.10.7, 2.10.8) does not know the command: one warning per player in Music
+      Assistant (lenient), a strict server closes; nothing on the wire tells 2.11 from 2.10 (server/hello and
+      server/activate alike), so offered always (the owner's decision); tests/sendspin_compat.py lets exactly that
+      deviation through the tests' strict 10.2.1 servers.  Tests: fake_ma_sendspin.py --v14 (run.py `sendspin-14`:
+      offered, stored, kept over a restart, reported to an unpaired server beside a record without the offer, both refused when it sends them all
+      the same, taken away), fake_ma_api.py (the set's player this Echo's once the group came, not after).  The
+      owner's set of two Dots in Music Assistant 2.11.0 (2026-12-18, the Dot 2 on this build, nothing played): the
+      group written as the Dot connected again ("a speaker of the set ... now, front_right"), kept, the session up.
+      Not yet: an Echo Show in a set (the Shows run mass.c; PC only).
       Open items, one list: docs/re-checkers.md "What a port needs".
 - [~] Echo Show 8 1st gen (`crown`, 2026-10-13; `docs/re-crown.md`). Same platform as checkers: MT8163, Android 7.1.2,
       kernel 4.9.77, RT5616, gating latch, MT7668; Fire OS 6.5.7.0 NS6570 (6074). `libpryon.so` 2.41 (newer than the

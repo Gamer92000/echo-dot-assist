@@ -11,6 +11,15 @@ What changed for people using the Echo, newest first. Details and measurements a
   Queue tab stayed empty, and Play, Shuffle, + and Radio on the screen said "This Echo has no queue in Music Assistant
   yet". Music played on it from Music Assistant, Home Assistant or by voice as before. Now the Echo looks in both
   places, and works with Music Assistant 2.10 as before.
+- **An Echo Show in a multi-channel speaker of Music Assistant 2.11 finds that speaker as its own** (a stereo pair of
+  two Echos, for example). In such a pair the Echo has no player of its own in Music Assistant, so the Show's queue,
+  Play, Shuffle and volume had nothing to work on. Every Echo now lets Music Assistant tell it which pair it is in and
+  keeps that, and the Show uses the pair's player. Music Assistant 2.10.7 and 2.10.8 do not know this and write one
+  warning per Echo into their log ("declared unrecognized supported_commands"); music plays as before.
+- **Once the Echo is paired with a Music Assistant, an unpaired one can no longer change its delay** (Music
+  Assistant's "output delay" for the Echo), nor which multi-channel speaker it is part of: either would move it out of
+  sync or out of its pair. A paired Music Assistant sets both as before, and an Echo paired with none takes them from
+  any.
 
 ## 2026-12-17 — Follow-ups no longer hear the question
 

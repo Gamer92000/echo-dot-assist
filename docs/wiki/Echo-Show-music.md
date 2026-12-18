@@ -48,6 +48,9 @@ Assistant ([Connecting Music Assistant](#connecting-music-assistant)); until the
 - Each speaker's volume is beside it, the whole group's on top.
 - Long press a speaker to play what it plays here instead.
 - Joined to another speaker's group, the page says so, with **Leave**.
+- **In a multi-channel speaker** (Music Assistant 2.11: two Echos as one stereo pair, for example), this Echo has no
+  player of its own in Music Assistant: the pair's player is this Echo's then, with its queue and volume. The Echo
+  learns which pair it is in from Music Assistant when the pair is made or the Echo connects again.
 
 ## Party
 

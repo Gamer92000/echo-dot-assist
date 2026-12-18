@@ -57,6 +57,7 @@
 #include "mass.h"
 #include "ws.h"
 #include "statefile.h"
+#include "json.h"
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #define DR_FLAC_NO_OGG
@@ -360,8 +361,8 @@ static void *player_thread(void *arg)
 
 static void save_delay(void)
 {
-    char path[256]; snprintf(path, sizeof path, "%s/sendspin.delay", state_dir);
-    FILE *f = fopen(path, "w"); if (f) { fprintf(f, "%d\n", atomic_load(&static_delay_ms)); fclose(f); }
+    char t[16]; int n = snprintf(t, sizeof t, "%d\n", atomic_load(&static_delay_ms));
+    save_file("sendspin.delay", t, (size_t)n);
 }
 
 /* ---------------------------------------------------------------- decoders (receive thread of the admitted connection) */
@@ -479,6 +480,89 @@ static void record_drop(const char *server_id)
     pthread_mutex_unlock(&rec_lock);
 }
 
+/* ---------------------------------------------------------------- multichannel group (Music Assistant's sets)
+ * Music Assistant 2.11 combines Sendspin speakers into a set (a stereo pair, 2.1: a player of its own, "a silent client
+ * of the server that leads the Sendspin group its speakers play in"; providers/sendspin/multi_channel.py), and a
+ * speaker of one has no player and no protocol of its own while it belongs to it: nothing in its API names this Echo
+ * then but the set's protocol, "sendspin_mc_" + the group's id.  The server stores the group on each speaker that
+ * offers set_multichannel_group (aiosendspin 14), the speaker reports it in every client/state, and Music Assistant
+ * puts a speaker that reports one back into its set (after either restarts, after its own data was lost).  Stored and
+ * reported, nothing more: the channel each speaker plays is the server's, cut into that speaker's own stream
+ * (playback.py get_player_output_plan(channel=)).  mass.c finds this Echo's player, the set's, by the id.
+ * state/sendspin.mcgroup: the group as reported (checked again as it is read). */
+static pthread_mutex_t mc_lock = PTHREAD_MUTEX_INITIALIZER;
+static char mc_json[1024], mc_id[48];     /* mc_json "" = in no group */
+
+/* the spec's limits, as aiosendspin's multichannel_group_violation: an id of 43 base64url characters, a name of 64
+ * bytes at most, 1 to 8 speakers, a channel of 32 bytes at most, and more than one speaker only where a supported format
+ * has that many channels (ours: CHANNELS).  Into out the group as it is reported (fields of a later spec left out).
+ * 1 a group, 0 none (null), -1 refused */
+static int mc_parse(struct json *j, int g, char *out, size_t outsz, char id[48])
+{
+    if (json_type(j, g) == J_NULL) return 0;
+    if (json_type(j, g) != J_OBJ) return -1;
+    char v[160], e[400]; int t = json_get(j, g, "id"), n = 0, sp = json_get(j, g, "speakers");
+    if (json_type(j, t) != J_STR || !json_str(j, t, v, sizeof v) || strlen(v) != 43) return -1;
+    for (const char *c = v; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_') return -1;
+    snprintf(id, 48, "%s", v);
+    size_t o = (size_t)snprintf(out, outsz, "{\"id\":\"%s\"", v);
+    t = json_get(j, g, "name");
+    if (t >= 0 && json_type(j, t) != J_NULL) {
+        if (json_type(j, t) != J_STR || !json_str(j, t, v, sizeof v) || strlen(v) > 64 || json_esc(e, sizeof e, v) < 0) return -1;
+        o += (size_t)snprintf(out + o, outsz - o, ",\"name\":%s", e);
+    }
+    if (json_type(j, sp) != J_ARR) return -1;
+    o += (size_t)snprintf(out + o, outsz - o, ",\"speakers\":[");
+    JSON_EACH(j, sp, k) {
+        int c = json_get(j, k, "channel");
+        if (++n > 8 || json_type(j, k) != J_OBJ || json_type(j, c) != J_STR || !json_str(j, c, v, sizeof v) || !v[0] || strlen(v) > 32 ||
+            json_esc(e, sizeof e, v) < 0) return -1;
+        o += (size_t)snprintf(out + o, outsz - o, "%s{\"channel\":%s}", n > 1 ? "," : "", e);
+    }
+    if (n < 1 || (n > 1 && n != CHANNELS)) return -1;
+    o += (size_t)snprintf(out + o, outsz - o, "]}");
+    return o < outsz ? 1 : -1;
+}
+
+/* the flash written under mc_wr alone: mc_lock is taken by mass.c under its lk on every player update and by the
+ * client/state's writer, which must not wait for an fsync.  mc_wr keeps the writes in the order the groups came */
+static pthread_mutex_t mc_wr = PTHREAD_MUTEX_INITIALIZER;
+
+/* a group from the server (or none): kept; 1 changed (the caller tells mass.c) */
+static int mc_take(const char *grp, const char *id)
+{
+    pthread_mutex_lock(&mc_wr);
+    pthread_mutex_lock(&mc_lock);
+    int changed = strcmp(mc_json, grp) != 0;
+    if (changed) { snprintf(mc_json, sizeof mc_json, "%s", grp); snprintf(mc_id, sizeof mc_id, "%s", id); }
+    pthread_mutex_unlock(&mc_lock);
+    if (changed && grp[0]) save_file("sendspin.mcgroup", grp, strlen(grp));
+    else if (changed) {
+        char path[256]; state_path(path, sizeof path, "sendspin.mcgroup");
+        if (!unlink(path)) statefile_sync(state_dir);           /* (the name's removal on the flash too) */
+    }
+    pthread_mutex_unlock(&mc_wr);
+    return changed;
+}
+
+static void mc_load(void)
+{
+    char buf[sizeof mc_json], grp[sizeof mc_json], id[48]; struct json j = { 0 };
+    int r = load_file("sendspin.mcgroup", buf, sizeof buf - 1);
+    if (r <= 0) return;
+    buf[r] = 0;
+    if (!json_parse(&j, buf, (size_t)r) && j.n > 0 && mc_parse(&j, 0, grp, sizeof grp, id) == 1) {
+        pthread_mutex_lock(&mc_lock); snprintf(mc_json, sizeof mc_json, "%s", grp); snprintf(mc_id, sizeof mc_id, "%s", id); pthread_mutex_unlock(&mc_lock);
+    } else fprintf(stderr, "sendspin: the multichannel group kept is not one, left out\n");
+    json_free(&j);
+}
+
+int sendspin_multichannel_id(char *out, size_t n)
+{
+    pthread_mutex_lock(&mc_lock); snprintf(out, n, "%s", mc_id); int has = mc_id[0] != 0; pthread_mutex_unlock(&mc_lock);
+    return has;
+}
+
 /* Which of our PSKs does the server mean?  `declared`: the category it uses it as ("lt", "pr", "sn"; spec 1.0: a key we
  * hold only as another category is a miss), NULL from aiosendspin 9.x, which declares none.  -1: none (fall back to the
  * Sentinel on an initial handshake), -2: fail the handshake (an unknown category; 1.0: another server's record, a
@@ -527,6 +611,7 @@ struct session {
     int pairing_index;                 /* pairing server/activates since the last Noise handshake (1.0: in client/pair-init) */
     int quiet, state_owed;             /* re-handshake: nothing but its own messages until the next server/activate (under
                                           send_lock); a client/state held back meanwhile, sent after it */
+    int keeps_sent;                    /* the last client/state offered the commands that change what the player keeps */
     char ctl_commands[256]; int group_playing; long long seek_max;   /* seek_max: the controller's seek_max_ms (0: none) */
     /* metadata@v1: what the server said so far (it sends changes), the track's position by our clock at m_at (raw_us) */
     char m_title[256], m_artist[256], m_album[256];
@@ -684,20 +769,60 @@ static int send_json_forced(struct session *s, const struct noise_cs *rekey, con
 
 static void set_quiet(struct session *s, int on) { pthread_mutex_lock(&s->send_lock); s->quiet = on; pthread_mutex_unlock(&s->send_lock); }
 
+/* the commands that change what the player keeps (the delay, the multichannel group): while it holds a pairing
+ * record, only a paired server may send them (aiosendspin 14's client, _PAIRED_ONLY_PLAYER_COMMANDS: an unpaired one
+ * on the LAN would move it out of its set or its sync); with none, any (the delay as before pairing) */
+static int keeps_offered(const struct session *s)
+{
+    if (s->psk_cat == PSK_LONGTERM) return 1;
+    pthread_mutex_lock(&rec_lock); int none = n_records == 0; pthread_mutex_unlock(&rec_lock);
+    return none;
+}
+
 /* 1.0: the delay is output_delay_ms / set_output_delay, and every command the server may send is listed here (9.1.1
  * takes only its set_static_delay here and the rest from the hello).  available only once the clock filter has
  * converged (spec: the server starts no stream before); 9.1.1 has no such rule. */
 static void send_state_vol(struct session *s, int vol)
 {
-    int available = !s->spec || tf_synced(NULL);
+    int available = !s->spec || tf_synced(NULL), keeps = keeps_offered(s);
+    /* 1.0: the multichannel group in every client/state while there is one (left out = none: aiosendspin's
+     * _apply_state_multichannel_group), to every server, as aiosendspin's client: Music Assistant finds the set by it */
+    char grp[sizeof mc_json + 32] = "";
+    pthread_mutex_lock(&mc_lock); if (s->spec && mc_json[0]) snprintf(grp, sizeof grp, ",\"multichannel_group\":%s", mc_json); pthread_mutex_unlock(&mc_lock);
     /* 1.0: the cover's channel in every client/state (the same one again changes nothing); 9.1.1: in client/hello */
     s->state_owed = 1 == send_json(s, "{\"type\":\"client/state\",\"payload\":{\"available\":%s,\"player\":{\"volume\":%d,\"muted\":%s,\"%s\":%d,"
-                 "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]}%s}}",
+                 "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]%s}%s}}",
               available ? "true" : "false", vol, atomic_load(&player_muted) ? "true" : "false",
               s->spec ? "output_delay_ms" : "static_delay_ms", atomic_load(&static_delay_ms), LEAD_MS, LEAD_MS,
-              s->spec ? "\"volume\",\"mute\",\"set_output_delay\"" : "\"set_static_delay\"",
-              s->spec && screen_present() ? ",\"artwork\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"width\":400,\"height\":400}]}" : "");
-    s->state_sent = 1; s->available_sent = available;
+              !s->spec ? "\"set_static_delay\"" : keeps ? "\"volume\",\"mute\",\"set_output_delay\",\"set_multichannel_group\"" : "\"volume\",\"mute\"",
+              grp, s->spec && screen_present() ? ",\"artwork\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"width\":400,\"height\":400}]}" : "");
+    s->state_sent = 1; s->available_sent = available; s->keeps_sent = keeps;
+}
+
+/* set_multichannel_group (1.0, offered: keeps_offered): the whole message read with json.c (a group's text does not fit
+ * the string search's sections).  1 it was that command */
+static int mc_command(struct session *s, const char *j)
+{
+    struct json js = { 0 }; int done = 0;
+    if (json_parse(&js, j, strlen(j))) { json_free(&js); return 0; }
+    int pl = json_get(&js, json_get(&js, 0, "payload"), "player");
+    if (json_streq(&js, json_get(&js, pl, "command"), "set_multichannel_group")) {
+        done = 1;
+        char grp[sizeof mc_json] = "", id[48] = "", name[80] = "", ch[40] = "";
+        int g = json_get(&js, pl, "multichannel_group"), r = g < 0 ? 0 : mc_parse(&js, g, grp, sizeof grp, id);
+        if (!s->spec || !keeps_offered(s)) fprintf(stderr, "sendspin: a multichannel group from a server that may not set one, ignored\n");
+        else if (r < 0) fprintf(stderr, "sendspin: a multichannel group outside the spec's limits, ignored\n");
+        else if (mc_take(r ? grp : "", r ? id : "")) {
+            if (r) {
+                json_str(&js, json_get(&js, g, "name"), name, sizeof name);
+                json_str(&js, json_get(&js, json_first(&js, json_get(&js, g, "speakers")), "channel"), ch, sizeof ch);
+                log_private("sendspin: a speaker of the set \"%s\" now, %s", name, ch);   /* (both the server's words) */
+            } else fprintf(stderr, "sendspin: a speaker of no set now\n");
+            mass_self_changed();
+        }
+    }
+    json_free(&js);
+    return done;
 }
 
 static void send_state(struct session *s)
@@ -1026,6 +1151,8 @@ static void on_json(struct session *s, char *j, long long t_recv)
             suggest_peer(s);
         }
         if (rekeyed && had_player && s->player_active && s->state_owed) send_state(s);       /* a client/state held back */
+        /* paired by the re-handshake (or a record gone): the commands offered change with it */
+        else if (s->spec && had_player && s->player_active && s->state_sent && keeps_offered(s) != s->keeps_sent) send_state(s);
         s->pairing = 0;
         if (pairing) {
             char method[32] = "";
@@ -1055,11 +1182,13 @@ static void on_json(struct session *s, char *j, long long t_recv)
     } else if (!s->admitted) {
         /* everything below belongs to the admitted connection */
     } else if (!strcmp(type, "server/command")) {
-        if (!s->player_active || !js_section(j, "player", sec, sizeof sec) || !js_str(sec, "command", str, sizeof str)) return;
+        if (!s->player_active) return;
+        if (mc_command(s, j)) { send_state(s); return; }
+        if (!js_section(j, "player", sec, sizeof sec) || !js_str(sec, "command", str, sizeof str)) return;
         if (!strcmp(str, "volume") && js_i64(sec, "volume", &a)) { pthread_mutex_lock(&core_lock); core_set_volume((int)a); pthread_mutex_unlock(&core_lock); }
         else if (!strcmp(str, "mute") && js_i64(sec, "mute", &a)) atomic_store(&player_muted, a != 0);
         else if (!strcmp(str, s->spec ? "set_output_delay" : "set_static_delay") && js_i64(sec, s->spec ? "output_delay_ms" : "static_delay_ms", &a) &&
-                 (s->spec || (a >= 0 && a <= 5000))) {                           /* 1.0: clamped, not refused */
+                 (s->spec || (a >= 0 && a <= 5000)) && (!s->spec || keeps_offered(s))) {   /* 1.0: clamped, not refused */
             atomic_store(&static_delay_ms, a < 0 ? 0 : a > 5000 ? 5000 : (int)a); save_delay(); atomic_store(&snap_next, 1);
         }
         send_state(s);
@@ -1378,6 +1507,8 @@ static void load_identity(void)
     r = load_file("sendspin.unpaired", buf, sizeof buf - 1); atomic_store(&unpaired_ok, r > 0 && buf[0] == '1');
     r = load_file("sendspin.delay", buf, sizeof buf - 1); buf[r > 0 ? r : 0] = 0;
     if (r > 0 && atoi(buf) >= 0 && atoi(buf) <= 5000) atomic_store(&static_delay_ms, atoi(buf));
+    mc_load();
+    mass_self_changed();                                /* the client id (and a set's) known now: the players asked again */
 }
 
 void sendspin_mdns(int p, char *out, size_t outsz)

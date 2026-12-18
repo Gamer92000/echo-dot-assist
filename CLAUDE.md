@@ -122,8 +122,11 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_talk_duplex.py    # -D over Wyoming (a realtime client with its own barge-in): the mic through
                                              # a reply, a wake word then left to the client, the button still cuts it,
                                              # -D under ESPHome ignored
-.venv/bin/python tests/fake_ma_sendspin.py [--legacy]  # Sendspin, as Music Assistant 2.10.8 (aiosendspin 10.2.1, Sendspin 1.0;
-                                             # --legacy: 9.1.1 of MA <= 2.10.6, build/aiosendspin-9.1.1 from --setup),
+.venv/bin/python tests/fake_ma_sendspin.py [--legacy|--v14]  # Sendspin, as Music Assistant 2.10.8 (aiosendspin 10.2.1,
+                                             # Sendspin 1.0; --legacy: 9.1.1 of MA <= 2.10.6, build/aiosendspin-9.1.1
+                                             # from --setup; --v14: 14.0.0 of MA 2.11, build/aiosendspin-14.0.0, with
+                                             # 2.11's multichannel group: set_multichannel_group stored, kept, reported;
+                                             # tests/sendspin_compat.py lets 10.2.1 take that command it does not know),
                                              # strict: a deviation MA would only log fails; the output's clock
                                              # 500 ppm slow (HASSMIC_FAKE_MUSIC_PPM) and AudioTrack's burst at the
                                              # start (HASSMIC_FAKE_MUSIC_BURST_MS), followed without a phase step
@@ -1942,7 +1945,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   role is active; without a token mass.c may look at the suggested one to say what it is); the first
   message is the server's info, from schema 28 `auth` with a long-lived token (page: `POST /api/mass`, sealed as the
   Wi-Fi password, `state/mass` 0600, never sent back); events after it.  This Echo = the player whose id is Sendspin's
-  client id (`sendspin_client_id`) or has it as an output protocol; its queue by `get_active_queue`.  Digested into the
+  client id (`sendspin_client_id`) or has it among its `protocols` (2.11) or output protocols, or, a speaker of a 2.11
+  multi-channel set, the set's player, whose protocol ends in the group id sendspin.c stored
+  (`set_multichannel_group`, `state/sendspin.mcgroup`, `sendspin_multichannel_id`; `mass_self_changed` picks again);
+  its queue by `get_active_queue`.  Digested into the
   UI's lines (scene.h: ma, pl, pq, qc, L/I/E, img, merr), `pl` written only when it changes; group with set_members
   (group/ungroup where unknown), images from `/imageproxy/<proxy_id>?size=` (80/160/256/512, `fmt=jpeg`, the token
   along); `party/url` + `party/config` (the Party plugin; asked at login, on `providers_updated`, and as the UI says

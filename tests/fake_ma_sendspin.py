@@ -9,31 +9,41 @@ server).
     tests/fake_ma_sendspin.py             aiosendspin 10.2.1 from .venv (Music Assistant 2.10.8): spec 1.0's wire
     tests/fake_ma_sendspin.py --legacy    aiosendspin 9.1.1 (Music Assistant up to 2.10.6): the wire before it, from
                                           build/aiosendspin-9.1.1, which --setup makes (tests/run.py does)
+    tests/fake_ma_sendspin.py --v14       aiosendspin 14.0.0 (Music Assistant 2.11) from build/aiosendspin-14.0.0 (--setup
+                                          too), and with it the multichannel group of 2.11's sets: offered to paired
+                                          servers (or any while the player holds no pairing record), stored, reported,
+                                          kept over a restart, taken away; never set by an unpaired one beside a record
 
 The server is strict either way (allow_noncompliant_clients=False): a deviation the library would only log in Music
 Assistant (issue #64) closes the connection here."""
-import re, asyncio, contextvars, inspect, logging, math, os, signal, struct, subprocess, sys, tempfile, time, traceback
+import re, asyncio, json, contextvars, inspect, logging, math, os, signal, struct, subprocess, sys, tempfile, time, traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB9 = os.path.join(ROOT, "build", "aiosendspin-9.1.1")
+LIB14 = os.path.join(ROOT, "build", "aiosendspin-14.0.0")
 # the wheel uv.lock pinned before 10.2.1; pure Python with the same requirements as 10.2.1, so it runs on .venv's
 LIB9_REQ = "aiosendspin==9.1.1 --hash=sha256:cb7227f70a8c6cfea450fb92ad26ed6fe3d86e883620700e2cde9372ad8c995b"
+# Music Assistant 2.11.0's (its sendspin provider's manifest); pure Python, what it requires .venv has
+LIB14_REQ = "aiosendspin==14.0.0 --hash=sha256:cd3fb83a815f2fa95886fed4f057058e4103b3b8052e0fdef4aca74a280fa8f8"
 LEGACY = "--legacy" in sys.argv
+V14 = "--v14" in sys.argv
 
 
 def setup():
-    if os.path.isdir(os.path.join(LIB9, "aiosendspin-9.1.1.dist-info")): return
     import shutil
-    uv = shutil.which("uv") or sys.exit("--setup needs uv (https://docs.astral.sh/uv/)")
-    with tempfile.NamedTemporaryFile("w", suffix=".txt") as req:
-        req.write(LIB9_REQ + "\n"); req.flush()
-        subprocess.run([uv, "pip", "install", "--python", sys.executable, "--no-deps", "--require-hashes",
-                        "--target", LIB9, "-r", req.name], check=True)
+    for lib, req_line, ver in ((LIB9, LIB9_REQ, "9.1.1"), (LIB14, LIB14_REQ, "14.0.0")):
+        if os.path.isdir(os.path.join(lib, f"aiosendspin-{ver}.dist-info")): continue
+        uv = shutil.which("uv") or sys.exit("--setup needs uv (https://docs.astral.sh/uv/)")
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as req:
+            req.write(req_line + "\n"); req.flush()
+            subprocess.run([uv, "pip", "install", "--python", sys.executable, "--no-deps", "--require-hashes",
+                            "--target", lib, "-r", req.name], check=True)
 
 if "--setup" in sys.argv: setup(); sys.exit(0)
-if LEGACY:
-    if not os.path.isdir(os.path.join(LIB9, "aiosendspin")): sys.exit(f"no aiosendspin 9.1.1 in {LIB9}: run {sys.argv[0]} --setup")
-    sys.path.insert(0, LIB9)
+for on, lib, ver in ((LEGACY, LIB9, "9.1.1"), (V14, LIB14, "14.0.0")):
+    if not on: continue
+    if not os.path.isdir(os.path.join(lib, "aiosendspin")): sys.exit(f"no aiosendspin {ver} in {lib}: run {sys.argv[0]} --setup")
+    sys.path.insert(0, lib)
 
 import numpy as np
 import aiosendspin.noise as noise
@@ -44,6 +54,7 @@ from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
 from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
 
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import sendspin_compat                           # set_multichannel_group before aiosendspin 14
 from webclient import wait_port, Browser
 from esphome_common import assistant, sync
 
@@ -57,8 +68,16 @@ def psk_attempt(tok):
     return PairingAttempt(method=PairMethod.PAIRING_PSK, pairing_psk=tok.pairing_psk, **kw)
 def delay_of(p): return p.output_delay_ms if hasattr(p, "output_delay_ms") else p.static_delay_ms
 def set_delay(p, ms): (p.set_output_delay if hasattr(p, "set_output_delay") else p.set_static_delay)(ms)
+def dial(server, url, again=True):
+    """the server dials the player; again: until it answers and after every loss (14 does the latter by itself and has
+    no retry_indefinitely)"""
+    kw = {"retry_indefinitely": again} if "retry_indefinitely" in inspect.signature(server.connect_to_client).parameters else {}
+    server.connect_to_client(url, retry_initial_connection=again, **kw)
+async def approve(server, cid):
+    """the operator approves the unpaired device (14: approve_unpaired)"""
+    await (server.approve_unpaired if hasattr(server, "approve_unpaired") else server.trust_unpaired)(cid)
 
-PORT, PORT2, PORT3, PORT4, PORT5 = 16958, 16960, 16963, 16965, 16968      # the five players' Sendspin ports
+PORT, PORT2, PORT3, PORT4, PORT5, PORT6 = 16958, 16960, 16963, 16965, 16968, 16971      # the six players' Sendspin ports
 
 
 # what a part checks, kept until the end and printed part by part: the parts run at once
@@ -132,7 +151,7 @@ async def paired(env, state):
     server.add_event_listener(on_event)
     try:
         await server.start_server(port=16957, discover_clients=False)
-        server.connect_to_client(f"ws://127.0.0.1:{PORT}/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        dial(server, f"ws://127.0.0.1:{PORT}/sendspin")
         cid = await asyncio.wait_for(added.get(), 15)
         client = server.get_client(cid)
         check(re.fullmatch(r"Echo Dot 3( [0-9a-f]{6})?", client.info.name or "") and "player@v1" in client.info.supported_roles, f"hello over the encrypted session: {client.info.name!r} {client.info.supported_roles}")
@@ -142,12 +161,14 @@ async def paired(env, state):
               f"the player speaks the server's dialect: {dialect}")
         client.add_event_listener(lambda c, e: events.append(type(e).__name__))
         check(client.role("player@v1") is None, "no role before the operator approves the unpaired device")
-        await server.trust_unpaired(cid)
+        await approve(server, cid)
         await until(lambda: client.role("player@v1") is not None and client.role("controller@v1") is not None)
         player_ = client.role("player@v1")
         check(player_ is not None and client.role("controller@v1") is not None, "player and controller roles active after approval")
         await until(lambda: player_.required_lead_time_ms == 300)
         check((player_.required_lead_time_ms, player_.min_buffer_ms, delay_of(player_)) == (300, 300, 0), f"initial client/state received: lead {player_.required_lead_time_ms}, buffer {player_.min_buffer_ms}, delay {delay_of(player_)}")
+        if not LEGACY and not V14:                       # 10.2.1: the command it does not know, and only that, let through
+            check(sendspin_compat.tolerated > 0, f"10.2.1 (Music Assistant 2.10.8): set_multichannel_group offered, the one warning Music Assistant logs ({sendspin_compat.tolerated} let through)")
 
         fmt = AudioFormat(sample_rate=48000, bit_depth=16, channels=2)
         ctl_events = []
@@ -225,7 +246,7 @@ async def paired(env, state):
         # a second server dials while the first one is idle: it never played here, so it is turned away
         other = server_of(loop, Identity.generate(), "intruder", InMemoryServerPairingStore())
         await other.start_server(port=16956, discover_clients=False)
-        other.connect_to_client(f"ws://127.0.0.1:{PORT}/sendspin", retry_initial_connection=False, retry_indefinitely=False)
+        dial(other, f"ws://127.0.0.1:{PORT}/sendspin", again=False)
         await until(lambda: "second server turned away" in log())
         await until(lambda: (oc := other.get_client(cid)) is None or not oc.is_connected, 3)
         oc = other.get_client(cid)
@@ -266,9 +287,9 @@ async def server_restart(env, state):
     server = server_of(loop, ident, "fake-ma", store); server.add_event_listener(on_event)
     try:
         await server.start_server(port=16962, discover_clients=False)
-        server.connect_to_client(f"ws://127.0.0.1:{PORT3}/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        dial(server, f"ws://127.0.0.1:{PORT3}/sendspin")
         cid = await asyncio.wait_for(added.get(), 15)
-        await server.trust_unpaired(cid)                # paired, as the part above does it: the server comes back to it
+        await approve(server, cid)                # paired, as the part above does it: the server comes back to it
         tok = decode_token(subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip())
         await pair(server, cid, tok, lambda: "sendspin: player role active (paired)" in log())
         check("sendspin: player role active (paired)" in log() and not os.path.exists(mreq),
@@ -283,7 +304,7 @@ async def server_restart(env, state):
         server = server_of(loop, ident, "fake-ma", store)
         added = asyncio.Queue(); server.add_event_listener(on_event)
         await server.start_server(port=16962, discover_clients=False)
-        server.connect_to_client(f"ws://127.0.0.1:{PORT3}/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        dial(server, f"ws://127.0.0.1:{PORT3}/sendspin")
         check(await asyncio.wait_for(added.get(), 15) == cid, "the restarted server finds the player again")
         await until(lambda: server.get_client(cid).role("player@v1") is not None)
         check(server.get_client(cid).role("player@v1") is not None, "and it plays again, paired")
@@ -304,9 +325,9 @@ async def unpaired_off(env, state):
     server.add_event_listener(lambda _s, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
     try:
         await server.start_server(port=16955, discover_clients=False)
-        server.connect_to_client(f"ws://127.0.0.1:{PORT2}/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        dial(server, f"ws://127.0.0.1:{PORT2}/sendspin")
         cid = await asyncio.wait_for(added.get(), 15)
-        await server.trust_unpaired(cid)
+        await approve(server, cid)
         await asyncio.sleep(2)                          # the server activates nothing it saw refused in the hello: no event
         check(server.get_client(cid).role("player@v1") is None,
               "unpaired access off: approved unpaired, still no player role")
@@ -328,9 +349,9 @@ async def unpaired_switch(env, state):
     server.add_event_listener(lambda _s, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
     try:
         await server.start_server(port=16952, discover_clients=False)
-        server.connect_to_client("ws://127.0.0.1:16950/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        dial(server, "ws://127.0.0.1:16950/sendspin")
         cid = await asyncio.wait_for(added.get(), 15)
-        await server.trust_unpaired(cid)
+        await approve(server, cid)
         await asyncio.sleep(2)
         check(server.get_client(cid).role("player@v1") is None, "unpaired access off: the server waits, approved unpaired, no role")
         r = await asyncio.to_thread(page.set, sendspin_unpaired="on")
@@ -360,10 +381,10 @@ async def stop_music(env, state, quiet=False):
     feeder = None
     try:
         await server.start_server(port=srv, discover_clients=False)
-        server.connect_to_client(f"ws://127.0.0.1:{port}/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        dial(server, f"ws://127.0.0.1:{port}/sendspin")
         cid = await asyncio.wait_for(added.get(), 15)
         client = server.get_client(cid)
-        await server.trust_unpaired(cid)
+        await approve(server, cid)
         await until(lambda: client.role("player@v1") is not None and client.role("controller@v1") is not None)
         ctl = []
         client.group.add_event_listener(lambda g, e: ctl.append(type(e).__name__))
@@ -453,6 +474,106 @@ async def stop_music(env, state, quiet=False):
         await cli.disconnect(); proc.terminate(); await server.close()
 
 
+async def multichannel(env, state):
+    # ---- Music Assistant 2.11's sets (aiosendspin 14): the group the server stores on a speaker, which mass.c finds the
+    # set's player by (issue #385).  Offered while the player holds no pairing record (as set_output_delay), then only
+    # to paired servers; reported to every server; kept over a restart; taken away with null
+    import secrets
+    from aiosendspin.models.player import MultichannelGroup, MultichannelSpeaker
+    from aiosendspin.models.types import PlayerCommand
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    kept = os.path.join(state, "sendspin.mcgroup")
+    proc, log = player(state, PORT6, 16972, env)
+    await asyncio.sleep(0.5)
+    loop = asyncio.get_running_loop()
+    ident, store = Identity.generate(), InMemoryServerPairingStore()
+    added = asyncio.Queue()
+    def on_event(_srv, ev):
+        if isinstance(ev, ClientAddedEvent): added.put_nowait(ev.client_id)
+    server = server_of(loop, ident, "fake-ma", store); server.add_event_listener(on_event)
+    other = None
+    MC = PlayerCommand.SET_MULTICHANNEL_GROUP
+    def role(srv, cid): return (c := srv.get_client(cid)) is not None and c.role("player@v1")
+    def offered(srv, cid): return (r := role(srv, cid)) and MC in r.state_supported_commands
+    try:
+        await server.start_server(port=16973, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{PORT6}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        await approve(server, cid)
+        await until(lambda: role(server, cid) and role(server, cid).state_supported_commands)
+        check(offered(server, cid) and PlayerCommand.SET_OUTPUT_DELAY in role(server, cid).state_supported_commands,
+              f"no pairing record held: set_multichannel_group offered to an unpaired server ({role(server, cid) and role(server, cid).state_supported_commands})")
+        tok = decode_token(subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip())
+        await pair(server, cid, tok, lambda: "sendspin: player role active (paired)" in log() and offered(server, cid))
+        check(offered(server, cid), "paired: offered")
+        group = MultichannelGroup(id=secrets.token_urlsafe(32), name="Wohnzimmer Paar", speakers=[MultichannelSpeaker(channel="front_left")])
+        role(server, cid).set_multichannel_group(group)
+        await until(lambda: role(server, cid).multichannel_group == group and os.path.exists(kept))
+        check(role(server, cid).multichannel_group == group and os.path.exists(kept) and group.id in open(kept).read(),
+              f"the group stored on the player, kept, and reported back in client/state ({role(server, cid).multichannel_group})")
+        # (a private line: the set's name and channel as their lengths unless the log keeps words, which tests/run.py's
+        # HASSMIC_LOG_TOPICS=all turns on)
+        check('a speaker of the set "(15 characters, not logged)" now, (10 characters, not logged)' in log()
+              or 'a speaker of the set "Wohnzimmer Paar" now, front_left' in log(), "said in the log, a private line")
+        both = MultichannelGroup(id=group.id, name=None, speakers=[MultichannelSpeaker(channel="front_left"), MultichannelSpeaker(channel="front_right")])
+        role(server, cid).set_multichannel_group(both)
+        await until(lambda: role(server, cid).multichannel_group == both)
+        check(role(server, cid).multichannel_group == both, "two speakers on one player (its stereo format), no name: taken as they are")
+        role(server, cid).set_multichannel_group(group)
+        await until(lambda: role(server, cid).multichannel_group == group)
+        # a restart: the player reports the group it kept on the next connection
+        proc.terminate(); proc.wait()
+        await until(lambda: not server.get_client(cid).is_connected, 10)
+        proc, log = player(state, PORT6, 16972, env, logname="log.restart")
+        await until(lambda: server.get_client(cid).is_connected and role(server, cid) and role(server, cid).multichannel_group == group, 20)
+        check(role(server, cid).multichannel_group == group, "after a restart: the group kept is reported again")
+        # an unpaired server while the player holds a record: not offered, and the group reported to it all the same
+        closed = log().count("sendspin: session closed")
+        await server.close()
+        await until(lambda: log().count("sendspin: session closed") > closed, 10)   # else the busier one turns it away
+        other = server_of(loop, Identity.generate(), "other", InMemoryServerPairingStore()); added = asyncio.Queue(); other.add_event_listener(on_event)
+        await other.start_server(port=16974, discover_clients=False)
+        dial(other, f"ws://127.0.0.1:{PORT6}/sendspin")
+        await asyncio.wait_for(added.get(), 15)
+        await approve(other, cid)
+        await until(lambda: role(other, cid) and role(other, cid).state_supported_commands)
+        r = role(other, cid)
+        check(r and MC not in r.state_supported_commands and PlayerCommand.SET_OUTPUT_DELAY not in r.state_supported_commands
+              and PlayerCommand.VOLUME in r.state_supported_commands,
+              f"an unpaired server beside a pairing record: neither the group nor the delay offered ({r and r.state_supported_commands})")
+        check(r and r.multichannel_group == group, "but the group reported to it (Music Assistant finds the set by it)")
+        # sent all the same (raw: the library sends neither unoffered): refused, nothing changed
+        class Raw:
+            def __init__(self, d): self.d = d
+            def to_json(self): return json.dumps(self.d)
+        stranger = MultichannelGroup(id=secrets.token_urlsafe(32), name="Fremd", speakers=[MultichannelSpeaker(channel="front_right")])
+        other.get_client(cid).send_message(Raw({"type": "server/command", "payload": {"player": {
+            "command": "set_multichannel_group", "multichannel_group": stranger.to_dict()}}}))
+        other.get_client(cid).send_message(Raw({"type": "server/command", "payload": {"player": {
+            "command": "set_output_delay", "output_delay_ms": 777}}}))
+        await until(lambda: "a multichannel group from a server that may not set one, ignored" in log(), 5); await asyncio.sleep(1)
+        delay = os.path.join(state, "sendspin.delay")
+        check("a multichannel group from a server that may not set one, ignored" in log() and group.id in open(kept).read()
+              and role(other, cid).multichannel_group == group and not (os.path.exists(delay) and "777" in open(delay).read())
+              and delay_of(role(other, cid)) != 777 and other.get_client(cid).is_connected,
+              "an unpaired server beside a record sends them all the same: both refused, the group and the delay kept")
+        await other.close(); other = None
+        # the paired one back: the group taken away
+        server = server_of(loop, ident, "fake-ma", store); added = asyncio.Queue(); server.add_event_listener(on_event)
+        await server.start_server(port=16973, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{PORT6}/sendspin")
+        await asyncio.wait_for(added.get(), 15)
+        await until(lambda: offered(server, cid), 15)
+        role(server, cid).set_multichannel_group(None)
+        await until(lambda: role(server, cid).multichannel_group is None and not os.path.exists(kept))
+        check(role(server, cid).multichannel_group is None and not os.path.exists(kept) and "a speaker of no set now" in log(),
+              "taken away: no longer reported, the file gone")
+        check(server.get_client(cid).is_connected, "a strict server kept the connection throughout")
+    finally:
+        proc.terminate(); await server.close()
+        if other: await other.close()
+
+
 async def main():
     if "-v" in sys.argv: logging.basicConfig(level=logging.DEBUG)
     want = os.environ.get("CODEC", "flac")         # CODEC=flac|opus|pcm: what the player lists first
@@ -473,8 +594,9 @@ async def main():
             tail = open(os.path.join(state, "log"), errors="replace").read().splitlines()[-40:]
             lines.append("     the player's log, last lines:\n" + "\n".join("       " + l for l in tail))
         return lines
-    for lines in await asyncio.gather(part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
-                                         part(lambda env, state: stop_music(env, state, quiet=True))):
+    parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
+             part(lambda env, state: stop_music(env, state, quiet=True))] + ([part(multichannel)] if V14 else [])
+    for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")
     sys.exit(1 if check.failed else 0)

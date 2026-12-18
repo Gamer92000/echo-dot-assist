@@ -73,6 +73,8 @@ from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.models.types import MediaCommand
 if not LEGACY: from aiosendspin.models.types import ArtworkSource
 from aiosendspin.server import SendspinServer, ClientAddedEvent
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sendspin_compat  # noqa: F401  (set_multichannel_group before aiosendspin 14)
 from aiosendspin.server.roles.metadata.state import Metadata
 
 PORT = 16968
