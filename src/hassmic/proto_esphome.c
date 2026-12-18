@@ -1374,6 +1374,7 @@ struct media_job {
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
+    int reply;                          /* a run's reply (EV_TTS_END), the only job cancel() lets go of */
 };
 
 static void send_mp_state(void)         /* lock held */
@@ -1554,7 +1555,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     }
     if (!is_reply && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
-    job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->fd = -1;
+    job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->reply = is_reply; job->fd = -1;
     media_cur = job;
     announcing = announce; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
@@ -1866,8 +1867,13 @@ static void cancel(void)
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
      * Home Assistant: cut its socket, and let go of it here, or the job would hold media_busy until it notices and
-     * refuse the next run's reply (the gap is enough when that comes at once: seen in CI) */
-    if (tts_expected && media_cur) {
+     * refuse the next run's reply (the gap is enough when that comes at once: seen in CI).
+     * The reply's job only: tts_expected outlives a reply that never played (its fetch failed, or it was refused as
+     * busy) until the next run starts, and an announcement or media let go of here, its audio begun, would have no
+     * Q_STOP and so no VoiceAssistantAnnounceFinished: Home Assistant's announce call would wait its 5 minutes.  No
+     * path reaches that today (every cancel() during an announcement follows a start_run(), which clears
+     * tts_expected); kept from it whatever comes (issue #383) */
+    if (tts_expected && media_cur && media_cur->reply) {
         media_cur->aborted = 1;
         if (media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
         media_cur = NULL;                                     /* the thread frees it; the slot is free now, not when it notices */
