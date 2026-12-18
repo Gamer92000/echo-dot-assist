@@ -384,6 +384,58 @@ static void *misto_reader(void *arg)
     return NULL;
 }
 
+/* The original Echo voice remote is a Bluetooth HID keyboard, not the GPIO
+ * keypad. It appears and disappears as it wakes and sleeps. Observe only its
+ * Amazon vendor/product pair; do not grab the device from other services. */
+static void *misto_remote_reader(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        int fd = -1;
+        for (int i = 0; i < 32; i++) {
+            char path[40]; struct input_id id;
+            snprintf(path, sizeof path, "/dev/input/event%d", i);
+            int f = open(path, O_RDONLY | O_NONBLOCK);
+            if (f < 0) continue;
+            if (ioctl(f, EVIOCGID, &id) == 0 && id.bustype == BUS_BLUETOOTH &&
+                id.vendor == 0x1949 && id.product == 0x0405) { fd = f; break; }
+            close(f);
+        }
+        if (fd < 0) { sleep(2); continue; }
+        fprintf(stderr, "buttons: Echo voice remote connected\n");
+        for (;;) {
+            struct pollfd p = { fd, POLLIN, 0 };
+            int r = poll(&p, 1, 2000);
+            if (r < 0 && errno == EINTR) continue;
+            if (r < 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+            if (!r || !(p.revents & POLLIN)) continue;
+            struct input_event ev;
+            ssize_t n = read(fd, &ev, sizeof ev);
+            if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+            if (n != sizeof ev) break;
+            if (ev.type != EV_KEY) continue;
+            if (ev.code == KEY_SEARCH) {
+                if ((ev.value == 0 || ev.value == 1) && handler.remote_voice) handler.remote_voice(ev.value);
+                continue;
+            }
+            if (ev.value != 1) continue;
+            switch (ev.code) {
+            case KEY_UP: if (handler.remote_volume) handler.remote_volume(1); break;
+            case KEY_DOWN: if (handler.remote_volume) handler.remote_volume(-1); break;
+            case KEY_KPENTER: if (handler.remote_media) handler.remote_media(0); break;
+            case KEY_LEFT: if (handler.remote_media) handler.remote_media(-1); break;
+            case KEY_RIGHT: if (handler.remote_media) handler.remote_media(1); break;
+            }
+        }
+        /* A sleeping or disconnected remote may never send the key-up. */
+        if (handler.remote_voice) handler.remote_voice(0);
+        close(fd);
+        fprintf(stderr, "buttons: Echo voice remote disconnected\n");
+        sleep(1);
+    }
+    return NULL;
+}
+
 int buttons_start(const char *device, const struct button_handler *h)
 {
     pthread_t t; int pfd, f2;
@@ -404,6 +456,8 @@ int buttons_start(const char *device, const struct button_handler *h)
             return -1;
         }
         pthread_detach(t);
+        if (!pthread_create(&t, NULL, misto_remote_reader, NULL)) pthread_detach(t);
+        else fprintf(stderr, "buttons: cannot start Echo voice remote reader\n");
         return 0;
     }
     if (board.keypad2 && (f2 = open_input(board.keypad2)) >= 0) {   /* keys split over two nodes (biscuit) */

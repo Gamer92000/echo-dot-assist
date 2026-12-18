@@ -493,7 +493,7 @@ host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend afemeta wordtail wakealign wifimotion spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc misto_remote scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage esphome_version
@@ -783,6 +783,10 @@ unit-cvsd:
 unit-msbc:
 	@mkdir -p build
 	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic tests/unit/msbc_frame_test.c src/hassmic/msbc.c src/hassmic/sbc.c -lm -o build/msbc_frame_test && build/msbc_frame_test
+unit-misto_remote:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/misto_remote_source.c src/hassmic/msbc.c src/hassmic/sbc.c -lm -o build/misto_remote_source
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic tests/unit/misto_remote_test.c src/hassmic/remote_misto.c src/hassmic/msbc.c src/hassmic/sbc.c -lpthread -lm -o build/misto_remote_test && build/misto_remote_test $(abspath build/misto_remote_source)
 # scoaudio.c finds a call's PCM devices by name as each measured Echo lists them (testdata/hfp/asound-pcm-*.txt)
 unit-scoaudio:
 	@mkdir -p build
@@ -859,15 +863,23 @@ clean:
 # and static opus/zlib archives in MISTO_DEPS (see devices/misto/README.md).
 MISTO_CC ?= arm-linux-musleabi-gcc
 MISTO_DEPS ?= /tmp/misto-deps
-MISTO_SRC := $(HASSMIC) devices/misto/board.c src/hassmic/audio_misto.c src/hassmic/misto_light.c src/hassmic/misto_lipc.c src/hassmic/wake_none.c src/hassmic/sound_none.c src/hassmic/whisper_none.c
+MISTO_SRC := $(HASSMIC) devices/misto/board.c src/hassmic/audio_misto.c src/hassmic/misto_light.c src/hassmic/misto_lipc.c src/hassmic/remote_misto.c src/hassmic/wake_misto.c src/hassmic/sound_none.c src/hassmic/whisper_none.c
 MISTO_OBJ := $(patsubst %.c,build/misto/obj/%.o,$(MISTO_SRC))
 MISTO_MBED_OBJ := $(patsubst $(MBEDTLS_DIR)/library/%.c,build/misto/musl-mbedtls/%.o,$(MBEDTLS_C))
 MISTO_CFLAGS ?= -O2 -march=armv7-a -mfloat-abi=soft
+build/misto/glibc-libc-stub.so: devices/misto/glibc_stub.c
+	@mkdir -p build/misto
+	$(MISTO_CC) -fno-builtin -fPIC -shared -nostdlib -Wl,-soname,libc.so.6 $< -o $@
+build/misto/glibc-libdl-stub.so: devices/misto/glibc_stub.c
+	@mkdir -p build/misto
+	$(MISTO_CC) -fno-builtin -fPIC -shared -nostdlib -Wl,-soname,libdl.so.2 $< -o $@
+build/misto/misto-pryon-helper: devices/misto/glibc_start.S devices/misto/pryon_helper.c devices/misto/pryon_protocol.h build/misto/glibc-libc-stub.so build/misto/glibc-libdl-stub.so
+	$(MISTO_CC) -fno-builtin -nostdlib -no-pie -Wl,--dynamic-linker=/lib/ld-linux.so.3 -Wl,--no-as-needed -O2 -Wall -Wextra devices/misto/glibc_start.S devices/misto/pryon_helper.c build/misto/glibc-libc-stub.so build/misto/glibc-libdl-stub.so -lgcc -o $@
 build/misto/obj/%.o: %.c $(HASSMIC_H) Makefile
 	@mkdir -p $(dir $@)
 	$(MISTO_CC) $(MISTO_CFLAGS) -DMISTO_BUILD -std=gnu11 -Wall -Wextra $(DEFS) $(MBEDTLS_INC) -Isdk -Isrc/include -Isrc/hassmic -I$(MISTO_DEPS)/include -c $< -o $@
 build/misto/musl-mbedtls/%.o: $(MBEDTLS_DIR)/library/%.c $(MBEDTLS_H) Makefile
 	@mkdir -p $(dir $@)
 	$(MISTO_CC) $(MISTO_CFLAGS) $(MBEDTLS_INC) -I$(MBEDTLS_DIR)/library -c $< -o $@
-misto: $(MISTO_OBJ) $(MISTO_MBED_OBJ)
+misto: $(MISTO_OBJ) $(MISTO_MBED_OBJ) build/misto/misto-pryon-helper
 	$(MISTO_CC) -static -march=armv7-a $(MISTO_OBJ) $(MISTO_MBED_OBJ) -o build/misto/hassmic -L$(MISTO_DEPS)/lib -lpthread -lopus -lz -lm -ldl

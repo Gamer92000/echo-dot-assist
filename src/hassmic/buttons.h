@@ -25,6 +25,10 @@ struct button_handler {
      * 2 s, by the clock: a pair held 2 s or more is the pairing hold's alone, whether the keys repeated or not;
      * there it is all such a hold does, and DOWN_MS is when the later of the two went down */
     int (*held)(long long down_ms);
+    /* Echo 1 voice remote: 0 play/pause, +1 next, -1 previous. */
+    void (*remote_media)(int command);
+    void (*remote_volume)(int direction);
+    void (*remote_voice)(int down);
 };
 
 /* Starts a reader thread.  Returns -1 if the input device cannot be opened (PC build: always). */

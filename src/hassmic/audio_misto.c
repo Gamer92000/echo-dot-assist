@@ -196,11 +196,80 @@ int plug_open(unsigned r, unsigned c) { (void)r; (void)c; return -1; }
 int plug_write(const void *p, size_t n) { (void)p; (void)n; return -1; }
 long long plug_queued_us(void) { return 0; }
 void plug_close(void) {}
-int callmic_present(void) { return 0; }
+/* The shell owns the mode until EOF on its control pipe, even if hassmic
+ * crashes. Keep tool diagnostics out of the PCM pipe. Never take over a
+ * non-default mode or reset a mode selected by another service. */
+static const char voip_guard[] =
+    "mode() { /usr/local/bin/lipc-get-prop com.doppler.audio mode; }\n"
+    "setmode() { /usr/local/bin/lipc-set-prop -s com.doppler.audio mode \"$1\" >&2; }\n"
+    "[ \"$(mode)\" = default ] || exit 1\n"
+    "reader=\n"
+    "cleanup() {\n"
+    "  if [ -n \"$reader\" ]; then kill \"$reader\" 2>/dev/null; fi\n"
+    "  if [ \"$(mode)\" = asr_voip ]; then setmode default; fi\n"
+    "}\n"
+    "trap cleanup EXIT\n"
+    "trap 'exit 1' TERM INT HUP\n"
+    "setmode asr_voip || exit 1\n"
+    "/usr/local/bin/shmbuf_tool -m 2 -s 1 -p 0 -S BVoIPMic.shm -o /proc/self/fd/3 3>&1 >&2 </dev/null &\n"
+    "reader=$!\n"
+    "read -r stop || :\n";
+
+static int voice_fd = -1, voice_ctl = -1;
+static int16_t voice_block[800];
+static size_t voice_used;
+int callmic_present(void) {
+    const char *enable = getenv("MISTO_VOIP_MIC");
+    return (!enable || strcmp(enable, "0")) && !access("/dev/shm/BVoIPMic.shm", R_OK);
+}
 float callmic_echo_cap(void) { return 0; }
-int callmic_open(void) { return -1; }
-int callmic_read(const void **p) { (void)p; return -1; }
-void callmic_close(void) {}
+void callmic_close(void) {
+    if (voice_ctl >= 0) close(voice_ctl);
+    if (voice_fd >= 0) {
+        /* Wait briefly for the guard to restore default before another call. */
+        struct pollfd p = { voice_fd, 0, 0 };
+        poll(&p, 1, 1000);
+        close(voice_fd);
+    }
+    voice_ctl = voice_fd = -1;
+    voice_used = 0;
+}
+int callmic_open(void) {
+    int data[2], ctl[2];
+    if (voice_fd >= 0 || pipe2(data, O_CLOEXEC)) return -1;
+    if (pipe2(ctl, O_CLOEXEC)) { close(data[0]); close(data[1]); return -1; }
+    pid_t pid = fork();
+    if (!pid) {
+        signal(SIGCHLD, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
+        if (dup2(ctl[0], 0) < 0 || dup2(data[1], 1) < 0) _exit(127);
+        for (int i = 3; i < 4096; ++i) close(i);
+        execl("/bin/sh", "sh", "-c", voip_guard, (char *)NULL);
+        _exit(127);
+    }
+    close(ctl[0]); close(data[1]);
+    voice_ctl = ctl[1]; voice_fd = data[0];
+    struct pollfd p = { voice_fd, POLLIN, 0 };
+    if (pid < 0 || poll(&p, 1, 1500) <= 0 || !(p.revents & POLLIN)) {
+        callmic_close(); return -1;
+    }
+    fprintf(stderr, "misto: BVoIPMic active\n");
+    return 0;
+}
+int callmic_read(const void **out) {
+    while (voice_used < sizeof voice_block) {
+        struct pollfd p = { voice_fd, POLLIN, 0 };
+        int ready = poll(&p, 1, 150);
+        if (!ready) { voice_used = 0; return 0; }
+        if (ready < 0 || !(p.revents & POLLIN)) return -1;
+        ssize_t n = read(voice_fd, (char *)voice_block + voice_used, sizeof voice_block - voice_used);
+        if (n <= 0) return -1;
+        voice_used += (size_t)n;
+    }
+    voice_used = 0;
+    *out = voice_block;
+    return sizeof voice_block;
+}
 int audio_sco_native(void) { return 0; }
 /* EchoRoot has one shared MainVolume (0..100), not the Dots' TTSVolume.
  * Its rawVolume is a different internal control and must not be driven here.

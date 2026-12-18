@@ -30,12 +30,51 @@ Assistant time; upstream Android OTA packages are not offered on this port.
 Plugin audio output, native SCO call capture and live per-pixel ring effects
 are not implemented by the EchoRoot adapter.
 
+On one Echo 1, the older stock Pryon library and its local en-US Alexa model
+were loaded in a glibc helper process, while the satellite remains static musl.
+The helper takes PCM over a pipe and reports detections; it does not save audio.
+A synthetic Alexa fixture was detected twice in each of two runs. The owner
+confirmed Alexa and Assist work with Pryon, and switched in Home Assistant from
+Pryon to microWakeWord and back, with both responding. This is a preliminary
+single-device test, not a comparison of accuracy or long-term stability.
+Only the firmware's en-US Alexa model is listed by default. microWakeWord's
+models and selection remain separate. If the stock library, model or helper is
+missing, the Amazon engine cannot start; select microWakeWord instead.
+
 BlueZ 4.101 exposes A2DP source/sink and AVRCP SDP records. The HA pairing
 switch changes BlueZ's pairable/discoverable settings while leaving the radio
 powered. Pairing a phone, reconnecting a bonded phone, and audio profiles still
 need end-to-end testing. **BLE proxy support is not established.** Pairing remains
 open until the switch is turned off. The ring supports a limited set of effects;
 the stock volume animation remains under `buttond`.
+
+An Amazon PT346SK Echo voice remote was paired and tested on one Echo 1. Its
+volume buttons and Sendspin play/pause, previous and next buttons work. With
+local wake enabled, holding its microphone button starts an Assist request using
+the remote's microphone; on one device the owner confirmed voice replies. The
+launcher permits the audio group to access the Bluetooth PCM nodes and ALSA
+control node, so the existing PulseAudio Bluetooth module can serve the remote.
+On one device the owner confirmed that physical mute blocks remote voice, local
+wake works after unmuting, Sendspin still plays, and the remote reconnects and
+works after reboot. During push-to-talk the wake detectors receive silence
+to keep their sample positions aligned with the microphone buffer. To check
+this, turn off **Wake word in the request**, give a command via the remote
+without a wake word, then use a wake word at the speaker. Only the command
+should appear in the Assist transcript. The wake word can still appear in
+the separate ESPHome metadata.
+
+Drop In tries the stock `BVoIPMic.shm` stream in `asr_voip` mode only during
+calls. This requires the initial audio mode to be `default`. The normal Assist
+microphone stays available for wake words and as a fallback if the call
+stream fails. Set `MISTO_VOIP_MIC=0` in the environment of `hassmic` to force
+the previous capture path. The call log labels the dedicated input `micHfp`.
+That label does not mean the audio goes through Bluetooth. Simultaneous use
+with other Bluetooth devices remains untested. In a 35-second call on one
+Echo 1, the dedicated input supplied 99% of outgoing frames. The audio mode
+returned to `default` after hangup. Two-person double talk is still untested.
+
+The three equalizer controls have no effect on this port yet. Playback uses
+the stock PulseAudio sink without loading an additional equalizer.
 
 The Home Assistant mic-mute switch reports the effective mute state. It can
 mute the microphone in software. The physical mute remains under `buttond`
@@ -60,7 +99,11 @@ on PATH and `MISTO_DEPS` pointing to their common prefix:
 make DEVICE=misto misto MISTO_CC=arm-linux-musleabi-gcc MISTO_DEPS=/path/to/deps
 ```
 
-The executable is `build/misto/hassmic`. This repository does not include a
+The executables are `build/misto/hassmic` and `build/misto/misto-pryon-helper`.
+The helper uses this device's own glibc and Pryon library: no Amazon library or
+model is distributed. The port can choose Amazon's engine or microWakeWord in
+the existing wake-engine setting; the stock en-US Alexa model is the default
+Amazon word. The old Pryon API and audio path remain experimental. This repository does not include a
 prebuilt Echo 1 release. Static binary distribution requires a review of the
 third-party licence and relinking requirements, including freeaptx (LGPL).
 `echoroot/tests/run-misto-regressions.sh` runs isolated clock and OTA checks
@@ -113,7 +156,7 @@ set -eu
 stage=$(mktemp -d)
 model="$stage/mww/okay_nabu"
 mkdir -p "$model"
-cp build/misto/hassmic "$stage/"
+cp build/misto/hassmic build/misto/misto-pryon-helper "$stage/"
 for file in install.sh S99echoassist run-local.sh echoassist-supervise.sh \
     misto-wifi-scan.py misto-wifi-join.py misto-wifi-dhcp.sh misto-bt-pair.py; do
     cp "devices/misto/echoroot/$file" "$stage/"
@@ -125,7 +168,7 @@ curl -fLS "$models/LICENSE" -o "$model/LICENSE"
 curl -fLS "$models/NOTICE" -o "$model/NOTICE"
 (
     cd "$stage"
-    sha256sum hassmic S99echoassist ./*.sh ./*.py mww/okay_nabu/* > SHA256SUMS
+    sha256sum hassmic misto-pryon-helper S99echoassist ./*.sh ./*.py mww/okay_nabu/* > SHA256SUMS
 )
 tar -C "$stage" -czf echo1-assist-install.tar.gz .
 )

@@ -13,6 +13,15 @@ fi
 export MISTO_SHMBUF=/usr/local/bin/shmbuf_tool
 MISTO_PAPLAY=$(command -v paplay) || { echo 'paplay not found' >&2; exit 1; }
 export MISTO_PAPLAY
+# PulseAudio's system user is in the audio group. The remote's voice transport
+# opens the Bluetooth PCM device; EchoRoot creates these nodes root-only.
+for node in /dev/snd/controlC0 /dev/snd/pcmC0D2c /dev/snd/pcmC0D2p; do
+    if [ -c "$node" ]; then
+        if ! /bin/busybox chown root:audio "$node" || ! chmod 660 "$node"; then
+            echo "remote: cannot give PulseAudio access to $node" >&2
+        fi
+    fi
+done
 mkdir -p "$HASSMIC_STATE"
 if [ ! -f "$HASSMIC_STATE/config" ]; then
     printf 'wake_engine=microwakeword\n' > "$HASSMIC_STATE/config"

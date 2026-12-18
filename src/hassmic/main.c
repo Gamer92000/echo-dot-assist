@@ -47,6 +47,9 @@
 #include "ble.h"
 #include "improv.h"
 #include "buttons.h"
+#ifdef MISTO_BUILD
+#include "remote_misto.h"
+#endif
 #include "ring.h"
 #include "ringlive.h"
 #include "musiclight.h"
@@ -3596,6 +3599,32 @@ static void on_multi(int n)
     on_action();
 }
 
+/* Dedicated remote media buttons do not approve a pending setup, trigger the
+ * assistant or affect a call. They only control a registered music source. */
+static void on_remote_media(int cmd)
+{
+    pthread_mutex_lock(&core_lock);
+    int busy = state == LISTENING || state == THINKING;
+    pthread_mutex_unlock(&core_lock);
+    if (busy || call_claimed() != CALL_NOBODY || atomic_load(&alarm_on)) return;
+    if (cmd == 0) music_button(); else music_skip(cmd);
+}
+
+#ifdef MISTO_BUILD
+/* Only a new local-wake request may claim the remote microphone. Never let a
+ * remote press approve setup, unmute the Echo, or take an ongoing call. */
+static void on_remote_voice(int down)
+{
+    if (!down) { misto_remote_release(); return; }
+    pthread_mutex_lock(&core_lock);
+    int ok = core_local_wake && connected && satellite_running && state == IDLE &&
+             !atomic_load(&streaming) && !core_muted() && !atomic_load(&alarm_on) &&
+             call_claimed() == CALL_NOBODY;
+    pthread_mutex_unlock(&core_lock);
+    if (ok) misto_remote_begin();
+}
+#endif
+
 /* The action button held for a second (buttons.c; on the PC SIGURG): the settings page's wait for a copied plugin's
  * note (web.c W_NOTE) takes it if one is armed, and then it is not Home Assistant's "Button" hold as well: an
  * automation on action_hold must not run because somebody dismissed a note.  1: used up.  DOWN_MS: when the button
@@ -4255,9 +4284,9 @@ static void fake_speaker(void)
     fclose(f);
 }
 
-static void on_volume(int dir)
+static void volume_step(int dir, int remote)
 {
-    if (!use_volume) return;
+    if (!use_volume && !remote) return;
     pthread_mutex_lock(&core_lock);
     /* separate volumes: what plays now, a Drop In call, a reply (not Home Assistant's media) or a ringing timer, else
      * the music; one that follows the music moves with it */
@@ -4272,6 +4301,9 @@ static void on_volume(int dir)
     sound_request(SND_VOLUME);
     pthread_mutex_unlock(&core_lock);
 }
+
+static void on_volume(int dir) { volume_step(dir, 0); }
+static void on_remote_volume(int dir) { volume_step(dir, 1); }
 
 static void *volume_led_thread(void *arg)
 {
@@ -4480,7 +4512,12 @@ static void *capture_thread(void *arg)
             }
             got_ms = 0;
         }
-        const void *pcm; int n = cap_read(&pcm);
+        const void *pcm = NULL; int n = cap_read(&pcm);
+#ifdef MISTO_BUILD
+        const void *physical_pcm = pcm;
+        static int remote_selected;
+        static int16_t remote_pcm[1024];
+#endif
         if (n > 0) got_ms = mono_ms();
         if (n < 0) { fprintf(stderr, "capture: fatal\n"); atomic_store(&quit, 1); break; }
         if (atomic_exchange(&button_pending, 0)) on_action();      /* SIGUSR2: action button, for tests on the PC */
@@ -4500,6 +4537,23 @@ static void *capture_thread(void *arg)
           } }
         if (atomic_exchange(&stop_pending, 0)) stop_word();        /* SIGHUP: the "stop" keyword, for tests on the PC */
         if (n == 0) continue;
+#ifdef MISTO_BUILD
+        if (remote_selected && (!atomic_load(&streaming) || core_muted())) {
+            misto_remote_end(); remote_selected = 0; wake_reset();
+        }
+        if (!remote_selected && misto_remote_ready()) {
+            pthread_mutex_lock(&core_lock);
+            int ok = core_local_wake && connected && satellite_running && state == IDLE &&
+                     !atomic_load(&streaming) && !core_muted() && !atomic_load(&alarm_on) &&
+                     call_claimed() == CALL_NOBODY;
+            pthread_mutex_unlock(&core_lock);
+            if (ok) { trigger(1, 0); remote_selected = atomic_load(&streaming); }
+            if (!remote_selected) misto_remote_end();
+        }
+        if (remote_selected && n / 2 <= (int)(sizeof remote_pcm / sizeof *remote_pcm)) {
+            misto_remote_take(remote_pcm, (size_t)n / 2); pcm = remote_pcm;
+        }
+#endif
         atomic_fetch_add(&cap_bytes, n);
         tx_credit_ns += (long long)(n / 2) * 1000000000LL / CAP_RATE / 2;     /* tx_pump's share: half of this block */
         if (tx_credit_ns > TX_BURST_NS) tx_credit_ns = TX_BURST_NS;
@@ -4519,7 +4573,22 @@ static void *capture_thread(void *arg)
         if (dump) fwrite(pcm, 1, n, dump);
 
         if (core_local_wake && atomic_exchange(&wake_switch, 0)) wake_load();     /* another wake word, engine or model */
-        if (core_local_wake) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); }
+        if (core_local_wake) {
+            ring_put(pcm, n / 2);
+#ifdef MISTO_BUILD
+            /* The ring keeps advancing during push-to-talk. Keep all detectors
+             * on that clock without letting the remote trigger a wake word. */
+            if (remote_selected) {
+                static const int16_t silence[1024];
+                for (size_t left = n / 2; left; ) {
+                    size_t k = left < 1024 ? left : 1024;
+                    wake_feed(silence, k);
+                    left -= k;
+                }
+            } else
+#endif
+                wake_feed(pcm, n / 2);
+        }
         if (atomic_load(&sound_want) != sound_running) {           /* Home Assistant switched sound detection */
             if (!sound_running) {
                 const char *types[SOUND_MAP]; for (int i = 0; i < SOUND_MAP; i++) types[i] = sound_map[i].amazon;
@@ -4535,11 +4604,23 @@ static void *capture_thread(void *arg)
                 }
             } else { sound_close(); sound_running = 0; }
         }
-        if (sound_running) sound_feed(pcm, n / 2);
+        if (sound_running) {
+#ifdef MISTO_BUILD
+            sound_feed(physical_pcm, n / 2);
+#else
+            sound_feed(pcm, n / 2);
+#endif
+        }
         if (atomic_load(&in_call)) {                  /* a call: it gets the mic as the pipeline does; muted, silence */
             static int16_t zeros[1024];
             int own = core_own_sound();             /* our own sounds and replies: not for the other side */
-            if (!core_muted()) call_mic(pcm, n / 2, own);
+            if (!core_muted()) {
+#ifdef MISTO_BUILD
+                call_mic(physical_pcm, n / 2, own);
+#else
+                call_mic(pcm, n / 2, own);
+#endif
+            }
             else for (size_t k = n / 2; k; ) { size_t m = k < 1024 ? k : 1024; call_mic(zeros, m, 0); k -= m; }
         }
         whisper_at = 0;
@@ -4842,7 +4923,13 @@ int main(int argc, char **argv)
     pthread_create(&ear_t, NULL, earcon_thread, NULL);
     { pthread_t vol_t; pthread_create(&vol_t, NULL, volume_led_thread, NULL); pthread_detach(vol_t); }
 
-    static const struct button_handler buttons = { on_action, on_mute, on_volume, on_pair, on_hold, button_event, on_multi, on_held };
+    static const struct button_handler buttons = { on_action, on_mute, on_volume, on_pair, on_hold, button_event, on_multi, on_held, on_remote_media, on_remote_volume,
+#ifdef MISTO_BUILD
+        on_remote_voice
+#else
+        NULL
+#endif
+    };
     if (buttons_start(input, &buttons) < 0) fprintf(stderr, "buttons: %s not available\n", input);
     /* The latch is no press at start: on the Echo Show 8 it comes up on (the mics are cut, stock's system server plays
      * its privacy sound) and it lets go by itself 20-80 s after power on (nothing in userspace writes it).  hassmic,

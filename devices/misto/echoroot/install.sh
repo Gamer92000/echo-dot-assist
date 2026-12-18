@@ -70,7 +70,7 @@ trap 'exit 1' HUP INT TERM
 "$bb" mkdir -m 755 "$base"
 base_created=1
 "$bb" mkdir -m 700 "$base/state-local" "$base/wifi-local"
-for file in hassmic run-local.sh echoassist-supervise.sh misto-wifi-scan.py misto-wifi-join.py misto-wifi-dhcp.sh misto-bt-pair.py; do
+for file in hassmic misto-pryon-helper run-local.sh echoassist-supervise.sh misto-wifi-scan.py misto-wifi-join.py misto-wifi-dhcp.sh misto-bt-pair.py; do
     "$bb" cp "$package/$file" "$base/$file"
     "$bb" chmod 755 "$base/$file"
 done
