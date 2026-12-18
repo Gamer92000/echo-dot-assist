@@ -82,6 +82,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | The address changed and the settings page is gone | [Network and Wi-Fi](Network-and-Wi-Fi.md#the-address-changed-and-the-page-is-gone) |
 | The fixed address was not kept | [Network and Wi-Fi](Network-and-Wi-Fi.md#the-fixed-address-was-not-kept) |
 | The Echo stays on a weak access point | [Network and Wi-Fi](Network-and-Wi-Fi.md#the-echo-stays-on-a-weak-access-point) |
+| Unavailable for hours, no answer to ping, though the router lists the Echo as connected | [Network and Wi-Fi](Network-and-Wi-Fi.md#unreachable-for-hours-though-the-router-lists-it-as-connected) |
 | adb over Wi-Fi does not connect | [Advanced](Advanced.md#adb-connect-is-refused) |
 | Setting up from a phone: the app does not find the Echo | [Setting up from a phone](Setting-up-from-a-phone.md#the-app-does-not-find-the-echo) |
 

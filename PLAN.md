@@ -3554,6 +3554,25 @@ Run in this order. Each step says what it proves.
       after the (test) wait, the voice assistant free for the next link, no announcements while connected. fake_web:
       reboot signed only, body checked, HA button. Open (device): avahi's goodbye and re-announcement as seen from
       Home Assistant on a real address change; `sys.powerctl` from the su domain on each model.
+- [~] A link up that carries nothing back (2026-12-18, GitHub issue #367; two Dot 3s on one eero mesh node,
+      2026-12-12 19:21Z, both within a minute): unreachable for 21 h, no ARP or ping answer from any host, while
+      `wpa_state=COMPLETED`, the address kept, the node listing both at -57 dBm and broadcasts still arriving (other
+      Echos' arbitration rounds in boot.log; hassmic's mDNS re-announcements every 30 min reached nobody). A reboot
+      ended it at once. netwatch acted only without an address. The reporter's patch (scripts/device/hasslink.sh,
+      run on 9 Dot 3s since 2026-12-13 over 2026.11.25.231912) taken into main.sh's `hass_link` (block `hasslink`)
+      with changes: by `/proc/uptime`, not looks (a look is 10 s plus roaming scans, am); a look without the guards
+      (no address, not associated, the rejoin's own gap) keeps the backoff and puts the next check 5 min after the
+      link is back (the patch reset it there, so a rejoin that did not help came every 5 min); the rejoin only when
+      nothing answers (gateway, Home Assistant's last address, then up to three other TCP links' hosts, from review:
+      Music Assistant streaming while Home Assistant is away; any answering proves the Echo's link, which a new
+      association cannot mend; an ESTABLISHED socket alone proves nothing, ~15 min of retransmissions); private addresses only (root's egress, lockdown.sh); 10, 20, 40, then 60 min.
+      `wpa disconnect`, 2 s, `reconnect`: a fresh authentication and association, dhcpcd -K keeps the address;
+      a mark (`wifi-rejoin`) from before the disconnect until a reconnect answered OK, sent again at every later look
+      (a netwatch ended in the 2 s left wpa_supplicant's `disconnected` flag set: offline with the address kept, which
+      no other look sees; RECONNECT is a no-op without that flag). hassmic's port from ARGS' `-p` besides the defaults.
+      Models with `WIFI_SERVICE` only. `make unit-hasslink` (bash for mksh; the helpers checked under donut's mksh
+      in qemu). Not issue #251 (an Echo 2 with pings answered seconds late, closed). Open (device): the stuck state
+      itself on our side, and a rejoin seen ending it in this build.
 - [~] IPv6 address stored as host after a reboot (2026-12-18, GitHub issue #386; Dot 5 x2, Dot 3, Show 8 2nd gen on a
       network with a SLAAC ULA): every model's stock `avahi-daemon.conf` (avahi 0.6.31, all eleven alike) has
       `use-ipv6=yes`; captures of the reporter's: avahi announced `_esphomelib` with the ULA as the only routable

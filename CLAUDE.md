@@ -1553,6 +1553,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   stronger and >= -67 dBm, the move with the target pinned (`set_network bssid`, never left: `wifi/roam-pin`), else
   the picker goes elsewhere.  `wifi/roam` (AP and last moves) -> wifi.c `wifi_current_json` -> the Wi-Fi row; the
   signal from /proc/net/wireless (`HASSMIC_PROC_WIRELESS`).  `tests/fake_wifi_roam.py`; measurements in PLAN.md.
+- **A link that carries nothing back** (main.sh `hass_link`, block `hasslink`, issue #367): where netwatch stops wifisvc,
+  5 min without a Home Assistant link (26053/16700 from another host) -> ping the gateway, HA's last address and up to three
+  other TCP links' hosts (private only); none answers: `wpa disconnect`, `reconnect` (mark `wifi-rejoin` until a reconnect answered OK, sent again at
+  every look while it stands); again after 10, 20, 40, then 60 min, by `/proc/uptime`; only a link resets the backoff;
+  the port also from ARGS' `-p` (`hl_port`).  `make unit-hasslink`.
 - **Setup (OOBE) and factory reset** (`improv.c`, `main.c`): not set up = from an install or a reset until Home
   Assistant's voice assistant subscribed (`core_link` ready -> `state/adopted`; an existing `state/api_key` counts);
   stock's orange `setup-mode` spinner meanwhile (`core_oobe`).  `improv.c` = Improv Wi-Fi over BLE on `ble.c`'s peripheral role (advertising +

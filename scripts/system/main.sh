@@ -701,6 +701,99 @@ dhcp_nudge() {
     echo "netwatch: on the network 30 s without an address or a DHCP client, dhcpcd-$WLAN started"
 }
 
+# >>> hasslink (tests/unit/hasslink_test.py runs this block)
+# Issue #367 (two Dot 3s on one eero mesh node, 2026-12-12; patch and field run on 9 Dot 3s by the reporter): Home
+# Assistant's link closed and the Echos stayed unreachable for 21 hours, no answer to ARP or ping from any host, while
+# wpa_state stayed COMPLETED, the address was kept (dhcpcd -K), the node listed them as connected (-57 dBm) and
+# broadcasts still arrived (the other Echos' arbitration rounds in boot.log; hassmic's mDNS re-announcements every 30
+# min reached nobody).  Unicast between the access point and this client was stuck; a reboot, a fresh association,
+# ended it at once.  Nothing here noticed: netwatch acts only without an address.
+# So: once no Home Assistant link (ESPHome 26053 = 65C5, Wyoming 16700 = 413C, or ARGS' port, established, from
+# another host: as reach_check reads them; such a link on a dead network is gone within ~25 to 60 s, main.c's keepalive
+# and TCP_USER_TIMEOUT on every link it accepts, so one that stands is live) has been seen for 5 minutes, the Echo pings the gateway and the address Home Assistant last
+# came from, then the hosts of up to three other TCP links (private ones only: root reaches nothing else,
+# lockdown.sh).  Nothing answers: wpa_cli disconnect, then
+# reconnect (a new authentication and association, as at boot; dhcpcd keeps the address).  Anything answers: the
+# Echo's own link works and a new association cannot help (Home Assistant restarting or gone, its host off, a gateway
+# that ignores ping): left alone.  Again after 10, 20, 40, then every 60 minutes while it lasts, so an Echo cut off
+# from a network that never answers joins again once an hour (a 2 to 4 s gap).  By the clock, not by looks: a look
+# is 10 s plus the rest of netwatch's work (a roaming scan, am).  A look without the guards (no address, not
+# associated: the rejoin's own gap included) puts the next check 5 minutes after the link is back, never sooner,
+# and keeps the backoff: only a Home Assistant link resets it.  Only once set up (state/adopted), only where netwatch
+# stops wifisvc (device.conf WIFI_SERVICE: Android's framework keeps its own link), not under wifi.sh's lock.
+# A rejoin cut off between its disconnect and its reconnect (netwatch ended in the 2 s by a restart of the satellite,
+# wpa_cli failing) would leave wpa_supplicant's "disconnected" flag set: it never joins by itself again, and dhcpcd
+# keeps the address, so no other look sees it.  So the mark HL_JOIN stands from before the disconnect until a reconnect
+# answered OK, and any later look, a new netwatch's too, sends reconnect while it stands (RECONNECT does nothing unless
+# that flag is set, in every wpa_supplicant since 2.0).
+HL_TCP=/proc/net/tcp HL_ROUTE=/proc/net/route HL_UPTIME=/proc/uptime HL_JOIN=/data/local/hassmic/wifi-rejoin
+hl_due= hl_wait=600 hl_peer= hl_said=
+# hassmic's port for Home Assistant as /proc/net/tcp writes it: ARGS' -p (main.c's getopt), else the protocol's own
+hl_port() {
+    local a p= n=
+    for a in $ARGS; do
+        if [ -n "$n" ]; then p=$a n=; continue; fi
+        case $a in -p) n=1;; -p[0-9]*) p=${a#-p};; esac
+    done
+    case $p in ''|*[!0-9]*) case ${PROTO:-esphome} in wyoming) p=16700;; *) p=26053;; esac;; esac
+    printf '%04X' $p
+}
+# /proc/net's little-endian hex address (0101A8C0) as a dotted quad (192.168.1.1)
+hl_ip() { echo "$((16#${1:6:2})).$((16#${1:4:2})).$((16#${1:2:2})).$((16#${1:0:2}))"; }
+hl_private() { case $1 in 10.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0;; esac; return 1; }
+hass_link() {
+    local now l r st g p n=0 found= gw= others= asked= answered=
+    now=$(cut -d. -f1 $HL_UPTIME)
+    if [ -f $HL_JOIN ] && [ -n "$WIFI_SERVICE" ] && [ ! -d $WIFI/lock ]; then
+        case "$(wpa reconnect)" in *OK*) rm -f $HL_JOIN; echo "netwatch: Wi-Fi told to join again (a rejoin was cut off)";; esac
+    fi
+    if ! { [ -n "$addr" ] && [ -n "$WIFI_SERVICE" ] && [ ! -d $WIFI/lock ] && [ -f /data/local/hassmic/state/adopted ] &&
+        wpa status | grep -q '^wpa_state=COMPLETED$'; }; then
+        [ -z "$hl_due" ] || [ $hl_due -ge $((now + 300)) ] || hl_due=$((now + 300))
+        return 0
+    fi
+    p=$(hl_port)
+    while read -r _ l r st _; do
+        [ "$st" = 01 ] || continue
+        case $r in 0100007F:*) continue;; esac
+        case ${l#*:} in "$p"|65C5|413C) found=${r%:*}; break;; esac
+        # the other links' hosts (Music Assistant streaming, a browser on the page, a Drop In peer), three at most:
+        # asked too, so a link that still carries something is left alone.  Not taken as proof by themselves: a socket
+        # stays ESTABLISHED for ~15 min of retransmissions on a dead link
+        # private (the hex is little-endian: 10/8, 192.168/16, 169.254/16, 172.16/12) and not the Echo itself, before
+        # they count, so links out to the internet take no place
+        [ $n -lt 3 ] && [ "${r%:*}" != "${l%:*}" ] || continue
+        case ${r%:*} in ??????0A|????A8C0|????FEA9|????1?AC) ;; *) continue;; esac
+        case " $others " in *" ${r%:*} "*) ;; *) others="$others ${r%:*}" n=$((n + 1));; esac
+    done < $HL_TCP
+    if [ -n "$found" ]; then
+        [ -n "$hl_said" ] && echo "netwatch: Home Assistant connected again"
+        hl_peer=$(hl_ip $found) hl_due= hl_wait=600 hl_said=
+        return 0
+    fi
+    [ -n "$hl_due" ] || hl_due=$((now + 300))
+    [ $now -ge $hl_due ] || return 0
+    hl_due=$((now + hl_wait)) hl_wait=$((hl_wait * 2)); [ $hl_wait -le 3600 ] || hl_wait=3600
+    while read -r l r g _; do [ "$l" = "$WLAN" ] && [ "$r" = 00000000 ] && { gw=$(hl_ip $g); break; }; done < $HL_ROUTE
+    for g in $gw $hl_peer $(for l in $others; do hl_ip $l; done); do
+        hl_private $g || continue
+        case " $asked " in *" $g "*) continue;; esac
+        asked="$asked $g"
+        ping -c 2 -W 2 $g > /dev/null 2>&1 && { answered=$g; break; }
+    done
+    if [ -z "$asked" ]; then
+        [ -n "$hl_said" ] || echo "netwatch: no Home Assistant for a while, and no address on the network to ask: left alone"
+    elif [ -n "$answered" ]; then
+        [ -n "$hl_said" ] || echo "netwatch: no Home Assistant for a while, but $answered answers: Wi-Fi left alone"
+    else
+        : > $HL_JOIN; wpa disconnect > /dev/null; sleep 2
+        case "$(wpa reconnect)" in *OK*) rm -f $HL_JOIN;; esac
+        echo "netwatch: no Home Assistant for a while and no answer from$asked: Wi-Fi joined again"
+    fi
+    hl_said=1
+}
+# <<< hasslink
+
 # Roaming between the access points of one network (issue #234): scripts/device/roam.sh, roam_look below.  A copy
 # without it (an update brought main.sh alone, never so far) does without
 roam_look() { :; }
@@ -810,6 +903,7 @@ netwatch() {
         fi
         psk_only
         roam_look
+        hass_link
         # a fixed address (issue #191, wifi.sh keep): wifisvc's dhcpcd-wlan0 (a boot, a lost network) gives way to it;
         # the Dots only (Android's framework keeps it with the network), and only where one is set or still runs.  Not
         # while wifisvc runs: it starts its dhcpcd again (Dot 2, 2026-11-24: set at boot+34 s, DHCP again, set once

@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-18 — An Echo that stays connected but unreachable joins its Wi-Fi again
+
+- **An Echo whose Wi-Fi stops passing anything joins it again by itself** (issue #367). On some access points (an
+  eero mesh) an Echo stayed connected while nothing reached it, not even a ping, for hours, until it was restarted;
+  Home Assistant showed it as unavailable the whole time. Now, once Home Assistant has been gone for 5 minutes, the
+  Echo pings the router, Home Assistant's address and the devices it is otherwise connected to; if none answers, it
+  leaves the Wi-Fi and joins it again, a gap of a few seconds. If any answers it does nothing. Echo Dots, Echo 2 and Echo 4; the Echo Shows and the Echo Input
+  leave their Wi-Fi to Android. Thanks to the reporter, whose change this is.
+
 ## 2026-12-18 — Home Assistant keeps the Echo's address after a restart
 
 - **After a restart Home Assistant no longer takes the Echo's IPv6 address as its host** (issue #386). On a network
