@@ -275,6 +275,16 @@ and during the install that follows it, so a Dot brought to 8349 by an earlier r
 was dark, gets them there. The step runs only in an install: on a Dot that is rooted already,
 `unlock` stops with "is rooted" and writes nothing.
 
+### Ring dark although the LED chip works: the ring's co-processor does not answer
+
+Seen on Dots installed by an older route that did not rewrite the early boot loader. The ring never lights in normal use, although the LED chip works: writing the brightness and colour files of one LED under `/sys/class/leds/` (for example `is31fl3246:ledmod_0/`) lights it. Three places show the same fault:
+
+- The settings page log (System, Log) says `light ring live: cannot write the LED manager's slot (I/O error), tries again in 2 s`.
+- `logcat` shows `mpcClient_init:Send fail: -2` and `aceLedMgr_init failed -2`, then `LedMgr not initialized` every 2 s.
+- `dmesg` shows `scp_ipidev IPI 3 timeout`.
+
+That is the ring's co-processor (SCP) not answering the LED manager; the LED chip and hassmic are not the cause. A quiet log is not proof of a healthy unit: the lines appear when the ring software starts, and a log read before it was restarted once showed none of them on the units we checked. The cause we verified, on one unit: its SCP and power-management images already matched 8349 in both slots, but all four early-loader copies (`brhgptlk_0..3`) were still the 2022 launch loader, because the recipe it was installed with had not included that step. After the four copies were rewritten with the matching 8349 loader, the kernel logged the SCP as ready at boot, none of the three lines came back (a deliberate restart of the ring software also started cleanly), and the ring lit. Two more units show the same three lines; we have not compared their loader copies or images yet. This is the case the installer's loader step above does not reach: on a Dot that is rooted already it writes nothing. Issue #271 reports a different cause for the same signs (the loader already 8349, the SCP and power-management images still the 2022 ones). This section is about a ring that never lights; a ring that lights and then freezes is a different fault.
+
 ### The layer is refused
 
 gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
