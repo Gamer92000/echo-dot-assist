@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-18 — The Echo Dot 4's volume steps evenly
+
+- **On the Echo Dot 4 every volume step is the same again** (issue #388). Its volume curve, measured before with the
+  Echo's own microphones, said the speaker barely gets quieter between 100 and 50; it does, by 20 dB. With "Even
+  volume steps" on (the default) the first press down from 100 therefore dropped about 20 dB instead of 5, and every
+  volume below 100 played 20 to 35 dB quieter than its number says. The curve is now measured with a microphone in
+  the room, and each press is 5 dB. **After the update a Dot 4 plays much louder at the same number**: turn it down
+  once. Measured on a Dot 4 with the TI amplifier; Dot 4s with the Maxim one are taken to be alike until one is
+  measured. Thanks to the reporter.
+
 ## 2026-12-18 — An Echo that stays connected but unreachable joins its Wi-Fi again
 
 - **An Echo whose Wi-Fi stops passing anything joins it again by itself** (issue #367). On some access points (an
