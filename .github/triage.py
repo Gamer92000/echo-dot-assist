@@ -78,6 +78,11 @@ BETA_MAX = 40                  # issues one beta comments on at most (a long ran
 VERSION_RE = re.compile(r'(?<![\d.])v?(20\d\d\.\d\d\.\d\d\.\d{6})(?![\d])')
 MARK = '<!-- triage:%s -->'
 
+# One required field of each form (.github/ISSUE_TEMPLATE/*.yml) by its label; make unit-triage holds them to the
+# forms.  A body with none of them answered came by the API or `gh issue create`, which no repository setting holds to
+# the forms (blank_issues_enabled: false only hides the blank issue in the web's chooser): closed, pointed at them.
+FORM_KEYS = ('What you expected', 'What you want to do', 'Where it stops', 'What you found or tried')
+
 # ---- GitHub --------------------------------------------------------------------------------------------------------
 
 
@@ -222,6 +227,15 @@ VERSION_OLD = MARK % 'old' + """
 This was reported on hassmic %s; the newest release is %s%s. If you can, please try that one (the "Online updates" setting, then the Echo's "Firmware" entity in Home Assistant) and say whether it still happens."""
 
 
+NO_FORM = MARK % 'noform' + """
+This issue did not come through one of the forms, so it is missing what every report needs (version, model, what happened, the log). It is closed; please open it again through %s and pick the form that fits. Questions go to the discussions."""
+
+
+def from_form(body):
+    """Whether the body is an issue form's: one of FORM_KEYS answered."""
+    return any(form_field(body, h) for h in FORM_KEYS)
+
+
 def check_version(item, body, comment=True):
     """Bug form: the version present (else asked for: the reporter's turn) and not behind the newest release."""
     if 'bug' not in item.labels or not re.search(r'^###\s+hassmic version\s*$', body or '', re.M):
@@ -297,6 +311,11 @@ def run_commands(item, cmds):
 
 def on_issue_opened(item, body):
     if TRACKING in item.labels:
+        return
+    if not item.own and not from_form(body):
+        item.comment(NO_FORM % ('https://github.com/%s/issues/new/choose' % item.gh.repo))
+        item.state('closed', 'not_planned')
+        item.status(None)
         return
     apply_form_labels(item, body)
     if item.own:
