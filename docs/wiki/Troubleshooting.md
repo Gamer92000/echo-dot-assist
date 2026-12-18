@@ -25,6 +25,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | "Home Assistant could not give this Echo its encryption key" | [Home Assistant connection](Home-Assistant-connection.md#home-assistant-could-not-give-this-echo-its-encryption-key) |
 | The log counts `boot+` seconds; updates or Download from Amazon fail with "not yet valid" | [Home Assistant connection](Home-Assistant-connection.md#the-clock-is-wrong-certificates-are-not-yet-valid) |
 | Unavailable after the router gave the Echo a new address | [Home Assistant connection](Home-Assistant-connection.md#unavailable-after-a-new-address) |
+| Unavailable after a restart, the host in Home Assistant is an IPv6 address | [Home Assistant connection](Home-Assistant-connection.md#unavailable-after-a-restart-with-an-ipv6-address-as-host) |
 | The orange spinner does not stop | [Home Assistant connection](Home-Assistant-connection.md#the-orange-spinner-does-not-stop) |
 | "Allow the device to perform Home Assistant actions" | [Home Assistant connection](Home-Assistant-connection.md#allow-the-device-to-perform-home-assistant-actions) |
 | A feature's entities are missing | [In Home Assistant](In-Home-Assistant.md#a-features-entities-are-missing) |

@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-18 — Home Assistant keeps the Echo's address after a restart
+
+- **After a restart Home Assistant no longer takes the Echo's IPv6 address as its host** (issue #386). On a network
+  that gives out IPv6 addresses, the Echo announced itself a few seconds after a restart with its IPv6 address, before
+  it had its usual (IPv4) address. Home Assistant stored the IPv6 address for the Echo, where the Echo does not answer,
+  and showed it as unavailable until the address was set back by hand. Now the Echo announces only its IPv4 address,
+  once it has it. An Echo stuck like this gets its address back in Home Assistant by itself within a few minutes of
+  the update, or at once with one more restart.
+
 ## 2026-12-18 — The Echo Show finds itself in Music Assistant 2.11
 
 - **The Echo Show's music screen works with Music Assistant 2.11 again** (issues #385, #387). Music Assistant 2.11

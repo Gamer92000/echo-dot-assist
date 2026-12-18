@@ -294,14 +294,36 @@ tz_set() {
 # starts: two at once see each other's host name and the new one renames itself.  The new one announces a few seconds
 # after the goodbye, so Home Assistant sees the service go and come back and looks at where it is now.
 AVAHI_SVC=/data/misc/avahi/services/hassmic.service
+# >>> avahi (tests/unit/avahi_test.py runs this block)
+# avahi_conf <stock conf> <node>: stock's file with ours in it.
+# enable-dbus=warn: on the Echo Show D-Bus runs but its policy keeps org.freedesktop.Avahi from root, and avahi with
+# D-Bus required exits ("Failed to acquire D-Bus name"): no mDNS at all (2026-10-13).  hassmic only needs the service
+# file, which avahi announces without D-Bus; where D-Bus works (the Dots) it is used as before.
+# IPv4 only (issue #386): every stock file has use-ipv6=yes, and after a reboot avahi announced the Echo 8 to 16 s
+# before DHCP gave it IPv4, with a SLAAC address (a ULA) as its only routable one.  Home Assistant's zeroconf takes
+# the first address that is not link-local, and ESPHome's flow writes it as the host of an entry that is not
+# connected: the Echo stayed unavailable, as nothing of ours listens on IPv6 (and ip6tables drops it).  So no
+# announcement before IPv4 is up (use-ipv6), and no AAAA records over IPv4 either (publish-aaaa-on-ipv4), which still
+# listed the ULA beside the IPv4 address.  Both keys known to every model's avahi (0.6.31; an unknown key stops it).
+# An entry that holds the IPv6 address already takes the IPv4 one at the next announcement (netaddr.c restarts avahi
+# while Home Assistant is missing).  Keys of ours dropped from stock's, wherever an owner put them by hand.
+avahi_conf() {
+    local l
+    echo "[server]"; echo "host-name=$2"; echo "enable-dbus=warn"; echo "use-ipv6=no"
+    while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in
+        '[server]'|host-name=*|enable-dbus=*|use-ipv6=*|publish-aaaa-on-ipv4=*) ;;
+        '[publish]') echo "$l"; echo "publish-aaaa-on-ipv4=no";;
+        *) echo "$l";;
+        esac
+    done < "$1"
+}
+# <<< avahi
 avahi_start() {
     local conf=/system/etc/avahi-daemon.conf node i=0
     node=$(sed -n 's|^ *<name>\([a-z0-9-]*\)</name>$|\1|p' $AVAHI_SVC 2>/dev/null)
     if [ -n "$node" ]; then
-        # enable-dbus=warn: on the Echo Show D-Bus runs but its policy keeps org.freedesktop.Avahi from root, and avahi
-        # with D-Bus required exits ("Failed to acquire D-Bus name"): no mDNS at all (2026-10-13).  hassmic only needs
-        # the service file, which avahi announces without D-Bus; where D-Bus works (the Dots) it is used as before.
-        { echo "[server]"; echo "host-name=$node"; echo "enable-dbus=warn"; grep -v -e '^\[server\]' -e '^enable-dbus=' $conf; } > /data/misc/avahi/avahi-daemon.conf
+        avahi_conf $conf $node > /data/misc/avahi/avahi-daemon.conf
         conf=/data/misc/avahi/avahi-daemon.conf
     fi
     stop avahi-daemon; pkill avahi-daemon

@@ -3554,6 +3554,19 @@ Run in this order. Each step says what it proves.
       after the (test) wait, the voice assistant free for the next link, no announcements while connected. fake_web:
       reboot signed only, body checked, HA button. Open (device): avahi's goodbye and re-announcement as seen from
       Home Assistant on a real address change; `sys.powerctl` from the su domain on each model.
+- [~] IPv6 address stored as host after a reboot (2026-12-18, GitHub issue #386; Dot 5 x2, Dot 3, Show 8 2nd gen on a
+      network with a SLAAC ULA): every model's stock `avahi-daemon.conf` (avahi 0.6.31, all eleven alike) has
+      `use-ipv6=yes`; captures of the reporter's: avahi announced `_esphomelib` with the ULA as the only routable
+      address 8 s before the Dot 3's first DHCP request, 16 s before the Dot 5's first IPv4 mDNS (a fixed IPv4 set on
+      the Echo did not help); the Show 8's entry flipped on the FIN of its old IPv4 link. HA's zeroconf takes the first
+      address that is neither link-local nor unspecified, and ESPHome's flow writes it into an entry that is not
+      connected (as for issue #17). Nothing of ours listens on IPv6 (26053 on 0.0.0.0, ip6tables drops it), so the
+      entry stayed unavailable. Now `main.sh` `avahi_conf`: `use-ipv6=no` (no announcement before IPv4) and
+      `publish-aaaa-on-ipv4=no` (the reporter's Show still listed the ULA beside IPv4 without it); both keys checked
+      in each model's binary (an unknown key stops avahi) and the made file parsed by the PC's avahi. The reporter's
+      hand edit of the two files fixed all four Echos over several reboots. An entry already on IPv6 takes IPv4 at
+      the next announcement (`netaddr.c`: avahi restarted 100 s after HA is missing). `make unit-avahi` (every
+      unpacked firmware's file, hand edits, a last line without newline). Open (device): a reboot with the build.
 - [~] Music Assistant lost after its restart (2026-10-13, GitHub issue #28; Echo 2 on an IoT VLAN, MA 2.10.6 as HAOS
       app): MA found the player at boot, after an HA/MA restart never again (2+ days), while the ESPHome link came back
       in a minute. MA 2.10.6 (`providers/sendspin/provider.py`) calls aiosendspin's `start_server(port=8927,
