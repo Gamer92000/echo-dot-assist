@@ -36,7 +36,9 @@ class Rest(BaseHTTPRequestHandler):
         rest_log.append(("GET", self.path, None, None))
         if self.path == "/node": self.reply(200, json.dumps(node).encode())
         elif self.path == "/node/state": self.reply(200, json.dumps(node["state"]).encode())
-        elif self.path == "/node/dataset/active": self.reply(200, json.dumps({"channel": 15, "panId": 4660, "networkKey": KEY, "networkName": node["networkName"]}).encode())
+        elif self.path == "/node/dataset/active":
+            self.reply(200, json.dumps({"channel": 15, "panId": 4660, "networkKey": KEY, "networkName": node["networkName"],
+                                        "extPanId": node["extPanId"].upper(), "meshLocalPrefix": "fd00:db8:a0::/64"}).encode())
         else: self.reply(404)
     def do_DELETE(self): rest_log.append(("DELETE", self.path, None, None)); self.reply(200)
     def do_PUT(self):
@@ -112,6 +114,7 @@ async def main(e):
     check(all(n in names for n in ("radio", "thread_role", "zigbee_role")), "the radio's three settings are on the page")
     st = status()
     check(st["present"] and st["mode"] == "off" and not st["rcp"] and not st["rest"], f"off by default: nothing forwarded ({st})")
+    check(action("omr fd12::/64")[0] == 400, "no prefix change with the radio off")
 
     # ---- the remote radio (Zigbee2MQTT's zoh adapter)
     bridge = subprocess.Popen([f"{ROOT}/build/rcpbridge-host", os.path.join(RDIR, "rcp.sock"), sys.executable, f"{ROOT}/tests/fake_rcp.py"],
@@ -185,6 +188,51 @@ async def main(e):
         check(t["up"] and t["state"] == "leader" and t["network"] == "OpenThread-1234" and t["channel"] == 15 and t["routers"] == 3,
               f"the page shows the border router's network ({t})")
         check(KEY not in json.dumps(st), "and never its key")
+        # A prefix is a local preference for this network. Saving one never writes or replaces the dataset.
+        del rest_log[:]
+        check(st["omr"] is None and st["omr_applied"] is None, "no override by default")
+        fixed = "fd12:3456:789a:1::/64"
+        code, st = action("omr FD12:3456:789A:0001:0:0:0:0/64")
+        check(code == 200 and st["omr"] == fixed and st["omr_network"] == node["extPanId"], "fixed prefix normalised and network-bound")
+        path = os.path.join(e.state, "thread-omr")
+        check(open(path).read() == node["extPanId"] + " " + fixed + "\n", "only the public network ID and prefix saved")
+        for bad in ("", "auto extra", "fd12::/64 other", "::/64", "fc00::/64", "fe80::/64", "ff02::/64", "2001:db8::/64",
+                    "fd12::", "fd12::/48", "fd12::1/64", "fd12:::1/64", "fd00:0DB8:00a0::/64", "fd12::/64\nauto", "auto\0x"):
+            check(action("omr " + bad)[0] == 400, f"refused {bad!r}")
+        check(status()["omr"] == fixed, "refusals leave the old prefix alone")
+        def sample(net, prefix):
+            with open(os.path.join(RDIR, "omr"), "w") as f: f.write(f"{net} {fixed} {prefix}\n")
+        net, other, current = node["extPanId"], "0102030405060708", "fd55:0:0:2::/64"
+        confirm = f"omr_current {net} {current}"
+        sample(other, current)
+        check(status()["omr_favored"] is None and action(confirm)[0] == 409, "a sample from another mesh is ignored")
+        sample(net, current)
+        st = status()
+        check(st["omr_applied"] == fixed and st["omr_favored"] == current, "applied and favoured may differ")
+        check(KEY not in json.dumps(st) and "fd00:db8:a0" not in json.dumps(st), "no private dataset fields in the answer")
+        for bad in (current, "auto", net + " auto", net + " " + current + " extra", net + " " + current + "\0x"):
+            check(action("omr_current " + bad)[0] == 400, "reject malformed confirmation")
+        node["extPanId"] = other
+        sample(other, current)
+        check(action(confirm)[0] == 409, "network changed while the question was open")
+        node["extPanId"] = net
+        sample(net, "fd66::/64")
+        check(action(confirm)[0] == 409, "prefix changed while the question was open")
+        sample(net, current)
+        node["state"] = "detached"
+        check(action(confirm)[0] == 409, "detached while the question was open")
+        node["state"] = "leader"
+        setting(thread_pd="on")
+        check(action("omr fd12::/64")[0] == 400 and action(confirm)[0] == 400, "prefix delegation takes priority")
+        check(open(path).read() == net + " " + fixed + "\n", "refused confirmations preserve the saved prefix")
+        setting(thread_pd="off")
+        code, st = action(confirm)
+        check(code == 200 and st["omr"] == current and st["omr_network"] == net, "confirmed the exact network and prefix")
+        check(open(path).read() == net + " " + current + "\n", "confirmed prefix written to persistent state")
+        setting(thread_pd="on")
+        check(action("omr auto")[0] == 200 and not status()["omr"] and not open(path).read(), "automatic clears even with delegation on")
+        setting(thread_pd="off")
+        check(all(x[0] == "GET" for x in rest_log), "no network changes to set or clear a prefix")
         r = rest_get(REST, "/node")
         check(b"200 OK" in r and b"OpenThread-1234" in r, "Home Assistant reaches the border router's REST on its port")
         check(rest_get(REST, "/node", "127.0.0.6") == b"", "another address does not")
@@ -245,6 +293,7 @@ async def main(e):
         check(action("leave")[0] == 200 and [x[0] for x in rest_log if x[0] != "GET"] == ["DELETE"], "leave: the network forgotten")
         # a router: no REST for Home Assistant, the page still shows the network
         setting(thread_role="router")
+        check(action("omr fd12::/64")[0] == 400, "plain routers do not set a prefix")
         await asyncio.sleep(0.5)
         st = status()
         check(not st["rest"] and st["thread"]["up"], "a router: the REST port closed, the page still shows its network")
@@ -333,4 +382,5 @@ async def main(e):
 
 run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_RADIO_DIR": RDIR, "HASSMIC_RADIO_PORTS": f"{REST}:{RCP}:{ZBP}",
                                                          "HASSMIC_RADIO_PROGRAM": os.path.join(RDIR, "program"),
-                                                         "HASSMIC_RADIO_CSL": os.path.join(RDIR, "csl")}, log=True)
+                                                         "HASSMIC_RADIO_CSL": os.path.join(RDIR, "csl"),
+                                                         "HASSMIC_RADIO_OMR": os.path.join(RDIR, "omr")}, log=True)

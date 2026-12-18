@@ -81,6 +81,35 @@ Three more are off until you switch them on, in the **Radio** card:
 | **Thread network's prefix from your router** | Where your router hands out IPv6 prefixes, the Thread network gets one of them instead of a private one, so its devices are addressed like the rest of your home. Border router only. |
 | **Sleepy devices on a schedule (CSL)** (experimental) | Sleepy devices that wake at moments of their own can use the Echo as their parent ([below](#sleepy-devices-on-a-schedule)). Border router or router, with our radio program. |
 
+### Thread address prefix (OMR)
+
+Leave this on **Automatic** for a single border router. With several, if the router supplying the prefix
+goes away, the Thread network can pick a new one. Devices and controllers can keep using the old addresses
+for a while. Sharing one off-mesh-routable (OMR) prefix can help keep those addresses reachable.
+
+1. In **Radio**, choose **Thread** and **Border router**. Leave **Thread network's prefix from your router**
+   off. That switch asks the LAN router to delegate a prefix over DHCPv6. To keep the private prefix already
+   in use, look in the separate **On the Echo** card under **Thread address prefix (OMR)**.
+2. Choose **Use current network prefix**. Check the Thread network name, extended PAN ID and private
+   `/64` in the confirmation, then choose **Save prefix**. **Cancel** leaves the setting alone.
+   The Echo reads the prefix from Thread. This works without a specific brand of border router.
+3. Check for **applied** and compare with **network uses**. After a restart the Echo can show **applied**
+   first. Allow about 30 seconds for the network prefix to appear. Repeat with the same
+   prefix on each border router that supports it. This setting affects this Echo alone. Thread can still
+   favour a different prefix. Check that devices answer through each router before relying on failover.
+
+The button appears once the Echo has joined and reports a private prefix that it hasn't already saved
+for this network. If the network or reported prefix changes during confirmation, review the new value
+and try again. To choose a different prefix, select **Enter manually…** or **Change…**. Use an IPv6
+network starting with `fd` and ending in `/64`, with all host bits zero. Keep it separate from the LAN,
+other Thread networks and the mesh-local prefix. **Changing it can interrupt access until devices
+register their new addresses.**
+
+The Echo remembers one prefix for the network's extended PAN ID. On startup it checks the ID and applies
+the matching prefix before resuming Thread. Another network uses automatic selection. Prefix delegation
+takes priority while enabled. Choose **Change… → Use automatic** to forget the saved prefix, including if the Echo
+is stuck waiting for the border router. No need to leave the network, edit the dataset or pair devices again.
+
 ### Sleepy devices on a schedule
 
 Some Thread 1.2 and later sensors sleep and wake for a moment at known times of their own (this is called CSL), so

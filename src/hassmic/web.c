@@ -2325,7 +2325,9 @@ static void wifi_api(int fd, struct req *r)
  *              POST  "form <name hex>": a new Thread network on the border router; "join <dataset sealed, hex>": the
  *                    network of a Thread dataset (its TLVs, as Home Assistant's Thread settings show them; sealed as a
  *                    Wi-Fi password: they hold the network key); "leave": the network forgotten; "allow <IPv4>|-": the
- *                    one address besides Home Assistant's that may connect to the radio's ports
+ *                    one address besides Home Assistant's that may connect to the radio's ports.
+ *                    "omr <private IPv6 /64>|auto" sets or clears this border router's local Thread prefix
+ *                    "omr_current <extended PAN ID> <prefix>" saves the current prefix if both still match
  * Signed; a POST answers what GET does, or 400 with why, 409 while the border router is not up. */
 static void radio_api(int fd, struct req *r)
 {
@@ -2335,7 +2337,12 @@ static void radio_api(int fd, struct req *r)
     err[0] = 0;
     if (write) {
         char what[12] = "", arg[600] = ""; int k = sscanf(r->body ? r->body : "", "%11s %599s", what, arg);
-        if (k >= 1 && !strcmp(what, "join")) {
+        if (k >= 1 && (!strcmp(what, "omr") || !strcmp(what, "omr_current"))) {
+            size_t len = strlen(what);
+            if (k != 2 || strncmp(r->body, what, len) || r->body[len] != ' ' || r->blen != strlen(r->body)) {
+                rc = -1; snprintf(err, sizeof err, "Give a prefix or choose automatic");
+            } else rc = radio_action(what, r->body + len + 1, NULL, 0, err, sizeof err);
+        } else if (k >= 1 && !strcmp(what, "join")) {
             uint8_t sealed[256], tlv[256]; int n;
             if (k < 2 || (n = unhex_any(sealed, sizeof sealed, arg)) < 0 || unseal(r, sealed, (size_t)n, tlv)) { rc = -1; snprintf(err, sizeof err, "bad request"); }
             else rc = radio_action("join", "", tlv, (size_t)n, err, sizeof err);

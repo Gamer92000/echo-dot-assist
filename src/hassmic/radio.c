@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -386,8 +387,97 @@ static int rest(const char *method, const char *path, const char *ctype, const c
     return status;
 }
 
+/* A private off-mesh-routable prefix, with the host bits clear. Keep just one per Echo, tied to the network it
+ * was chosen for (the extended PAN ID is public). Never put the dataset in the settings or pass it to the shell. */
+static int omr_prefix(const char *s, char out[48], int private_only)
+{
+    char ip[INET6_ADDRSTRLEN]; struct in6_addr a;
+    size_t n = strcspn(s, "/");
+    if (n >= sizeof ip || strcmp(s + n, "/64")) return -1;
+    memcpy(ip, s, n); ip[n] = 0;
+    if (inet_pton(AF_INET6, ip, &a) != 1 || memcmp(a.s6_addr + 8, in6addr_any.s6_addr, 8)) return -1;
+    if (a.s6_addr[0] != 0xfd && (private_only || (a.s6_addr[0] & 0xe0) != 0x20)) return -1;
+    if (!inet_ntop(AF_INET6, &a, out, INET6_ADDRSTRLEN)) return -1;
+    strcat(out, "/64");   /* at most four hextets and :: */
+    return 0;
+}
+
+static int omr_id(const char *s) { return strlen(s) == 16 && strspn(s, "0123456789abcdef") == 16; }
+
+/* The file is replaced atomically. Read it again even after a change through another browser. */
+static void omr_saved(char id[17], char prefix[48])
+{
+    char p[300], b[80];
+    snprintf(p, sizeof p, "%s/thread-omr", state_dir());
+    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return;
+    ssize_t n = read(fd, b, sizeof b); close(fd);
+    if (n <= 18 || (size_t)n == sizeof b || b[16] != ' ' || b[n-1] != '\n' || memchr(b, 0, n)) return;
+    b[16] = b[n-1] = 0;
+    if (omr_id(b) && !omr_prefix(b + 17, prefix, 1)) memcpy(id, b, 17);
+}
+
+/* An acknowledgement from main.sh and the last favoured prefix seen in Thread network data. These can differ. */
+static void omr_now(const char *id, char applied[48], char favored[48])
+{
+    const char *e = getenv("HASSMIC_RADIO_OMR"); char b[128], net[17], a[48], f[48];
+    int fd = open(e ? e : "/data/local/hassmic/radio-omr", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return;
+    ssize_t n = read(fd, b, sizeof b - 1); close(fd);
+    if (n <= 0) return;
+    b[n] = 0;
+    int k = sscanf(b, "%16s %47s %47s", net, a, f);
+    if (k < 2 || !omr_id(net) || strcasecmp(net, id)) return;
+    if (!strcmp(a, "auto")) strcpy(applied, "auto");
+    else if (omr_prefix(a, applied, 1)) return;
+    if (k == 3) omr_prefix(f, favored, 0);
+}
+
+static int omr_set(const char *arg, int current, char *err, size_t errsz)
+{
+    char p[300], line[80] = "", prefix[48], expected[17] = "";
+    if (!want_rest()) { snprintf(err, errsz, "Choose Thread and Border router first"); return -1; }
+    if (current) {
+        if (strcspn(arg, " ") != 16 || arg[16] != ' ') { snprintf(err, errsz, "Missing Thread network ID"); return -1; }
+        memcpy(expected, arg, 16); arg += 17;
+        if (!omr_id(expected)) { snprintf(err, errsz, "Invalid Thread network ID"); return -1; }
+    }
+    if (current || strcmp(arg, "auto")) {
+        if (omr_prefix(arg, prefix, 1)) { snprintf(err, errsz, "Use a private IPv6 network starting with fd and ending in /64, with no host bits"); return -1; }
+        if (settings_on("thread_pd")) { snprintf(err, errsz, "Switch off prefix delegation first"); return -1; }
+        char *b = malloc(16384), id[24] = "", mesh[64] = "", local[48], state[24] = ""; struct json j = { 0 };
+        if (!b) { snprintf(err, errsz, "Out of memory"); return -1; }
+        if (current && rest("GET", "/node/state", NULL, NULL, b, 16384) == 200) {
+            if (!json_parse(&j, b, strlen(b))) json_str(&j, 0, state, sizeof state);
+            json_free(&j);
+        }
+        if (rest("GET", "/node/dataset/active", NULL, NULL, b, 16384) == 200 && !json_parse(&j, b, strlen(b))) {
+            json_str(&j, json_get(&j, 0, "extPanId"), id, sizeof id);
+            json_str(&j, json_get(&j, 0, "meshLocalPrefix"), mesh, sizeof mesh);
+        }
+        json_free(&j); memset(b, 0, 16384); free(b);
+        /* OTBR's JSON uses upper case. The Thread CLI prints lower case. */
+        for (char *c = id; *c; c++) *c = (char)tolower((unsigned char)*c);
+        if (!omr_id(id) || omr_prefix(mesh, local, 1)) { snprintf(err, errsz, "Wait for the Echo to join its Thread network"); return -2; }
+        if (!strcmp(prefix, local)) { snprintf(err, errsz, "The mesh-local prefix is reserved for Thread itself"); return -1; }
+        if (current) {
+            char applied[48] = "", favored[48] = "";
+            omr_now(id, applied, favored);
+            if (strcmp(expected, id) || strcmp(prefix, favored) ||
+                (strcmp(state, "child") && strcmp(state, "router") && strcmp(state, "leader"))) {
+                snprintf(err, errsz, "Thread network or prefix changed. Review the current prefix and try again.");
+                return -2;
+            }
+        }
+        snprintf(line, sizeof line, "%s %s\n", id, prefix);
+    }
+    snprintf(p, sizeof p, "%s/thread-omr", state_dir());
+    if (statefile_write(p, 0600, line, strlen(line))) { snprintf(err, errsz, "Could not save the prefix"); return -1; }
+    return 0;
+}
+
 /* the fields of the node and its dataset the page shows: never the network key, the PSKc or the mesh-local prefix */
-static size_t thread_json(char *o, size_t cap)
+static size_t thread_json(char *o, size_t cap, char applied[48], char favored[48])
 {
     char *b = malloc(16384); struct json j = { 0 }; size_t n = 0;     /* json_parse grows j.t: from nothing */
     if (!b) return snprintf(o, cap, "null");
@@ -397,6 +487,7 @@ static size_t thread_json(char *o, size_t cap)
     json_str(&j, json_get(&j, 0, "state"), state, sizeof state);
     json_str(&j, json_get(&j, 0, "networkName"), name, sizeof name);
     json_str(&j, json_get(&j, 0, "extPanId"), xpan, sizeof xpan);
+    if (want_rest()) omr_now(xpan, applied, favored);
     long long routers = json_int(&j, json_get(&j, 0, "routerCount"), -1);
     json_free(&j);
     long long channel = -1, panid = -1;
@@ -453,10 +544,11 @@ static void zigbee_json(char *o, size_t cap)
 size_t radio_status_json(char *out, size_t cap)
 {
     char th[600] = "null", zg[2700] = "null", al[INET_ADDRSTRLEN] = "", holder[INET_ADDRSTRLEN] = "", zholder[INET_ADDRSTRLEN] = "", prog[16] = "";
-    char csl[16] = "", csl_why[128] = "";
+    char csl[16] = "", csl_why[128] = "", omr[48] = "", omr_net[17] = "", applied[48] = "", favored[48] = "";
     if (!radio_present()) return (size_t)snprintf(out, cap, "{\"present\":false}");
     int m = mode, tr = thread_role, zr = zigbee_role;
-    if (otbr_role()) thread_json(th, sizeof th);
+    if (otbr_role()) thread_json(th, sizeof th, applied, favored);
+    if (want_rest()) omr_saved(omr_net, omr);
     if (zigbeed_role()) zigbee_json(zg, sizeof zg);
     if (mode != RADIO_OFF) program_now(prog, sizeof prog);
     if (mode == RADIO_THREAD) csl_now(csl, sizeof csl, csl_why, sizeof csl_why);
@@ -469,11 +561,12 @@ size_t radio_status_json(char *out, size_t cap)
     int n = snprintf(out, cap, "{\"present\":true,\"mode\":\"%s\",\"thread_role\":\"%s\",\"zigbee_role\":\"%s\",\"rest_port\":%d,"
                      "\"rcp_port\":%d,\"zb_port\":%d,\"rest\":%s,\"rcp\":%s,\"zb\":%s,\"allow\":%s%s%s,\"holder\":%s%s%s,"
                      "\"zb_holder\":%s%s%s,\"share_left\":%lld,\"program\":%s%s%s,\"csl\":%s%s%s,\"csl_why\":%s%s%s,"
+                     "\"omr\":%s%s%s,\"omr_network\":%s%s%s,\"omr_applied\":%s%s%s,\"omr_favored\":%s%s%s,"
                      "\"thread\":%s,\"zigbee\":%s}",
                      radio_modes[m], radio_thread_roles[tr], radio_zigbee_roles[zr], port_of(RADIO_REST_PORT), port_of(RADIO_RCP_PORT),
                      port_of(RADIO_ZB_PORT), want_rest() ? "true" : "false", want_rcp() ? "true" : "false", want_zb() ? "true" : "false",
                      Q(al), Q(holder), Q(zholder), share_until > now_ms() ? (share_until - now_ms() + 999) / 1000 : 0LL, Q(prog), Q(csl),
-                     Q(csl_why), th, zg);
+                     Q(csl_why), Q(omr), Q(omr_net), Q(applied), Q(favored), th, zg);
 #undef Q
     return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
 }
@@ -581,6 +674,8 @@ int radio_action(const char *what, const char *arg, const uint8_t *tlv, size_t n
     char b[4096]; int rc;
     err[0] = 0;
     if (!radio_present()) { snprintf(err, errsz, "This Echo has no Thread or Zigbee radio"); return -1; }
+    if (!strcmp(what, "omr")) return omr_set(arg, 0, err, errsz);
+    if (!strcmp(what, "omr_current")) return omr_set(arg, 1, err, errsz);
     if (!strcmp(what, "allow")) {
         struct in_addr a = { 0 }; char p[300], line[40] = "";
         if (strcmp(arg, "-") && inet_pton(AF_INET, arg, &a) != 1) { snprintf(err, errsz, "Give an IPv4 address, as 192.168.1.20"); return -1; }
