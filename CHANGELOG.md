@@ -6,7 +6,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 - **Echo 4 border routers** can use the same private IPv6 prefix for Thread devices. This can keep their
   addresses reachable when one border router goes away. In **Thread & Zigbee → On the Echo**, look for
-  **Thread address prefix (OMR)**. Automatic is still the default. [How to choose a prefix](docs/wiki/Thread-and-Zigbee.md#thread-address-prefix-omr).
+  **Thread address prefix (OMR)**. Choose **Use current network prefix** to review the network and its
+  prefix before saving. Automatic is still the default. [How to choose a prefix](docs/wiki/Thread-and-Zigbee.md#thread-address-prefix-omr).
 
 ## 2026-12-18 — Music Assistant finds the Echo again after it lost it
 

@@ -7659,7 +7659,8 @@ Phase 3, Thread 1.3 and 1.4's border router features (independent of 1 and 2; a 
   border router. Keep the prefix with the extended PAN ID. On each agent launch with an override and delegation
   off, pass `--auto-attach=0`, check the network, set `br omrconfig custom … low` and then resume a saved
   network. Recheck for a changed dataset or a reset. Show what was saved, what the CLI accepted and the network's
-  favoured prefix separately. Automatic stays the default. Still to check on hardware: cold boot with two
+  favoured prefix separately. **Use current network prefix** asks for confirmation and checks the network
+  ID and last reported prefix again before saving. Automatic stays the default. Still to check on hardware: cold boot with two
   border routers, remove each in turn, check Matter discovery and subscriptions, and return to automatic.
 - [x] **3.5 The backbone router (2026-11-27).**  Laser's kernel has IPV6_MROUTE (and IP NAT, MASQUERADE): OTBR on,
       multicast across the home network (Matter groups).  On the unit: Primary.

@@ -43,7 +43,8 @@ size_t radio_status_json(char *out, size_t cap);
 int radio_share(int on, char code[16], char *err, size_t errsz);
 /* the page's actions, no lock.  "form <name>": a new Thread network; "join": the network of the dataset TLV (tlv, n:
  * unsealed by web.c); "leave": the border router forgets its network; "omr <fd…/64>|auto": save or clear a private
- * OMR prefix for this network (border router only); "permit <seconds>": Zigbee joining opened
+ * OMR prefix for this network (border router only); "omr_current <id> <prefix>": confirm the network and prefix
+ * shown on the page; "permit <seconds>": Zigbee joining opened
  * (coordinator, router); "zb_leave": the Zigbee router leaves its network and looks for one again; "zb_prefer <extended PAN ID>|any": the network it joins (it leaves another one it is on); "zb_rotate": the coordinator gives the network a new key; "allow <IPv4>|-":
  * the one address besides Home Assistant's that may connect.  0 ok; -1 refused, err says why; -2 busy (try again) */
 int  radio_action(const char *what, const char *arg, const uint8_t *tlv, size_t n, char *err, size_t errsz);

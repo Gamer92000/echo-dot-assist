@@ -61,7 +61,9 @@ def test(shell):
         assert "--auto-attach=0" in calls[0]
         assert calls[1:] == ["nat64 disable", "br pd disable", "extpanid", custom, "panid", "ifconfig up",
                              "thread start", "br omrprefix favored"], calls
-        assert (root / "info").read_text().strip() == fixed + " fd75::/64"
+        assert (root / "info").read_text().strip() == saved.strip() + " fd75::/64"
+        run(data="")
+        assert (root / "info").read_text().strip() == "dead00beef00cafe auto fd75::/64"
         assert run("fail=yes")[-1] == custom and (root / "info").read_text().strip() == "waiting"
         retry = run("fail=yes; tick; fail=no")
         assert retry.count(custom) == 2 and retry.count("thread start") == 1

@@ -154,16 +154,37 @@ function buildRadio(el, list) {
 
 function radioOmrRow(r) {
   const pd = settingValue('thread_pd'), t = r.thread, saved = r.omr;
-  const other = saved && t && t.extpanid && r.omr_network !== t.extpanid.toLowerCase();
+  const id = t && t.up && t.extpanid && t.extpanid.toLowerCase();
+  const other = saved && id && r.omr_network !== id;
+  const attached = id && ['child', 'router', 'leader'].includes(t.state);
+  const current = attached && r.omr_favored;
+  const canUse = !pd && /^fd/i.test(current || '') && (other || saved !== current);
   let sub = saved ? 'Saved ' + saved : 'Automatic';
   if (pd) sub += ' · prefix delegation takes priority';
   else if (other) sub += ' · saved for another Thread network';
   else if (!t || !t.up || r.omr_applied !== (saved || 'auto')) sub += ' · waiting for the border router';
   else if (saved) sub += ' · applied';
-  if (t && t.up && r.omr_favored) sub += ' · network uses ' + r.omr_favored;
+  if (current) sub += ' · network uses ' + current;
+  else if (!pd && attached) sub += ' · waiting for the network prefix';
   return infoRow('Thread address prefix (OMR)', sub,
     'The off-mesh-routable prefix lets your home network reach Thread devices. Border routers on the same Thread network can share one. The network can still prefer a different prefix.',
-    [h('button', { onclick: () => radioOmr(r), disabled: !saved && (pd || !t || !t.up || !t.extpanid) }, 'Change…')]);
+    null, h('div', { class: 'row-x btns' },
+      canUse ? h('button', { class: 'primary', onclick: () => radioUsePrefix(r) }, 'Use current network prefix') : null,
+      h('button', { onclick: () => radioOmr(r), disabled: !saved && (pd || !id) }, saved ? 'Change…' : 'Enter manually…')));
+}
+
+// Keep the exact prefix shown in the question even if the card refreshes behind it.
+async function radioUsePrefix(r) {
+  const prefix = r.omr_favored, t = r.thread;
+  const body = [h('p', {}, 'Save ', h('code', { class: 'sel' }, prefix), ' as the fixed prefix for ',
+    h('b', {}, t.network || 'this Thread network'), ' (', t.extpanid, ')?')];
+  if (r.omr) body.push('This replaces the saved prefix ' + r.omr + (r.omr_network === t.extpanid.toLowerCase() ? '.' : ' for another network.'));
+  body.push('Only this Echo changes. It will keep using this prefix after a restart. You can switch back with Change… → Use automatic.');
+  if (!await ask({ title: 'Use current network prefix?', body, ok: 'Save prefix' })) return;
+  try {
+    radioShow((await echo.call('POST', '/api/radio', 'omr_current ' + t.extpanid.toLowerCase() + ' ' + prefix)).json());
+    toast('Prefix saved. Check for “applied” on this page.');
+  } catch (e) { toast(errText(e)); radioRefresh(); }
 }
 
 // Keep the editor outside the card. Its four-second refresh must not replace what the owner is typing.
@@ -193,7 +214,6 @@ function radioOmr(r) {
   if (pd) m.body.append(h('p', {}, 'Switch off “Thread network’s prefix from your router” to use a fixed prefix.'));
   else if (t && t.up && t.extpanid) {
     m.body.append(h('label', {}, 'Fixed prefix ', input));
-    if (/^fd/i.test(r.omr_favored || '')) m.body.append(h('button', { onclick: () => { input.value = r.omr_favored; } }, 'Fill in ' + r.omr_favored));
     m.foot.append(save);
   }
   m.body.append(error); m.show();

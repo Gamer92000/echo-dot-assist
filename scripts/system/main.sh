@@ -1532,12 +1532,11 @@ radio_omr_value() {
 radio_omr_apply() {
     # Called with prefix delegation already set. Only a fixed prefix postpones the usual automatic attachment.
     local saved=$1 id prefix=auto pan fav
-    if [ -n "$saved" ]; then
-        id=$(radio_omr_value extpanid) || return 1
-        [ "${#id}" = 16 ] || return 1
-        case $id in *[!0-9a-f]*) return 1;; esac
-        [ "$id" != "${saved%% *}" ] || prefix=${saved#* }
-    fi
+    # Tag each sample with its network, even on automatic, before the settings page offers it.
+    id=$(radio_omr_value extpanid) || return 1
+    [ "${#id}" = 16 ] || return 1
+    case $id in *[!0-9a-f]*) return 1;; esac
+    [ "$id" != "${saved%% *}" ] || prefix=${saved#* }
     if [ "$prefix" != auto ]; then
         # A private OMR has low preference. Medium would mark it as infrastructure-derived in OpenThread.
         radio_ctl br omrconfig custom "$prefix" low || return 1
@@ -1558,7 +1557,7 @@ radio_omr_apply() {
     fav=$(radio_omr_value br omrprefix favored) || fav=
     fav=${fav%% *}
     case $fav in *[!0-9a-f:/]*) fav=;; esac
-    radio_omr_info "$prefix $fav"
+    radio_omr_info "$id $prefix $fav"
 }
 # <<< Thread OMR
 radio_sysctl() {    # $1 = 1 while a border router runs: forwarding and router advertisements as stock's rc set them

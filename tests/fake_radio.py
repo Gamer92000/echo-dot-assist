@@ -200,12 +200,36 @@ async def main(e):
                     "fd12::", "fd12::/48", "fd12::1/64", "fd12:::1/64", "fd00:0DB8:00a0::/64", "fd12::/64\nauto", "auto\0x"):
             check(action("omr " + bad)[0] == 400, f"refused {bad!r}")
         check(status()["omr"] == fixed, "refusals leave the old prefix alone")
-        with open(os.path.join(RDIR, "omr"), "w") as f: f.write(fixed + " fd55:0:0:2::/64\n")
+        def sample(net, prefix):
+            with open(os.path.join(RDIR, "omr"), "w") as f: f.write(f"{net} {fixed} {prefix}\n")
+        net, other, current = node["extPanId"], "0102030405060708", "fd55:0:0:2::/64"
+        confirm = f"omr_current {net} {current}"
+        sample(other, current)
+        check(status()["omr_favored"] is None and action(confirm)[0] == 409, "a sample from another mesh is ignored")
+        sample(net, current)
         st = status()
-        check(st["omr_applied"] == fixed and st["omr_favored"] == "fd55:0:0:2::/64", "applied and favoured may differ")
+        check(st["omr_applied"] == fixed and st["omr_favored"] == current, "applied and favoured may differ")
         check(KEY not in json.dumps(st) and "fd00:db8:a0" not in json.dumps(st), "no private dataset fields in the answer")
+        for bad in (current, "auto", net + " auto", net + " " + current + " extra", net + " " + current + "\0x"):
+            check(action("omr_current " + bad)[0] == 400, "reject malformed confirmation")
+        node["extPanId"] = other
+        sample(other, current)
+        check(action(confirm)[0] == 409, "network changed while the question was open")
+        node["extPanId"] = net
+        sample(net, "fd66::/64")
+        check(action(confirm)[0] == 409, "prefix changed while the question was open")
+        sample(net, current)
+        node["state"] = "detached"
+        check(action(confirm)[0] == 409, "detached while the question was open")
+        node["state"] = "leader"
         setting(thread_pd="on")
-        check(action("omr fd12::/64")[0] == 400, "prefix delegation takes priority")
+        check(action("omr fd12::/64")[0] == 400 and action(confirm)[0] == 400, "prefix delegation takes priority")
+        check(open(path).read() == net + " " + fixed + "\n", "refused confirmations preserve the saved prefix")
+        setting(thread_pd="off")
+        code, st = action(confirm)
+        check(code == 200 and st["omr"] == current and st["omr_network"] == net, "confirmed the exact network and prefix")
+        check(open(path).read() == net + " " + current + "\n", "confirmed prefix written to persistent state")
+        setting(thread_pd="on")
         check(action("omr auto")[0] == 200 and not status()["omr"] and not open(path).read(), "automatic clears even with delegation on")
         setting(thread_pd="off")
         check(all(x[0] == "GET" for x in rest_log), "no network changes to set or clear a prefix")
