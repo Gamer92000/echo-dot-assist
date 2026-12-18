@@ -4029,6 +4029,39 @@ int core_eq(int band)
     return eq[band];
 }
 
+#ifdef MISTO_BUILD
+/* Slider updates arrive with core_lock held. Only send the last profile in a
+ * burst, and never hold the capture thread up while LIPC waits for the DSP. */
+static char pending_eq[160];
+static unsigned eq_generation;
+static int eq_busy;
+static void *misto_eq_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        char wanted[160], actual[160];
+        usleep(120000);
+        pthread_mutex_lock(&core_lock);
+        unsigned gen = eq_generation;
+        memcpy(wanted, pending_eq, sizeof wanted);
+        pthread_mutex_unlock(&core_lock);
+        afe_eq_set(wanted);
+        int ok = afe_eq_get(actual, sizeof actual) > 0 && !strcmp(wanted, actual);
+        pthread_mutex_lock(&core_lock);
+        if (gen != eq_generation) { pthread_mutex_unlock(&core_lock); continue; }
+        eq_busy = 0;
+        if (!ok) {
+            eq_read = 0;
+            memset(eq, 0, sizeof eq);
+            core_eq(0);
+            core_settings_changed();
+        }
+        pthread_mutex_unlock(&core_lock);
+        return NULL;
+    }
+}
+#endif
+
 void core_set_eq(int band, int db)
 {
     char json[160];
@@ -4036,7 +4069,24 @@ void core_set_eq(int band, int db)
     eq[band] = db < -6 ? -6 : db > 6 ? 6 : db;
     snprintf(json, sizeof json, "{\"bands\":[{\"name\":\"%s\",\"level\":%d},{\"name\":\"%s\",\"level\":%d},{\"name\":\"%s\",\"level\":%d}]}",
              eq_names[0], eq[0], eq_names[1], eq[1], eq_names[2], eq[2]);
+#ifdef MISTO_BUILD
+    snprintf(pending_eq, sizeof pending_eq, "%s", json);
+    eq_generation++;
+    if (!eq_busy) {
+        pthread_t worker;
+        if (pthread_create(&worker, NULL, misto_eq_worker, NULL)) {
+            eq_read = 0;
+            memset(eq, 0, sizeof eq);
+            core_eq(band);
+            fprintf(stderr, "misto: cannot start EQ worker\n");
+            return;
+        }
+        eq_busy = 1;
+        pthread_detach(worker);
+    }
+#else
     afe_eq_set(json);
+#endif
     fprintf(stderr, "equalizer: bass %d, mid %d, treble %d\n", eq[0], eq[1], eq[2]);
 }
 

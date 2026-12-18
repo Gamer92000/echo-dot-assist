@@ -73,8 +73,24 @@ with other Bluetooth devices remains untested. In a 35-second call on one
 Echo 1, the dedicated input supplied 99% of outgoing frames. The audio mode
 returned to `default` after hangup. Two-person double talk is still untested.
 
-The three equalizer controls have no effect on this port yet. Playback uses
-the stock PulseAudio sink without loading an additional equalizer.
+### Stock DSP equalizer
+
+Adjust bass, mid and treble in Home Assistant or the web panel (−6 to +6 dB).
+Set all three to zero for flat EQ. On one Echo 1, the owner confirmed that
+changing the levels audibly changed playback without a reboot.
+
+The adapter sends
+the complete profile to the local `com.doppler.audio.alexa` endpoint via
+`lipc-hash-prop`. The endpoint belongs to `audioproxyd` and works without
+`alexad`. A failed Alexa state notification in the stock log is expected
+when that service is offline.
+
+The DSP handles the filtering. The stock daemon persists the result in
+`/var/local/userEq.cfg` and reloads it at startup. The adapter checks this
+file after each update because a successful LIPC call alone does not confirm
+DSP acceptance. Missing files default to flat EQ. Unknown file formats are
+left untouched. To test the adapter with a simulated endpoint on Linux,
+run `sh tests/unit/misto_eq_test.sh` from the repository root.
 
 The Home Assistant mic-mute switch reports the effective mute state. It can
 mute the microphone in software. The physical mute remains under `buttond`

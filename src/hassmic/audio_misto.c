@@ -289,8 +289,110 @@ void vol_write(enum vol which, int v) {
 void afe_listening(int on) { (void)on; }
 void afe_stream_stopped(void) {}
 int afe_arbitration(long a,long b,char *j,size_t n) { (void)a;(void)b; if(n) *j=0;return 0; }
-int afe_eq_get(char *j,size_t n) { if(n) *j=0;return 0; }
-void afe_eq_set(const char *j) { (void)j; }
+/* audioproxyd owns this file and rewrites it on the DSP's reply. */
+#ifndef MISTO_EQ_TOOL
+#define MISTO_EQ_TOOL "/usr/local/bin/lipc-hash-prop"
+#endif
+#ifndef MISTO_EQ_PATH
+#define MISTO_EQ_PATH "/var/local/userEq.cfg"
+#endif
+static int eq_valid(const char *s, size_t len) {
+    static const char *names[] = { "BASS", "MIDRANGE", "TREBLE" };
+    const char *p = s;
+    unsigned seen = 0;
+    if (strncmp(p, "{\"bands\":[", 10)) return 0;
+    p += 10;
+    for (int i = 0; i < 3; i++) {
+        char name[10];
+        int used = 0;
+        if (sscanf(p, "{\"name\":\"%9[A-Z]\",\"level\":%n", name, &used) != 1 || !used) return 0;
+        p += used;
+        for (int k = 0; k < 3; k++) if (!strcmp(name, names[k])) seen |= 1u << k;
+        if (*p == '-') p++;
+        if (*p < '0' || *p > '6') return 0;
+        p++;
+        if (*p++ != '}' || (i < 2 && *p++ != ',')) return 0;
+    }
+    return seen == 7 && !strcmp(p, "]}") && (size_t)(p - s) + 2 == len;
+}
+int afe_eq_get(char *j, size_t n) {
+    if (n < 2) return -1;
+    j[0] = 0;
+    int fd = open(MISTO_EQ_PATH, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    struct stat st;
+    ssize_t len = -1;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && (size_t)st.st_size < n)
+        len = read(fd, j, n - 1);
+    close(fd);
+    if (len > 0 && len == st.st_size) {
+        j[len] = 0;
+        if (eq_valid(j, len)) return (int)len;
+    }
+    j[0] = 0;
+    return -1;
+}
+/* The audio daemon has its own local LIPC endpoint even without alexad.
+ * The CLI may exit successfully for a rejected message. Confirm via readback. */
+static int send_eq(const char *j) {
+    char escaped[320], msg[896];
+    size_t n = 0;
+    for (; *j; j++) {
+        if (*j == '"') escaped[n++] = '\\';
+        escaped[n++] = *j;
+    }
+    escaped[n] = 0;
+    int len = snprintf(msg, sizeof msg,
+        "{protocolVersion = \"1.0\", identifier = \"local-eq-%lld\", namespace = \"EqualizerController\", "
+        "type = \"SetBands\", bodyHeader = \"{\\\"value\\\":{\\\"contentType\\\":\\\"application/json\\\"}}\", "
+        "body = \"%s\", attachment = \"{\\\"value\\\":{\\\"contentType\\\":\\\"application/octet-stream\\\",\\\"contentLength\\\":0}}\", "
+        "voiceRequest = \"\", streamName = \"\", streamOriginService = \"\", requestReplyReconciliationId = (0), priority = (0)}\n",
+        audio_now_us(), escaped);
+    if (len <= 0 || (size_t)len >= sizeof msg) return -1;
+    int in[2];
+    if (pipe2(in, O_CLOEXEC)) return -1;
+    /* One small message in an empty pipe, before the child can close it. */
+    ssize_t written = write(in[1], msg, len);
+    close(in[1]);
+    if (written != len) { close(in[0]); return -1; }
+    pid_t pid = fork();
+    if (!pid) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() == 1 || dup2(in[0], 0) < 0) _exit(127);
+        execl(MISTO_EQ_TOOL, MISTO_EQ_TOOL, "com.doppler.audio.alexa", "alexaMessage", (char *)NULL);
+        _exit(127);
+    }
+    close(in[0]);
+    if (pid < 0) return -1;
+    /* hassmic ignores SIGCHLD. ECHILD here means the tool already exited. */
+    for (int i = 0; i < 100; i++) {
+        int status;
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) return WIFEXITED(status) && !WEXITSTATUS(status) ? 0 : -1;
+        if (r < 0 && errno != EINTR) return errno == ECHILD ? 0 : -1;
+        usleep(10000);
+    }
+    if (!waitpid(pid, NULL, WNOHANG)) kill(pid, SIGKILL);
+    return -1;
+}
+void afe_eq_set(const char *j) {
+    char prev[160];
+    if (strlen(j) >= sizeof prev || !eq_valid(j, strlen(j)) || afe_eq_get(prev, sizeof prev) < 0) {
+        fprintf(stderr, "misto: unknown EQ profile, leaving it untouched\n");
+        return;
+    }
+    if (!strcmp(prev, j)) return;
+    if (!send_eq(j)) {
+        for (int i = 0; i < 50; i++) {
+            if (afe_eq_get(prev, sizeof prev) > 0 && !strcmp(prev, j)) {
+                fprintf(stderr, "misto: live DSP EQ confirmed\n");
+                return;
+            }
+            usleep(10000);
+        }
+    }
+    fprintf(stderr, "misto: DSP EQ change not confirmed\n");
+}
 void play_earcon(const short *p,size_t n,unsigned r) {
     struct stream s = { .fd = -1, .done = -1 };
     if (s_open(&s,r,1)) return;
