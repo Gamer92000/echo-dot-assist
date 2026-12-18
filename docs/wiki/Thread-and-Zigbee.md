@@ -87,12 +87,14 @@ Leave this on **Automatic** for a single border router. With several, if the rou
 goes away, the Thread network can pick a new one. Devices and controllers can keep using the old addresses
 for a while. Sharing one off-mesh-routable (OMR) prefix can help keep those addresses reachable.
 
-1. On the Echo, choose **Thread** and **Border router**. With **Thread network's prefix from your router**
-   off, open **On the Echo → Thread address prefix (OMR)**.
+1. In **Radio**, choose **Thread** and **Border router**. Leave **Thread network's prefix from your router**
+   off. That switch asks the LAN router to delegate a prefix over DHCPv6. To keep the private prefix already
+   in use, look in the separate **On the Echo** card under **Thread address prefix (OMR)**.
 2. Choose **Use current network prefix**. Check the Thread network name, extended PAN ID and private
    `/64` in the confirmation, then choose **Save prefix**. **Cancel** leaves the setting alone.
    The Echo reads the prefix from Thread. This works without a specific brand of border router.
-3. Check for **applied** and compare with **network uses** after the next refresh. Repeat with the same
+3. Check for **applied** and compare with **network uses**. After a restart the Echo can show **applied**
+   first. Allow about 30 seconds for the network prefix to appear. Repeat with the same
    prefix on each border router that supports it. This setting affects this Echo alone. Thread can still
    favour a different prefix. Check that devices answer through each router before relying on failover.
 

@@ -7655,13 +7655,18 @@ Phase 3, Thread 1.3 and 1.4's border router features (independent of 1 and 2; a 
 - [x] **3.4 DHCPv6 prefix delegation (2026-11-27).**  OTBR_DHCP6_PD (OpenThread's own client), setting `thread_pd`
       (off by default: a delegated prefix is routable as far as the home router routes), ot-ctl `br pd`.  A router
       that delegates: not tried.
-- [x] **3.4a A shared private OMR prefix (2026-12-18, PC tests only).** Optional in Thread & Zigbee, for a
+- [x] **3.4a A shared private OMR prefix (2026-12-18, Echo 4 NS6575/8349).** Optional in Thread & Zigbee, for a
   border router. Keep the prefix with the extended PAN ID. On each agent launch with an override and delegation
   off, pass `--auto-attach=0`, check the network, set `br omrconfig custom … low` and then resume a saved
   network. Recheck for a changed dataset or a reset. Show what was saved, what the CLI accepted and the network's
   favoured prefix separately. **Use current network prefix** asks for confirmation and checks the network
-  ID and last reported prefix again before saving. Automatic stays the default. Still to check on hardware: cold boot with two
-  border routers, remove each in turn, check Matter discovery and subscriptions, and return to automatic.
+  ID and last reported prefix again before saving. Automatic stays the default.
+  On a live mesh with two Echo 4s and a third border router, the second Echo advertised the same private /64
+  alongside the first after seven seconds. Clearing it left the first advertising it. With the patch installed,
+  saving from the page and restarting that Echo brought back the same saved, applied and favoured prefix.
+  All 37 paired Matter devices resolved on that prefix afterwards. The original publisher stayed online.
+  Still to check on hardware: a cold power cycle, loss and return of the original publisher, and continuous
+  Matter subscriptions through those events.
 - [x] **3.5 The backbone router (2026-11-27).**  Laser's kernel has IPV6_MROUTE (and IP NAT, MASQUERADE): OTBR on,
       multicast across the home network (Matter groups).  On the unit: Primary.
 - [x] **3.6 The ephemeral key (2026-11-27).**  OTBR_EPSKC; REST `POST /node/ba-epskc/key` (lifetime 2 min, port
