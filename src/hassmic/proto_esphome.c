@@ -1836,8 +1836,7 @@ static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
     send_va(VA_REQUEST, &b);
 }
 static void start(void) { start_run(0, NULL, NULL); }
-/* phrase and id as they were when the run began: the start goes out up to ~0.5 s later, and a wake word heard meanwhile
- * (the other slot's, or a command that begins with one) has changed core_wake_phrase() by then */
+/* main.c pipeline_start, at once (issue #393) */
 static void start_wake(unsigned audio_bytes, const char *phrase, const char *id) { start_run(audio_bytes, phrase, id); }
 static int wake_audio_wanted(void) { return va_fd >= 0 && va_wake_audio; }
 

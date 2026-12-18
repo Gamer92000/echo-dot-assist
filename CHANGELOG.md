@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-18 — Home Assistant's wake word check no longer passes the Echo over
+
+- **With Home Assistant's Voice Support app, the Echo next to you answers again** (issue #393). Where Home Assistant
+  checks the wake word itself and several devices heard it, it answers on the one that heard it best, and decides
+  about half a second after the first device started. The Echo started its request up to half a second after hearing
+  the word, while it found where the word ends, so Home Assistant had always decided already: a device in another
+  room answered, and the Echo's request was refused ("answered elsewhere"). Now the Echo starts the request as soon as
+  it hears the word; Home Assistant finds the word's end itself. Thanks to the reporter.
+
 ## 2026-12-18 — The Echo Dot 4's volume steps evenly
 
 - **On the Echo Dot 4 every volume step is the same again** (issue #388). Its volume curve, measured before with the

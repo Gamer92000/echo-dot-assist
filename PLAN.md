@@ -1595,11 +1595,24 @@ Run in this order. Each step says what it proves.
       and `quiet_abort` are reset at the next start. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word"
       event `rejected`, a new type (`no_speech` is the word taken and nothing said after it). The setting alone,
       unsubscribed: unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags
-      189; with `wake_word_audio=True`: id `alexa`, 580 ms = 18560 bytes, the word then 25600 bytes of silence, the
-      setting's 24000 bytes replayed and the 256 put ahead), `fake_ha_esphome_buttons.py` (a refused word: `detected`,
+      189; with `wake_word_audio=True`: id `alexa`, 580 ms = 18560 bytes, the word then 25600 bytes of silence (until
+      #393: now no lead-in), the setting's 24000 bytes replayed and the 256 put ahead), `fake_ha_esphome_buttons.py` (a refused word: `detected`,
       `rejected`, no error ring, the next run's events its own); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
       lock limited to Linux (46.30 cannot be resolved for an Intel Mac). Echo Show 8 (2nd gen), unsubscribed: requests
       as before. Not done: a run with Home Assistant subscribed (needs the Voice support app with a model for the word)
+      2026-12-18, issue #393 (Dot 3, microWakeWord plugin "hey_jarvis", HA 2026.12.2, Voice Support app 0.4.0, a Voice PE
+      and an Echo Show on TECHO5 beside it): the Dot's run began 486 ms after the Voice PE's (in the next room) and was
+      `wake_word-rejected answered_elsewhere` 32 ms after its start, every time: the app settles which satellite answers
+      ~0.5 s after the first run-start, and the start held for `talker_from` (hey_jarvis has an aligner: its 0.5 s window
+      after the detection, then the run) came after that. Now the start goes out in `pipeline_start` (`told`; `start_held`,
+      `wake_split`, `held_phrase`/`held_id` gone): bytes = 100 ms ahead of `kw_begin` to `kw_end` (ESPHome's meaning:
+      audio ahead of the detection), whole 10 ms; `talker_from` = `kw_end` (micend, the wake sound "auto"); the stream
+      whole, no lead-in. Why no lead-in: HA asks for the audio only where the app verifies every active word, takes the
+      app's end of the word in place of ours, and while the app listens HA's VAD (the lead-in's reason, #80) is not used
+      (`default_pipeline.py` `_speech_to_text_stream` `run`); 800 ms of zeros at the engine's end, which lies 250 ms
+      before to 450 ms after the word's, would cut the word in two for the app. Without the app's verdict (2 s, or the
+      app gone) HA skips our length: STT may hear the word's last sound. `fake_ha_esphome.py`: 580 ms told, the replay
+      alone (24256 bytes) ahead of the first live block. Not yet tried against the app itself
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on

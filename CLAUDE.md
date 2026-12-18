@@ -503,11 +503,13 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   ends the run quietly as "nothing said" would have.
   Home Assistant's wake word audio (2026.12): the voice assistant feature `WAKE_WORD_AUDIO` (1 << 7, local wake words
   only, `proto_esphome.c` `va_features`), and while Home Assistant subscribed with that flag (`va_wake_audio`,
-  `proto->wake_audio_wanted`) every wake word run is `replay_whole`; its start waits for the word's end (`start_held`,
-  sent from the capture thread as `proto->start_wake(bytes)`: `wake_word_id` 6 and `wake_word_audio_bytes` 7 = the
-  replay up to `talker_from`, made whole 10 ms ahead; phrase, id and `kw_begin` as at `pipeline_start`: `held_phrase`,
-  `held_id`, `run_kw_begin`), and the lead-in goes after those bytes (`mic_out` `wake_split`, counted on what goes
-  out: earsup and RNNoise hold audio), so HA, which skips them ahead of its VAD and STT, gets lead-in + command.
+  `proto->wake_audio_wanted`) every wake word run is `replay_whole` and starts at once in `pipeline_start` (`told`,
+  issue #393: Home Assistant's Voice Support app picks one satellite ~0.5 s after the first one's start, and the start
+  held for the aligner's window lost every time) as `proto->start_wake(bytes)`: `wake_word_id` 6 and
+  `wake_word_audio_bytes` 7 = 100 ms ahead of `kw_begin` up to the engine's detection `kw_end` (the field's meaning,
+  as an ESPHome device), made whole 10 ms ahead; `talker_from` = `kw_end`; the stream whole, no lead-in (inside the
+  word it cut it in two for the app's check; while the app listens it alone ends the command, not HA's VAD).  HA asks
+  only where the app verifies every active word, and skips the app's own end of the word in place of ours.
   `EV_WAKE_REJECTED` (13, HA's check refused the word): a quiet end, the "Wake word" event `rejected` (a type of
   its own, appended to `core_wake_events`).  The setting
   alone streams as before (aioesphomeapi passes the bytes only to such a subscriber).  Tests: `fake_ha_esphome.py`

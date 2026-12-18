@@ -129,17 +129,19 @@ word sent too, from 670 ms before its end`.
 
 Nothing to set. From Home Assistant 2026.12, with its next-generation voice preview switched on and a wake word its
 Voice support app can check, Home Assistant asks the Echo for the wake word's audio as well. The Echo then sends the
-request from just before the wake word and tells Home Assistant how much of it is the word. Home Assistant checks the
-word, leaves it out of speech-to-text, and gets your command as usual.
+request from just before the wake word, as soon as it hears the word, and tells Home Assistant how much of it came
+before the moment it heard it. Home Assistant checks the word, finds where it ends, leaves it out of speech-to-text,
+and gets your command as usual.
 
-- The request starts a moment later (up to about half a second, while the Echo finds the word's end). Nothing you
-  say is lost: the audio is held and sent at once.
+- Where several devices heard the word, Home Assistant answers on the one that heard it best. The Echo starts the
+  request at once so that it is among them: until 18 December 2026 it started up to half a second later, and Home
+  Assistant had already picked another device, often one in another room.
 - If Home Assistant does not accept the word, the Echo stops quietly, as when nothing was said. The "Wake word"
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for
   example) hears the wake word too.
 - With **Requests and wake words in detail** on, the log says `wake: Home Assistant told the first 580 ms are the
-  wake word`.
+  wake word, up to its detection`.
 
 ## When a request ends
 
