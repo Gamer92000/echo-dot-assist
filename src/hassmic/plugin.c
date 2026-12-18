@@ -2482,7 +2482,8 @@ static int echo_own(uint32_t a)
 /* A connection from one of the Echo's own addresses made by a process that runs as root: a companion service that root
  * runs on the Echo beside hassmic (a local audio or Connect daemon, say, which a plugin plays or controls) reaches its
  * plugin's net.listen port over TCP, flow controlled, where a UDP datagram could not wait.  Every other process of the
- * Echo (Amazon's daemons, adbd, the plugins' own users, hassmic itself) stays refused, as before.  The owner of the
+ * Echo that does not run as root (the plugins' own users, hassmic itself) stays refused, as before; a firmware daemon
+ * started as root (adbd and, on some firmware, Amazon's daemons such as btmanagerd) is let in like any root process.  The owner of the
  * connecting socket is in /proc/net/tcp (root reads it): the line whose local address and port are the connection's
  * source and whose remote port is the listener's.  Unreadable or not there: not root's.  HASSMIC_LISTEN_SELF_UID: the
  * uid taken for root's (tests/fake_plugins_listen.py, where the test's own uid connects); HASSMIC_PROC_NET_TCP: another
@@ -2496,9 +2497,10 @@ static int self_root(uint32_t src, unsigned sport, unsigned lport)
     if (!f) return 0;
     while (fgets(line, sizeof line, f))
         /* "  12: 13C8A8C0:A1B2 13C8A8C0:710E 01 00000000:00000000 00:00000000 00000000     0 ..." (the address as the
-         * kernel keeps it, network order read as a number) */
+         * kernel keeps it, network order read as a number).  Only st 01 (ESTABLISHED): a closed socket's entry can show
+         * uid 0, whoever opened it */
         if (sscanf(line, " %*u: %8X:%4X %8X:%4X %2X %*X:%*X %*X:%*X %*X %u", &la, &lp, &ra, &rp, &st, &uid) == 6
-            && la == htonl(src) && lp == sport && rp == lport) { r = uid == want; break; }
+            && la == htonl(src) && lp == sport && rp == lport) { r = st == 0x01 && uid == want; break; }
     fclose(f);
     return r;
 }

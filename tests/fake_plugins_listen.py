@@ -30,6 +30,9 @@ import peerhost
 # HASSMIC_TEST_SELF_UID=other: the second pass, where the test's uid is not root's (its own-address connection refused)
 SELF_UID = str(os.getuid()) if os.environ.get("HASSMIC_TEST_SELF_UID") != "other" else str(os.getuid() + 1)
 
+PROC_TCP = os.path.join(tempfile.gettempdir(), f"hm-listen-proc-net-tcp-{os.getpid()}")   # a link to /proc/net/tcp, swapped for a made-up table below
+if os.path.lexists(PROC_TCP): os.remove(PROC_TCP)
+os.symlink("/proc/net/tcp", PROC_TCP)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 import plugcheck
@@ -82,7 +85,7 @@ async def main():
     for f in (stale, own): open(f, "w").write("<service-group/>\n")
     # a process of root's on the Echo itself reaches its plugin's port: here the test's uid stands for root's, and
     # another uid (HASSMIC_LISTEN_SELF_UID's default, 0, which the test is not) for the Echo's other processes
-    proc = fp.start(state, log, env={"HASSMIC_MDNS_FILE": own, "HASSMIC_PTP_SELF": "0", "HASSMIC_LISTEN_SELF_UID": SELF_UID})
+    proc = fp.start(state, log, env={"HASSMIC_MDNS_FILE": own, "HASSMIC_PTP_SELF": "0", "HASSMIC_LISTEN_SELF_UID": SELF_UID, "HASSMIC_PROC_NET_TCP": PROC_TCP})
     plog = lambda: [l.split("plugin testlisten: ", 1)[1] for l in open(log, errors="replace").read().splitlines() if "plugin testlisten: " in l]
     def says(text, n0=0, secs=10): return fp.until(lambda: any(text in l for l in plog()[n0:]), secs)
     tlog = lambda: [l.split("plugin testptp: ", 1)[1] for l in open(log, errors="replace").read().splitlines() if "plugin testptp: " in l]
@@ -143,6 +146,29 @@ async def main():
             check(fp.logged(log, "testlisten: a connection to its TCP port 28940 from a process of root's on the Echo itself: the plugin's"), "(said)")
         else:
             check(not got and not says("accepted", n0, 2), f"the Echo itself (its own address), not root's: never the plugin's: {got}")
+
+        # connect, send and close before hassmic looks at the connection: the closed socket's entry in /proc/net/tcp can
+        # show uid 0, whoever opened it (Gamer92000's review of PR #384), so only an ESTABLISHED socket (st 01) counts as
+        # root's.  hassmic (and plugrun) are stopped while the connection is made and closed, so the broker sees it only
+        # after the close; meanwhile /proc/net/tcp's place is a table with that connection's entry closed (st 06,
+        # TIME_WAIT) and owned by the uid taken for root's
+        kids = [proc.pid] + [int(x) for x in subprocess.run(["ps", "-o", "pid=", "--ppid", str(proc.pid)],
+                                                           capture_output=True, text=True).stdout.split()]
+        n0 = len(plog())
+        hexip = lambda ip: "%08X" % int.from_bytes(socket.inet_aton(ip), "little")
+        for k in kids: os.kill(k, signal.SIGSTOP)
+        try:
+            c = socket.socket(); c.connect((OWN, 28940)); sport = c.getsockname()[1]
+            c.sendall(b"ping\n"); time.sleep(0.2); c.close(); time.sleep(0.3)
+            os.remove(PROC_TCP)
+            open(PROC_TCP, "w").write("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+                                      f"   0: {hexip(OWN)}:{sport:04X} {hexip(OWN)}:{28940:04X} 06 00000000:00000000"
+                                      f" 00:00000000 00000000 {SELF_UID:>5}        0 0 1 0000000000000000 0 0 0 10 0\n")
+        finally:
+            for k in kids: os.kill(k, signal.SIGCONT)
+        got = says("accepted", n0, 2)
+        os.remove(PROC_TCP); os.symlink("/proc/net/tcp", PROC_TCP)
+        check(not got, f"the Echo itself, connect-send-close before the accept (closed entry, root's uid): never the plugin's: {plog()[n0:]}")
 
         # ---- the announcement
         check(fp.until(lambda: os.path.exists(service), 10), "announced: avahi's folder has its service file")

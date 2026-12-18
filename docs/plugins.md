@@ -1860,8 +1860,11 @@ nothing for `lan`. A plugin with `lan` or `setting:` cannot spell data into DNS 
   5.4) are not known to refuse it, untried there.  And the broker looks at each connection's source after `accept4`
   (`accept_ready`): a private or link-local address that is not the Echo's own, or the Echo's own when a process that
   runs as root made the connection (`self_root`: the connecting socket's owner in `/proc/net/tcp`), else it is closed
-  and said (once in `REFUSAL_MS`).  A connection from the Echo itself made by any other process (Amazon's daemons,
-  adbd, the plugins' users, hassmic) never reaches a plugin.
+  and said (once in `REFUSAL_MS`; only a socket that is ESTABLISHED, `st` 01 in `/proc/net/tcp`, counts, since a
+  closed socket's entry can show uid 0 whoever opened it).  Root is any process with uid 0: on the Echo Dot 3's
+  firmware `adbd` and some of Amazon's daemons (`btmanagerd`, for one) are started as root, so they are let in too.
+  A connection from the Echo itself made by a process that does not run as root (the plugins' users, hassmic) never
+  reaches a plugin.
 - **The connections.** `ACCEPTED { entry, address, port }` with the socket (non-blocking, close-on-exec), the
   plugin's only copy: hassmic keeps none, the plugin's `close` ends it.  Ten a second, twenty at once
   (`ACCEPT_PER_SEC`); past that the listener is left unpolled for 100 ms and what comes waits in its queue (8).  The

@@ -415,7 +415,10 @@ someone else's native code on the Echo, so what holds it matters:
     Linux 7.3 refuses it on TCP without `CAP_NET_ADMIN`; the Echos' kernels are not known to, not tried there); and
     hassmic's look at each connection's source before the plugin gets it (else closed). One exception to the last:
     a connection from the Echo's own address is handed over when `/proc/net/tcp` shows that a process running as root
-    made it (a companion service root runs on the Echo); every other local process stays refused. Ten connections a second.
+    made it (a companion service root runs on the Echo) and that socket is ESTABLISHED (`st` 01; a closed socket's entry
+    can show uid 0 whoever opened it). Every local process that does not run as root stays refused; root is any uid-0
+    process, and on the Echo Dot 3's firmware `adbd` and some of Amazon's daemons (`btmanagerd`, for one) run as root,
+    so they are let in too. Ten connections a second.
     What a connected device sends, the plugin reads, and what it chooses to send goes to that device: so beside
     `request.audio` it asks for the second press, as every way to the network does.
   - `net.ptp` (2026-12-08, issue #206: AirPlay 2's clock): PTP's own ports, UDP 319 and 320, as sockets root binds
