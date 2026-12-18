@@ -3627,12 +3627,17 @@ Run in this order. Each step says what it proves.
       `_ended_without_redial` true for a client whose hello came, so `_block_mdns_redial`: mDNS updates do not dial it
       either; 9.1.1 still retried it).  Reproduced on the PC with real aiosendspin 10.2.1 and a relay that cuts the
       server's side silently: "second server turned away", "Not reconnecting ... (goodbye reason:
-      concurrent_attempt)", nothing in 110 s.  Now the same `server_id` (its static key, proven by the KK handshake)
-      always takes over, at any rank, and the old session is shut down without a goodbye (`another_server` would block
-      mDNS redials of the same URL); aiosendspin does the same on its side (`client.py` `attach_connection`: the older
-      connection disconnected with `retry_connection=False`), so the two ends cannot bounce.  fake_ma_sendspin
-      `stale_link` (all three versions): the redial taken, the old session closed at once, plays again; it fails on the
-      build before.  Why the link dies after ~15 min idle on the reporter's network is not known (Wi-Fi power save and
+      concurrent_attempt)", nothing in 110 s.  Now a session from the same `server_id` (its static key, proven by the
+      KK handshake) asks the admitted one (`answers()`: its time thread sends client/time at once, `probe`): nothing
+      read on it within 1.5 s, the new one takes over at any rank and the old is shut down without a goodbye
+      (`another_server` would block mDNS redials of the same URL); an answer, the old rules.  Not taken over
+      unasked: two processes with one key (MA's data restored on a second host) then pushed each other off every 10 to
+      30 s (a configured URL redials after `concurrent_attempt` too; a 10 s guard did not hold it, the test found that).
+      Within one server aiosendspin closes the older connection itself when the new one's hello arrives
+      (`client.py` `attach_connection`, `retry_connection=False`), before its server/activate, so that one never
+      answers.  fake_ma_sendspin `stale_link` (all three versions): the redial taken, the old session asked and closed,
+      plays again; it fails on the build before; `same_key`: two servers with one key, the first keeps the player, the
+      second turned away each time, never a takeover in 20 s.  Why the link dies after ~15 min idle on the reporter's network is not known (Wi-Fi power save and
       Doze ruled out by the reporter).  Open (device): the reporter's Echo with the build.
 - [~] Media from a Home Assistant on HTTPS (2026-10-13, GitHub issues #29, #30; HA with a Let's Encrypt
       certificate in `http: ssl_certificate`, external URL `https://<name>:8124` forwarded to 8123, no plain HTTP).

@@ -478,7 +478,7 @@ async def stale_link(env, state):
     # ---- the server's side of an idle link dies and nothing reaches the player (issue #382: Music Assistant's heartbeat
     # gave up, close_code=1006, no FIN came through).  The server dials again within a second, while the player still
     # holds the old session (75 s receive timeout).  Turned away as a second server (concurrent_attempt), 10.2.1 and 14
-    # never dialled again; the same server's new connection replaces its old one, quietly
+    # never dialled again; now the old one is asked (client/time), says nothing, and the new one replaces it, quietly
     open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
     port, http, relay, srv = 16975, 16976, 16977, 16978
     proc, log = player(state, port, http, env)
@@ -520,13 +520,45 @@ async def stale_link(env, state):
         check(c is not None and c.is_connected and c.role("player@v1") is not None and "second server turned away" not in log(),
               f"the server's side died: its next connection is taken ({len(links)} connections, "
               f"{'turned away' if 'second server turned away' in log() else 'not turned away'})")
-        check(await until(lambda: "sendspin: the server connected again, its old session closed" in log()),
-              "the old session closed at once, not after the receive timeout")
+        check(await until(lambda: "sendspin: the server connected again, its old session did not answer" in log()),
+              "the old session asked and closed at once, not after the receive timeout")
         starts = log().count("sendspin: stream start")
         await play_a_moment(c)
         check(await until(lambda: log().count("sendspin: stream start") > starts), "and it plays again")
     finally:
         proc.terminate(); await server.close(); rs.close()
+
+
+async def same_key(env, state):
+    # ---- two servers with one identity key (Music Assistant's data restored on a second host): the same-server takeover
+    # (issue #382) must not let them push each other off for ever.  The first answers the player's question, so the
+    # second is turned away as before (concurrent_attempt), each time it dials (9.1.1 and a configured URL: again and
+    # again), and never takes over
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    port, http, srv_a, srv_b = 16979, 16980, 16981, 16982
+    proc, log = player(state, port, http, env)
+    loop = asyncio.get_running_loop()
+    ident = Identity.generate()
+    a = server_of(loop, ident, "fake-ma", InMemoryServerPairingStore())
+    b = server_of(loop, ident, "fake-ma", InMemoryServerPairingStore())
+    added = asyncio.Queue()
+    a.add_event_listener(lambda _srv, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    try:
+        await a.start_server(port=srv_a, discover_clients=False)
+        await b.start_server(port=srv_b, discover_clients=False)
+        dial(a, f"ws://127.0.0.1:{port}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        await approve(a, cid)
+        await until(lambda: "player role active" in log())
+        dial(b, f"ws://127.0.0.1:{port}/sendspin")
+        await asyncio.sleep(20)
+        took, away = log().count("the server connected again"), log().count("second server turned away")
+        up = [s for s in (a, b) if s.get_client(cid) is not None and s.get_client(cid).is_connected]
+        check(took == 0 and away >= 1 and len(up) == 1 and up[0] is a,
+              f"one key, two servers: the first keeps the player ({took} takeovers, {away} turned away, "
+              f"{'the first' if up == [a] else up} connected after 20 s)")
+    finally:
+        proc.terminate(); await a.close(); await b.close()
 
 
 async def multichannel(env, state):
@@ -650,7 +682,7 @@ async def main():
             lines.append("     the player's log, last lines:\n" + "\n".join("       " + l for l in tail))
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
-             part(lambda env, state: stop_music(env, state, quiet=True)), part(stale_link)] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_music(env, state, quiet=True)), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

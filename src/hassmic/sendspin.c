@@ -608,6 +608,8 @@ struct session {
     uint8_t server_pub[32], hs_hash[32], new_psk[32]; char server_id[48]; int psk_cat;
     int spec;                          /* the server speaks spec 1.0 (aiosendspin 10.x), else 9.1.1's dialect */
     int activated, admitted, rank, player_active, controller_active, state_sent, available_sent, pairing, closing; long long activated_at;
+    _Atomic long long rx_at;           /* raw_us() of the last message read (arbitrate's question: is it alive?) */
+    atomic_int probe;                  /* arbitrate asks: send client/time now, not after the nap */
     int pairing_index;                 /* pairing server/activates since the last Noise handshake (1.0: in client/pair-init) */
     int quiet, state_owed;             /* re-handshake: nothing but its own messages until the next server/activate (under
                                           send_lock); a client/state held back meanwhile, sent after it */
@@ -894,6 +896,7 @@ static void *time_thread(void *arg)
         /* nothing but client/hello may precede the first server/activate; silent during pairing and re-handshake; only
          * the admitted connection drives the clock */
         if (!s->activated || !s->admitted || s->pairing) { usleep(50000); continue; }
+        atomic_store(&s->probe, 0);
         send_json(s, "{\"type\":\"client/time\",\"payload\":{\"client_transmitted\":%lld}}", raw_us());
         /* first client/state: once the clock is usable, but well inside the server's 5 s initial-state timer; sent
          * unavailable (1.0) when the filter was not there yet, then again once it is */
@@ -911,33 +914,61 @@ static void *time_thread(void *arg)
         long long nap = 200000, now = raw_us();
         for (size_t i = 0; tf_synced(NULL) && i < sizeof naps / sizeof naps[0]; i++)
             if (tf_error_at(now + naps[i].nap) < naps[i].within) { nap = naps[i].nap; break; }
-        for (long long t = 50000; t < nap && !s->closing; t += 50000) { usleep(50000); art_tick(s); meta_tick(s); }
+        for (long long t = 50000; t < nap && !s->closing && !atomic_load(&s->probe); t += 50000) { usleep(50000); art_tick(s); meta_tick(s); }
     }
     return NULL;
 }
 
 /* First server/activate of a connection: may it replace the admitted one?  Rank: playback 2 > pairing 1 > nothing 0;
  * incoming >= current wins; two idle ones: only the server that last played here may take over.
- * The same server again always wins, whatever either rank (issue #382): a server holds one connection to a player
- * (aiosendspin's client.py attach_connection replaces the older one, closed without a redial), so a second one from it
- * means it lost the first, which we have not noticed yet: its side died without a FIN reaching us (Music Assistant's
- * heartbeat gave up, close_code=1006) and our receive timeout is 75 s.  Turned away as a second server, it took our
- * concurrent_attempt as "do not dial again" (aiosendspin 10.2.1 and 14: no retry, and its mDNS redials blocked) and the
- * player stayed gone until Music Assistant restarted.  The server_id is the server's static key, which the KK handshake
- * proved: nobody else can claim it.  No goodbye to the old session: another_server would block mDNS redials of the very
- * address the new one came from (server.py _block_mdns_redial). */
+ * The same server again (issue #382): a server holds one connection to a player (aiosendspin's client.py
+ * attach_connection closes the older one, without a redial, when the new one's hello arrives: before its
+ * server/activate), so a second one from it means it lost the first, which we may not have noticed: its side died
+ * without a FIN reaching us (Music Assistant's heartbeat gave up, close_code=1006) and our receive timeout is 75 s.
+ * Turned away as a second server, it took our concurrent_attempt as "do not dial again" (aiosendspin 10.2.1 and 14: no
+ * retry, and its mDNS redials blocked) and the player stayed gone until Music Assistant restarted.  So the old session
+ * is asked (client/time at once, `probe`; Music Assistant answers in milliseconds on a LAN): nothing read on it within
+ * PROBE_US, the new one takes over whatever either rank; an answer, the rules above decide.  Asked rather than assumed:
+ * two processes with one key (Music Assistant's data restored on a second host) would otherwise push each other off for
+ * ever, each told nothing and dialling again (a configured URL: for ever, every 30 s at most).  The server_id is the
+ * server's static key, which the KK handshake proved: nobody else can claim it.  No goodbye to a dead session:
+ * another_server would block mDNS redials of the very address the new one came from (server.py _block_mdns_redial). */
+#define PROBE_US 1500000LL
+
+/* adm_lock held, let go while waiting.  1: cur answered, 0: it did not (or ended), -1: it is no longer the admitted one */
+static int answers(struct session *cur)
+{
+    long long asked = raw_us();
+    atomic_store(&cur->probe, 1);
+    while (raw_us() - asked < PROBE_US) {
+        pthread_mutex_unlock(&adm_lock); usleep(20000); pthread_mutex_lock(&adm_lock);
+        if (admitted != cur) return -1;                 /* (its own thread let go of it: cur may be freed) */
+        if (atomic_load(&cur->rx_at) > asked) return 1;
+        if (cur->closing) return 0;
+    }
+    return 0;
+}
+
 static int arbitrate(struct session *s)
 {
-    int win, gone = 0, again = 0;
+    int win, gone = 0, again;
     pthread_mutex_lock(&adm_lock);
-    struct session *cur = admitted;
-    if (!cur || cur == s) win = 1;
-    else if (!strcmp(s->server_id, cur->server_id)) win = again = 1;
+    struct session *cur;
+    for (;;) {
+        cur = admitted; again = 0;
+        if (cur && cur != s && !strcmp(s->server_id, cur->server_id)) {
+            int a = answers(cur);
+            if (a < 0) continue;                        /* the admitted one changed meanwhile: decide anew */
+            again = !a;
+        }
+        break;
+    }
+    if (!cur || cur == s || again) win = 1;
     else if (s->rank == 0 && cur->rank == 0) win = !strcmp(s->server_id, last_playback_server) && strcmp(cur->server_id, last_playback_server);
     else win = s->rank >= cur->rank;
     if (win) {
         if (cur && cur != s && again) {
-            fprintf(stderr, "sendspin: the server connected again, its old session closed\n");
+            fprintf(stderr, "sendspin: the server connected again, its old session did not answer and is closed\n");
             cur->admitted = 0; cur->closing = 1; shutdown(cur->ws.fd, SHUT_RDWR); gone = 1;
         } else if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
         if (cur != s) { stream_set(0); q_flush(); tf_reset(); }
@@ -1365,6 +1396,7 @@ static void *serve(void *arg)
     pthread_mutex_unlock(&adm_lock);
 
     while (!s->closing && ws_recv(&s->ws, &op, &d, &n) == 1) {
+        atomic_store(&s->rx_at, raw_us());
         if (op != WS_BINARY) break;                                     /* text after the handshake is a protocol error */
         long long t_recv = raw_us();
         long pl = n <= 70000 - 1 ? noise_decrypt(&s->rx, d, n, plain) : -1;
