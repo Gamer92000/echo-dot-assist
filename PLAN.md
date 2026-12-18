@@ -4367,6 +4367,15 @@ Run in this order. Each step says what it proves.
       qrcodegen and in the frame; fake_ma_api.py: the lines, nothing logged of the code, no plugin, too long;
       uishot's music_party decoded by zxing-cpp.  Not yet: a real Music Assistant with the plugin, a phone scanning
       the Show's screen.
+      Music Assistant 2.11 (2026-12-18, issues #385, #387; PC only): read in its sources (server 2.11.0, models
+      1.1.264): one player a device with an id of its own (`pl` + 12 hex, controllers/players/protocol_linking.py
+      `_mint_player`), the Sendspin client its native protocol (tests/providers/sendspin/test_identity.py), whose
+      output is `"native"` in `output_protocols`; the client id only in the new `protocols[].protocol_id`
+      (`Player._protocol_infos`; a SendspinPlayer's protocol_id is its client id).  mass.c matched neither and the
+      Shows had no queue ("not one of its players yet").  `outs_of` adds `protocols[]` to what `self_rank` and
+      `player_put` look in; fake_ma_api.py has 2.11's layout.  Not yet: a real Music Assistant 2.11; an Echo that is
+      a speaker of a Sendspin multi-channel set (providers/sendspin/multi_channel.py: its client has no protocol of
+      its own then, so no player names it) still finds no player of its own.
       Open items, one list: docs/re-checkers.md "What a port needs".
 - [~] Echo Show 8 1st gen (`crown`, 2026-10-13; `docs/re-crown.md`). Same platform as checkers: MT8163, Android 7.1.2,
       kernel 4.9.77, RT5616, gating latch, MT7668; Fire OS 6.5.7.0 NS6570 (6074). `libpryon.so` 2.41 (newer than the

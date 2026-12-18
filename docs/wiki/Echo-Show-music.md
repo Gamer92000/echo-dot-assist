@@ -83,7 +83,7 @@ The row then says how it stands:
 |---|---|
 | **Not connected** | no token yet |
 | **Waiting for Music Assistant** | the token is saved, not connected yet. Without an address, the Echo learns it once Music Assistant plays on it. |
-| **Connected** | all tabs work. "this Echo is not one of its players yet" under it: Music Assistant has not added the Echo as a player |
+| **Connected** | all tabs work. "this Echo is not one of its players yet" under it: Music Assistant has not added the Echo as a player. With Music Assistant 2.11 every Echo said this before the release of 2026-12-18: update the Echo |
 | **Token refused** | make a new token in Music Assistant and connect again |
 | **Not reachable** | the Echo cannot reach that address; the reason is under it |
 

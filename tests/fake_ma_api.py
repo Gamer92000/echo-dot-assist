@@ -8,7 +8,8 @@ websocket API at /ws, its imageproxy) that answers as Music Assistant 2.10 does 
   - the Screen page (/api/screen): the apps the UI listed, the home app picked there (state/screen_home) to the UI
   - a token refused (or a login answered false): "ma auth"; the right one: "ma up", the server's info first, "auth"
     before anything else; idle past the receive timeout on a server with no heartbeat: kept by the Echo's own pings
-  - the players: this Echo found by Sendspin's client id, or as the output protocol of the universal player around it
+  - the players: this Echo found by Sendspin's client id, as the output protocol of the universal player around it, or
+    (Music Assistant 2.11, issue #385) as a protocol of a player with an id of its own
     (that one, shown, and it stays: no flipping between the two; found after 140 protocol players, which are not
     kept, and 140 speakers, more than it keeps), who may join its group (can_group_with), group
     players flagged, hidden, private, protocol and light players left out; "pl." once all are told
@@ -126,10 +127,14 @@ def track(i, alb=None):
             "metadata": {"images": []}}
 
 
+LINKED = "plc4ca66c79b21"                                # a 2.11 player's id ("pl" + 12 hex: protocol_linking.py _mint_player)
+
+
 class FakeMA:
     def __init__(self):
         self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids, self.img_secure = [], None, False, [], [], []
         self.self_id, self.merged, self.stall, self.extra, self.no_queue = None, False, False, 0, False
+        self.linked = False                              # Music Assistant 2.11's layout (issue #385)
         self.queue_delay, self.queue_stall = 0, False
         self.party_url, self.party_cfg, self.party_err = None, {}, False   # the Party plugin: guest access off
         self.queue = {"queue_id": "", "active": True, "display_name": "Kitchen + 1", "available": True, "items": 12, "shuffle_enabled": False,
@@ -137,6 +142,18 @@ class FakeMA:
 
     def players(self):
         me = self.self_id
+        if self.linked:                                  # Music Assistant 2.11: one player a device, an id of its own, this Echo's
+            return [                                     # Sendspin client its native protocol, named in protocols[] only
+                {"player_id": LINKED, "provider": "sendspin", "type": "player", "name": "Kitchen Show", "available": True, "enabled": True,
+                 "hide_in_ui": False, "playback_state": "playing", "volume_level": 45, "volume_control": "native", "group_members": [],
+                 "can_group_with": ["pl0d0d0d0d0d02"], "output_protocols": [{"output_protocol_id": "native", "name": "Sendspin",
+                 "protocol_domain": "sendspin", "is_native": True, "priority": 0, "available": True}],
+                 "protocols": [{"protocol_id": me, "domain": "sendspin", "provider": "sendspin", "role": "native", "available": True, "active": True}]},
+                {"player_id": "pl0d0d0d0d0d02", "provider": "sendspin", "type": "player", "name": "Living Dot", "available": True, "enabled": True,
+                 "hide_in_ui": False, "playback_state": "idle", "volume_level": 30, "volume_control": "native", "group_members": [], "can_group_with": [],
+                 "output_protocols": [{"output_protocol_id": "native", "name": "Sendspin", "protocol_domain": "sendspin", "is_native": True}],
+                 "protocols": [{"protocol_id": "other-client", "domain": "sendspin", "provider": "sendspin", "role": "native"}]},
+            ]
         if self.merged:                                  # Music Assistant 2.10's own: the Sendspin player a protocol player
             return [{"player_id": f"proto{i}", "provider": "airplay", "type": "protocol", "name": f"AirPlay {i}", "available": True,
                      "enabled": True, "hide_in_ui": False, "playback_state": "idle", "group_members": [], "can_group_with": []}
@@ -715,6 +732,19 @@ async def main():
         await until(lambda: "pq-" in text(log)[text(log).index("#gone"):], 5)
         check("pl- up_kitchen" in text(log)[text(log).index("#gone"):] and "pq-" in text(log)[text(log).index("#gone"):]
               and (await asyncio.to_thread(b.state))["mass"]["self"] is False, "this Echo's player removed: no queue, the page says so")
+        # Music Assistant 2.11 (issue #385): the player's id is its own, its own output "native", the client id only in
+        # protocols[]: found all the same, its queue asked for by that id
+        ma.merged = False; ma.linked = True; ma.extra = 0; ma.cmds.clear()
+        open(log, "ab").write(b"#linked\n")
+        await ma.ws.close()
+        await until(lambda: "pl." in text(log)[text(log).index("#linked"):] and cmds("player_queues/get_active_queue"), 20)
+        t = text(log)[text(log).index("#linked"):]
+        pls = {l.split("\t")[0][3:]: l.split("\t") for l in t if l.startswith("pl ")}
+        check(pls.get(LINKED) and "s" in pls[LINKED][2] and "s" not in pls.get("pl0d0d0d0d0d02", ["", "", "s"])[2],
+              f"Music Assistant 2.11: this Echo by the protocol its player names ({ {k: v[2] for k, v in pls.items()} })")
+        check(cmds("player_queues/get_active_queue") == [{"player_id": LINKED}], f"its queue by the player's id: {cmds('player_queues/get_active_queue')}")
+        check((await asyncio.to_thread(b.state))["mass"]["self"] is True and not any("none of them this Echo" in l for l in errlog[-20:]),
+              "the page: this Echo is one of its players")
 
         # a Sendspin server plays here: its address suggested once it is paired (unpaired: none); the token pinned to
         # the page's address, nothing goes to the suggested one (a recorder on 127.0.0.1:8095)

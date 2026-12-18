@@ -89,7 +89,7 @@ static struct pend pend[NPEND];
 
 /* the players as last told, and what the UI was told of each */
 struct player {
-    char id[96], provider[64], name[64], state[12], synced[96], group[96], playing[160], members[600], can[2400], outs[300],
+    char id[96], provider[64], name[64], state[12], synced[96], group[96], playing[160], members[600], can[2400], outs[600],
          source[160];                                       /* active_source: an AirPlay receiver's while it plays, no queue's */
     int vol, gvol, muted, avail, shown, is_group, volctl, told;   /* gvol: a group's (its players' average), -1 none */
     unsigned long long line;                                /* what the UI was told: its line's hash */
@@ -364,9 +364,11 @@ static struct player *player_of(const char *id)            /* lk held */
 
 static int in_csv(const char *list, const char *id);
 
-/* this Echo: Sendspin's client id, or a player that has it as one of its outputs.  Music Assistant may have both (the
- * protocol player and the one around it): the one shown wins, and once picked it stays (each one's player_updated
- * would flip it every second of play).  sendspin.c reads its id at start, which may come after the players did. */
+/* this Echo: Sendspin's client id, or a player that has it as one of its outputs or protocols.  Music Assistant 2.10 may
+ * have both (the protocol player and the one around it): the one shown wins, and once picked it stays (each one's
+ * player_updated would flip it every second of play).  2.11 has one player a device, with an id of its own ("pl" + 12
+ * hex, protocol_linking.py _mint_player), whose own protocol is "native" in output_protocols: the client id is only in
+ * protocols[].protocol_id there (issue #385).  sendspin.c reads its id at start, which may come after the players did. */
 static int self_rank(const struct player *e, const char *cid)
 {
     if (!cid || !cid[0] || (strcmp(e->id, cid) && !in_csv(e->outs, cid))) return 0;
@@ -390,15 +392,29 @@ static int in_csv(const char *list, const char *id)
     return 0;
 }
 
-static void csv(struct json *j, int arr, char *out, size_t n)
+/* a list's ids, comma separated, after what out holds already; objects by their id field: an OutputProtocol's
+ * output_protocol_id, a PlayerProtocolInfo's protocol_id (2.11) */
+static void csv_add(struct json *j, int arr, char *out, size_t n)
 {
-    size_t o = 0; out[0] = 0;
+    size_t o = strlen(out);
     JSON_EACH(j, arr, a) {
         char v[128] = "";
-        if (json_type(j, a) == J_OBJ) json_str(j, json_get(j, a, "output_protocol_id"), v, sizeof v); else json_str(j, a, v, sizeof v);
+        if (json_type(j, a) == J_OBJ) {
+            if (!json_str(j, json_get(j, a, "output_protocol_id"), v, sizeof v) || !v[0]) json_str(j, json_get(j, a, "protocol_id"), v, sizeof v);
+        } else json_str(j, a, v, sizeof v);
         if (!v[0] || o + strlen(v) + 2 >= n) continue;
         o += (size_t)snprintf(out + o, n - o, "%s%s", o ? "," : "", v);
     }
+}
+
+static void csv(struct json *j, int arr, char *out, size_t n) { out[0] = 0; csv_add(j, arr, out, n); }
+
+/* what may name this Echo's Sendspin client in a player: from 2.11 its protocols, and its outputs.  Protocols first: in
+ * 2.11 every output but "native" is also a protocol, and a player with many could fill the list before them */
+static void outs_of(struct json *j, int p, char *out, size_t n)
+{
+    csv(j, json_get(j, p, "protocols"), out, n);
+    csv_add(j, json_get(j, p, "output_protocols"), out, n);
 }
 
 static void player_gone(const char *id);
@@ -422,8 +438,8 @@ static void player_put(struct json *j, int p)
     if (!e) {
         /* new: kept if the UI shows it or it may be this Echo (Music Assistant 2.10 has two or three players a device,
          * most of them protocol players nobody sees); with the table full, this Echo in place of one not shown */
-        const char *cid = sendspin_client_id(); char outs[300], ty[24] = "";
-        csv(j, json_get(j, p, "output_protocols"), outs, sizeof outs);
+        const char *cid = sendspin_client_id(); char outs[sizeof pl[0].outs], ty[24] = "";
+        outs_of(j, p, outs, sizeof outs);
         json_str(j, json_get(j, p, "type"), ty, sizeof ty);
         int mine = cid && cid[0] && (!strcmp(id, cid) || in_csv(outs, cid));
         /* the player this Echo follows, or the group it plays in: kept though hidden (a sync group's leader may be a
@@ -447,7 +463,7 @@ static void player_put(struct json *j, int p)
     csv(j, json_get(j, p, "group_members"), e->members, sizeof e->members);
     if (!e->members[0]) csv(j, json_get(j, p, "group_childs"), e->members, sizeof e->members);   /* before 2.4 */
     csv(j, json_get(j, p, "can_group_with"), e->can, sizeof e->can);
-    csv(j, json_get(j, p, "output_protocols"), e->outs, sizeof e->outs);
+    outs_of(j, p, e->outs, sizeof e->outs);
     e->vol = (int)json_int(j, json_get(j, p, "volume_level"), -1);
     e->gvol = (int)json_int(j, json_get(j, p, "group_volume"), -1);   /* (a leader's, a group player's: not its own) */
     e->muted = json_bool(j, json_get(j, p, "volume_muted"), 0);

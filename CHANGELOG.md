@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-18 — The Echo Show finds itself in Music Assistant 2.11
+
+- **The Echo Show's music screen works with Music Assistant 2.11 again** (issues #385, #387). Music Assistant 2.11
+  gives each speaker an id of its own (a code) and keeps the Echo's Sendspin id in another place, where the Echo did not
+  look.
+  So the Echo never recognised its own player: the settings page said "this Echo is not one of its players yet", the
+  Queue tab stayed empty, and Play, Shuffle, + and Radio on the screen said "This Echo has no queue in Music Assistant
+  yet". Music played on it from Music Assistant, Home Assistant or by voice as before. Now the Echo looks in both
+  places, and works with Music Assistant 2.10 as before.
+
 ## 2026-12-17 — Follow-ups no longer hear the question
 
 - **A follow-up starts listening once the question has been heard out** (issue #226). When Home Assistant asked a
