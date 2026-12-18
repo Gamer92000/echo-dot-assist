@@ -232,8 +232,15 @@ This issue did not come through one of the forms, so it is missing what every re
 
 
 def from_form(body):
-    """Whether the body is an issue form's: one of FORM_KEYS answered."""
-    return any(form_field(body, h) for h in FORM_KEYS)
+    """Whether the body is an issue form's: one of FORM_KEYS answered.  Not form_field's reading: that takes "None" for
+    no answer (right for the optional version field), and ends an answer at any '### ' line, where a person's own
+    heading can open one (notes, a log).  Here the heading is there and the first line after it is not GitHub's
+    `_No response_`, which is how a form writes a field left empty."""
+    for h in FORM_KEYS:
+        m = re.search(r'^###\s+' + re.escape(h) + r'\s*\n\s*(\S[^\n]*)', body or '', re.M)
+        if m and m.group(1).strip() != '_No response_':
+            return True
+    return False
 
 
 def check_version(item, body, comment=True):
@@ -309,10 +316,12 @@ def run_commands(item, cmds):
 # ---- events --------------------------------------------------------------------------------------------------------
 
 
-def on_issue_opened(item, body):
+def on_issue_opened(item, body, by_author=True):
+    """by_author: the reporter opened it.  An issue a maintainer brought in (transferred from another repository,
+    made from a discussion, opened for someone) keeps its author and has no form: never closed for that."""
     if TRACKING in item.labels:
         return
-    if not item.own and not from_form(body):
+    if not item.own and by_author and not from_form(body):
         item.comment(NO_FORM % ('https://github.com/%s/issues/new/choose' % item.gh.repo))
         item.state('closed', 'not_planned')
         item.status(None)
@@ -387,7 +396,9 @@ def event(gh, name, ev):
         item = Item(gh, ev['issue'])
         a = ev['action']
         if a == 'opened':
-            on_issue_opened(item, ev['issue'].get('body'))
+            moved = (ev.get('changes') or {}).get('old_issue')         # a transfer: the sender is who moved it
+            on_issue_opened(item, ev['issue'].get('body'),
+                            not moved and ev['sender']['login'] == ev['issue']['user']['login'])
         elif a == 'edited':
             on_issue_edited(item, ev['issue'].get('body'), ev['sender']['login'])
         elif a == 'closed':

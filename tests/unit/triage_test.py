@@ -115,8 +115,11 @@ def comment(gh, n, login, assoc='NONE', body='thanks'):
     T.event(gh, 'issue_comment', ev)
 
 
-def opened(gh, n):
-    T.event(gh, 'issues', {'action': 'opened', 'issue': dict(gh.items[n]), 'sender': {'login': gh.items[n]['user']['login']}})
+def opened(gh, n, sender=None, changes=None):
+    ev = {'action': 'opened', 'issue': dict(gh.items[n]), 'sender': {'login': sender or gh.items[n]['user']['login']}}
+    if changes:
+        ev['changes'] = changes
+    T.event(gh, 'issues', ev)
 
 
 BUG = """### hassmic version
@@ -193,6 +196,21 @@ def main():
     gh.issue(9, labels=['enhancement'], body='### What you want to do\n\nlock the button\n')
     opened(gh, 9)
     check('feature form: open, maintainer', gh.items[9]['state'] == 'open' and ME in gh.labels_of(9))
+    # a required answer "None" is an answer (form_field reads it as none: the version's rule, not the forms')
+    gh.issue(11, labels=['model'], body='### Model\n\nEcho Spot\n\n### What you found or tried\n\nNone\n')
+    opened(gh, 11)
+    check('form answered "None": open', gh.items[11]['state'] == 'open' and not bot_comments(gh, 11))
+    gh.issue(14, labels=['model'], body='### Model\n\nEcho Spot\n\n### What you found or tried\n\n### UART\n\nboot log\n')
+    opened(gh, 14)
+    check('an answer opening with its own heading: open', gh.items[14]['state'] == 'open' and not bot_comments(gh, 14))
+    # brought in by a maintainer: a discussion made an issue (the sender not the author), a transfer (changes.old_issue,
+    # whoever the sender): left open, no form asked for
+    gh.issue(12, body='From the discussion: the ring stays orange')
+    opened(gh, 12, sender='owner')
+    check('made from a discussion: open', gh.items[12]['state'] == 'open' and not bot_comments(gh, 12))
+    gh.issue(13, body='Moved here from hassmic-plugins')
+    opened(gh, 13, changes={'old_issue': {'number': 4}, 'old_repository': {'full_name': 'o/hassmic-plugins'}})
+    check('transferred in: open', gh.items[13]['state'] == 'open' and not bot_comments(gh, 13))
 
     # turns: the maintainer's comment hands it over, the reporter's back, anyone else's moves nothing
     comment(gh, 2, 'owner', 'OWNER', 'Can you send the log?')
