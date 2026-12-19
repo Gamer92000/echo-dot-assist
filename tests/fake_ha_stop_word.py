@@ -91,7 +91,7 @@ async def main():
     check(len(b.starts) == nb + 1 and music(b) == "play", f"off: music, the hall alone: its run listens, the music waits ({music(b)})")
     b.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None); b.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Lauter."})
     await asyncio.sleep(0.5); b.end_pipeline(); await asyncio.sleep(0.5)
-    check(music(b) == "play" and "stop: Home Assistant heard a request, not a bare stop: the music plays on" in b.text(),
+    check(music(b) == "play" and "stop: Home Assistant heard a request without a stop word: the music plays on" in b.text(),
           f"off: ... its transcript \"Lauter.\": the music plays on ({music(b)})")
     for e in (a, b): open(os.path.join(e.state, "music"), "w").write("\n")
     await asyncio.sleep(0.5)

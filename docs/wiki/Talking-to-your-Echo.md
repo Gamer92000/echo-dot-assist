@@ -194,10 +194,12 @@ Assistant.
 nobody said it in, such as "Alexa, lauter" (on test recordings, in one German command of four). So the Echo first
 waits for what speech-to-text writes down, with the music quieter meanwhile:
 
-- "Stop" on its own: the music pauses.
-- Anything else ("Lauter", "stop the timer"): the music plays on, and the command goes to Home Assistant.
-- Nothing written down (over loud music speech-to-text sometimes misses the one short word): the music pauses
-  anyway.
+- "Stop" in it ("stop", "stop, stop", "stop the timer"), or a command that begins with a stop word ("para la
+  música", "stoppe die Musik", "pause"): the music pauses.
+- A command without "stop" ("Lauter"): the music plays on, and the command goes to Home Assistant.
+- Nothing written down (over loud music speech-to-text sometimes misses the one short word), or nothing within 5
+  seconds: the music pauses anyway.
+- Written down wrong ("Top"): the music plays on. Say it again.
 
 With several Echos, one that heard "Alexa, stop" but leaves the answer to another Echo pauses its music at once.
 
@@ -207,8 +209,7 @@ Say "Alexa, stop" in one go.
 - Said with a pause, or with microWakeWord or Home Assistant's wake word (which have no "stop"), a request that is
   just "stop" does the same a moment later, once speech-to-text has written it down.
 - "Alexa, stop the music" said in a quiet room is an ordinary command for Home Assistant.
-- What you say after "stop" still goes to Home Assistant ("Alexa, stop the timer"), and music plays on; a bare
-  "stop" does not.
+- What you say after "stop" still goes to Home Assistant ("Alexa, stop the timer"); a bare "stop" does not.
 
 ### "Alexa, stop" ends listening
 
@@ -281,7 +282,7 @@ Music pauses only once the request is over, about two seconds later: see
 Until the update of 2026-12-19, Amazon's models sometimes heard "stop" in a short command over music ("Alexa,
 lauter") and the music paused. Now the Echo waits for what speech-to-text writes down: update the Echo. With
 **Requests and wake words in detail** on, the log says `stop: the music waits for what its run hears`, then
-`stop: Home Assistant heard a request, not a bare stop: the music plays on`.
+`stop: Home Assistant heard a request without a stop word: the music plays on`.
 
 ### The wake word is not heard, or the Echo wakes by itself
 

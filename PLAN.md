@@ -4070,16 +4070,27 @@ Run in this order. Each step says what it proves.
       word ends) would have dropped them.  In the field a false STOP shows only with music (without it nothing ends),
       and Pryon's thresholds are lower while music plays (AudioPlayerState).  Now `stop_word` holds the pause
       (`stop_held`) where its wake word's run listens or its round runs here (`word_round`, set in `wake_heard`,
-      cleared by `trigger` and a lost round), ESPHome only (Wyoming has no `core_transcript`): `core_transcript` with
-      a bare stop word pauses (as before, "said stop: music paused"), with another text lets go ("Home Assistant
-      heard a request, not a bare stop: the music plays on"); the run's end without one (no text, an error, the wake
-      word alone) pauses ("nothing else heard after it": issue #51's case); a round lost, or won with nothing started,
-      pauses then.  Rings, Drop In, replies, THINKING runs and stop_ends_listening act at once as before.  The cost: a
-      real "Alexa, stop" pauses ~2 s later (the music ducked meanwhile), "<wake word>, stop the timer" leaves the music
-      playing, and an Echo that lost the round still pauses on a false STOP (no transcript there).  Tests:
-      fake_ma_sendspin.py `stop_music` (waits, "Stop." pauses, "Lauter." and "stop the timer" play on, no text
-      pauses), fake_ha_stop_word.py (two Echos with HASSMIC_FAKE_SOURCE: the loser pauses, the winner waits, no
-      transcript pauses, "Lauter." plays on), fake_plugins_music.py.  Open (device): the reporter's Dot 5.
+      cleared by `trigger` and a lost round; also set in `on_wake`, since the STOP may come before the capture thread
+      takes `det_pending`), ESPHome only (Wyoming has no `core_transcript`): `core_transcript` pauses where a stop
+      word stands anywhere in the text (`said_any`, `stops_within`: not "para", "halt", "basta", which only count as
+      the whole text) or as the first word after the wake phrase (`first_word`: `stops` and `stops_first`, "para la
+      música", "stoppe die Musik", "pause"; paused there itself, since the bare stop's path skips `music_stop` after a
+      cut within 10 s),
+      lets go without one ("Home Assistant heard a request without a stop word: the music plays on"); the run's end
+      without a text (none, an error, the wake word alone) pauses ("nothing else heard after it": issue #51's case),
+      so does `STOP_HOLD_MS` 5 s after the keyword (a run the music keeps open: HA's VAD waits 15 s); a round lost, or
+      won with nothing started, pauses then, and so does a run another satellite took (duplicate_wake_up_detected, as
+      a lost round); Home Assistant's check refusing the word drops the hold (`core_stop_drop`).  Rings, Drop In, replies, THINKING runs and stop_ends_listening act at
+      once as before.  The cost: a real "Alexa, stop" pauses ~2 s later (the music ducked meanwhile), a garbled
+      transcript ("Top.", a line of the song) leaves it playing (no rule tells it from "Lauter."), and an Echo that
+      lost the round still pauses on a false STOP (no transcript there; its Sendspin pause is the group's, as before).
+      Reviewed twice (/code-review high): the bound, the race, the cut, "stop, stop", the first word and the refused
+      word came from it.
+      Tests: fake_ma_sendspin.py `stop_music` (waits, "Stop." pauses and is cancelled, "Lauter." plays on, "stop the
+      timer", "Stop, stop." and "Para la música." pause and go to HA, "Mach das Licht aus." plays on, a refused wake
+      word plays on, none in 5 s pauses, no text pauses), fake_ha_stop_word.py (two
+      Echos with HASSMIC_FAKE_SOURCE: the loser pauses, the winner waits, no transcript pauses, "Lauter." plays on),
+      fake_plugins_music.py.  Not tested: the cut within 10 s.  Open (device): the reporter's Dot 5.
 - [x] "<wake word>, stop" drops the run its wake word opened by cancelling it (2026-10-20).  `stop_word`'s
       `stop: pipeline dropped` (a "stop" within 4 s of `wake_cut_ms`: the wake word cut a reply, a ring or a THINKING
       run and listened anew) ended that run with `core_pipeline_finish`: end of audio, then start=false.  Nothing marked
