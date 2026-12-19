@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int fails;
@@ -85,6 +86,11 @@ int main(void)
     CHECK(s > heard, "read back from the file: %d from %d", s, heard);
     s = scorebias_score(SB_RING, 1090000, 99999, 1, &heard);
     CHECK(s == heard, "malformed lines not taken (%d)", s);
+    /* a FIFO in its place: not waited for, nothing read */
+    unlink(path);
+    CHECK(mkfifo(path, 0600) == 0, "a FIFO as the file");
+    scorebias_load(path);
+    CHECK(1, "a FIFO as the file: loaded without waiting");
     unlink(path); rmdir(dir);
     return fails ? 1 : 0;
 }

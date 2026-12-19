@@ -4,10 +4,13 @@
 #include <math.h>
 #include <pthread.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SB_DOWN     0.3     /* a quieter room taken quickly ... */
 #define SB_DOWN_MAX 3.0     /* ... but at most this many dB a wake word: one reading of nothing is no room */
@@ -78,11 +81,15 @@ void scorebias_load(const char *path)
 {
     char line[128], *e; long db, n;
     const char *env = getenv("HASSMIC_SCOREBIAS_SAVE_MS");
-    FILE *f;
+    FILE *f = NULL;
     pthread_mutex_lock(&mu);
     if (env) save_ms = atol(env) > 0 ? atol(env) : 0;
     snprintf(file, sizeof file, "%s", path);
-    if ((f = fopen(path, "r"))) {                   /* "<source> <dB x 100> <n>": anything else is no line */
+    /* a regular file only, never waited for: a FIFO there would hold main() at start (plugin_store.c open_reg) */
+    struct stat st; int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode))) { close(fd); fd = -1; }
+    if (fd >= 0 && !(f = fdopen(fd, "r"))) close(fd);
+    if (fd >= 0 && f) {                             /* "<source> <dB x 100> <n>": anything else is no line */
         while (fgets(line, sizeof line, f))
             for (int i = 0; i < SB_SOURCES; i++) {
                 size_t k = strlen(names[i]);
