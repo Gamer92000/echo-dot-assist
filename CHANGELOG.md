@@ -2,7 +2,7 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-19 — Music no longer pauses on "Alexa, lauter"
+## 2026-12-19 — Music no longer pauses on "Alexa, lauter", and the playing Echo answers
 
 - **A short command over music no longer pauses it** (issue #395). Amazon's wake word models also listen for "stop"
   right after the wake word, and sometimes hear it in a command nobody said it in: "Alexa, lauter", "Alexa, leiser".
@@ -11,6 +11,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   once speech-to-text wrote down a "stop" ("stop", "stop the timer"), or nothing at all within 5 seconds (over loud
   music it sometimes misses the one word). A command without "stop" goes to Home Assistant with the music playing on.
   A ringing timer, a Drop In call and a reply still stop at once. Thanks to the reporter.
+- **With several Echos, the one playing music is no longer held back by it.** Its own music made it hear you less
+  clearly, so an Echo farther away often answered "Alexa, lauter" instead. Each Echo now learns how quiet its room
+  is without music and takes its own music's share back out when it compares with the others. Next to it, it
+  answers; far away, the Echo near you still does. Nothing to set.
 
 ## 2026-12-18 — Music Assistant finds the Echo again after it lost it
 

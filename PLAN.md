@@ -4091,6 +4091,23 @@ Run in this order. Each step says what it proves.
       word plays on, none in 5 s pauses, no text pauses), fake_ha_stop_word.py (two
       Echos with HASSMIC_FAKE_SOURCE: the loser pauses, the winner waits, no transcript pauses, "Lauter." plays on),
       fake_plugins_music.py.  Not tested: the cut within 10 s.  Open (device): the reporter's Dot 5.
+- [x] An Echo's own sound taken out of its arbitration score (2026-12-19, issue #395, the maintainer's wish: no
+      priority, no per-unit measuring).  The Echo that plays music often lost the round (its echo canceller's residue
+      is most of a quiet room's "ambient"), and only it can tell the keyword's false "stop" from its transcript.
+      `scorebias.c`: per source (front end energies, the mic stream's levels) the quiet room learnt from wake words
+      with none of our sound on (`own_playing`: music, a reply, a ring, or one stopped within 1.5 s; `afe_playing`
+      as at the word, not at the reading), 3 before use, down 0.3 (3 dB at most a word) / up 0.05 per word, an
+      ambient of 0 not learnt, `state/score_quiet` written by a thread of its own at most once a minute, again while it
+      changed or failed (the capture thread scores the mic stream; `HASSMIC_SCOREBIAS_SAVE_MS` for tests); over our sound, only where the voice stood 3 dB over it as heard
+      (`SB_MIN_HEARD`): excess = ambient - quiet, score = (voice - 1.5 x excess) / quiet (`SB_MARGIN`: the music's
+      ups and downs in the short voice window), never under as heard, at most +6 dB (`SB_CAP`, lowered from 10 by
+      the review).  A barely heard voice is mostly the music: nothing back.  Open, not measured on a device: how much
+      music lowers the score at which volume, how stable the quiet room is; a TV in the playing Echo's room passes
+      for its music (up to 6 dB more), and a second Echo in the same room hears that music without cancelling it
+      (its score falls, the playing one's rises: wanted when the talker is nearer the playing one, wrong when nearer
+      the other).  Two Echos in one room with music, before widening the cap.  Kiosk mode keeps its loudness score.
+      Tests: `make unit-scorebias`, fake_ha_arbitration_afe.py (music: 1637 from 1037, the cap, beats 1500; none:
+      loses).
 - [x] "<wake word>, stop" drops the run its wake word opened by cancelling it (2026-10-20).  `stop_word`'s
       `stop: pipeline dropped` (a "stop" within 4 s of `wake_cut_ms`: the wake word cut a reply, a ring or a THINKING
       run and listened anew) ended that run with `core_pipeline_finish`: end of audio, then start=false.  Nothing marked

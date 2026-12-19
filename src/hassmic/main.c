@@ -67,6 +67,7 @@
 #include "wakeauto.h"
 #include "micgain.h"
 #include "wordtail.h"
+#include "scorebias.h"
 #include "wakealign.h"
 #include "netaddr.h"
 #include "netio.h"
@@ -522,6 +523,13 @@ static long long mono_ms(void);
  * "AlarmState" 1 cuts the ECHO threshold from 0.75 to 0.45, "AudioPlayerState" / "audio_playback" 1 to 0.70), because
  * that is when the user shouts over it and a false accept costs little. */
 static atomic_llong own_sound_ms;                   /* last time something of ours started or stopped playing */
+
+/* Our own sound in the room before a wake word heard now (scorebias.h): music, a reply, a ring, or one of them
+ * stopped less than 1.5 s ago (what the echo canceller leaves of it fades) */
+static int own_playing(void)
+{
+    return atomic_load(&music_on) || atomic_load(&tts_on) || atomic_load(&alarm_on) || mono_ms() - atomic_load(&own_sound_ms) < 1500;
+}
 
 static void playback_hint(void)
 {
@@ -2196,6 +2204,7 @@ static double ring_power(uint64_t a, uint64_t b)    /* mean square over samples 
  * #77), so on a thread of its own (afe_thread).  Their ratio in dB x 100 is a signal to noise like our own score below,
  * so Echos without it (older builds, other front ends) still compare.  Reading it also puts the front end into its
  * utterance state and starts its diagnostics (FINDINGS.md "Listening mode"): afe_done() ends both.  0: not available. */
+static atomic_int afe_playing;                      /* our own sound was on at the wake word the reading is for */
 static int afe_score(long ts, long te, int *score)  /* afe_thread */
 {
     char buf[512]; const char *v, *a; long long t0 = mono_ms();
@@ -2203,8 +2212,9 @@ static int afe_score(long ts, long te, int *score)  /* afe_thread */
     if (!(v = strstr(buf, "\"voiceEnergy\":")) || !(a = strstr(buf, "\"ambientEnergy\":"))) return 0;
     atomic_store(&afe_asked, 1);
     double voice = atof(strchr(v, ':') + 1), ambient = atof(strchr(a, ':') + 1);
-    *score = (int)lround(1000 * log10((voice + 1) / (ambient + 1)));
+    int heard; *score = scorebias_score(SB_AFE, voice, ambient, atomic_load(&afe_playing), &heard);
     LOGT(LOG_REQUESTS, "wake: front end: voice energy %.0f, ambient %.0f (%lld ms)\n", voice, ambient, mono_ms() - t0);
+    if (*score != heard) LOGT(LOG_ARBITRATION, "wake: score %d with this Echo's own sound taken out (%d as heard)\n", *score, heard);
     return 1;
 }
 
@@ -2216,7 +2226,9 @@ static int wake_score(uint64_t begin, uint64_t end, int simulated)
     uint64_t ne = begin > gap ? begin - gap : 0, nb = ne > len ? ne - len : 0;
     double w = ring_power(begin, end), n = ring_power(nb, ne), fs = 32768.0 * 32768.0;
     LOGT(LOG_REQUESTS, "wake: level %.1f dBFS over noise %.1f dBFS\n", 10 * log10((w + 1) / fs), 10 * log10((n + 1) / fs));
-    return (int)lround(1000 * log10((w + 1) / (n + 1)));
+    int heard, score = scorebias_score(SB_RING, w, n, own_playing(), &heard);
+    if (score != heard) LOGT(LOG_ARBITRATION, "wake: score %d from the mic stream with this Echo's own sound taken out (%d as heard)\n", score, heard);
+    return score;
 }
 
 /* The front end's reading, off the capture thread (issue #77).  On it, the capture stood still for as long as the
@@ -2250,6 +2262,7 @@ static int afe_start(int simulated)                 /* capture thread: 1 = a rea
     if (atomic_load(&afe_busy)) { fprintf(stderr, "wake: the front end's last reading still runs, none for this wake word\n"); return 0; }
     /* SIGUSR1's wake word has no place on the front end's clock; on the PC HASSMIC_FAKE_AFE plays one (audio_file.c) */
     if ((simulated && !getenv("HASSMIC_FAKE_AFE")) || !wake_afe_times(&afe_ts, &afe_te)) return 0;
+    atomic_store(&afe_playing, own_playing());      /* as the room before the word had it, not as the reading finds it */
     atomic_store(&afe_busy, 1);
     if (pthread_create(&t, NULL, afe_thread, NULL)) { atomic_store(&afe_busy, 0); return 0; }
     pthread_detach(t);
@@ -5157,6 +5170,7 @@ int main(int argc, char **argv)
     if (ota_port) ota_start(ota_port);
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     wakeclip_start();                                   /* its folder tidied before its setting can switch it on */
+    { char p[512]; state_file(p, sizeof p, "score_quiet"); scorebias_load(p); }    /* the quiet rooms (scorebias.h) */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
