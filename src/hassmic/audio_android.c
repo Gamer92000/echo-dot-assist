@@ -858,10 +858,14 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
          * (athena, enforcing SELinux), AudioTrack asks system_server's SchedulingPolicyService to boost its callback
          * thread to SCHED_FIFO; without setsched on u:r:su:s0 that fails with SecurityException and AudioTrack blocks
          * ~633 ms waiting for the boost on every s_open() (cold or warm; 2026-11-29).  NONE takes the normal mixer
-         * path (4 ms to first callback) and fixes existing Echos over OTA without repatching /vendor's policy; older
-         * Android releases without this key ignore it. */
-        SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
-        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+         * path (4 ms to first callback) without a change of the policy.  Per model (board.sl_perf_none), not
+         * everywhere: Android 7.1 (API 25) knows the key too, and on the Show 5 the normal mixer put AudioTrack's
+         * timestamp 96 ms further behind the slots than the fast track its music_latency_ms was measured on: its
+         * Sendspin music played that much early in a group (issue #396). */
+        if (board.sl_perf_none) {
+            SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+            (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+        }
     }
     if ((*s->obj)->Realize(s->obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
         (*s->obj)->GetInterface(s->obj, SL_IID_PLAY, &s->play) != SL_RESULT_SUCCESS ||

@@ -243,9 +243,9 @@ $(OUT)/mixcap $(OUT)/mixplay: $(OUT)/%: src/tools/%.c src/include/mixer_api.h sr
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(STOCK)/libmixerAPI.so
 
 # the Android models' mixplay: OpenSL ES on the music stream, as audio_android.c plays
-$(OUT)/slplay: src/tools/slplay.c
+$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) -lOpenSLES
+	$(CC) $(CFLAGS) -Isrc/hassmic $< $(BOARD) src/hassmic/volcurve.c -o $@ $(LDFLAGS) -lOpenSLES -lm
 
 $(OUT)/latency: src/tools/latency.c src/include/mixer_api.h $(STOCK)/libmixerAPI.so
 	@mkdir -p $(OUT)

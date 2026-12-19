@@ -3615,6 +3615,20 @@ Run in this order. Each step says what it proves.
       ever): in GUIDE and donut's README. fake_ma_sendspin: no announcement while a server is connected, server
       closed -> `state/mdns` "no Sendspin server for 4 s", again after a longer wait, the restarted server (same
       identity and pairing store) plays again paired, then no announcements (25/25). Open (device): the reporter's VLAN.
+- [~] The Echo Show 5's Sendspin ~100 ms early since 0927fdc (2026-12-19, GitHub issue #396; two checkers on
+      2026.12.16/18 grouped with a Dot 5 in MA 2.11.1, delays 0, Kiosk Satellite beside): in sync by ear with
+      `HASSMIC_OUTPUT_LATENCY_MS=-62` (38 - 100); sync err 0.00 ms, ~0 ppm meanwhile.  AudioTrack's timestamp 255.7 and
+      257.4 ms behind the slots (160.2-163.2 at the calibration, 2026-12-03), "taken at once" 0-7 ms (was 135-139);
+      their dumpsys: the track on the normal mixer with fast slots free, fCount 4616 = 96 ms at 48 kHz.  0927fdc
+      (2026-12-06, #264) set `SL_ANDROID_PERFORMANCE_NONE` on every OpenSL player for athena's 633 ms boost wait,
+      taking older releases to ignore the key; every Android model runs 7.1.2 (API 25, which has it) or 9, so all four
+      Show/Input models left the fast track their timing was measured on.  Now `board.sl_perf_none`: athena alone
+      (measured there; its policy's setsched rule only in installs from 2026-12-06, the fast track with it never
+      measured; the maintainer: no policy changes by update), audio_android.c and slplay (linked with the board) by
+      it.  Not explained: why the normal mixer's timestamp reads 96 ms more (the station on both paths on a Show 5);
+      which path a player got is not logged (AudioFlinger may give a normal track where a fast one was asked for).
+      Open: the reporter's check on the beta; athena's music_latency_ms (70 standing in) on its own path; crown,
+      cronos, cupcake back on the fast track, never measured for a boost wait.
 - [~] Music Assistant's reconnect turned away after an idle drop (2026-12-18, GitHub issue #382; Echo Input, MA as HA
       app, Spotify Connect through it): after ~15 min idle MA logged `WebSocket closed, close_code=1006` and never
       dialled again; only an MA restart brought the player back; the ESPHome link stayed up throughout.  1006 on MA's

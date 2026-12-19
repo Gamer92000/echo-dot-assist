@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-19 — The Echo Show 5 plays music in step with other speakers again
+
+- **The Echo Show 5 no longer plays Sendspin music about 0.1 seconds early in a group** (issue #396). A change made
+  for the Echo Show 8 (2nd gen) on 2026-12-06 sent every Show's and the Echo Input's sounds a different way through
+  Android, and the Show 5's timing, measured the old way, no longer fit. Only the Show 8 (2nd gen) now takes that
+  way, as it needs to; the others are back on the way they had before. If you set `HASSMIC_OUTPUT_LATENCY_MS` to
+  make up for it, take that line out again. Thanks to the reporter.
+
 ## 2026-12-19 — Music no longer pauses on "Alexa, lauter", and the playing Echo answers
 
 - **A short command over music no longer pauses it** (issue #395). Amazon's wake word models also listen for "stop"

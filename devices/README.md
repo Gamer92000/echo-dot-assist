@@ -85,6 +85,8 @@ Rough order. Each step is safe to stop at.
      `volume_curve`: see [Volume curve](#volume-curve); until it is measured, `board_vol_dot2` with the comment the
      other models have.  `cold_lead_ms` (Android models): `tools/cold-lead.py` with a microphone on the PC beside the
      Echo measures what a sound loses when the output was closed; -1 where nothing, unset (350 ms) until measured.
+     `sl_perf_none` (Android models): 1 only where OpenSL ES's default fast track fails on the model (athena: a 633 ms
+     wait in every player's start); the path changes the music's timing, so measure `music_latency_ms` after it.
      `music_latency_ms`: Sendspin's output latency, measured with the latency station (docs/sendspin-latency.md: a Pi, an
      I2S microphone, the page `tools/latency-station/webapp.py`); on a mixer model counted from the mixer's own count,
      which every mixer model's music follows: the page's suggestion (what the Echo counts + how late it played) is the
