@@ -650,7 +650,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   link loss or a restart ("reconnecting", issue #324: `state/bt_sources`, setting `bluetooth_reconnect`, reasons
   0x13-0x15 or profiles closed first = left; phones first, backoff to 5 min, 12 h; a source that configures no stream
   within 12 s configured by us as AVDTP initiator, SBC). Only one music source plays at a time (newest wins). "<wake word>, stop" pauses it when nothing else was
-  stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.
+  stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.  The
+  keyword's pause waits for its wake word's run (`stop_held`, `word_round`, issue #395: Amazon's models report "stop"
+  after a quarter of German commands): a bare stop transcript or none pauses, another request plays on, a round lost
+  pauses at once.
   Ducked (`duck.c` `duck_active()`, issue #165): our own run, our own round from the wake word on, or another member
   answering a wake word we claimed too (its 2-byte `T_MSG` "on" every 2 s / "off" to every member, `arb_tell(NULL)`,
   `hooks->message` `all`: never Drop In's; sent only for runs a won round started, bridged over a follow-up's restart,

@@ -190,13 +190,25 @@ Assistant.
    It pauses; press the action button to carry on. A phone without media controls (AVRCP) goes silent instead, and
    the button cannot resume it.
 
+**Music pauses a moment later**, once the request is over. Amazon's models sometimes hear "stop" in a short command
+nobody said it in, such as "Alexa, lauter" (on test recordings, in one German command of four). So the Echo first
+waits for what speech-to-text writes down, with the music quieter meanwhile:
+
+- "Stop" on its own: the music pauses.
+- Anything else ("Lauter", "stop the timer"): the music plays on, and the command goes to Home Assistant.
+- Nothing written down (over loud music speech-to-text sometimes misses the one short word): the music pauses
+  anyway.
+
+With several Echos, one that heard "Alexa, stop" but leaves the answer to another Echo pauses its music at once.
+
 **When it works:** Amazon's wake word models listen for "stop" only in the two seconds right after the wake word.
 Say "Alexa, stop" in one go.
 
 - Said with a pause, or with microWakeWord or Home Assistant's wake word (which have no "stop"), a request that is
   just "stop" does the same a moment later, once speech-to-text has written it down.
 - "Alexa, stop the music" said in a quiet room is an ordinary command for Home Assistant.
-- What you say after "stop" still goes to Home Assistant ("Alexa, stop the timer"); a bare "stop" does not.
+- What you say after "stop" still goes to Home Assistant ("Alexa, stop the timer"), and music plays on; a bare
+  "stop" does not.
 
 ### "Alexa, stop" ends listening
 
@@ -260,6 +272,16 @@ Others talking keep it open: see [When a request ends](#when-a-request-ends).
 
 Say it in one breath: Amazon's models listen for "stop" only in the two seconds right after the wake word. More in
 ["Alexa, stop"](#alexa-stop).
+
+Music pauses only once the request is over, about two seconds later: see
+["Alexa, stop"](#alexa-stop) for why.
+
+### Music pauses on a command that was not "stop"
+
+Until the update of 2026-12-19, Amazon's models sometimes heard "stop" in a short command over music ("Alexa,
+lauter") and the music paused. Now the Echo waits for what speech-to-text writes down: update the Echo. With
+**Requests and wake words in detail** on, the log says `stop: the music waits for what its run hears`, then
+`stop: Home Assistant heard a request, not a bare stop: the music plays on`.
 
 ### The wake word is not heard, or the Echo wakes by itself
 

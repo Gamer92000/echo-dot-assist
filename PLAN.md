@@ -4058,6 +4058,28 @@ Run in this order. Each step says what it proves.
       fake_ma_sendspin.py part `stop_music` (keyword over music: pause, pipeline open; "Stop." cancelled; button
       resumes; "stop the timer" to HA; "Stop!" without the keyword pauses).  Open (device): Pryon's "stop" over loud
       music on a Dot 2/3 (the issue says it hears it), A2DP with a phone.  Wyoming has no `core_transcript`.
+- [x] The keyword's pause of music waits for its run (2026-12-19, GitHub issue #395: Dot 5, alexa-de-DE, "Alexa,
+      lauter" over Sendspin paused it 4 times in 9 short commands, 1 in 29 wake words over three days; the log had
+      `wake: STOP` 0.6 s after `wake: ALEXA`, and the transcript "Lauter.").  The speech corpus, stock Pryon under qemu
+      without music (build/corpus-eval/pryon, corpus_eval.py's cached runs): alexa-de-DE's STOP after 58 of 226
+      German requests without "stop" (47 of 157 commands, 11 of 69 joined), 34 of 81 Spanish, 3 of 87 French; the
+      firmware's en-US model after 3 of 327.  False ones scored 0.40-0.83 (kwClassificationScore; kwActiveThreshold
+      0.4), the 10 German "Alexa, stopp" 0.49-0.99.  The result's begin and end are the wake word's in front of it
+      (kwSampleStartIndex/kwSampleEndIndex; only the detection index is the keyword's): STOP began 90-690 ms before
+      ALEXA's end in 9 of the 10 real German ones too, so the issue's rule (drop a STOP that begins before the wake
+      word ends) would have dropped them.  In the field a false STOP shows only with music (without it nothing ends),
+      and Pryon's thresholds are lower while music plays (AudioPlayerState).  Now `stop_word` holds the pause
+      (`stop_held`) where its wake word's run listens or its round runs here (`word_round`, set in `wake_heard`,
+      cleared by `trigger` and a lost round), ESPHome only (Wyoming has no `core_transcript`): `core_transcript` with
+      a bare stop word pauses (as before, "said stop: music paused"), with another text lets go ("Home Assistant
+      heard a request, not a bare stop: the music plays on"); the run's end without one (no text, an error, the wake
+      word alone) pauses ("nothing else heard after it": issue #51's case); a round lost, or won with nothing started,
+      pauses then.  Rings, Drop In, replies, THINKING runs and stop_ends_listening act at once as before.  The cost: a
+      real "Alexa, stop" pauses ~2 s later (the music ducked meanwhile), "<wake word>, stop the timer" leaves the music
+      playing, and an Echo that lost the round still pauses on a false STOP (no transcript there).  Tests:
+      fake_ma_sendspin.py `stop_music` (waits, "Stop." pauses, "Lauter." and "stop the timer" play on, no text
+      pauses), fake_ha_stop_word.py (two Echos with HASSMIC_FAKE_SOURCE: the loser pauses, the winner waits, no
+      transcript pauses, "Lauter." plays on), fake_plugins_music.py.  Open (device): the reporter's Dot 5.
 - [x] "<wake word>, stop" drops the run its wake word opened by cancelling it (2026-10-20).  `stop_word`'s
       `stop: pipeline dropped` (a "stop" within 4 s of `wake_cut_ms`: the wake word cut a reply, a ring or a THINKING
       run and listened anew) ended that run with `core_pipeline_finish`: end of audio, then start=false.  Nothing marked
