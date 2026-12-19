@@ -68,6 +68,11 @@ network could play on the Echo or get in between.
   Sendspin's usual port 8928, which is not the Echo's.
 - **Both versions of Sendspin work**: Sendspin 1.0 of Music Assistant 2.10.8 and later, and the earlier draft of
   Music Assistant up to 2.10.6. The Echo uses whichever the server speaks, each time it connects.
+- **Several Echos as one speaker** (Music Assistant 2.11's multi-channel speakers: a stereo pair, for example): Music
+  Assistant tells each Echo which speaker it is part of and which channel it plays, and the Echo keeps that. Only a
+  paired Music Assistant may tell it, or any while the Echo is paired with none. Music Assistant 2.10.7 and 2.10.8 do
+  not know these speakers and write one warning per Echo into their log when they start ("declared unrecognized
+  supported_commands"): nothing is wrong, music plays as before.
 - **On an Echo Show**, Music Assistant's library, search and queue are on the screen too: see
   [Echo Show](Echo-Show.md).
 
@@ -282,6 +287,9 @@ address Home Assistant gives out, or the Echo's clock is wrong. See
   ([Music Assistant](#music-assistant)).
 - **After Music Assistant restarted:** give it a moment. The Echo announces itself again, after 30 seconds and then
   less often.
+- **It worked, then after a while of nothing playing music hangs at 0:00, until Music Assistant is restarted:** a
+  dropped connection that Music Assistant was not allowed to make again. Fixed in the updates from 18 December 2026;
+  update the Echo.
 
 ### A phone does not pair, or no "Connected to …" words
 

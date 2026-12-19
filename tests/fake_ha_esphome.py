@@ -163,9 +163,9 @@ async def main(e):
     page.set(wake_word_in_request="off")
 
     # Home Assistant asks for the wake word's audio (subscription flag WAKE_WORD_AUDIO, Home Assistant 2026.12 with its
-    # wake word check): the run opens on the word, from 100 ms ahead of it, its id and length in the start (wake_word_id,
-    # wake_word_audio_bytes), and the lead-in comes after the word, so that what Home Assistant keeps once it left the
-    # word out is what it got without it: the lead-in, then the command.  The start waits for the word's end
+    # Voice Support app's wake word check): the run opens on the word, from 100 ms ahead of it, its id and length up to
+    # the detection in the start (wake_word_id, wake_word_audio_bytes), at once (issue #393: the app picks a satellite
+    # ~0.5 s after the first one's start), and the stream goes on whole, no lead-in: the app says where the word ends
     unsub_va(); await sync(cli)
     ww = []
     async def start_ww(conv_id, flags, settings, phrase, wake_word_audio):
@@ -182,10 +182,10 @@ async def main(e):
     # audio ahead of it: 580 ms
     check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 580 * 32,
           f"asked for: the wake word's id and length in the start, whole 10 ms: {phrase}, {wa}")
-    check(len(mic) > n + LEAD_IN and any(mic[:n]) and not any(mic[n:n + LEAD_IN]),
-          f"the word first ({n} bytes, not silence), then the lead-in ({LEAD_IN} bytes of silence)")
-    ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
-    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it: {ahead} bytes ahead of the live stream")
+    check(len(mic) > n and any(mic[:n]), f"the word first ({n} bytes, not silence)")
+    # no lead-in anywhere: the replay alone ahead of the first live block (with it, 25600 bytes more)
+    ahead = sum(chunks[:chunks.index(1600)]) if 1600 in chunks else None
+    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it, no lead-in: {ahead} bytes ahead of the live stream")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)     # Home Assistant took the word
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)

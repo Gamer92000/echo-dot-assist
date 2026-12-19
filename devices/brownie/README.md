@@ -184,7 +184,8 @@ As on the [Echo Dot 5](../cannoli/README.md#how-the-layer-works): `/system` is a
 port goes into the image while it is made. The layer is the port's own update bundle (every file of it under
 `/system/hassmic`, plus `update.pub`, `VERSION`, and `hassmic.rc` as `/init.hassmic.rc`) and the SELinux chain:
 this model's [`sepolicy.rules`](sepolicy.rules) and hassmic's own, with the mirror script's rules after each.
-`scripts/overlay.py` packs it; it takes the model from the bundle's `device.conf` (`PRODUCT=brownie`, `LAYER=1`).
+`scripts/overlay.py` packs it; it takes the model from the bundle's `device.conf` (`PRODUCT=brownie`, `LAYER=1`)
+and the Fire OS build the layer names from its `FIRMWARE_FILE`, 8349, as [on the Dot 5](../cannoli/README.md#how-the-layer-works).
 The Dot 4's `system` volume has room for it: [the sizes](#the-image-does-not-fit-its-volume).
 
 **The update key.** The released layer carries the project's release key's public half, the key
@@ -250,8 +251,9 @@ Dot 4 that gamer-firebreak's route ran on came on 8149; its TEE volumes, left as
 ### The layer is refused
 
 gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did not finish or
-is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*. Download it again from
-[the releases][releases]. A layer of another model (`hassmic-cannoli-overlay.zip`) carries the Dot 5's files and
+is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*, which a layer is that *names
+no Fire OS build*: one packed before its manifest named the build it was made for, so take a newer release's. Download
+it again from [the releases][releases]. A layer of another model (`hassmic-cannoli-overlay.zip`) carries the Dot 5's files and
 rules: take the one named `brownie`. A layer that is read but does not fit the image, *the image already has …*
 for a file of the stock image it would replace, is one made for another image or another gamer-firebreak: use the layer
 of the release you took the rest from.
@@ -301,7 +303,7 @@ untried on a Dot 4:
   for that driver (`led_mute_ring_config.json` has a table per driver).
 - Open: voice on a Dot (the wake word, echo cancellation in a room, a reply); the buttons and the mute switch in
   use; the live ring; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
-  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on one unit, its amplifier not written down), the speaker gain's ceiling,
+  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on a TAS5805M unit), the speaker gain's ceiling,
   guided setup.
 
 ## What a Dot 4 showed

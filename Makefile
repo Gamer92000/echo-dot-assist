@@ -116,7 +116,7 @@ $(error PLUGINS_PUB2 "$(PLUGINS_PUB2)": $(call key_why,$(PLUGINS_PUB2_BAD)) (key
 endif
 endif
 # The models whose bundle is baked into a firmware image by an offline builder (cannoli-os-builder, laser-os-builder, and
-# firebreak's layer: cannoli, brownie).
+# firebreak's layer: cannoli, brownie, laser).
 SOURCE_ID := cannoli brownie laser
 ifneq ($(filter $(DEVICE),$(SOURCE_ID)),)
 # BUILD from the sources themselves (tools/source-id.py), not git describe: two builds of one dirty tree must differ, since
@@ -243,9 +243,9 @@ $(OUT)/mixcap $(OUT)/mixplay: $(OUT)/%: src/tools/%.c src/include/mixer_api.h sr
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(STOCK)/libmixerAPI.so
 
 # the Android models' mixplay: OpenSL ES on the music stream, as audio_android.c plays
-$(OUT)/slplay: src/tools/slplay.c
+$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) -lOpenSLES
+	$(CC) $(CFLAGS) -Isrc/hassmic $< $(BOARD) src/hassmic/volcurve.c -o $@ $(LDFLAGS) -lOpenSLES -lm
 
 $(OUT)/latency: src/tools/latency.c src/include/mixer_api.h $(STOCK)/libmixerAPI.so
 	@mkdir -p $(OUT)
@@ -416,7 +416,7 @@ $(OUT)/libmbedtls.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,$(OUT)/mbedtls/%.o,$(
 build/libmbedtls-host.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,build/mbedtls-host/%.o,$(MBEDTLS_C))
 	rm -f $@; ar rcsD $@ $^
 HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/proto_wyoming.c src/hassmic/proto_esphome.c src/hassmic/buttons.c $(RING) $(SCREEN) src/hassmic/ringdesign.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ledq.c \
-           src/hassmic/sendspin.c src/hassmic/mass.c src/hassmic/json.c src/hassmic/arb.c src/hassmic/dropin.c src/hassmic/call.c src/hassmic/duck.c src/hassmic/ringstop.c src/hassmic/ble.c src/hassmic/ble_crypto.c src/hassmic/a2dp.c src/hassmic/a2dp_codecs.c src/hassmic/hfp.c src/hassmic/scoaudio.c src/hassmic/cvsd.c src/hassmic/msbc.c src/hassmic/sbc.c src/hassmic/btout.c src/hassmic/ota.c src/hassmic/update.c src/hassmic/sources.c src/hassmic/tls.c src/hassmic/http.c src/hassmic/https.c src/hassmic/adbwifi.c src/hassmic/radio.c src/hassmic/wifi.c src/hassmic/netaddr.c src/hassmic/improv.c src/hassmic/wifimotion.c src/hassmic/wifirssi.c src/hassmic/ultrasound.c src/hassmic/ambtemp.c src/hassmic/jack.c src/hassmic/spkgain.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.c src/hassmic/hash.c src/hassmic/sounds.c src/hassmic/soundpack.c src/hassmic/wakeclip.c src/hassmic/micgain.c src/hassmic/micend.c src/hassmic/wakeauto.c src/hassmic/afemeta.c src/hassmic/wordtail.c src/hassmic/wakealign.c src/hassmic/micdenoise.c src/hassmic/earsup.c src/hassmic/settings.c src/hassmic/web.c src/hassmic/artifacts.c src/hassmic/dha.c src/hassmic/afe_parcel.c src/hassmic/davs.c src/hassmic/diag.c src/hassmic/clock.c src/hassmic/sntp.c src/hassmic/tz.c src/hassmic/apcountry.c src/hassmic/geo.c build/geo_data.c src/hassmic/statefile.c src/hassmic/volcurve.c src/hassmic/resample.c build/web_assets.c \
+           src/hassmic/sendspin.c src/hassmic/mass.c src/hassmic/json.c src/hassmic/arb.c src/hassmic/dropin.c src/hassmic/call.c src/hassmic/duck.c src/hassmic/ringstop.c src/hassmic/ble.c src/hassmic/ble_crypto.c src/hassmic/a2dp.c src/hassmic/a2dp_codecs.c src/hassmic/hfp.c src/hassmic/scoaudio.c src/hassmic/cvsd.c src/hassmic/msbc.c src/hassmic/sbc.c src/hassmic/btout.c src/hassmic/ota.c src/hassmic/update.c src/hassmic/sources.c src/hassmic/tls.c src/hassmic/http.c src/hassmic/https.c src/hassmic/adbwifi.c src/hassmic/radio.c src/hassmic/wifi.c src/hassmic/netaddr.c src/hassmic/improv.c src/hassmic/wifimotion.c src/hassmic/wifirssi.c src/hassmic/ultrasound.c src/hassmic/ambtemp.c src/hassmic/jack.c src/hassmic/spkgain.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.c src/hassmic/hash.c src/hassmic/sounds.c src/hassmic/soundpack.c src/hassmic/wakeclip.c src/hassmic/micgain.c src/hassmic/micend.c src/hassmic/wakeauto.c src/hassmic/afemeta.c src/hassmic/wordtail.c src/hassmic/scorebias.c src/hassmic/wakealign.c src/hassmic/micdenoise.c src/hassmic/earsup.c src/hassmic/settings.c src/hassmic/web.c src/hassmic/artifacts.c src/hassmic/dha.c src/hassmic/afe_parcel.c src/hassmic/davs.c src/hassmic/diag.c src/hassmic/clock.c src/hassmic/sntp.c src/hassmic/tz.c src/hassmic/apcountry.c src/hassmic/geo.c build/geo_data.c src/hassmic/statefile.c src/hassmic/volcurve.c src/hassmic/resample.c build/web_assets.c \
            src/hassmic/wake.c src/hassmic/wake_mww.c src/hassmic/mww_features.c src/hassmic/mww_model.c src/hassmic/mww_store.c \
            src/hassmic/plugin.c src/hassmic/plugin_store.c src/hassmic/plugin_fetch.c src/hassmic/plugin_index.c src/hassmic/plugin_net.c src/hassmic/logread.c \
            src/third_party/monocypher.c src/third_party/freeaptx.c $(RNNOISE)
@@ -514,9 +514,9 @@ export HASSMIC_LOG_TOPICS = all
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
-	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
-	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink alexaoff trial \
+	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
 unit-list:                              # CI splits make unit by these
@@ -647,6 +647,9 @@ unit-wakeauto:
 unit-afemeta:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/afemeta_test.c src/hassmic/afemeta.c -o build/afemeta_test && build/afemeta_test
+unit-scorebias:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/scorebias_test.c src/hassmic/scorebias.c src/hassmic/statefile.c -lm -lpthread -o build/scorebias_test && build/scorebias_test
 unit-wordtail:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/wordtail_test.c src/hassmic/wordtail.c -lm -o build/wordtail_test && build/wordtail_test
@@ -717,6 +720,12 @@ unit-ha_names:
 	python3 tests/unit/ha_names_test.py
 unit-backlight:
 	.venv/bin/python tests/unit/backlight_test.py
+# avahi announces IPv4 only (issue #386): main.sh avahi_conf
+unit-avahi:
+	.venv/bin/python tests/unit/avahi_test.py
+# a Wi-Fi link up that carries nothing back, joined again (issue #367): main.sh hass_link
+unit-hasslink:
+	.venv/bin/python tests/unit/hasslink_test.py
 unit-alexaoff:
 	.venv/bin/python tests/unit/alexaoff_test.py
 # main.sh's test binary in /data: only until something newer is installed (issue #251)
@@ -848,6 +857,10 @@ unit-resample:
 unit-mixsteer:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/mixsteer_test.c -lm -o build/mixsteer_test && build/mixsteer_test
+# a reply's end on the mixer (audio_mixer.c itself, a stand-in mixer, issue #226): played out, cut, stuck
+unit-playclose:
+	@mkdir -p build
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include tests/unit/playclose_test.c src/hassmic/resample.c src/hassmic/logread.c -lm -lpthread -o build/playclose_test && build/playclose_test
 # the page's band (web/ring.js) against ring_band.c's, pixel for pixel
 unit-band_map:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/band_map_test.py; elif [ -n "$$CI" ]; then echo "band map: node missing"; exit 1; else echo "band map: node missing, skipped"; fi

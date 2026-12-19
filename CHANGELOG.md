@@ -2,11 +2,127 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-19 — The Echo Show 5 plays music in step with other speakers again
+
+- **The Echo Show 5 no longer plays Sendspin music about 0.1 seconds early in a group** (issue #396). A change made
+  for the Echo Show 8 (2nd gen) on 2026-12-06 sent every Show's and the Echo Input's sounds a different way through
+  Android, and the Show 5's timing, measured the old way, no longer fit. Only the Show 8 (2nd gen) now takes that
+  way, as it needs to; the others are back on the way they had before. If you set `HASSMIC_OUTPUT_LATENCY_MS` to
+  make up for it, take that line out again. Thanks to the reporter.
+
+## 2026-12-19 — Music no longer pauses on "Alexa, lauter", and the playing Echo answers
+
+- **A short command over music no longer pauses it** (issue #395). Amazon's wake word models also listen for "stop"
+  right after the wake word, and sometimes hear it in a command nobody said it in: "Alexa, lauter", "Alexa, leiser".
+  The Echo paused the music at once, and it stayed paused while Home Assistant carried out the command. On test
+  recordings the German model did so after one command in four. Now "Alexa, stop" pauses the music a moment later,
+  once speech-to-text wrote down a "stop" ("stop", "stop the timer"), or nothing at all within 5 seconds (over loud
+  music it sometimes misses the one word). A command without "stop" goes to Home Assistant with the music playing on.
+  A ringing timer, a Drop In call and a reply still stop at once. Thanks to the reporter.
+- **With several Echos, the one playing music is no longer held back by it.** Its own music made it hear you less
+  clearly, so an Echo farther away often answered "Alexa, lauter" instead. Each Echo now learns how quiet its room
+  is without music and takes its own music's share back out when it compares with the others. Next to it, it
+  answers; far away, the Echo near you still does. Nothing to set.
+
+## 2026-12-18 — Music Assistant finds the Echo again after it lost it
+
+- **Music Assistant no longer loses the Echo after a dropped connection** (issue #382). When Music Assistant's
+  connection to an idle Echo broke without the Echo noticing, Music Assistant connected again a second later, but the
+  Echo still held the old connection and turned the new one away as if it came from a second server. Music Assistant
+  took that as "do not connect again", and the Echo stayed silent in it until Music Assistant was restarted: music
+  started from Spotify or anywhere else hung at 0:00. Now a new connection from the same Music Assistant replaces the
+  old one. Thanks to the reporter.
+
+## 2026-12-18 — Home Assistant's wake word check no longer passes the Echo over
+
+- **With Home Assistant's Voice Support app, the Echo next to you answers again** (issue #393). Where Home Assistant
+  checks the wake word itself and several devices heard it, it answers on the one that heard it best, and decides
+  about half a second after the first device started. The Echo started its request up to half a second after hearing
+  the word, while it found where the word ends, so Home Assistant had always decided already: a device in another
+  room answered, and the Echo's request was refused ("answered elsewhere"). Now the Echo starts the request as soon as
+  it hears the word; Home Assistant finds the word's end itself. Thanks to the reporter.
+
+## 2026-12-18 — The Echo Dot 4's volume steps evenly
+
+- **On the Echo Dot 4 every volume step is the same again** (issue #388). Its volume curve, measured before with the
+  Echo's own microphones, said the speaker barely gets quieter between 100 and 50; it does, by 20 dB. With "Even
+  volume steps" on (the default) the first press down from 100 therefore dropped about 20 dB instead of 5, and every
+  volume below 100 played 20 to 35 dB quieter than its number says. The curve is now measured with a microphone in
+  the room, and each press is 5 dB. **After the update a Dot 4 plays much louder at the same number**: turn it down
+  once. Measured on a Dot 4 with the TI amplifier; Dot 4s with the Maxim one are taken to be alike until one is
+  measured. Thanks to the reporter.
+
+## 2026-12-18 — An Echo that stays connected but unreachable joins its Wi-Fi again
+
+- **An Echo whose Wi-Fi stops passing anything joins it again by itself** (issue #367). On some access points (an
+  eero mesh) an Echo stayed connected while nothing reached it, not even a ping, for hours, until it was restarted;
+  Home Assistant showed it as unavailable the whole time. Now, once Home Assistant has been gone for 5 minutes, the
+  Echo pings the router, Home Assistant's address and the devices it is otherwise connected to; if none answers, it
+  leaves the Wi-Fi and joins it again, a gap of a few seconds. If any answers it does nothing. Echo Dots, Echo 2 and Echo 4; the Echo Shows and the Echo Input
+  leave their Wi-Fi to Android. Thanks to the reporter, whose change this is.
+
+## 2026-12-18 — Home Assistant keeps the Echo's address after a restart
+
+- **After a restart Home Assistant no longer takes the Echo's IPv6 address as its host** (issue #386). On a network
+  that gives out IPv6 addresses, the Echo announced itself a few seconds after a restart with its IPv6 address, before
+  it had its usual (IPv4) address. Home Assistant stored the IPv6 address for the Echo, where the Echo does not answer,
+  and showed it as unavailable until the address was set back by hand. Now the Echo announces only its IPv4 address,
+  once it has it. An Echo stuck like this gets its address back in Home Assistant by itself within a few minutes of
+  the update, or at once with one more restart.
+
+## 2026-12-18 — The Echo Show finds itself in Music Assistant 2.11
+
+- **The Echo Show's music screen works with Music Assistant 2.11 again** (issues #385, #387). Music Assistant 2.11
+  gives each speaker an id of its own (a code) and keeps the Echo's Sendspin id in another place, where the Echo did not
+  look.
+  So the Echo never recognised its own player: the settings page said "this Echo is not one of its players yet", the
+  Queue tab stayed empty, and Play, Shuffle, + and Radio on the screen said "This Echo has no queue in Music Assistant
+  yet". Music played on it from Music Assistant, Home Assistant or by voice as before. Now the Echo looks in both
+  places, and works with Music Assistant 2.10 as before.
+- **An Echo Show in a multi-channel speaker of Music Assistant 2.11 finds that speaker as its own** (a stereo pair of
+  two Echos, for example). In such a pair the Echo has no player of its own in Music Assistant, so the Show's queue,
+  Play, Shuffle and volume had nothing to work on. Every Echo now lets Music Assistant tell it which pair it is in and
+  keeps that, and the Show uses the pair's player. Music Assistant 2.10.7 and 2.10.8 do not know this and write one
+  warning per Echo into their log ("declared unrecognized supported_commands"); music plays as before.
+- **Once the Echo is paired with a Music Assistant, an unpaired one can no longer change its delay** (Music
+  Assistant's "output delay" for the Echo), nor which multi-channel speaker it is part of: either would move it out of
+  sync or out of its pair. A paired Music Assistant sets both as before, and an Echo paired with none takes them from
+  any.
+
+## 2026-12-17 — Follow-ups no longer hear the question
+
+- **A follow-up starts listening once the question has been heard out** (issue #226). When Home Assistant asked a
+  question and then listened for the answer, the Echo Dots, the Echo 2 and the Echo 4 started listening while the end of
+  the question was still playing, so its last words, or a click after them, ended up in your answer. Now the Echo waits
+  until the question has played out, plus a fifth of a second. The wake word, the action button or "stop" in a reply's
+  last moment now also silence it at once there; before, its last words played on. The Echo Shows already waited, and
+  nothing changes on them.
+
+## 2026-12-17 — A layer for the Echo 4
+
+- **The Echo 4 is put on by gamer-firebreak itself**, as the Echo Dot 5 and the Echo Dot 4 are:
+  `firebreak unlock --device laser --overlay ~/Downloads/hassmic-laser-overlay.zip`. Every release now carries
+  `hassmic-laser-overlay.zip` beside `hassmic-laser.bundle`. Before, the port went onto an Echo 4 only inside a
+  firmware image that another program built from 4 GB of sources; gamer-firebreak's route for the Echo 4 now puts
+  TWRP in slot B and rooted Fire OS in slot A itself, and bakes this layer into the system image while it makes it:
+  about 14 MB, which leaves 662 MiB of the image free. It went onto one Echo 4 on 2026-12-17, where the port ran from
+  it and reached Home Assistant a minute after the restart; a voice request has not been made of it there yet. An
+  Echo 4 that had the port from the earlier route keeps running the copies in its data, working as before, until they
+  are moved aside; [the Echo 4's page](devices/laser/README.md) says how, and what has run and what has not.
+
+## 2026-12-16 — A layer names the Fire OS it is made for
+
+- **Every layer for gamer-firebreak says which Fire OS it was made for**, in its manifest: `hassmic-cannoli-overlay.zip`
+  and `hassmic-brownie-overlay.zip` name 8349. gamer-firebreak puts the build a layer names on the Echo before it bakes
+  the layer in, whatever the Echo held, and refuses a layer that names none. A layer from a release before this one is
+  refused as one that names none (*names no Fire OS build*): take this release's. Nothing else in a layer changes.
+
 ## 2026-12-13 — A held volume key skips
 
 - **Hold a volume key for a second** to skip to the next track (Volume up) or the previous one (Volume down) of
   whichever source plays: Music Assistant, a phone over Bluetooth or plugin music. A short press still steps the
   volume, and Home Assistant's `volume_up_hold` and `volume_down_hold` events still fire.
+
 ## 2026-12-13 — Clips of false wakes
 
 - **Keep what the wake word engine heard** (issue #356). For training a wake word model of your own against its false

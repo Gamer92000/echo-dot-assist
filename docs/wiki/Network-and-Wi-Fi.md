@@ -175,6 +175,20 @@ The page says why. The usual reasons:
 - **It keeps going back** to where it was: the new access point did not take it within 5 seconds. That access
   point is then left alone for 10 minutes, twice as long each time it refuses again.
 
+### Unreachable for hours, though the router lists it as connected
+
+Some access points (seen on an eero mesh) stop passing anything to one Echo while it stays connected: nothing
+reaches it, not even a ping, and Home Assistant shows it as unavailable. Only a restart used to end it.
+
+The Echo Dots, the Echo 2 and the Echo 4 now notice this by themselves. Once Home Assistant has not been connected for 5
+minutes, the Echo pings your router, the address Home Assistant last came from, and devices it has other
+connections with (Music Assistant, for example). If none answers, it leaves the Wi-Fi and joins it again at once,
+which takes 2 to 4 seconds and keeps its address. If any answers, the Wi-Fi works and the Echo leaves it alone:
+Home Assistant is restarting or away.
+
+While Home Assistant stays away it looks again after 10, 20 and 40 minutes, then every hour. The log says what it
+did, in lines that start with `netwatch: no Home Assistant for a while`.
+
 ### adb over Wi-Fi does not connect
 
 See [adb over Wi-Fi](Advanced.md#adb-over-wi-fi).

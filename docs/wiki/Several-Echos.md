@@ -30,6 +30,10 @@ out from the room's noise. The Echo with the best claim answers.
 - **How clearly** comes from Amazon's own audio processing on the Echo, the same measure stock Echos use. It takes
   about 0.15 seconds to answer on the Echo Dots and up to 0.4 seconds on an Echo Show. The Echo keeps listening
   meanwhile; after 0.5 seconds without an answer it uses its own measure of loudness.
+- **An Echo playing music is not held back by its own music.** What its speaker puts into its microphones would
+  make it hear you less clearly than it should, so it takes that share back out of its claim. It learns by itself
+  how quiet its room is without music; there is nothing to set. Standing next to it, it answers; far from it, the
+  Echo near you still does.
 - **The Echo you are talking to keeps the next wake word.** An Echo in a conversation, or one that is ringing, takes
   the next wake word even if another Echo heard it better.
 - **Only Echos listening for the same word compete.** One on "Echo" and one on "Alexa" each answer their own.
@@ -203,7 +207,9 @@ If it happens often, send the `arbitration:` lines of both Echos' logs from arou
   ([issue #255](https://github.com/Gamer92000/echo-dot-assist/issues/255) is about a far Echo that woke by mistake
   and took the near one's request that way).
 - **Music from another speaker** in the room makes that room's Echo hear you less clearly than it would
-  ([issue #43](https://github.com/Gamer92000/echo-dot-assist/issues/43)).
+  ([issue #43](https://github.com/Gamer92000/echo-dot-assist/issues/43)). Music the Echo plays itself is taken out
+  of its claim; with **Arbitration and Drop In in detail** on, the log says
+  `wake: score 1637 with this Echo's own sound taken out (1037 as heard)`.
 - **In Kiosk Satellite mode**, set **Kiosk Satellite loudness offset** so that the device you face answers.
 
 ### The Echos do not find each other

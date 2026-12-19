@@ -858,10 +858,14 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
          * (athena, enforcing SELinux), AudioTrack asks system_server's SchedulingPolicyService to boost its callback
          * thread to SCHED_FIFO; without setsched on u:r:su:s0 that fails with SecurityException and AudioTrack blocks
          * ~633 ms waiting for the boost on every s_open() (cold or warm; 2026-11-29).  NONE takes the normal mixer
-         * path (4 ms to first callback) and fixes existing Echos over OTA without repatching /vendor's policy; older
-         * Android releases without this key ignore it. */
-        SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
-        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+         * path (4 ms to first callback) without a change of the policy.  Per model (board.sl_perf_none), not
+         * everywhere: Android 7.1 (API 25) knows the key too, and on the Show 5 the normal mixer put AudioTrack's
+         * timestamp 96 ms further behind the slots than the fast track its music_latency_ms was measured on: its
+         * Sendspin music played that much early in a group (issue #396). */
+        if (board.sl_perf_none) {
+            SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+            (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+        }
     }
     if ((*s->obj)->Realize(s->obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
         (*s->obj)->GetInterface(s->obj, SL_IID_PLAY, &s->play) != SL_RESULT_SUCCESS ||
@@ -954,17 +958,18 @@ static void s_close(struct pstream *s, int drain)
 
 int  play_open(unsigned rate, unsigned channels) { return s_open(&voice, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int  play_write(const void *data, size_t len) { return s_write(&voice, data, len); }
-void play_close(int drain) { s_close(&voice, drain); }
+void play_close(enum play_end how) { s_close(&voice, how != PLAY_CUT); }     /* TAIL_MS is in every drain */
 
 int       music_open(unsigned rate, unsigned channels) { return s_open(&music, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int       music_write(const void *data, size_t len) { return s_write(&music, data, len); }
 long long music_queued_us(void) { return s_queued_us(&music); }
 long long music_ahead_us(void) { return t_queued_us(&music); }
 void      music_close(void) { s_close(&music, 0); }
-/* A fresh player, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5: ~137 ms, Sendspin's
- * second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from then on, as a
- * steady latency.  Timed before that, a stream's first chunk was off by it.  150 ms: more than that, and within the
- * slots (PLAY_NBUF x 20 ms), so writing it never waits. */
+/* A fresh player on the fast track, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5:
+ * ~137 ms, Sendspin's second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from
+ * then on, as a steady latency.  Timed before that, a stream's first chunk was off by it.  On the normal mixer
+ * (board.sl_perf_none) it takes little: the Show 5 0-7 ms (issue #396).  150 ms: more than the fast track's, and within
+ * the slots (PLAY_NBUF x 20 ms), so writing it never waits. */
 long long music_prime_us(void) { return 150000; }
 long long music_steered_us(void) { return MUSIC_UNSTEERED; }   /* the queue is the output's own: nothing to steer */
 

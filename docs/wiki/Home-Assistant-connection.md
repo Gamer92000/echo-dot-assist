@@ -120,6 +120,16 @@ at most every 30 minutes.
 To keep the address the same, give the Echo a reservation in your router, or a
 [fixed address](Network-and-Wi-Fi.md#a-fixed-address).
 
+### Unavailable after a restart, with an IPv6 address as host
+
+Before 2026-12-18 an Echo could come back from a restart as unavailable, with Home Assistant showing a long address
+with colons (an IPv6 address such as `fdde:…:fefd:1725`) as its host in **Settings › Devices & services › ESPHome**.
+The Echo announced itself on the network before it had its usual address, and Home Assistant kept the only other one
+it saw. The Echo does not answer there.
+
+Updates since then announce only the usual address. An Echo that is stuck like this gets its usual address back in
+Home Assistant by itself, within a few minutes of the update. To fix it at once, restart the Echo once more.
+
 ### The orange spinner does not stop
 
 The orange spinner means "not set up yet": the Echo waits for Home Assistant to add it. It stops as soon as Home

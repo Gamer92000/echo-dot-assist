@@ -129,17 +129,19 @@ word sent too, from 670 ms before its end`.
 
 Nothing to set. From Home Assistant 2026.12, with its next-generation voice preview switched on and a wake word its
 Voice support app can check, Home Assistant asks the Echo for the wake word's audio as well. The Echo then sends the
-request from just before the wake word and tells Home Assistant how much of it is the word. Home Assistant checks the
-word, leaves it out of speech-to-text, and gets your command as usual.
+request from just before the wake word, as soon as it hears the word, and tells Home Assistant how much of it came
+before the moment it heard it. Home Assistant checks the word, finds where it ends, leaves it out of speech-to-text,
+and gets your command as usual.
 
-- The request starts a moment later (up to about half a second, while the Echo finds the word's end). Nothing you
-  say is lost: the audio is held and sent at once.
+- Where several devices heard the word, Home Assistant answers on the one that heard it best. The Echo starts the
+  request at once so that it is among them: until 18 December 2026 it started up to half a second later, and Home
+  Assistant had already picked another device, often one in another room.
 - If Home Assistant does not accept the word, the Echo stops quietly, as when nothing was said. The "Wake word"
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for
   example) hears the wake word too.
 - With **Requests and wake words in detail** on, the log says `wake: Home Assistant told the first 580 ms are the
-  wake word`.
+  wake word, up to its detection`.
 
 ## When a request ends
 
@@ -187,6 +189,19 @@ Assistant.
 2. If there is nothing like that: music playing on the Echo itself, from Music Assistant or a phone over Bluetooth.
    It pauses; press the action button to carry on. A phone without media controls (AVRCP) goes silent instead, and
    the button cannot resume it.
+
+**Music pauses a moment later**, once the request is over. Amazon's models sometimes hear "stop" in a short command
+nobody said it in, such as "Alexa, lauter" (on test recordings, in one German command of four). So the Echo first
+waits for what speech-to-text writes down, with the music quieter meanwhile:
+
+- "Stop" in it ("stop", "stop, stop", "stop the timer"), or a command that begins with a stop word ("para la
+  música", "stoppe die Musik", "pause"): the music pauses.
+- A command without "stop" ("Lauter"): the music plays on, and the command goes to Home Assistant.
+- Nothing written down (over loud music speech-to-text sometimes misses the one short word), or nothing within 5
+  seconds: the music pauses anyway.
+- Written down wrong ("Top"): the music plays on. Say it again.
+
+With several Echos, one that heard "Alexa, stop" but leaves the answer to another Echo pauses its music at once.
 
 **When it works:** Amazon's wake word models listen for "stop" only in the two seconds right after the wake word.
 Say "Alexa, stop" in one go.
@@ -258,6 +273,16 @@ Others talking keep it open: see [When a request ends](#when-a-request-ends).
 
 Say it in one breath: Amazon's models listen for "stop" only in the two seconds right after the wake word. More in
 ["Alexa, stop"](#alexa-stop).
+
+Music pauses only once the request is over, about two seconds later: see
+["Alexa, stop"](#alexa-stop) for why.
+
+### Music pauses on a command that was not "stop"
+
+Until the update of 2026-12-19, Amazon's models sometimes heard "stop" in a short command over music ("Alexa,
+lauter") and the music paused. Now the Echo waits for what speech-to-text writes down: update the Echo. With
+**Requests and wake words in detail** on, the log says `stop: the music waits for what its run hears`, then
+`stop: Home Assistant heard a request without a stop word: the music plays on`.
 
 ### The wake word is not heard, or the Echo wakes by itself
 

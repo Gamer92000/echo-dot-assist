@@ -266,8 +266,9 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4) the ID is that of the gamer-firebreak layer
-(below), the bundle's files with the policy files: a rule or the mirror script changed publishes too.
+to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4 and the Echo 4) the ID is that
+of the gamer-firebreak layer (below), the bundle's files with the policy files: a rule or the mirror script changed
+publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -283,9 +284,11 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
+The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, and the
+Echo 4, `laser`) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
-the bundle's `device.conf`; [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
+the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
+[the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
 model's SELinux chain, packed again by the release job and held to the build job's as the bundle is
 (`<codename>.overlay-sha256`). It is
 not signed: gamer-firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
@@ -509,6 +512,12 @@ Issues open through forms (`.github/ISSUE_TEMPLATE/`: bug, install or setup prob
 feature request; questions go to Discussions, security problems to a private report). The bug form asks for the
 hassmic version, model, how many Echos, protocol and Home Assistant's version; the code of conduct is
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Pull requests get `.github/pull_request_template.md`.
+
+Only the forms: an issue opened by the API or `gh issue create` skips them (`blank_issues_enabled: false` only hides
+the blank issue in the web's chooser), so triage closes one whose body answers none of `FORM_KEYS` (one required field
+of each form; `make unit-triage` holds them to the forms; answered: the first line under the heading is not `_No response_`,
+which is how a form writes a field left empty) as not planned, with a link to the forms. Exempt: the maintainers' own issues, and those opened by someone
+other than their author (made from a discussion) or transferred from another repository (`changes.old_issue`).
 
 Labels (the table in `.github/triage.py`, created or updated by `GH_TOKEN=$(gh auth token) python3 .github/triage.py
 labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`), areas (`area: …`), models
