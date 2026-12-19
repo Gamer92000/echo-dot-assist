@@ -965,10 +965,11 @@ int       music_write(const void *data, size_t len) { return s_write(&music, dat
 long long music_queued_us(void) { return s_queued_us(&music); }
 long long music_ahead_us(void) { return t_queued_us(&music); }
 void      music_close(void) { s_close(&music, 0); }
-/* A fresh player, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5: ~137 ms, Sendspin's
- * second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from then on, as a
- * steady latency.  Timed before that, a stream's first chunk was off by it.  150 ms: more than that, and within the
- * slots (PLAY_NBUF x 20 ms), so writing it never waits. */
+/* A fresh player on the fast track, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5:
+ * ~137 ms, Sendspin's second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from
+ * then on, as a steady latency.  Timed before that, a stream's first chunk was off by it.  On the normal mixer
+ * (board.sl_perf_none) it takes little: the Show 5 0-7 ms (issue #396).  150 ms: more than the fast track's, and within
+ * the slots (PLAY_NBUF x 20 ms), so writing it never waits. */
 long long music_prime_us(void) { return 150000; }
 long long music_steered_us(void) { return MUSIC_UNSTEERED; }   /* the queue is the output's own: nothing to steer */
 

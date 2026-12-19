@@ -3621,8 +3621,9 @@ Run in this order. Each step says what it proves.
       257.4 ms behind the slots (160.2-163.2 at the calibration, 2026-12-03), "taken at once" 0-7 ms (was 135-139);
       their dumpsys: the track on the normal mixer with fast slots free, fCount 4616 = 96 ms at 48 kHz.  0927fdc
       (2026-12-06, #264) set `SL_ANDROID_PERFORMANCE_NONE` on every OpenSL player for athena's 633 ms boost wait,
-      taking older releases to ignore the key; every Android model runs 7.1.2 (API 25, which has it) or 9, so all four
-      Show/Input models left the fast track their timing was measured on.  Now `board.sl_perf_none`: athena alone
+      taking older releases to ignore the key; every Android model runs 7.1.2 (API 25, which has it) or 9, so the
+      other four Android models went to the normal mixer too (seen on checkers only, whose music_latency_ms was
+      measured on the fast track; crown, cronos, cupcake unmeasured, 70 standing in).  Now `board.sl_perf_none`: athena alone
       (measured there; its policy's setsched rule only in installs from 2026-12-06, the fast track with it never
       measured; the maintainer: no policy changes by update), audio_android.c and slplay (linked with the board) by
       it.  Not explained: why the normal mixer's timestamp reads 96 ms more (the station on both paths on a Show 5);

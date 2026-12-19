@@ -232,9 +232,10 @@ static void drift_save(const double d[2], double kept[2])
 }
 
 /* A fresh output: silence first (music_prime_us), then wait until the player took it, so the first chunk is timed against
- * the queue it will play behind.  On the Echo Shows AudioTrack takes its buffer's worth at once as it starts (the Show
- * 5's ~137 ms), which the queue leaves out from then on: timed before that, every stream's second chunk came 135-139 ms
- * early, a resync with that much silence after the first 25 ms of music (2026-11-04).  Done once the queue fell by
+ * the queue it will play behind.  On the Android models' fast track AudioTrack takes its buffer's worth at once as it
+ * starts (the Show 5's ~137 ms; on the normal mixer, athena's board.sl_perf_none, the Show 5 took 0-7 ms), which the
+ * queue leaves out from then on: timed before that, every stream's second chunk came 135-139 ms early, a resync with
+ * that much silence after the first 25 ms of music (2026-11-04).  Done once the queue fell by
  * 100 ms, and 30 ms after that: the burst comes in one go.  The log says how much of it went at once, for other models. */
 static void prime_output(void)
 {
