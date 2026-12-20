@@ -17,9 +17,10 @@ uv run firebreak stock --device cheesecake 8349
 uv run firebreak unlock --device cheesecake --overlay /path/to/hassmic-cheesecake-overlay.zip
 ```
 
-The Cheesecake `stock` route is implemented but has not been run on Cheesecake hardware.
-It restores and verifies `system`, `boot`, and U-Boot on both slots, but does not rewrite or verify every other partition.
-The OTA survey found the remaining surveyed firmware images identical across supported builds; that does not prove an unknown device's current bytes.
+The Cheesecake `stock` route is implemented but has not yet been run on Cheesecake hardware.
+It restores and verifies all non-padding images carried by the selected OTA: `system`, `boot`, and U-Boot on both slots; MCU firmware and SCP on both slots; both TEE volumes; and the four raw `brhgptlk` copies where they differ.
+The three `reserve_*` partitions are 4096-byte zero padding in every surveyed OTA and remain untouched.
+IDME, persist, misc, cache, and userdata are outside the OTA image restore.
 After `unlock`, slot A contains the rooted 8349 system with Hassmic and slot B contains recovery, so the installed device is not literally stock on every partition.
 Keep the firmware pin until the port is explicitly checked against a different build.
 
