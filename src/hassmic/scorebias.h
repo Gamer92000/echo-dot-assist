@@ -3,8 +3,7 @@
  * The arbitration score is the wake word's signal to noise, voice energy over the room's in the half second before it
  * (dB x 100).  An Echo that plays music hears what its echo canceller leaves of it in both, and in a quiet room that
  * residue is most of the "room": its score comes out lower than its distance to the talker deserves, and an Echo
- * farther away answers.  Most of what is said to a playing Echo is about the music ("Alexa, lauter", "Alexa, stop"),
- * and only the Echo that plays can tell its own transcript from the keyword's false "stop" (main.c stop_held).
+ * farther away answers.  Most of what is said to a playing Echo is about the music ("Alexa, lauter", "Alexa, stop").
  *
  * Not a priority: an Echo that barely heard the word must not win over one the talker stands next to.  So the music's
  * share is measured and taken out of both energies: each Echo learns its quiet room, the room energy at wake words

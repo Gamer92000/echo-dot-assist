@@ -90,14 +90,14 @@ def check(cond, what):
 check.failed = False
 
 
-async def until(cond, secs=5.0):
-    """cond() polled until true or secs passed; what it last returned.  cond may be a coroutine function"""
+async def until(cond, secs=5.0, step=0.05):
+    """cond() polled every step until true or secs passed; what it last returned.  cond may be a coroutine function"""
     t0 = time.monotonic()
     while True:
         r = cond()
         if asyncio.iscoroutine(r): r = await r
         if r or time.monotonic() - t0 >= secs: return r
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(step)
 
 
 async def pair(server, cid, tok, ok, secs=10):
@@ -363,10 +363,109 @@ async def unpaired_switch(env, state):
         proc.terminate(); await server.close()
 
 
+CHECK_QUIET, CHECK_VOICE, CHECK_TAIL = 2.0, 6.0, 2.0      # the capture of stop_checked, looped: s
+
+
+def voice_capture(path):
+    """a quiet room, then a talker that goes on (a 4 Hz envelope on 220 Hz at -30 dBFS), then quiet again"""
+    rnd, out = np.random.default_rng(1), []
+    t = np.arange(int(CHECK_VOICE * 16000)) / 16000
+    env = (0.5 + 0.5 * np.sin(2 * np.pi * 4 * t)) ** 2
+    voice = 32768 * 10 ** (-30 / 20) * 2 / math.sqrt(0.75) * env * np.sin(2 * np.pi * 220 * t)
+    x = np.concatenate([np.zeros(int(CHECK_QUIET * 16000)), voice, np.zeros(int(CHECK_TAIL * 16000))])
+    (x + rnd.uniform(-8, 8, len(x))).round().clip(-32768, 32767).astype("<i2").tofile(path)
+
+
+def cap_pos(pid, path):
+    """where hassmic-host's capture is in the file it loops (bytes), from its descriptor's offset"""
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{fd}") == path:
+                return int(next(l for l in open(f"/proc/{pid}/fdinfo/{fd}") if l.startswith("pos:")).split()[1])
+        except OSError: pass
+    return None
+
+
+async def stop_checked(env, state, mode="checked"):
+    """"<wake word>, stop" is checked before it is acted on (issue #395, main.c stop_keyword, stopcheck.h): the talker
+    going on after it is a request ("Alexa, lauter" was taken for "Alexa, stop" and paused the music), so the music
+    plays on and the run goes to Home Assistant; with the setting stop_check off (mode "off") it pauses at once, as
+    before.  Mode "low": alexa-de-DE's score under its floor (HASSMIC_FAKE_STOP): not acted on, Home Assistant's
+    transcript "Stop." pauses it then.
+    The wake word on the PC is the 0.6 s up to 128 ms before SIGUSR1 (its level the talker's, HASSMIC_FAKE_KEYWORD),
+    the room the half second ending 100 ms before that: SIGUSR1 is sent as the capture is 0.4 to 0.55 s into the
+    talker (the file's offset, cap_pos), so that the word is the talker and the room is quiet"""
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    env = dict(env)
+    if mode == "off": open(os.path.join(state, "config"), "w").write("stop_check=off\n")
+    if mode == "low": env["HASSMIC_FAKE_STOP"] = "0.5 alexa-de-DE"
+    else:
+        cap = os.path.join(state, "voice.raw"); voice_capture(cap)
+        env.update(HASSMIC_CAP=cap, HASSMIC_FAKE_KEYWORD="1")
+    port, http, srv = {"checked": (16983, 16984, 16985), "off": (16986, 16987, 16988), "low": (16989, 16990, 16991)}[mode]
+    proc, log = player(state, port, http, env)
+    loop = asyncio.get_running_loop()
+    cli = APIClient("127.0.0.1", http, None)
+    await cli.connect(login=True); await cli.list_entities_services()
+    va = assistant(cli); await sync(cli)
+    server = server_of(loop, Identity.generate(), "fake-ma", InMemoryServerPairingStore())
+    added = asyncio.Queue()
+    server.add_event_listener(lambda _srv, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    feeder = None
+    try:
+        await server.start_server(port=srv, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{port}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        client = server.get_client(cid)
+        await approve(server, cid)
+        await until(lambda: client.role("player@v1") is not None and client.role("controller@v1") is not None)
+        ctl = []
+        client.group.add_event_listener(lambda g, e: ctl.append(type(e).__name__))
+        client.group.group_role("controller").set_supported_commands([MediaCommand.PLAY, MediaCommand.PAUSE])
+        fmt = AudioFormat(sample_rate=48000, bit_depth=16, channels=2)
+        async def play():
+            stream = client.group.start_stream(); phase = 0
+            while True:
+                k = np.arange(phase, phase + 4800); phase += 4800
+                stream.prepare_audio(np.repeat((8000 * np.sin(2 * np.pi * 440 * k / 48000)).astype("<i2"), 2).tobytes(), fmt)
+                await stream.commit_audio(); await stream.sleep_to_limit_buffer(500_000)
+        feeder = asyncio.create_task(play())
+        await until(lambda: "sendspin: stream start" in log())
+        if mode != "low":                       # the capture 0.4 to 0.55 s into the talker: the block read next is the ring's
+            loop_bytes = int((CHECK_QUIET + CHECK_VOICE + CHECK_TAIL) * 32000)
+            lo, hi = int((CHECK_QUIET + 0.4) * 32000), int((CHECK_QUIET + 0.55) * 32000)
+            check(await until(lambda: lo <= (cap_pos(proc.pid, cap) or 0) % loop_bytes < hi, 3 * (CHECK_QUIET + CHECK_VOICE + CHECK_TAIL), 0.005),
+                  "the capture's place in its file found")
+        va.started.clear(); proc.send_signal(signal.SIGUSR1)          # the wake word over the music
+        await asyncio.wait_for(va.started.wait(), 5)
+        proc.send_signal(signal.SIGHUP)                               # its "stop", as Pryon reports it
+        if mode == "checked":
+            await until(lambda: "stop: the voice went on" in log())
+            await asyncio.sleep(0.5)
+            m = re.search(r"stop: the voice went on past 750 ms: a request, not a stop \(talker (-?\d+) dBFS, room (-?\d+)\)", log())
+            check(m and -36 <= int(m[1]) <= -28 and int(m[2]) < -60 and "ControllerPauseEvent" not in ctl and not va.stopped,
+                  f'"<wake word>, stop" with the talker going on: a request, the music plays on, the run goes on: {m and m[0]}, {ctl}, stops {va.stopped}')
+        elif mode == "off":
+            await until(lambda: "ControllerPauseEvent" in ctl)
+            check("ControllerPauseEvent" in ctl and "stop: the voice" not in log(),
+                  f'stop_check off: the same "stop" pauses the music at once, unchecked: {ctl}')
+        else:
+            await until(lambda: "under 0.70" in log()); await asyncio.sleep(0.5)
+            check("stop: alexa-de-DE scored it 0.50, under 0.70: not acted on, the transcript decides" in log() and "ControllerPauseEvent" not in ctl,
+                  f'alexa-de-DE\'s "stop" scored under its floor: not acted on: {ctl}')
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop."})
+            await until(lambda: "ControllerPauseEvent" in ctl and va.stopped)
+            check("ControllerPauseEvent" in ctl and bool(va.stopped) and "said stop: music paused, run cancelled" in log(),
+                  f'then the transcript "Stop." pauses it, and its run is cancelled: {ctl}, stops {va.stopped}')
+    finally:
+        if feeder: feeder.cancel()
+        proc.terminate(); await server.close()
+
+
 async def stop_music(env, state, quiet=False):
-    """"<wake word>, stop" pauses Sendspin music (issue #51): the keyword's pause waits for its run (issue #395), a bare
-    "stop" transcript pauses and is cancelled, another request goes on to Home Assistant with the music playing, nothing
-    heard pauses as the run ends; the button resumes; without the keyword (microWakeWord) the transcript "stop" pauses.  That with the
+    """"<wake word>, stop" pauses Sendspin music itself (issue #51): its pipeline goes on, a bare "stop" transcript is
+    cancelled, the button resumes; without the keyword (microWakeWord) the transcript "stop" pauses.  That with the
     setting stop_ends_listening off (the default); on (quiet) the same stop also ends the run quietly (main.c stop_word)"""
     open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
     if quiet: open(os.path.join(state, "config"), "w").write("stop_ends_listening=on\n")
@@ -409,89 +508,54 @@ async def stop_music(env, state, quiet=False):
         va.started.clear(); proc.send_signal(signal.SIGUSR1)          # the wake word over the music
         await asyncio.wait_for(va.started.wait(), 5)
         proc.send_signal(signal.SIGHUP)                               # its "stop"
+        await until(lambda: "ControllerPauseEvent" in ctl)
+        check("stop: the voice ended 0 ms after it: said" in log(), 'the "stop" checked first: the voice ended at once (the PC\'s silence)')
+        await asyncio.sleep(0.5)
         if quiet:
-            await until(lambda: "ControllerPauseEvent" in ctl)
-            va.started.clear(); await asyncio.sleep(1.0)
+            va.started.clear(); await asyncio.sleep(0.5)
             check("ControllerPauseEvent" in ctl and va.stopped == [True] and "stop: listening ended" in log() and not va.started.is_set(),
                   f'stop_ends_listening on: "<wake word>, stop" pauses the music and ends its run quietly: {ctl}, stops {va.stopped}')
+            # the check's verdict after Home Assistant's VAD ended the run (a device: up to a second after the keyword):
+            # the run, THINKING now, is the stop's own and still ended quietly
+            await pause()
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await asyncio.sleep(0.3)
+            n = log().count("stop: listening ended")
+            va.started.clear(); va.stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await sync(cli); await asyncio.sleep(0.3)
+            proc.send_signal(signal.SIGHUP)
+            await until(lambda: log().count("stop: listening ended") > n)
+            check(log().count("stop: listening ended") > n and va.stopped == [True],
+                  f'its run already thinking when the "stop" is judged: ended quietly all the same: stops {va.stopped}')
             return
-        # the keyword's pause waits for what the run hears (issue #395: Amazon's models report "stop" behind requests
-        # nobody said it in); a bare "stop" transcript pauses and is cancelled
-        await until(lambda: "stop: the music waits for what its run hears" in log()); await asyncio.sleep(0.5)
-        check("ControllerPauseEvent" not in ctl and not va.stopped, f'"<wake word>, stop": the music waits for the transcript: {ctl}, stops {va.stopped}')
+        check("ControllerPauseEvent" in ctl and not va.stopped, f'"<wake word>, stop" pauses the music, its pipeline goes on: {ctl}, stops {va.stopped}')
+        await pause()
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop."})
-        await until(lambda: va.stopped and "said stop: music paused, run cancelled" in log() and "ControllerPauseEvent" in ctl)
-        check(bool(va.stopped) and "said stop: music paused, run cancelled" in log() and "ControllerPauseEvent" in ctl,
-              f'its transcript "Stop." pauses the music and is cancelled, not answered: {ctl}, stops {va.stopped}')
+        await until(lambda: va.stopped and "said stop: music paused, run cancelled" in log())
+        check(bool(va.stopped) and "said stop: music paused, run cancelled" in log(), f'the transcript "Stop." after it is cancelled, not answered: stops {va.stopped}')
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
-        await pause()
 
         n = len(ctl); proc.send_signal(signal.SIGUSR2)               # the action button
         await until(lambda: "ControllerPlayEvent" in ctl[n:])
         check("ControllerPlayEvent" in ctl[n:], f"the action button resumes what the stop paused: {ctl[n:]}")
 
-        # a request the keyword heard a "stop" in ("Alexa, lauter", issue #395): the transcript goes to Home Assistant,
-        # the music plays on; one with a stop word in it ("stop the timer", "stop, stop") confirms the keyword: paused,
-        # and only a bare one is cancelled
+        # a "stop" the check takes (main.c stop_keyword: the PC's capture is silence, so the voice ended at once) pauses
+        # the music; a transcript after it that says more than "stop" is Home Assistant's
         n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
         await until(lambda: log().count("sendspin: stream start") > n)
-        for text, paused in (("Lauter.", False), ("stop the timer", True), ("Stop, stop.", True), ("Para la música.", True),
-                             ("Mach das Licht aus.", False)):
-            n, w = len(ctl), log().count("stop: the music waits for what its run hears")
-            va.started.clear(); va.stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
-            proc.send_signal(signal.SIGHUP)
-            await until(lambda: log().count("stop: the music waits for what its run hears") > w)
-            said, kept = log().count("said stop"), log().count("without a stop word: the music plays on")
-            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
-            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": text})
-            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await asyncio.sleep(1.0)
-            if paused:
-                check("ControllerPauseEvent" in ctl[n:] and not va.stopped and log().count("said stop") == said,
-                      f'the keyword\'s "stop", then "{text}": paused, the transcript goes to Home Assistant: {ctl[n:]}, stops {va.stopped}')
-                await pause(); n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
-                await until(lambda: log().count("sendspin: stream start") > n)
-            else:
-                check("ControllerPauseEvent" not in ctl[n:] and not va.stopped and log().count("said stop") == said
-                      and log().count("without a stop word: the music plays on") == kept + 1,
-                      f'the keyword\'s "stop", then "{text}": it goes to Home Assistant, the music plays on: {ctl[n:]}, stops {va.stopped}')
-
-        # the keyword's "stop" behind a wake word Home Assistant's check refused: as false as the word, the music plays on
-        n, w = len(ctl), log().count("stop: the music waits for what its run hears")
+        n = len(ctl)
         va.started.clear(); va.stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
         proc.send_signal(signal.SIGHUP)
-        await until(lambda: log().count("stop: the music waits for what its run hears") > w)
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await asyncio.sleep(6.0)
-        check("ControllerPauseEvent" not in ctl[n:] and "stop: its wake word refused, the music plays on" in log(),
-              f'the keyword\'s "stop" behind a refused wake word: the music plays on, also past 5 s: {ctl[n:]}')
-
-        # the keyword's "stop" and a run Home Assistant keeps open (the music keeps its VAD going): paused 5 s after it
-        n, w = len(ctl), log().count("stop: the music waits for what its run hears")
-        va.started.clear(); va.stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
-        proc.send_signal(signal.SIGHUP); t0 = loop.time()
-        await until(lambda: log().count("stop: the music waits for what its run hears") > w)
-        await until(lambda: "ControllerPauseEvent" in ctl[n:], 8); t = loop.time() - t0
-        check("ControllerPauseEvent" in ctl[n:] and 4.5 < t < 6.5 and "no transcript within 5 s of the keyword" in log(),
-              f'the keyword\'s "stop", no transcript: paused {t:.1f} s after it: {ctl[n:]}')
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await pause()
-        n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
-        await until(lambda: log().count("sendspin: stream start") > n)
-
-        # the keyword's "stop" and nothing heard after it (speech to text missed the one word over the music, issue #51):
-        # paused as the run ends
-        n, w = len(ctl), log().count("stop: the music waits for what its run hears")
-        va.started.clear(); va.stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
-        proc.send_signal(signal.SIGHUP)
-        await until(lambda: log().count("stop: the music waits for what its run hears") > w); await asyncio.sleep(0.3)
-        check("ControllerPauseEvent" not in ctl[n:], f"... nothing paused while it listens: {ctl[n:]}")
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "No text recognized"})
-        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         await until(lambda: "ControllerPauseEvent" in ctl[n:])
-        check("ControllerPauseEvent" in ctl[n:] and "stop: music paused, nothing else heard after it" in log(),
-              f'the keyword\'s "stop" and no transcript: paused as the run ends: {ctl[n:]}')
-        await sync(cli); await pause()
+        await pause()
+        said = log().count("said stop")
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "stop the timer"})
+        await sync(cli); await asyncio.sleep(0.5)
+        check("ControllerPauseEvent" in ctl[n:] and not va.stopped and log().count("said stop") == said,
+              f'"<wake word>, stop the timer" over music: paused, the transcript goes to Home Assistant: {ctl[n:]}, stops {va.stopped}')
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
 
         # an engine without the "stop" keyword (microWakeWord): the transcript "stop" pauses and is cancelled
         n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
@@ -732,7 +796,8 @@ async def main():
             lines.append("     the player's log, last lines:\n" + "\n".join("       " + l for l in tail))
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
-             part(lambda env, state: stop_music(env, state, quiet=True)), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_music(env, state, quiet=True)), part(stop_checked),
+             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

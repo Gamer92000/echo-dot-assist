@@ -4084,7 +4084,9 @@ Run in this order. Each step says what it proves.
       fake_ma_sendspin.py part `stop_music` (keyword over music: pause, pipeline open; "Stop." cancelled; button
       resumes; "stop the timer" to HA; "Stop!" without the keyword pauses).  Open (device): Pryon's "stop" over loud
       music on a Dot 2/3 (the issue says it hears it), A2DP with a phone.  Wyoming has no `core_transcript`.
-- [x] The keyword's pause of music waits for its run (2026-12-19, GitHub issue #395: Dot 5, alexa-de-DE, "Alexa,
+- [x] The keyword's pause of music waits for its run (2026-12-19, reverted 2026-12-20 for the check in the next
+      entry: a commenter on the issue, whose speech to text is poor, pointed out that it brought back issue #51; the
+      maintainer agreed that no stop may rest on speech to text) (GitHub issue #395: Dot 5, alexa-de-DE, "Alexa,
       lauter" over Sendspin paused it 4 times in 9 short commands, 1 in 29 wake words over three days; the log had
       `wake: STOP` 0.6 s after `wake: ALEXA`, and the transcript "Lauter.").  The speech corpus, stock Pryon under qemu
       without music (build/corpus-eval/pryon, corpus_eval.py's cached runs): alexa-de-DE's STOP after 58 of 226
@@ -4117,6 +4119,44 @@ Run in this order. Each step says what it proves.
       word plays on, none in 5 s pauses, no text pauses), fake_ha_stop_word.py (two
       Echos with HASSMIC_FAKE_SOURCE: the loser pauses, the winner waits, no transcript pauses, "Lauter." plays on),
       fake_plugins_music.py.  Not tested: the cut within 10 s.  Open (device): the reporter's Dot 5.
+- [x] "<wake word>, stop" checked on the Echo before it is acted on (2026-12-20, issue #395; in place of the hold
+      above).  Pryon's own signals, on the corpus (build/corpus-eval/pryon's runs; kwClassificationScore and
+      kwSampleDetectionIndex from the result JSON; the callback's `end` is that detection index, `begin` the wake
+      word's): every one of the 86 real stops (alexa-de-DE 11, en-US firmware 12, amazon/computer/echo/ziggy ~63) has
+      its last word end within 603 ms of the detection (alexa-de-DE detects before the word's end; the others by 350
+      ms); of alexa-de-DE's 57 false ones in 226 German requests 27 do not (MFA's word times).  Scores: false
+      0.40-0.83, real 0.42 ("Pause"), 0.49, 0.53, 0.71-0.99.  With music (tools/ringmusic.py's drop mixed 10 and 20 dB
+      under the speech, not echo-cancelled: worse than the Echo's own music; pryon_test under qemu): every German real
+      stop still fires (10/10), false ones after 36 and 40 of 236; English 12/12, no false.  Rule in `stopcheck.c`:
+      score >= 0.70 for alexa-de-DE (`stopcheck_floor`; no other model measured to need one), and the voice (20 ms
+      frames within 12 dB of the wake word's rms and 6 dB over the room's half second before it, not vetoed by the DNN
+      VAD) ended by 750 ms after the detection and quiet 300 ms.  Simulated by level alone on the corpus audio (no VAD
+      on the PC; scratch scripts of the issue): quiet, alexa-de-DE acts on 8/15 real (the 7 under the floor go to the
+      transcript) and 3 of 94 false (one German, "spiel Musik"; two Spanish through the German model); en-US 12/12
+      real, 1 of 3 false ("set a timer for five minutes"); the other models all real ones.  Music -10/-20 dB: German
+      real over the floor 7/7 both, false acted 3 of 236 each (aus, wie spät ist es, spiel Musik, Rollläden runter);
+      English 12/12.  Without the room's term music 10 dB under the voice held 5 of 10 German real ones for a request
+      going on.  main.c: `on_wake` -> `stop_keyword` (score from `wake_kw_score`, wake_pryon.c `pryon_score`), the check
+      in the capture thread after `ring_put` (`stop_check_feed`), `stop_word` on yes; a ring here, `-w remote` (no
+      ring) and the setting `stop_check` off act at once.  The cost: a real stop acts 0.3 to 1 s after the detection
+      (music ducked meanwhile, a reply already cut); "<wake word>, stop the timer" without a ring is a request (no
+      pause); alexa-de-DE's unsure real stops (3 of 10) rest on the transcript as before #51's fix.  Tests: `make
+      unit-stopcheck`; fake_ma_sendspin.py `stop_checked` (a talker going on, placed by the capture file's offset
+      from /proc fdinfo: not paused, run on; `stop_check=off`: paused at once; `HASSMIC_FAKE_STOP="0.5 alexa-de-DE"`:
+      not acted on, "Stop." pauses), `stop_music` and every SIGHUP test (silence: said).  Reviewed (fresh agent):
+      the verdict now comes after Home Assistant's VAD may have ended the run, so (1) a verdict whose wake word or
+      "stop" the transcript already acted on is dropped (`stopchk_gen`: bumped by `on_wake` and `core_transcript`'s
+      stops and hang-ups; else a "stop" that cut a reply, cancelled by its transcript, paused the music after it on an
+      IDLE Echo), (2) `stop_word` drops a THINKING run its own wake word opened (`own`: run_began >= heard_ms) as it
+      drops a listening one.  Second review: `own` also for stop_ends_listening's quiet end and for telling another
+      Echo's ring (`stop_is_here(own)`: its THINKING is no reason to keep the "stop" here), the generation bumped in
+      `on_wake`'s locked block and compared under core_lock before and after the hang-up (`stop_stale`), a ringing
+      call (Drop In, phone, plugin) declined at once as before (`call_was == CALL_RINGING`).  Test:
+      fake_ma_sendspin.py's quiet part, the run THINKING before the verdict (fails without `own`).  Not changed: `stop_word` runs on the capture thread there (as `trigger` does in
+      rounds; a slow `music_stop` or hang-up can cost micAsr blocks), and the PC's tests reach the verdict within
+      the round (talker unknown: 300 ms) where a device comes after it.  Open (device): the reporter's Dot 5 with
+      music; the DNN VAD's veto over the Echo's own music, not measured with this rule; loud music before the wake
+      word lifts the room's level and the check passes a "lauter" by level (fails open: only the score floor left).
 - [x] An Echo's own sound taken out of its arbitration score (2026-12-19, issue #395, the maintainer's wish: no
       priority, no per-unit measuring).  The Echo that plays music often lost the round (its echo canceller's residue
       is most of a quiet room's "ambient"), and only it can tell the keyword's false "stop" from its transcript.

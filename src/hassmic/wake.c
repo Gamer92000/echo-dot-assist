@@ -60,3 +60,9 @@ int wake_afe_times(long *start, long *end)
     int s = atomic_load(&last_slot);
     return cur[s] ? cur[s]->afe_times(s, start, end) : 0;
 }
+
+int wake_kw_score(int slot, float *score)
+{
+    const struct wake_engine *e = slot >= 0 && slot < WAKE_SLOTS ? cur[slot] : NULL;
+    return e && e->score ? e->score(slot, score) : 0;
+}

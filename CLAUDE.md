@@ -651,10 +651,14 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   link loss or a restart ("reconnecting", issue #324: `state/bt_sources`, setting `bluetooth_reconnect`, reasons
   0x13-0x15 or profiles closed first = left; phones first, backoff to 5 min, 12 h; a source that configures no stream
   within 12 s configured by us as AVDTP initiator, SBC). Only one music source plays at a time (newest wins). "<wake word>, stop" pauses it when nothing else was
-  stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.  The
-  keyword's pause waits for its wake word's run (`stop_held`, `word_round`, issue #395: Amazon's models report "stop"
-  after a quarter of German commands): a stop word in the transcript (`said_any`), none, or 5 s pause it, a request
-  without one plays on, a round lost pauses at once.
+  stopped (`stop_word`, a bare "stop" transcript in `core_transcript`; issue #51), the action button resumes.
+  The keyword is checked first (`stop_keyword`, `stopcheck.c`, issue #395; setting `stop_check`, on, page only): its
+  score (`wake_kw_score`, Pryon's kwClassificationScore) under the model's floor (`stopcheck_floor`: alexa-de-DE 0.70)
+  is left to the transcript; else the capture thread (`stop_check_feed`) follows the voice from Pryon's detection, 20
+  ms frames within 12 dB of the wake word's level, 6 dB over the room before it, not vetoed by the DNN VAD: ended
+  within 750 ms and quiet 300 ms = `stop_word`, going on = a request.  Never speech to text (the commenter's point,
+  issue #395); a ring here, `-w remote` and the setting off act at once.  PC: SIGHUP, `HASSMIC_FAKE_STOP="<score>
+  <model id>"`.
   Ducked (`duck.c` `duck_active()`, issue #165): our own run, our own round from the wake word on, or another member
   answering a wake word we claimed too (its 2-byte `T_MSG` "on" every 2 s / "off" to every member, `arb_tell(NULL)`,
   `hooks->message` `all`: never Drop In's; sent only for runs a won round started, bridged over a follow-up's restart,

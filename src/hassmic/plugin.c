@@ -4956,4 +4956,4 @@ static void wp_close(int slot) { wp_tell(slot, 1); }
 static void wp_property(const char *name, int value) { (void)name; (void)value; }      /* Pryon's threshold hints: no plugin has them */
 static int  wp_afe_times(int slot, long *start, long *end) { (void)slot; (void)start; (void)end; return 0; }    /* nor the front end's marks: the core's own SNR score */
 
-const struct wake_engine wake_plugin = { wp_open, wp_feed, wp_reset, wp_property, wp_close, wp_afe_times };
+const struct wake_engine wake_plugin = { wp_open, wp_feed, wp_reset, wp_property, wp_close, wp_afe_times, NULL };
