@@ -2409,9 +2409,8 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
          * the abort reaches the new handlers, which end the same run there; one past its VAD end is told nothing (the
          * command was heard: Home Assistant carries it out and ends its run itself).  Either way what Home Assistant
          * still sends for it is dropped (cancelled: until the next run's RUN_START), a reply not begun too (one that plays
-         * goes on, as before).  One request lost,
-         * not two.  With no run open nothing goes out and nothing is dropped: an idle unsubscribe leaves the next run's
-         * events alone (they need not open with a RUN_START) */
+         * goes on, as before).  One request lost, not two.  With no run open nothing goes out and nothing is dropped:
+         * an idle unsubscribe leaves the next run's events alone (they need not open with a RUN_START) */
         if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; core_link(1, 0); if (open) cancelled = 1; }
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
