@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — A request no longer hangs when Home Assistant's wake word check goes away
+
+- **When Home Assistant's Voice support app stops, the next request ends at once instead of hanging** (issue #370).
+  With Home Assistant 2026.12's wake word check, Home Assistant changes how it talks to the Echo when the app goes
+  away, in the middle of the request you are making. The Echo ended that request on its own side without telling Home
+  Assistant: the ring showed listening for half a minute, and the request after it was lost as well. Now Home
+  Assistant is told, the one request in progress ends quietly, and the next one works. Thanks to the reporter for
+  finding it and trying the wake word check on a real Echo.
+
 ## 2026-12-20 — Streamed replies playing twice
 
 - **The Echo no longer repeats a streamed reply just because Home Assistant finishes the request late** (issue

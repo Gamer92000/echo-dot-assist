@@ -1623,7 +1623,20 @@ Run in this order. Each step says what it proves.
       (`default_pipeline.py` `_speech_to_text_stream` `run`); 800 ms of zeros at the engine's end, which lies 250 ms
       before to 450 ms after the word's, would cut the word in two for the app. Without the app's verdict (2 s, or the
       app gone) HA skips our length: STT may hear the word's last sound. `fake_ha_esphome.py`: 580 ms told, the replay
-      alone (24256 bytes) ahead of the first live block. Not yet tried against the app itself
+      alone (24256 bytes) ahead of the first live block. Not yet tried against the app itself.
+      2026-12-20, issue #370 (Home Assistant 2026.12.2 with its labs preview, an app speaking the Voice support
+      protocol that lists `alexa`; the PC build, then an Echo 2): a run with Home Assistant subscribed works (the
+      app's verdict taken, the command ended by its `stt-vad-end`; "Alexa", 1.5 s, the command: not ended in the
+      pause; "Alexa" alone: a quiet end at HA's 15 s).  The fault found there: with the app gone Home Assistant
+      unsubscribes and subscribes again in one go, 2 ms into a run (core#198179); `SUBSCRIBE_VA` set `va_fd` -1 before
+      `core_link(1, 0)`, so the run's `stop()` went nowhere, and with `cancelled` 0 HA's events of it set LISTENING (31 s,
+      no stream) and its RUN_END ended the next run: two requests lost.  Now `core_link(1, 0)` runs while `va_fd` is
+      still the client's (the abort reaches the new subscription's handlers, the same entity's run) and `cancelled = 1`
+      where a run was open (`core_run_open`: past IDLE or streaming; an idle unsubscribe marks nothing, or a next run's
+      events would wait for a RUN_START).  One request lost, not two.  Not taken: keeping the run through an unsubscribe
+      that a subscribe follows at once (no request lost; needs a deadline the blocking readers do not have, and rests
+      on HA keeping the run on the entity).  `fake_ha_esphome_buttons.py`: the abort told, the run's STT_START and its
+      RUN_END after the next start dropped, the next run ended by its own events
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on

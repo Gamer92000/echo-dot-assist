@@ -108,6 +108,7 @@ extern int core_duplex;
 
 /* lock held */
 enum state core_state(void);
+int core_run_open(void);                        /* a run is open: past IDLE, or the mic streams to one (-w remote's wake word run) */
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
 void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */

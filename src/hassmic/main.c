@@ -497,6 +497,7 @@ static void led_for(enum state from, enum state to)
 /* ---------------------------------------------------------------- state (call with lock held) */
 
 enum state core_state(void) { return state; }
+int core_run_open(void) { return state != IDLE || atomic_load(&streaming); }
 
 void core_set_state(enum state s)
 {

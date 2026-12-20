@@ -2401,10 +2401,21 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (!sub && va_fd != reply_fd) break;
         LOGT(LOG_NETWORK, "voice assistant: %s%s\n", sub ? "subscribed" : "unsubscribed",
                 sub && (flags & SUB_WAKE_WORD_AUDIO) ? ", with the wake word's audio" : "");
+        /* An unsubscribe ends a run that is open, and Home Assistant is told while it is still the subscriber: core_link's
+         * stop() goes out before va_fd lets go.  Home Assistant 2026.12 unsubscribes and subscribes again in one go when
+         * the wake word's audio is no longer wanted (its Voice Support app went away: core#198179), and that run is the
+         * entity's, not the subscription's: told nothing, it waited for audio, and what it still sent for the run set the
+         * Echo listening with no stream (31 s) and ended the next run (issue #370).  A run that streams is aborted, and
+         * the abort reaches the new handlers, which end the same run there; one past its VAD end is told nothing (the
+         * command was heard: Home Assistant carries it out and ends its run itself).  Either way what Home Assistant
+         * still sends for it is dropped (cancelled: until the next run's RUN_START), a reply not begun too (one that plays
+         * goes on, as before).  One request lost,
+         * not two.  With no run open nothing goes out and nothing is dropped: an idle unsubscribe leaves the next run's
+         * events alone (they need not open with a RUN_START) */
+        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; core_link(1, 0); if (open) cancelled = 1; }
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
-        if (!sub) tts_expected = tts_streamed = 0;
-        core_link(1, sub);
+        if (sub) core_link(1, 1);
     } break;
     case VA_RESPONSE:
         while (pb_next(&p, end, &f)) if (f.field == 2 && f.v) { fprintf(stderr, "pipeline refused\n"); core_error(); }

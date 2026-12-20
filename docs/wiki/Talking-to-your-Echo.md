@@ -138,6 +138,9 @@ and gets your command as usual.
   Assistant had already picked another device, often one in another room.
 - If Home Assistant does not accept the word, the Echo stops quietly, as when nothing was said. The "Wake word"
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
+- If the Voice support app stops while you are speaking, Home Assistant stops asking for the wake word's audio, and
+  the request you are making ends quietly; say it again. Until 20 December 2026 the ring showed listening for half a
+  minute instead, and the next request was lost too.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for
   example) hears the wake word too.
 - With **Requests and wake words in detail** on, the log says `wake: Home Assistant told the first 580 ms are the
