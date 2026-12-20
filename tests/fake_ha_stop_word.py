@@ -4,17 +4,14 @@
 Home Assistant's late STT_START opens nothing, and a "stop" during the round that ended something (a ring, a THINKING
 run) keeps the winner from opening one.  Setting stop_ends_listening (off by default): off, a "stop" out of
 silence leaves its run to Home Assistant; on, it ends listening quietly, or keeps the round's winner from starting,
-also when the Echo was listening already; a "stop" 4.5 s after the wake word is not that wake word's.  With music
-(issue #395) the keyword's pause waits for its wake word: a round lost pauses, a run decides by its transcript."""
+also when the Echo was listening already; a "stop" 4.5 s after the wake word is not that wake word's."""
 import asyncio, os
 from aioesphomeapi import VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
 from arbecho import Echo, HA, check, until, start, run
 
 key = os.urandom(32)
 a, b = Echo("Echo Kitchen", 16971, 500, net=(2, key)), Echo("Echo Hall", 16972, 900, net=(2, key))
-for e in (a, b):
-    e.env["HASSMIC_ARB_RIVALS"] = "0"               # each hears alone here: the other is waited for all the same
-    e.env["HASSMIC_FAKE_SOURCE"] = os.path.join(e.state, "music")     # main.c's stand-in music source: "play" plays
+for e in (a, b): e.env["HASSMIC_ARB_RIVALS"] = "0"     # each hears alone here: the other is waited for all the same
 
 
 async def main():
@@ -69,32 +66,6 @@ async def main():
     await woke(a); a.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await asyncio.sleep(0.5)
     na, sa = len(a.starts), len(a.stops); await in_round(a)
     check(len(a.starts) == na and aborts(a, sa) == [True], f"off: thinking, \"<wake word>, stop\" during the round: cancelled, none listens anew (stops {aborts(a, sa)})")
-
-    # music on both, "<wake word>, stop" heard by both, the "stop" during the round (issue #395: Amazon's models report
-    # "stop" behind requests nobody said it in, so the keyword's pause waits for its wake word's run): the kitchen loses
-    # the round, nothing of its wake word listens there, paused then; the hall's run listens, the music waits for it
-    music = lambda e: open(os.path.join(e.state, "music")).read().strip()
-    async def play(*es):
-        n = [e.text().count("fake source: plays") for e in es]
-        for e in es: open(os.path.join(e.state, "music"), "w").write("play\n")
-        check(await until(lambda: all(e.text().count("fake source: plays") > k for e, k in zip(es, n)), 2), "  music plays")
-    await asyncio.sleep(1.5); await play(a, b)
-    nb = len(b.starts); await in_round(a, b)
-    check(len(b.starts) == nb + 1 and music(a) == "stopped" and music(b) == "play",
-          f"off: music, both heard \"<wake word>, stop\": the kitchen (round lost) paused, the hall's run listens and its music waits ({music(a)}/{music(b)})")
-    # nothing heard in that run (speech to text missed the word over the music, issue #51): the keyword stands
-    b.end_pipeline(); check(await until(lambda: music(b) == "stopped", 2) and "stop: music paused, nothing else heard after it" in b.text(),
-                            f"off: ... no transcript, the run over: the hall's music paused too ({music(b)})")
-    # the hall's run hears a request ("Alexa, lauter"): the keyword was false, the music plays on
-    await asyncio.sleep(1.5); await play(b)
-    nb = len(b.starts); await in_round(b)
-    check(len(b.starts) == nb + 1 and music(b) == "play", f"off: music, the hall alone: its run listens, the music waits ({music(b)})")
-    b.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None); b.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Lauter."})
-    await asyncio.sleep(0.5); b.end_pipeline(); await asyncio.sleep(0.5)
-    check(music(b) == "play" and "stop: Home Assistant heard a request, not a bare stop: the music plays on" in b.text(),
-          f"off: ... its transcript \"Lauter.\": the music plays on ({music(b)})")
-    for e in (a, b): open(os.path.join(e.state, "music"), "w").write("\n")
-    await asyncio.sleep(0.5)
 
     for e in (a, b): e.page.set(stop_ends_listening="on")
     await asyncio.sleep(1.5)                        # the kitchen's last claim no longer counts for the hall's next round

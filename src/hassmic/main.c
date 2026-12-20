@@ -497,7 +497,6 @@ static void led_for(enum state from, enum state to)
 
 enum state core_state(void) { return state; }
 
-static void stop_held_end(const char *why);
 void core_set_state(enum state s)
 {
     if (s == state) return;
@@ -510,7 +509,6 @@ void core_set_state(enum state s)
     if (state == IDLE) screen_words(SCREEN_WORDS_RUN, NULL);
     else if (s == IDLE) screen_words(SCREEN_WORDS_IDLE, NULL);
     state = s; state_since = time(NULL);
-    if (s == IDLE) stop_held_end("nothing else heard after it");          /* no transcript took it (issue #395) */
     atomic_store(&busy, s != IDLE);
     tell_plugins();                     /* `state` plugins hear it (plugin.c STATE): never what was said */
     /* the Echos that heard it too duck while we answer (duck.c); HA's media is no answer, a radio would hold them down */
@@ -1885,30 +1883,6 @@ static void quiet_cancel(void)
  * wake word, and a round adds at most 1 s */
 static int stop_heard(void) { return heard_ms && stop_ms >= heard_ms && stop_ms - heard_ms < 4000; }
 
-/* The keyword's "stop" to music, held until its wake word's run says what was meant (issue #395).  Amazon's models
- * report "stop" behind wake words nobody said it after: on the speech corpus (tools/wakealign/corpus_eval.py, stock
- * Pryon under qemu, no music) alexa-de-DE's STOP came after 58 of 226 German requests ("Alexa, aus", "Alexa, lauter"),
- * the firmware's en-US model's after 3 of 327; the false ones scored 0.40-0.83 against alexa-de-DE's threshold 0.4,
- * the ten real "Alexa, stopp" 0.49-0.99: no score parts them.  Nor does where the keyword is placed: its begin and
- * end are those of the wake word in front of it (the result's kwSampleStartIndex/kwSampleEndIndex), the true ones as
- * much as the false (9 of the 10 began before ALEXA's end).  Without music such a "stop" ends nothing and was never
- * seen; with music it paused it, "Alexa, lauter" included.  So while the wake word's run listens, or its round runs
- * here, the pause waits: the transcript is a stop word: paused there (core_transcript), as without the keyword; it is
- * a request: the keyword was false, the music plays on; nothing heard (the wake word alone, no transcript, an error),
- * or no run of it listens after all (the round lost, nothing started): the keyword stands, paused then (issue #51's
- * reason for the keyword: speech to text missed the one short word over music) */
-static int stop_held;                               /* under lock: such a "stop" waits for its run */
-static int word_round;                              /* under lock: a wake word's round runs here, no trigger yet */
-
-/* Lock held.  The held "stop" stands: its wake word has no run (left) to say otherwise */
-static int music_stop(void);
-static void stop_held_end(const char *why)
-{
-    if (!stop_held) return;
-    stop_held = 0;
-    if (atomic_load(&music_on) && music_stop()) LOGT(LOG_REQUESTS, "stop: music paused, %s\n", why);
-}
-
 /* Lock held.  That wake word starts nothing (trigger: its "stop" came during the arbitration round, before any run).
  * What stop_word's "pipeline dropped" does to a run that started: a "stop" that ended what the wake word cut drops
  * that wake word's run, started or not.  Without this a ring stopped during the round was followed by a run that
@@ -1986,10 +1960,6 @@ static void trigger(int touch, uint64_t from)
         atomic_store(&flush_playback, 1);   /* playback thread drops TTS up to audio-stop, then we restart */
     }
     wake_ring_clear();                              /* a trigger may have stopped or cancelled instead of listening */
-    if (!touch) {
-        word_round = 0;
-        if (state != LISTENING) stop_held_end("no run of its wake word listens");     /* its round won, nothing started */
-    }
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -2023,12 +1993,9 @@ static int stop_is_here(int run)
  * as "<wake word>, stop", the wake word has already cut the reply and opened a new pipeline by the time "stop" is
  * recognised: that pipeline is dropped again.  Only then: "<wake word>, stop the music" out of silence is a command for
  * Home Assistant, not for us.
- * Music (issue #51) is paused on the keyword rather than left to speech to text alone, which often misses the one short
- * word over it (three tries in a row on a Dot 2).  While the wake word's run listens (or its round runs here) the pause
- * waits for what that run hears (stop_held, issue #395: the keyword also comes after requests without it): a bare
- * "stop" transcript pauses (core_transcript), another request leaves the music playing, nothing heard pauses at the
- * run's end.  Its pipeline goes on, so "<wake word>, stop the timer" still reaches Home Assistant; nothing said after
- * it ends quietly (core_no_speech), and a bare "stop" is cancelled (core_transcript).
+ * Music (issue #51) is paused here rather than left to speech to text, which often misses the one short word over it
+ * (three tries in a row on a Dot 2).  Its pipeline goes on, so "<wake word>, stop the timer" still reaches Home
+ * Assistant; nothing said after it ends quietly (core_no_speech), and a bare "stop" is cancelled (core_transcript).
  * With stop_ends_listening (off by default) "<wake word>, stop" means "be quiet": after all of the above it also ends
  * the run that is listening, quietly, as the button does (stop_heard: also one this wake word just opened out of
  * silence), and keeps the round's winner from opening one (trigger).  An Echo that woke by mistake listens for up to
@@ -2072,12 +2039,7 @@ static void stop_word(void)
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; core_pipeline_finish(); quiet_abort = 1; }
     } else {
         int quiet = state == LISTENING && stop_ends && stop_heard() && connected && proto->cancel;
-        /* its run (or its round) still to say whether "stop" was said (stop_held): Home Assistant's transcript reaches
-         * core_transcript over ESPHome only (proto->cancel) */
-        int hold = !ended && !quiet && atomic_load(&music_on) && stop_heard() && connected && proto->cancel
-                   && (state == LISTENING || (state == IDLE && word_round));
-        if (hold) { stop_held = 1; LOGT(LOG_REQUESTS, "stop: the music waits for what its %s\n", state == IDLE ? "round and run say" : "run hears"); }
-        else if (!ended && atomic_load(&music_on) && music_stop()) { paused = 1; LOGT(LOG_REQUESTS, "stop: music paused%s\n", quiet ? "" : ", the pipeline goes on"); }
+        if (!ended && atomic_load(&music_on) && music_stop()) { paused = 1; LOGT(LOG_REQUESTS, "stop: music paused%s\n", quiet ? "" : ", the pipeline goes on"); }
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             LOGT(LOG_REQUESTS, "stop: listening ended\n");
             wake_sound_drop();
@@ -2791,7 +2753,6 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
     if (!arb_running()) { afe_beam(simulated); trigger(0, end); return; }
     if (arb_due || score_due) return;               /* the same wake word once more while its round runs */
     pthread_mutex_lock(&core_lock);
-    word_round = 1;                                 /* until trigger, or the round lost (capture thread) */
     int alarm = atomic_load(&alarm_on), can = alarm || (connected && satellite_running && !core_muted()), prio = alarm || state != IDLE ? 2 : 0;
     if (can && error_shows() && settings_on("arbitration_ring") && arb_rounds()) {
         /* 500 ms for the front end, up to 1000 ms for claims, with time for the next capture block. */
@@ -3413,10 +3374,6 @@ int core_transcript(const char *text)
         }
     }
     int hit = said(w, stops, sizeof stops / sizeof *stops);
-    if (stop_held && w[0]) {                        /* the keyword's held "stop": this says what it was (issue #395) */
-        stop_held = 0;
-        if (!hit) LOGT(LOG_REQUESTS, "stop: Home Assistant heard a request, not a bare stop: the music plays on\n");
-    }
     if (atomic_load(&alarm_on)) {
         if (!hit && !(timer_stop_any && w[0])) return 0;
         core_alarm_stop(hit ? "said stop" : "a request during the ring");
@@ -4861,8 +4818,6 @@ static void *capture_thread(void *arg)
                 pthread_mutex_lock(&core_lock);
                 wakeclip_outcome(arb_from, "answered_elsewhere");     /* the round's word: no run of its own */
                 wake_told("answered_elsewhere");
-                word_round = 0;
-                if (state != LISTENING) stop_held_end("its wake word answered elsewhere");
                 pthread_mutex_unlock(&core_lock);
             }
         }
