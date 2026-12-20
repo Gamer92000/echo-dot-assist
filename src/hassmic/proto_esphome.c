@@ -1963,7 +1963,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
          * nothing went wrong (a false wake), so no error ring; its RUN_END is dropped.  The "Wake word" event says so with
          * a type of its own: "no_speech" is something else (the word taken, nothing said after it) */
         LOGT(LOG_REQUESTS, "pipeline: Home Assistant did not take the wake word\n");
-        tts_expected = 0; wake_result("rejected"); core_stop_drop(); core_pipeline_finish(); error_ended = 1; break;
+        tts_expected = 0; wake_result("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
