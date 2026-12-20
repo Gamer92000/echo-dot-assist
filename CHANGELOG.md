@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — Pair phones from the Echo's settings page
+
+- In **Music & Bluetooth**, start or stop Bluetooth pairing directly in the browser, without Home Assistant.
+  The existing two-minute pairing window and restrictions still apply, and the page shows whether pairing is active.
+
 ## 2026-12-20 — Streamed replies playing twice
 
 - **The Echo no longer repeats a streamed reply just because Home Assistant finishes the request late** (issue

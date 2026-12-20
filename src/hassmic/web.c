@@ -66,6 +66,7 @@
 #include "hash.h"
 #include "improv.h"
 #include "a2dp.h"
+#include "ble.h"
 #include "mww.h"
 #include "plugin.h"
 #include "plugmsg.h"
@@ -1460,6 +1461,7 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     n = app(o, n, cap, "{\"device\":");
     n += hello_json(o + n, cap - n, 0);
     pthread_mutex_lock(&core_lock);
+    n = app(o, n, cap, ",\"bluetooth_pairing\":%s", a2dp_pairing() ? "true" : "false");
     /* volume: the main one, for the page's Volume card to say what each kind of audio plays at now */
     /* log_left: seconds until the log's detail goes off again (settings.c, issue #363), -1 none on, -2 once the clock is set */
     n = app(o, n, cap, ",\"ha\":%s,\"volume\":%d,\"kiosk_app\":%s,\"log_left\":%ld,\"settings\":[", core_ha_linked() ? "true" : "false", core_volume(), kiosk_app() ? "true" : "false", settings_log_left());
@@ -4112,6 +4114,22 @@ static void handle(int fd)
         snprintf(o, sizeof o, "{\"applied\":%d,\"errors\":\"%s\",\"github_unreachable\":\"%s\"}", applied, ej, wj);
         fprintf(stderr, "web: %d setting%s changed%s%s", applied, applied == 1 ? "" : "s", err[0] ? ", refused: " : "\n", err);
         respond_sjson(fd, &r, 200, o);
+    }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/bluetooth/pairing")) {
+        /* Same bounded pairing window as ESPHome's switch, including under Wyoming.
+         * Pairing is transient: neither a setting nor part of the settings export. */
+        int on = r.body && r.blen == 2 && !memcmp(r.body, "on", 2);
+        int off = r.body && r.blen == 3 && !memcmp(r.body, "off", 3);
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        if (!on && !off) respond_sjson(fd, &r, 400, "{\"error\":\"say on or off\"}");
+        else {
+            pthread_mutex_lock(&core_lock);
+            int allowed = !on || (ble_present() && settings_on("bluetooth_audio"));
+            if (allowed) a2dp_pair(on);
+            pthread_mutex_unlock(&core_lock);
+            if (!allowed) respond_sjson(fd, &r, 409, "{\"error\":\"Bluetooth audio from phones is not enabled or available\"}");
+            else respond_sjson(fd, &r, 200, "{\"ok\":true}");       /* queued: read the actual state separately */
+        }
     }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/identify")) {
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
