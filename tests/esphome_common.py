@@ -8,6 +8,7 @@ One file was 90 s of mostly waiting; split, tests/run.py runs the parts at once.
     run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT))"""
 import asyncio, io, math, os, signal, socket, struct, subprocess, sys, tempfile, threading, time, types, wave
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from aioesphomeapi import APIClient, MediaPlayerInfo
 
@@ -30,17 +31,22 @@ def wav_bytes(rate, seconds):
 
 
 late_asked, late_done = threading.Event(), threading.Event()
+stall_go = threading.Event()                          # /stall.wav: hold back the last quarter second
+fetches = Counter()                                   # by path, including failed attempts
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        fetches[self.path] += 1
         if self.path.startswith("/moved"):            # Home Assistant behind a proxy that redirects
             self.send_response(302); self.send_header("Location", "/a.wav"); self.send_header("Content-Length", "0"); self.end_headers(); return
         if "slow" in self.path:                         # TTS still rendering: not even a status line for a while
             time.sleep(1.5)
-        if "missing" in self.path:                      # and then none (a TTS engine that failed, a file gone)
+        first = "once" in self.path and fetches[self.path] == 1
+        if "missing" in self.path and ("once" not in self.path or first):    # a failed TTS engine or a file gone
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
-        body = wav_bytes(48000, 3.0 if "s=3" in self.path else 0.5)
+        seconds = 3 if "s=3" in self.path else 6 if "s=6" in self.path else 0.5
+        body = wav_bytes(48000, 0 if first and "empty" in self.path else seconds)
         if self.path.endswith(".mp3"):                  # what Home Assistant sends for a TTS announcement before any pipeline ran
             # 1 s of 440 Hz, 24 kHz mono: ffmpeg -bitexact -f lavfi -i sine=frequency=440:duration=1 -ar 24000 -ac 1
             # -map_metadata -1 -f mp3 (kept as a file: ffmpeg was most of CI's package install)
@@ -48,7 +54,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.end_headers()   # no length: like a transcoding proxy
         if "late" in self.path:                         # streamed TTS while the LLM still works: the audio comes later
             late_asked.set(); self.wfile.flush(); time.sleep(3)
-        try: self.wfile.write(body)
+        try:
+            if "stall" in self.path and not stall_go.is_set():    # a slow tool call after the first words: the rest waits
+                cut = len(body) - 24000; self.wfile.write(body[:cut]); self.wfile.flush(); stall_go.wait(30); body = body[cut:]
+            self.wfile.write(body)
         except OSError: pass                            # the Echo hung up
         finally:
             if "late" in self.path: late_done.set()

@@ -1803,7 +1803,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (tests/unit/http_test.py: Python's servers, TLS 1.3 and 1.2 alone, certificates, bodies, redirects, times).
 - **Media over HTTPS** (`https.c`, issue #30): `proto_esphome.c` `http_get` hands `https://` to `https_open`, which
   runs http.c in a thread writing the body into a socketpair: the decoders and the cancel's `shutdown()` work as on a
-  plain fetch.  Setting `https_verify` (default on; off takes any
+  plain fetch.  A failed transfer leaves a byte unread at the thread's end (ECONNRESET after the buffered body).
+  Both wait `media_wait_s()` for data, 15 s (`HASSMIC_MEDIA_WAIT` for tests).  Setting `https_verify` (default on; off takes any
   certificate).  HA with `ssl_certificate` hands out its external URL only (`get_url`: prefer external, no IP), so
   that name must resolve and be reachable from the LAN.  `HASSMIC_CA_FILE` for tests.
 - **Light ring** (`ring.c`, `ring.h`, issue #26): HA's light "Light ring" and the listening ring turned towards the

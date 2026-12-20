@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — Streamed replies playing twice
+
+- **The Echo no longer repeats a streamed reply just because Home Assistant finishes the request late** (issue
+  #400). The Echo can start speaking while the voice assistant is still working. If the reply had already finished or
+  you had stopped it, the Echo could start it again from the beginning. A reply cut short by a lost connection or a
+  long pause in the download can still start over.
+
 ## 2026-12-20 — "Alexa, stop" is checked on the Echo, not by speech-to-text
 
 - **"Alexa, stop" pauses music again without speech-to-text, and "Alexa, lauter" still does not** (issue #395). The fix of

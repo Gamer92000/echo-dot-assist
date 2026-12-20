@@ -76,6 +76,7 @@ Lines marked *(detail)* are written only while that part's detail is on (above).
 | `wake: the word ends -180 ms from Pryon's end ...` *(detail: Requests)* | where the request started after the wake word ([why](Wake-word-end.md)) |
 | `arbitration: a0dbbafe heard it, score 1791, +233 ms` *(detail: Arbitration)* | another Echo heard the same wake word, and how late its claim came ([Several Echos](Several-Echos.md#how-long-they-wait)) |
 | `net: cannot resolve ...`, `net: cannot connect to ...` | the Echo could not fetch a reply, announcement or media: [No sound from replies](Music-and-volume.md#no-sound-from-replies-announcements-or-media) |
+| `media: ... nothing came for 15 s` | a reply, announcement or media stopped coming in the middle: [A reply plays twice](Music-and-volume.md#a-reply-plays-twice-or-starts-over) |
 | `... does not check out` | an `https://` certificate was refused: [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | `encryption: key change refused (plaintext connection ...)` | Home Assistant is too old to give the key: [the encryption key](Home-Assistant-connection.md#home-assistant-could-not-give-this-echo-its-encryption-key) |
 | `== update ...` | root at work on an update, `== update rejected: ...` one it refused ([Updates](Updates.md)) |

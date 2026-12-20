@@ -9,7 +9,7 @@ from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, Me
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, stall_go, fetches
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
 TLS12_PORT = 16968
@@ -305,19 +305,99 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
     await sync(cli)
 
-    # streaming TTS: URL arrives with RUN_START, playback may begin at INTENT_PROGRESS, long before TTS_END
-    before = os.path.getsize(play); finished.clear(); started.clear()
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": f"http://127.0.0.1:{HTTP_PORT}/stream.wav"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+    # Streaming TTS: the URL comes at RUN_START, the fetch at INTENT_PROGRESS
+    http, https = f"http://127.0.0.1:{HTTP_PORT}", f"https://127.0.0.1:{HTTPS_PORT}"
+
+    def player_states(n): return [int(s.state) for s in states[n:] if isinstance(s, MediaPlayerEntityState)]
+
+    async def idle(n):
+        check(await until(lambda: player_states(n)[-2:] == [2, 1], 10), "media player went from playing to idle")
+
+    async def stream(url, busy=False):
+        before = os.path.getsize(play); finished.clear(); started.clear(); fetches.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5); started.clear()
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": url})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+        n = len(states)
+        if busy:
+            cli.media_player_command(mp[0].key, media_url=http + "/long.wav?s=3")
+            await until(lambda: os.path.getsize(play) > before)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+        return before, n
+
+    def tts_end(url, follow=False):
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": url})
+        if not follow: cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+
+    url = http + "/stream.wav"
+    before, _ = await stream(url)
     await until(lambda: os.path.getsize(play) > before, 3)
     early = os.path.getsize(play) - before
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/stream.wav"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    tts_end(url)
     await until(lambda: os.path.getsize(play) - before >= 48000 and finished)
     check(early > 0 and os.path.getsize(play) - before == 48000 and finished == [True],
           f"streaming reply starts at INTENT_PROGRESS and plays once: early={early}, total={os.path.getsize(play) - before}, finished={finished}")
+
+    # The same URL again in a new run, a stop, a follow-up (the old RUN_END omitted: it would end the follow-up).
+    # A second fetch would report PLAYING as TTS_END is handled, before sync returns
+    for how in ("finish", "stop", "HTTPS follow-up"):
+        follow = how == "HTTPS follow-up"
+        path = "/long.wav?s=3" if how == "stop" else "/stream.wav"
+        url = (https if follow else http) + path
+        before, _ = await stream(url)
+        if how == "stop":
+            await until(lambda: os.path.getsize(play) > before)
+            cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP)
+        if follow:
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
+            await asyncio.wait_for(started.wait(), 5)
+        check(await until(lambda: finished == [True]), f"stream finished before TTS_END ({how})")
+        got = os.path.getsize(play) - before; n = len(states)
+        tts_end(url, follow); await sync(cli)
+        played = 0 < got < 288000 if how == "stop" else got == 48000
+        check(played and 2 not in player_states(n) and fetches[path] == 1 and finished == [True] and os.path.getsize(play) - before == got,
+              f"late TTS_END ({how}): {got} bytes, fetches={fetches[path]}, finished={finished}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of the follow-up"})
+    await sync(cli)
+
+    # The rest held back past the read limit (5 s here).  Over HTTPS the decoder can be seconds behind the transfer
+    for server, path, size, stop in ((http, "/stall.wav", 48000, False), (https, "/stall.wav?s=6", 576000, False),
+                                     (http, "/stall.wav", 48000, True)):
+        stall_go.clear()
+        before, _ = await stream(server + path)
+        if stop:
+            await until(lambda: os.path.getsize(play) > before)
+            cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP)
+        check(await until(lambda: finished == [True], 20), "stalled stream finished before TTS_END")
+        got = os.path.getsize(play) - before; n = len(states); stall_go.set()
+        tts_end(server + path); await sync(cli)
+        if not stop: await until(lambda: len(finished) == 2, 20)
+        total = os.path.getsize(play) - before
+        if stop:
+            check(0 < got <= size - 24000 and 2 not in player_states(n) and fetches[path] == 1 and total == got and finished == [True],
+                  f"TTS_END after a stop during the wait: {got} bytes, then {total}, fetches={fetches[path]}, finished={finished}")
+        else:
+            check(got == size - 24000 and fetches[path] == 2 and total == got + size and finished == [True, True],
+                  f"stream cut by the read limit ({server}) fetched again whole at TTS_END: {got} bytes, then {total}, "
+                  f"fetches={fetches[path]}, finished={finished}")
+
+    # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
+    # played() clears tts_expected.  For the empty WAV the reply's own played() does
+    for how, path, media in (("busy", "/stream.wav", 288000), ("404", "/missing.wav?once", 48000), ("empty", "/empty.wav?once", 0)):
+        before, n = await stream(http + path, busy=how == "busy")
+        await idle(n)
+        if how == "404":
+            n = len(states)
+            cli.media_player_command(mp[0].key, media_url=http + "/a.wav")
+            await idle(n)
+        got = os.path.getsize(play) - before
+        count = 1 if how == "busy" else 2
+        check(await until(lambda: finished == [how == "empty"]), f"first attempt reported before TTS_END ({how})")
+        tts_end(http + path)
+        await until(lambda: len(finished) == 2)
+        reply = os.path.getsize(play) - before - got
+        check(got == media and fetches[path] == count and reply == 48000 and finished == [how == "empty", True],
+              f"retry at TTS_END ({how}): {got} bytes of media, then {reply} of the reply, fetches={fetches[path]}, finished={finished}")
 
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/a.wav", 15, "hello",
@@ -417,4 +497,4 @@ async def main(e):
     # Debug access: on the settings page only, with a press of its own (tests/fake_web.py)
     check("debug_access_adb" not in by, "no debug access switch in Home Assistant")
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT))
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_MEDIA_WAIT": "5"})   # the read limit: 5 s, not 15 (the hold-ups above)

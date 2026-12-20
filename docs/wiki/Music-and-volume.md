@@ -275,6 +275,16 @@ The log says `the certificate of <name> does not check out`. The certificate is 
 address Home Assistant gives out, or the Echo's clock is wrong. See
 [Home Assistant on HTTPS](#home-assistant-on-https).
 
+### A reply plays twice, or starts over
+
+With some voice assistants the Echo starts speaking before Home Assistant has finished the request. If the reply
+stops coming in the middle, for example while the assistant waits on a slow tool, the Echo gives up after 15 seconds
+with nothing new. The log then says `nothing came for 15 s`. When Home Assistant finishes the request, the Echo plays
+the whole reply again from the start, so you hear the rest. A reply that played to its end is not played again. One
+you stop is usually not played again either, but if you stop it during that pause, it can still start over.
+
+There is nothing to change on the Echo. A faster model or tool avoids the pause.
+
 ### Music Assistant does not find the Echo, or cannot play on it
 
 - **Another subnet or VLAN:** add `<echo-ip>:28928`, with the port, under Music Assistant's Sendspin provider,

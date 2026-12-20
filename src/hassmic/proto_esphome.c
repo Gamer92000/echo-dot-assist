@@ -205,6 +205,9 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+static int tts_streamed;                /* lock held: INTENT_PROGRESS took the reply.  Its TTS_END can come after
+                                         * played() cleared tts_expected, even after start_run() asked for a follow-up.
+                                         * Keep it until RUN_START unless the fetch failed (media_thread) */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
                                          * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
                                          * PR #195 it was: the new run was stopped and asked for again, two starts each time */
@@ -1374,7 +1377,8 @@ struct media_job {
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
-    int reply;                          /* a run's reply (EV_TTS_END), the only job cancel() lets go of */
+    int reply;                          /* a run's reply, the only job cancel() lets go of */
+    int fed, failed;                    /* decoder thread: any whole frames, any read error.  A WAV begins at its header */
 };
 
 static void send_mp_state(void)         /* lock held */
@@ -1390,7 +1394,7 @@ static int http_get_host(const char *host, const char *port, const char *path)
     char req[1400], line[1024]; int v6 = strchr(host, ':') != NULL;
     int fd = net_connect(host, port, 4);
     if (fd < 0) return -1;
-    struct timeval tv = { 15, 0 };
+    struct timeval tv = { media_wait_s(), 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);     /* TTS may still be rendering */
     /* HTTP/1.0: no chunked transfer encoding, the body ends with the connection */
     int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s%s%s:%s\r\nUser-Agent: hassmic/" VERSION "\r\n\r\n",
@@ -1428,6 +1432,18 @@ static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1
     return ok ? 0 : -1;
 }
 
+/* A timeout or reset ends the body with -1, a clean end with 0 (over HTTPS too, see https.c) */
+static ssize_t body_read(struct media_job *job, int fd, void *buf, size_t len)
+{
+    ssize_t r;
+    do r = read(fd, buf, len); while (r < 0 && errno == EINTR);
+    if (r < 0) {
+        job->failed = 1;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) fprintf(stderr, "media: nothing came for %d s\n", media_wait_s());
+    }
+    return r;
+}
+
 /* Let go of: the decoders stop.  A shut socket still hands over what it had buffered, and play_mp3 decodes what it read
  * ahead (up to 32 KB), which went into the queue after cancel() and before the next run's reply */
 static int job_gone(struct media_job *job)
@@ -1439,6 +1455,7 @@ static int job_gone(struct media_job *job)
 static void feed(struct media_job *job, const void *pcm, size_t len)       /* queue with back pressure */
 {
     if (job_gone(job)) return;          /* let go of while its read waited */
+    if (len) job->fed = 1;
     core_tts_data(pcm, len);
     while (core_tts_queued() > 256 * 1024 && !core_tts_flushing() && !job_gone(job)) usleep(50000);
 }
@@ -1463,7 +1480,7 @@ static int play_wav(struct media_job *job, int fd, const unsigned char *head, si
     LOGT(LOG_REQUESTS, "media: WAV %u Hz x%u\n", rate, ch);
     if (tts_begin(job, rate, ch) < 0) return -1;
     size_t odd = 0;
-    for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = read(fd, buf + odd, sizeof buf - odd)) > 0; ) {
+    for (ssize_t r; !core_tts_flushing() && !job_gone(job) && (r = body_read(job, fd, buf + odd, sizeof buf - odd)) > 0; ) {
         size_t n = odd + r, use = n & ~(size_t)(2 * ch - 1);        /* whole frames only */
         feed(job, buf, use);
         odd = n - use; memmove(buf, buf + use, odd);
@@ -1482,7 +1499,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
     memcpy(in, head, have);
     mp3dec_init(&m->dec);
     while (!core_tts_flushing() && !job_gone(job)) {
-        while (!eof && n < sizeof m->in) { ssize_t r = read(fd, in + n, sizeof m->in - n); if (r <= 0) eof = 1; else n += r; }
+        while (!eof && n < sizeof m->in) { ssize_t r = body_read(job, fd, in + n, sizeof m->in - n); if (r <= 0) eof = 1; else n += r; }
         if (!n) break;
         int samples = mp3dec_decode_frame(&m->dec, in, n, pcm, &info);
         if (!info.frame_bytes) { if (eof) break; n = 0; continue; }     /* no sync in the whole buffer */
@@ -1531,6 +1548,9 @@ static void *media_thread(void *arg)
         return NULL;
     }
     if (media_cur == job) media_cur = NULL;
+    /* A failed or empty fetch can still be tried again at TTS_END once played() clears tts_expected.
+     * A stop (flush) during the wait for data counts as a stop even if the read then times out */
+    if (job->reply && (job->failed || !job->fed) && !core_tts_flushing()) tts_streamed = 0;
     if (job->announce) {
         if (job->start_conversation && ok) core_restart_after();
         if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
@@ -1543,15 +1563,15 @@ static void *media_thread(void *arg)
 }
 
 /* lock held.  url0 = optional chime, url1 = the media.  media: music, at the music volume (main.c); else speech, at the
- * replies' (separate volumes) */
-static void media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media)
+ * replies' (separate volumes).  -1: refused, nothing fetched */
+static int media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media)
 {
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
-    if (!job) return;
+    if (!job) return -1;
     if (atomic_exchange(&media_busy, 1)) {              /* one at a time: refuse, the running one finishes first */
         log_private("media: busy, dropped %s", url1);
         if (announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); }
-        free(job); return;
+        free(job); return -1;
     }
     if (!is_reply && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
@@ -1562,6 +1582,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
      * carries its signature (authSig) */
     LOGT_PRIVATE(LOG_REQUESTS, "media: %-s%s", announce ? "announce " : "", url1);
     pthread_create(&t, NULL, media_thread, job); pthread_detach(t);
+    return 0;
 }
 
 /* ---------------------------------------------------------------- bluetooth proxy
@@ -1926,7 +1947,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
-    if (type == EV_RUN_START) error_ended = 0;
+    if (type == EV_RUN_START) error_ended = tts_streamed = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -1951,7 +1972,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
     case EV_TTS_END:
-        if (!tts_expected && tts_url[0]) { tts_expected = 1; core_mic_off(); media_start("", tts_url, 1, 0, 1, 0); }
+        if (!tts_expected && !tts_streamed && tts_url[0]) {
+            tts_expected = 1; core_mic_off();
+            /* Busy: leave it to TTS_END if the other media has finished by then */
+            if (media_start("", tts_url, 1, 0, 1, 0) == 0) tts_streamed = type == EV_INTENT_PROGRESS;
+        }
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
@@ -2024,8 +2049,7 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
  * media_busy free).  Not left to its thread: http_get returns only once the headers came, which Home Assistant may hold
  * back while the TTS renders (15 s a read, SO_RCVTIMEO), so there is no socket to shut meanwhile, and media_busy would
  * refuse what is sent right after the stop.  The thread plays nothing (tts_begin refuses) and touches no state.
- * A reply's tts_expected stays set until the next run, as after a failed fetch: a TTS_END of this run (the reply was
- * streamed from INTENT_PROGRESS) must not fetch it again */
+ * Leave tts_streamed set: this run's TTS_END must not start the stopped reply again */
 static void media_stop_early(void)
 {
     struct media_job *job = media_cur;
@@ -2379,7 +2403,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
                 sub && (flags & SUB_WAKE_WORD_AUDIO) ? ", with the wake word's audio" : "");
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
-        if (!sub) tts_expected = 0;
+        if (!sub) tts_expected = tts_streamed = 0;
         core_link(1, sub);
     } break;
     case VA_RESPONSE:
@@ -2543,7 +2567,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = 0; core_link(n > 0, 0); }      /* the voice assistant's client left: pipelines end */
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; core_link(n > 0, 0); }
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
