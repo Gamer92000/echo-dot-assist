@@ -113,7 +113,7 @@ Echo has its settings: the Screen page only on an Echo Show, Thread & Zigbee onl
 | **Overview** | How the Echo is doing and what does not work and why (models missing, for instance). Quick controls: volume, mute, do not disturb, the wake sound. Your Echos, each with how it stands against this one. Every feature with its switch. | this page |
 | **Voice** | The microphone, mute, the wake sound, how requests start and end, calls, the action button, timers, sounds | [Talking to your Echo](Talking-to-your-Echo.md), [Timers](Timers.md), [Sounds](Sounds.md), [Buttons](Buttons.md), [Drop In](Drop-In.md) |
 | **Wake word** | Which engine listens for the wake word, the language you speak, learning your voice, clips of false wakes | [Wake words](Wake-words.md) |
-| **Sound** | Volume, the equalizer, the speaker | [Music and volume](Music-and-volume.md) (also for **Speaker gain**) |
+| **Sound** | Volume, the equalizers for the speaker and spoken replies | [Music and volume](Music-and-volume.md) (also for **Speaker gain**) |
 | **Lights** | The light ring's brightness and position, its animations, the ring live from Home Assistant | [Light ring](Light-ring.md) |
 | **Screen** (Echo Show) | What the screen shows, the light band, words and timers on the screen | [Echo Show](Echo-Show.md) |
 | **Music & Bluetooth** | Music Assistant, phones over Bluetooth, a Bluetooth speaker | [Music and volume](Music-and-volume.md), [Bluetooth speaker](Bluetooth-speaker.md) |

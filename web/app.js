@@ -203,7 +203,7 @@ const PAGES = [
   { id: 'overview', title: 'Overview', icon: 'home', always: true, intro: 'How this Echo is doing, and what you reach for most.' },
   { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
   { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
-  { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
+  { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The native equalizer is Amazon\'s own; the separate speech equalizer shapes replies before playback.' },
   { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring. It shows listening, thinking, speaking, errors and mute whatever you set here.' },
   { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
   { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
@@ -1411,10 +1411,15 @@ const PAGE_BUILD = {
   sound: (el, list) => {
     const vol = h('div', {}), cards = [];
     if (list.some((s) => s.name === 'separate_volumes')) { buildVolumes(vol); cards.push(vol.firstChild); }
-    const eq = list.filter((s) => s.name.startsWith('equalizer_')), rest = list.filter((s) => !eq.includes(s) && !VOLUMES.includes(s.name));
+    const eq = list.filter((s) => s.name.startsWith('equalizer_')), speechEq = list.filter((s) => s.name.startsWith('speech_equalizer_'));
+    const rest = list.filter((s) => !eq.includes(s) && !speechEq.includes(s) && !VOLUMES.includes(s.name));
     if (eq.length) cards.push(h('div', { class: 'card' }, h('div', { class: 'sub-head' }, 'Equalizer'), h('div', { class: 'eq' }, eq.map(settingRow)),
       h('div', { class: 'card-foot eq-foot' }, h('span', { class: 'help' }, haBadge(), ' also as number entities'),
         h('button', { class: 'small', onclick: async () => { for (const s of eq) await set(s.name, 0); } }, 'Flat'))));
+    if (speechEq.length) cards.push(h('div', { class: 'card' }, h('div', { class: 'sub-head' }, 'Speech equalizer'),
+      h('div', { class: 'eq' }, speechEq.map(settingRow)),
+      h('div', { class: 'card-foot eq-foot' }, h('span', { class: 'help' }, 'Replies and spoken announcements only. Applies from the next reply; boosts leave headroom to avoid clipping.'),
+        h('button', { class: 'small', onclick: async () => { for (const s of speechEq) await set(s.name, 0); } }, 'Flat'))));
     if (rest.length) cards.push(titled('Speaker', rest.map(settingRow)));
     el.append(flow(cards));
   },

@@ -219,14 +219,20 @@ For the same reason, Speaker gain is not copied to other Echos with the settings
 
 ## Equalizer
 
-**Sound › Equalizer**: bass, mid and treble, each from −6 to +6 dB, 0 by default. It is Amazon's own equalizer, applied
-to everything the Echo plays: replies, timers, music, Bluetooth. **Flat** puts all three back to 0. Home Assistant
+**Sound › Equalizer**: bass, mid and treble, each from −6 to +6 dB, 0 by default. It is Amazon's own equalizer
+in the audio backend; its effect on replies can differ by model. **Flat** puts all three back to 0. Home Assistant
 has them as number entities too.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/settings/card-sound--equalizer-dark.png">
   <img alt="The Equalizer card on the settings page: Bass, Mid and Treble sliders at 0 dB, and a Flat button." src="img/settings/card-sound--equalizer-light.png">
 </picture>
+
+**Sound › Speech equalizer** adjusts spoken replies and announcements sent as non-media audio independently of
+music. Its bass, mid and treble bands are at 200 Hz, 1 kHz and 2.5 kHz, each from −6 to +6 dB.
+It also works with Wyoming. Changes apply from the next reply and are saved across restarts.
+Boosts leave headroom to avoid clipping, so a boosted setting may also sound quieter overall.
+**Flat** restores the original reply samples. Bluetooth music, Sendspin and the native equalizer are unchanged.
 
 ## Home Assistant on HTTPS
 

@@ -213,6 +213,8 @@ void core_wake_models_changed(void);         /* not the lock: a model was added,
 int  core_wake_switch(const char *engine, char (*ids)[64], int n, char *err, size_t cap);
 int  core_eq(int band);                          /* speaker equalizer, 0 bass / 1 mid / 2 treble: -6..+6 dB */
 void core_set_eq(int band, int db);              /* the mixer keeps it across reboots */
+int  core_speech_eq(int band);                   /* reply-only software EQ; core_lock held */
+void core_set_speech_eq(int band, int db);       /* saved by settings.c; core_lock held */
 int  core_led_auto(int set);                     /* LED ring follows the light sensor (stock's own engine, the default); -1 reads */
 int  core_led_brightness(int set);               /* 0..100; set >= 0 fixes the level (auto off); -1 reads what the ring shows */
 float core_lux(void);                            /* light sensor in lux as stock reads it (no lock needed); NAN: none */

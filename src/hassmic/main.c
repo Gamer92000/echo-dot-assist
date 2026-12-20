@@ -41,6 +41,7 @@
 #include <sys/system_properties.h>
 #endif
 #include "audio.h"
+#include "speech_eq.h"
 #include "logread.h"
 #include "a2dp.h"
 #include "arb.h"
@@ -3074,6 +3075,13 @@ struct item { struct item *next; int kind, media; unsigned rate, ch; size_t len;
 enum { Q_START, Q_DATA, Q_STOP };
 static void tts_kind(int media);
 
+/* Saved by settings.c under core_lock, sampled once at the start of each reply
+ * so moving a slider mid-sentence does not click or change the filter history. */
+static int speech_eq_db[3];
+int core_speech_eq(int band) { return speech_eq_db[band]; }
+void core_set_speech_eq(int band, int db) { speech_eq_db[band] = db < -6 ? -6 : db > 6 ? 6 : db; }
+
+
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
 static struct item *q_head, *q_tail;
@@ -3095,6 +3103,7 @@ static void q_push(int kind, int media, unsigned rate, unsigned ch, const void *
 static void *playback_thread(void *arg)
 {
     int open = 0, play_media = 0, play_ch = 1; unsigned play_rate = 0;
+    struct speech_eq reply_eq = {0};
     long long play_t0 = 0, play_frames = 0;     /* the TTS stream's queue as the mixer's music queue is modelled
                                                  * (audio_mixer.c s_queued_us): written minus what real time played */
     (void)arg;
@@ -3118,6 +3127,13 @@ static void *playback_thread(void *arg)
             if (atomic_load(&flush_playback)) break;        /* cut during the chime: the message is not opened */
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
+            int db[3] = {0};
+            if (!play_media) {
+                pthread_mutex_lock(&core_lock);
+                memcpy(db, speech_eq_db, sizeof db);
+                pthread_mutex_unlock(&core_lock);
+            }
+            speech_eq_init(&reply_eq, play_rate, play_ch, db);
             open = play_open(it->rate, it->ch) == 0;
             if (open) { atomic_store(&tts_on, 1); playback_hint(); }
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
@@ -3139,6 +3155,7 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
+            if (open && !play_media) speech_eq_process(&reply_eq, (int16_t *)it->data, it->len / 2);
             if (open && play_write(it->data, it->len) < 0) { play_close(PLAY_CUT); open = 0; }
             break;
         case Q_STOP:
