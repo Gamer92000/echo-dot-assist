@@ -1988,6 +1988,21 @@ static int stop_is_here(int run)
     return atomic_load(&alarm_on) || state == SPEAKING || (!run && state == THINKING) || (heard_ms && wake_cut_ms >= heard_ms);
 }
 
+/* The keyword's check (stop_keyword) generation: bumped under core_lock by every wake word (on_wake) and every "stop"
+ * or hang-up core_transcript acts on.  A verdict whose generation moved on is dropped (GEN: what it was when the check
+ * began; NULL: unchecked): Home Assistant's transcript can come before it ("stop" after a cut reply: its run cancelled,
+ * then stop_word on an IDLE Echo would have paused the music the cut left playing), and a new wake word would be
+ * judged by a stop of the one before (stop_heard against its heard_ms).  Compared under core_lock, before the
+ * hang-up and again after it (core_call_hangup takes its own locks) */
+static atomic_uint stopchk_gen;
+
+static int stop_stale(const unsigned *gen)                                  /* lock held */
+{
+    if (!gen || atomic_load(&stopchk_gen) == *gen) return 0;
+    LOGT(LOG_REQUESTS, "stop: said, but a wake word or the transcript came since: nothing more done\n");
+    return 1;
+}
+
 /* "Stop", the second keyword of Amazon's wake word models.  The engine reports it only right behind the wake word
  * ("<wake word>, stop"; on its own it is never detected, also not with a changed op.cfg.json: tried).
  * It ends what is making noise and never starts anything:
@@ -2009,21 +2024,6 @@ static int stop_is_here(int run)
  * Nothing of this Echo's to end (no ring, call, reply, THINKING run, nor a run its wake word cut) while another Echo
  * says its timer rings (ringstop.c, issue #161): that ring is told to stop, and the "stop" counts as one that ended
  * something here: the music plays on and the wake word's run is dropped, as after a ring of our own. */
-/* The keyword's check (stop_keyword) generation: bumped under core_lock by every wake word (on_wake) and every "stop"
- * or hang-up core_transcript acts on.  A verdict whose generation moved on is dropped (GEN: what it was when the check
- * began; NULL: unchecked): Home Assistant's transcript can come before it ("stop" after a cut reply: its run cancelled,
- * then stop_word on an IDLE Echo would have paused the music the cut left playing), and a new wake word would be
- * judged by a stop of the one before (stop_heard against its heard_ms).  Compared under core_lock, before the
- * hang-up and again after it (core_call_hangup takes its own locks) */
-static atomic_uint stopchk_gen;
-
-static int stop_stale(const unsigned *gen)                                  /* lock held */
-{
-    if (!gen || atomic_load(&stopchk_gen) == *gen) return 0;
-    LOGT(LOG_REQUESTS, "stop: said, but a wake word or the transcript came since: nothing more done\n");
-    return 1;
-}
-
 static void stop_word(const unsigned *gen)
 {
     int ended = 0, paused = 0, told = 0;
