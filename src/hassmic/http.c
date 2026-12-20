@@ -234,26 +234,33 @@ static int connect_one(struct run *x, const struct sockaddr *a, socklen_t al, in
 
 static int conn_open(struct run *x, const struct url *u, struct conn *c)
 {
-    struct addrinfo hints = { 0 }, *ai = NULL, *p; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1;
+    struct addrinfo hints = { 0 }, *ai = NULL, *p; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1; char tried[400] = "";
     size_t hl = strlen(u->host);
     c->fd = -1; c->t = NULL; c->off = c->have = 0; c->eof = 0;
     if (hl > 6 && !strcasecmp(u->host + hl - 6, ".local")) {    /* homeassistant.local: mDNS first */
         unsigned a = mdns_resolve4(u->host);
         if (a) { sin.sin_family = AF_INET; sin.sin_port = htons((unsigned short)atoi(u->port)); sin.sin_addr.s_addr = a;
-                 fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET); }
+                 fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET);
+                 if (fd < 0 && x->why != HTTP_CANCELLED) net_why_add(tried, sizeof tried, (struct sockaddr *)&sin, x->err); }
         if (fd < 0 && x->why == HTTP_CANCELLED) return -1;
     }
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
         hints.ai_socktype = SOCK_STREAM;
         int g = getaddrinfo(u->host, u->port, &hints, &ai);
         if (g) { snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g)); return -1; }
-        /* every address in turn: an unreachable one (a global IPv6 behind the egress lock) must not hide one that works */
+        /* every address in turn: an unreachable one (a global IPv6 address without a route) must not hide one that
+         * works; each one's failure said, by its kind (net_addr_kind), not only the last's (issue #378: "connect: No
+         * route to host" alone said neither which address failed so nor what the others answered) */
         for (p = ai; p && fd < 0; p = p->ai_next) {
             fd = connect_one(x, p->ai_addr, p->ai_addrlen, p->ai_family);
+            if (fd < 0 && x->why != HTTP_CANCELLED) net_why_add(tried, sizeof tried, p->ai_addr, x->err);
             if (fd < 0 && (x->why == HTTP_CANCELLED || (x->deadline && tls_now_ms() >= x->deadline))) break;
         }
         freeaddrinfo(ai);
-        if (fd < 0) { char e[200]; snprintf(e, sizeof e, "%s", x->err); snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, e); return -1; }
+        if (fd < 0) {
+            if (x->why == HTTP_CANCELLED || !tried[0]) snprintf(tried, sizeof tried, "%s", x->err);   /* (x->err is the target) */
+            snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, tried); return -1;
+        }
     }
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     c->fd = fd;

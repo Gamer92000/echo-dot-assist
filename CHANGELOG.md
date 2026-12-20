@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — The log says which address a fetch failed on
+
+- **When a reply, announcement or media cannot be fetched, the log names every address tried** (issue #378). It used
+  to give only the last address's error, such as `No route to host`. Now each address the name stands for is listed
+  by kind, local or public, IPv4 or IPv6, with what it answered. The address itself stays out of the log, so it can
+  be posted. A "public" address from inside the network usually means Home Assistant handed out its external URL;
+  the wiki's [No sound from replies](https://github.com/Gamer92000/echo-dot-assist/wiki/Music-and-volume#no-sound-from-replies-announcements-or-media)
+  says what to do then. The old hint about the firewall is gone: hassmic itself may connect to any address.
+
 ## 2026-12-20 — Long media addresses play whole
 
 - **Media, announcements and replies with long addresses play** (issue #375). The Echo cut every address Home

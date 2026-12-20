@@ -84,7 +84,7 @@ int media_wait_s(void)
 
 static void *run(void *arg)
 {
-    struct xfer *x = arg; char err[300];
+    struct xfer *x = arg; char err[700];                    /* (http.c names every address it tried) */
     /* as the plain fetch: 4 s per connect there (TLS adds its handshake here), 15 s without data (TTS may still be
      * rendering); no limit on the whole: play_media may be a long file */
     struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .redirects = 5, .verify = https_verify(-1),
@@ -92,11 +92,11 @@ static void *run(void *arg)
     int rc = http_run(&r, err, sizeof err);
     pthread_mutex_lock(&x->m); int began = x->state == 1; pthread_mutex_unlock(&x->m);
     if (x->code)                                    /* (an address with its token: logread.h) */
-        log_private("media: %.1200s: HTTP %d", x->url, x->code);     /* (cut: the log's line holds 1900 bytes, the
+        log_private("media: %.900s: HTTP %d", x->url, x->code);     /* (cut: the log's line holds 1900 bytes, the
                                                                        * reason after the address must stay in it) */
     else if (rc && !(rc == HTTP_ENDED && began))    /* ended by the reader once the body came: it stopped it */
     {   /* (http.c's and tls.c's errors name the host: kept out, the reason kept; a redirect's other host aside) */
-        char h[256] = "", e2[400]; const char *u = strstr(x->url, "://"); size_t n = 0;
+        char h[256] = "", e2[800]; const char *u = strstr(x->url, "://"); size_t n = 0;
         if (u) {                                    /* the authority's host: past user:pass@, an [IPv6] without its brackets
                                                      * (the errors name the address bare) */
             u += 3; size_t a = strcspn(u, "/?#");
@@ -105,7 +105,7 @@ static void *run(void *arg)
             else for (; n < a && u[n] != ':' && n + 1 < sizeof h; n++) h[n] = u[n];
         }
         h[n] = 0;
-        log_private("media: %.1200s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
+        log_private("media: %.900s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
                 http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
     }
     set_state(x, -1);

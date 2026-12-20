@@ -2,6 +2,7 @@
 #define _GNU_SOURCE                     /* getresgid on glibc */
 #endif
 #include <arpa/inet.h>
+#include <errno.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -144,6 +145,33 @@ unsigned mdns_resolve4(const char *host)
 
 /* A socket owned by the real group, if runas -r gave us one: the egress lock lets that group reach any address, while
  * the effective group stays what the mixer wants.  The filesystem group is per thread and switched back at once. */
+static int local4(uint32_t h)            /* host byte order */
+{
+    return (h >> 24) == 127 || (h >> 24) == 10 || (h >> 20) == (172 << 4 | 1) || (h >> 16) == (192 << 8 | 168)
+        || (h >> 16) == (169 << 8 | 254);
+}
+
+const char *net_addr_kind(const struct sockaddr *a)
+{
+    if (a->sa_family == AF_INET)
+        return local4(ntohl(((const struct sockaddr_in *)a)->sin_addr.s_addr)) ? "IPv4, local" : "IPv4, public";
+    if (a->sa_family == AF_INET6) {
+        const unsigned char *b = ((const struct sockaddr_in6 *)a)->sin6_addr.s6_addr;
+        static const unsigned char mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff }, loop[16] = { [15] = 1 };
+        if (!memcmp(b, mapped, 12)) return local4((uint32_t)b[12] << 24 | b[13] << 16 | b[14] << 8 | b[15]) ? "IPv6, local" : "IPv6, public";
+        int local = !memcmp(b, loop, 16) || (b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80);
+        return local ? "IPv6, local" : "IPv6, public";
+    }
+    return "another kind";
+}
+
+void net_why_add(char *buf, size_t cap, const struct sockaddr *a, const char *why)
+{
+    size_t n = strnlen(buf, cap);
+    if (n + 1 >= cap) return;
+    snprintf(buf + n, cap - n, "%s%s: %s", n ? "; " : "", net_addr_kind(a), why);
+}
+
 int net_socket(int family, int type, int protocol)
 {
     gid_t r, e, s; int fd;
@@ -172,14 +200,22 @@ int net_connect(const char *host, const char *port, int timeout_s)
         if (getaddrinfo(host, port, &hints, &ai)) { log_private("net: cannot resolve %s", host); return -1; }
         list = ai;
     }
-    int fd = -1;
+    int fd = -1; char why[400] = "", e[80];
     for (struct addrinfo *p = list; p && fd < 0; p = p->ai_next) {
         struct timeval tv = { timeout_s, 0 };           /* connect() obeys the send timeout */
-        if ((fd = net_socket(p->ai_family, SOCK_STREAM, 0)) < 0) continue;
+        if ((fd = net_socket(p->ai_family, SOCK_STREAM, 0)) < 0) { net_why_add(why, sizeof why, p->ai_addr, strerror(errno)); continue; }
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        if (connect(fd, p->ai_addr, p->ai_addrlen)) { close(fd); fd = -1; }
+        if (connect(fd, p->ai_addr, p->ai_addrlen)) {
+            /* the send timeout ran out: EINPROGRESS (or EAGAIN on older kernels) */
+            if (errno == EINPROGRESS || errno == EAGAIN) snprintf(e, sizeof e, "no answer within %d s", timeout_s);
+            else snprintf(e, sizeof e, "%s", strerror(errno));
+            net_why_add(why, sizeof why, p->ai_addr, e);
+            close(fd); fd = -1;
+        }
     }
     if (ai) freeaddrinfo(ai);
-    if (fd < 0) log_private("net: cannot connect to %s:%s (not a local address? see lockdown.sh)", host, port);
+    /* each address tried and what it answered (issue #378).  Not the egress lock: hassmic's own sockets (net_socket)
+     * reach any address, and a refusal there would read "Operation not permitted" */
+    if (fd < 0) log_private("net: cannot connect to %s:%s: %-s", host, port, why[0] ? why : "no address");
     return fd;
 }

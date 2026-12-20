@@ -3713,6 +3713,16 @@ Run in this order. Each step says what it proves.
       empty when the header line was cut, and the 3xx was the final answer (rc 0, no body: a Location over 8 kB).
       Tests: `fake_ha_esphome.py` (1500/3000/8191 bytes over both, 9000 and 8192 refused, a chime, a NUL, a space, a
       1023-byte header line, a reply), `make unit-pb`, `unit-http` (a 3000-byte redirect followed, 9000 refused).
+      Every address's failure (issue #378, 2026-12-20; Dot 3, HA serving HTTPS itself with a MyFRITZ external URL on
+      :8443, the log `connect: No route to host` alone): http.c `conn_open` and net.c `net_connect` tried each address
+      and said only the last one's error; now each, by `net_addr_kind` ("IPv4|IPv6, local|public": loopback, RFC 1918,
+      link-local, fc00::/7 local, 100.64/10 public; IPv4-mapped by its IPv4), never the address (a home's public one in
+      logs pasted into issues).  `net_connect`'s hint "(not a local address? see lockdown.sh)" dropped: hassmic's own
+      sockets (`net_socket`, NET_GID) reach any address, and the egress lock's DROP would read EPERM.  HA 2026.12's
+      `get_url()` hands out the external URL with `use_ssl` whatever `internal_url` says (prefer_external, allow_ip
+      off): the wiki says what that needs (the port the router forwards, NAT loopback, the ways around).  `unit-http`:
+      the kinds of 15 addresses, one refused, localhost's two.  Not done: reaching HA's own address when its external
+      one fails (the port behind the router's is unknown).
 - [~] TLS 1.3 (issue #236, 2026-11-26; HA's SSL profile "Modern v6", TLS 1.3 alone: "SSL connect error" for every
       reply's audio, "Intermediate v6" worked).  Every firmware's libcurl runs on its Android's BoringSSL: libssl.so of
       donut, biscuit, radar, cannoli, checkers, cronos, crown, cupcake (Android 7, libcurl 7.50.1) has no TLS 1.3 code

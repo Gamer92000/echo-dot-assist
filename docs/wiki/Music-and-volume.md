@@ -238,7 +238,13 @@ address, over plain `http://`, and there is nothing to set.
 **external** URL instead, to every device, not only the Echo. So:
 
 1. **The Echo must reach that name from inside your network**: either your router sends it back in (called NAT
-   loopback or hairpinning), or a local DNS entry points the name to Home Assistant.
+   loopback or hairpinning), or a local DNS entry points the name to Home Assistant. The port counts too: the
+   address keeps the port your router forwards (`:8443`, say), so a local DNS entry only helps when Home Assistant
+   itself listens on that port. Setting an internal URL in Home Assistant changes nothing here: with
+   `ssl_certificate` set, Home Assistant prefers the external URL and never hands out an internal one that is an IP
+   address. Ways around it: Home Assistant on the same port inside and out plus a local DNS entry for just that name;
+   or no external URL set in Home Assistant; or HTTPS done by a reverse proxy in front of Home Assistant, so Home
+   Assistant itself serves plain `http://` and hands out its local address.
 2. **The certificate must check out.** The Echo checks it against the certificate authorities its firmware came
    with, as a browser does. A self-signed certificate, or one that does not name the address Home Assistant gives
    out, is refused: the reply stays silent, and the log says
@@ -264,8 +270,15 @@ The Echo fetches each of them itself, from the address Home Assistant or Music A
 - **The Echo must be able to look up the name** in that address (through your router's DNS; `.local` names work)
   and reach it.
 - **On a network without internet**, the address must be one inside it.
-- **The log says what failed**: `net: cannot resolve <name>` (the name is unknown) or `net: cannot connect to ...`
-  (nothing answers there).
+- **The log says what failed**: `net: cannot resolve <name>` (the name is unknown), or for every address the name
+  stands for, its kind and what came back: `media: https://<name>:8443/...: <name>:8443: IPv6, public: connect: No
+  route to host; IPv4, public: connect: no answer within 10 s`. The address itself is left out of the log.
+- **"public" from inside your network** means the name points at your router's internet address, as names for reaching
+  Home Assistant from outside do (a DynDNS or MyFRITZ name, for example). The Echo is inside, so your router must send
+  the connection back in (called NAT loopback or hairpinning), on that port. Many routers do not, and over IPv6 a
+  router's own address usually leads nowhere. See [Home Assistant on HTTPS](#home-assistant-on-https) for the ways
+  around it.
+- **"local" and still nothing**: the device at that address is off, or nothing listens on that port.
 - **Very long addresses are not fetched.** The Echo takes addresses of up to 8191 characters, which is more than
   servers usually accept. For a longer one the log says `an address of <length> bytes, longer than the 8191 this
   Echo takes: not fetched`. Nothing plays, and Home Assistant shows the announcement as not played or the player as
