@@ -2,6 +2,20 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — "Alexa, stop" is checked on the Echo, not by speech-to-text
+
+- **"Alexa, stop" pauses music again without speech-to-text, and "Alexa, lauter" still does not** (issue #395). The fix of
+  2026-12-19 waited for speech-to-text to write down "stop" before pausing; with speech-to-text that misses the one
+  short word over music, "Alexa, stop" did nothing again, which issue #51 had fixed. Now the Echo decides by itself,
+  a moment after you stop talking: "stop" is one word, so it only counts when your voice ends right after it. A command
+  that goes on ("Alexa, lauter", "Alexa, Licht aus") goes to Home Assistant with the music playing on. With the
+  German "Alexa" model the "stop" also has to be a clear one; one the model is unsure of is left to speech-to-text,
+  which stops on "stop" alone. On test recordings with music this kept every clear "stop" and paused the music after
+  3 of 236 commands without one (40 before). The same check now also keeps such a command from cutting a reply or
+  dropping the request. A ringing timer stops at once, as before. If you prefer every "stop" the Echo hears to count
+  at once, switch off **Check that stop was said alone** on the Voice page. Thanks to the reporter and to the
+  commenter who asked not to rely on speech-to-text.
+
 ## 2026-12-19 — The Echo Show 5 plays music in step with other speakers again
 
 - **The Echo Show 5 no longer plays Sendspin music about 0.1 seconds early in a group** (issue #396). A change made

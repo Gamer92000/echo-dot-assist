@@ -97,4 +97,4 @@ static void mww_reset(int slot) { atomic_store(&slots[slot].reset_pending, 1); }
 static void mww_property(const char *name, int value) { (void)name; (void)value; }
 static int  mww_afe_times(int slot, long *start, long *end) { (void)slot; (void)start; (void)end; return 0; }
 
-const struct wake_engine wake_mww = { mww_open, mww_feed, mww_reset, mww_property, mww_close, mww_afe_times };
+const struct wake_engine wake_mww = { mww_open, mww_feed, mww_reset, mww_property, mww_close, mww_afe_times, NULL };

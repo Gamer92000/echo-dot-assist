@@ -31,6 +31,9 @@ void wake_close(int slot);             /* -1: every slot */
 /* Where the last accepted keyword (whichever slot) lies on the clock of Amazon's front end (ms, 16 bit, wraps), which
  * the engine reads from the stream itself.  0: not known (no such marks in the stream, PC build). */
 int  wake_afe_times(long *start, long *end);
+/* The score SLOT's engine gave the keyword it accepted last (Pryon's kwClassificationScore, 0..1), asked from within
+ * that keyword's callback; 0: no score (the other engines, the PC) */
+int  wake_kw_score(int slot, float *score);
 /* The engine's attributes line (JSON: wakeword_ecids, aed_ecids, ...), NULL without an engine.  DAVS asks for model
  * sets with the ids of the engine that will load them; an older engine (radar's) cannot load a set it did not name. */
 const char *wake_attributes(void);
@@ -43,6 +46,7 @@ struct wake_engine {
     void (*property)(const char *name, int value);
     void (*close)(int slot);
     int  (*afe_times)(int slot, long *start, long *end);
+    int  (*score)(int slot, float *score);     /* NULL: the engine gives none */
 };
 extern const struct wake_engine wake_vendor, wake_mww, wake_plugin;
 int wake_is_mww(const char *model);    /* a microWakeWord manifest rather than one of the vendor engine's */
