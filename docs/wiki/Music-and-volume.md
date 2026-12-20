@@ -266,6 +266,10 @@ The Echo fetches each of them itself, from the address Home Assistant or Music A
 - **On a network without internet**, the address must be one inside it.
 - **The log says what failed**: `net: cannot resolve <name>` (the name is unknown) or `net: cannot connect to ...`
   (nothing answers there).
+- **Very long addresses are not fetched.** The Echo takes addresses of up to 8191 characters, which is more than
+  servers usually accept. For a longer one the log says `an address of <length> bytes, longer than the 8191 this
+  Echo takes: not fetched`. Nothing plays, and Home Assistant shows the announcement as not played or the player as
+  idle. A sound to play before an announcement that is too long is left out, and the message plays without it.
 - **No button sounds either?** Check the volume (and, with [separate volumes](#separate-volumes), each kind's), and
   whether a [Bluetooth speaker](Bluetooth-speaker.md) has taken the sound.
 

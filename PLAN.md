@@ -3696,6 +3696,23 @@ Run in this order. Each step says what it proves.
       Device (biscuit, 2026-10-13, announcements over its ESPHome API): raw.githubusercontent.com MP3 with checks on
       played; a self-signed server refused (curl 60), played with `https_verify=off`.  Open: a real HA over HTTPS.
       (Since issue #236, below: no longer libcurl, the same behaviour on http.c and tls.c.)
+      Long addresses (issue #375, 2026-12-20; a client of the reporter's own on aioesphomeapi, play_media with signed
+      and YouTube stream URLs of 1100-1600 bytes): `pbf_str` cut field 7 at 1023 bytes into `url[1024]`, and the cut
+      URL was fetched (400 or another resource; `https_open`'s own length check never saw a long one).  Every media
+      address now `HTTP_URL_MAX` 8192 with its NUL (http.h: aiohttp refuses a request line over 8190, nginx's 8 kB):
+      MediaPlayerCommand 7, announce 1 and 3, an event's `url` (`tts_url`), `media_job`, https.c, http.c's `URL_MAX`
+      (was 2048; redirects too).  Read by `pbf_str_whole` (pb.h: whole, no NUL inside, or refused): a refused
+      play_media sends the idle state, a refused announcement ANNOUNCE_FINISHED success 0, a refused chime is left out
+      (the message plays), a refused reply URL leaves none (RUN_END finishes the run); `url_refused` logs the length
+      only.  Found on the way: `http_get_host`'s `req[1400]` was written with snprintf's would-be length (past the
+      buffer once a path could pass ~1300 bytes: now sized to the request); its header lines cut at 1023 left their
+      rest as a line of its own (a "\r" there ended the head inside it: now read to the line's end), a read that
+      failed in the head passed for its end; a host or port too long was cut (another server), a space or control
+      character in the path went into the request line, a URL with a query and no path asked for a port "<n>?q" (all
+      refused or mended as http.c's `url_parse`); http.c's `location_cut = cut || snprintf(...)` left `location`
+      empty when the header line was cut, and the 3xx was the final answer (rc 0, no body: a Location over 8 kB).
+      Tests: `fake_ha_esphome.py` (1500/3000/8191 bytes over both, 9000 and 8192 refused, a chime, a NUL, a space, a
+      1023-byte header line, a reply), `make unit-pb`, `unit-http` (a 3000-byte redirect followed, 9000 refused).
 - [~] TLS 1.3 (issue #236, 2026-11-26; HA's SSL profile "Modern v6", TLS 1.3 alone: "SSL connect error" for every
       reply's audio, "Intermediate v6" worked).  Every firmware's libcurl runs on its Android's BoringSSL: libssl.so of
       donut, biscuit, radar, cannoli, checkers, cronos, crown, cupcake (Android 7, libcurl 7.50.1) has no TLS 1.3 code

@@ -444,6 +444,73 @@ async def main(e):
     res = await cli.send_voice_assistant_announcement_await_response("https://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success and os.path.getsize(play) == before, "unreachable HTTPS URL reports failure")
 
+    # Long addresses (issue #375): a signed or stream URL of 1100 to 1600 bytes was cut at 1023 and the cut one fetched.
+    # Whole up to HTTP_URL_MAX - 1 (8191) bytes, over plain HTTP and HTTPS; a longer one (or one with a NUL) is fetched
+    # not at all: an announcement finished as not played, the media player idle, a chime left out, a reply none
+    URL_MAX = 8191
+    def padded(base, n, tag):                       # an address of exactly n bytes, its path unique by tag
+        head = f"{base}/a.wav?{tag}="
+        return head + "x" * (n - len(head))
+    for base, n in ((http, 1500), (https, 3000), (http, URL_MAX), (https, URL_MAX)):
+        url = padded(base, n, f"long{n}{base[:5]}"); path = url[len(base):]
+        before = os.path.getsize(play)
+        res = await cli.send_voice_assistant_announcement_await_response(url, 15, "long")
+        check(res.success and os.path.getsize(play) - before == 48000 and fetches[path] == 1,
+              f"an announcement's address of {n} bytes over {base.split(':')[0]}: fetched whole and played: {os.path.getsize(play) - before} bytes, fetched {fetches[path]}x")
+    before = os.path.getsize(play); n = len(states)
+    url = padded(http, 1600, "mp"); cli.media_player_command(mp[0].key, media_url=url)
+    await idle(n)
+    check(os.path.getsize(play) - before == 48000 and fetches[url[len(http):]] == 1, "play_media with an address of 1600 bytes played whole")
+    for base in (http, https):
+        url = padded(base, URL_MAX + 1, f"over{base[:5]}"); path = url[len(base):]
+        before = os.path.getsize(play)
+        res = await cli.send_voice_assistant_announcement_await_response(url, 15, "too long")
+        check(not res.success and os.path.getsize(play) == before and not fetches[path],
+              f"an announcement's address of {URL_MAX + 1} bytes over {base.split(':')[0]}: not played, not fetched (success {res.success})")
+    before = os.path.getsize(play); n = len(states)
+    url = padded(http, 9000, "mpover"); cli.media_player_command(mp[0].key, media_url=url)
+    await until(lambda: player_states(n)[-1:] == [1], 5)
+    await asyncio.sleep(0.5)
+    check(player_states(n) == [1] and os.path.getsize(play) == before and not fetches[url[len(http):]],
+          f"play_media with an address of 9000 bytes: idle at once, not fetched: states {player_states(n)}")
+    check("media: play_media: an address of 9000 bytes, longer than the 8191 this Echo takes: not fetched" in e.log()
+          and "media: announcement: an address of 8192 bytes, longer than the 8191 this Echo takes: not fetched" in e.log(),
+          "the log says why, with the length only")
+    chime = padded(http, 9000, "chime")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav", 15, "no chime", chime)
+    check(res.success and os.path.getsize(play) - before == 48000 and not fetches[chime[len(http):]],
+          f"a chime's address too long: left out, the message played: {os.path.getsize(play) - before} bytes")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav\0/b.wav", 15, "nul")
+    check(not res.success and os.path.getsize(play) == before and "media: announcement: an address with a NUL byte in it" in e.log(),
+          "an address with a NUL byte in it: not played")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?longhead", 15, "long header")
+    check(res.success and os.path.getsize(play) - before == 48000,
+          f"a header line of 1023 bytes over plain HTTP: the head read to its end, the body played: {os.path.getsize(play) - before} bytes")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?x y", 15, "space")
+    check(not res.success and os.path.getsize(play) == before and not any(k.startswith("/a.wav?x") for k in fetches),
+          "an address with a space in it over plain HTTP: refused, nothing sent (the request line would end there)")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}?q=1", 15, "no slash")
+    check(res.success and os.path.getsize(play) - before == 48000 and fetches["/?q=1"] == 1,
+          f"an address with a query and no path asks for /?q=1: {dict((k, v) for k, v in fetches.items() if k.startswith('/?'))}")
+    # a reply's address too long (RUN_START's and TTS_END's url): no reply fetched, the run ends as one without
+    reply = padded(http, 9000, "reply")
+    finished.clear(); started.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5); started.clear()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": reply})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
+    tts_end(reply)
+    await sync(cli); await asyncio.sleep(0.5)
+    check(not fetches[reply[len(http):]] and "media: reply: an address of 9000 bytes" in e.log(), "a reply's address too long: not fetched, said")
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    check(True, "the next wake word starts a run after it")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    await sync(cli)
+
     dnd = by.get("do_not_disturb")
     check(isinstance(dnd, SwitchInfo), "do not disturb switch listed")
     cli.switch_command(dnd.key, True); await until(lambda: last(dnd.key, SwitchState) is True and conf().get("do_not_disturb") == "on")
@@ -497,4 +564,4 @@ async def main(e):
     # Debug access: on the settings page only, with a press of its own (tests/fake_web.py)
     check("debug_access_adb" not in by, "no debug access switch in Home Assistant")
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_MEDIA_WAIT": "5"})   # the read limit: 5 s, not 15 (the hold-ups above)
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_MEDIA_WAIT": "5"}, log=True)   # the read limit: 5 s, not 15 (the hold-ups above)

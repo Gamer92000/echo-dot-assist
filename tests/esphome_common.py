@@ -51,7 +51,10 @@ class Handler(BaseHTTPRequestHandler):
             # 1 s of 440 Hz, 24 kHz mono: ffmpeg -bitexact -f lavfi -i sine=frequency=440:duration=1 -ar 24000 -ac 1
             # -map_metadata -1 -f mp3 (kept as a file: ffmpeg was most of CI's package install)
             with open(os.path.join(ROOT, "testdata", "sine440_24k.mp3"), "rb") as f: body = f.read()
-        self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.end_headers()   # no length: like a transcoding proxy
+        self.send_response(200); self.send_header("Content-Type", "audio/wav")
+        if "longhead" in self.path:                     # a header line of 1023 bytes and its "\r": cut at 1023, its end
+            self.send_header("X-Pad", "p" * 1016)       # passed for the end of the head (issue #375)
+        self.end_headers()                              # no length: like a transcoding proxy
         if "late" in self.path:                         # streamed TTS while the LLM still works: the audio comes later
             late_asked.set(); self.wfile.flush(); time.sleep(3)
         try:

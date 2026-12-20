@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — Long media addresses play whole
+
+- **Media, announcements and replies with long addresses play** (issue #375). The Echo cut every address Home
+  Assistant sent after 1023 characters and then fetched the cut one. Signed links and stream addresses are often
+  longer than that (YouTube's run to 1600), so the server answered with an error or with something else, and nothing
+  said why. Now the Echo takes addresses of up to 8191 characters whole, which is more than servers usually accept.
+  A longer one is not fetched at all: the log says so, Home Assistant sees the announcement as not played or the
+  player as idle, and a sound to play before an announcement is left out while the message plays. A redirect to a
+  very long address no longer passes for an empty answer. Thanks to the reporter for finding where it was cut.
+
 ## 2026-12-20 — A request no longer hangs when Home Assistant's wake word check goes away
 
 - **When Home Assistant's Voice support app stops, the next request ends at once instead of hanging** (issue #370).

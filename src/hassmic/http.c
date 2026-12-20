@@ -35,9 +35,10 @@
 #include "tls.h"
 
 #define SLICE_MS   250                  /* the longest wait between looks at STOP and the clocks */
-#define LINE_MAX_  8192                 /* a header line kept (longer ones are read and dropped: we need none of them) */
+#define LINE_MAX_  (HTTP_URL_MAX + 64)   /* a header line kept (longer ones are read and dropped: we need none of them but
+                                         * a Location, which may be as long as any address taken) */
 #define HEAD_MAX   (64 << 10)           /* all of a response's header lines */
-#define URL_MAX    2048
+#define URL_MAX    HTTP_URL_MAX
 
 /* ---------------------------------------------------------------- addresses */
 
@@ -96,7 +97,7 @@ static int url_parse(const char *s, struct url *u, char *err, size_t cap)
 /* RFC 3986 5.2.4: "." and ".." segments of a path taken out, in place (the path up to its query; the rest kept) */
 static void dot_segments(char *p)
 {
-    size_t end = strcspn(p, "?#"); char tail[2048], *o = p; const char *i = p;
+    size_t end = strcspn(p, "?#"); char tail[URL_MAX], *o = p; const char *i = p;
     if (end >= sizeof tail || strlen(p + end) >= sizeof tail) return;      /* (url_parse refuses such lengths anyway) */
     snprintf(tail, sizeof tail, "%s", p + end);
     p[end] = 0;
@@ -120,7 +121,7 @@ static void dot_segments(char *p)
 static int url_join(const struct url *base, const char *loc, char *out, size_t cap)
 {
     const char *scheme = base->https ? "https" : "http";
-    char path[2048]; int n;
+    char path[URL_MAX]; int n;
     /* another scheme (ftp:, data:, mailto:): no redirect of ours; read as a path it would go to this server with its
      * headers.  RFC 3986 3.1: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":" before any "/", "?" or "#" */
     {   size_t k = 0;
@@ -376,8 +377,12 @@ static int read_head(struct run *x, struct conn *c, struct answer *a)
                 size_t k = strlen(v);
                 if (k >= 7 && !strcasecmp(v + k - 7, "chunked")) a->chunked = 1;
                 else { snprintf(x->err, x->cap, "a transfer coding this client does not read: %.40s", v); return -1; }
-            } else if (!strcasecmp(line, "location"))
-                a->location_cut = cut || snprintf(a->location, sizeof a->location, "%s", v) >= (int)sizeof a->location;
+            } else if (!strcasecmp(line, "location")) {
+                /* kept even when the line was cut, which is then the refusal: "cut || snprintf" left it empty, and a
+                 * 3xx with no Location is the final answer (a redirect too long passed for a body of none) */
+                int over = snprintf(a->location, sizeof a->location, "%s", v) >= (int)sizeof a->location;
+                a->location_cut = cut || over;
+            }
         }
         if (a->status >= 200 || a->status == 101) return 0;
     }

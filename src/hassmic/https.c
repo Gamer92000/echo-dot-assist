@@ -36,7 +36,7 @@ struct xfer {
     int refs;                           /* https_open and the thread: the last one frees it */
     int wfd;                            /* our end of the socketpair */
     int code;                           /* a final answer that was not 2xx */
-    char url[1024];
+    char url[HTTP_URL_MAX];
 };
 
 static void set_state(struct xfer *x, int s)
@@ -92,7 +92,8 @@ static void *run(void *arg)
     int rc = http_run(&r, err, sizeof err);
     pthread_mutex_lock(&x->m); int began = x->state == 1; pthread_mutex_unlock(&x->m);
     if (x->code)                                    /* (an address with its token: logread.h) */
-        log_private("media: %s: HTTP %d", x->url, x->code);
+        log_private("media: %.1200s: HTTP %d", x->url, x->code);     /* (cut: the log's line holds 1900 bytes, the
+                                                                       * reason after the address must stay in it) */
     else if (rc && !(rc == HTTP_ENDED && began))    /* ended by the reader once the body came: it stopped it */
     {   /* (http.c's and tls.c's errors name the host: kept out, the reason kept; a redirect's other host aside) */
         char h[256] = "", e2[400]; const char *u = strstr(x->url, "://"); size_t n = 0;
@@ -104,7 +105,7 @@ static void *run(void *arg)
             else for (; n < a && u[n] != ':' && n + 1 < sizeof h; n++) h[n] = u[n];
         }
         h[n] = 0;
-        log_private("media: %s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
+        log_private("media: %.1200s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
                 http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
     }
     set_state(x, -1);
@@ -121,7 +122,8 @@ int https_open(const char *url)
 {
     int sv[2]; struct xfer *x = calloc(1, sizeof *x); pthread_t t; pthread_attr_t at;
     if (!x) return -1;
-    if (strlen(url) >= sizeof x->url) { log_private("media: an address too long: %.200s...", url); free(x); return -1; }
+    /* (proto_esphome.c refuses a longer one before it gets here: its buffers are this size) */
+    if (strlen(url) >= sizeof x->url) { log_private("media: an address of %zu bytes, longer than the %d taken: %.200s...", strlen(url), HTTP_URL_MAX - 1, url); free(x); return -1; }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) { free(x); return -1; }
     /* Leave a byte unread on failure: Linux (unix_release_sock) then gives the decoder ECONNRESET after the
      * buffered body, so it can tell a failed transfer from EOF even seconds later (proto_esphome.c body_read) */
