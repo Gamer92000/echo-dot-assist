@@ -16,6 +16,7 @@
 #include "logread.h"
 #include "https.h"
 #include "http.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -68,10 +69,17 @@ static int on_data(void *arg, const void *d, size_t len)
     struct xfer *x = arg; size_t off = 0;
     while (off < len) {                 /* blocks while the decoders hold back: the TTS queue is full */
         ssize_t w = send(x->wfd, (const char *)d + off, len - off, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return 1;           /* the reader hung up (cancel, or it played what it wanted): stop */
         off += (size_t)w;
     }
     return 0;
+}
+
+int media_wait_s(void)
+{
+    const char *e = getenv("HASSMIC_MEDIA_WAIT"); int s = e ? atoi(e) : 0;
+    return s > 0 ? s : 15;
 }
 
 static void *run(void *arg)
@@ -80,7 +88,7 @@ static void *run(void *arg)
     /* as the plain fetch: 4 s per connect there (TLS adds its handshake here), 15 s without data (TTS may still be
      * rendering); no limit on the whole: play_media may be a long file */
     struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .redirects = 5, .verify = https_verify(-1),
-                      .connect_s = 10, .low_s = 15, .low_bytes = 1, .head = on_head, .data = on_data, .arg = x };
+                      .connect_s = 10, .low_s = media_wait_s(), .low_bytes = 1, .head = on_head, .data = on_data, .arg = x };
     int rc = http_run(&r, err, sizeof err);
     pthread_mutex_lock(&x->m); int began = x->state == 1; pthread_mutex_unlock(&x->m);
     if (x->code)                                    /* (an address with its token: logread.h) */
@@ -100,7 +108,11 @@ static void *run(void *arg)
                 http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
     }
     set_state(x, -1);
-    close(x->wfd);                      /* the reader's EOF */
+    if (rc == HTTP_OK) {                 /* take https_open's byte only after the whole body went through */
+        char c;
+        while (recv(x->wfd, &c, 1, MSG_DONTWAIT) < 0 && errno == EINTR) {}
+    }
+    close(x->wfd);
     put(x);
     return NULL;
 }
@@ -111,6 +123,11 @@ int https_open(const char *url)
     if (!x) return -1;
     if (strlen(url) >= sizeof x->url) { log_private("media: an address too long: %.200s...", url); free(x); return -1; }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) { free(x); return -1; }
+    /* Leave a byte unread on failure: Linux (unix_release_sock) then gives the decoder ECONNRESET after the
+     * buffered body, so it can tell a failed transfer from EOF even seconds later (proto_esphome.c body_read) */
+    ssize_t w;
+    do w = send(sv[0], "", 1, MSG_NOSIGNAL); while (w < 0 && errno == EINTR);
+    if (w != 1) { close(sv[0]); close(sv[1]); free(x); return -1; }
     pthread_mutex_init(&x->m, NULL); pthread_cond_init(&x->c, NULL);
     x->refs = 2; x->wfd = sv[1];
     snprintf(x->url, sizeof x->url, "%s", url);

@@ -926,6 +926,17 @@ Run in this order. Each step says what it proves.
       at INTENT_PROGRESS `tts_start_streaming=1` when offered, and reports VoiceAssistantAnnounceFinished. Before: 16 kHz over the
       API connection. Test 22/22. Installed; with real HA 2026-09-21: reply arrives as `tts_proxy/….wav`, 48 kHz, playback starts before
       TTS_START (streaming), follow-up question re-opens the mic (continue conversation). User verdict: fine
+- [~] A streamed reply played twice (2026-12-20).  Of 26 replies, the 8 with TTS_START 5-16 ms after playback
+      ended played twice.  In the other 18 TTS_START came 1-44 ms before the end.  A late TTS_END fetched the
+      reply again because `played()` had cleared `tts_expected`.  `tts_streamed` remembers a fetch started at
+      INTENT_PROGRESS until the next RUN_START, even if `start_run()` asks for a follow-up.  A busy refusal, a fetch
+      with no whole frames or a read error still allows a retry once `tts_expected` clears.  On HTTPS a byte left
+      unread in the socketpair on failure gives the decoder ECONNRESET after the buffered body.
+      PC (`fake_ha_esphome.py`): same URL next run, stop, follow-up, busy, 404, empty WAV and a stall past the
+      read limit (5 s in the test, normally 15) over HTTP and HTTPS.  A stop during the wait can take that long.
+      A stop after a failed fetch can still be followed by a retry.  A clean EOF after some frames counts as complete,
+      even if cut short, and mixer failures go undetected here.  The follow-up test omits the old RUN_END: if sent,
+      it can end the follow-up where the old code replayed the reply.  Not yet tried on an Echo
 - [~] The reply heard out before a follow-up listens (issue #226, PR #372, 2026-12-17): `audio_mixer.c` `play_close`
       closed right after `MixerDrain`, which returns at once, and the core opened the follow-up while the mixer still
       played the reply (Echo Dot 2: the last frame 549 ms after the switch to listening, part of the question in the

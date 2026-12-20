@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — Streamed replies playing twice
+
+- **The Echo no longer repeats a streamed reply just because Home Assistant finishes the request late.** The Echo
+  can start speaking while the voice assistant is still working. If the reply had already finished or you had stopped
+  it, the Echo could start it again from the beginning. A reply cut short by a lost connection or a long pause in
+  the download can still start over.
+
 ## 2026-12-19 — The Echo Show 5 plays music in step with other speakers again
 
 - **The Echo Show 5 no longer plays Sendspin music about 0.1 seconds early in a group** (issue #396). A change made
