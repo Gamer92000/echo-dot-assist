@@ -5,8 +5,8 @@ what the Echo says when it connects. The other way round, the Echo playing on a 
 [Bluetooth speaker](Bluetooth-speaker.md); calls from a paired phone are [Phone calls](Phone-calls.md).
 
 > [!TIP]
-> **The short version.** Switch on the Echo's "Bluetooth pairing" switch in Home Assistant, then pick the Echo in your
-> phone's Bluetooth settings within two minutes.
+> **The short version.** Open the Echo's settings page, go to **Music & Bluetooth** and choose **Start pairing**,
+> or use the "Bluetooth pairing" switch in Home Assistant. Pick the Echo on your phone within two minutes.
 
 - [Pairing a phone](#pairing-a-phone)
 - [Playing](#playing)
@@ -18,9 +18,10 @@ what the Echo says when it connects. The other way round, the Echo playing on a 
 
 1. Check that **Music & Bluetooth › Bluetooth audio from phones** is on, on the [settings page](Settings-page.md). It
    is on by default.
-2. In Home Assistant, switch on the Echo's **Bluetooth pairing** switch. The ring shows a blue chaser while the Echo
-   waits for a phone.
-3. Within two minutes, pick the Echo in your phone's Bluetooth settings.
+2. On the settings page, under **Music & Bluetooth**, choose **Start pairing** under **Bluetooth pairing**.
+   Or switch on the Echo's **Bluetooth pairing** switch in Home Assistant. The ring shows a blue chaser.
+3. Within two minutes, pick the Echo in your phone's Bluetooth settings. The page shows whether pairing is active;
+   **Stop pairing** closes the window early.
 
 After that, the phone connects again by itself whenever you choose the Echo on it, also while the pairing switch is
 off. Phones the Echo does not know are turned away while the switch is off.
@@ -87,9 +88,10 @@ The Echo calls back only devices that were connected to it before: a phone paire
 
 ### A phone does not pair
 
-- Switch on the Echo's **Bluetooth pairing** switch in Home Assistant first, and pick the Echo on the phone within two
-  minutes. Without the switch, only phones paired before can connect.
-- Check that **Bluetooth audio from phones** is on: without it, Home Assistant has no "Bluetooth pairing" switch.
+- Choose **Start pairing** in **Music & Bluetooth** on the settings page, or turn on the Home Assistant
+  **Bluetooth pairing** switch, and pick the Echo on the phone within two minutes. Outside the pairing window,
+  only phones paired before can connect.
+- Check that **Bluetooth audio from phones** is on: without it, new phones cannot pair.
 
 ### No "Connected to …" words, only the chime
 

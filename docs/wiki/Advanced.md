@@ -122,7 +122,7 @@ makes it a Wyoming satellite instead (port 16700). ESPHome does much more:
 | Drop In between Echos | ✅ | ❌ |
 | Timers, announcements, follow-up questions, media player | ✅ | ❌ |
 | Settings and sensors as entities | ✅ | ❌ |
-| Bluetooth from phones | ✅ pairing from Home Assistant | phones paired already |
+| Bluetooth from phones | ✅ pairing from Home Assistant or the settings page | ✅ pairing from the settings page |
 | Playing on a Bluetooth speaker | ✅ | keeps one already set up |
 | Bluetooth proxy, sound detection, whisper detection, Wi-Fi motion | ✅ | ❌ |
 | Encrypted link | ✅ key set by Home Assistant | ❌ plain TCP |

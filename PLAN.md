@@ -1181,6 +1181,11 @@ Run in this order. Each step says what it proves.
       from ~6 to ~20 only; the early "+22 dB in micRaw" checks passed on a sink PipeWire had at 25 % (-36 dB). The
       minute log line now carries the peak level written to the mixer instead. Jitter buffer 150 ms (settles at ~130 ms, first minute
       nudged ~3700 frames, then none), mixer 60 ms. hassmic 6 % CPU while streaming. Not done: refusing an unknown device on air (no second source at hand), phones (only BlueZ)
+- [x] Pair phones from the settings page (2026-12-20): use the existing a2dp pairing window, including its feature
+      and radio availability checks, from authenticated web requests; report the actual pairing state. Host integration
+      test exercises start/stop, authorization, replay protection and unavailable/disabled Bluetooth. On an Echo Dot 5
+      (cannoli, Fire OS 6.5.7.5 / NS6575/8349), an iPhone found the Echo, paired and played music without Home Assistant;
+      the native EQ was audible during music playback. Duration and reconnect behavior were not measured in this test.
 - [x] Bluetooth speaker codecs (2026-09-24, `a2dp_codecs.c`): stock `bluetooth.default.so` (Fluoride) is SBC only
       (`A2D_BldSbcInfo` / `A2D_ParsSbcInfo`, nothing else). One AVDTP endpoint per codec now, the source picks:
       SBC; AAC (MPEG-2/4 LC, 44.1/48 kHz, VBR <= 320 kbit/s) through the firmware's `libavcodec.so`, FFmpeg 4

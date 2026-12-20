@@ -6,8 +6,8 @@ Playing *on* a Bluetooth speaker has [a page of its own](Bluetooth-speaker.md), 
 
 > [!TIP]
 > **The short version.** Music Assistant finds the Echo by itself and, with Home Assistant 2026.11 and Music
-> Assistant 2.10.9 or later, sets it up by itself too. Phones play on it over Bluetooth once you switch on Home
-> Assistant's "Bluetooth pairing" switch. While you talk to the Echo, its music goes quieter; if it does not go quiet
+> Assistant 2.10.9 or later, sets it up by itself too. Phones play on it over Bluetooth once you choose **Start pairing**
+> in **Music & Bluetooth**, or use Home Assistant's "Bluetooth pairing" switch. While you talk to the Echo, its music goes quieter; if it does not go quiet
 > enough for your commands to be understood, raise **Music ducking**.
 
 - [Where music comes from](#where-music-comes-from)

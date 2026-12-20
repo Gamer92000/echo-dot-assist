@@ -472,7 +472,7 @@ const HELP = {
     note: 'Only on an Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5, Echo 4 or Echo Dot 4 (not tried on one yet), and only after an update that lets hassmic draw the ring (the Echo restarts it by itself).' },
   light_sensor: { icon: 'sun', ha: ['Illuminance'], help: 'The room\'s light in lux from the Echo\'s light sensor, for automations. With this on, "LED brightness" in Home Assistant also follows the ring while auto brightness moves it, which puts an entry in its logbook every few minutes. Off, auto brightness works the same; Home Assistant only sees the levels you set.' },
   bluetooth_proxy: { icon: 'bt', ha: ['the Bluetooth proxy'], help: 'Home Assistant hears Bluetooth devices near the Echo through it, as through an ESPHome Bluetooth proxy: their advertisements for sensors and trackers, and connections to up to 3 devices at a time. Off, Home Assistant gets no Bluetooth from this Echo and the Echo stops scanning; disabling its Bluetooth entries in Home Assistant does not. Phones, a Bluetooth speaker and the setup from a phone work either way.' },
-  bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. Phones paired before still connect while this is off.' },
+  bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing here or with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. Phones paired before still connect while this is off.' },
   bluetooth_reconnect: { help: 'When a paired phone, tablet or TV box drops off (out of range, a hiccup, the Echo restarting), the Echo calls it back, as a stock Echo does: within seconds, then less and less often (every five minutes after the first ten), for up to twelve hours. It connects for music and, with "Phone calls over Bluetooth" on, for calls where it was connected for calls before. A device you disconnect yourself (or, usually, whose Bluetooth you switch off) is left alone until it connects again. Only paired devices are called.' },
   bluetooth_note_name: { help: 'Broadcasts this Echo\'s note instead of its fixed name during Bluetooth discovery and phone setup. Anyone in Bluetooth range can read it. An empty note uses the fixed name. Changes take effect without restarting; off by default.' },
   bluetooth_speaker_delay: { parent: 'bluetooth_speaker', step: 10, help: 'How much later the speaker plays than the Echo would, so Music Assistant keeps it in step with your other players. Raise it if this speaker lags behind them, lower it if it runs ahead. Each speaker differs; the Echo keeps one value.' },
@@ -841,7 +841,14 @@ async function load() {
     answerVouch();
     if (!devRun) refreshDevices().catch(() => {});       // route() may have started it
     getDavs().then(() => { renderDavs(); davsPoll(); }).catch(() => {});
-    setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
+    let ticks = 0, refreshing = false;
+    setInterval(async () => {
+      const due = ++ticks % 5 === 0 || (curPage === 'media' && state.bluetooth_pairing);
+      if (!due || document.hidden || refreshing) return;
+      refreshing = true;
+      try { await load(); } catch (_) { /* next poll */ }
+      finally { refreshing = false; }
+    }, 3000);
     setInterval(() => { if (!document.hidden && othersShown()) refreshDevices().catch(() => {}); }, 30000);
   }
 }
@@ -1314,10 +1321,47 @@ function settingRow(s) {
   return row;
 }
 
+// A momentary command, not a saved setting. The radio owns the 120 s window, and
+// /api/state reports its pairing state even when another controller changes it.
+function bluetoothPairingRow() {
+  let busy = false;
+  const status = h('span', { class: 'help', role: 'status' });
+  const start = h('button', { type: 'button', onclick: () => command(true) }, 'Start pairing');
+  const stop = h('button', { type: 'button', onclick: () => command(false) }, 'Stop pairing');
+  const el = infoRow('Bluetooth pairing', status,
+    'Make this Echo discoverable for up to 120 seconds or until a new phone pairs. Open Bluetooth settings on your phone and select this Echo. Home Assistant is not required.',
+    [start, stop]);
+  el.classList.add('f-child');
+  function paint() {
+    const active = state.bluetooth_pairing;
+    const enabled = !!settingValue('bluetooth_audio');
+    status.textContent = busy ? 'Sending request…' : active ? 'Pairing active (up to 120 seconds)' : 'Pairing off';
+    start.disabled = busy || !enabled || active;
+    stop.disabled = busy || !active;
+    el.classList.toggle('hidden', typeof active !== 'boolean' || (!enabled && !active));
+  }
+  async function command(on) {
+    if (busy) return;
+    const target = echo;
+    busy = true; paint();
+    try {
+      await target.call('POST', '/api/bluetooth/pairing', on ? 'on' : 'off');
+      // The request is queued to the radio thread, not an optimistic state change.
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      if (target === echo) await load();
+      if (target === echo && state.bluetooth_pairing !== on)
+        toast('Pairing request sent. The status will refresh automatically.');
+    } catch (e) { toast(errText(e)); }
+    finally { busy = false; if (target === echo) paint(); }
+  }
+  return { el, paint };
+}
+
 function featureCard(s, children) {
   const info = HELP[s.name] || {}, c = control(s), saved = h('span', { class: 'saved' }, 'Saved');
   const kids = children.map((k) => { const r = settingRow(k); r.classList.add('f-child'); return r; });
   const status = h('div');
+  const pairing = s.name === 'bluetooth_audio' && typeof state.bluetooth_pairing === 'boolean' ? bluetoothPairingRow() : null;
   const more = moreOf(s.name, info.help ? h('p', {}, act(info.help)) : null,
     info.ha ? h('div', { class: 'f-ha' }, icon('ha'), h('span', {}, 'In Home Assistant while on: ', info.ha.map((n, i) => [i ? ', ' : '', h('b', {}, n)]))) : null);
   const card = h('article', { class: 'feature' },
@@ -1328,12 +1372,13 @@ function featureCard(s, children) {
     info.note ? h('p', { class: 'f-note' }, info.note) : null,
     info.tip && info.tip() ? h('div', { class: 'callout info f-tip' }, icon('info'), h('p', {}, info.tip(), ' ',
       info.tipLink ? h('a', { href: info.tipLink[0] }, info.tipLink[1]) : null)) : null,
-    status,
+    status, pairing ? pairing.el : null,
     kids);
   controls.set(s.name, { saved, root: card, update: (x) => {
     c.update(x); card.classList.toggle('on', !!x.value);
     kids.forEach((k, i) => { const w = (HELP[children[i].name] || {}).when; k.classList.toggle('hidden', !x.value || !!(w && !w())); });
     if (info.status) status.replaceChildren(...[info.status()].filter(Boolean));
+    if (pairing) pairing.paint();
   } });
   return card;
 }

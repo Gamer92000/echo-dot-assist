@@ -4,8 +4,8 @@ The Echo as your phone's hands-free speakerphone, the way a car kit is: calls ri
 its speaker and microphones. It uses Bluetooth's hands-free profile (HFP).
 
 > [!TIP]
-> **The short version.** Switch on **Features › Phone calls over Bluetooth**, then pair your phone with Home
-> Assistant's "Bluetooth pairing" switch (again, if it was paired before). A call rings on the Echo: press the action
+> **The short version.** Switch on **Features › Phone calls over Bluetooth**, then pair your phone (again, if paired before) using
+> **Start pairing** in **Music & Bluetooth** or Home Assistant's "Bluetooth pairing" switch. A call rings on the Echo: press the action
 > button or say "Alexa, answer". Press the button again or say "Alexa, hang up" to end it.
 
 - [Which Echos](#which-echos)
@@ -31,9 +31,9 @@ The details for developers: [docs/re-hfp.md](../re-hfp.md); issue
 ## Setting it up
 
 1. On the [settings page](Settings-page.md), switch on **Features › Phone calls over Bluetooth** (off by default).
-2. In Home Assistant, switch on the Echo's **Bluetooth pairing** switch, as for
-   [music from a phone](Music-from-a-phone.md#pairing-a-phone). That switch is there only while
-   **Music & Bluetooth › Bluetooth audio from phones** is on (it is by default).
+2. Choose **Start pairing** in **Music & Bluetooth** on the settings page, or turn on Home Assistant's
+   **Bluetooth pairing** switch, as for [music from a phone](Music-from-a-phone.md#pairing-a-phone).
+   **Bluetooth audio from phones** must be on (it is by default).
 3. Pick the Echo in your phone's Bluetooth settings.
 
 **A phone paired before you switched the feature on must be paired again**: forget the Echo on the phone, then pair
