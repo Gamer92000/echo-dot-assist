@@ -4137,7 +4137,11 @@ Run in this order. Each step says what it proves.
       "stop" the transcript already acted on is dropped (`stopchk_gen`: bumped by `on_wake` and `core_transcript`'s
       stops and hang-ups; else a "stop" that cut a reply, cancelled by its transcript, paused the music after it on an
       IDLE Echo), (2) `stop_word` drops a THINKING run its own wake word opened (`own`: run_began >= heard_ms) as it
-      drops a listening one.  Not changed: `stop_word` runs on the capture thread there (as `trigger` does in
+      drops a listening one.  Second review: `own` also for stop_ends_listening's quiet end and for telling another
+      Echo's ring (`stop_is_here(own)`: its THINKING is no reason to keep the "stop" here), the generation bumped in
+      `on_wake`'s locked block and compared under core_lock before and after the hang-up (`stop_stale`), a ringing
+      call (Drop In, phone, plugin) declined at once as before (`call_was == CALL_RINGING`).  Test:
+      fake_ma_sendspin.py's quiet part, the run THINKING before the verdict (fails without `own`).  Not changed: `stop_word` runs on the capture thread there (as `trigger` does in
       rounds; a slow `music_stop` or hang-up can cost micAsr blocks), and the PC's tests reach the verdict within
       the round (talker unknown: 300 ms) where a device comes after it.  Open (device): the reporter's Dot 5 with
       music; the DNN VAD's veto over the Echo's own music, not measured with this rule; loud music before the wake

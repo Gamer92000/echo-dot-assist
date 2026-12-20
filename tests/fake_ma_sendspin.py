@@ -515,6 +515,18 @@ async def stop_music(env, state, quiet=False):
             va.started.clear(); await asyncio.sleep(0.5)
             check("ControllerPauseEvent" in ctl and va.stopped == [True] and "stop: listening ended" in log() and not va.started.is_set(),
                   f'stop_ends_listening on: "<wake word>, stop" pauses the music and ends its run quietly: {ctl}, stops {va.stopped}')
+            # the check's verdict after Home Assistant's VAD ended the run (a device: up to a second after the keyword):
+            # the run, THINKING now, is the stop's own and still ended quietly
+            await pause()
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await asyncio.sleep(0.3)
+            n = log().count("stop: listening ended")
+            va.started.clear(); va.stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await sync(cli); await asyncio.sleep(0.3)
+            proc.send_signal(signal.SIGHUP)
+            await until(lambda: log().count("stop: listening ended") > n)
+            check(log().count("stop: listening ended") > n and va.stopped == [True],
+                  f'its run already thinking when the "stop" is judged: ended quietly all the same: stops {va.stopped}')
             return
         check("ControllerPauseEvent" in ctl and not va.stopped, f'"<wake word>, stop" pauses the music, its pipeline goes on: {ctl}, stops {va.stopped}')
         await pause()
