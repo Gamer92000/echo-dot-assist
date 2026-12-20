@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-20 — Adjust the sound of spoken replies separately
+
+- **Sound › Speech equalizer** adjusts bass, mid and treble of spoken replies independently of music.
+  Each band goes from −6 to +6 dB, and Flat restores unchanged PCM. Changes take effect on the next reply.
+
 ## 2026-12-20 — Streamed replies playing twice
 
 - **The Echo no longer repeats a streamed reply just because Home Assistant finishes the request late** (issue

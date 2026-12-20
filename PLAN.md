@@ -1326,6 +1326,13 @@ Run in this order. Each step says what it proves.
       has no custom groups; sliders, dB, no entity category), ESPHome only. Listening test with pink noise on the device, 3.5 mm
       line-out to external speakers: +6/-6 and -6/+6 audible on both the Music and the TTS stream. Set from an API client on the
       device: mixer reads back the values. Not done: survives a reboot (only by the file), the stock `equalizer-change` ring animation
+- [x] Separate speech EQ (2026-12-20): non-media reply PCM, before the audio backend, three bands at 200, 1000
+      and 2500 Hz, whole dB steps within -6..+6; headroom for positive gains. Filter state is initialized for each reply,
+      all-zero bypass is bit-exact, and the ordinary settings file persists the values. Host unit tests cover frequency
+      response, split buffers, channel independence and bypass; the Wyoming/web integration test checks actual output PCM,
+      unchanged native EQ and persistence. On Echo Dot 5 (cannoli, Fire OS 6.5.7.5 / NS6575/8349) the native EQ was audible
+      on Bluetooth music but not noticeably on spoken replies; the independent speech EQ was audible on replies.
+      This was a listening test, not a calibrated acoustic measurement; other models have not been tested on hardware.
 - [~] Settings page (2026-10-06, asked: fewer entities in HA, features still there, no CLI, simple and secure). Served
       by hassmic on TCP 28931 (inside the firewall's range), files of `web/` gzip'd into the binary. Login by approval:
       the browser's X25519 key waits up to 60 s for a press of the action button (ring `authenticated_setup_mode`, on
