@@ -247,7 +247,11 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
         hints.ai_socktype = SOCK_STREAM;
         int g = getaddrinfo(u->host, u->port, &hints, &ai);
-        if (g) { snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g)); return -1; }
+        if (g) {                        /* a ".local" mDNS found and that refused: its failure first (DNS rarely knows one) */
+            if (tried[0]) snprintf(x->err, x->cap, "%s:%s: %s; DNS: %s", u->host, u->port, tried, gai_strerror(g));
+            else snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g));
+            return -1;
+        }
         /* every address in turn: an unreachable one (a global IPv6 address without a route) must not hide one that
          * works; each one's failure said, by its kind (net_addr_kind), not only the last's (issue #378: "connect: No
          * route to host" alone said neither which address failed so nor what the others answered) */
