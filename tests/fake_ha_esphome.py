@@ -311,7 +311,7 @@ async def main(e):
     def player_states(n): return [int(s.state) for s in states[n:] if isinstance(s, MediaPlayerEntityState)]
 
     async def idle(n):
-        check(await until(lambda: player_states(n)[-2:] == [2, 1]), "media player went from playing to idle")
+        check(await until(lambda: player_states(n)[-2:] == [2, 1], 10), "media player went from playing to idle")
 
     async def stream(url, busy=False):
         before = os.path.getsize(play); finished.clear(); started.clear(); fetches.clear()
