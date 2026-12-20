@@ -1422,7 +1422,13 @@ static int http_get_host(const char *host, const char *port, const char *path, s
          * a "\r" there for the end of the headers.  The answer ending (or nothing for media_wait_s) inside the head is a
          * failure, not a body */
         size_t i = 0; char c; ssize_t r;
-        while ((r = read(fd, &c, 1)) == 1 && c != '\n') if (i < sizeof line - 1) line[i++] = c;
+        /* a signal (SIGTTIN's capture, SIGUSR1 in tests) is no failure: with SO_RCVTIMEO set Linux does not restart the
+         * read, SA_RESTART or not, so it is asked again here, as body_read does */
+        for (;;) {
+            do r = read(fd, &c, 1); while (r < 0 && errno == EINTR);
+            if (r != 1 || c == '\n') break;
+            if (i < sizeof line - 1) line[i++] = c;
+        }
         line[i] = 0;
         if (r != 1) { log_private("media: http://%s:%s%.*s: %-s", host, port, pl < 1200 ? (int)pl : 1200, path,
                                   r == 0 ? "the answer ended in its head" : errno == EAGAIN || errno == EWOULDBLOCK ? "no answer" : strerror(errno));
