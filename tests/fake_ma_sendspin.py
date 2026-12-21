@@ -54,7 +54,7 @@ from aiosendspin.noise.pairing import PairingAttempt
 from aiosendspin.models.types import PairMethod, MediaCommand
 from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
 from aioesphomeapi import APIClient, SwitchState, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
-if not LEGACY:                                          # the source role is 10.x's; the 9.1.1 wheel has none
+if not LEGACY:                                          # the source role is 10.x's and 14's; the 9.1.1 wheel has none
     from aiosendspin.models.types import SignalState
     from aiosendspin.server.roles.source.events import SourceSignalChangedEvent, SourceStreamEndedEvent, SourceStreamStartedEvent
 
@@ -595,18 +595,18 @@ async def stop_music(env, state, quiet=False):
 
 
 async def source_input(env, state):
-    """The Echo as Music Assistant's input (sendspin_source, the Sendspin source role): the phone's Bluetooth audio
-    streams up once the server asks, the decoded PCM comes back out of the server's stream handle bit-exact, the
-    signal goes absent when the phone stops, and the Home Assistant switch moves the whole thing (sendspin.c).  The
-    phone is HASSMIC_SOURCE_PCM, a2dp.c's decode stood in for (a PC has no Bluetooth).  Only a paired server gets the
-    role, so this pairs with the token first, as the player above does.  10.x only: the 9.1.1 wheel has no source role."""
+    """The Echo as Music Assistant's input (sendspin_source, the Sendspin source role, Music Assistant 2.11's aiosendspin
+    14): the phone's Bluetooth audio streams up once the server asks, the decoded PCM comes back out of the server's
+    stream handle bit-exact, the input's name as the server set it, the server's stop ended and a later start opened
+    again, the signal absent when the phone stops, and the Home Assistant switch moves the whole thing (sendspin.c).
+    The phone is HASSMIC_SOURCE_PCM, a2dp.c's decode stood in for (a PC has no Bluetooth).  Only a paired server gets
+    the role, so this pairs with the token first, as the player above does."""
     open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
     open(os.path.join(state, "sendspin.source"), "w").write("1")       # the switch on for this start (load_identity)
     pcm_file = os.path.join(state, "phone.raw")
-    n = 44100 * 3                                                      # 3 s of a 440 Hz sine, stereo s16le at 44100 Hz,
-    k = np.arange(n)                                                   # looped by the feeder until the test unlinks it
-    tone = (8000 * np.sin(2 * np.pi * 440 * k / 44100)).astype("<i2")
-    sent = np.repeat(tone, 2).tobytes()
+    # 3 s of noise, stereo s16le at 44100 Hz, looped by the feeder until the test unlinks it: no period shorter than
+    # the file, so a block lost or repeated shows in the bit-exact check
+    sent = np.random.default_rng(364).integers(-8000, 8000, 44100 * 3 * 2).astype("<i2").tobytes()
     open(pcm_file, "wb").write(sent)
     proc, log = player(state, PORT_SRC, PORT_SRC_HTTP, dict(env, HASSMIC_SOURCE_PCM=f"{pcm_file}:44100:2"))
     loop = asyncio.get_running_loop()
@@ -623,6 +623,29 @@ async def source_input(env, state):
         await until(lambda: (c := server.get_client(cid)) is not None and c.role("player@v1") is not None)
         client = server.get_client(cid)
         check("source@v1" in (client.info.supported_roles or []), f"the hello lists the source role: {client.info.supported_roles}")
+        check(client.role("source@v1") is None and "goes to Music Assistant" not in log(),
+              "unpaired: no source role, and the phone's audio stays on this Echo")
+        if "approved_roles" in inspect.signature(server.approve_unpaired).parameters:
+            # the owner approves the unpaired session for the source role too (14): the server grants it, hassmic does
+            # not route the phone there all the same
+            await server.approve_unpaired(cid, approved_roles={"source"})
+            await until(lambda: (c := server.get_client(cid)) is not None and c.role("source@v1") is not None, 10)
+            await asyncio.sleep(1)
+            check(server.get_client(cid).role("source@v1") is not None and "goes to Music Assistant" not in log(),
+                  "unpaired with the source role approved: still not routed there")
+            # set_name goes where the delay does (keeps_offered, 14's _paired_or_holds_no_record): the Echo holds no
+            # pairing record yet, so this one may name the input (the record's case is the code's, not tried here)
+            urole = server.get_client(cid).role("source@v1")
+            await until(lambda: urole.supported_commands, 5)
+            check(any("set_name" in str(c).lower() for c in urole.supported_commands),
+                  f"  and offered set_name, no pairing record held yet: {urole.supported_commands}")
+            ustarted = []
+            server.get_client(cid).add_event_listener(lambda _c, ev: isinstance(ev, SourceStreamStartedEvent) and ustarted.append(ev))
+            closed = log().count("sendspin: source stream closed")
+            urole.request_start()
+            check(await until(lambda: log().count("sendspin: source stream closed") > closed, 10) and not ustarted,
+                  "  its start declined at once (client-stream/end, no stream), so the server waits for nothing")
+            check(server.get_client(cid).is_connected, "  a strict server kept the connection")
 
         # the Home Assistant switch is there and on, the setting's wiring end to end
         await cli.connect(login=True); ents, _ = await cli.list_entities_services()
@@ -639,53 +662,75 @@ async def source_input(env, state):
         await server.initiate_pairing(cid, psk_attempt(tok))
         await until(lambda: "long" in str(server.get_client(cid).connection_security.psk_category).lower(), 15)
         await until(lambda: server.get_client(cid).role("source@v1") is not None, 10)
-        role = server.get_client(cid).role("source@v1")
+        client = server.get_client(cid)
+        role = client.role("source@v1")
         check(role is not None, "source@v1 active on the paired session")
+        check(await until(lambda: "sendspin: a phone's audio goes to Music Assistant" in log()), "the phone's audio routed there, off the speaker")
 
-        started, signal_events, ended = asyncio.Queue(), [], asyncio.Event()
+        started, signal_events, ended, names = asyncio.Queue(), [], asyncio.Queue(), []
         def on_event(_c, ev):
-            if isinstance(ev, SourceStreamStartedEvent) and not started.full(): started.put_nowait(ev)
+            if isinstance(ev, SourceStreamStartedEvent): started.put_nowait(ev)
             elif isinstance(ev, SourceSignalChangedEvent): signal_events.append(ev.signal)
-            elif isinstance(ev, SourceStreamEndedEvent): ended.set()
+            elif isinstance(ev, SourceStreamEndedEvent): ended.put_nowait(ev)
+            elif type(ev).__name__ == "SourceNameChangedEvent": names.append(ev.name)
         client.add_event_listener(on_event)
 
-        role.request_start()                       # queued until our clock is synced and the state's source object came
-        ev = await asyncio.wait_for(started.get(), 20)
-        fmt = ev.audio_format
-        check((fmt.sample_rate, fmt.channels, fmt.bit_depth) == (44100, 2, 16), f"stream start in the phone's own format: {fmt}")
+        async def stream_a_second(what):
+            """a start, its format, a second of the phone's audio bit-exact, timestamps monotone ~20 ms apart"""
+            role.request_start()                   # queued until our clock is synced and the state's source object came
+            ev = await asyncio.wait_for(started.get(), 20)
+            fmt = ev.audio_format
+            check((fmt.sample_rate, fmt.channels, fmt.bit_depth) == (44100, 2, 16), f"{what}: stream start in the phone's own format: {fmt}")
+            got, stamps, t0 = bytearray(), [], time.monotonic()
+            async for chunk, ts in ev.handle:
+                got += chunk; stamps.append(ts)
+                if len(got) >= 44100 * 2 * 2 or time.monotonic() - t0 > 20: break
+            gotb = bytes(got)
+            at = sent.find(gotb[:400])
+            check(at >= 0 and gotb == (sent * 2)[at:at + len(gotb)], f"{what}: the phone's audio arrives bit-exact ({len(got)} bytes, from {at} into the file)")
+            check(len(got) >= 44100 * 2 * 2, f"{what}: a second of audio streamed within {time.monotonic() - t0:.1f} s (real time)")
+            steps = np.diff(np.array(stamps, dtype=np.int64)) / 1000.0
+            check(len(steps) > 0 and steps.min() > 0 and 15 < steps.mean() < 25, f"{what}: timestamps rise ~20 ms a chunk, ms: {steps.mean() if len(steps) else 0:.1f}")
+
+        await stream_a_second("first start")
         check("sendspin: source stream open (pcm 44100 Hz x2)" in log(), "the player says so")
 
-        # the PCM bit-exact from wherever in the loop the stream opened (the feeder loops the file), the timestamps
-        # monotone and roughly the chunk size apart (the capture, server time)
-        got, stamps, t0 = bytearray(), [], time.monotonic()
-        async for chunk, ts in ev.handle:
-            got += chunk; stamps.append(ts)
-            if len(got) >= 44100 * 2 * 2 or time.monotonic() - t0 > 20: break
-        gotb = bytes(got)
-        at = sent.find(gotb[:400])
-        check(at >= 0 and gotb == (sent * 2)[at:at + len(gotb)], f"the phone's audio arrives bit-exact ({len(got)} bytes, from {at} into the file)")
-        check(len(got) >= 44100 * 2 * 2, f"a second of audio streamed within {time.monotonic() - t0:.1f} s (real time)")
-        check(all(b >= a for a, b in zip(stamps, stamps[1:])), "timestamps are monotone")
-        steps = np.diff(np.array(stamps, dtype=np.int64)) / 1000.0
-        check(len(steps) == 0 or (steps.min() > 0 and steps.mean() < 60), f"chunks are ~20 ms apart, ms: {steps.mean() if len(steps) else 0:.1f}")
+        # the input's name as Music Assistant sets it, quotes and all (escaped on the way back)
+        if hasattr(role, "set_name"):
+            name = 'Wohnzimmer "Hi-Fi" \\ Küche'
+            role.set_name(name)
+            await until(lambda: name in names, 5)
+            check(name in names, f"set_name: the name comes back in the source state: {names}")
+
+        # the server's stop ends the stream (our client-stream/end answers it), and its next start opens a new one
+        role.request_stop()
+        await asyncio.wait_for(ended.get(), 5)
+        check(True, "server stop: the source stream ended")
+        await asyncio.sleep(0.5)
+        check(started.empty(), "and nothing opens again by itself")
+        await stream_a_second("a start after the stop")
 
         # the phone stops (its file unlinked): the signal goes absent, the stream stays open for its return
         os.remove(pcm_file)
         await until(lambda: any(s == SignalState.ABSENT for s in signal_events), 8)
         check(any(s == SignalState.ABSENT for s in signal_events), f"signal absent once the phone's stream ends: {[str(s) for s in signal_events]}")
-
-        # the server's stop ends it (client_stream/end), and the switch moves the role (sessions closed, re-hello)
         role.request_stop()
-        await asyncio.wait_for(ended.wait(), 5)
-        check(ended.is_set(), "server stop: the source stream ended")
-        await cli.switch_command(sw[0], False)
+        await asyncio.wait_for(ended.get(), 5)
+        check(client.is_connected, "a strict server kept the connection throughout (no chunk after an end)")
+
+        # the switch moves the role (sessions closed, re-hello) and the phone back onto this Echo: a line of its own
+        # after the switch (the one at the start does not count)
+        here = lambda: log().count("sendspin: a phone's audio plays on this Echo")
+        here0 = here()
+        cli.switch_command(sw[0].key, False)
         await until(lambda: swstate() is False, 5)
         check(swstate() is False, f"the switch went off in Home Assistant: {swstate()}")
         await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected and "source@v1" not in (c.info.supported_roles or []), 15)
         c = server.get_client(cid)
         check(c is not None and "source@v1" not in (c.info.supported_roles or []), f"switch off: the re-hello lists no source role ({c.info.supported_roles if c else None})")
         check(open(os.path.join(state, "sendspin.source")).read() == "0", "the switch is kept in the state")
-        await cli.switch_command(sw[0], True)
+        check(await until(lambda: here() > here0), "switch off: the phone's audio back on this Echo")
+        cli.switch_command(sw[0].key, True)
         await until(lambda: swstate() is True, 5)
         check(swstate() is True, f"the switch is on again: {swstate()}")
         await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected and "source@v1" in (c.info.supported_roles or []), 15)
@@ -693,6 +738,35 @@ async def source_input(env, state):
         check(c is not None and "source@v1" in (c.info.supported_roles or []), f"switch on: the role is advertised again ({c.info.supported_roles if c else None})")
     finally:
         await cli.disconnect(); proc.terminate(); await server.close()
+
+
+async def source_input_10(env, state):
+    """Music Assistant 2.10.8 (aiosendspin 10.2.1) wants a source@v1_support object in the hello, which the spec removed
+    (spec-pr-335) and 14 flags: hassmic sends none, so 10.2.1 withholds the role.  Its default, a tolerant server (as
+    Music Assistant runs it), keeps the player all the same, and the phone's audio stays on this Echo"""
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    open(os.path.join(state, "sendspin.source"), "w").write("1")
+    proc, log = player(state, PORT_SRC, PORT_SRC_HTTP, env)
+    loop = asyncio.get_running_loop()
+    server = SendspinServer(loop, Identity.generate(), "fake-ma", pairing_store=InMemoryServerPairingStore())
+    added = asyncio.Queue()
+    server.add_event_listener(lambda _s, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    try:
+        await server.start_server(port=PORT_SRC_SRV, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{PORT_SRC}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        await approve(server, cid)
+        token = subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip()
+        await server.initiate_pairing(cid, psk_attempt(decode_token(token)))
+        await until(lambda: "long" in str(server.get_client(cid).connection_security.psk_category).lower(), 15)
+        await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected and c.role("player@v1") is not None, 10)
+        await asyncio.sleep(1)
+        c = server.get_client(cid)
+        check(c is not None and c.is_connected and c.role("player@v1") is not None and c.role("source@v1") is None,
+              "10.2.1, the switch on: the player kept, the source role withheld")
+        check("goes to Music Assistant" not in log(), "and the phone's audio stays on this Echo")
+    finally:
+        proc.terminate(); await server.close()
 
 
 async def stale_link(env, state):
@@ -904,7 +978,7 @@ async def main():
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
              part(lambda env, state: stop_music(env, state, quiet=True)), part(stop_checked),
-             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else []) + ([] if LEGACY else [part(source_input)])
+             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else []) + ([part(source_input)] if V14 else [] if LEGACY else [part(source_input_10)])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

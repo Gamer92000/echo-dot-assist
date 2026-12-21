@@ -630,7 +630,11 @@ struct session {
      * until meta_at; meta_lock: these and the m_ fields above (the session's thread and the time thread) */
     pthread_mutex_t meta_lock; char *meta_due; long long meta_at;
     int meta_role, art_role;                         /* metadata@v1, artwork@v1 active: their state goes with them */
-    int source_active;                               /* source@v1 active (sendspin_source): the phone's audio up to the server */
+    /* source@v1 (sendspin_source), under adm_lock: the role active, the server's start not yet answered, the stream
+     * open and its format.  Per session: a server's stop, a new session or the role's end take it all back */
+    int source_active, source_wanted, source_open; unsigned source_rate, source_ch;
+    int source_busy;                                 /* the sender's chunk to it in flight (sent without adm_lock) */
+    unsigned long gen;                               /* which session this is (adm_lock): the sender goes by it */
 };
 
 /* At most one admitted connection; the others are provisional until their first server/activate decides. */
@@ -788,6 +792,7 @@ static int keeps_offered(const struct session *s)
 /* 1.0: the delay is output_delay_ms / set_output_delay, and every command the server may send is listed here (9.1.1
  * takes only its set_static_delay here and the rest from the hello).  available only once the clock filter has
  * converged (spec: the server starts no stream before); 9.1.1 has no such rule. */
+#define SRC_NAME_MAX 64                 /* bytes of UTF-8: a friendly name's (aiosendspin 14 FRIENDLY_NAME_MAX_BYTES) */
 static void source_state_json(struct session *s, char *out, size_t cap);   /* the source@v1 object, below */
 
 static void send_state_vol(struct session *s, int vol)
@@ -798,7 +803,7 @@ static void send_state_vol(struct session *s, int vol)
     char grp[sizeof mc_json + 32] = "";
     pthread_mutex_lock(&mc_lock); if (s->spec && mc_json[0]) snprintf(grp, sizeof grp, ",\"multichannel_group\":%s", mc_json); pthread_mutex_unlock(&mc_lock);
     /* 1.0: the cover's channel in every client/state (the same one again changes nothing); 9.1.1: in client/hello */
-    char src[160]; source_state_json(s, src, sizeof src);
+    char src[2 * SRC_NAME_MAX + 96]; source_state_json(s, src, sizeof src);
     s->state_owed = 1 == send_json(s, "{\"type\":\"client/state\",\"payload\":{\"available\":%s,\"player\":{\"volume\":%d,\"muted\":%s,\"%s\":%d,"
                  "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]%s}%s%s}}",
               available ? "true" : "false", vol, atomic_load(&player_muted) ? "true" : "false",
@@ -850,12 +855,17 @@ static void goodbye(struct session *s, const char *reason)
  *
  * The setting sendspin_source (Home Assistant's "Bluetooth audio into Music Assistant" switch, state/sendspin.source)
  * sends what a phone plays here not to the Echo's speaker but up to Music Assistant as its input (the Sendspin source
- * role, aiosendspin 10.2.1 on): a2dp.c's decoded PCM arrives through sendspin_source_feed, Music Assistant hands it to
- * its players, this Echo's own included where its owner picks it there.  The server drives it: its start opens one
- * stream (client_stream/start, then binary chunks, type 12, with capture timestamps through the clock filter), its
- * stop ends it; that a phone plays at all is the state's signal.  Pauses of the phone do not close the stream, like a
- * line input's silence.  Only a paired server gets the role: source audio is a microphone's sibling (spec:1406), Music
- * Assistant withholds it from unpaired sessions, and so do we.  9.1.1 servers know no source role: not advertised. */
+ * role, aiosendspin 14, Music Assistant 2.11): a2dp.c's decoded PCM arrives through sendspin_source_feed, Music
+ * Assistant hands it to its players, this Echo's own included where its owner picks it there.  The server drives it:
+ * its start opens one stream (client-stream/start, then binary chunks, type 12, with capture timestamps through the
+ * clock filter), its stop ends it; that a phone plays at all is the state's signal.  Pauses of the phone do not close
+ * the stream, like a line input's silence.  Only a paired server gets the role: source audio is a microphone's sibling
+ * (spec:1406), Music Assistant withholds it from unpaired sessions, and so do we (an unpaired session holding it is
+ * never routed: 14 grants it to one its owner approved for it).  9.1.1 servers know no source role: not advertised.  The
+ * phone's audio leaves the Echo's speaker only while it has somewhere to go (sendspin_source_routed): the setting on
+ * and the admitted session holding the role.  Without a server that took it (none, unpaired, Music Assistant 2.10's
+ * aiosendspin 10.2.1, which withholds the role from a hello without the support object spec-pr-335 removed) the phone
+ * plays here as ever. */
 
 #define SRC_CHUNK_MS 20                 /* one chunk of the stream, far under the server's 150 ms bound */
 #define SRC_ACC_MS 250                  /* accumulated ahead of the sender: what a stalled write may hold */
@@ -865,7 +875,9 @@ static void goodbye(struct session *s, const char *reason)
 static pthread_mutex_t src_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t src_cond = PTHREAD_COND_INITIALIZER;
 static atomic_int src_enabled;          /* the setting (state/sendspin.source) */
-static atomic_int src_authorized;       /* the server's start awaits its stream (one opening per start) */
+static atomic_int src_routed;           /* the admitted session holds the role: a2dp.c's speaker stays out of it */
+static atomic_ulong adm_gen;            /* the admitted session's gen, 0 none (set under adm_lock) */
+static unsigned long sess_gen;          /* the last gen given (adm_lock) */
 static atomic_int src_signal;           /* the feed came within SRC_SILENT_US: a phone plays */
 static unsigned src_fmt_rate = 44100, src_fmt_ch = 2;    /* the format in the accumulator (the sender's alone) */
 static int src_fmt_pending;                              /* a feed in another format: the sender restarts the stream */
@@ -873,7 +885,7 @@ static int16_t src_acc[SRC_ACC_MAX * 2]; static size_t src_n;            /* samp
 static long long src_ts;                /* capture time of src_acc[0] (the timeline goes on by sample count) */
 static int src_live;                    /* the timeline is anchored: a feed came since the last jump */
 static long long src_last_feed;         /* the last feed, for the signal */
-static char src_name[80];               /* the input's name, what the owner called it in Music Assistant */
+static char src_name[SRC_NAME_MAX + 1]; /* the input's name, what the owner called it in Music Assistant (src_mu) */
 
 /* The capture's time on the server's clock (aiosendspin's compute_source_timestamp): the filter used the other way
  * round, the inverse of tf_client_time.  Callers hold it to tf_synced. */
@@ -886,32 +898,46 @@ static long long tf_server_time(long long client_us)
     return t;
 }
 
-/* the source@v1 object of a client/state, "" without the role.  adm_lock held: src_mu under it, and the sender never
- * holds src_mu across adm_lock */
+/* the source@v1 object of a client/state, "" without the role (src_mu taken and let go, then keeps_offered's rec_lock:
+ * both leaves, so any caller may hold adm_lock or none) */
 static void source_state_json(struct session *s, char *out, size_t cap)
 {
     out[0] = 0;
     if (!s->source_active) return;
-    char nm[80] = ""; int has = 0;
+    char nm[SRC_NAME_MAX + 1], esc[2 * SRC_NAME_MAX + 3] = "";
     pthread_mutex_lock(&src_mu);
-    if (src_name[0]) { snprintf(nm, sizeof nm, "%s", src_name); has = 1; }
+    memcpy(nm, src_name, sizeof nm);
     pthread_mutex_unlock(&src_mu);
-    /* signal is required while the role is active; set_name so the server may name the input */
-    if (has) snprintf(out, cap, ",\"source\":{\"signal\":\"%s\",\"name\":\"%s\",\"supported_commands\":[\"set_name\"]}", atomic_load(&src_signal) ? "present" : "absent", nm);
-    else snprintf(out, cap, ",\"source\":{\"signal\":\"%s\",\"supported_commands\":[\"set_name\"]}", atomic_load(&src_signal) ? "present" : "absent");
+    if (nm[0] && json_esc(esc, sizeof esc, nm) < 0) esc[0] = 0;    /* (control characters never get in: it fits) */
+    /* signal is required while the role is active; set_name so the server may name the input, where it may
+     * (keeps_offered, as the delay) */
+    snprintf(out, cap, ",\"source\":{\"signal\":\"%s\"%s%s,\"supported_commands\":[%s]}",
+             atomic_load(&src_signal) ? "present" : "absent", esc[0] ? ",\"name\":" : "", esc,
+             keeps_offered(s) ? "\"set_name\"" : "");
 }
 
 /* the stream's format announcement.  0 sent; held back (a re-handshake) or failed: the sender tries again while audio comes */
 static int source_start(struct session *s, unsigned rate, unsigned ch)
 {
     int rc = send_json(s, "{\"type\":\"client-stream/start\",\"payload\":{\"source\":{\"codec\":\"pcm\",\"channels\":%u,\"sample_rate\":%u,\"bit_depth\":16}}}", ch, rate);
-    if (rc == 0) fprintf(stderr, "sendspin: source stream open (pcm %u Hz x%u)\n", rate, ch);
+    if (rc == 0) LOGT(LOG_MUSIC, "sendspin: source stream open (pcm %u Hz x%u)\n", rate, ch);
     return rc;
 }
 
+/* adm_lock held, let go while waiting: the sender's chunk to s in flight has gone out (nothing may come after an end) */
+static void source_idle(struct session *s)
+{
+    while (s->source_busy) { pthread_mutex_unlock(&adm_lock); usleep(1000); pthread_mutex_lock(&adm_lock); }
+}
+
+/* the stream's end, where one is open, or a start not yet answered declined (both the spec's client-stream/end);
+ * adm_lock held, the session's own thread */
 static void source_close(struct session *s)
 {
-    if (send_json(s, "{\"type\":\"client-stream/end\",\"payload\":{}}") == 0) fprintf(stderr, "sendspin: source stream closed\n");
+    if (!s->source_open && !s->source_wanted) return;
+    source_idle(s);
+    s->source_open = 0; s->source_wanted = 0;
+    if (send_json(s, "{\"type\":\"client-stream/end\",\"payload\":{}}") == 0) LOGT(LOG_MUSIC, "sendspin: source stream closed\n");
 }
 
 /* one chunk: [12][int64 server time][s16le PCM].  Quiet (a re-handshake) drops it, like every send held then; the
@@ -931,14 +957,19 @@ static int source_chunk(struct session *s, long long capture_us, const int16_t *
     return rc;
 }
 
-/* the input's name (server/command set_name, "" removes it): one line, JSON-safe, the person's words */
+/* the input's name (server/command set_name, "" removes it): one line, the person's words, at most SRC_NAME_MAX bytes
+ * cut where a character begins (escaped when it goes out, source_state_json) */
 static void source_set_name(const char *sec)
 {
-    char nm[128] = "", out[80]; size_t o = 0;
+    char nm[256] = "", out[SRC_NAME_MAX + 1]; size_t o = 0, keep = 0;
     js_ustr(sec, "name", nm, sizeof nm - 1);
-    for (const unsigned char *p = (const unsigned char *)nm; *p && o + 1 < sizeof out; p++)
-        if (*p >= ' ' && *p != '"' && *p != '\\' && *p != 0x7f) out[o++] = (char)*p;
-    out[o] = 0;
+    for (const unsigned char *p = (const unsigned char *)nm; *p && o < SRC_NAME_MAX; p++) {
+        if (*p < ' ' || *p == 0x7f) continue;
+        if ((*p & 0xc0) != 0x80) keep = o;                     /* a character starts here: whole up to it */
+        out[o++] = (char)*p;
+        if (!p[1] || ((p[1] & 0xc0) != 0x80)) keep = o;        /* and this one ends here */
+    }
+    out[keep] = 0; o = keep;
     pthread_mutex_lock(&src_mu);
     memcpy(src_name, out, o + 1);
     pthread_mutex_unlock(&src_mu);
@@ -972,7 +1003,8 @@ void sendspin_source_feed(const int16_t *pcm, unsigned frames, unsigned ch, unsi
         return;
     }
     long long now = raw_us();
-    long long target = now - llround((double)src_n * (1000000.0 / rate));       /* the buffered tail keeps its spacing, ends at now */
+    /* what arrives now was captured up to now: the buffered frames and this feed's end there (src_n counts samples) */
+    long long target = now - llround((double)(src_n + add) / ch * (1000000.0 / rate));
     long long move = target - src_ts;
     if (!src_live || move > SRC_REANCHOR_US || move < -SRC_REANCHOR_US) {
         src_ts = target; src_live = 1;
@@ -987,75 +1019,97 @@ void sendspin_source_feed(const int16_t *pcm, unsigned frames, unsigned ch, unsi
     pthread_mutex_unlock(&src_mu);
 }
 
-/* The sender: chunks to Music Assistant at the pace they came, the stream's open and close, the signal's state.  All
- * sends under adm_lock, as sendspin_volume_changed's are; the volume read before it (core_lock is taken around
- * core_music's callers, never the other way).  20 ms of sleep at most between passes: the wake is for fresh data,
- * the sleep for the signal's end and a partial chunk's tail. */
+/* The sender: chunks to Music Assistant at the pace they came, the stream's open and close, the signal's state, and
+ * where a phone's audio goes (src_routed).  The stream's state is the admitted session's (adm_lock); sends under
+ * adm_lock, as sendspin_volume_changed's are, the volume read before it and only when a state is due (core_lock is
+ * taken around core_music's callers and across sendspin_volume_changed's adm_lock: never under adm_lock).  The
+ * setting off, it sleeps until switched; on, 20 ms at most between passes while a phone plays (the wake is for fresh
+ * data, the sleep for the signal's end and a partial chunk's tail), 250 ms while none does. */
 static void *source_thread(void *arg)
 {
     (void)arg;
-    int open = 0, reported = -1; unsigned rate = 0, ch = 0; char repname[80] = ""; long long stat_t = 0, sent = 0, drops = 0, last_sent = 0;
-    int16_t pcm[SRC_ACC_MAX];                                            /* one chunk of the sender's own */
+    int told_sig = -1, said = -1; unsigned long told_gen = 0; char told_nm[SRC_NAME_MAX + 1] = "";
+    long long stat_t = 0, sent = 0, drops = 0, last_sent = 0;
+    static int16_t pcm[SRC_ACC_MAX * 2];                                 /* one chunk of the sender's own */
     for (;;) {
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 20000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
         pthread_mutex_lock(&src_mu);
+        if (!atomic_load(&src_enabled)) {                                /* off: nothing kept, nothing routed */
+            atomic_store(&src_routed, 0); atomic_store(&src_signal, 0);
+            src_n = 0; src_fmt_pending = 0; src_live = 0;
+            if (said == 1) fprintf(stderr, "sendspin: a phone's audio plays on this Echo (switched off)\n");
+            said = -1;
+            pthread_cond_wait(&src_cond, &src_mu);                      /* sendspin_source signals the switch */
+            pthread_mutex_unlock(&src_mu);
+            told_sig = -1;
+            continue;
+        }
+        long long wait_ns = src_n || atomic_load(&src_signal) ? 20000000LL : 250000000LL;
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += wait_ns; while (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
         pthread_cond_timedwait(&src_cond, &src_mu, &ts);
         int sig = atomic_load(&src_signal);
         if (sig && raw_us() - src_last_feed > SRC_SILENT_US) { atomic_store(&src_signal, 0); sig = 0; }
-        int enabled = atomic_load(&src_enabled), fmt_new = src_fmt_pending;
-        if (fmt_new) { src_n = 0; src_fmt_pending = 0; }                 /* a few ms of the renegotiation's tail: gone */
+        if (src_fmt_pending) { src_n = 0; src_fmt_pending = 0; }       /* a few ms of the renegotiation's tail: gone */
         unsigned cur_rate = src_fmt_rate, cur_ch = src_fmt_ch;
         size_t cf = cur_rate * SRC_CHUNK_MS / 1000;                      /* frames per chunk */
         if (!cf) cf = 1;
-        size_t bytes = src_n * 2;                                        /* what there is, at most one chunk of it */
-        if (bytes > cf * cur_ch * 2) bytes = cf * cur_ch * 2;
-        size_t frames = bytes / (cur_ch * 2); bytes = frames * cur_ch * 2;
+        size_t frames = src_n / cur_ch; if (frames > cf) frames = cf;
+        size_t bytes = frames * cur_ch * 2;
         long long cap_us = src_ts;
         if (bytes) {
             memcpy(pcm, src_acc, bytes);
-            memmove(src_acc, src_acc + bytes / 2, src_n * 2 - bytes);
-            src_n -= frames * cur_ch;                                /* src_n counts samples */
+            memmove(src_acc, src_acc + frames * cur_ch, (src_n - frames * cur_ch) * 2);
+            src_n -= frames * cur_ch;                                    /* src_n counts samples */
             src_ts += (long long)frames * 1000000 / cur_rate;
         }
-        if (cap_us < last_sent) cap_us = last_sent;                  /* the slew never steps a chunk's time backward */
-        char nm[80] = ""; int has_name = src_name[0] != 0; if (has_name) snprintf(nm, sizeof nm, "%s", src_name);
+        char nm[SRC_NAME_MAX + 1]; memcpy(nm, src_name, sizeof nm);
         pthread_mutex_unlock(&src_mu);
+        if (cap_us < last_sent) cap_us = last_sent;                      /* the slew never steps a chunk's time backward */
 
-        int vol; pthread_mutex_lock(&core_lock); vol = core_volume(); pthread_mutex_unlock(&core_lock);   /* never core_lock under adm_lock: core_set_volume holds it across sendspin_volume_changed's adm_lock */
+        /* a client/state when the signal or the name changed since the admitted session last heard them from here */
+        int due = sig != told_sig || strcmp(nm, told_nm) || atomic_load(&adm_gen) != told_gen, vol = 0;
+        if (due) { pthread_mutex_lock(&core_lock); vol = core_volume(); pthread_mutex_unlock(&core_lock); }
         pthread_mutex_lock(&adm_lock);
-        struct session *s = admitted;
-        int live = enabled && s && s->admitted && s->activated && !s->pairing && !s->closing && s->spec && s->source_active;
-        if (!enabled || !s || !s->admitted || !s->source_active) {   /* the role itself gone: the opening with it.  A
-                                                                        re-handshake (quiet) is not this: its start stands */
-            if (open) { open = 0; fprintf(stderr, "sendspin: source stream gone\n"); }
-            atomic_store(&src_authorized, 0);
-        } else if (live) {
-            /* a renegotiated codec replaces the open stream's format in place (the spec's rule): no
-             * client-stream/end first, which would leave the next start without a server's start command */
-            if (open && (fmt_new || rate != cur_rate || ch != cur_ch) && source_start(s, cur_rate, cur_ch) == 0)
-                rate = cur_rate, ch = cur_ch;
-            if (bytes && !open && atomic_load(&src_authorized) && tf_synced(NULL)) {
-                if (source_start(s, cur_rate, cur_ch) == 0) { open = 1; rate = cur_rate; ch = cur_ch; atomic_store(&src_authorized, 0); }
-            }
-            if (bytes && open && rate == cur_rate && ch == cur_ch) {   /* a held format change drops its first chunk */
-                int rc = source_chunk(s, cap_us, pcm, bytes);
-                if (rc < 0) drops++;                                     /* the write failed: the session ends on its own read */
-                else { sent++; if (rc == 0) last_sent = cap_us + (long long)((double)frames * 1000000 / cur_rate); }
-            }
-            if ((sig != reported || (has_name ? strcmp(nm, repname) != 0 : repname[0] != 0)) && s->state_sent) {
-                send_state_vol(s, vol);
-                reported = sig; snprintf(repname, sizeof repname, "%s", has_name ? nm : "");
-            }
+        struct session *s = admitted, *to = NULL;
+        int routed = s && s->admitted && s->activated && s->spec && s->source_active && s->psk_cat == PSK_LONGTERM && !s->pairing && !s->closing;
+        atomic_store(&src_routed, routed);
+        if (routed != said) {
+            said = routed;
+            fprintf(stderr, "sendspin: a phone's audio %s\n", routed ? "goes to Music Assistant (its input)" : "plays on this Echo (no paired Music Assistant holds the input)");
         }
+        if (routed) {
+            /* a renegotiated codec replaces the open stream's format in place (the spec's rule): no client-stream/end
+             * first, which would leave the next start without a server's start command */
+            if (s->source_open && (s->source_rate != cur_rate || s->source_ch != cur_ch) && source_start(s, cur_rate, cur_ch) == 0)
+                s->source_rate = cur_rate, s->source_ch = cur_ch;
+            if (bytes && !s->source_open && s->source_wanted && tf_synced(NULL) && source_start(s, cur_rate, cur_ch) == 0) {
+                s->source_open = 1; s->source_wanted = 0; s->source_rate = cur_rate; s->source_ch = cur_ch;
+            }
+            if (due && s->state_sent) {
+                send_state_vol(s, vol);
+                told_sig = sig; memcpy(told_nm, nm, sizeof told_nm); told_gen = s->gen;
+            }
+            /* the chunk goes out without adm_lock (a stalled write may take the socket's 5 s, and core_set_volume
+             * holds core_lock across adm_lock): source_busy keeps the session and the order of an end after it */
+            if (bytes && s->source_open && s->source_rate == cur_rate && s->source_ch == cur_ch) { s->source_busy = 1; to = s; }
+        } else if (due) { told_sig = sig; memcpy(told_nm, nm, sizeof told_nm); told_gen = atomic_load(&adm_gen); }   /* nobody to tell */
         pthread_mutex_unlock(&adm_lock);
+        if (to) {                                                        /* (a held format change drops its chunks) */
+            int rc = source_chunk(to, cap_us, pcm, bytes);
+            if (rc < 0) drops++;                                         /* the write failed: the session ends on its own read */
+            else { sent++; if (rc == 0) last_sent = cap_us + (long long)frames * 1000000 / cur_rate; }
+            pthread_mutex_lock(&adm_lock); to->source_busy = 0; pthread_mutex_unlock(&adm_lock);
+        }
         if (raw_us() - stat_t > 60000000) {
             stat_t = raw_us();
-            if (sent || drops) fprintf(stderr, "sendspin: source %lld chunks%s\n", sent, drops ? ", writes failed" : "");
+            if (sent || drops) LOGT(LOG_MUSIC, "sendspin: source %lld chunks%s\n", sent, drops ? ", writes failed" : "");
             sent = drops = 0;
         }
     }
     return NULL;
 }
+
+int sendspin_source_routed(void) { return atomic_load(&src_routed); }
 
 /* The tests' phone (HASSMIC_SOURCE_PCM=<file>[:<rate>[:<ch>]]): raw s16le interleaved, fed at real time as a2dp.c's
  * decode would be, in a loop while the file is there (a PC has no Bluetooth, and the test's server asks for the
@@ -1223,7 +1277,7 @@ static int arbitrate(struct session *s)
             cur->admitted = 0; cur->closing = 1; shutdown(cur->ws.fd, SHUT_RDWR); gone = 1;
         } else if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
         if (cur != s) { stream_set(0); q_flush(); tf_reset(); }
-        admitted = s; s->admitted = 1;
+        admitted = s; s->admitted = 1; atomic_store(&adm_gen, s->gen);
     }
     pthread_mutex_unlock(&adm_lock);
     if (gone) screen_music_gone();                      /* the old server's track: the new one tells its own */
@@ -1439,9 +1493,15 @@ static void on_json(struct session *s, char *j, long long t_recv)
             }
             s->controller_active = ctl; s->meta_role = meta; s->art_role = art;
             int src = strstr(sec, "source@v1") != NULL;
-            if (!src && s->source_active) { source_close(s); atomic_store(&src_authorized, 0); }
-            if (src && !s->source_active) fprintf(stderr, "sendspin: source role active\n");
+            pthread_mutex_lock(&adm_lock);
+            if (!src && s->source_active) source_close(s);             /* its stream's end, as aiosendspin 14's own client */
+            int src_new = src && !s->source_active;
+            if (src_new) LOGT(LOG_MUSIC, "sendspin: source role active\n");
             s->source_active = src;
+            pthread_mutex_unlock(&adm_lock);
+            /* a role activated mid-connection waits for a state with its object (aiosendspin 14): the first state
+             * carries it anyway */
+            if (src_new && s->state_sent) send_state(s);
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
         if (s->player_active && (!had_player || first)) {
@@ -1484,9 +1544,20 @@ static void on_json(struct session *s, char *j, long long t_recv)
         /* the phone's audio (source@v1): a start opens one stream as soon as the phone feeds audio; a stop ends it and
          * takes the opening back; set_name is what the owner called the input there ("" removes it) */
         if (js_section(j, "source", sec, sizeof sec) && js_str(sec, "command", str, sizeof str)) {
-            if (!strcmp(str, "start")) atomic_store(&src_authorized, 1);
-            else if (!strcmp(str, "stop")) { atomic_store(&src_authorized, 0); source_close(s); }
-            else if (!strcmp(str, "set_name")) source_set_name(sec);
+            pthread_mutex_lock(&adm_lock);
+            /* a start while one is open: the server ended its own (unavailable a moment), so a new announcement; a
+             * start on a session the phone is never routed to (unpaired, its owner approved it for the role) declined
+             * at once: an end with no stream open is that (aiosendspin 14), else the server waits for it for ever */
+            if (!strcmp(str, "start")) {
+                if (s->source_open) { source_idle(s); s->source_open = 0; }
+                s->source_wanted = 1;
+                if (s->psk_cat != PSK_LONGTERM) source_close(s);
+            } else if (!strcmp(str, "stop")) source_close(s);           /* answered by our end (spec), opened or not */
+            pthread_mutex_unlock(&adm_lock);
+            /* the name only from a server that may change what the Echo keeps (aiosendspin 14's client,
+             * _PAIRED_ONLY_SOURCE_COMMANDS): the paired one goes on showing it */
+            if (!strcmp(str, "set_name") && keeps_offered(s)) source_set_name(sec);
+            pthread_mutex_lock(&src_mu); pthread_cond_signal(&src_cond); pthread_mutex_unlock(&src_mu);
             told = 1;
         }
         if (s->player_active) {
@@ -1659,6 +1730,7 @@ static void *serve(void *arg)
             s->spec ? "spec 1.0" : "aiosendspin 9 dialect");
     pthread_create(&tt, NULL, time_thread, s);
     pthread_mutex_lock(&adm_lock);
+    s->gen = ++sess_gen;
     for (int i = 0; i < 16; i++) if (!live[i]) { live[i] = s; break; }
     pthread_mutex_unlock(&adm_lock);
 
@@ -1677,8 +1749,9 @@ static void *serve(void *arg)
     pthread_join(tt, NULL);
     pthread_mutex_lock(&adm_lock);
     int was = admitted == s;
-    if (was) { admitted = NULL; stream_set(0); q_flush(); }
+    if (was) { admitted = NULL; atomic_store(&adm_gen, 0); stream_set(0); q_flush(); }
     for (int i = 0; i < 16; i++) if (live[i] == s) live[i] = NULL;
+    source_idle(s);                                     /* the sender's chunk in flight to it, before it is freed */
     pthread_mutex_unlock(&adm_lock);
     if (was) screen_music_gone();
     ws_close(&s->ws); pthread_mutex_destroy(&s->send_lock); pthread_mutex_destroy(&s->art_lock); pthread_mutex_destroy(&s->meta_lock);
@@ -1854,7 +1927,7 @@ int sendspin_unpaired(int set)
     if (!set) {                         /* an unpaired server playing now goes; it has to pair to come back */
         pthread_mutex_lock(&adm_lock);
         struct session *s = admitted; int gone = 0;
-        if (s && s->psk_cat != PSK_LONGTERM && !s->pairing && !s->closing) { s->admitted = 0; admitted = NULL; stream_set(0); q_flush(); goodbye(s, "pairing_required"); gone = 1; }
+        if (s && s->psk_cat != PSK_LONGTERM && !s->pairing && !s->closing) { s->admitted = 0; admitted = NULL; atomic_store(&adm_gen, 0); stream_set(0); q_flush(); goodbye(s, "pairing_required"); gone = 1; }
         pthread_mutex_unlock(&adm_lock);
         if (gone) screen_music_gone();
     }
@@ -1870,8 +1943,8 @@ int sendspin_source(int set)
     int was = atomic_exchange(&src_enabled, set != 0);
     save_file("sendspin.source", set ? "1" : "0", 1);
     if (was == (set != 0)) return set != 0;
-    fprintf(stderr, "sendspin: a phone's audio %s\n", set ? "into Music Assistant (the source role)" : "on this Echo's speaker");
-    atomic_store(&src_authorized, 0);
+    fprintf(stderr, "sendspin: a phone's audio %s\n", set ? "into Music Assistant where a server takes it (the source role)" : "on this Echo's speaker");
+    pthread_mutex_lock(&src_mu); pthread_cond_signal(&src_cond); pthread_mutex_unlock(&src_mu);   /* the sender wakes */
     pthread_mutex_lock(&adm_lock);
     for (int i = 0; i < 16; i++) {
         struct session *l = live[i];

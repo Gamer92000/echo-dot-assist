@@ -429,7 +429,7 @@ static const struct setting table[NSET] = {
     [SS_UNPAIRED] = { "sendspin_unpaired", "Music Assistant without pairing", "Music", NULL, S_BOOL, 0, 1, 1, 0 },
     /* sendspin.c keeps it (state/sendspin.source): where a phone's Bluetooth audio goes, the Echo's speaker or Music
      * Assistant's input (the Sendspin source role).  Home Assistant's switch as well (proto_esphome.c KEY_SS_SOURCE) */
-    [SS_SOURCE]   = { "sendspin_source", "Bluetooth audio into Music Assistant", "Music", NULL, S_BOOL, 0, 1, 1, 1 },
+    [SS_SOURCE]   = { "sendspin_source", "Bluetooth audio into Music Assistant", "Music", NULL, S_BOOL, 0, 1, 1, 0 },
     [EQ_BASS]     = { "equalizer_bass", "Equalizer bass", "Sound", "dB", S_INT, -6, 6, 1, 0 },
     [EQ_MID]      = { "equalizer_mid", "Equalizer mid", "Sound", "dB", S_INT, -6, 6, 1, 0 },
     [EQ_TREBLE]   = { "equalizer_treble", "Equalizer treble", "Sound", "dB", S_INT, -6, 6, 1, 0 },
@@ -494,7 +494,7 @@ static int present(enum id i)
     case DROPIN: case DROPIN_ANSWER: return dropin_running();
     case BT_CALLS: return ble_present() && hfp_present();
     case BT_NOTE_NAME: return ble_present();
-    case SS_UNPAIRED: return core_sendspin_port != 0;
+    case SS_UNPAIRED: case SS_SOURCE: return core_sendspin_port != 0;
     case SPK_GAIN: return spkgain_present();
     case MULTI_PRESS: return !board.action_combo;               /* the Shows: no action key, the volume pair stands in */
     case BAND: return ring_band_rows(-1) >= 0;
@@ -866,7 +866,7 @@ static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == S
 static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
 
 /* What state/config holds: the settings no other module keeps */
-static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
+static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != SS_SOURCE && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
 
 static int peek_in(const char *rel, const char *name, const struct setting *s, char *out, size_t cap);
 void settings_save(void) { settings_write(); }

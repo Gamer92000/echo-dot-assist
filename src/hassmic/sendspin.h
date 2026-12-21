@@ -17,6 +17,8 @@ void sendspin_mdns(int port, char *out, size_t outsz);  /* <service> element for
 int  sendspin_unpaired(int set);                        /* unpaired servers may play: -1 asks, 0/1 sets (kept in the state) */
 int  sendspin_source(int set);                          /* a phone's audio into Music Assistant instead of the Echo's speaker
                                                            (the source role): -1 asks, 0/1 sets (kept in the state) */
+int  sendspin_source_routed(void);                     /* the setting on and the admitted server holds the input:
+                                                           a phone's audio goes there, not to the Echo's speaker */
 void sendspin_source_feed(const int16_t *pcm, unsigned frames, unsigned ch, unsigned rate);
                                                         /* a2dp.c's decoded phone audio, at the codec's own rate: the
                                                            source's capture; drops it all when the setting is off */

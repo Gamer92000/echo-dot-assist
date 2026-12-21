@@ -593,16 +593,20 @@ its own queued old-format chunks and resets its buffer accounting (`v1.py:832-85
 flushes its invalidated buffer only on a stream/start"; with a single-format client you never see this.
 ### 8.1a The source role (sendspin_source, 2026-12-07; hassmic as the input)
 D22's "irrelevant for a player" no longer holds for the source role hassmic speaks since the phone's audio goes to
-Music Assistant. What the LIB (10.2.1, `models/source.py`, `server/roles/source/v1.py`) expects of a source client,
-and what hassmic sends:
+Music Assistant. What the LIB (14.0.0, Music Assistant 2.11; `models/source.py`, `server/roles/source/v1.py`)
+expects of a source client, and what hassmic sends:
 
 - `client/hello`: `"source@v1"` in `supported_roles`, and nothing else — the `source@v1_support` object is a removed
-  key (spec-pr-335; Music Assistant's 11+ flags it, and `signal` in the source state needs no `line_sense` mark any
-  more).
+  key (spec-pr-335; 14 flags it, and `signal` in the source state needs no `line_sense` mark any more).  10.2.1 (Music
+  Assistant 2.10.8) still requires the object (`missing_support_roles`) and withholds the role without it; a strict
+  10.2.1 refuses the client.  Both send the same `server/hello`, so a client cannot tell them apart before its hello.
 - `client/state` carries `"source":{"signal":"present"|"absent","supported_commands":["set_name"],"name":"..."}`
   while the role is active — `signal` is required (a state without it is a strict-mode deviation), and `set_name`
   must be listed for the server to name the input. The initial state satisfies the role's `requires_initial_state`.
-- The server activates the role on a **paired** session only (spec:1406: source audio is a microphone's sibling). Its
+- The server activates the role on a **paired** session (spec:1406: source audio is a microphone's sibling), and on an
+  unpaired one only where its owner approved it for the role (`approve_unpaired(cid, approved_roles={"source"})`);
+  the reference client then offers `set_name` to a paired session only (`_PAIRED_ONLY_SOURCE_COMMANDS`), and sends
+  `client-stream/end` when the role (or the `playback` activity) goes while a stream is open.  Its
   `request_start()` sends `server/command` `{"source":{"command":"start"}}` once the client's state is in and it is
   `available` (clock synced); each start authorizes exactly one opening. `stop` and `set_name` (name ≤ 64 bytes,
   `""` removes) complete the commands.
@@ -619,6 +623,10 @@ and what hassmic sends:
   resumption.
   Chunks at most 150 ms of decoded frames (`v1.py` flags more); whole frames only; no codec_header for PCM.
   `client-stream/end` (empty payload object: `{}`) flushes and closes.
+- A server's `stop` is answered with `client-stream/end` (the LIB ends its stream on that, not on its own stop), and
+  after it only the server's next `start` opens a stream.  14 queues a start until the connection declares the
+  `playback` activity (it re-sends `server/activate` itself), and drops chunks whose audio would end more than 1 s
+  ahead of real time (`_MAX_LEAD_US`).
 - A renegotiated codec **replaces the open stream's format in place**: a fresh `client-stream/start` while the stream
   is open, never an `end` first (after an `end` the next `client-stream/start` needs a new server start, spec:115).
 - The stream stays open across pauses of the input (a line input's silence: the signal reports it); MA's own capture

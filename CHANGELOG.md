@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-21 — A phone's Bluetooth audio into Music Assistant
+
+- **The Echo as Music Assistant's input** ("Bluetooth audio into Music Assistant", Music & Bluetooth page, and the
+  switch of the same name in Home Assistant, off by default; pull request #364): the music a phone plays over
+  Bluetooth goes up to Music Assistant instead of the Echo's speaker, and you play it on any of its players, grouped
+  and in sync like its own music — phone → Echo → Music Assistant → wherever you want it. You hear it only where
+  you start the input in Music Assistant; to hear it on this Echo, include this Echo's player there. Needs Music
+  Assistant 2.11 or later, paired with the Sendspin token. While no such server is connected, the phone plays on the
+  Echo as before. While the phone feeds Music Assistant, nothing
+  on the Echo pauses it, and the action button and "stop" work on the Music Assistant group.
+
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 
 - **Music from Music Assistant no longer cuts in and out every few seconds when Android's timing goes wrong** (issue
@@ -330,17 +341,6 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
   start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
   always did). They are read now, the volume steps too.
-
-## 2026-12-07 — A phone's Bluetooth audio into Music Assistant
-
-- **The Echo as Music Assistant's input** ("Bluetooth audio into Music Assistant", Music page, and the switch of the
-  same name in Home Assistant, off by default): the music a phone plays over Bluetooth no longer plays on the Echo
-  but streams up to Music Assistant, which you can then play on any of its players, grouped and in sync like its own
-  music — phone → Echo → Music Assistant → wherever you want it. This Echo's speaker stays out of it; include its
-  player where you want to hear the phone. Off (the default), a phone plays on the Echo as ever. Only a paired Music
-  Assistant server gets the input (pair with the Sendspin token as before), and the phone keeps streaming for as long
-  as it plays: nothing on the Echo pauses it, and the action button and "stop" work on what you hear, the Music
-  Assistant group while this is on.
 
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
