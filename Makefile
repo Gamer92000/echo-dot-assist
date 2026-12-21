@@ -151,7 +151,7 @@ STOCK_LIBS = $(addprefix $(STOCK)/,$(filter $(LIBS),$(1)))
 # The build id is compiled in; make must notice when it changes (a new commit), not only when sources change.
 # Same for the model the PC builds stand in for (they sit in build/, not build/$(DEVICE)/).
 build/.build-id: FORCE
-	@mkdir -p build; echo '$(DEFS)' | cmp -s - $@ || echo '$(DEFS)' > $@
+	@mkdir -p build; echo '$(DEFS) $(MIC_RING_SRC)' | cmp -s - $@ || echo '$(DEFS) $(MIC_RING_SRC)' > $@
 build/.device: FORCE
 	@mkdir -p build; echo '$(DEVICE)' | cmp -s - $@ || echo '$(DEVICE)' > $@
 FORCE:
@@ -435,9 +435,9 @@ build/web_assets.c: tools/embed.py $(foreach w,$(WEB),$(firstword $(subst :, ,$(
 
 # SYSLIBS (device.mk): NDK system libraries a backend needs beside the stock ones (-lOpenSLES on checkers): they come
 # with the NDK, so no stubs are needed for them.
-$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS))
+$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(MIC_RING_SRC) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS))
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS))
+	$(CC) $(CFLAGS) $(if $(MIC_RING_SRC),-DMIC_RAW_RING) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS))
 
 # PC build for protocol tests: file audio backend, no wake word (SIGUSR1 triggers), fake sound and whisper detection, identity of $(DEVICE).
 # An object per file in build/host/, which both PC builds share: one cc over all files compiled them one after the
@@ -511,7 +511,7 @@ host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend micring wakeauto afemeta wordtail wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage esphome_version
@@ -638,6 +638,9 @@ unit-micgain:
 unit-micend:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/micend_test.c src/hassmic/micend.c -lm -o build/micend_test && build/micend_test
+unit-micring:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic -Isrc/include tests/unit/micring_test.c -lpthread -o build/micring_test && build/micring_test
 unit-wakeauto:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/wakeauto_test.c src/hassmic/wakeauto.c -lm -o build/wakeauto_test && build/wakeauto_test

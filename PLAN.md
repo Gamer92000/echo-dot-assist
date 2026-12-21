@@ -7557,3 +7557,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit's amplifier is not written down), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Crumpet microphone indicator — 2026-12-21
+
+- [x] On one C78MP8 (NS65751/8888N), the button light changed while the privacy flag and IRQ
+  count stayed at zero. No repeatable switch level across 136 snapshots of 125 GPIOs. With
+  the light on, 38/38 raw windows were all zero. With it off, 150/150 had a sample outside ±4.
+  A separate local probe produced two red/dark cycles, each confirmed visually and on all 12 LEDs.
+- [x] [Optional LED-only reader](devices/crumpet/README.md#optional-microphone-ring) based on
+  the observation in [#332](https://github.com/Gamer92000/echo-dot-assist/pull/332). Request
+  four channels, process 320 signed 16-bit samples per window at about 32 kB/s on this unit.
+  Require six consecutive windows and at least 100 ms in each direction. Leave mute policy alone.
+- [ ] Check other firmware revisions, long quiet periods, power use and simultaneous call audio.

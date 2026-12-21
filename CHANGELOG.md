@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-21 — Optional microphone ring on Crumpet
+
+- On the Echo Dot 3 refresh, an [opt-in build](devices/crumpet/README.md#optional-microphone-ring)
+  can show the usual red ring when the microphone button silences the raw signal. Microphone
+  controls and Home Assistant mute reporting stay unchanged.
+
 ## 2026-12-16 — Echo Dot 3rd gen refresh (`crumpet`)
 
 - **A new model: the Echo Dot 3rd gen refresh (C78MP8, 2019-2020)**, running on one unit (manual install only, no

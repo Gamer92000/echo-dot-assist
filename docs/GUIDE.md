@@ -522,6 +522,11 @@ Beyond the README's two figures:
 - **Echo Show**: no action button. Both volume keys pressed together and let go within a second are it: a login on
   the settings page, debug access, setup from a phone, answering a Drop In. Held 2 s they pair Echos, as on a Dot, so
   there is no hold to reset a Show (see [Factory reset](#factory-reset)).
+- **Microphone button on the Echo Dot 3 refresh.** Some units light the button but leave the ring dark.
+  The [optional indicator](../devices/crumpet/README.md#optional-microphone-ring) watches a second microphone
+  stream locally, even while idle. It displays the mute pattern on sustained digital zeros after activity.
+  The reader saves and sends no audio. A silent startup leaves this indicator off until it has heard a live
+  signal. The ring cannot verify the electrical state of the microphones or change the mute switch in Home Assistant.
 - **Light ring in Home Assistant**: the light "Light ring" (colour, brightness, effects Pulse, Spin, Blink,
   Rainbow; "flash" blinks for 2 or 10 s) puts a colour on the ring from automations. The Echo's own lights always come
   first: while it listens, answers, has its microphones off, rings a timer or shows the volume, the colour waits and

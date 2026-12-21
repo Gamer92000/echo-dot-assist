@@ -31,6 +31,36 @@ measured directly on an `mp-prq` board-revision unit.
 - **Findings**: this port's own investigation is not yet written up as `docs/` pages the way donut's and athena's
   are; what is known lives in this file and in `device.conf`'s own comments.
 
+## Optional microphone ring
+
+On a C78MP8 running NS65751/8888N, the microphone button lit and silenced `micRaw` while
+`gpio-privacy/state` stayed at zero. The [signal identified in PR #332](https://github.com/Gamer92000/echo-dot-assist/pull/332)
+also works here as an experimental visual cue.
+
+After preparing a matching [build environment](../../DEVELOPMENT.md#build-and-test), run the offline
+test and build the daemon with the feature enabled.
+
+```sh
+make DEVICE=crumpet unit-micring
+make DEVICE=crumpet MIC_RAW_RING=1 build/crumpet/hassmic
+```
+
+This option is off by default. Only the Crumpet device binary uses it. Rebuild without
+`MIC_RAW_RING=1` to omit the reader. With LEDs disabled (`-L`) the reader never starts.
+
+The extra mixer reader runs continuously on the Echo, including while idle. It releases
+each buffer after counting samples, without storing or sending audio. It needs exclusive
+access to `micRaw`. Stop any diagnostic reader of that stream before testing.
+
+1. Start with the button light off. An already silent stream cannot establish the initial baseline.
+2. Light the button. Expect the existing mute pattern (red by default). Press again and expect it to clear.
+3. With software mute on, repeat the button cycle. The ring should remain red until both sources release it.
+
+The LED thread checks the hint every 200 ms. After a gap of 250 ms or ambiguous samples, the
+reader needs new activity before it can request red again. A fault that delivers valid zero
+buffers can still trigger red. Keep using the button light as the physical reference. The hint
+cannot stop or start a voice session, release software mute, or change Home Assistant or Drop In state.
+
 ## Install
 
 There is no guided `scripts/setup.sh crumpet` yet (below is the only way, by hand). Plan an evening; steps 1 and 2
