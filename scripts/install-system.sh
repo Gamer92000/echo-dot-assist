@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/lib/device.sh; device_load adb
-[ "$INSTALL" != cannoli-ubi ] || die "The $MODEL_NAME uses a UBI/SquashFS firmware image, rooted by firebreak with this port's layer: see devices/$DEVICE/README.md. This ext4 installer cannot install or uninstall it."
+[ "$INSTALL" != cannoli-ubi ] || die "The $MODEL_NAME uses a UBI/SquashFS firmware image, rooted by gamer-firebreak with this port's layer: see devices/$DEVICE/README.md. This ext4 installer cannot install or uninstall it."
 . scripts/lib/build.sh
 [ "$INSTALL" = boot ] && exec sh scripts/install-boot.sh "$@"         # checkers: no A/B, the policy in boot.img
 [ "$INSTALL" = twrp-ubi ] && exec sh scripts/install-system-ubi.sh "$@"   # crumpet: / is squashfs on a UBI volume, read-only

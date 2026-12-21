@@ -240,6 +240,17 @@ static int connect_one(uint32_t addr, uint16_t port, int udp, long long until, i
     return -1;
 }
 
+/* "plugins: <id>: ..." for request R, marked as R says.  Every value in these lines is hassmic's own words or an IPv4
+ * address (what was asked is named by its kind, never by the plugin's name for it), so its words stay whatever
+ * "Words and names in the log" says (issue #363): where a plugin went, and why not, is the owner's to see */
+static void rsay(const struct pnet_req *r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void rsay(const struct pnet_req *r, const char *fmt, ...)
+{
+    char t[LOG_MARKED_MAX]; va_list ap;
+    va_start(ap, fmt); vsnprintf(t, sizeof t, fmt, ap); va_end(ap);
+    log_marked_whole(r->mark, "plugins: %s: %s", r->plugin, t);
+}
+
 /* One request, PNET_DEADLINE_MS as a whole: the lookup, then the addresses in turn, each with what is left (it was 10 s
  * each, eight addresses 80 s, and two workers shared by every plugin; a review, 2026-11-21) */
 static void work(const struct pnet_req *r, pnet_done done, pnet_live live)
@@ -250,11 +261,11 @@ static void work(const struct pnet_req *r, pnet_done done, pnet_live live)
     if (live && !live(r)) { done(r, -1, PM_ERR_FAILED); return; }       /* its process ended while it waited in the queue */
     /* (the broker refused it already: a request from before the rule, or one that came past it, is refused here too) */
     if (r->kind == PM_CAP_NET_LAN && PS_PORT_RELAY(r->port)) {
-        log_marked_f(r->mark, "plugins: %s: no connection to %s, port %u: DNS's port, where a device on the network asks the internet", r->plugin, what, r->port);
+        rsay(r, "no connection to %s, port %u: DNS's port, where a device on the network asks the internet", what, r->port);
         done(r, -1, PM_ERR_DENIED); return;
     }
     if ((n = resolve(r, a, 8, until)) < -1) {
-        log_marked_f(r->mark, "plugins: %s: no connection to %s, port %u (%s): %s", r->plugin, what, r->port, r->udp ? "UDP" : "TCP",
+        rsay(r, "no connection to %s, port %u (%s): %s", what, r->port, r->udp ? "UDP" : "TCP",
                      n == -2 ? "two of its name lookups are under way already (one whose name nobody answers holds its place until the resolver gives up, 20 s and more)"
                              : "this Echo has as many name lookups under way as it takes, for all plugins together");
         done(r, -1, PM_ERR_BUSY); return;
@@ -271,10 +282,15 @@ static void work(const struct pnet_req *r, pnet_done done, pnet_live live)
     /* (a plugin that hears requests: its lines private, where it connects is its choice under net.lan and
      * net.internet, r->mark) */
     if (gone) ;
-    else if (fd >= 0) log_marked_f(r->mark, "plugins: %s: connected to %s:%u (%s%s)", r->plugin, at, r->port, r->udp ? "UDP" : "TCP",
-                                   r->kind == PM_CAP_NET_LAN ? ", a device on the network (net.lan)" : r->kind == PM_CAP_NET_INTERNET ? ", outside the local network: net.internet"
-                                   : pnet_local(inet_addr(at)) ? "" : ", outside the local network: the owner's server");
-    else log_marked_f(r->mark, "plugins: %s: no connection to %s, port %u (%s): %s", r->plugin, what, r->port, r->udp ? "UDP" : "TCP",
+    /* (one outside the local network always: the owner audits where a sandboxed plugin went; the network's own
+     * devices with the plugins' detail on, logread.h) */
+    else if (fd >= 0) {
+        if (log_on(LOG_PLUGINS) || r->kind == PM_CAP_NET_INTERNET || !pnet_local(inet_addr(at)))
+            rsay(r, "connected to %s:%u (%s%s)", at, r->port, r->udp ? "UDP" : "TCP",
+                 r->kind == PM_CAP_NET_LAN ? ", a device on the network (net.lan)" : r->kind == PM_CAP_NET_INTERNET ? ", outside the local network: net.internet"
+                 : pnet_local(inet_addr(at)) ? "" : ", outside the local network: the owner's server");
+    }
+    else rsay(r, "no connection to %s, port %u (%s): %s", what, r->port, r->udp ? "UDP" : "TCP",
                       late ? "its name's lookup did not answer in 10 s" : !n ? "its name has no address" : !allowed ? (r->kind == PM_CAP_NET_LAN ? "an address no plugin may reach on the network (not a private one, this Echo's own, loopback, multicast or broadcast)"
                                                                                                                         : r->kind == PM_CAP_NET_INTERNET ? "an address no plugin may reach on the internet (one on the local network: that is net.lan's; this Echo's own, loopback, multicast or broadcast)"
                                                                                                                         : "an address no plugin may reach (this Echo's own, loopback, multicast or broadcast)") : "it did not answer in 10 s or refused");

@@ -1,0 +1,9 @@
+{
+  "name": "hassmic-wikishots",
+  "private": true,
+  "type": "module",
+  "description": "Screenshots of the settings page for the wiki (tools/wikishots/shots.mjs)",
+  "dependencies": {
+    "puppeteer-core": "24.x"
+  }
+}

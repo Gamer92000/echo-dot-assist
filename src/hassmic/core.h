@@ -108,6 +108,7 @@ extern int core_duplex;
 
 /* lock held */
 enum state core_state(void);
+int core_run_open(void);                        /* a run is open: past IDLE, or the mic streams to one (-w remote's wake word run) */
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
 void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
@@ -125,6 +126,7 @@ void core_pipeline_finish(void);
 int  core_follow_up(void);                       /* the pipeline being started answers a question: no wake word stage, even with -w remote */
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
+void core_wake_clip_outcome(const char *event);   /* lock held: what Home Assistant said of this run's own wake word, onto its clip (wakeclip.h) */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
@@ -139,6 +141,7 @@ int  core_sound_on(int s, int set);              /* sounds.h's sound has its swi
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
+int  core_stop_check(int set);                   /* "<wake word>, stop" checked before it is acted on (main.c stop_keyword), -1 reads */
 int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
                                                     core_transcript; a phone's always), -1 reads */
 int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */

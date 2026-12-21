@@ -112,7 +112,7 @@ static int run_mem_of(long kb)
 #define CRASH_WINDOW  600000
 #define CRASHES_MAX   5
 /* What a detection may claim (4.13).  Arbitration waits 150 to 1000 ms for the other Echos' claims: one reported
- * later than this claims after they decided, and two Echos answer.  The ring holds 4 s and has to cover the word, the
+ * later than this claims after they decided, and two Echos answer.  The ring (8 s, 4 s until issue #356) has to cover the word, the
  * aligner's 1.5 s back from its end and the time the report took */
 #define HEARD_LATE    (RATE * 3 / 10)
 #define HEARD_MIN     (RATE * 3 / 10)
@@ -507,15 +507,23 @@ static int seal_of(const char *t)
     return r;
 }
 /* "plugins: ..." into the log, one line in one write; sealed when it is about a wake word plugin, private when about
- * one that hears requests (it begins with its id, as every line of the broker's about one plugin does) */
-static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *fmt, ...)
+ * one that hears requests (it begins with its id, as every line of the broker's about one plugin does).  Private here
+ * keeps the line from the plugins (4.5), its words stay whatever "Words and names in the log" says (issue #363): the
+ * broker's lines are hassmic's own words, ids, names a manifest gave, numbers, errors; never what a person said, nor
+ * text a plugin sent (a FILE_CHECK's reason, a title, a caller: those go through log_private, check_done) */
+static void say_v(const char *fmt, va_list ap)
 {
-    char b[LOG_MARKED_MAX]; va_list ap; int k;
-    va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    char b[LOG_MARKED_MAX]; int k;
+    vsnprintf(b, sizeof b, fmt, ap);
     k = seal_of(b);
-    log_marked_f(k == SEAL_WAKE ? LOG_SEALED_MARK : k == SEAL_PRIVATE ? LOG_PRIVATE_MARK : NULL, "plugins: %s", b);
+    log_marked_whole(k == SEAL_WAKE ? LOG_SEALED_MARK : k == SEAL_PRIVATE ? LOG_PRIVATE_MARK : NULL, "plugins: %s", b);
 }
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_v(fmt, ap); va_end(ap); }
+/* say()'s for routine detail (a music command, a stream, an action, a volume): only while the log's topic
+ * "plugins" is on, marked as say() marks it */
+static void sayd(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void sayd(const char *fmt, ...) { va_list ap; if (!log_on(LOG_PLUGINS)) return; va_start(ap, fmt); say_v(fmt, ap); va_end(ap); }
 
 static struct plug *plug_of(const char *id)        /* bl held */
 {
@@ -1521,7 +1529,7 @@ static void message(int i, const uint8_t *pkt, size_t len)
         { unsigned age = (unsigned)((p->pos - m.end) / 16), len = (unsigned)((m.end - m.begin) / 16);
           pthread_mutex_unlock(&bl);
           /* sealed: the word's name, its score and its times are the plugin's to choose */
-          log_sealed("wake: %s (plugin %s, score %u/255%s; %u ms long, its end %u ms old)", word, id, m.score, m.slot ? ", second wake word" : "", len, age); }
+          if (log_on(LOG_REQUESTS)) log_sealed("wake: %s (plugin %s, score %u/255%s; %u ms long, its end %u ms old)", word, id, m.score, m.slot ? ", second wake word" : "", len, age); }
         /* The detection is read, checked and counted: from here it is the core's wake path (the ring, the aligner,
          * arbitration, the run), which is not this plugin's doing.  Left marked, any fault in there named the wake
          * plugin, and the next start held back the one thing that hears the wake word */
@@ -1793,8 +1801,8 @@ static void vol_flush(int i)
     snprintf(id, sizeof id, "%s", p->id);
     pthread_mutex_unlock(&bl);
     if (v < 0) return;
-    if (said && untold) say("%s: sets the volume to %d (and %d times more since the last such line)", id, v, untold);
-    else if (said) say("%s: sets the volume to %d", id, v);
+    if (said && untold) sayd("%s: sets the volume to %d (and %d times more since the last such line)", id, v, untold);
+    else if (said) sayd("%s: sets the volume to %d", id, v);
     { int was = core_begin(); pthread_mutex_lock(&core_lock); core_set_volume(v); pthread_mutex_unlock(&core_lock); core_end(was); }
     pthread_mutex_lock(&bl); if (p->vol_own == v + 1) p->vol_own = 0; pthread_mutex_unlock(&bl);
 }
@@ -1980,7 +1988,7 @@ static void mcmd(struct plug *p, int cmd, int why)
     uint8_t b[32]; struct pm_w w; struct pm_music_cmd m = { (uint8_t)cmd, (uint8_t)why };
     static const char *const cmds[] = { "?", "pause", "resume", "stop", "next", "previous" }, *const whys[] = { "?", "the button", "the stop word", "another source", "Home Assistant" };
     pm_winit(&w, b, sizeof b); pm_put_music_cmd(&w, 0, &m); psend(p, &w, -1);
-    say("%s: music: %s (%s)", p->id, cmds[cmd < 6 ? cmd : 0], whys[why < 5 ? why : 0]);
+    sayd("%s: music: %s (%s)", p->id, cmds[cmd < 6 ? cmd : 0], whys[why < 5 ? why : 0]);
 }
 
 /* No lock held: entry I's place in "the newest source wins" as it stands now: on while its stream is open, its player
@@ -2061,7 +2069,7 @@ static void lane_unyield(int l)
 {
     struct plug *p;
     pthread_mutex_lock(&bl);
-    if ((p = lane_plug(l)) && p->myield == MY_OTHER) { p->myield = MY_NONE; p->mdue = 1; say("%s: music: heard again (no other source plays)", p->id); }
+    if ((p = lane_plug(l)) && p->myield == MY_OTHER) { p->myield = MY_NONE; p->mdue = 1; sayd("%s: music: heard again (no other source plays)", p->id); }
     pthread_mutex_unlock(&bl);
 }
 #define LANE(L) static void lp##L(void) { lane_pause(L); } static int ls##L(void) { return lane_stop(L); } \
@@ -2237,7 +2245,7 @@ static void music_open_message(int i, struct plug *p, const struct pm_hdr *h, co
     setsockopt(sv[1], SOL_SOCKET, SO_SNDBUF, &buf, sizeof buf); setsockopt(sv[0], SOL_SOCKET, SO_RCVBUF, &buf, sizeof buf);
     ms->fd = sv[0]; ms->entry = i; ms->src = reg; ms->rate = m.rate; ms->ch = m.channels; ms->gen = p->gen;
     /* newest wins between plugins too: the backend has one plugin stream, the one before ends */
-    for (int k = 0; k < NPLUG; k++) if (k != i && plugs[k].ms) { mstream_end(&plugs[k]); say("%s: music: its stream ends, %s opened one", plugs[k].id, p->id); }
+    for (int k = 0; k < NPLUG; k++) if (k != i && plugs[k].ms) { mstream_end(&plugs[k]); sayd("%s: music: its stream ends, %s opened one", plugs[k].id, p->id); }
     atomic_fetch_add(&mstreams_live, 1);
     if (pthread_create(&t, NULL, mstream_thread, ms)) { atomic_fetch_sub(&mstreams_live, 1); close(sv[0]); close(sv[1]); free(ms); send_err(p, h->id, PM_ERR_FAILED); pthread_mutex_unlock(&bl); return; }
     pthread_detach(t);
@@ -2245,7 +2253,7 @@ static void music_open_message(int i, struct plug *p, const struct pm_hdr *h, co
     p->mopens[p->mopen_next] = now; p->mopen_next = (p->mopen_next + 1) % MOPEN_MINUTE;
     send_ok(p, h->id, sv[1]);
     close(sv[1]);
-    say("%s: music: a stream at %u Hz, %u channel%s", p->id, m.rate, m.channels, m.channels > 1 ? "s" : "");
+    sayd("%s: music: a stream at %u Hz, %u channel%s", p->id, m.rate, m.channels, m.channels > 1 ? "s" : "");
     pthread_mutex_unlock(&bl);
     music_tell(i);
 }
@@ -3117,7 +3125,7 @@ static int action_send(unsigned key, const char *id_or_null, const char *name_or
           ok = !psend(p, &w, -1);
       } else ok = 0; }
     pthread_mutex_unlock(&bl);
-    if (ok) say("%s: action %s (%s%s)", id, name, from == PM_FROM_PAGE ? "its card's button" : "Home Assistant", calls ? ", with a call token" : "");
+    if (ok) sayd("%s: action %s (%s%s)", id, name, from == PM_FROM_PAGE ? "its card's button" : "Home Assistant", calls ? ", with a call token" : "");
     return ok ? 0 : -1;
 }
 
@@ -3541,9 +3549,9 @@ _Static_assert((int)PLUGIN_REQEND_HA == (int)PM_REQEND_HA && (int)PLUGIN_REQEND_
 _Static_assert((int)PLUGIN_TEXT_HEARD == (int)PM_REQTEXT_HEARD && (int)PLUGIN_TEXT_REPLY == (int)PM_REQTEXT_REPLY, "plugin.h's texts are the protocol's");
 /* The request socket's send buffer.  A request's start comes at once, under core_lock, before the plugin can read any
  * of it (its REQ_START goes through the broker's queue first): the lead-in's 0.8 s (main.c LEAD_IN_MS) and the ring's
- * replay from the wake word on (stream_ring), which is at most the ring's 4 s (RING_SAMPLES: older is gone); in
- * practice the word (with wake_word_in_request from 100 ms ahead of it; Pryon's up to ~1.5 s), Pryon's lag behind its
- * end (116 to 128 ms), the arbitration round (up to 1000 ms) and the aligner's wait (up to 1.5 s past Pryon's end,
+ * replay from the wake word on (stream_ring), which the ring bounds only at 8 s (RING_SAMPLES since issue #356, 4 s
+ * before; older is gone); in practice the word (with wake_word_in_request from 100 ms ahead of it; Pryon's up to
+ * ~1.5 s), Pryon's lag behind its end (116 to 128 ms), the arbitration round (up to 1000 ms) and the aligner's wait (up to 1.5 s past Pryon's end,
  * ALIGN_LATE).  So 4.8 s at the most, all of it before the first read.  The kernel takes SO_SNDBUF up to
  * net.core.wmem_max and doubles it for its bookkeeping, and a SOCK_SEQPACKET packet of 1024 samples costs ~4.3 kB of
  * that (the skb around its 2056 bytes; measured: 31 packets in the 131072 that 65536 gave, 98 in 425984).  212992 is
@@ -3893,7 +3901,15 @@ static void check_done(int i)
     ok = p->check.done ? p->check.ok : 0;
     snprintf(id, sizeof id, "%s", p->id); snprintf(list, sizeof list, "%s", p->check.list); snprintf(item, sizeof item, "%s", p->check.item);
     snprintf(title, sizeof title, "%s", p->check.title); nfields = p->check.nfields; memcpy(fields, p->check.fields, sizeof fields);
-    if (ok != 1 && p->nbad < 8) { snprintf(p->bad[p->nbad++], sizeof p->bad[0], "%s", item); say("%s: %s cannot be used: %s", id, item, p->check.done ? p->check.why : "no answer"); }
+    if (ok != 1 && p->nbad < 8) {
+        snprintf(p->bad[p->nbad++], sizeof p->bad[0], "%s", item);
+        /* (the plugin's own reason: of one that hears requests, a private line whose words "Words and names in the
+         * log" keeps, never say()'s whole one; a wake plugin's sealed) */
+        char probe[PS_ID_MAX + 2]; snprintf(probe, sizeof probe, "%s:", id); int k = seal_of(probe);
+        if (k == SEAL_WAKE) log_sealed("plugins: %s: %s cannot be used: %s", id, item, p->check.done ? p->check.why : "no answer");
+        else if (k == SEAL_PRIVATE) log_private("plugins: %-s: %s cannot be used: %s", id, item, p->check.done ? p->check.why : "no answer");
+        else say("%s: %s cannot be used: %s", id, item, p->check.done ? p->check.why : "no answer");
+    }
     p->check.active = 0; p->look = 1;
     pthread_cond_broadcast(&bcv);
     pthread_mutex_unlock(&bl);
@@ -4940,4 +4956,4 @@ static void wp_close(int slot) { wp_tell(slot, 1); }
 static void wp_property(const char *name, int value) { (void)name; (void)value; }      /* Pryon's threshold hints: no plugin has them */
 static int  wp_afe_times(int slot, long *start, long *end) { (void)slot; (void)start; (void)end; return 0; }    /* nor the front end's marks: the core's own SNR score */
 
-const struct wake_engine wake_plugin = { wp_open, wp_feed, wp_reset, wp_property, wp_close, wp_afe_times };
+const struct wake_engine wake_plugin = { wp_open, wp_feed, wp_reset, wp_property, wp_close, wp_afe_times, NULL };

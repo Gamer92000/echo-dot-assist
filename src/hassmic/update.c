@@ -34,6 +34,7 @@
 #include "core.h"
 #include "http.h"
 #include "net.h"
+#include "logread.h"
 #include "ota.h"
 #include "plugin.h"
 #include "sources.h"
@@ -312,7 +313,7 @@ static int look(int ch)
     memcpy(st.summary, notes, n); st.summary[n] = 0;
     if (n < strlen(notes)) strcat(st.summary, "...");
     pthread_mutex_unlock(&ulock);
-    fprintf(stderr, "update: newest on %s is %s, this is %s\n", update_channels[ch], t, CURRENT);
+    LOGT(LOG_NETWORK, "update: newest on %s is %s, this is %s\n", update_channels[ch], t, CURRENT);
     return 0;
 }
 

@@ -79,6 +79,17 @@ int main(void)
     /* pb_fits: room for a field whole, tag and length included */
     outer = (struct pb){ ob, 0, sizeof ob, 0 };
     check(pb_fits(&outer, 3, 40) && !pb_fits(&outer, 3, 50), "pb_fits: 40 bytes in 64, not 50");
+    /* pbf_str_whole (issue #375): an address whole or not at all, never cut */
+    {
+        char o[8] = "junk"; struct pbf s = { .data = (const unsigned char *)"abcdefg", .len = 7 };
+        check(!pbf_str_whole(&s, o, sizeof o) && !strcmp(o, "abcdefg"), "pbf_str_whole: 7 bytes in 8 (with the NUL): whole");
+        s.len = 8; s.data = (const unsigned char *)"abcdefgh"; strcpy(o, "junk");
+        check(pbf_str_whole(&s, o, sizeof o) && !o[0], "pbf_str_whole: 8 bytes in 8: refused, nothing left in OUT");
+        s.len = 3; s.data = (const unsigned char *)"a\0b"; strcpy(o, "junk");
+        check(pbf_str_whole(&s, o, sizeof o) && !o[0], "pbf_str_whole: a NUL inside: refused");
+        s.len = 0; s.data = (const unsigned char *)""; strcpy(o, "junk");
+        check(!pbf_str_whole(&s, o, sizeof o) && !o[0], "pbf_str_whole: empty: whole, empty");
+    }
     printf("%s\n", fails ? "pb: FAILED" : "pb: ok");
     return fails != 0;
 }

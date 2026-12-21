@@ -57,6 +57,8 @@ void *MixerGetBufPlay(MixerHandle h, int *status, unsigned *blockBytes);
 void *MixerGetBufPlayTimed(MixerHandle h, int *status, unsigned *blockBytes, unsigned long long timestamp);
 int   MixerReleaseBufPlay(MixerHandle h, unsigned bytesWritten);   /* clamped to block size */
 
+/* A play ring by stream type, at every rate and the same in all six mixer models' libmixerAPI.so (MixerOpenPlayAdv's
+ * strcmps): "WHA" 64 blocks of 16 ms, "Voip" 4 of 50 ms, "LineIn" 8 of 8 ms, any other (TTS, Music, Earcon) 16 of 50 ms */
 int MixerDrain(MixerHandle h);      /* returns at once (observed on the device): it does not wait for the queue; poll MixerGetNumBytes instead */
 int MixerFlush(MixerHandle h);
 int MixerPause(MixerHandle h);

@@ -92,6 +92,7 @@ const struct board board = {
      * MODE_IN_COMMUNICATION, beside the wake word's HOTWORD (2026-11-26: the Show 5 ran it, the others by the same
      * firmware code) */
     .call_mic = 1,
+    .music_ts_trusted = 1,          /* its AudioTrack timestamp known to be good (the maintainer, 2026-12-21) */
     .volume_curve = board_vol_dot2,
     /* RT5616 / RT5616E boards: checkers' control and stock (audio_device.xml and audio_device_rt5616.xml both set 29,
      * -3 dB, 1.5 dB a step); other amplifiers in speaker_gains above */

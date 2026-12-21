@@ -8,6 +8,7 @@ Everything goes out as loopback broadcast (HASSMIC_ARB_ADDR): nothing of it reac
 (beacons, discovery, tags, key handoff, pairing) runs at SCALE of the real one (HASSMIC_ARB_SCALE, arb.c PACE): at
 the real one a join by the action alone waits out half a minute.  Rounds and the window keep their real times."""
 import asyncio, base64, datetime, os, re, signal, subprocess, sys, tempfile, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat

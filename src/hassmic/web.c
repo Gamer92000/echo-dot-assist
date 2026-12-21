@@ -65,6 +65,7 @@
 #include "sound.h"
 #include "hash.h"
 #include "improv.h"
+#include "a2dp.h"
 #include "mww.h"
 #include "plugin.h"
 #include "plugmsg.h"
@@ -81,6 +82,7 @@
 #endif
 #include "sounds.h"
 #include "soundpack.h"
+#include "wakeclip.h"
 #include "update.h"
 #include "sources.h"
 #include "wifi.h"
@@ -1359,12 +1361,21 @@ static void note_clean(char *out, const char *s, size_t len)
     out[n] = 0;
 }
 
-static void note_load(void)
+void web_note_load(void)
 {
     char p[300], t[NOTE_MAX * 2 + 2] = ""; FILE *f;
     snprintf(p, sizeof p, "%s/note", state_dir());
     if ((f = fopen(p, "r"))) { if (!fgets(t, sizeof t, f)) t[0] = 0; fclose(f); }
     pthread_mutex_lock(&note_lk); note_clean(note, t, strlen(t)); pthread_mutex_unlock(&note_lk);
+}
+
+void web_bluetooth_name(char *out, size_t cap)
+{
+    if (settings_bluetooth_note_name()) {
+        pthread_mutex_lock(&note_lk);
+        snprintf(out, cap, "%s", note[0] ? note : core_name);
+        pthread_mutex_unlock(&note_lk);
+    } else snprintf(out, cap, "%s", core_name);
 }
 
 /* 0, or -1 when it could not be written (the note in memory stays the old one) */
@@ -1376,7 +1387,7 @@ static int note_save(const char *s, size_t len)
     pthread_mutex_lock(&note_save_lk);         /* the fsync without note_lk: every hello would wait on the flash */
     if (!t[0]) e = unlink(p) && errno != ENOENT ? -1 : 0;
     else { size_t n = strlen(t); t[n] = '\n'; e = statefile_write(p, 0600, t, n + 1); t[n] = 0; }
-    if (!e) { pthread_mutex_lock(&note_lk); memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk); }
+    if (!e) { pthread_mutex_lock(&note_lk); memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk); a2dp_name_changed(); }
     pthread_mutex_unlock(&note_save_lk);
     return e;
 }
@@ -1450,7 +1461,8 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     n += hello_json(o + n, cap - n, 0);
     pthread_mutex_lock(&core_lock);
     /* volume: the main one, for the page's Volume card to say what each kind of audio plays at now */
-    n = app(o, n, cap, ",\"ha\":%s,\"volume\":%d,\"kiosk_app\":%s,\"settings\":[", core_ha_linked() ? "true" : "false", core_volume(), kiosk_app() ? "true" : "false");
+    /* log_left: seconds until the log's detail goes off again (settings.c, issue #363), -1 none on, -2 once the clock is set */
+    n = app(o, n, cap, ",\"ha\":%s,\"volume\":%d,\"kiosk_app\":%s,\"log_left\":%ld,\"settings\":[", core_ha_linked() ? "true" : "false", core_volume(), kiosk_app() ? "true" : "false", settings_log_left());
     for (int i = 0, k = settings_count(); i < k && n < cap - 600; i++) {
         const struct setting *s = settings_at(i); const char *const *names; int nc = settings_choices(s, &names);
         n = app(o, n, cap, "%s{\"name\":\"%s\",\"label\":\"%s\",\"group\":\"%s\",\"type\":\"%s\",\"value\":%d,\"min\":%d,\"max\":%d,\"export\":%s,\"feature\":%s,\"unit\":\"%s\",\"choices\":[",
@@ -1704,6 +1716,37 @@ static void sound_pack_api(int fd, struct req *r)
     respond_sjson(fd, r, 400, o);
 }
 
+/* /api/wakeclips             GET   {"on","max","days","clips":[{id,time,kind,outcome,slot,word,ms}],"bytes"}, newest first
+ * /api/wakeclips/<id>        GET   the clip as a WAV (16 kHz mono, what the wake word engine was fed)
+ * /api/wakeclips/delete      POST  every clip
+ * Signed: seconds of the room's sound before each wake word (wakeclip.h, issue #356).  Nothing else reads them */
+static void wakeclips_api(int fd, struct req *r)
+{
+    int get = !strcmp(r->method, "GET");
+    if (!signed_ok(r, !get))                    /* (a GET's counter not on the flash: the page asks for the list every 15 s) */ { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    const char *p = r->path + 14;
+    if (!*p && get) {
+        size_t cap = 65536, n; char *j = malloc(cap);
+        if (!j) { respond_sjson(fd, r, 500, "{\"error\":\"out of memory\"}"); return; }
+        if (!(n = wakeclip_json(j, cap))) { free(j); respond_sjson(fd, r, 500, "{\"error\":\"the list does not fit\"}"); return; }
+        respond_s(fd, r, 200, "application/json", NULL, j, n);
+        free(j); return;
+    }
+    if (!strcmp(p, "/delete") && !get) {
+        if (wakeclip_delete_all()) { respond_sjson(fd, r, 500, "{\"error\":\"cannot delete every clip\"}"); return; }
+        fprintf(stderr, "wake clips: all deleted from the settings page\n");
+        respond_sjson(fd, r, 200, "{\"ok\":true}"); return;
+    }
+    char *end; unsigned long id = *p == '/' && p[1] >= '0' && p[1] <= '9' ? strtoul(p + 1, &end, 10) : 0;
+    if (get && id && id <= 0xffffffffUL && !*end) {
+        size_t n = 0; unsigned char *w = wakeclip_wav((unsigned)id, &n);
+        if (!w) { respond_sjson(fd, r, 404, "{\"error\":\"no such clip\"}"); return; }
+        respond_s(fd, r, 200, "audio/wav", NULL, w, n);
+        free(w); return;
+    }
+    respond_sjson(fd, r, 404, "{\"error\":\"not found\"}");
+}
+
 /* ---- the move from the built-in microWakeWord engine (deprecated) to the plugin (docs/plugins.md 5.9, as built).
  * The owner's own act, from the Wake word page: the page installs the plugin first, through the plugin index and
  * the action button as any install (nothing here installs anything), then asks for this.  Each model of the built-in
@@ -1846,10 +1889,10 @@ static void mww_migrate(int fd, struct req *r)
         char why[200] = "", note[200] = ""; int kp = 0;
         if (mww_to_plugin(&l[i], why, sizeof why, note, sizeof note, &kp)) {
             snprintf(bad[nbad].id, sizeof bad[0].id, "%s", l[i].id); snprintf(bad[nbad++].why, sizeof bad[0].why, "%s", why[0] ? why : "it cannot be used");
-            log_private("wake word: microWakeWord model %s not copied to the plugin: %s", l[i].id, why);
+            log_private("wake word: microWakeWord model %s not copied to the plugin: %s", l[i].id, why);     /* (why: maybe the plugin's own words) */
         } else if (note[0]) {
             snprintf(adj[nadj].id, sizeof adj[0].id, "%s", l[i].id); snprintf(adj[nadj++].why, sizeof adj[0].why, "%s", note);
-            log_private("wake word: microWakeWord model %s copied to the plugin: %s", l[i].id, note);
+            log_private("wake word: microWakeWord model %s copied to the plugin: %-s", l[i].id, note);
         } else if (kp) snprintf(kept[nkept++], sizeof kept[0], "%s", l[i].id);
     }
     if (copy && n && !err[0]) {
@@ -1888,7 +1931,7 @@ static void mww_migrate(int fd, struct req *r)
         else switched = 1;
         eng = core_wake_engine(-1);
         pthread_mutex_unlock(&core_lock);
-        if (switched) log_private("wake word: the engine is the microWakeWord plugin now, listening for %s%s%s", act[0], na > 1 ? " and " : "", na > 1 ? act[1] : "");
+        if (switched) log_private("wake word: the engine is the microWakeWord plugin now, listening for %s%-s%s", act[0], na > 1 ? " and " : "", na > 1 ? act[1] : "");
     }
     if (!(o = malloc(cap))) { pthread_mutex_unlock(&one); respond_sjson(fd, r, 503, "{\"error\":\"no memory\"}"); return; }
     { const char *const *names; int ne; pthread_mutex_lock(&core_lock); ne = core_wake_engines(&names); jesc(w, sizeof w, eng >= 0 && eng < ne ? names[eng] : ""); pthread_mutex_unlock(&core_lock); }
@@ -4178,6 +4221,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound/", 11)) sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound-pack", 15)) sound_pack_api(fd, &r);
+    else if (!strcmp(r.path, "/api/wakeclips") || !strncmp(r.path, "/api/wakeclips/", 15)) wakeclips_api(fd, &r);
     else if (!strcmp(r.method, "GET") && !strncmp(r.path, "/api/log/", 9)) log_api(fd, &r);
     else respond_json(fd, 404, "{\"error\":\"not found\"}");
     free(r.body);
@@ -4256,7 +4300,6 @@ int web_start(int p, const struct web_hooks *h)
     if (!r) { load_clients(); load_button(); hold_load(); }
     pthread_mutex_unlock(&lk);
     hold_flush(0);
-    note_load();
     if (r) return -1;
     if (!pthread_create(&t, NULL, expiry, NULL)) pthread_detach(t);
     return pthread_create(&t, NULL, listener, NULL) ? -1 : (pthread_detach(t), 0);

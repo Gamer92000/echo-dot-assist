@@ -40,7 +40,7 @@ rules. `DEVICE` picks one (default `donut`). The adb scripts check it against th
  `scripts/` | PC side: `setup.sh` (guided install), `artifacts.sh` (Amazon artifacts for an installed Echo: more wake words, the whisper detection model, the newest sound detection model; the old way through the Alexa app, a fallback to the settings page's "Download from Amazon"), `deploy.sh`, `probe.sh`, `capture-test.sh`, `mic-compare.sh` (micRaw against micAsr on a running Echo), `wifi-join.sh`, `install-system.sh`, `ota-push.sh`, `bundle.sh` (packs and signs an update; also CI's), `otatool.py` (bundles on the PC: keys, signing, checking, pushing; the Echo's own is `src/tools/otatool.c`), `mkbootroot.py` (a root `boot.img` from the model's stock one: checkers'), `adb-wifi.sh` (adb over Wi-Fi with the update key), `kiosk-install.sh` (Kiosk Satellite on an installed Show); `lib/device.sh` picks the model, `lib/build.sh` builds the Echo's binaries or takes the commit's release build, `lib/setup.sh` has the guided setup's helpers, `lib/twrp.sh` the Echo Shows' wipe in TWRP (setup's and `install-boot.sh --uninstall`'s), `lib/artifacts.sh` the logic of `artifacts.sh`, `lib/kiosk.sh` and `lib/apkcert.py` fetch and check Kiosk Satellite |)
 | `scripts/device/`, `scripts/system/` | run on the Echo, reading the model's `device.conf` next to them; boot integration (`boot.sh`, `main.sh`) |
 | `tools/` | `mkstubs.sh` (stand-ins for the stock libraries, for building without the firmware), `geo/` (`build.py`: Natural Earth's borders -> `geo/borders.bin`; `geo.py` its format and lookup in Python), `wakealign/` (the wake word aligners from the Montreal Forced Aligner's models: `build.sh` -> `wakealign/<word>-<locale>.wa` and a `<model>.was` per acoustic model, needs MFA's env), `speechcorpus/` (a speech corpus of designed voices: "Speech corpus" below), OTA payload dumper, Thumb disassembly helpers, `qrun.sh` (device binaries under qemu-arm; a `toolchain/qemu-arm` serves too), `dexasm.py` (a Dalvik assembler, writer, reader and type check, and a check against the firmware's own framework, for our hand-made dex files: no javac or d8 here), `mkwifictl.py` (assembles `scripts/device/wifictl.dex`, checkers' way into WifiService), `mkringbar.py` (`scripts/device/ringbar.dex`, checkers' light band on the screen), `davs-fetch.py` |
-| `docs/` | user guide (`GUIDE.md`), security model (`SECURITY.md`), reverse-engineering notes; `img/src/*.typ` are the README figures (Typst + CeTZ), `tools/figures.sh` renders them to `img/*-light.svg` / `*-dark.svg` |
+| `docs/` | the wiki's pages (`wiki/`, the user guide; `GUIDE.md` only maps old headings to it), security model (`SECURITY.md`), reverse-engineering notes; `img/src/*.typ` are the figures of the README and the wiki (Typst + CeTZ), `tools/figures.sh` renders them to `img/*-light.svg` / `*-dark.svg` |
 | `sdk/` | what a plugin author needs (`docs/plugins.md`): `PROTOCOL.md` (the broker protocol), `messages.def` -> `plugmsg.h` and the test vectors `vectors/` (`tools/mkplugmsg.py`, which holds each scope's versions to `scopes.lock`: a version only adds), the C client (`hassmic_plugin.h`, `hmplugin.c`), `filter.def` (the system calls a plugin may make; `tools/mkfilter.py` makes the launcher's seccomp program from it), `plugcheck.py` (packages) |
 | (not here) | plugins, the project's own too, each in a repository of its own: microWakeWord in `hassmic-plugin-microwakeword` (the engine's sources copied from `src/hassmic` until the engine leaves the core, the SDK copied from `sdk/`; its `make test HASSMIC=<this tree>` runs it in this tree's PC build); the list of plugins in `hassmic-plugins`, the one place official ones are made so: its key's listing (`docs/plugins.md` 5.2, 5.3) |
 | `tests/` | protocol tests against the reference implementations |
@@ -233,8 +233,8 @@ installed by the other), and CI checks every bundle it signs with both before it
 ### Speech corpus
 
 For measurements and fixtures with speech in them (the wake word's end, `wakealign.h`; requests cut or held up),
-`testdata/corpus/` has 7393 clips, 4.3 h of speech (500 MB, in Git LFS: `git lfs pull --include "testdata/corpus/**"`
-fetches them; CI does not), made 2026-10-29 by `tools/speechcorpus/run.sh [OUT]` (about 1.5 h on a 16 GB GPU). 30
+`testdata/corpus/` has 7393 clips, 4.3 h of speech (500 MB, in Git LFS: `git lfs pull --include "testdata/corpus/**" --exclude ""`
+fetches them, `.lfsconfig` keeps clones from it; CI does not), made 2026-10-29 by `tools/speechcorpus/run.sh [OUT]` (about 1.5 h on a 16 GB GPU). 30
 voices designed by OmniVoice from a description (gender, age, pitch, whisper, English accents; nobody's voice cloned),
 German, English, French, Spanish, some voices in a second language. Each says the 8 wake words with commands (with a
 comma and without), the wake word alone, "<wake word>, stop" and each command alone; `align.py` adds clips of the wake
@@ -266,8 +266,9 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes. On the models firebreak roots (the Echo Dot 5 and 4) the ID is that of the firebreak layer
-(below), the bundle's files with the policy files: a rule or the mirror script changed publishes too.
+to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4 and the Echo 4) the ID is that
+of the gamer-firebreak layer (below), the bundle's files with the policy files: a rule or the mirror script changed
+publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -283,12 +284,14 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The models firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
-third file, `hassmic-<codename>-overlay.zip`: the layer for firebreak (`scripts/overlay.py`, which takes the model from
-the bundle's `device.conf`; [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
+The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, and the
+Echo 4, `laser`) have a
+third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
+the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
+[the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
 model's SELinux chain, packed again by the release job and held to the build job's as the bundle is
 (`<codename>.overlay-sha256`). It is
-not signed: firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
+not signed: gamer-firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
 on, so it is code from this release like the bundle, and is to come from a release that is trusted. Its `update.pub`
 is the key the bundle is signed with, so a Dot takes what its builder signs afterwards: for a released bundle the
 release key's public half (`RELEASE_PUB`, which CI names), for a bundle of an owner's own, signed with their
@@ -402,7 +405,7 @@ run never publishes), and put each Echo on a build of the fork once from the PC 
 this project builds, byte for byte, and its Echos take this project's updates. `tests/unit/fork_release_test.sh` runs
 the script against a stand-in `gh`.  A fork's releases somewhere other than GitHub (a Forgejo or Gitea, a mirror on a
 LAN without internet), or a plugin index of its own that a build does not name: the settings page's "Where software
-comes from" (`src/hassmic/sources.c`, docs/GUIDE.md), per Echo; the `HASSMIC_UPDATE_*` and `HASSMIC_PLUGIN_INDEX`
+comes from" (`src/hassmic/sources.c`, the wiki's Updates page), per Echo; the `HASSMIC_UPDATE_*` and `HASSMIC_PLUGIN_INDEX`
 variables are the tests' only.
 
 **Trying the workflow locally** with [nektos/act](https://github.com/nektos/act): the publishing step only says what it
@@ -483,8 +486,9 @@ expires within minutes. Found by preloading `src/tools/curlspy.c` into the stock
 - No model `#ifdef`s in shared code: a new difference becomes a `struct board` field, a `device.conf` variable or a
   backend (see [devices/README.md](devices/README.md)).
 - Feature commits update [CHANGELOG.md](CHANGELOG.md) (user-facing, dated, plain language), [PLAN.md](PLAN.md) (status,
-  measurements) and [docs/GUIDE.md](docs/GUIDE.md) when behaviour visible to users changes. The README stays short:
-  a row in its table or a figure (`tools/figures.sh` after editing `docs/img/src/`), the detail in the guide.
+  measurements) and the wiki's page in [docs/wiki/](docs/wiki/) when behaviour visible to users changes ("The wiki"
+  below). The README stays short: a row in its table or a figure (`tools/figures.sh` after editing `docs/img/src/`),
+  the detail in the wiki.
 - Code comments explain *why*, with device facts and measurements.
 - Every listening port must stay in TCP/UDP 16384–32767: the Echo's firewall admits nothing else inbound. The
   exceptions are Kiosk Satellite's fixed UDP 2330, admitted by `lockdown.sh` only while `arbitration_mode=kiosk`, and, on
@@ -508,6 +512,12 @@ Issues open through forms (`.github/ISSUE_TEMPLATE/`: bug, install or setup prob
 feature request; questions go to Discussions, security problems to a private report). The bug form asks for the
 hassmic version, model, how many Echos, protocol and Home Assistant's version; the code of conduct is
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Pull requests get `.github/pull_request_template.md`.
+
+Only the forms: an issue opened by the API or `gh issue create` skips them (`blank_issues_enabled: false` only hides
+the blank issue in the web's chooser), so triage closes one whose body answers none of `FORM_KEYS` (one required field
+of each form; `make unit-triage` holds them to the forms; answered: the first line under the heading is not `_No response_`,
+which is how a form writes a field left empty) as not planned, with a link to the forms. Exempt: the maintainers' own issues, and those opened by someone
+other than their author (made from a discussion) or transferred from another repository (`changes.old_issue`).
 
 Labels (the table in `.github/triage.py`, created or updated by `GH_TOKEN=$(gh auth token) python3 .github/triage.py
 labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`), areas (`area: …`), models
@@ -555,3 +565,75 @@ EOF
 
 It is safe to allow because the workflow never runs a pull request's code: it checks out the default branch's
 `.github` alone, without credentials, and the script reads texts from the event's file.
+
+## The wiki
+
+The [wiki](https://github.com/Gamer92000/echo-dot-assist/wiki) is the user guide: every feature, every setting,
+what to do when something goes wrong, and why some things work the way they do. Its pages live in `docs/wiki/` and
+are reviewed like code; `.github/workflows/wiki.yml` publishes them on every push to `main` that touches them (also
+by hand: "Run workflow"), rewriting the wiki whole, so an edit made in the wiki itself is gone at the next run.
+`docs/GUIDE.md` is only a map into it: its old headings stay, so links to them from old issues and the changelog
+still land somewhere, each pointing to its page.  A model's install steps stay in `devices/<codename>/README.md`, the
+design and measurements in `docs/` and `PLAN.md`: a wiki page links there.
+
+- One page a file, `Page-Name.md` (letters, digits, dashes: the wiki's URL); `_Sidebar.md` and `_Footer.md` are the
+  wiki's own. Every page is in `_Sidebar.md`.
+- Links as they work in the repository, so the pages read right in GitHub's file view too: `[x](Other-page.md#part)`
+  for a page, `[x](../SECURITY.md#updates)` for a file of the repository. `tools/wiki.py build` turns them into the wiki's
+  (`Other-page#part`) and GitHub's (`https://github.com/<repo>/blob/main/docs/SECURITY.md#updates`, `raw/` for images).
+  No `[[Page]]` syntax.  Images: `![alt](../img/x-light.svg)`, or a light and a dark one as a `<picture>` (below);
+  no other HTML with a relative address.
+- `make unit-wiki` (in `make unit`, so in CI on every push) fails on a link that does not resolve, an anchor with no
+  heading behind it (also in the README and other files: renaming a heading there breaks the wiki's link to it), a
+  page missing from the sidebar, and a link to the wiki from anywhere in the repository
+  (`https://github.com/Gamer92000/echo-dot-assist/wiki/<Page>#<heading>`) whose page or heading is gone.
+  `python3 tools/wiki.py build <dir>` writes the pages as the wiki gets them, to look at.
+- Screenshots of the settings page: `tools/wikishots/shots.mjs` (`make build/hassmic-host`, then `npm ci` in
+  `tools/wikishots/`; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in Home Assistant in a
+  headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
+  writes every page and card of the settings page into `<dir>` to choose new ones from (`page-<page>-<theme>.png`,
+  `card-<page>--<card title>-<theme>.png`). After a change to the page, run it and commit what changed.
+  Figures: CeTZ sources in `docs/img/src/` as the README's (`tools/figures.sh`). The Echo Show's screen:
+  `docs/wiki/img/screen/*.png` from `make build/uishot && build/uishot <dir>` (its views drawn on the PC; the names
+  there with `-` for `_`).
+
+### Writing a wiki page
+
+The wiki is read by people who run Home Assistant and want their Echo to work, not by developers. Write for someone
+who has never seen this repository.
+
+- **Start with what the page is for**, in one or two sentences, then, where a page has a quick answer, a `> [!TIP]`
+  box with the short version. Then a short list of the page's sections.
+- **Headings say what the reader wants**: "The wake sound", "When a request ends", "Two Echos answer". Every topic
+  page ends with `## When something goes wrong`, a `###` per symptom: what you see, why, what to do.
+- **Short paragraphs**, three or four sentences at most, one idea each. Steps are numbered lists, choices are tables
+  (choice, what it does), facts and costs are bullet lists. No paragraph-long bullets.
+- **No assumed knowledge.** Say what a thing is the first time a page uses it, or link to
+  [Words used here](docs/wiki/Words-used-here.md). Home Assistant's own words (entity, automation, Assist,
+  speech-to-text) are fine; this project's inner words are not.
+- **No shorthands and no inner names**: plain sentences ("press the action button", not "a press of the action
+  button"; "on the settings page", not "the page's"), no source file, function or state file names unless the
+  reader types or reads them (log lines, `hassmic.conf`, a YAML snippet). Units in words where they are not obvious
+  ("0.7 seconds"); dB only where the page itself shows it.
+- **Name settings exactly as the settings page shows them**, in bold with where they are:
+  **Voice › Requests › Wake word in the request**. Say the default and whether it is experimental. A setting that is
+  also in Home Assistant says so.
+- **Pictures where they help**: a screenshot of the card a section is about, light and dark, as
+
+  ```html
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/settings/card-voice--requests-dark.png">
+    <img alt="What the picture shows, in words" src="img/settings/card-voice--requests-light.png">
+  </picture>
+  ```
+
+  and a figure where a picture explains better than words (a timeline, the buttons, how Echos decide). Alt text says
+  what the picture shows.
+- **Log lines** in code, as the log prints them, so a reader can search for them.
+- **Facts as measured**: keep the numbers and limits the code and `PLAN.md` have. An issue link may follow as the
+  source ("details: issue #123"), never in place of the explanation.
+- **One place for each thing**: link to the page that explains it instead of repeating it.
+
+Before the first publish the wiki has to exist: switched on in the repository's settings (Features › Wikis, with
+"Restrict editing to collaborators only"), and its first page saved once in the browser, since GitHub makes the
+wiki's git repository only then. Until that, the workflow only warns.

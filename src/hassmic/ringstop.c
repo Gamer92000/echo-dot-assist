@@ -26,6 +26,7 @@
  * Builds before issue #165 drop a T_MSG addressed to everyone (not their id), #165's take only the duck's kind.
  */
 #include "ringstop.h"
+#include "logread.h"
 #include "arb.h"
 #include "core.h"
 #include <pthread.h>
@@ -179,8 +180,8 @@ void ringstop_message(const unsigned char from[8], const char *node, const unsig
             rg[i].until = now + HOLD_MS;
         } else if (i < NRING) { rg[i].until = 0; done = 1; }
         pthread_mutex_unlock(&rs);
-        if (news) fprintf(stderr, "ringstop: %s rings, a stop here ends it\n", who);
-        if (done) fprintf(stderr, "ringstop: %s no longer rings\n", who);
+        if (news) LOGT(LOG_ARBITRATION, "ringstop: %s rings, a stop here ends it\n", who);
+        if (done) LOGT(LOG_ARBITRATION, "ringstop: %s no longer rings\n", who);
         return;
     }
     if (n != 5 || p[0] != M_STOP || !atomic_load(&on)) return;
