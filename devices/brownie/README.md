@@ -122,14 +122,18 @@ one of its three pads, carries 12 V. Tape over it before you solder anything.** 
 
 | Pad | Where | USB wire |
 |---|---|---|
-| GND | `TM92`, the top pad of the right column | black (or shield) |
+| GND | `TM92`, the top pad of the right column, or a metal shield (below) | black (or shield) |
 | D− | `TM49`, the middle pad of the right column | white |
 | D+ | `TM48`, the bottom pad of the right column | green |
 
 These are the pads an Echo Dot 4 answered on: gamer-firebreak's own listener caught its boot loader through them, and
-that Echo was rooted that way. Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints,
-route the wires out under the foot, put the screws back in, stick the foot loosely back on, and plug the USB end
-into the PC.
+that Echo was rooted that way.
+
+Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto a metal
+shield over the chips instead.
+
+Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints, route the wires out under the foot,
+put the screws back in, stick the foot loosely back on, and plug the USB end into the PC.
 
 ### 2. Connect the Dot
 

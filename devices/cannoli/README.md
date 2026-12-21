@@ -110,15 +110,16 @@ large gold screw holes, its centre pad and the one right of it cross-hatched —
 
 | Pad | Where | USB wire |
 |---|---|---|
-| GND | centre pad of the nine | black (or shield) |
+| GND | centre pad of the nine, or the metal shield (below) | black (or shield) |
 | D− | straight below GND | white |
 | D+ | corner pad left of D− | green |
+
+Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto the Dot's
+metal shield instead.
 
 Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints, route the wires
 out through the recess, put the screws back in, stick the foot loosely back on, and plug the USB
 end into the PC.
-
-Please note: Soldering to the GND pad might be a challenge. Alternatively, connect the GND of the USB cable to the metal shield of the Echo Dot using tape or a crocodile clip.
 
 ### 2. Connect the Dot
 

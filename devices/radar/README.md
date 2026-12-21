@@ -47,7 +47,7 @@ thread); solder a data-capable USB cable to them, or use a stable three-pin pogo
 
 | USB cable wire | Pad |
 |---|---|
-| black (GND) | TP13 |
+| black (GND) | TP13, or any other ground of the board (a metal shield, the wire taped on) |
 | white (D−) | TP14 |
 | green (D+) | TP15 |
 | red (VCC, 5 V) | **nothing**: leave it unconnected and insulate its end |

@@ -165,9 +165,12 @@ them, a large hole and two oval slots on the other side. Solder three wires:
 
 | Pad | Where | USB wire |
 |---|---|---|
-| GND | `TM6`, the middle pad of the row `TM5`, `TM6`, `TM1` | black (or shield) |
+| GND | `TM6`, the middle pad of the row `TM5`, `TM6`, `TM1`, or a metal shield (below) | black (or shield) |
 | D+ | `TM1`, at the end of that row | green |
 | D− | `TM2`, next to `TM1` in the other row | white |
+
+Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the
+cable's ground wire onto a metal shield over the chips instead.
 
 Leave the cable's +5 V (red) wire unconnected and insulated: the Echo runs on its own
 adapter. Insulate the joints, route the wires out, and plug the USB end into the PC.
