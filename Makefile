@@ -516,7 +516,7 @@ UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink alexaoff trial \
-	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
+	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
 unit-list:                              # CI splits make unit by these
@@ -860,6 +860,10 @@ unit-resample:
 unit-mixsteer:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/mixsteer_test.c -lm -o build/mixsteer_test && build/mixsteer_test
+# AudioTrack's timestamp held to what the output can hold (issue #408)
+unit-tsguard:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/tsguard_test.c -lm -o build/tsguard_test && build/tsguard_test
 # a reply's end on the mixer (audio_mixer.c itself, a stand-in mixer, issue #226): played out, cut, stuck
 unit-playclose:
 	@mkdir -p build

@@ -3654,6 +3654,62 @@ Run in this order. Each step says what it proves.
       which path a player got is not logged (AudioFlinger may give a normal track where a fast one was asked for).
       Open: the reporter's check on the beta; athena's music_latency_ms (70 standing in) on its own path; crown,
       cronos, cupcake back on the fast track, never measured for a boost wait.
+- [~] A crown's AudioTrack timestamp ran away within one stream (2026-12-20, GitHub issue #408; Show 8 1st gen,
+      2026.12.08, MA 2.11.1, Sendspin flac, Kiosk Satellite beside): first timestamp -4.6 ms against the guess (256 ms
+      behind the slots; that Show's streams 252-261 before, 238-270 after), then the resyncs' "queued"
+      (music_ahead_us) 0.99 s within a second, ~2.9 s within seven, 36 s after 6 min, each a resync of -0.6 to -6.1 s:
+      the music dropped every few seconds.  The server's queue 18 KB, the slots paced at 120 ms (at most 160): the
+      timestamp alone fell behind the frames written.  Early on each resync's error was about the time since the one
+      before (ratio 0.93-1.08): a timestamp with fresh times and a position nearly still would read so (a guess).  Its
+      10 s mean, 1466 ms, was learnt as `behind_us`: the 19:25 stream (no timestamp in 1 s) ran on slots + 1466, the
+      19:32 one started 1.2 s off.  Stop and play (a new AudioTrack) fixed it every time; seen once, the other crown
+      never.  `sync err +0.00` in the stats line is the servo's smoothed error, zeroed by every snap
+      (`rate_servo_snap`): it never shows a snap.  Only cronos and athena are known to give good timestamps
+      (the maintainer, 2026-12-21); checkers', crown's, cupcake's may not be, and every healthy figure here is
+      checkers' or crown's: none of cronos or athena is measured.  The reporter's build (2026.12.08) had crown's player
+      on the normal mixer (0927fdc, every Android model until 86248f3 left it to athena on 12-19): the runaway was
+      seen there; crown is on the fast track now, unmeasured.  Two reviews (2026-12-21, independent reads of code and
+      log): a band on d alone flapped at its edge (each flip 200-300 ms), so the check is now the failure the log
+      shows (`tsguard.h`, `t_queued_us`): d = consumed - presented stays put while the slots are taken at the rate;
+      on a fresh timestamp (its time new) d may not move by more than `TS_STEP_US` (250 ms) against a fresh reading
+      0.5-2 s older where the slots were taken for 80 % of that time (a stall really fills only AudioTrack's buffer,
+      ~96-137 ms on checkers, then the slots stop), nor be `TS_BAND_US` (500 ms) from the stream's anchor (its first
+      reading within -0.1..2 s); a wrong one ends the timestamp for the stream (sticky: the slots plus `tsg_steady`:
+      the stream's mean where within 100 ms of its anchor, else the last clean stream's mean where the anchor is that
+      plus that stream's wake, else the anchor).  Slots not taken for 300 ms (an underrun, a pause): the readings
+      before forgotten, no step judged for 1 s.  Extrapolated readings (no new timestamp) are not judged.  A third
+      review (2026-12-21) found: a refusal after the 10 s window left its drifted mean as the next stream's guess
+      (now put back, `TSG_UNLEARNT`); the test's runaway began at the first resync, not at the first reading (from
+      it: wrong at 0.50 s, 440 ms off at worst, so a skip and up to half a second of silence, not "one short skip");
+      a refusal before the window timed by the anchor with checkers' wake in it (105 ms; now the last clean mean
+      where the anchor is that plus its wake); a Bluetooth route mid-stream refused (now `tsg_rebase` on a change of
+      `getOutput`/`getRoutedDeviceId`, looked at on every reading after getTimestamp: judged anew, not learnt);
+      cronos and athena guarded on figures not theirs: `board.music_ts_trusted` (checkers: its latency measured with
+      the timestamp; cronos, athena: known good) judges and logs only (`watch`), the timing and the learnt guess as
+      before the guard, held to that by the test's own copy of the old learning.  `make unit-tsguard`, 29
+      scenarios: good streams (crown, checkers' wake, a made-up athena with 96 ms pieces and a +150 ms ramp), run dry
+      (paced, in pieces, with no new timestamp), a 4 s pause with the wake after it, a route holding 200 ms more:
+      never refused; the issue's runaway from its first reading (above) and as a held timestamp then +610 ms (wrong
+      at once, 16 ms off); +600 and -400 ms jumps, a 260 ms one; creeps of 50 ms/s (out at 500 ms) and 25 ms/s past
+      the window (the mean taken back, the anchor's figure after); a jump at 3 s after checkers' wake (5 ms off with
+      a clean stream before, 105 without); a 400 ms Bluetooth route seen (believed) and not seen (refused); first
+      readings 2.5 s behind, none believable; watching: the same timing and mean as before in each.  The resync line
+      gives `slots` beside `queued`.  Limits: a wrong step under 250 ms or a creep under 500 ms goes into the timing;
+      a wrong first reading under 2 s is the anchor (held to the last guess it is not: a Bluetooth speaker between
+      streams is a real change); a route change that `getOutput`/`getRoutedDeviceId` do not show and that holds over
+      250 ms more ends the timestamp; the slots fallback may resync in small pairs (the reporter's ~98 of 20-90 ms in
+      the stream timed by the slots at 19:25, on the normal mixer: a guess, their lines asked for); whole-chunk drops
+      and underruns snap without counting as resyncs; on the trusted three nothing is caught.  Not known: why the
+      timestamp ran away (no dumpsys).  For the next time: audio_android.c keeps a reading every 80 ms
+      (getTimestamp's status and frames, the slots' counts, AudioTrack's getPosition and underruns, output, routed
+      device: dlsym, all five models export them) and puts the last 5 s and the next 3 s into the log at a refusal or
+      a doubt (watching too), then logcat's audio path by tag (AudioTrack, AudioFlinger, the policy's, MediaTek's
+      AudioALSA* playback; private: kept from plugins, the policy's lines as words since they may name a Bluetooth
+      speaker); readings and logcat once per 10 min each.  Android 7's AudioTrack says "retrograde timestamp
+      position corrected" where it holds a position that went back, "dead IAudioTrack" where it makes the track anew.
+      Never run on an Echo: that logcat reads as user system is a guess.  Open:
+      the reporter on the beta (the fast track now); `log_music` lines from cronos and athena (cold, warm, after a
+      pause, on a Bluetooth speaker) to put their figures in place of checkers'; a device run on crown.
 - [~] Music Assistant's reconnect turned away after an idle drop (2026-12-18, GitHub issue #382; Echo Input, MA as HA
       app, Spotify Connect through it): after ~15 min idle MA logged `WebSocket closed, close_code=1006` and never
       dialled again; only an MA restart brought the player back; the ESPHome link stayed up throughout.  1006 on MA's

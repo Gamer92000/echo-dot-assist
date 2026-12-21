@@ -88,6 +88,11 @@ struct board {
      * behind the slots on the Show 5, its music that much early), so music_latency_ms is measured on this model's own
      * path, and a change of it needs the latency station again.  0: the fast track */
     int sl_perf_none;
+    /* audio_android.c: AudioTrack's timestamp trusted on this model (tsguard.h, issue #408): judged and its doubts
+     * logged, never refused, so the music is timed by it as before the guard.  1 where it is known to be good or
+     * where the timing was measured with it (the latency station); 0: a timestamp that goes wrong is refused for the
+     * rest of the stream (unverified models: crown, cupcake, a new one) */
+    int music_ts_trusted;
     /* sendspin.c (and plugin.c's music position): the music output's latency, from what the backend counts as queued
      * to the sound at the grille, measured with the latency station (docs/sendspin-latency.md).  On the mixer models it
      * is counted from the mixer's own count (MixerGetNumBytes), which the queue's model is steered onto on every model

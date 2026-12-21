@@ -87,6 +87,9 @@ Rough order. Each step is safe to stop at.
      Echo measures what a sound loses when the output was closed; -1 where nothing, unset (350 ms) until measured.
      `sl_perf_none` (Android models): 1 only where OpenSL ES's default fast track fails on the model (athena: a 633 ms
      wait in every player's start); the path changes the music's timing, so measure `music_latency_ms` after it.
+     `music_ts_trusted` (Android models): 1 once the model's AudioTrack timestamp is known to be good, or once
+     `music_latency_ms` was measured with it; 0 (unset) refuses a timestamp that jumps or drifts for the rest of the
+     stream (`src/hassmic/tsguard.h`), 1 only logs it.
      `music_latency_ms`: Sendspin's output latency, measured with the latency station (docs/sendspin-latency.md: a Pi, an
      I2S microphone, the page `tools/latency-station/webapp.py`); on a mixer model counted from the mixer's own count,
      which every mixer model's music follows: the page's suggestion (what the Echo counts + how late it played) is the

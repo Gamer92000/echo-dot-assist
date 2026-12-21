@@ -2,6 +2,23 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
+
+- **Music from Music Assistant no longer cuts in and out every few seconds when Android's timing goes wrong** (issue
+  #408). On the Echo Shows and the Echo Input, hassmic times Sendspin music by Android's own report of what the
+  speaker is playing. On one Echo Show 8 (1st gen) that report started drifting during a song, until it claimed 36
+  seconds of music were still waiting to play. hassmic believed it, took the music for late and skipped ahead every
+  few seconds, and the next song started a second off as well. Now each report is checked against how fast the
+  music is actually being taken: one that jumps by more than a quarter of a second while the music plays steadily,
+  or drifts half a second, is wrong, and the rest of that stream is timed without these reports. When it happens
+  you may hear the music skip and pause for up to half a second, and the log says so. A stream where it happened no
+  longer sets the start of the next one, and moving the music to a Bluetooth speaker starts the check anew.
+- **Only on the Echo Show 8 (1st gen) and the Echo Input.** On the Echo Show 5 (both generations) and the Echo Show
+  8 (2nd gen), where Android's report is known to be good or the timing was measured with it, the music is timed
+  exactly as before; a report that looks wrong there is only noted in the log.
+- **When a report goes wrong, the log now keeps what Android said around it**, so the cause can be found: send the
+  `audio: ts` and `audio: logcat` lines with a report. Thanks to the reporter for the detailed log.
+
 ## 2026-12-21 — The setup asks about the next Echo
 
 - **Running the setup again after it finished now asks whether you are setting up another Echo** (issue #368). It used

@@ -306,7 +306,9 @@ static void *player_thread(void *arg)
         if (fresh || llabs(err) > SNAP_US) {
             /* what the output held and how long this thread was away: an output that ran dry (a thread not
              * scheduled for longer than the queue) against a clock that moved (tf_update says so) */
-            if (!fresh) { resyncs++; fprintf(stderr, "sendspin: %+.1f ms off the schedule, resynced (queued %lld ms, %lld ms since the last write)\n", err / 1000.0, (at - raw_us() - out_latency_us()) / 1000, wrote_at ? (raw_us() - wrote_at) / 1000 : -1); }
+            /* queued: what the timing counts (music_ahead_us); slots: what paces the writer (music_queued_us), the
+             * same on the mixer.  Far apart on Android, the timestamp ran away (issue #408) */
+            if (!fresh) { resyncs++; fprintf(stderr, "sendspin: %+.1f ms off the schedule, resynced (queued %lld ms, slots %lld ms, %lld ms since the last write)\n", err / 1000.0, (at - raw_us() - out_latency_us()) / 1000, music_queued_us() / 1000, wrote_at ? (raw_us() - wrote_at) / 1000 : -1); }
             err = due - at;                                                             /* from this chunk's first frame */
             if (err > 0) {
                 /* silence until the chunk is due, 20 ms at a time as it plays, the error read again before each: left
