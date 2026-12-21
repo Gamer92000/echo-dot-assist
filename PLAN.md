@@ -3435,9 +3435,11 @@ Run in this order. Each step says what it proves.
       - The action: HA registers `esphome.<device_info.name with - as _>_<service>` (`build_service_name`); the device
         registry's `name` is `friendly_name` as reported, rewritten on every connection (`async_get_or_create` passes
         `name`), never `name_by_user`. So the slug of `name` (umlauts spelled out like `node_of`), else model + last 3
-        MAC bytes from the `mac` connection (`format_mac`: lowercase). `tests/blueprint_dropin.py` holds every board's
-        project to `hassmic.<slug of default_name>`. Target: the device's `name`, which `dropin_call` runs through
-        `node_of` like the target did (every Drop In build has `name_make`, so name and node agree).
+        MAC bytes from the `mac` connection (`format_mac` lowercases it). Crumpet reports `echo-dot-3-refresh`
+        but keeps the `echo-dot-3` node prefix. When the reported name is missing, the same reconstructed node
+        is the call target. Both fallbacks require a complete, nonzero MAC, as in `name_make`.
+        `tests/blueprint_dropin.py` renders the blueprint for every board's project and checks both the action
+        and target against the node derived from its `default_name`.
       - ServiceNotFound is a configuration error that `continue_on_error` does not catch (`script.py`
         `CONFIGURATION_ERRORS`), and a failed run gives the conversation `None` = "Done" (`conversation/trigger.py`).
         No template can test for an action (no `has_service`). So the call goes through `automation.trigger` on the

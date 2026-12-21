@@ -68,6 +68,10 @@ except for an Echo that does not answer at all: that takes the 4 seconds the Ech
 **Renaming does no harm:** the blueprint finds the Echos by what they report about themselves, so renaming an Echo or
 its entities in Home Assistant does not get in its way.
 
+**The Echo Dot 3 refresh (Crumpet)** uses the same network name prefix as the Echo Dot 3. If calls to or from
+this model fail with an older blueprint, choose **Re-import** from the blueprint's menu in Home Assistant.
+You can keep your existing device names.
+
 **In the automation's traces** each call shows up twice: once for the sentence, and once for the call itself, which
 the automation makes in a run of its own. That way, if Home Assistant does not know an Echo's Drop In action, you are
 not left with a plain "Done": the call's run ends with a repair that names the action, and the sentence's run still

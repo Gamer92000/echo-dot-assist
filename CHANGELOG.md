@@ -2,11 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-21 — Optional microphone ring on Crumpet
+## 2026-12-21 — Optional microphone ring and Drop In on Crumpet
 
 - On the Echo Dot 3 refresh, an [opt-in build](devices/crumpet/README.md#optional-microphone-ring)
   can show the usual red ring when the microphone button silences the raw signal. Microphone
   controls and Home Assistant mute reporting stay unchanged.
+- The [Drop In blueprint](docs/wiki/Drop-In.md#by-voice) now uses the Echo Dot 3 refresh's existing
+  network name for both outgoing and incoming calls when it needs to reconstruct that name.
+  Re-import the blueprint in Home Assistant to update an existing copy.
 
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 
