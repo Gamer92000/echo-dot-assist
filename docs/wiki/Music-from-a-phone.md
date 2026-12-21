@@ -39,13 +39,36 @@ or clearing the note restores the fixed name without a restart. This option is n
 - **Media controls** (AVRCP): the Echo can pause and resume the phone, and with
   [double and triple press](Buttons.md#double-and-triple-press) the action button skips tracks.
 - **One source at a time, the newest wins:** a phone that starts playing pauses Music Assistant (the whole group the
-  Echo is in), and Music Assistant starting on the Echo pauses the phone.
+  Echo is in), and Music Assistant starting on the Echo pauses the phone. Not while the phone is
+  [an input to Music Assistant](#into-music-assistant-instead-of-the-speaker).
 - **"Alexa, stop"** pauses the phone, and **the action button** pauses and resumes it. A phone without media controls
   (AVRCP) goes silent instead, and the button cannot resume it.
 - **While you talk to the Echo**, the music goes quieter: see
   [The music goes quiet while you talk](Music-and-volume.md#the-music-goes-quiet-while-you-talk).
 - **Volume:** the phone plays at the Echo's volume, or its music volume with
   [separate volumes](Music-and-volume.md#separate-volumes).
+
+## Into Music Assistant instead of the speaker
+
+With **Music & Bluetooth › Bluetooth audio into Music Assistant** on, a phone's music does not play on the Echo: it
+goes up to Music Assistant as an input, and you play it on any player there, grouped and in sync like Music
+Assistant's own music. The switch of the same name is in Home Assistant too. Off (the default), the phone plays on
+the Echo as on any Bluetooth speaker.
+
+- **It needs Music Assistant 2.11 or later, paired with this Echo.** Pair it with the token as in
+  [Music and volume](Music-and-volume.md#music-assistant). "Music Assistant without pairing" is not enough: Music
+  Assistant takes an input only from a paired Echo.
+- **No such Music Assistant connected** (it is off, older, or not paired yet): the phone plays on the Echo as usual
+  until one connects.
+- **You hear it only where Music Assistant plays it.** Once Music Assistant has the input, the phone plays nowhere
+  until you start the input on a player there. This Echo's speaker stays out of it too: to hear the phone here,
+  include this Echo's player.
+- **The phone keeps streaming** for as long as it plays, whatever else plays on the Echo: nothing pauses it, and the
+  [newest-wins rule](Music-and-volume.md#one-source-stops-when-another-starts) does not reach it while it is an
+  input.
+- **The action button and "Alexa, stop"** work on what you hear, so on the Music Assistant group while the phone
+  feeds it.
+- **The quality is the phone's own**, as the Echo decodes it; Music Assistant resamples for each player.
 
 ## When a phone connects or leaves
 
@@ -114,4 +137,13 @@ cannot follow by itself.
 
 ### Music Assistant stopped when the phone started
 
-That is on purpose: one source plays at a time, and the newest wins.
+That is on purpose: one source plays at a time, and the newest wins. With **Bluetooth audio into Music Assistant**
+on and Music Assistant connected, the phone does not play here at all — it is
+[an input to Music Assistant](#into-music-assistant-instead-of-the-speaker) instead, and you hear it wherever Music
+Assistant plays the input.
+
+### The phone still plays on the Echo with "Bluetooth audio into Music Assistant" on
+
+Music Assistant has not taken the input. It needs version 2.11 or later, connected and paired with this Echo's
+token; until then the phone plays on the Echo. The log says which: "a phone's audio goes to Music Assistant" or
+"plays on this Echo".

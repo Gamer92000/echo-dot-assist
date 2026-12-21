@@ -30,7 +30,9 @@ Playing *on* a Bluetooth speaker has [a page of its own](Bluetooth-speaker.md), 
 | **Home Assistant's media player** | `media_player.play_media` on the Echo's media player: a radio stream, a sound file. |
 
 **One source plays at a time, and the newest wins.** A phone that starts playing over Bluetooth pauses Music
-Assistant (the whole group the Echo is in), and Music Assistant starting on the Echo pauses the phone.
+Assistant (the whole group the Echo is in), and Music Assistant starting on the Echo pauses the phone. Not while the
+phone is [an input to Music Assistant](Music-from-a-phone.md#into-music-assistant-instead-of-the-speaker): then it
+feeds Music Assistant and plays on the Echo only if Music Assistant sends it back here.
 
 To stop or carry on:
 

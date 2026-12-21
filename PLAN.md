@@ -8017,3 +8017,81 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## A phone's Bluetooth audio into Music Assistant — 2026-12-21
+
+Pull request #364 (written with an AI, tried on one Echo 2), merged onto main and reworked here.  The Echo as Music
+Assistant's input (the Sendspin source role as aiosendspin 14.0.0, Music Assistant 2.11, speaks it): the setting
+`sendspin_source` ("Bluetooth audio into Music Assistant", Music & Bluetooth page; Home Assistant's switch of the same
+name, `KEY_SS_SOURCE`, at the end of the key enum so every key before it keeps its number; no feature: the switch is
+listed whenever Sendspin runs, and a change does not close Home Assistant's links) sends what a phone plays over
+Bluetooth not to the Echo's speaker but up to Music Assistant, which plays it on any of its players, this Echo's
+included where its owner picks it there.  Kept in `state/sendspin.source` (sendspin.c's own, like `sendspin.unpaired`);
+the hello lists `source@v1` alone, only when it is on and the server speaks 1.0, and a change of it closes the live
+sessions so the server dials back and reads the new hello (as `sendspin_unpaired` does with its own).
+
+- [x] The hello without `source@v1_support` (removed by spec-pr-335; aiosendspin 14 flags it).  10.2.1 (Music
+      Assistant 2.10.8) still requires it and withholds the role without it (strict: refuses the client), and both
+      send the same `server/hello`, so nothing tells them apart before the hello: the current spec it is.  Music
+      Assistant runs tolerant, so 2.10 keeps the player and never takes the input; the phone then plays here
+      (below).
+- [x] The source role in sendspin.c: `client-stream/start` (the hyphen spelling the spec and the library both carry;
+      the underscore is the superseded one and a library without the alias ignores it as an unknown type),
+      type-12 chunks (`[type][int64 server time, big-endian][s16le PCM]`, 20 ms, at the codec's own rate,
+      `bit_depth` 16), `client-stream/end`, the `server/command` `source` `start`/`stop`/`set_name`, the `signal` in
+      `client/state` (present while the feed came within 1.5 s, required while the role is active) with
+      `supported_commands` `["set_name"]`, the name (64 bytes at most, cut where a character begins, control
+      characters out, `json_esc`'d).  The stream's state is the session's (`source_wanted`, `source_open`, its
+      format; under `adm_lock`): a server's `stop` is answered with `client-stream/end` and its next `start` opens a
+      new stream (the PR kept the sender's own `open` across a stop, so it went on sending chunks after the end and
+      never announced the next stream), and a new session or the role's end starts from nothing.  A renegotiated
+      codec is a fresh `client-stream/start` in place (an `end` would leave the next start without a server's
+      command).  `tf_server_time` is the clock filter used the other way round, the exact inverse of
+      `tf_client_time`.  The capture line: a sample count, its last feed's end put at the feed's arrival (the PR
+      counted samples as frames there, twice the backlog in stereo), steered toward it at most 200 us a feed,
+      re-anchored past 250 ms.  The feed never waits: it appends (drop newest past 250 ms, once a minute said).
+- [x] The sender (`source_thread`): asleep on its condition while the setting is off (the PR's woke every 20 ms
+      and took `core_lock` and `adm_lock` each time, on by default for everyone); on, every 20 ms while a phone
+      plays, 250 ms while none does.  `core_volume` is read (under `core_lock`, never under `adm_lock`:
+      `core_set_volume` holds `core_lock` across `sendspin_volume_changed`'s `adm_lock`) only when a state is due.
+- [x] Where the phone's audio goes, `sendspin_source_routed()`: the setting on and the admitted session holding the
+      role (activated, 1.0, not pairing or closing).  Only then does a2dp.c's player thread write nothing and do the
+      button, skip, "stop" and `a2dp_pause` leave the phone alone (the PR went by the setting alone: no Music
+      Assistant, or an unpaired or 2.10 one, and the phone played nowhere).  The log says each change ("a phone's
+      audio goes to Music Assistant" / "plays on this Echo").  a2dp.c taps the decoded PCM at `ring_push`.
+- [x] Review (2026-12-21) found, and fixed: routing went by the role alone, and 14 grants it to an unpaired session
+      the owner approves for it (`approve_unpaired(approved_roles={"source"})`): routed only on a paired one
+      (`psk_cat == PSK_LONGTERM`); a2dp.c claimed its place in the core's music table while routed, so a phone
+      resuming paused the very group that plays its input here (`music_claim`: streaming and not routed, again at
+      each change of routing); the chunks were written under `adm_lock` (a stalled socket, 5 s, would hold
+      `core_set_volume`'s `core_lock` behind it): now outside it, `source_busy` keeping the session alive and any
+      `client-stream/end` after the chunk in flight (`source_idle`); a role activated mid-connection gets its
+      `client/state` at once (14 waits for one); a `start` while a stream is open re-announces it (the server ended
+      its own); a `stop` before audio declines the start with `client-stream/end`; the state's buffer fits an
+      escaped 64-byte name.  A second round: the role taken away with a stream open now ends it (`client-stream/end`,
+      as 14's own client: the server holds its input open until one comes); a `start` to a session the phone is never
+      routed to (unpaired) is declined at once, or 14 keeps that connection's `playback` activity and our activation
+      ranks it as the playback server; `set_name` listed and taken only where `keeps_offered` (14's client:
+      `_PAIRED_ONLY_SOURCE_COMMANDS`); a2dp.c's player, which only drains while routed, said "buffer ran dry" at
+      every packet gap (AAC's 23 ms against the 20 ms wait, ~4 lines a second): not while routed; the setting is
+      sendspin.c's alone (settings.c `ours()`, as `sendspin_unpaired`; in `state/config` it was replayed at start
+      before `sendspin_start` set the state folder) and present only where Sendspin runs.  Not gated on
+      `ble_present()` as the other Bluetooth rows are: the PC's test has no Bluetooth (`HASSMIC_SOURCE_PCM` stands in),
+      and without it the switch only does nothing.
+- [x] The test, `fake_ma_sendspin.py` `source_input` (`--v14`): `HASSMIC_SOURCE_PCM=<file>[:<rate>[:<ch>]]`
+      (sendspin.c's own feeder, the PC has no Bluetooth) streams 3 s of seeded noise at 44100 Hz stereo, looped, while
+      the file is there; unpaired no role and not routed, unpaired with the role approved not routed either (its
+      start declined; `set_name` offered, no pairing record held yet: withheld beside one is not tried), paired
+      routed, the PCM bit-exact out of the server's stream handle,
+      timestamps ~20 ms apart, `set_name` with quotes and a backslash back in the state as set, the server's stop ended
+      and a second start streaming again (fails on the PR's code), the file unlinked is the phone stopping (signal
+      absent), the strict server's connection kept, the Home Assistant switch off and on (re-hello, the state file,
+      routed back).  `source_input_10` (10.2.1, a tolerant server as Music Assistant runs it): the switch on keeps the
+      player, the role withheld, not routed.
+- [ ] **On a Dot.** A phone over Bluetooth actually streaming while Music Assistant 2.11 plays it elsewhere: the
+      feed's real-time behaviour over Wi-Fi beside the A2DP link (the antenna: BLE's scanning pauses while a phone
+      plays, `ble_quiet`), the CPU of a 44100 Hz stream over Noise on a Dot 3's A7 (PCM needs no encode; expect
+      little), the loop where MA sends the input back to this Echo's player while the newest-wins table would pause
+      the phone (`a2dp_pause` declines while routed), and Music Assistant restarting under a playing phone (routed
+      off: the phone on the speaker until it is back).  The PR's author measured ~3 s from phone to Music
+      Assistant's players on an Echo 2 (Music Assistant's own buffering).

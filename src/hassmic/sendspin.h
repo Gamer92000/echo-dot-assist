@@ -2,6 +2,7 @@
 #ifndef SENDSPIN_H
 #define SENDSPIN_H
 #include <stddef.h>
+#include <stdint.h>
 int  sendspin_start(int port);                          /* listener + player threads; the server dials us */
 void sendspin_init(void);                               /* keys only: for printing the pairing token */
 void sendspin_pairing_token(char *out, size_t outsz);   /* what the operator pastes into the server to pair */
@@ -14,6 +15,13 @@ void sendspin_pause(void);                              /* another source starte
 void sendspin_volume_changed(int percent);              /* volume changed locally: tell the server */
 void sendspin_mdns(int port, char *out, size_t outsz);  /* <service> element for the avahi service file */
 int  sendspin_unpaired(int set);                        /* unpaired servers may play: -1 asks, 0/1 sets (kept in the state) */
+int  sendspin_source(int set);                          /* a phone's audio into Music Assistant instead of the Echo's speaker
+                                                           (the source role): -1 asks, 0/1 sets (kept in the state) */
+int  sendspin_source_routed(void);                     /* the setting on and the admitted server holds the input:
+                                                           a phone's audio goes there, not to the Echo's speaker */
+void sendspin_source_feed(const int16_t *pcm, unsigned frames, unsigned ch, unsigned rate);
+                                                        /* a2dp.c's decoded phone audio, at the codec's own rate: the
+                                                           source's capture; drops it all when the setting is off */
 int  sendspin_linked(void);                             /* a server holds the player now */
 int  sendspin_expected(void);                           /* a server held the player role here: it ought to come back */
 int  sendspin_control(const char *cmd, long long arg);  /* a controller command (play, pause, next, previous, stop,

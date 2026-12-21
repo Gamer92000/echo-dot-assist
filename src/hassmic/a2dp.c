@@ -20,7 +20,11 @@
  *   AVDTP     one sink endpoint per codec (a2dp_codecs.c: SBC, AAC, aptX HD, aptX; Opus not, see there), the source
  *             picks; delay reporting so video stays in sync.  One stream at a time: the others show as in use meanwhile.
  *   audio     decoded into a jitter buffer, a player thread feeds the mixer's music stream.  The phone's clock and the
- *             mixer's drift apart: a frame is dropped or repeated now and then to hold the buffer at its target.
+ *             mixer's drift apart: a frame is dropped or repeated now and then to hold the buffer at its target.  With
+ *             the setting sendspin_source on and a paired Music Assistant holding the input
+ *             (sendspin_source_routed), the decoded PCM goes there instead (sendspin.c, the source role): the player
+ *             thread writes nothing, and nothing ever pauses the phone, whose stream is the input.  Without such a
+ *             server it plays here as ever.
  *
  * And the other way, the Echo playing to a Bluetooth speaker (A2DP source; the mixer's side is btout.c), see "playing
  * to a Bluetooth speaker" below.
@@ -46,6 +50,7 @@
 #include "core.h"
 #include "duck.h"
 #include "hci.h"
+#include "sendspin.h"
 #include "settings.h"
 #include "web.h"
 #include "a2dp_codec.h"
@@ -661,6 +666,7 @@ static long r_dropped;
 static pthread_mutex_t r_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t r_cond = PTHREAD_COND_INITIALIZER;
 static atomic_int streaming;                            /* AVDTP says the source plays */
+static void music_claim(void);                          /* the core's music table, below */
 static atomic_int gap_max, gaps_long, dry_count;       /* per log interval: longest pause between media packets (ms),
                                                            pauses over 100 ms, times the buffer ran dry */
 
@@ -679,13 +685,16 @@ static void ring_push(const int16_t *pcm, unsigned frames, unsigned ch, unsigned
     }
     pthread_cond_signal(&r_cond);
     pthread_mutex_unlock(&r_lock);
+    /* Music Assistant's input (sendspin.c): the decoded PCM at the codec's own rate, timestamps of the capture.  The
+     * feed drops it all itself unless the setting sends it there; its sender sends it only where it is routed. */
+    if (atomic_load(&streaming)) sendspin_source_feed(pcm, frames, ch, rate);
 }
 
 static void *player(void *arg)
 {
     enum { MAXCHUNK = 48000 * CHUNK_MS / 1000 };
     int16_t buf[RS_OUT_MAX(MAXCHUNK + 7) * 2], in[(MAXCHUNK + 8) * 2];
-    unsigned rate = 0; int open = 0, primed = 0, peak = 0; long long quiet = 0, stat = 0;
+    unsigned rate = 0; int open = 0, primed = 0, peak = 0, in_ma = 0; long long quiet = 0, stat = 0;
     double avg = 0, base = 1, acc = 0;                  /* buffer level (ms); drift estimate; fractional input frames */
     struct resampler rs; float duck_g = 1;
     (void)arg;
@@ -702,7 +711,8 @@ static void *player(void *arg)
         prime = (size_t)rr * (PREBUF_MS + MIXER_US / 1000) / 1000;
         if (!rr || (!primed && have < prime) || !have) {
             pthread_mutex_unlock(&r_lock);
-            if (primed && !have) { primed = 0; if (atomic_load(&streaming)) { atomic_fetch_add(&dry_count, 1); fprintf(stderr, "a2dp: buffer ran dry\n"); } }
+            /* (Music Assistant's input drains it as it comes: no buffer to run dry, nothing to say) */
+            if (primed && !have) { primed = 0; if (atomic_load(&streaming) && !in_ma) { atomic_fetch_add(&dry_count, 1); fprintf(stderr, "a2dp: buffer ran dry\n"); } }
             if (open && !atomic_load(&streaming) && (quiet ? ms() - quiet > 3000 : (quiet = ms(), 0))) {
                 bt_close(); open = 0; LOGT(LOG_MUSIC, "a2dp: output closed\n");
             }
@@ -727,6 +737,16 @@ static void *player(void *arg)
         long dropped = r_dropped; r_dropped = 0;
         pthread_mutex_unlock(&r_lock);
         if (dropped) fprintf(stderr, "a2dp: buffer full, %ld frames dropped\n", dropped);
+        /* The routing (sendspin_source_routed: the setting on and a server holding the input): Music Assistant's
+         * input, our speaker out of it; no such server, the phone plays here as ever.  The buffer keeps being
+         * drained so the stats and the source stay honest, but nothing is opened, written or shown.  The phone's
+         * stream is the input: nothing of this may pause it (a2dp_pause does not either). */
+        int to_ma = sendspin_source_routed();
+        if (to_ma != in_ma) {                 /* switched under a running stream: closed here, primed from scratch back */
+            in_ma = to_ma; primed = 0; music_claim();
+            if (open) { bt_close(); open = 0; fprintf(stderr, "a2dp: output closed (%s)\n", to_ma ? "the phone's audio goes to Music Assistant" : "back on the Echo"); }
+        }
+        if (to_ma) continue;
         size_t out = rs_run(&rs, in, n, ratio, buf);       /* about chunk: n / ratio, give or take the frames held back */
 
         if (open && rate != rr) { bt_close(); open = 0; }
@@ -769,11 +789,24 @@ static struct { struct link *l; int state, media, rseid, delay, label, sep; unsi
 static const struct a2dp_codec *sep_codec(int seid) { return seid >= 1 && seid <= nseps ? &a2dp_codecs[seps[seid - 1]] : NULL; }
 
 static int music_src = -1;              /* our number in the core's table of music sources (a2dp_music_join) */
+/* the core's music table: the phone plays here while it streams and is not Music Assistant's input
+ * (sendspin_source_routed).  As the input it is no source of the Echo's: newest wins must not pause the group that
+ * plays it here, nor that group pause it.  claim_mu: the controller's thread and the player's both call this */
+static pthread_mutex_t claim_mu = PTHREAD_MUTEX_INITIALIZER;
+static int claimed;
+static void music_claim(void)
+{
+    pthread_mutex_lock(&claim_mu);
+    int want = atomic_load(&streaming) && !sendspin_source_routed();
+    if (want != claimed) { claimed = want; core_music(music_src, want); }
+    pthread_mutex_unlock(&claim_mu);
+}
+
 static void set_streaming(int on)
 {
     if (atomic_exchange(&streaming, on) == on) return;
     LOGT(LOG_MUSIC, "a2dp: %s\n", on ? "streaming" : "stream stopped");
-    core_music(music_src, on);
+    music_claim();
 }
 
 static void av_reset(void)
@@ -2312,6 +2345,8 @@ int a2dp_button(int resume)
     if (!atomic_load(&avrcp_links)) return 0;
     long long t = atomic_load(&button_paused_at);
     int paused = t && ms() - t < 30 * 60 * 1000LL;          /* by the button, and the device has not started since */
+    if (sendspin_source_routed()) return 0;                 /* Music Assistant's input: the button works on what plays
+                                                               here (Sendspin's) */
     if (!resume) {                                          /* while it streams: pause, or play if we just paused it (a
                                                                device may stream silence for a while after pausing) */
         if (!atomic_load(&streaming) || atomic_load(&yielded)) return 0;
@@ -2327,12 +2362,17 @@ int a2dp_button(int resume)
 int a2dp_skip(int dir)
 {
     if (!atomic_load(&avrcp_links) || !atomic_load(&streaming) || atomic_load(&yielded)) return 0;
+    if (sendspin_source_routed()) return 0;                 /* the group's next and previous, not the phone's */
     atomic_store(&key_req, dir > 0 ? KEY_FORWARD : KEY_BACKWARD); hci_poke();
     return 1;
 }
 
 void a2dp_pause(void)
 {
+    /* Music Assistant's input: the phone's stream keeps running whatever takes over playing here — pausing it would
+     * end the very audio that source feeds Music Assistant (the newest-wins table calls this when Sendspin's own
+     * stream takes the mixer, Music Assistant having sent the input back to this Echo) */
+    if (sendspin_source_routed()) return;
     if (!atomic_load(&streaming)) return;
     atomic_store(&button_paused_at, 0);
     if (atomic_load(&avrcp_links)) { atomic_store(&key_req, KEY_PAUSE); hci_poke(); return; }
@@ -2340,9 +2380,10 @@ void a2dp_pause(void)
 }
 
 /* "<wake word>, stop": pause as the button does (the button resumes it); without AVRCP, play nothing until the
- * device starts again */
+ * device starts again.  Music Assistant's input: nothing plays here, the group's pause (sendspin_stop) is next */
 int a2dp_stop(void)
 {
+    if (sendspin_source_routed()) return 0;
     if (!atomic_load(&streaming) || atomic_load(&yielded)) return 0;
     if (atomic_load(&avrcp_links)) { atomic_store(&button_paused_at, ms()); atomic_store(&key_req, KEY_PAUSE); hci_poke(); }
     else atomic_store(&yielded, 1);
