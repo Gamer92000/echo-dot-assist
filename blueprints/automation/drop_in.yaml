@@ -137,6 +137,10 @@ variables:
     {% set devs = (integration_entities('esphome') | list) + (states.assist_satellite | map(attribute='entity_id') | list) %}
     {% for d in devs | map('device_id') | reject('none') | unique | list %}
       {% set model = (device_attr(d, 'model') or '') | string | lower %}
+      {# Crumpet reports the refresh model via its project or device info. Its default name is still "Echo Dot 3". #}
+      {% if model in ['echo-dot-3-refresh', 'echo dot 3 refresh (crumpet)'] %}
+        {% set model = 'echo-dot-3' %}
+      {% endif %}
       {% set hassmic = device_attr(d, 'manufacturer') in ['hassmic', 'Amazon'] or model in ['echo-dot-2', 'echo-dot-3', 'echo-dot-4', 'echo-dot-5', 'echo-2', 'echo-show-5', 'echo-show-8', 'echo-show-8-2nd-gen', 'echo-show-5-2nd-gen', 'echo-input', 'echo-4'] %}
       {% set b = namespace(sensor='', score=0) %}
       {% for e in device_entities(d) | select('match', 'sensor\\.') %}
@@ -160,11 +164,12 @@ variables:
            build_service_name).  hassmic's node is its name slugged (main.c node_of), its name the model's and the MAC
            address's last three bytes (name_make: "Echo Dot 3 5695c4", node "echo-dot-3-5695c4").  So from the name
            Home Assistant keeps as the Echo reports it on every connection (device "name", not the one people give
-           it), and from model and MAC address (tests/blueprint_dropin.py holds each board's project to the slug of
-           its name).  They agree on every Echo with Drop In; the second is tried only where they do not. #}
+           it), then from the model and a full MAC address. The same node is the target where the name is missing.
+           tests/blueprint_dropin.py checks both against each board's default name. #}
         {% set by_name = name | lower | replace('ä', 'ae') | replace('ö', 'oe') | replace('ü', 'ue') | replace('ß', 'ss')
                          | replace('æ', 'ae') | replace('ø', 'o') | replace('þ', 'th') | replace('ð', 'd') | slugify %}
-        {% set by_mac = (model ~ '_' ~ mac.v[-6:]) | slugify if model and mac.v | length == 12 else '' %}
+        {% set node = model ~ '-' ~ mac.v[-6:] if model and mac.v | length == 12 and mac.v != '000000000000' else '' %}
+        {% set by_mac = node | slugify if node else '' %}
         {% set actions = ([by_name] if by_name not in ['', 'unknown'] else [])
                          + ([by_mac] if by_mac not in ['', by_name] else []) %}
         {# where it is: its area and its entities' (a satellite put in another room) #}
@@ -183,7 +188,7 @@ variables:
         {% endfor %}
         {% set ns.l = ns.l + [{'id': d, 'shown': shown, 'sensor': b.sensor, 'state': states(b.sensor) if b.sensor else '',
                                'result': res.e,
-                               'actions': actions, 'call': name or (model ~ '-' ~ mac.v[-6:]), 'areas': areas, 'floors': floors,
+                               'actions': actions, 'call': name or node, 'areas': areas, 'floors': floors,
                                'area_keys': k.area | reject('in', ['', 'unknown']) | unique | list,
                                'floor_keys': k.floor | reject('in', ['', 'unknown']) | unique | list,
                                'name_keys': k.name | reject('in', ['', 'unknown']) | unique | list}] %}
@@ -229,7 +234,7 @@ variables:
     {% endfor %}
     {% set best = namespace(e=none, rank=9) %}
     {% for e in hit.list if e.id != source %}
-      {% set rank = 4 if not e.sensor else 0 if e.state == 'idle' else 1 if e.state in ['', 'unknown']
+      {% set rank = 5 if not e.call else 4 if not e.sensor else 0 if e.state == 'idle' else 1 if e.state in ['', 'unknown']
                     else 3 if e.state == 'unavailable' else 2 %}
       {% if rank < best.rank %}{% set best.e = e %}{% set best.rank = rank %}{% endif %}
     {% endfor %}
@@ -287,6 +292,9 @@ actions:
       - conditions: "{{ pick.state in ['calling', 'ringing', 'connected'] }}"
         sequence:
           - set_conversation_response: "{{ words[4] | replace('{room}', said) }}"
+      - conditions: "{{ not pick.call }}"
+        sequence:
+          - set_conversation_response: "{{ words[3] | replace('{room}', said) }}"
     # The call.  Echos from 2026-10-11 on say what came of it: "Drop In result", an event entity whose state (the
     # event's time) is new for every call, its event type connected, ringing or why not; and their "Drop In" goes to
     # calling before the call goes out, so an action that reached the Echo shows within moments, refused or not: the

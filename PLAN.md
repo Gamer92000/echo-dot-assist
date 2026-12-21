@@ -3435,9 +3435,11 @@ Run in this order. Each step says what it proves.
       - The action: HA registers `esphome.<device_info.name with - as _>_<service>` (`build_service_name`); the device
         registry's `name` is `friendly_name` as reported, rewritten on every connection (`async_get_or_create` passes
         `name`), never `name_by_user`. So the slug of `name` (umlauts spelled out like `node_of`), else model + last 3
-        MAC bytes from the `mac` connection (`format_mac`: lowercase). `tests/blueprint_dropin.py` holds every board's
-        project to `hassmic.<slug of default_name>`. Target: the device's `name`, which `dropin_call` runs through
-        `node_of` like the target did (every Drop In build has `name_make`, so name and node agree).
+        MAC bytes from the `mac` connection (`format_mac` lowercases it). Crumpet reports `echo-dot-3-refresh`
+        but keeps the `echo-dot-3` node prefix. When the reported name is missing, the same reconstructed node
+        is the call target. Both fallbacks require a complete, nonzero MAC, as in `name_make`.
+        `tests/blueprint_dropin.py` renders the blueprint for every board's project and checks both the action
+        and target against the node derived from its `default_name`.
       - ServiceNotFound is a configuration error that `continue_on_error` does not catch (`script.py`
         `CONFIGURATION_ERRORS`), and a failed run gives the conversation `None` = "Done" (`conversation/trigger.py`).
         No template can test for an action (no `has_service`). So the call goes through `automation.trigger` on the
@@ -4426,7 +4428,9 @@ Run in this order. Each step says what it proves.
       first, 2026-12-06 in its own micRaw, flattened above 50 and put even steps' 90 at mixer 50, 20 dB down, issue
       #388).
       Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, crumpet (2026-12-16, one
+      unit, manual install only: its TAS5770 amplifier differs from donut's TAS2770, so donut's curve is not
+      assumed to carry over the way board.speaker_gain's control name and stock value did).
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -8017,3 +8021,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Crumpet microphone indicator — 2026-12-21
+
+- [x] On one C78MP8 (NS65751/8888N), the button light changed while the privacy flag and IRQ
+  count stayed at zero. No repeatable switch level across 136 snapshots of 125 GPIOs. With
+  the light on, 38/38 raw windows were all zero. With it off, 150/150 had a sample outside ±4.
+  A separate local probe produced two red/dark cycles, each confirmed visually and on all 12 LEDs.
+- [x] [Optional LED-only reader](devices/crumpet/README.md#optional-microphone-ring) based on
+  the observation in [#332](https://github.com/Gamer92000/echo-dot-assist/pull/332). Request
+  four channels, process 320 signed 16-bit samples per window at about 32 kB/s on this unit.
+  Require six consecutive windows and at least 100 ms in each direction. Leave mute policy alone.
+- [ ] Check other firmware revisions, long quiet periods, power use and simultaneous call audio.

@@ -41,6 +41,9 @@
 #include <sys/system_properties.h>
 #endif
 #include "audio.h"
+#ifdef MIC_RAW_RING
+#include "micring.h"
+#endif
 #include "logread.h"
 #include "a2dp.h"
 #include "arb.h"
@@ -1702,14 +1705,40 @@ static void mics_on(void)
     if (state == IDLE) pipeline_start(0, 0); else wake_listen();
 }
 
+/* Two owners share one LED pattern. Only a genuine mute transition can play the
+ * release animation. An inferred release must never call mute_latch or mics_on. */
+static atomic_int raw_red;
+static void mute_ring(int muted, int animate)     /* core_lock held */
+{
+    static int shown;
+    int want = muted || atomic_load(&raw_red);
+    if (want == shown) return;
+    shown = want;
+    led(want ? "-s" : "-u", "mics-off_on");
+    if (!want && animate) led("-s", "mics-off_end");
+}
+
+#ifdef MIC_RAW_RING
+static void micring_tick(void)
+{
+    if (micring_red(mono_ms()) == atomic_load(&raw_red)) return;
+    pthread_mutex_lock(&core_lock);
+    /* Refresh after taking the lock in case we waited past the last good window. */
+    atomic_store(&raw_red, micring_red(mono_ms()));
+    mute_ring(core_muted(), 0);
+    pthread_mutex_unlock(&core_lock);
+}
+#endif
+
 static void mute_update(int was, int sound)   /* lock held: ring, sound + Home Assistant follow the effective state */
 {
     int now = core_muted();
     if (now == was) return;
     if (sound) sound_request(now ? SND_MICS_OFF : SND_MICS_ON);
     /* a plugin's copy of a request stops with the microphones, whatever the run does (3.3: soft mute too) */
-    if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
-    else { led("-u", "mics-off_on"); led("-s", "mics-off_end"); mics_on(); }
+    if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); }
+    mute_ring(now, 1);
+    if (!now) mics_on();
     if (connected && proto->mute_changed) proto->mute_changed(now);
     ultrasound_mute(now);                               /* its motion comes from the microphones too */
     tell_plugins();
@@ -4313,7 +4342,7 @@ static atomic_int led_auto = 1, led_level = 80;     /* 80: ledcontroller's first
 /* The light ring live (ringlive.h).  It steps back while one of the Echo's own patterns shows and while the microphones
  * are off (the mute's red ring is always the Echo's), at the ring's brightness (auto included); what changes by itself
  * there (a timeout, an animation's end) goes to Home Assistant */
-static int live_hold(void) { return ring_busy() || core_muted(); }
+static int live_hold(void) { return ring_busy() || core_muted() || atomic_load(&raw_red); }
 static int live_level(void) { return core_led_brightness(-1); }
 static void live_changed(void) { pthread_mutex_lock(&core_lock); core_settings_changed(); pthread_mutex_unlock(&core_lock); }
 
@@ -4582,6 +4611,9 @@ static void *volume_led_thread(void *arg)
             if (!core_local_wake && state == IDLE && satellite_running && connected && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
             pthread_mutex_unlock(&core_lock);
         }
+#ifdef MIC_RAW_RING
+        micring_tick();
+#endif
         ring_tick();
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
@@ -5076,6 +5108,9 @@ int main(int argc, char **argv)
        Assistant's first link, and Wyoming never did) */
     if (screen_motion_keep(-1) >= 0) wifimotion_start(motion_screen);
     audio_earcon_started = earcon_started;
+#ifdef MIC_RAW_RING
+    if (use_led) led("-u", "mics-off_on");  /* discard an inherited hint before restoring real mute */
+#endif
     led("-u", "scone-setup");           /* a restart inside the pairing window: the window is gone, its chaser would loop on */
     led("-u", "factory-reset");         /* a reset asked for before this start is done (main.sh) */
     led("-u", "authenticated_setup_mode");  /* a login or adb request the last run left waiting is gone with it */
@@ -5184,6 +5219,9 @@ int main(int argc, char **argv)
     { char p[512]; state_file(p, sizeof p, "score_quiet"); scorebias_load(p); }    /* the quiet rooms (scorebias.h) */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
+#ifdef MIC_RAW_RING
+    if (use_led) micring_start(&quit);
+#endif
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */
     radio_start();                      /* Thread and Zigbee: what root runs forwarded to Home Assistant (radio.c) */

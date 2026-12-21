@@ -73,6 +73,15 @@ The hardware mute, as on a stock Echo: the microphones are cut and the ring turn
 - It plays Alexa's own sounds for off and on ([Sounds](Sounds.md)). If the microphones are already off when the
   Echo's software starts, the ring shows it, but no sound plays.
 
+**Echo Dot 3 refresh (Crumpet).** On some units the button lights up while the ring stays dark.
+An [optional build](../../devices/crumpet/README.md#optional-microphone-ring) can show the mute pattern
+when the raw microphone signal goes completely silent after activity. This extra reader runs locally
+even when idle and never saves or sends the raw audio. It leaves the Home Assistant mute switch and call permissions unchanged.
+
+A silent startup or an interrupted stream needs fresh microphone activity before the indicator
+can show red. Other causes of digital silence can also trigger it. Use the button light as the
+physical reference.
+
 ## The buttons in Home Assistant
 
 The event entity **Button** fires for each press and each 1-second hold, besides what the button does on the Echo:

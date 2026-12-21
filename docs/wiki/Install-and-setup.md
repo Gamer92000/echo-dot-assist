@@ -17,14 +17,14 @@ page ([supported Echos](../../README.md#supported-echos)).
 - [When something goes wrong](#when-something-goes-wrong)
 
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
-README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4 and Echo 4 are installed by hand from
-their pages.
+README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4, Dot 3 refresh and Echo 4
+require manual installation. See each model's page for instructions.
 
 ## Before you start
 
-- **Is it a supported model?** The model number is on the bottom of the Echo. An Echo Dot 3 from 2019–2020 (C78MP8)
-  or one with a clock (36EBT3) is another model, and not supported. Every Echo and its status:
-  [devices/MODELS.md](../../devices/MODELS.md).
+- **Is it a supported model?** The model number is on the bottom of the Echo. For the [Echo Dot 3 refresh](../../devices/crumpet/README.md)
+  (C78MP8, 2019–2020), follow the model-specific instructions. The Echo Dot 3 with a clock (36EBT3)
+  remains unsupported. See [all models and their status](../../devices/MODELS.md).
 - **Never let the Echo update.** Do not set it up with the Alexa app, and keep it off Wi-Fi until the install puts it
   there. Every unlock uses a hole in Amazon's software, and updates close such holes. Which firmware versions still
   unlock is not tracked here.

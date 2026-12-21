@@ -13,8 +13,8 @@ the second name only or under none, busy and offline Echos, floors, aliases, han
 Echos as released before 2026-10-11 (only "Drop In") and after (also "Drop In result", and "calling" before any
 refusal), each as caller and as callee: every result's reply, and how long Home Assistant would wait.
 
-Also: every devices/*/board.c project's second half (Home Assistant's model) is the slug of its default name, which the
-blueprint's second action name relies on."""
+For each devices/*/board.c, render the blueprint with only the project's model and a MAC address and check the
+resulting action and target against the node derived from the board's default name."""
 import ast, glob, os, re, sys
 import jinja2, yaml
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -613,15 +613,62 @@ def main():
     r, _ = ask(ha, "küche", "dev_office")
     check(r == "Calling Küche", f"  its result entity unavailable at first: {r!r}")
 
-    # 10. the model + MAC name rests on HA's model (project_name's second half) being the slug of the default name
+    # 10. Crumpet reports a distinct model but shares the kitchen Dot's default name and node prefix.
+    for model, manufacturer in (("echo-dot-3-refresh", "hassmic"), ("Echo Dot 3 refresh (crumpet)", "Amazon")):
+        ha, (off, kit, liv) = new_house()
+        ha.devices["dev_kitchen"].update(model=model, manufacturer=manufacturer, name="Büro")
+        r, _ = ask(ha, "office", "dev_kitchen")
+        check(r == "Calling Office" and off.state() == kit.state() == "connected" and
+              [c[0] for c in drop_actions(ha)] == ["esphome.buero_drop_in", "esphome.echo_dot_3_5695c4_drop_in"],
+              f"{model} calling under its second action name: {r!r} {drop_actions(ha)}")
+
+        ha, (off, kit, liv) = new_house()
+        ha.devices["dev_kitchen"].update(model=model, manufacturer=manufacturer, name="", name_by_user="Studio")
+        r, _ = ask(ha, "studio", "dev_office")
+        check(r == "Calling Studio" and off.state() == kit.state() == "connected" and
+              [c[1]["target"] for c in drop_actions(ha)] == ["echo-dot-3-5695c4"],
+              f"{model} found by its user name and called by node: {r!r} {drop_actions(ha)}")
+
+    for name, action in (("", "esphome.echo_dot_3_5695c4_drop_in"), ("Büro", "esphome.buero_drop_in")):
+        ha, (off, kit, liv) = new_house()
+        ha.devices["dev_kitchen"].update(model="echo-dot-3-refresh", name=name)
+        if name: ha.services[action] = kit.drop_in
+        off.refuse = "dnd"
+        r, _ = ask(ha, "office", "dev_kitchen")
+        check(r == "Office has do not disturb on" and [c[0] for c in drop_actions(ha)] == [action] and ha.waited == 0,
+              f"Crumpet reporting {name!r}, one refused call: {r!r} {drop_actions(ha)}")
+
+    for connections in (set(), {("mac", "56:95:c4")}, {("mac", "00:00:00:00:00:00")}):
+        ha = house()
+        ha.devices["dev_kitchen"].update(model="echo-dot-3-refresh", name="", connections=connections)
+        r, _ = ask(ha, "küche", "dev_office")
+        check(r == "The call to Küche did not go through" and not drop_actions(ha),
+              f"no target guessed from an unusable address {connections}: {r!r} {drop_actions(ha)}")
+        r, _ = ask(ha, "office", "dev_kitchen")
+        check(r == "Only an Echo with Drop In on can drop in" and not drop_actions(ha),
+              f"no action guessed from an unusable address {connections}: {r!r} {drop_actions(ha)}")
+
+    ha = house()
+    ha.devices["dev_kitchen"].update(model="echo-dot-3-refresh", name="", connections=set())
+    ECHOS.append(Echo(ha, "dev_k2", "echo-dot-2", "Echo Dot 2", "AA:BB:CC:00:00:02", "kitchen"))
+    r, _ = ask(ha, "küche", "dev_office")
+    check(r == "Calling Küche" and ECHOS[-1].state() == "connected" and len(drop_actions(ha)) == 1,
+          f"two in the kitchen, one without a usable target: {r!r} {drop_actions(ha)}")
+
+    # 11. Without a name, manufacturer or sensor, discovery and both fallbacks must work from the model and MAC.
     for f in sorted(glob.glob(os.path.join(ROOT, "devices", "*", "board.c"))):
         src = open(f).read()
         project = re.search(r'\.project\s*=\s*"([^"]*)"', src).group(1)
         name = re.search(r'\.default_name\s*=\s*"([^"]*)"', src).group(1)
-        node = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")       # main.c node_of, ASCII
-        check(project.split(".")[0] == "hassmic" and project.split(".")[1] == node,
-              f"{os.path.relpath(f, ROOT)}: project {project} = hassmic.<slug of {name!r}>")
-        check(node in open(BLUEPRINT).read(), f"  model {node} among the blueprint's known models")
+        node = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") + "-1cdf2e"  # main.c name_make, node_of
+        ha = HA()
+        ha.device("dev", "", None, project.partition(".")[2], "AA:BB:CC:1C:DF:2E")
+        ha.entity("assist_satellite.test", "dev", "idle")
+        a = Automation(ha)
+        echos = render(a.env, a.bp["variables"]["echos"], {})
+        check(re.fullmatch(r"hassmic\.[a-z0-9-]+", project) and len(echos) == 1 and
+              echos[0]["actions"] == [node.replace("-", "_")] and echos[0]["call"] == node,
+              f"{os.path.relpath(f, ROOT)}: {project} and MAC resolve to the action and target for {node}")
 
     print("FAILED" if check.failed else "all good")
     sys.exit(1 if check.failed else 0)

@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-21 — Optional microphone ring and Drop In on Crumpet
+
+- On the Echo Dot 3 refresh, an [opt-in build](devices/crumpet/README.md#optional-microphone-ring)
+  can show the usual red ring when the microphone button silences the raw signal. Microphone
+  controls and Home Assistant mute reporting stay unchanged.
+- The [Drop In blueprint](docs/wiki/Drop-In.md#by-voice) now uses the Echo Dot 3 refresh's existing
+  network name for both outgoing and incoming calls when it needs to reconstruct that name.
+  Re-import the blueprint in Home Assistant to update an existing copy.
+
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 
 - **Music from Music Assistant no longer cuts in and out every few seconds when Android's timing goes wrong** (issue
@@ -184,6 +193,18 @@ What changed for people using the Echo, newest first. Details and measurements a
   it and reached Home Assistant a minute after the restart; a voice request has not been made of it there yet. An
   Echo 4 that had the port from the earlier route keeps running the copies in its data, working as before, until they
   are moved aside; [the Echo 4's page](devices/laser/README.md) says how, and what has run and what has not.
+
+## 2026-12-16 — Echo Dot 3rd gen refresh (`crumpet`)
+
+- **A new model: the Echo Dot 3rd gen refresh (C78MP8, 2019-2020)**, running on one unit (manual install only, no
+  guided setup yet). Unlocked and rooted by a separate project
+  ([Devily0204/echo-mt8167-installer](https://github.com/Devily0204/echo-mt8167-installer)); installed by a new
+  `INSTALL=twrp-ubi` mode (`scripts/install-system-ubi.sh`), since `/` here is squashfs on a UBI volume with no
+  writable A/B partition the running OS can remount. `/sepolicy` lives in `boot.img`'s ramdisk rather than on the
+  system partition, so hassmic's SELinux domain is reapplied to the live kernel policy at every boot instead of
+  patched once. Voice and audio confirmed working, including a speaker amplifier difference from `donut` (TI
+  TAS5770, not TAS2770) found and worked around with
+  [Devily0204/echo-mt8167-installer](https://github.com/Devily0204/echo-mt8167-installer)'s own board-selector fix.
 
 ## 2026-12-16 — A layer names the Fire OS it is made for
 

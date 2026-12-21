@@ -3,8 +3,8 @@
 Short answers to the questions people ask most, each with a link to the page that has the whole story.
 
 **Which Echos work?** The table in [Supported Echos](../../README.md#supported-echos); every other Echo and its status
-in [devices/MODELS.md](../../devices/MODELS.md). The model number is on the bottom. An Echo Dot 3 from 2019–2020
-(C78MP8) or with a clock (36EBT3) is another model, and not supported.
+in [devices/MODELS.md](../../devices/MODELS.md). The model number is on the bottom. The [Echo Dot 3 refresh](../../devices/crumpet/README.md)
+(C78MP8, 2019–2020) requires manual installation. The version with a clock (36EBT3) remains unsupported.
 
 **Is it safe?** Read the warning at the top of the [README](../../README.md): the code was written by an AI with the
 author, tried on one Echo of each model, and not audited. The install unlocks the boot loader and writes the system

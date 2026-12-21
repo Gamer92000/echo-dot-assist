@@ -18,6 +18,22 @@ if [ ! -f $BASE/hassmic.conf ]; then
 fi
 [ -f $SYS/device.conf ] && . $SYS/device.conf   # this model's facts, installed together with this file; main.sh copes without
 
+# Models whose /system is a read-only image (INSTALL=twrp-ubi: no live-writable partition, so install-system.sh
+# cannot patch /sepolicy there) carry $SYS/mp and reapply hassmic's domain to the live kernel policy here instead,
+# every boot: su is permissive, so this write needs no rule of its own, and nothing on NAND changes.  Once, on the
+# firewall call (always first): the satellite call that follows may otherwise transition into a domain that does
+# not exist yet.
+if [ "$1" = firewall ] && [ -x $SYS/mp ] && [ -s $SYS/sepolicy.rules ] && [ -s $SYS/sepolicy-hassmic.rules ]; then
+    ( cd $BASE &&
+      $SYS/mp --load /sepolicy --apply $SYS/sepolicy.rules --save sepolicy.mid &&
+      $SYS/mp --load sepolicy.mid --print-rules > sepolicy.mid.txt 2>/dev/null &&
+      sh $SYS/sepolicy-mirror.sh sepolicy.mid.txt > sepolicy-mirror.rules &&
+      $SYS/mp --load sepolicy.mid --apply $SYS/sepolicy-hassmic.rules --apply sepolicy-mirror.rules --save sepolicy.new &&
+      $SYS/mp --load sepolicy.new --save /sys/fs/selinux/load &&
+      rm -f sepolicy.mid sepolicy.mid.txt sepolicy-mirror.rules sepolicy.new
+    ) >> $BASE/boot.log 2>&1 || echo "sepolicy patch for hassmic's domain failed; satellite may not start" >> $BASE/boot.log
+fi
+
 # Only root may put things where root executes them from; the daemon (DAEMON_USER) owns state/ alone.
 chown root:root $BASE; chmod 755 $BASE
 mkdir -p $OTA $BASE/state; chown root:root $OTA; chmod 755 $OTA; chown ${DAEMON_USER:-root} $BASE/state; chmod 700 $BASE/state
