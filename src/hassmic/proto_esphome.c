@@ -633,7 +633,7 @@ static void send_setting(int key)       /* lock held */
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_NEXT_TIMER: case KEY_NEXT_TIMER_NAME: {    /* unknown while none runs (paused ones do not) */
         PB(t, 128); char tname[64], end[32] = ""; long long left; int on = core_timer_next(tname, sizeof tname, NULL, &left);
-        if (on && key == KEY_NEXT_TIMER) timer_end_text(end, sizeof end, left);
+        if (on && key == KEY_NEXT_TIMER) { timer_end_text(end, sizeof end, left); displayd_timer_set(left); }
         pb_fixed32(&t, 1, key); pb_str(&t, 2, !on ? "" : key == KEY_NEXT_TIMER ? end : tname); pb_uint(&t, 3, !on);
         send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_NEXT_TIMER_LENGTH: { unsigned total = 0; int on = core_timer_next(NULL, 0, &total, NULL);

@@ -14,6 +14,8 @@ int displayd_native_adaptive(int on, int cause);
 int displayd_native_get_brightness(int *value);
 int displayd_native_get_adaptive(int *on);
 int displayd_native_render(const char *text, int timeout_ms);
+int displayd_native_timer_set(long long left_ms);
+int displayd_native_timer_clear(void);
 int displayd_native_volume(int level);
 
 #ifdef __cplusplus

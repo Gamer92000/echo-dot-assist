@@ -8,6 +8,7 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <ctime>
 #include <vector>
 #include <unistd.h>
 
@@ -48,6 +49,8 @@ get_fn get_user, get_adaptive;
 int events_started;
 std::mutex native_mutex;
 std::atomic<unsigned> token_id{0};
+long long timer_end = -1;
+constexpr const char *timer_token = "amzn1.as-ct.v1.Domain:Application:NotificationsV4#DNID#hassmic-timer";
 
 bool utf8_text(const char *s, std::size_t &n)
 {
@@ -123,6 +126,25 @@ bool volume_event(int level)
     std::string name("SpeakerVolumeSet");
     return wrapper && payload.addStringParam(name, false) && payload.addIntParam(level) &&
            payload.addStringParam("LOCAL_API", false) &&
+           wrapper->sendEvent(static_cast<AipcWrapperEvents>(1), name, payload);
+}
+
+bool timer_delete_event()
+{
+    if (!wrapper) return false;
+    AipcPayload payload{std::string()};
+    std::string name("DeleteAlert");
+    return payload.addStringParam(name, false) && payload.addStringParam(timer_token, false) &&
+           wrapper->sendEvent(static_cast<AipcWrapperEvents>(1), name, payload);
+}
+
+bool timer_set_event(const char *scheduled)
+{
+    if (!wrapper) return false;
+    AipcPayload payload{std::string()};
+    std::string name("SetAlert");
+    return payload.addStringParam(name, false) && payload.addStringParam(timer_token, false) &&
+           payload.addStringParam("TIMER", false) && payload.addStringParam(scheduled, false) &&
            wrapper->sendEvent(static_cast<AipcWrapperEvents>(1), name, payload);
 }
 
@@ -231,5 +253,37 @@ extern "C" int displayd_native_render(const char *text, int timeout_ms)
         const std::string value = json_string(text, n);
         const std::string json = "{\"presentationToken\":\"" + token + "\",\"document\":{\"type\":\"APLT\",\"version\":\"1.0\",\"mainTemplate\":{\"items\":[{\"type\":\"Text\",\"textAlign\":\"center\",\"overflow\":\"marquee\",\"msPerCharacter\":500,\"text\":" + value + "}]},\"settings\":{\"idleTimeout\":" + std::to_string(timeout_ms) + "}},\"datasources\":null}";
         return event("RenderAPLTDocument", json);
+    } catch (...) { return 0; }
+}
+
+extern "C" int displayd_native_timer_set(long long left_ms)
+{
+    if (left_ms < 0) return 0;
+    std::lock_guard<std::mutex> guard(native_mutex);
+    try {
+        struct timespec now;
+        if (!start_events_locked() || clock_gettime(CLOCK_REALTIME, &now)) return 0;
+        const long long deadline = (static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000 + left_ms + 500) / 1000;
+        if (deadline == timer_end) return 1;
+        const time_t stamp = static_cast<time_t>(deadline);
+        struct tm utc;
+        char scheduled[32];
+        if (!gmtime_r(&stamp, &utc) || !std::strftime(scheduled, sizeof scheduled, "%Y-%m-%dT%H:%M:%S", &utc)) return 0;
+        const bool deleted = timer_delete_event();
+        if (deleted) timer_end = -1;
+        std::string when(scheduled); when += ".000Z";
+        if (!timer_set_event(when.c_str())) return 0;
+        timer_end = deadline;
+        return 1;
+    } catch (...) { return 0; }
+}
+
+extern "C" int displayd_native_timer_clear(void)
+{
+    std::lock_guard<std::mutex> guard(native_mutex);
+    try {
+        if (!start_events_locked() || !timer_delete_event()) return 0;
+        timer_end = -1;
+        return 1;
     } catch (...) { return 0; }
 }

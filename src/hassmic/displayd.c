@@ -168,6 +168,26 @@ int displayd_render(const char *text, int timeout_seconds)
 #endif
 }
 
+int displayd_timer_set(long long left_ms)
+{
+    if (left_ms < 0 || !displayd_start()) return -1;
+#if defined(__ANDROID__) && defined(HASSMIC_DISPLAYD)
+    return displayd_native_timer_set(left_ms) ? 0 : -1;
+#else
+    { char v[32]; snprintf(v, sizeof v, "%lld", left_ms); fake_call("timer", v); return 0; }
+#endif
+}
+
+int displayd_timer_clear(void)
+{
+    if (!displayd_start()) return -1;
+#if defined(__ANDROID__) && defined(HASSMIC_DISPLAYD)
+    return displayd_native_timer_clear() ? 0 : -1;
+#else
+    fake_call("timer-clear", ""); return 0;
+#endif
+}
+
 int displayd_volume(int level)
 {
     if (level < 0 || level > 100 || !displayd_start()) return -1;

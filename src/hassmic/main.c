@@ -3231,6 +3231,13 @@ static struct { char id[40], name[64]; unsigned total; int active; long long end
 static int nrunning;                                            /* lock held; end: mono_ms (active), left: ms (paused) */
 static atomic_llong timers_stale_at = LLONG_MAX;                /* mono_ms the first active one is overdue */
 
+static void timer_display_sync(int clear_if_empty)
+{
+    long long left;
+    if (core_timer_next(NULL, 0, NULL, &left)) displayd_timer_set(left);
+    else if (clear_if_empty || !atomic_load(&alarm_on)) displayd_timer_clear();
+}
+
 static void running_drop(int i)         /* lock held */
 {
     memmove(running + i, running + i + 1, sizeof running[0] * (size_t)(nrunning - i - 1));
@@ -3268,6 +3275,7 @@ void core_timer_running(const char *id, const char *name, unsigned total, unsign
     running_stale_at();
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    timer_display_sync(0);
 }
 
 /* "set a timer for 5 minutes" has no name: its length stands in (the ringing sensor, the screen) */
@@ -3313,6 +3321,7 @@ static void timers_prune(void)          /* lock held */
     running_stale_at();
     if (gone) screen_timers_changed();
     if (gone && connected && proto->timers_changed) proto->timers_changed();
+    if (gone) timer_display_sync(0);
 }
 
 static void alarm_set(int on)          /* lock held */
@@ -3343,23 +3352,28 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     alarm_set(1);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    timer_display_sync(0);
 }
 
 void core_timer_cancelled(const char *id)
 {
+    int changed = 0;
     int r = running_find(id);
     if (r >= 0) {
         running_drop(r); running_stale_at();
         screen_timers_changed();
         if (connected && proto->timers_changed) proto->timers_changed();
+        changed = 1;
     }
     for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) {
         memmove(ringing + i, ringing + i + 1, sizeof ringing[0] * (size_t)(nringing - i - 1));
         if (!--nringing) alarm_set(0);
         screen_timers_changed();
         if (connected && proto->timers_changed) proto->timers_changed();
-        return;
+        changed = 1;
+        break;
     }
+    if (changed) timer_display_sync(1);
 }
 
 void core_alarm_stop(const char *why)
@@ -3370,6 +3384,7 @@ void core_alarm_stop(const char *why)
     alarm_set(0);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    timer_display_sync(1);
 }
 
 /* What core_transcript compares: lower case, without spaces, punctuation and hyphens ("drop-in"), and the letters of
@@ -5095,6 +5110,7 @@ int main(int argc, char **argv)
     term_start();                       /* (after ringlive_start: its SIGTERM handler is the one before ours) */
     rd_start();                         /* designs asked for before this start: still installing, or back */
     screen_start();                                 /* a model with a screen: its UI process (screen.h) */
+    displayd_timer_clear();                         /* this process may have left its stable DisplayD alert behind */
     /* Wi-Fi motion for the screen ("Motion keeps the screen on", "... wakes"): its changes to the UI as they come, not at
        the band's next look; the poller from here, whatever the protocol (proto_esphome.c starts it only with Home
        Assistant's first link, and Wyoming never did) */
