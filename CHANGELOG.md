@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-21 — The setup asks about the next Echo
+
+- **Running the setup again after it finished now asks whether you are setting up another Echo** (issue #368). It used
+  to show the last screen again, about the Echo it had already set up, and nothing on it said how to set up a second
+  one: that took `--restart`, mentioned only in the README. Now it asks first: answer yes and it starts over for the
+  next Echo, keeping the downloads, the build and the Wi-Fi details; answer no (or just press Enter) for the last
+  screen as before. If the Echo just set up is still plugged in, it asks you to unplug it first, so it is not taken
+  for the new one. The last screen also says how to set up the next Echo. Thanks to the reporter and to everyone who confirmed it.
+
 ## 2026-12-20 — The log says which address a fetch failed on
 
 - **When a reply, announcement or media cannot be fetched, the log names every address tried** (issue #378). It used

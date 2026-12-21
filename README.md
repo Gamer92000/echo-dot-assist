@@ -150,7 +150,8 @@ Echo, so it asks for a typed `yes` first.
 - **Windows**: run `scripts/setup.sh` in Git Bash, with GitHub's build of a published commit. It takes an Echo
   unlocked already (on adb, in Fire OS or TWRP) and does everything after the unlock. **New to command lines? [An Echo
   from Windows, step by step](docs/WINDOWS.md)**, every command to paste and what each step asks of you.
-- **More Echos**: `--restart` starts over for the next one, `--preset hassmic-settings.conf` gives it the settings
+- **More Echos**: run `scripts/setup.sh` again; after a finished setup it asks whether this is the next Echo and starts
+  over for it (`--restart` does the same without asking). `--preset hassmic-settings.conf` gives it the settings
   exported from another.
 - `--dry-run` shows every command without running one; `--from <step>` skips ahead.
 - **Back up `secrets/update.key`**, made by the setup: it signs your updates and opens adb over Wi-Fi without Home
