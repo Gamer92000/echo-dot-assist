@@ -57,6 +57,7 @@
 #include "mass.h"
 #include "ws.h"
 #include "statefile.h"
+#include "json.h"
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #define DR_FLAC_NO_OGG
@@ -231,9 +232,10 @@ static void drift_save(const double d[2], double kept[2])
 }
 
 /* A fresh output: silence first (music_prime_us), then wait until the player took it, so the first chunk is timed against
- * the queue it will play behind.  On the Echo Shows AudioTrack takes its buffer's worth at once as it starts (the Show
- * 5's ~137 ms), which the queue leaves out from then on: timed before that, every stream's second chunk came 135-139 ms
- * early, a resync with that much silence after the first 25 ms of music (2026-11-04).  Done once the queue fell by
+ * the queue it will play behind.  On the Android models' fast track AudioTrack takes its buffer's worth at once as it
+ * starts (the Show 5's ~137 ms; on the normal mixer, athena's board.sl_perf_none, the Show 5 took 0-7 ms), which the
+ * queue leaves out from then on: timed before that, every stream's second chunk came 135-139 ms early, a resync with
+ * that much silence after the first 25 ms of music (2026-11-04).  Done once the queue fell by
  * 100 ms, and 30 ms after that: the burst comes in one go.  The log says how much of it went at once, for other models. */
 static void prime_output(void)
 {
@@ -250,7 +252,7 @@ static void prime_output(void)
     usleep(30000);
     q = music_queued_us();
     long long at_once = p - q - (raw_us() - first);
-    fprintf(stderr, "sendspin: output primed with %lld ms of silence, %lld ms of it taken at once\n", p / 1000, at_once > 0 ? at_once / 1000 : 0);
+    LOGT(LOG_MUSIC, "sendspin: output primed with %lld ms of silence, %lld ms of it taken at once\n", p / 1000, at_once > 0 ? at_once / 1000 : 0);
 }
 
 /* Each chunk is due at its timestamp.  A snap (the start, an underrun, a new delay, an error past SNAP_US) pads with
@@ -258,7 +260,7 @@ static void prime_output(void)
  * (resample.h): an output clock that is off, as the Echo Show 5's, is followed without a frame skipped or repeated. */
 static void *player_thread(void *arg)
 {
-    static int16_t silence[RATE / 50 * CHANNELS]; int open = 0; long long stat_t = 0; int resyncs = 0, routed = -1, stats = 0;
+    static int16_t silence[RATE / 50 * CHANNELS]; int open = 0; long long stat_t = 0; int resyncs = 0, resyncs_said = 0, routed = -1, stats = 0;
     float duck_g = 1; double step = 1, rate_sum = 0, drift_of[2], drift_kept[2]; long rate_n = 0;   /* rate_sum: the log's mean */
     struct resampler rs; struct rate_servo servo = { 0 };    /* the drift kept across streams: the same output clock */
     int16_t *out = NULL; size_t out_cap = 0; long long wrote_at = 0;
@@ -278,7 +280,7 @@ static void *player_thread(void *arg)
         if (!atomic_load(&stream_on)) {
             if (c) free(c);
             if (open) {
-                music_close(); open = 0; fprintf(stderr, "sendspin: output closed\n");
+                music_close(); open = 0; LOGT(LOG_MUSIC, "sendspin: output closed\n");
                 if (routed >= 0) { drift_of[routed] = servo.drift; drift_save(drift_of, drift_kept); }
             }
             usleep(20000);
@@ -304,7 +306,9 @@ static void *player_thread(void *arg)
         if (fresh || llabs(err) > SNAP_US) {
             /* what the output held and how long this thread was away: an output that ran dry (a thread not
              * scheduled for longer than the queue) against a clock that moved (tf_update says so) */
-            if (!fresh) { resyncs++; fprintf(stderr, "sendspin: %+.1f ms off the schedule, resynced (queued %lld ms, %lld ms since the last write)\n", err / 1000.0, (at - raw_us() - out_latency_us()) / 1000, wrote_at ? (raw_us() - wrote_at) / 1000 : -1); }
+            /* queued: what the timing counts (music_ahead_us); slots: what paces the writer (music_queued_us), the
+             * same on the mixer.  Far apart on Android, the timestamp ran away (issue #408) */
+            if (!fresh) { resyncs++; fprintf(stderr, "sendspin: %+.1f ms off the schedule, resynced (queued %lld ms, slots %lld ms, %lld ms since the last write)\n", err / 1000.0, (at - raw_us() - out_latency_us()) / 1000, music_queued_us() / 1000, wrote_at ? (raw_us() - wrote_at) / 1000 : -1); }
             err = due - at;                                                             /* from this chunk's first frame */
             if (err > 0) {
                 /* silence until the chunk is due, 20 ms at a time as it plays, the error read again before each: left
@@ -345,8 +349,11 @@ static void *player_thread(void *arg)
              * what the output fell behind (+) or ran ahead since the stream's start, which the error alone never shows */
             long long st = music_steered_us(); char steer[40] = "";
             if (st != MUSIC_UNSTEERED) snprintf(steer, sizeof steer, ", mixer %+.2f ms", st / 1000.0);
-            fprintf(stderr, "sendspin: sync err %+.2f ms, clock ±%.2f ms, queued %zu KB, rate %+.0f ppm (integral %+.0f), %d resyncs%s\n",
-                    servo.smooth * 1e3, e / 1000, q_bytes / 1024, rate_sum / rate_n * 1e6, servo.drift * 1e6, resyncs, steer);
+            /* (always where it resynced since the last: the sound jumped; else detail) */
+            if (resyncs != resyncs_said || log_on(LOG_MUSIC))
+                fprintf(stderr, "sendspin: sync err %+.2f ms, clock ±%.2f ms, queued %zu KB, rate %+.0f ppm (integral %+.0f), %d resyncs%s\n",
+                        servo.smooth * 1e3, e / 1000, q_bytes / 1024, rate_sum / rate_n * 1e6, servo.drift * 1e6, resyncs, steer);
+            resyncs_said = resyncs;
             rate_sum = 0; rate_n = 0;
             if (++stats % 60 == 0) { drift_of[routed] = servo.drift; drift_save(drift_of, drift_kept); }      /* 10 min */
         }
@@ -357,8 +364,8 @@ static void *player_thread(void *arg)
 
 static void save_delay(void)
 {
-    char path[256]; snprintf(path, sizeof path, "%s/sendspin.delay", state_dir);
-    FILE *f = fopen(path, "w"); if (f) { fprintf(f, "%d\n", atomic_load(&static_delay_ms)); fclose(f); }
+    char t[16]; int n = snprintf(t, sizeof t, "%d\n", atomic_load(&static_delay_ms));
+    save_file("sendspin.delay", t, (size_t)n);
 }
 
 /* ---------------------------------------------------------------- decoders (receive thread of the admitted connection) */
@@ -476,6 +483,89 @@ static void record_drop(const char *server_id)
     pthread_mutex_unlock(&rec_lock);
 }
 
+/* ---------------------------------------------------------------- multichannel group (Music Assistant's sets)
+ * Music Assistant 2.11 combines Sendspin speakers into a set (a stereo pair, 2.1: a player of its own, "a silent client
+ * of the server that leads the Sendspin group its speakers play in"; providers/sendspin/multi_channel.py), and a
+ * speaker of one has no player and no protocol of its own while it belongs to it: nothing in its API names this Echo
+ * then but the set's protocol, "sendspin_mc_" + the group's id.  The server stores the group on each speaker that
+ * offers set_multichannel_group (aiosendspin 14), the speaker reports it in every client/state, and Music Assistant
+ * puts a speaker that reports one back into its set (after either restarts, after its own data was lost).  Stored and
+ * reported, nothing more: the channel each speaker plays is the server's, cut into that speaker's own stream
+ * (playback.py get_player_output_plan(channel=)).  mass.c finds this Echo's player, the set's, by the id.
+ * state/sendspin.mcgroup: the group as reported (checked again as it is read). */
+static pthread_mutex_t mc_lock = PTHREAD_MUTEX_INITIALIZER;
+static char mc_json[1024], mc_id[48];     /* mc_json "" = in no group */
+
+/* the spec's limits, as aiosendspin's multichannel_group_violation: an id of 43 base64url characters, a name of 64
+ * bytes at most, 1 to 8 speakers, a channel of 32 bytes at most, and more than one speaker only where a supported format
+ * has that many channels (ours: CHANNELS).  Into out the group as it is reported (fields of a later spec left out).
+ * 1 a group, 0 none (null), -1 refused */
+static int mc_parse(struct json *j, int g, char *out, size_t outsz, char id[48])
+{
+    if (json_type(j, g) == J_NULL) return 0;
+    if (json_type(j, g) != J_OBJ) return -1;
+    char v[160], e[400]; int t = json_get(j, g, "id"), n = 0, sp = json_get(j, g, "speakers");
+    if (json_type(j, t) != J_STR || !json_str(j, t, v, sizeof v) || strlen(v) != 43) return -1;
+    for (const char *c = v; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_') return -1;
+    snprintf(id, 48, "%s", v);
+    size_t o = (size_t)snprintf(out, outsz, "{\"id\":\"%s\"", v);
+    t = json_get(j, g, "name");
+    if (t >= 0 && json_type(j, t) != J_NULL) {
+        if (json_type(j, t) != J_STR || !json_str(j, t, v, sizeof v) || strlen(v) > 64 || json_esc(e, sizeof e, v) < 0) return -1;
+        o += (size_t)snprintf(out + o, outsz - o, ",\"name\":%s", e);
+    }
+    if (json_type(j, sp) != J_ARR) return -1;
+    o += (size_t)snprintf(out + o, outsz - o, ",\"speakers\":[");
+    JSON_EACH(j, sp, k) {
+        int c = json_get(j, k, "channel");
+        if (++n > 8 || json_type(j, k) != J_OBJ || json_type(j, c) != J_STR || !json_str(j, c, v, sizeof v) || !v[0] || strlen(v) > 32 ||
+            json_esc(e, sizeof e, v) < 0) return -1;
+        o += (size_t)snprintf(out + o, outsz - o, "%s{\"channel\":%s}", n > 1 ? "," : "", e);
+    }
+    if (n < 1 || (n > 1 && n != CHANNELS)) return -1;
+    o += (size_t)snprintf(out + o, outsz - o, "]}");
+    return o < outsz ? 1 : -1;
+}
+
+/* the flash written under mc_wr alone: mc_lock is taken by mass.c under its lk on every player update and by the
+ * client/state's writer, which must not wait for an fsync.  mc_wr keeps the writes in the order the groups came */
+static pthread_mutex_t mc_wr = PTHREAD_MUTEX_INITIALIZER;
+
+/* a group from the server (or none): kept; 1 changed (the caller tells mass.c) */
+static int mc_take(const char *grp, const char *id)
+{
+    pthread_mutex_lock(&mc_wr);
+    pthread_mutex_lock(&mc_lock);
+    int changed = strcmp(mc_json, grp) != 0;
+    if (changed) { snprintf(mc_json, sizeof mc_json, "%s", grp); snprintf(mc_id, sizeof mc_id, "%s", id); }
+    pthread_mutex_unlock(&mc_lock);
+    if (changed && grp[0]) save_file("sendspin.mcgroup", grp, strlen(grp));
+    else if (changed) {
+        char path[256]; state_path(path, sizeof path, "sendspin.mcgroup");
+        if (!unlink(path)) statefile_sync(state_dir);           /* (the name's removal on the flash too) */
+    }
+    pthread_mutex_unlock(&mc_wr);
+    return changed;
+}
+
+static void mc_load(void)
+{
+    char buf[sizeof mc_json], grp[sizeof mc_json], id[48]; struct json j = { 0 };
+    int r = load_file("sendspin.mcgroup", buf, sizeof buf - 1);
+    if (r <= 0) return;
+    buf[r] = 0;
+    if (!json_parse(&j, buf, (size_t)r) && j.n > 0 && mc_parse(&j, 0, grp, sizeof grp, id) == 1) {
+        pthread_mutex_lock(&mc_lock); snprintf(mc_json, sizeof mc_json, "%s", grp); snprintf(mc_id, sizeof mc_id, "%s", id); pthread_mutex_unlock(&mc_lock);
+    } else fprintf(stderr, "sendspin: the multichannel group kept is not one, left out\n");
+    json_free(&j);
+}
+
+int sendspin_multichannel_id(char *out, size_t n)
+{
+    pthread_mutex_lock(&mc_lock); snprintf(out, n, "%s", mc_id); int has = mc_id[0] != 0; pthread_mutex_unlock(&mc_lock);
+    return has;
+}
+
 /* Which of our PSKs does the server mean?  `declared`: the category it uses it as ("lt", "pr", "sn"; spec 1.0: a key we
  * hold only as another category is a miss), NULL from aiosendspin 9.x, which declares none.  -1: none (fall back to the
  * Sentinel on an initial handshake), -2: fail the handshake (an unknown category; 1.0: another server's record, a
@@ -521,9 +611,12 @@ struct session {
     uint8_t server_pub[32], hs_hash[32], new_psk[32]; char server_id[48]; int psk_cat;
     int spec;                          /* the server speaks spec 1.0 (aiosendspin 10.x), else 9.1.1's dialect */
     int activated, admitted, rank, player_active, controller_active, state_sent, available_sent, pairing, closing; long long activated_at;
+    _Atomic long long rx_at;           /* raw_us() of the last message read (arbitrate's question: is it alive?) */
+    atomic_int probe;                  /* arbitrate asks: send client/time now, not after the nap */
     int pairing_index;                 /* pairing server/activates since the last Noise handshake (1.0: in client/pair-init) */
     int quiet, state_owed;             /* re-handshake: nothing but its own messages until the next server/activate (under
                                           send_lock); a client/state held back meanwhile, sent after it */
+    int keeps_sent;                    /* the last client/state offered the commands that change what the player keeps */
     char ctl_commands[256]; int group_playing; long long seek_max;   /* seek_max: the controller's seek_max_ms (0: none) */
     /* metadata@v1: what the server said so far (it sends changes), the track's position by our clock at m_at (raw_us) */
     char m_title[256], m_artist[256], m_album[256];
@@ -682,6 +775,16 @@ static int send_json_forced(struct session *s, const struct noise_cs *rekey, con
 
 static void set_quiet(struct session *s, int on) { pthread_mutex_lock(&s->send_lock); s->quiet = on; pthread_mutex_unlock(&s->send_lock); }
 
+/* the commands that change what the player keeps (the delay, the multichannel group): while it holds a pairing
+ * record, only a paired server may send them (aiosendspin 14's client, _PAIRED_ONLY_PLAYER_COMMANDS: an unpaired one
+ * on the LAN would move it out of its set or its sync); with none, any (the delay as before pairing) */
+static int keeps_offered(const struct session *s)
+{
+    if (s->psk_cat == PSK_LONGTERM) return 1;
+    pthread_mutex_lock(&rec_lock); int none = n_records == 0; pthread_mutex_unlock(&rec_lock);
+    return none;
+}
+
 /* 1.0: the delay is output_delay_ms / set_output_delay, and every command the server may send is listed here (9.1.1
  * takes only its set_static_delay here and the rest from the hello).  available only once the clock filter has
  * converged (spec: the server starts no stream before); 9.1.1 has no such rule. */
@@ -689,16 +792,46 @@ static void source_state_json(struct session *s, char *out, size_t cap);   /* th
 
 static void send_state_vol(struct session *s, int vol)
 {
-    int available = !s->spec || tf_synced(NULL);
+    int available = !s->spec || tf_synced(NULL), keeps = keeps_offered(s);
+    /* 1.0: the multichannel group in every client/state while there is one (left out = none: aiosendspin's
+     * _apply_state_multichannel_group), to every server, as aiosendspin's client: Music Assistant finds the set by it */
+    char grp[sizeof mc_json + 32] = "";
+    pthread_mutex_lock(&mc_lock); if (s->spec && mc_json[0]) snprintf(grp, sizeof grp, ",\"multichannel_group\":%s", mc_json); pthread_mutex_unlock(&mc_lock);
     /* 1.0: the cover's channel in every client/state (the same one again changes nothing); 9.1.1: in client/hello */
     char src[160]; source_state_json(s, src, sizeof src);
     s->state_owed = 1 == send_json(s, "{\"type\":\"client/state\",\"payload\":{\"available\":%s,\"player\":{\"volume\":%d,\"muted\":%s,\"%s\":%d,"
-                 "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]}%s%s}}",
+                 "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]%s}%s%s}}",
               available ? "true" : "false", vol, atomic_load(&player_muted) ? "true" : "false",
               s->spec ? "output_delay_ms" : "static_delay_ms", atomic_load(&static_delay_ms), LEAD_MS, LEAD_MS,
-              s->spec ? "\"volume\",\"mute\",\"set_output_delay\"" : "\"set_static_delay\"",
-              s->spec && screen_present() ? ",\"artwork\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"width\":400,\"height\":400}]}" : "", src);
-    s->state_sent = 1; s->available_sent = available;
+              !s->spec ? "\"set_static_delay\"" : keeps ? "\"volume\",\"mute\",\"set_output_delay\",\"set_multichannel_group\"" : "\"volume\",\"mute\"",
+              grp, s->spec && screen_present() ? ",\"artwork\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"width\":400,\"height\":400}]}" : "", src);
+    s->state_sent = 1; s->available_sent = available; s->keeps_sent = keeps;
+}
+
+/* set_multichannel_group (1.0, offered: keeps_offered): the whole message read with json.c (a group's text does not fit
+ * the string search's sections).  1 it was that command */
+static int mc_command(struct session *s, const char *j)
+{
+    struct json js = { 0 }; int done = 0;
+    if (json_parse(&js, j, strlen(j))) { json_free(&js); return 0; }
+    int pl = json_get(&js, json_get(&js, 0, "payload"), "player");
+    if (json_streq(&js, json_get(&js, pl, "command"), "set_multichannel_group")) {
+        done = 1;
+        char grp[sizeof mc_json] = "", id[48] = "", name[80] = "", ch[40] = "";
+        int g = json_get(&js, pl, "multichannel_group"), r = g < 0 ? 0 : mc_parse(&js, g, grp, sizeof grp, id);
+        if (!s->spec || !keeps_offered(s)) fprintf(stderr, "sendspin: a multichannel group from a server that may not set one, ignored\n");
+        else if (r < 0) fprintf(stderr, "sendspin: a multichannel group outside the spec's limits, ignored\n");
+        else if (mc_take(r ? grp : "", r ? id : "")) {
+            if (r) {
+                json_str(&js, json_get(&js, g, "name"), name, sizeof name);
+                json_str(&js, json_get(&js, json_first(&js, json_get(&js, g, "speakers")), "channel"), ch, sizeof ch);
+                log_private("sendspin: a speaker of the set \"%s\" now, %s", name, ch);   /* (both the server's words) */
+            } else fprintf(stderr, "sendspin: a speaker of no set now\n");
+            mass_self_changed();
+        }
+    }
+    json_free(&js);
+    return done;
 }
 
 static void send_state(struct session *s)
@@ -1014,6 +1147,7 @@ static void *time_thread(void *arg)
         /* nothing but client/hello may precede the first server/activate; silent during pairing and re-handshake; only
          * the admitted connection drives the clock */
         if (!s->activated || !s->admitted || s->pairing) { usleep(50000); continue; }
+        atomic_store(&s->probe, 0);
         send_json(s, "{\"type\":\"client/time\",\"payload\":{\"client_transmitted\":%lld}}", raw_us());
         /* first client/state: once the clock is usable, but well inside the server's 5 s initial-state timer; sent
          * unavailable (1.0) when the filter was not there yet, then again once it is */
@@ -1031,23 +1165,63 @@ static void *time_thread(void *arg)
         long long nap = 200000, now = raw_us();
         for (size_t i = 0; tf_synced(NULL) && i < sizeof naps / sizeof naps[0]; i++)
             if (tf_error_at(now + naps[i].nap) < naps[i].within) { nap = naps[i].nap; break; }
-        for (long long t = 50000; t < nap && !s->closing; t += 50000) { usleep(50000); art_tick(s); meta_tick(s); }
+        for (long long t = 50000; t < nap && !s->closing && !atomic_load(&s->probe); t += 50000) { usleep(50000); art_tick(s); meta_tick(s); }
     }
     return NULL;
 }
 
 /* First server/activate of a connection: may it replace the admitted one?  Rank: playback 2 > pairing 1 > nothing 0;
- * incoming >= current wins; two idle ones: only the server that last played here may take over. */
+ * incoming >= current wins; two idle ones: only the server that last played here may take over.
+ * The same server again (issue #382): a server holds one connection to a player (aiosendspin's client.py
+ * attach_connection closes the older one, without a redial, when the new one's hello arrives: before its
+ * server/activate), so a second one from it means it lost the first, which we may not have noticed: its side died
+ * without a FIN reaching us (Music Assistant's heartbeat gave up, close_code=1006) and our receive timeout is 75 s.
+ * Turned away as a second server, it took our concurrent_attempt as "do not dial again" (aiosendspin 10.2.1 and 14: no
+ * retry, and its mDNS redials blocked) and the player stayed gone until Music Assistant restarted.  So the old session
+ * is asked (client/time at once, `probe`; Music Assistant answers in milliseconds on a LAN): nothing read on it within
+ * PROBE_US, the new one takes over whatever either rank; an answer, the rules above decide.  Asked rather than assumed:
+ * two processes with one key (Music Assistant's data restored on a second host) would otherwise push each other off for
+ * ever, each told nothing and dialling again (a configured URL: for ever, every 30 s at most).  The server_id is the
+ * server's static key, which the KK handshake proved: nobody else can claim it.  No goodbye to a dead session:
+ * another_server would block mDNS redials of the very address the new one came from (server.py _block_mdns_redial). */
+#define PROBE_US 1500000LL
+
+/* adm_lock held, let go while waiting.  1: cur answered, 0: it did not (or ended), -1: it is no longer the admitted one */
+static int answers(struct session *cur)
+{
+    long long asked = raw_us();
+    atomic_store(&cur->probe, 1);
+    while (raw_us() - asked < PROBE_US) {
+        pthread_mutex_unlock(&adm_lock); usleep(20000); pthread_mutex_lock(&adm_lock);
+        if (admitted != cur) return -1;                 /* (its own thread let go of it: cur may be freed) */
+        if (atomic_load(&cur->rx_at) > asked) return 1;
+        if (cur->closing) return 0;
+    }
+    return 0;
+}
+
 static int arbitrate(struct session *s)
 {
-    int win, gone = 0;
+    int win, gone = 0, again;
     pthread_mutex_lock(&adm_lock);
-    struct session *cur = admitted;
-    if (!cur || cur == s) win = 1;
+    struct session *cur;
+    for (;;) {
+        cur = admitted; again = 0;
+        if (cur && cur != s && !strcmp(s->server_id, cur->server_id)) {
+            int a = answers(cur);
+            if (a < 0) continue;                        /* the admitted one changed meanwhile: decide anew */
+            again = !a;
+        }
+        break;
+    }
+    if (!cur || cur == s || again) win = 1;
     else if (s->rank == 0 && cur->rank == 0) win = !strcmp(s->server_id, last_playback_server) && strcmp(cur->server_id, last_playback_server);
     else win = s->rank >= cur->rank;
     if (win) {
-        if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
+        if (cur && cur != s && again) {
+            fprintf(stderr, "sendspin: the server connected again, its old session did not answer and is closed\n");
+            cur->admitted = 0; cur->closing = 1; shutdown(cur->ws.fd, SHUT_RDWR); gone = 1;
+        } else if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
         if (cur != s) { stream_set(0); q_flush(); tf_reset(); }
         admitted = s; s->admitted = 1;
     }
@@ -1211,7 +1385,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
     } else if (!strcmp(type, "noise/handshake")) {
         if (rehandshake(s, j)) { fprintf(stderr, "sendspin: re-handshake failed\n"); s->closing = 1; shutdown(s->ws.fd, SHUT_RDWR); }
     } else if (!strcmp(type, "server/hello")) {
-        js_str(j, "name", str, sizeof str); log_private("sendspin: server \"%s\"", str);
+        js_str(j, "name", str, sizeof str); LOGT_PRIVATE(LOG_MUSIC, "sendspin: server \"%s\"", str);
         /* 1.0: the player's commands go to client/state, the pairing methods are an object keyed by method.  The
          * 9.1.1 shapes are what that library requires, and what marks a client as its dialect for 10.x.  Forced: 9.1.1
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
@@ -1271,10 +1445,12 @@ static void on_json(struct session *s, char *j, long long t_recv)
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
         if (s->player_active && (!had_player || first)) {
-            fprintf(stderr, "sendspin: player role active (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : "unpaired");
+            LOGT(LOG_MUSIC, "sendspin: player role active (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : "unpaired");
             suggest_peer(s);
         }
         if (rekeyed && had_player && s->player_active && s->state_owed) send_state(s);       /* a client/state held back */
+        /* paired by the re-handshake (or a record gone): the commands offered change with it */
+        else if (s->spec && had_player && s->player_active && s->state_sent && keeps_offered(s) != s->keeps_sent) send_state(s);
         s->pairing = 0;
         if (pairing) {
             char method[32] = "";
@@ -1313,14 +1489,17 @@ static void on_json(struct session *s, char *j, long long t_recv)
             else if (!strcmp(str, "set_name")) source_set_name(sec);
             told = 1;
         }
-        if (s->player_active && js_section(j, "player", sec, sizeof sec) && js_str(sec, "command", str, sizeof str)) {
-            if (!strcmp(str, "volume") && js_i64(sec, "volume", &a)) { pthread_mutex_lock(&core_lock); core_set_volume((int)a); pthread_mutex_unlock(&core_lock); }
-            else if (!strcmp(str, "mute") && js_i64(sec, "mute", &a)) atomic_store(&player_muted, a != 0);
-            else if (!strcmp(str, s->spec ? "set_output_delay" : "set_static_delay") && js_i64(sec, s->spec ? "output_delay_ms" : "static_delay_ms", &a) &&
-                     (s->spec || (a >= 0 && a <= 5000))) {                           /* 1.0: clamped, not refused */
-                atomic_store(&static_delay_ms, a < 0 ? 0 : a > 5000 ? 5000 : (int)a); save_delay(); atomic_store(&snap_next, 1);
+        if (s->player_active) {
+            if (mc_command(s, j)) { send_state(s); return; }
+            if (js_section(j, "player", sec, sizeof sec) && js_str(sec, "command", str, sizeof str)) {
+                if (!strcmp(str, "volume") && js_i64(sec, "volume", &a)) { pthread_mutex_lock(&core_lock); core_set_volume((int)a); pthread_mutex_unlock(&core_lock); }
+                else if (!strcmp(str, "mute") && js_i64(sec, "mute", &a)) atomic_store(&player_muted, a != 0);
+                else if (!strcmp(str, s->spec ? "set_output_delay" : "set_static_delay") && js_i64(sec, s->spec ? "output_delay_ms" : "static_delay_ms", &a) &&
+                         (s->spec || (a >= 0 && a <= 5000)) && (!s->spec || keeps_offered(s))) {   /* 1.0: clamped, not refused */
+                    atomic_store(&static_delay_ms, a < 0 ? 0 : a > 5000 ? 5000 : (int)a); save_delay(); atomic_store(&snap_next, 1);
+                }
+                told = 1;
             }
-            told = 1;
         }
         if (told) send_state(s);
     } else if (!strcmp(type, "server/state")) {
@@ -1347,7 +1526,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (a != RATE || b != CHANNELS || (strcmp(str, "opus") && c != 16) || decoder_open(str, hdr, hl < 0 ? 0 : (size_t)hl)) {
             fprintf(stderr, "sendspin: cannot play %s %lld Hz x%lld %lld bit, ignoring the stream\n", str, a, b, c); return;
         }
-        fprintf(stderr, "sendspin: stream start (%s)\n", str);
+        LOGT(LOG_MUSIC, "sendspin: stream start (%s)\n", str);
         if (!atomic_load(&stream_on)) q_flush();
         stream_set(1);
         send_json(s, "{\"type\":\"client/time\",\"payload\":{\"client_transmitted\":%lld}}", raw_us());
@@ -1355,11 +1534,11 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (!js_section(j, "roles", sec, sizeof sec) || strstr(sec, "player")) q_flush();
     } else if (!strcmp(type, "stream/end")) {
         int all = !js_section(j, "roles", sec, sizeof sec);
-        if (all || strstr(sec, "player")) { stream_set(0); q_flush(); fprintf(stderr, "sendspin: stream end\n"); }
+        if (all || strstr(sec, "player")) { stream_set(0); q_flush(); LOGT(LOG_MUSIC, "sendspin: stream end\n"); }
         if (s->spec && s->admitted && screen_present() && (all || strstr(sec, "artwork"))) art_gone(s);   /* 1.0: its images with it (9.1.1 ends every track) */
     } else if (!strcmp(type, "group/update")) {
         if (js_str(j, "playback_state", str, sizeof str)) {
-            s->group_playing = !strcmp(str, "playing"); fprintf(stderr, "sendspin: group %s\n", str);
+            s->group_playing = !strcmp(str, "playing"); LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
             if (screen_present() && s->admitted) {
                 pthread_mutex_lock(&s->meta_lock); music_progress(s, !strcmp(str, "playing") ? 1 : !strcmp(str, "paused") ? 2 : 0); pthread_mutex_unlock(&s->meta_lock);
             }
@@ -1419,7 +1598,7 @@ static int rehandshake(struct session *s, const char *j)
     if (noise_respond(s, prev, 32, data, 0, out_b64, &tx, &rx)) return -1;
     if (send_json_forced(s, &tx, "{\"type\":\"noise/handshake\",\"payload\":{\"data\":\"%s\"}}", out_b64)) return -1;  /* still under the old keys */
     s->rx = rx;
-    fprintf(stderr, "sendspin: re-handshake done (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel");
+    LOGT(LOG_MUSIC, "sendspin: re-handshake done (%s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel");
     return 0;
 }
 
@@ -1476,7 +1655,7 @@ static void *serve(void *arg)
     pthread_mutex_init(&s->send_lock, NULL); pthread_mutex_init(&s->art_lock, NULL); pthread_mutex_init(&s->meta_lock, NULL);
     if (ws_accept(&s->ws, fd, path, sizeof path)) { close(fd); free(s); free(plain); return NULL; }
     if (handshake(s)) { fprintf(stderr, "sendspin: handshake failed\n"); ws_close(&s->ws); free(s); free(plain); return NULL; }
-    fprintf(stderr, "sendspin: encrypted session up (%s, %s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel key",
+    LOGT(LOG_MUSIC, "sendspin: encrypted session up (%s, %s)\n", s->psk_cat == PSK_LONGTERM ? "paired" : s->psk_cat == PSK_PAIRING ? "pairing key" : "sentinel key",
             s->spec ? "spec 1.0" : "aiosendspin 9 dialect");
     pthread_create(&tt, NULL, time_thread, s);
     pthread_mutex_lock(&adm_lock);
@@ -1484,6 +1663,7 @@ static void *serve(void *arg)
     pthread_mutex_unlock(&adm_lock);
 
     while (!s->closing && ws_recv(&s->ws, &op, &d, &n) == 1) {
+        atomic_store(&s->rx_at, raw_us());
         if (op != WS_BINARY) break;                                     /* text after the handshake is a protocol error */
         long long t_recv = raw_us();
         long pl = n <= 70000 - 1 ? noise_decrypt(&s->rx, d, n, plain) : -1;
@@ -1502,7 +1682,7 @@ static void *serve(void *arg)
     pthread_mutex_unlock(&adm_lock);
     if (was) screen_music_gone();
     ws_close(&s->ws); pthread_mutex_destroy(&s->send_lock); pthread_mutex_destroy(&s->art_lock); pthread_mutex_destroy(&s->meta_lock);
-    fprintf(stderr, "sendspin: session closed\n");
+    LOGT(LOG_MUSIC, "sendspin: session closed\n");
     free(plain); free(s->frag); free(s->art_in); free(s->due); free(s->meta_due); free(s);
     return NULL;
 }
@@ -1555,7 +1735,7 @@ int sendspin_button(void)
         }
     }
     pthread_mutex_unlock(&adm_lock);
-    if (used) fprintf(stderr, "sendspin: button -> %s\n", paused_by_button_at ? "pause" : "play");
+    if (used) LOGT(LOG_MUSIC, "sendspin: button -> %s\n", paused_by_button_at ? "pause" : "play");
     return used;
 }
 
@@ -1568,7 +1748,7 @@ int sendspin_skip(int dir)
     if (s && s->activated && s->controller_active && s->group_playing && atomic_load(&stream_on) && strstr(s->ctl_commands, dir > 0 ? "\"next\"" : "\"previous\""))
         used = send_json(s, "{\"type\":\"client/command\",\"payload\":{\"controller\":{\"command\":\"%s\"}}}", dir > 0 ? "next" : "previous") == 0;
     pthread_mutex_unlock(&adm_lock);
-    if (used) fprintf(stderr, "sendspin: button -> %s\n", dir > 0 ? "next" : "previous");
+    if (used) LOGT(LOG_MUSIC, "sendspin: button -> %s\n", dir > 0 ? "next" : "previous");
     return used;
 }
 
@@ -1579,7 +1759,7 @@ int sendspin_stop(void)
     int sent = send_pause(admitted);
     if (sent) paused_by_button_at = raw_us();
     pthread_mutex_unlock(&adm_lock);
-    if (sent) fprintf(stderr, "sendspin: paused, told to stop\n");
+    if (sent) LOGT(LOG_MUSIC, "sendspin: paused, told to stop\n");
     return sent;
 }
 
@@ -1592,7 +1772,7 @@ void sendspin_pause(void)
         paused_by_button_at = 0;                        /* the button does not resume what another source paused or
                                                            took over, even where the server offers no pause */
     pthread_mutex_unlock(&adm_lock);
-    if (sent) fprintf(stderr, "sendspin: paused, another source took over\n");
+    if (sent) LOGT(LOG_MUSIC, "sendspin: paused, another source took over\n");
 }
 
 /* The screen's music view: a controller command for the group, if the server allows it.  0 sent */
@@ -1639,6 +1819,8 @@ static void load_identity(void)
     r = load_file("sendspin.source", buf, sizeof buf - 1); atomic_store(&src_enabled, r > 0 && buf[0] == '1');
     r = load_file("sendspin.delay", buf, sizeof buf - 1); buf[r > 0 ? r : 0] = 0;
     if (r > 0 && atoi(buf) >= 0 && atoi(buf) <= 5000) atomic_store(&static_delay_ms, atoi(buf));
+    mc_load();
+    mass_self_changed();                                /* the client id (and a set's) known now: the players asked again */
 }
 
 void sendspin_mdns(int p, char *out, size_t outsz)

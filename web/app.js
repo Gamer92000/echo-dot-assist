@@ -214,7 +214,7 @@ const PAGES = [
   { id: 'echos', title: 'Echos', icon: 'net', nav: 'All your Echos', always: true, intro: 'Your Echos find each other on the local network and share a key, so nothing else on the network can join them or silence them. This runs with arbitration off too: it is also how this page finds your other Echos.' },
   { id: 'compare', title: 'Compare & copy', icon: 'table', nav: 'All your Echos', always: true, intro: 'Your Echos side by side. Click the value you want and it goes to the other Echos in that row, from whichever Echo has it; click another one to turn it around. Nothing changes until you press Apply.' },
   { id: 'models', title: 'Models', icon: 'box', nav: 'All your Echos', always: true, intro: 'Amazon\'s extra wake words and models, microWakeWord\'s models and your light ring designs: fetched, copied between Echos, kept on file.' },
-  { id: 'system', title: 'System', icon: 'sliders', nav: 'This Echo\'s system', groups: ['System'], always: true, intro: 'This Echo\'s name and network, updates, backups and troubleshooting.' },
+  { id: 'system', title: 'System', icon: 'sliders', nav: 'This Echo\'s system', groups: ['System', 'Log'], always: true, intro: 'This Echo\'s name and network, updates, backups and troubleshooting.' },
 ];
 const BRIGHTNESS = ['screen_brightness_auto', 'screen_brightness', 'screen_brightness_adjust', 'screen_adaptive_colour'];      // the Show's backlight, and its colour where Fire OS has that
 const WORDS = ['screen_text', 'screen_text_seconds', 'screen_timers'];            // the screen UI's words.c
@@ -227,7 +227,7 @@ const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 's
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
   voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute', 'mute', 'do_not_disturb'], ['Wake sound', 'wake_sound', 'wake_sound_removal'],
-          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
+          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
 };
@@ -256,6 +256,7 @@ const HELP = {
   end_of_request: { tag: 'Experimental', help: 'Lets the Echo end a request once the person who said the wake word stops talking, not when the room goes quiet. Home Assistant ends a request on silence, so with others talking in the room it stays open and speech-to-text writes down their words after your command. The Echo knows how loud you said the wake word: quieter voices (from about 17, 14 or 11 dB under yours) no longer keep the request open, and on the Echo Dots Amazon\'s own speech detector keeps the dishes or a kettle from doing so. Relaxed waits 1.25 s after you stop, Normal 0.7 s, Aggressive 0.45 s and lets in the least of the others. It cannot tell a voice as loud as yours, and if you turn away or drop your voice mid-sentence it may end too soon: start with Relaxed. Home Assistant\'s own end still applies, so a request never runs longer than before. ESPHome only. Off by default.' },
   multi_press: { help: 'Press the action button twice quickly to skip to the next track, three times to go back to the previous one, for Music Assistant and for a phone over Bluetooth. With nothing playing (or the assistant busy) it acts as a single press. The price: a single press waits about half a second to see whether another follows, so the assistant starts, and music pauses, a moment later than without. Home Assistant\'s "Button" event hears whatever acts as a single press, never a skip. Off by default.' },
   stop_ends_listening: { help: 'Makes "<wake word>, stop" mean "be quiet". An Echo that woke up by mistake (the TV, someone talking in the room) listens for up to 15 seconds, and Home Assistant carries out whatever it heard. With this on, "<wake word>, stop" ends that at once: the Echo stops listening and nothing of it reaches Home Assistant, and when it hears both words together it does not start at all. A ringing timer, a reply, a Drop In call and music on this Echo stop as before. The cost: "<wake word>, stop the timer" no longer reaches Home Assistant (say "<wake word>, cancel the timer"), media Home Assistant plays elsewhere is paused with "<wake word>, pause" instead, and now and then the engine hears "stop" in a short command (about 2 in 350): that command is lost, say it again. Off by default.' },
+  stop_check: { help: 'Amazon\'s wake word models also listen for "stop" right after the wake word, and act on it on the Echo itself: music pauses, a ringing timer, a reply or a call ends. They sometimes hear it in commands nobody said it in; the German "Alexa" model does so often ("Alexa, lauter" paused the music). With this on, the Echo only takes it for "stop" when your voice ended right after it (stop is one word): a request that goes on goes to Home Assistant as any other. With the German "Alexa" model the "stop" also has to be a clear one; one the model is unsure of is left to Home Assistant\'s speech-to-text, which stops on "stop" alone. This needs no speech-to-text and adds well under a second. A ringing timer stops at once either way. Off: every "stop" the model hears counts at once, as before. On by default.' },
   answer_by_voice: { help: 'Lets you answer a ringing call by saying "<wake word>, answer" (or "pick up"; "abnehmen", "décroche", "contesta", "rispondi", "opnemen", "răspunde") to this Echo, besides the action button and the screen. Phone calls over Bluetooth answer that way anyway; this is for Drop In with "After the action button" and for plugins\' calls, which otherwise connect only by a touch, so that nobody can listen into a room where nobody is. Only a request this Echo\'s own wake word began counts, never one Home Assistant opened (a question back, an announcement that listens, Home Assistant\'s own wake word). What it costs: Home Assistant turns speech into the words, so with this on a Home Assistant that put "answer" into such a request could answer the call, and so could a TV that says the wake word and "answer" while it rings. Say it to the Echo that rings: if another Echo takes the wake word, nothing is answered. Off by default; Home Assistant has no switch for it.' },
   timer_stop_any: { help: 'While a timer rings, whatever you say after the wake word stops it. That goes for any language and however you put it ("Alexa, stop the timer", "Alexa, Ruhe"). Without it only "stop" does, and "stop the timer" goes to Home Assistant, which has forgotten the finished timer and says none is running. The cost: a question during a ring ("how long is left on the pasta timer?") is not answered, it only stops the ring. Off by default.' },
   equalizer_bass: { ha: true }, equalizer_mid: { ha: true }, equalizer_treble: { ha: true },
@@ -285,6 +286,14 @@ const HELP = {
   sendspin_unpaired: { help: 'Lets any Music Assistant server on the network play here without pairing. Off: only a server given this Echo\'s "Sendspin pairing token" (a diagnostic entity in Home Assistant) may play.' },
   sendspin_source: { ha: ['Bluetooth audio into Music Assistant'], help: 'Where the music of a phone playing over Bluetooth goes. Off (the default): on this Echo\'s speaker, as ever. On: into Music Assistant as an input — the phone appears there as a source, and you play it on any player, grouped and in sync like any other music of Music Assistant\'s. This Echo\'s speaker then stays out of it: it plays only what Music Assistant sends back to it, so include this Echo\'s player where you want to hear the phone. The phone keeps streaming for as long as it plays, whatever else plays here, and the action button and "stop" work on what you hear, so the Music Assistant group while this is on. Only a paired Music Assistant server gets the input (the pairing token, or "Music Assistant without pairing" approved in the server).' },
   https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Plain http:// addresses are not affected.' },
+  log_words: { help: "Whether the log keeps what was said to the Echo and what it answered, and the other words and names people give (timers, Wi-Fi networks, Bluetooth devices, light ring designs, the addresses of what it plays). Off (the default): such a line says only how long the text was, \"transcript: (23 characters, not logged)\", so you can still see when the Echo was spoken to, but not what was said. The log stays on the Echo for days, across restarts. On: written whole, which helps when a request is understood wrong. Lines with the same words that a part's detail adds (below) follow this switch as well. In the settings file: a choice for the household." },
+  log_requests: { help: "Every step of a request: the wake word's level and score, where the request starts, the microphone's gain, whisper detection, the end of the request, sounds played, the states the Echo goes through, stop and barge-in. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_arbitration: { help: "How Echos decide which one answers (every round, claim and score), the network of Echos, Drop In's signalling and call audio (a plugin's call: under Plugins), ducking for other Echos. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_music: { help: "Sendspin's streams, their sync and drift, media Home Assistant plays, the music sources taking turns, and every volume change. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_bluetooth: { help: "The Bluetooth proxy's scans and connections, phones and speakers over A2DP, phone calls (the exchange with the phone, the call's microphone). Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_network: { help: "Home Assistant's connections coming and going (ESPHome and Wyoming), the clock and time from the internet, mDNS, the look for updates, the Thread and Zigbee radio's links. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_plugins: { help: "What the plugin broker, the store and the plugin index do in detail: messages, ports, connections, music and calls of plugins. A plugin's own lines are always kept (with \"Words and names in the log\" off, those of a plugin that hears requests or calls keep only how long each part was). Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_lights: { help: "The light ring's patterns, the live ring, the Show's band and screen, Music Assistant's API for the screen, and the sensors (Wi-Fi and ultrasound motion, sound detection's every window). Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
   internet_time: { help: 'A Dot has no battery for its clock: after every power cut it starts at 1970, and only Home Assistant sets it, over the ESPHome link once it has given the Echo its encryption key (Home Assistant 2026.8 and later do that by themselves), within seconds of connecting. Over Wyoming, or while Home Assistant cannot reach the Echo, nothing does, and then every certificate looks "not yet valid": online updates, the plugin index, Download from Amazon, https:// media and Music Assistant over https:// fail, and the log counts seconds since start. On: the Echo asks an NTP server (pool.ntp.org, or the one under Time server) whenever Home Assistant has not given it the time since it started, and again every 6 hours. Home Assistant\'s time always wins: once it comes, nothing else is asked. NTP has no signature, so someone on the network path to the server could set the Echo\'s clock wrong, and with it which certificates count as valid; Home Assistant\'s time comes over its encrypted link. The plugin index keeps going by Home Assistant\'s time alone. Off by default. The Echo needs to reach the server on UDP port 123.',
     status: () => { const c = state.clock; if (!c || !c.on) return null;
       return c.state === 'failed' ? h('div', { class: 'callout bad' }, icon('warn'), h('p', {}, 'No time from the server: ', h('code', {}, c.error)))
@@ -313,6 +322,7 @@ const HELP = {
       return h('p', { class: 'f-model' }, a.kiosk_heard_s == null ? 'No claim from another Kiosk Satellite device heard yet.'
         : `Last claim from another Kiosk Satellite device: ${a.kiosk_heard_s < 90 ? a.kiosk_heard_s + ' s' : Math.round(a.kiosk_heard_s / 60) + ' min'} ago.`);
     } },
+  wake_clips: { help: 'Keeps a clip of what the wake word engine heard before each wake word: the 7 seconds before the word ended and half a second after it, as the engine got it (before the Echo raises the level for speech-to-text). Amazon\'s near misses get one too. Listen to them below, or save them all to train a wake word model of your own against its false wakes. The newest 50 are kept, none longer than 7 days. They stay on this Echo: nothing sends them anywhere, only an approved browser can read them, and exports and copies leave them out. A clip can hold whatever was said in the room in those seconds. Off by default; switched off, the clips there stay until you delete them or they are a week old.' },
   wake_word_adaptation: { help: 'The Echo learns from your requests how the wake word sounds here, in your voices, your room and through its microphone. It then finds where the word ends a little more often (in tests 163 of 220 instead of 158, from the sixth request on). What it learns stays on the Echo; it forgets the oldest as new requests come. On by default.' },
   speech_language: { help: 'The language you and the others at home speak. After a wake word the Echo finds where the word ends by its sounds, and it hears those best when it knows how you say them: a German speaker\'s "Alexa" is found far better with German sounds, even with the English wake word. Those sounds come for German, English, French, Spanish and Japanese so far; for the other languages the Echo finds the word\'s end as it did before they were listed: by your time zone where it has sounds for that zone\'s language (in Brazil: English), else by the wake word\'s own (English for "Alexa"). The Echo Show also writes the date on its screen in this language. Automatic takes it from your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Spanish-speaking America: Latin American Spanish; Romania, Moldova: Romanian; ...), else from the wake word\'s own language. Home Assistant tells the Echo only the zone\'s offset and summer time, which many countries share, so the country comes from Home Assistant\'s home location (its Home zone); near a border, or without a location, from your Wi-Fi router; with neither, only a zone set on the Echo before counts. What Automatic found shows under this row.',
     status: () => {
@@ -464,6 +474,7 @@ const HELP = {
   light_sensor: { icon: 'sun', ha: ['Illuminance'], help: 'The room\'s light in lux from the Echo\'s light sensor, for automations. With this on, "LED brightness" in Home Assistant also follows the ring while auto brightness moves it, which puts an entry in its logbook every few minutes. Off, auto brightness works the same; Home Assistant only sees the levels you set.' },
   bluetooth_proxy: { icon: 'bt', ha: ['the Bluetooth proxy'], help: 'Home Assistant hears Bluetooth devices near the Echo through it, as through an ESPHome Bluetooth proxy: their advertisements for sensors and trackers, and connections to up to 3 devices at a time. Off, Home Assistant gets no Bluetooth from this Echo and the Echo stops scanning; disabling its Bluetooth entries in Home Assistant does not. Phones, a Bluetooth speaker and the setup from a phone work either way.' },
   bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. Phones paired before still connect while this is off.' },
+  bluetooth_reconnect: { help: 'When a paired phone, tablet or TV box drops off (out of range, a hiccup, the Echo restarting), the Echo calls it back, as a stock Echo does: within seconds, then less and less often (every five minutes after the first ten), for up to twelve hours. It connects for music and, with "Phone calls over Bluetooth" on, for calls where it was connected for calls before. A device you disconnect yourself (or, usually, whose Bluetooth you switch off) is left alone until it connects again. Only paired devices are called.' },
   bluetooth_note_name: { help: 'Broadcasts this Echo\'s note instead of its fixed name during Bluetooth discovery and phone setup. Anyone in Bluetooth range can read it. An empty note uses the fixed name. Changes take effect without restarting; off by default.' },
   bluetooth_speaker_delay: { parent: 'bluetooth_speaker', step: 10, help: 'How much later the speaker plays than the Echo would, so Music Assistant keeps it in step with your other players. Raise it if this speaker lags behind them, lower it if it runs ahead. Each speaker differs; the Echo keeps one value.' },
   bluetooth_speaker_keep_awake: { parent: 'bluetooth_speaker', help: 'For speakers that cut off the first word of every reply. Many switch their amplifier off while the Echo is silent and need half a second to switch it on again. With this on the Echo plays a 20 Hz tone too low and too quiet to hear under everything, so the speaker never hears silence. Leave it off if your speaker plays replies whole.',
@@ -497,6 +508,7 @@ const SUB = {
   wake_word_in_request: 'Speech-to-text hears the wake word too',
   end_of_request: 'A request ends when you stop, not when the room is quiet',
   stop_ends_listening: '"<wake word>, stop" cancels a false wake',
+  stop_check: 'Stop counts only when said alone',
   answer_by_voice: '"<wake word>, answer" picks up a Drop In or a plugin\'s call',
   multi_press: 'Press twice for next, three times for previous',
   timer_ring: 'How long a finished timer rings',
@@ -529,6 +541,14 @@ const SUB = {
   sendspin_source: 'Where a phone\'s music goes: this Echo\'s speaker, or Music Assistant\'s input',
   https_verify: 'Checks the certificate of an HTTPS Home Assistant',
   wifi_roaming: 'Moves to a stronger access point of your network',
+  log_words: "What was said and answered, and names people gave",
+  log_requests: "Every step from the wake word to the reply",
+  log_arbitration: "Rounds between Echos, Drop In",
+  log_music: "Sendspin, media, volume",
+  log_bluetooth: "Proxy, phones, speakers, calls",
+  log_network: "Home Assistant links, clock, mDNS, updates",
+  log_plugins: "The broker, store and index",
+  log_lights: "Ring, screen, sensors",
   internet_time: 'Sets the clock from an NTP server when Home Assistant does not',
   kiosk_internet: 'Kiosk Satellite may reach the internet',
   kiosk_mic: 'Kiosk Satellite may use the microphone',
@@ -537,6 +557,7 @@ const SUB = {
   online_updates: 'Where new versions come from',
   arbitration: 'Only the Echo that heard you best answers',
   wake_word_adaptation: 'Learns how the wake word sounds in your home',
+  wake_clips: 'What the engine heard before each wake word, to train false wakes away',
   speech_language: 'Helps find where the wake word ends; the date on the screen',
   wake_engine: 'What listens for the wake word',
   arbitration_mode: 'How the Echos agree on who answers',
@@ -563,6 +584,7 @@ const SUB = {
   bluetooth_proxy: 'Home Assistant hears Bluetooth devices near the Echo',
   bluetooth_audio: 'Phones can pair and play music on the Echo',
   bluetooth_note_name: 'Phones and setup apps see the note as its name',
+  bluetooth_reconnect: 'Phones that drop off are called back',
   bluetooth_speaker: 'Plays everything on a Bluetooth speaker instead',
   bluetooth_speaker_delay: 'Keeps the speaker in step with your other players',
   bluetooth_speaker_keep_awake: 'For speakers that cut off the first word',
@@ -812,6 +834,7 @@ async function load() {
   $('app').classList.remove('hidden');            // before render(): a hidden page has no widths to place cards by, nothing to scroll to
   render();
   if (mwwBox) getMww().catch(() => {});                                  // the engine and its models, as Home Assistant may have picked
+  if (clipBox && !clipBusy) getClips().catch(() => {});                  // new clips, and outcomes Home Assistant told since
   if (plgBox && plgShown()) getPlugins().catch(() => {});      // plugins.js
   if (load.started && unseen()) refreshDevices().catch(() => {});        // a new Echo in the beacons: show it now, not next round
   else if (load.started && !devRun && othersShown()) refreshMine().catch(() => {});   // a setting changed here or from HA: copy offers the new value
@@ -1382,7 +1405,11 @@ function settingCards(list, id) {
 const PAGE_BUILD = {
   overview: (el) => buildOverview(el),
   voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
-  wake: (el, list) => { el.append(flow(settingCards(list, 'wake'))); buildWake(el); },
+  wake: (el, list) => {
+    const clipSet = list.find((x) => x.name === 'wake_clips');
+    el.append(flow([...settingCards(list.filter((x) => x !== clipSet), 'wake'), clipSet ? clipsCard(clipSet) : null].filter(Boolean)));
+    buildWake(el);
+  },
   sound: (el, list) => {
     const vol = h('div', {}), cards = [];
     if (list.some((s) => s.name === 'separate_volumes')) { buildVolumes(vol); cards.push(vol.firstChild); }
@@ -1403,10 +1430,12 @@ const PAGE_BUILD = {
   },
   media: (el, list) => {
     const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
-    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music' && x.name !== 'bluetooth_note_name');
-    const btName = plain.find((x) => x.name === 'bluetooth_note_name');
+    const own = ['bluetooth_note_name', 'bluetooth_reconnect'];       // cards of their own, below
+    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music' && !own.includes(x.name));
+    const btName = plain.find((x) => x.name === 'bluetooth_note_name'), btBack = plain.find((x) => x.name === 'bluetooth_reconnect');
     const api = state.mass ? h('div', { id: 'mass' }, massRow()) : null;     // models with a screen: its music pages
     el.append(flow([music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
+      btBack ? titled('Connections', settingRow(btBack)) : null,
       btName ? titled('Bluetooth discovery', settingRow(btName)) : null,
       ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean)));
   },
@@ -2276,6 +2305,86 @@ function mwwTune(m) {
       'How long it must stay that sure. Longer: fewer false wakes from short sounds, slower to answer.'));
   d.open = mwwOpen.has(m.id);
   return d;
+}
+
+// ---------------------------------------------------------------- wake word clips (wakeclip.c, issue #356)
+
+// What the wake word engine heard before each wake word (and each of Amazon's near misses), kept on this Echo: played
+// here in the browser, saved one by one, or all at once as a tar (index.json with each clip's time, word and outcome,
+// then the WAVs: what a training script reads); deleted all at once.  One list of rows, newest first
+let clipBox = null, clipFoot = null, clipActs = null, clips = null, clipBusy = '', clipAudio = null, clipPlaying = 0, clipAsk = 0;
+const CLIP_OUTCOME = { detected: 'Taken, nothing known yet', no_speech: 'Nothing said after it', rejected: 'Home Assistant did not hear the word',
+  answered_elsewhere: 'Another device answered', near_miss: 'Near miss, not taken' };
+const clipTime = (c) => (c.time ? new Date(c.time * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Time unknown (clock not set)');
+const clipFile = (c) => `${c.time ? new Date(c.time * 1000).toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-') : 'no-clock'}_${c.id}_${(c.word || 'word').replace(/[^\w-]+/g, '-').slice(0, 40)}_${c.outcome}.wav`;   // (40: a tar's names are 100 bytes)
+const clipBytes = async (c) => (await echo.call('GET', `/api/wakeclips/${c.id}`)).bytes;
+
+async function getClips() { clips = (await echo.call('GET', '/api/wakeclips')).json(); renderClips(); }
+const clipDo = (what, fn) => { clipBusy = what; renderClips(); return fn().catch((e) => toast(errText(e))).finally(() => { clipBusy = ''; return getClips().catch(() => {}); }); };
+
+// one at a time: a click while the bytes are on their way makes the earlier one's answer stale (clipAsk), never a
+// second Audio that nothing can stop
+function clipStop() { clipAsk++; if (clipAudio) { clipAudio.pause(); URL.revokeObjectURL(clipAudio.src); } clipAudio = null; clipPlaying = 0; renderClips(); }
+async function clipPlay(c) {
+  const was = clipPlaying; clipStop();
+  if (was === c.id) return;
+  const ask = clipAsk; clipPlaying = c.id; renderClips();
+  try {
+    const bytes = await clipBytes(c);
+    if (ask !== clipAsk) return;
+    const a = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+    clipAudio = a; a.onended = () => { if (clipAudio === a) clipStop(); };
+    await a.play();
+  } catch (e) { if (ask === clipAsk) { clipStop(); toast(errText(e)); } }
+}
+const clipSave = (c) => clipDo('Reading…', async () => {
+  const url = URL.createObjectURL(new Blob([await clipBytes(c)], { type: 'audio/wav' }));
+  const link = h('a', { href: url, download: clipFile(c) });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+const clipSaveAll = () => clipDo('Reading…', async () => {
+  const list = (clips && clips.clips) || [], files = [], index = []; let unread = 0;
+  for (const c of list) {
+    const name = clipFile(c);
+    // the oldest go last, and a wake word meanwhile can take the 50th's place: one gone (or one the Echo could not
+    // read: the same answer) is left out and counted, not the whole tar
+    let bytes;
+    try { bytes = await clipBytes(c); } catch (e) { if (e.message === 'no such clip') { unread++; continue; } throw e; }
+    files.push({ path: `wake-clips/${name}`, parts: [bytes] });
+    index.push({ file: name, time: c.time ? new Date(c.time * 1000).toISOString() : null, word: c.word, slot: c.slot, kind: c.kind, outcome: c.outcome, ms: c.ms });
+  }
+  files.unshift({ path: 'wake-clips/index.json', parts: [new TextEncoder().encode(JSON.stringify({ echo: echo.hello.node, rate: 16000, before_ms: 7000, after_ms: 500, clips: index }, null, 1))] });
+  const url = URL.createObjectURL(new Blob(hmtar.write(files), { type: 'application/x-tar' }));
+  const link = h('a', { href: url, download: `wake-clips-${echo.hello.node}-${new Date().toISOString().slice(0, 10)}.tar` });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Saved ${plural(index.length, 'clip')}${unread ? `, ${unread} could not be read (deleted meanwhile, or the Echo failed to read them)` : ''}`);
+});
+async function clipDeleteAll() {
+  const n = ((clips && clips.clips) || []).length;
+  if (await ask({ title: `Delete ${plural(n, 'clip')}?`, ok: 'Delete', danger: true, body: 'Every wake word clip on this Echo is deleted. New ones are kept while the switch is on.' })) {
+    clipStop(); clipDo('Deleting…', () => echo.call('POST', '/api/wakeclips/delete'));
+  }
+}
+
+function clipsCard(s) {
+  clipBox = h('div', { class: 'clients' }); clipFoot = h('span', { class: 'help' });
+  clipActs = h('div', { class: 'ctl btns' });
+  const card = titled('Finding false wakes', settingRow(s), h('div', { class: 'row info', id: 'wake-clips' },
+    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, 'Clips on this Echo')), h('p', { class: 'help' }, clipFoot)), clipActs), clipBox);
+  getClips().catch(() => {});
+  return card;
+}
+
+function renderClips() {
+  if (!clipBox || !clips) return;
+  const list = clips.clips || [];
+  clipFoot.textContent = clipBusy || (list.length ? `${plural(list.length, 'clip')} of ${clips.max}, ${mb(clips.bytes)}, none older than ${clips.days} days` : clips.on ? 'None yet: one comes with the next wake word' : 'None');
+  clipActs.replaceChildren(
+    h('button', { class: 'small', disabled: !list.length || !!clipBusy, title: 'Every clip with index.json, as a .tar file', onclick: clipSaveAll }, icon('down'), 'Save all'),
+    h('button', { class: 'small danger', disabled: !list.length || !!clipBusy, onclick: clipDeleteAll }, icon('trash'), 'Delete all'));
+  clipBox.replaceChildren(...list.map((c) => infoRow(clipTime(c), `${c.word && c.word !== '-' ? `${c.word} · ` : ''}${CLIP_OUTCOME[c.outcome] || c.outcome} · ${(c.ms / 1000).toFixed(1)} s`, null,
+    [h('button', { class: 'link', disabled: !!clipBusy, onclick: () => clipPlay(c) }, clipPlaying === c.id ? 'Stop' : 'Play'),
+      h('button', { class: 'link', disabled: !!clipBusy, title: 'Save it as a .wav file', onclick: () => clipSave(c) }, 'Save')])));
 }
 
 function renderWake() {
@@ -4010,7 +4119,7 @@ function buildSystem(el, list) {
   el.append(flow([
     titled('This Echo', nameRow(), named('note', noteRow()), state.wifi !== undefined ? named('wifi', wifiRow()) : null,
       state.wifi !== undefined ? named('address', addressRow()) : null,
-      list.filter((s) => (!s.name.startsWith('kiosk_') || state.kiosk_app) && s.name !== 'internet_time').map(settingRow)),
+      list.filter((s) => s.group === 'System' && (!s.name.startsWith('kiosk_') || state.kiosk_app) && s.name !== 'internet_time').map(settingRow)),
     titled('Time', named('clock', clockRow()), list.filter((s) => s.name === 'internet_time').map(settingRow), named('time-server', timeServerRow())),
     titled('Where software comes from', named('sources', sourcesBox)),
     titled('When something is wrong', named('log', logRow()),
@@ -4018,6 +4127,7 @@ function buildSystem(el, list) {
       named('restart', infoRow('Restart', 'Back in about a minute, nothing is forgotten', HELP.restart.help, h('button', { onclick: restartEcho }, 'Restart…'))),
       named('factory-reset', infoRow('Factory reset', 'Forgets everything this Echo was told', ('Forgets everything this Echo was told: settings, name, Home Assistant\'s key, approved browsers, Bluetooth pairings, and its Wi-Fi networks. It then waits to be set up again, like after the install: the Home Assistant app finds it over Bluetooth. The same as holding the action button for 10 seconds.'.replace(echo.hello.action === 'volume_keys' ? / The same as holding.*$/ : /^$/, '')),
         h('button', { class: 'danger', onclick: factoryReset }, 'Factory reset…')))),
+    titled('What the log keeps', named('log-detail', logDetailRow()), list.filter((s) => s.group === 'Log').map(settingRow)),
     titled('Backup', named('settings-file', infoRow('Settings file', 'All settings as a text file', ['All settings except what belongs to this one Echo (its name, keys, pairings), as a text file. Import it on another Echo, keep it as a backup, or give it to ', h('code', {}, 'scripts/setup.sh --preset'), ' so the next Echo you install starts with these settings.'],
       [h('button', { onclick: exportFile }, icon('down'), 'Export'), h('button', { onclick: () => file.click() }, icon('up'), 'Import…'), file], h('div', { class: 'row-x' }, importMsg)))),
     h('div', { class: 'card', id: 'browsers' },
@@ -4209,6 +4319,19 @@ function logLine(l) {
 function logRow() {
   return infoRow('Log', 'What the Echo did: the first place to look', 'What hassmic, the firewall and updates wrote, newest at the bottom: the first place to look when something does not work, and what to attach to a bug report. It travels unencrypted, like everything on this page, so someone watching your network can read it: names, addresses and when the Echo was spoken to.',
     h('button', { onclick: logDialog }, icon('file'), 'Show log…'));
+}
+
+// What the log keeps (settings.c, issue #363): the words, and the detail of each part, off again a day after it was
+// switched on (state.log_left: seconds, -1 none on)
+function logDetailRow() {
+  const val = h('div', { class: 'row-val' });
+  timePaints.push(() => {
+    const l = state.log_left;
+    val.replaceChildren(l === undefined || l === -1 ? 'Slim: no detail switched on'
+      : l === -2 ? 'Detail stays on until the Echo has the time again, then for what is left of its day (a day of running at most)'
+      : l === 0 ? 'Detail goes off in a moment' : `Detail goes off in ${l >= 5400 ? `${Math.round(l / 3600)} h` : `${Math.max(1, Math.round(l / 60))} min`}`);
+  });
+  return infoRow('Log detail', 'Slim by default; detail for troubleshooting', 'By default the log keeps what an owner needs: the start, errors, what changed, and a line for each request. Each part below adds its detail while it is on, and all of it goes off again a day after the last one was switched on.', null, null, val);
 }
 
 function logDialog() {

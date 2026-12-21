@@ -11,7 +11,11 @@
  * its start) as the word that points at an object whose vtable is AudioTrack's (dladdr), every word probed readable
  * first.  Not in `all`.
  *
- *   sltime [-n streams] [-s seconds] [-r rate] [-c channels]
+ * -N asks the players for SL_ANDROID_PERFORMANCE_NONE, AudioFlinger's normal mixer, as board.sl_perf_none has hassmic's
+ * do (athena); without it OpenSL ES's default, the fast track.  The two place the timestamp differently against the
+ * slots (the Show 5: 160-163 ms on the fast track, 251-258 ms on the normal mixer; issue #396).
+ *
+ *   sltime [-N] [-n streams] [-s seconds] [-r rate] [-c channels]
  */
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
@@ -79,13 +83,14 @@ static void *find_track(SLObjectItf po)
 
 int main(int argc, char **argv)
 {
-    unsigned rate = 48000, ch = 2; int o, streams = 6, secs = 10;
-    while ((o = getopt(argc, argv, "n:s:r:c:")) != -1) {
-        if (o == 'n') streams = atoi(optarg);
+    unsigned rate = 48000, ch = 2; int o, streams = 6, secs = 10, perf_none = 0;
+    while ((o = getopt(argc, argv, "Nn:s:r:c:")) != -1) {
+        if (o == 'N') perf_none = 1;
+        else if (o == 'n') streams = atoi(optarg);
         else if (o == 's') secs = atoi(optarg);
         else if (o == 'r') rate = (unsigned)atoi(optarg);
         else if (o == 'c') ch = (unsigned)atoi(optarg);
-        else { fprintf(stderr, "usage: sltime [-n streams] [-s seconds] [-r rate] [-c channels]\n"); return 2; }
+        else { fprintf(stderr, "usage: sltime [-N] [-n streams] [-s seconds] [-r rate] [-c channels]\n"); return 2; }
     }
     SLObjectItf eo, mo; SLEngineItf e;
     if (slCreateEngine(&eo, 0, NULL, 0, NULL, NULL) || (*eo)->Realize(eo, SL_BOOLEAN_FALSE) || (*eo)->GetInterface(eo, SL_IID_ENGINE, &e) ||
@@ -103,8 +108,11 @@ int main(int argc, char **argv)
         const SLInterfaceID ids[] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION };
         const SLboolean req[] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE };
         if ((*e)->CreateAudioPlayer(e, &po, &src, &sink, 2, ids, req)) { fprintf(stderr, "sltime: no player\n"); return 1; }
-        SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA;
-        if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
+        SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA; SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+        if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) {
+            (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
+            if (perf_none) (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+        }
         if ((*po)->Realize(po, SL_BOOLEAN_FALSE) || (*po)->GetInterface(po, SL_IID_PLAY, &play) ||
             (*po)->GetInterface(po, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &q) || (*q)->RegisterCallback(q, done, NULL)) { fprintf(stderr, "sltime: player refused\n"); return 1; }
         void *track = find_track(po);

@@ -8,7 +8,8 @@ websocket API at /ws, its imageproxy) that answers as Music Assistant 2.10 does 
   - the Screen page (/api/screen): the apps the UI listed, the home app picked there (state/screen_home) to the UI
   - a token refused (or a login answered false): "ma auth"; the right one: "ma up", the server's info first, "auth"
     before anything else; idle past the receive timeout on a server with no heartbeat: kept by the Echo's own pings
-  - the players: this Echo found by Sendspin's client id, or as the output protocol of the universal player around it
+  - the players: this Echo found by Sendspin's client id, as the output protocol of the universal player around it, or
+    (Music Assistant 2.11, issue #385) as a protocol of a player with an id of its own
     (that one, shown, and it stays: no flipping between the two; found after 140 protocol players, which are not
     kept, and 140 speakers, more than it keeps), who may join its group (can_group_with), group
     players flagged, hidden, private, protocol and light players left out; "pl." once all are told
@@ -73,6 +74,7 @@ from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.noise.pairing import PairingAttempt
 from aiosendspin.models.types import PairMethod
 from aiosendspin.server import SendspinServer, ClientAddedEvent
+import sendspin_compat  # noqa: F401  (set_multichannel_group before aiosendspin 14)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MA_PORT, SS_PORT, WEB = 18095, 16978, 28941
@@ -126,10 +128,17 @@ def track(i, alb=None):
             "metadata": {"images": []}}
 
 
+LINKED = "plc4ca66c79b21"                                # a 2.11 player's id ("pl" + 12 hex: protocol_linking.py _mint_player)
+SET = "pl5e75e75e75e7"                                   # a 2.11 multi-channel set's player (two speakers, this Echo one)
+SET_GROUP = "Wz7nQ2pXl0Hk4vR8sY1tB6mC3dF9gJ5aE0uI2oP7qLx"   # its group's id: 43 base64url characters (secrets.token_urlsafe(32))
+
+
 class FakeMA:
     def __init__(self):
         self.cmds, self.ws, self.bad_set_members, self.img_auth, self.img_ids, self.img_secure = [], None, False, [], [], []
         self.self_id, self.merged, self.stall, self.extra, self.no_queue = None, False, False, 0, False
+        self.linked = False                              # Music Assistant 2.11's layout (issue #385)
+        self.in_set = False                              # 2.11: this Echo a speaker of a set, which has its player in place of its own
         self.queue_delay, self.queue_stall = 0, False
         self.party_url, self.party_cfg, self.party_err = None, {}, False   # the Party plugin: guest access off
         self.queue = {"queue_id": "", "active": True, "display_name": "Kitchen + 1", "available": True, "items": 12, "shuffle_enabled": False,
@@ -137,6 +146,21 @@ class FakeMA:
 
     def players(self):
         me = self.self_id
+        if self.linked:                                  # Music Assistant 2.11: one player a device, an id of its own, this Echo's
+            linked = [                                   # Sendspin client its native protocol, named in protocols[] only
+                {"player_id": LINKED, "provider": "sendspin", "type": "player", "name": "Kitchen Show", "available": True, "enabled": True,
+                 "hide_in_ui": False, "playback_state": "playing", "volume_level": 45, "volume_control": "native", "group_members": [],
+                 "can_group_with": ["pl0d0d0d0d0d02"], "output_protocols": [{"output_protocol_id": "native", "name": "Sendspin",
+                 "protocol_domain": "sendspin", "is_native": True, "priority": 0, "available": True}],
+                 "protocols": [{"protocol_id": me, "domain": "sendspin", "provider": "sendspin", "role": "native", "available": True, "active": True}]},
+                {"player_id": "pl0d0d0d0d0d02", "provider": "sendspin", "type": "player", "name": "Living Dot", "available": True, "enabled": True,
+                 "hide_in_ui": False, "playback_state": "idle", "volume_level": 30, "volume_control": "native", "group_members": [], "can_group_with": [],
+                 "output_protocols": [{"output_protocol_id": "native", "name": "Sendspin", "protocol_domain": "sendspin", "is_native": True}],
+                 "protocols": [{"protocol_id": "other-client", "domain": "sendspin", "provider": "sendspin", "role": "native"}]},
+            ]
+            # a set: its speakers have no player of their own, its protocol "sendspin_mc_" + its group's id
+            # (providers/sendspin/multi_channel.py)
+            return [self.set_player()] + linked[1:] if self.in_set else linked
         if self.merged:                                  # Music Assistant 2.10's own: the Sendspin player a protocol player
             return [{"player_id": f"proto{i}", "provider": "airplay", "type": "protocol", "name": f"AirPlay {i}", "available": True,
                      "enabled": True, "hide_in_ui": False, "playback_state": "idle", "group_members": [], "can_group_with": []}
@@ -173,6 +197,14 @@ class FakeMA:
             {"player_id": "all", "provider": "player_group", "type": "group", "name": "Whole house", "available": True, "enabled": True,
              "hide_in_ui": False, "playback_state": "idle", "volume_level": 50, "volume_control": "native", "group_members": [], "can_group_with": []},
         ]
+
+    def set_player(self):
+        return {"player_id": SET, "provider": "sendspin", "type": "multi_channel", "name": "Wohnzimmer Paar", "available": True, "enabled": True,
+                "hide_in_ui": False, "playback_state": "idle", "volume_level": 40, "volume_control": "native", "group_members": [],
+                "can_group_with": ["pl0d0d0d0d0d02"], "output_protocols": [{"output_protocol_id": "native", "name": "Sendspin",
+                "protocol_domain": "sendspin", "is_native": True, "priority": 0, "available": True}],
+                "protocols": [{"protocol_id": "sendspin_mc_" + SET_GROUP, "domain": "sendspin", "provider": "sendspin", "role": "native",
+                               "available": True, "active": True}]}
 
     async def send(self, obj):
         if self.ws is not None and not self.ws.closed: await self.ws.send_str(json.dumps(obj))
@@ -715,6 +747,19 @@ async def main():
         await until(lambda: "pq-" in text(log)[text(log).index("#gone"):], 5)
         check("pl- up_kitchen" in text(log)[text(log).index("#gone"):] and "pq-" in text(log)[text(log).index("#gone"):]
               and (await asyncio.to_thread(b.state))["mass"]["self"] is False, "this Echo's player removed: no queue, the page says so")
+        # Music Assistant 2.11 (issue #385): the player's id is its own, its own output "native", the client id only in
+        # protocols[]: found all the same, its queue asked for by that id
+        ma.merged = False; ma.linked = True; ma.extra = 0; ma.cmds.clear()
+        open(log, "ab").write(b"#linked\n")
+        await ma.ws.close()
+        await until(lambda: "pl." in text(log)[text(log).index("#linked"):] and cmds("player_queues/get_active_queue"), 20)
+        t = text(log)[text(log).index("#linked"):]
+        pls = {l.split("\t")[0][3:]: l.split("\t") for l in t if l.startswith("pl ")}
+        check(pls.get(LINKED) and "s" in pls[LINKED][2] and "s" not in pls.get("pl0d0d0d0d0d02", ["", "", "s"])[2],
+              f"Music Assistant 2.11: this Echo by the protocol its player names ({ {k: v[2] for k, v in pls.items()} })")
+        check(cmds("player_queues/get_active_queue") == [{"player_id": LINKED}], f"its queue by the player's id: {cmds('player_queues/get_active_queue')}")
+        check((await asyncio.to_thread(b.state))["mass"]["self"] is True and not any("none of them this Echo" in l for l in errlog[-20:]),
+              "the page: this Echo is one of its players")
 
         # a Sendspin server plays here: its address suggested once it is paired (unpaired: none); the token pinned to
         # the page's address, nothing goes to the suggested one (a recorder on 127.0.0.1:8095)
@@ -750,6 +795,42 @@ async def main():
             await until(lambda: len(cmds("auth")) > n0, 10); await asyncio.sleep(2)
             check(st == 200 and len(cmds("auth")) > n0 and not seen,
                   f"connected anew, the token pinned: to the page's address, nothing to the suggested one ({st}, {seen[:2]})")
+
+            # Music Assistant 2.11's sets (issue #385): this Echo a speaker of a set has no player of its own, the set's
+            # player is its own then, found by the group the server stored here over Sendspin (set_multichannel_group,
+            # sent raw: 10.2.1 has no such command), picked again as the group comes and goes
+            await until(lambda: ma.ws is not None and not ma.ws.closed, 10)
+            class Raw:                                   # a message as the server's connection queues it: what to_json gives
+                def __init__(self, d): self.d = d
+                def to_json(self): return json.dumps(self.d)
+            def group(g):
+                ss.get_client(cid).send_message(Raw({"type": "server/command", "payload": {"player": {
+                    "command": "set_multichannel_group", "multichannel_group": g}}}))
+            kept = os.path.join(state, "sendspin.mcgroup")
+            ma.in_set = True; ma.cmds.clear(); open(log, "ab").write(b"#set\n")
+            await ma.send({"event": "player_removed", "object_id": LINKED, "data": None})
+            await ma.send({"event": "player_added", "object_id": SET, "data": ma.set_player()})
+            await until(lambda: "pq-" in text(log)[text(log).index("#set"):] and f"pl {SET}" in "\n".join(text(log)[text(log).index("#set"):]), 5)
+            t = text(log)[text(log).index("#set"):]
+            check("pq-" in t and any(l.startswith(f"pl {SET}\t") and "s" not in l.split("\t")[2] for l in t)
+                  and (await asyncio.to_thread(b.state))["mass"]["self"] is False,
+                  "into a set, before its group came: its own player gone, the set's not this Echo yet")
+            group({"id": SET_GROUP, "name": "Wohnzimmer Paar", "speakers": [{"channel": "front_left"}]})
+            await until(lambda: cmds("player_queues/get_active_queue"), 10)
+            t = text(log)[text(log).index("#set"):]
+            check(cmds("player_queues/get_active_queue") == [{"player_id": SET}] and any(l.startswith(f"pl {SET}\t") and "s" in l.split("\t")[2] for l in t)
+                  and (await asyncio.to_thread(b.state))["mass"]["self"] is True,
+                  f"the group stored: the set's player is this Echo's, its queue asked for by it ({cmds('player_queues/get_active_queue')})")
+            check(os.path.exists(kept) and SET_GROUP in open(kept).read() and any("a speaker of the set" in l and "front_left" in l for l in errlog),
+                  "the group kept on the flash, said in the log")
+            ma.cmds.clear(); open(log, "ab").write(b"#unset\n")
+            group(None)
+            await until(lambda: "pq-" in text(log)[text(log).index("#unset"):] and not os.path.exists(kept), 10)
+            t = text(log)[text(log).index("#unset"):]
+            check("pq-" in t and not os.path.exists(kept) and any("a speaker of no set now" in l for l in errlog)
+                  and (await asyncio.to_thread(b.state))["mass"]["self"] is False and not cmds("player_queues/get_active_queue"),
+                  "the group taken away: no longer this Echo's, nothing kept")
+            ma.in_set = False
         finally:
             await ss.close(); await rrun.cleanup()
         check(not any(GOOD in l for l in errlog), "the token never in the log")

@@ -68,6 +68,11 @@ network could play on the Echo or get in between.
   Sendspin's usual port 8928, which is not the Echo's.
 - **Both versions of Sendspin work**: Sendspin 1.0 of Music Assistant 2.10.8 and later, and the earlier draft of
   Music Assistant up to 2.10.6. The Echo uses whichever the server speaks, each time it connects.
+- **Several Echos as one speaker** (Music Assistant 2.11's multi-channel speakers: a stereo pair, for example): Music
+  Assistant tells each Echo which speaker it is part of and which channel it plays, and the Echo keeps that. Only a
+  paired Music Assistant may tell it, or any while the Echo is paired with none. Music Assistant 2.10.7 and 2.10.8 do
+  not know these speakers and write one warning per Echo into their log when they start ("declared unrecognized
+  supported_commands"): nothing is wrong, music plays as before.
 - **On an Echo Show**, Music Assistant's library, search and queue are on the screen too: see
   [Echo Show](Echo-Show.md).
 
@@ -100,7 +105,8 @@ command and the reply. An Echo in another room, which did not hear you, plays on
 - **Sound › Speaker › Duck for other Echos** (on by default) switches this off for one Echo: its music then drops
   only when it answers itself.
 
-The log says `duck: echo-living-room answers what we heard too, music down until it is done`, then
+With **Arbitration and Drop In in detail** on (System page, **What the log keeps**), the log says
+`duck: echo-living-room answers what we heard too, music down until it is done`, then
 `duck: echo-living-room is done, music back`, or, when the "done" was lost,
 `duck: nothing from echo-living-room for 6500 ms, music back`.
 
@@ -234,7 +240,13 @@ address, over plain `http://`, and there is nothing to set.
 **external** URL instead, to every device, not only the Echo. So:
 
 1. **The Echo must reach that name from inside your network**: either your router sends it back in (called NAT
-   loopback or hairpinning), or a local DNS entry points the name to Home Assistant.
+   loopback or hairpinning), or a local DNS entry points the name to Home Assistant. The port counts too: the
+   address keeps the port your router forwards (`:8443`, say), so a local DNS entry only helps when Home Assistant
+   itself listens on that port. Setting an internal URL in Home Assistant changes nothing here: with
+   `ssl_certificate` set, Home Assistant prefers the external URL and never hands out an internal one that is an IP
+   address. Ways around it: Home Assistant on the same port inside and out plus a local DNS entry for just that name;
+   or no external URL set in Home Assistant; or HTTPS done by a reverse proxy in front of Home Assistant, so Home
+   Assistant itself serves plain `http://` and hands out its local address.
 2. **The certificate must check out.** The Echo checks it against the certificate authorities its firmware came
    with, as a browser does. A self-signed certificate, or one that does not name the address Home Assistant gives
    out, is refused: the reply stays silent, and the log says
@@ -260,8 +272,19 @@ The Echo fetches each of them itself, from the address Home Assistant or Music A
 - **The Echo must be able to look up the name** in that address (through your router's DNS; `.local` names work)
   and reach it.
 - **On a network without internet**, the address must be one inside it.
-- **The log says what failed**: `net: cannot resolve <name>` (the name is unknown) or `net: cannot connect to ...`
-  (nothing answers there).
+- **The log says what failed**: `net: cannot resolve <name>` (the name is unknown), or for every address the name
+  stands for, its kind and what came back: `media: https://<name>:8443/...: <name>:8443: IPv6, public: connect: No
+  route to host; IPv4, public: connect: no answer within 10 s`. The address itself is left out of the log.
+- **"public" from inside your network** means the name points at your router's internet address, as names for reaching
+  Home Assistant from outside do (a DynDNS or MyFRITZ name, for example). The Echo is inside, so your router must send
+  the connection back in (called NAT loopback or hairpinning), on that port. Many routers do not, and over IPv6 a
+  router's own address usually leads nowhere. See [Home Assistant on HTTPS](#home-assistant-on-https) for the ways
+  around it.
+- **"local" and still nothing**: the device at that address is off, or nothing listens on that port.
+- **Very long addresses are not fetched.** The Echo takes addresses of up to 8191 characters, which is more than
+  servers usually accept. For a longer one the log says `an address of <length> bytes, longer than the 8191 this
+  Echo takes: not fetched`. Nothing plays, and Home Assistant shows the announcement as not played or the player as
+  idle. A sound to play before an announcement that is too long is left out, and the message plays without it.
 - **No button sounds either?** Check the volume (and, with [separate volumes](#separate-volumes), each kind's), and
   whether a [Bluetooth speaker](Bluetooth-speaker.md) has taken the sound.
 
@@ -270,6 +293,16 @@ The Echo fetches each of them itself, from the address Home Assistant or Music A
 The log says `the certificate of <name> does not check out`. The certificate is self-signed or does not name the
 address Home Assistant gives out, or the Echo's clock is wrong. See
 [Home Assistant on HTTPS](#home-assistant-on-https).
+
+### A reply plays twice, or starts over
+
+With some voice assistants the Echo starts speaking before Home Assistant has finished the request. If the reply
+stops coming in the middle, for example while the assistant waits on a slow tool, the Echo gives up after 15 seconds
+with nothing new. The log then says `nothing came for 15 s`. When Home Assistant finishes the request, the Echo plays
+the whole reply again from the start, so you hear the rest. A reply that played to its end is not played again. One
+you stop is usually not played again either, but if you stop it during that pause, it can still start over.
+
+There is nothing to change on the Echo. A faster model or tool avoids the pause.
 
 ### Music Assistant does not find the Echo, or cannot play on it
 
@@ -281,6 +314,9 @@ address Home Assistant gives out, or the Echo's clock is wrong. See
   ([Music Assistant](#music-assistant)).
 - **After Music Assistant restarted:** give it a moment. The Echo announces itself again, after 30 seconds and then
   less often.
+- **It worked, then after a while of nothing playing music hangs at 0:00, until Music Assistant is restarted:** a
+  dropped connection that Music Assistant was not allowed to make again. Fixed in the updates from 18 December 2026;
+  update the Echo.
 
 ### A phone does not pair, or no "Connected to …" words
 

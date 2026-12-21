@@ -50,7 +50,8 @@ about it.
 6. **Home Assistant takes it from there**: its speech detector decides when you have finished, speech-to-text writes
    down what it got.
 
-The log says what the Echo found, every time ("Pryon" is Amazon's wake word engine). Which model it used:
+With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says what the Echo
+found, every time ("Pryon" is Amazon's wake word engine). Which model it used:
 
 ```
 wake: alexa aligned by .../alexa-de-DE.wa (de-DE spoken)
@@ -133,8 +134,8 @@ commands: one-word commands ("on", "off", "an") are too short for Home Assistant
 with the wake word in front it heard 334 of 335 commands under 0.6 s in a test.
 
 The Echo still handles what it handles itself: "Alexa, stop" as a transcript still stops a ringing timer or music,
-and "Alexa" with nothing after it still ends quietly. The log says `wake: the wake word sent too, from 670 ms before
-its end (the command from ...)`.
+and "Alexa" with nothing after it still ends quietly. With **Requests and wake words in detail** on, the log says
+`wake: the wake word sent too, from 670 ms before its end (the command from ...)`.
 
 **What it costs, and how to avoid that:** Home Assistant's built-in sentences expect the command alone, so on their
 own they do not recognise "Alexa, turn on the light". An AI (LLM) conversation agent understands it without

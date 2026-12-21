@@ -100,7 +100,7 @@ function plgCapList(caps, widens) {
 function plgFix(install, model) {
   if (install === 'boot') return ['run ', h('code', {}, 'scripts/install-system.sh'), ' again; it flashes the boot image again, which needs the Echo in fastboot as at the first install (', h('code', {}, `devices/${model}/README.md`), ')'];
   if (install === 'cannoli-ubi') return ['build and flash the firmware ZIP again (', h('code', {}, `devices/${model}/README.md`), ')'];
-  if (install === 'laser-emmc') return ['build the firmware bundle again with laser-os-builder (', h('code', {}, '--port'), ') and flash it with ', h('code', {}, 'firebreak unlock --device laser'), ' (', h('code', {}, `devices/${model}/README.md`), ')'];
+  if (install === 'laser-emmc') return ['run ', h('code', {}, 'firebreak unlock --device laser --overlay'), ' again with this port\'s layer, which patches the policy as it makes the rooted system image again (', h('code', {}, `devices/${model}/README.md`), ')'];
   return ['run the system install again: ', h('code', {}, 'scripts/install-system.sh'), ' (or ', h('code', {}, `scripts/setup.sh ${model} --from install`), ')'];
 }
 const SANDBOX_LEVEL = { complete: 'complete (the plugins\' own SELinux domain)', hassmic: 'without its SELinux wall (hassmic\'s domain)', su: 'without SELinux at all' };

@@ -17,6 +17,7 @@
 #include <string.h>
 #include <pthread.h>
 #include "pryon_api.h"
+#include "logread.h"
 
 #define MODEL_SET "hassmic-whisper-ms"
 #define CUTOFF    500                   /* AHE's own cut-off, not the result's 922 (above) */
@@ -57,7 +58,7 @@ static void frames(const char *json)
         if (*p == ',') p++;
     }
     line[len] = 0;
-    fprintf(stderr, "whisper: per 0.25 s:%s\n", line);
+    LOGT(LOG_REQUESTS, "whisper: per 0.25 s:%s\n", line);
 }
 
 /* type "result": {"whisper_results":{"confidence":8,...,"threshold":922,...}}; "metadata" is logged, "metrics" not used */
@@ -132,10 +133,13 @@ void whisper_end(int score)
     if (!created) return;
     const char *why = !score ? "the run ended without an end of speech" : !active ? "the detector refused audio"
                     : fed < 160 ? "no audio" : NULL;
+    int refused = score && !active;                     /* (the detector refused audio: an error) */
     created = active = 0;
-    /* every request says what came of it: a result line (main.c), or why there is none */
-    if (why) fprintf(stderr, "whisper: not scored (%s, %.2f s)\n", why, fed / 16000.0);
+    /* with Requests' detail on, every request says what came of it: a result line (main.c), or why there is none;
+     * a detector that refused audio always */
+    if (why && !refused) LOGT(LOG_REQUESTS, "whisper: not scored (%s, %.2f s)\n", why, fed / 16000.0);
+    else if (why) fprintf(stderr, "whisper: not scored (%s, %.2f s)\n", why, fed / 16000.0);     /* (the detector refused: an error, always) */
     else if (WhisperApi_pushEndOfUtterance(id, "Utterance-1", 0, fed / 160)) fprintf(stderr, "whisper: not scored (end of utterance refused)\n");
-    else fprintf(stderr, "whisper: scoring %.2f s\n", fed / 16000.0);
+    else LOGT(LOG_REQUESTS, "whisper: scoring %.2f s\n", fed / 16000.0);
     retire();
 }

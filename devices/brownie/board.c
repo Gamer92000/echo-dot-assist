@@ -61,9 +61,9 @@ const struct board board = {
      * same files.  From the firmware, not run */
     .ring_led_color = "/sys/class/leds/%s:ledmod_%d/color",
     .ring_led_chips = (const char *const[]){ "lp5036", "is31fl3246", "aw21036", NULL },
-    /* measured on one Echo Dot 4 (2026-12-06, volcurve.c board_vol_brownie, Max Boksem's): through the speaker, heard by
-     * the Echo's own microphones, its amplifier at stock gain.  Which amplifier that unit has is not written down; the
-     * two other Dot 4s read both have the TAS5805M.  Not measured on a MAX98396 board */
+    /* measured on one Echo Dot 4 with the TAS5805M (2026-12-18, volcurve.c board_vol_brownie): a multitone through the
+     * speaker, heard by a PC's microphone, the amplifier at stock gain (issue #388: the curve before it, heard by the
+     * Echo's own microphones, flattened above 50).  Not measured on a MAX98396 board */
     .volume_curve = board_vol_brownie,
     /* The speaker amplifier is a Maxim MAX98396 (max98396@3d, i2c 0) or a TI TAS5805M (speaker_gains above), by board.
      * The MAX98396 as cannoli's: the mixer paths (mixer_paths_prq.xml, "speaker-maxim") set "Speaker Volume A" 11,

@@ -240,15 +240,54 @@ Good to know:
 - It forgets the oldest requests as new ones come.
 - What it learns stays on the Echo.
 
+## Clips of false wakes
+
+**Wake word › Finding false wakes › Keep wake word clips**, off by default.
+
+For people who train a wake word model of their own, for example for microWakeWord, and want to train its false
+wakes away. With the switch on, the Echo keeps a clip each time the wake word engine takes a word, and each time
+Amazon's engine reports a near miss. A clip is the 7 seconds before the word ended and half a second after it,
+exactly as the engine heard it. Amazon's engine reports a near miss about a second after the word, so in a near
+miss's clip the word ends about a second before the clip does. That is not what Home Assistant gets: its recordings start at most a second before
+the word's end, and the Echo has already raised the level for speech-to-text.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/settings/card-wake--finding-false-wakes-dark.png">
+  <img alt="The Finding false wakes card on the settings page's Wake word page: the Keep wake word clips switch, Save all and Delete all, and a list of clips with their time, wake word, what came of it and Play and Save for each." src="img/settings/card-wake--finding-false-wakes-light.png">
+</picture>
+
+Each clip in the list says what came of it, once Home Assistant has said:
+
+- **Nothing said after it**: the Echo listened and nobody spoke. Most likely a false wake.
+- **Home Assistant did not hear the word**: Home Assistant's own check of the wake word refused it.
+- **Another device answered**: another Echo heard you better.
+- **Near miss, not taken**: Amazon's engine almost took it.
+- **Taken, nothing known yet**: a request that went on as usual, or one whose outcome never came.
+
+**Play** plays a clip in your browser and **Save** saves it as a WAV file. **Save all** saves every clip in one
+`.tar` file, with an `index.json` that lists each clip's time (UTC), wake word and outcome, for a training script to
+read. The clips are 16 kHz mono, as the engine gets them.
+
+Good to know:
+
+- The Echo keeps the newest 50 clips, none older than 7 days, about 240 KB each.
+- A clip holds whatever was said in the room in those seconds. The clips stay on the Echo: nothing sends them
+  anywhere, only a browser you approved with the action button can play or save them, and exports and copies leave
+  them out.
+- No clip is kept while the microphones are off.
+- Switched off, the clips already there stay until you delete them (**Delete all**) or they are a week old. A factory
+  reset deletes them too.
+- With Home Assistant as the engine there is nothing to keep: the setting is not there.
+
 ## When something goes wrong
 
 ### The wake word is not heard
 
 - **Muted?** A red ring means the microphones are off (the button on top). Home Assistant's mute switch also keeps
   every request from starting.
-- **Near misses.** Amazon's engine reports words it heard but did not take: `wake: ALEXA type=0` in the log, with no
-  sound and no light. Switch on **Features › Wake word events** and Home Assistant gets a `near_miss` event for each,
-  so you can count them. microWakeWord has no near misses.
+- **Near misses.** Amazon's engine reports words it heard but did not take: `wake: ALEXA type=0` in the log (with
+  **Requests and wake words in detail** on), with no sound and no light. Switch on **Features › Wake word events**
+  and Home Assistant gets a `near_miss` event for each, so you can count them. microWakeWord has no near misses.
 - **German (and other non-English) speakers saying "Alexa":** the firmware's "Alexa" is Amazon's US English model.
   Amazon's model for your language hears you better: **Download from Amazon** on the settings page, then pick it in
   Home Assistant's "Wake word" select. On one Echo in a German household, near misses went from 12 % to 3.5 % of the
@@ -270,6 +309,8 @@ The TV or people talking can sound like the wake word. Two settings help:
   lost. More: ["Alexa, stop" ends listening](Talking-to-your-Echo.md#alexa-stop).
 - **Features › Wake word events**: a `detected` followed by `no_speech` or `rejected` is a false wake. It is in Home
   Assistant's history, so you can see when and how often.
+- **Wake word › Finding false wakes › Keep wake word clips**: what the engine heard before each false wake, to
+  listen to or to train a model of your own against. See [Clips of false wakes](#clips-of-false-wakes).
 
 microWakeWord wakes by mistake more often than Amazon's engine.
 

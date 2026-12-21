@@ -70,7 +70,7 @@ step_usb() {
     todo "Solder a USB cable to the Echo's amplifier/tweeter board" \
         "Pads and how to open it: pictures in $XDA" \
         "" \
-        "black  GND  → TP13" \
+        "black  GND  → TP13 (or any ground)" \
         "white  D-   → TP14" \
         "green  D+   → TP15" \
         "${RED}${B}red    VCC  → nothing: leave it loose and insulate its end$N" \

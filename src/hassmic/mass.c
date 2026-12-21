@@ -53,6 +53,7 @@
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER, iq_cv = PTHREAD_COND_INITIALIZER;
+static int self_due;                                        /* lk: this Echo's player changed by its group, the queue due */
 static char url[256], token[2048], peer[64];                /* the page's; Sendspin's server */
 static unsigned gen;                                        /* a new url, token or peer: connect again */
 static int started;
@@ -89,7 +90,7 @@ static struct pend pend[NPEND];
 
 /* the players as last told, and what the UI was told of each */
 struct player {
-    char id[96], provider[64], name[64], state[12], synced[96], group[96], playing[160], members[600], can[2400], outs[300],
+    char id[96], provider[64], name[64], state[12], synced[96], group[96], playing[160], members[600], can[2400], outs[600],
          source[160];                                       /* active_source: an AirPlay receiver's while it plays, no queue's */
     int vol, gvol, muted, avail, shown, is_group, volctl, told;   /* gvol: a group's (its players' average), -1 none */
     unsigned long long line;                                /* what the UI was told: its line's hash */
@@ -363,24 +364,46 @@ static struct player *player_of(const char *id)            /* lk held */
 }
 
 static int in_csv(const char *list, const char *id);
+static int in_csv_end(const char *list, const char *id);
 
-/* this Echo: Sendspin's client id, or a player that has it as one of its outputs.  Music Assistant may have both (the
- * protocol player and the one around it): the one shown wins, and once picked it stays (each one's player_updated
- * would flip it every second of play).  sendspin.c reads its id at start, which may come after the players did. */
-static int self_rank(const struct player *e, const char *cid)
+/* this Echo: Sendspin's client id, or a player that has it as one of its outputs or protocols.  Music Assistant 2.10 may
+ * have both (the protocol player and the one around it): the one shown wins, and once picked it stays (each one's
+ * player_updated would flip it every second of play).  2.11 has one player a device, with an id of its own ("pl" + 12
+ * hex, protocol_linking.py _mint_player), whose own protocol is "native" in output_protocols: the client id is only in
+ * protocols[].protocol_id there (issue #385).  A speaker of one of 2.11's sets (a stereo pair) has no player or protocol
+ * of its own: the set's player is this Echo's then, its protocol "sendspin_mc_" + the group's id, which the server
+ * stored here (sendspin.c, "multichannel group").  sendspin.c reads its id at start, which may come after the players
+ * did, and the group comes and goes: mass_self_changed. */
+static int is_me(const char *id, const char *outs, const char *cid, const char *mc)
 {
-    if (!cid || !cid[0] || (strcmp(e->id, cid) && !in_csv(e->outs, cid))) return 0;
+    return (cid && cid[0] && (!strcmp(id, cid) || in_csv(outs, cid))) || in_csv_end(outs, mc);
+}
+
+static int self_rank(const struct player *e, const char *cid, const char *mc)
+{
+    if (!is_me(e->id, e->outs, cid, mc)) return 0;
     return e->shown > 0 ? 2 : 1;
 }
 
-static struct player *me(void)                              /* lk held */
+static void self_lost(void)                                 /* lk held: no queue of its own */
 {
-    const char *cid = sendspin_client_id();
-    struct player *best = self[0] ? player_of(self) : NULL; int br = best ? self_rank(best, cid) : 0;
-    for (int i = 0; i < npl; i++) { int r = self_rank(&pl[i], cid); if (r > br) { best = &pl[i]; br = r; } }
+    self[0] = queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq);
+}
+
+/* drop: the player picked goes when it no longer matches (the group came or went: mass_self_changed).  Otherwise it
+ * stays, as before sets: a player_updated that lists its protocols differently for once blanks no queue */
+static struct player *me_pick(int drop)                     /* lk held */
+{
+    const char *cid = sendspin_client_id(); char mc[48]; sendspin_multichannel_id(mc, sizeof mc);
+    struct player *best = self[0] ? player_of(self) : NULL; int br = best ? self_rank(best, cid, mc) : 0;
+    if (!br && drop) best = NULL;                           /* no longer this Echo (out of a set): another or none */
+    for (int i = 0; i < npl; i++) { int r = self_rank(&pl[i], cid, mc); if (r > br) { best = &pl[i]; br = r; } }
     if (best && strcmp(best->id, self)) snprintf(self, sizeof self, "%.95s", best->id);
+    else if (!best && self[0]) self_lost();
     return best;
 }
+
+static struct player *me(void) { return me_pick(0); }     /* lk held */
 
 static int in_csv(const char *list, const char *id)
 {
@@ -390,24 +413,50 @@ static int in_csv(const char *list, const char *id)
     return 0;
 }
 
-static void csv(struct json *j, int arr, char *out, size_t n)
+/* an entry of list that ends in id: a set's protocol by its group's id, whatever Music Assistant puts before it (43
+ * random characters: no other entry ends in them) */
+static int in_csv_end(const char *list, const char *id)
 {
-    size_t o = 0; out[0] = 0;
+    size_t n = strlen(id);
+    if (!n) return 0;
+    for (const char *p = list; (p = strstr(p, id)); p += n) if (p[n] == ',' || !p[n]) return 1;
+    return 0;
+}
+
+/* a list's ids, comma separated, after what out holds already; objects by their id field: an OutputProtocol's
+ * output_protocol_id, a PlayerProtocolInfo's protocol_id (2.11) */
+static void csv_add(struct json *j, int arr, char *out, size_t n)
+{
+    size_t o = strlen(out);
     JSON_EACH(j, arr, a) {
         char v[128] = "";
-        if (json_type(j, a) == J_OBJ) json_str(j, json_get(j, a, "output_protocol_id"), v, sizeof v); else json_str(j, a, v, sizeof v);
+        if (json_type(j, a) == J_OBJ) {
+            if (!json_str(j, json_get(j, a, "output_protocol_id"), v, sizeof v) || !v[0]) json_str(j, json_get(j, a, "protocol_id"), v, sizeof v);
+        } else json_str(j, a, v, sizeof v);
         if (!v[0] || o + strlen(v) + 2 >= n) continue;
         o += (size_t)snprintf(out + o, n - o, "%s%s", o ? "," : "", v);
     }
 }
 
+static void csv(struct json *j, int arr, char *out, size_t n) { out[0] = 0; csv_add(j, arr, out, n); }
+
+/* what may name this Echo's Sendspin client in a player: from 2.11 its protocols, and its outputs.  Protocols first: in
+ * 2.11 every output but "native" is also a protocol, and a player with many could fill the list before them */
+static void outs_of(struct json *j, int p, char *out, size_t n)
+{
+    csv(j, json_get(j, p, "protocols"), out, n);
+    csv_add(j, json_get(j, p, "output_protocols"), out, n);
+}
+
 static void player_gone(const char *id);
 
 /* speakers only: not protocol players (under a universal one, hidden in Music Assistant's own UI), displays, lights,
- * sources, nor private ones (never a target for other clients) */
+ * sources, nor private ones (never a target for other clients).  2.11's sets (a stereo pair of Sendspin speakers) are
+ * "multi_channel" */
 static int speaker_shown(struct json *j, int p, const char *ty)
 {
-    int speaker = !ty[0] || !strcmp(ty, "player") || !strcmp(ty, "stereo_pair") || !strcmp(ty, "group") || !strcmp(ty, "unknown");
+    int speaker = !ty[0] || !strcmp(ty, "player") || !strcmp(ty, "stereo_pair") || !strcmp(ty, "multi_channel") || !strcmp(ty, "group")
+                  || !strcmp(ty, "unknown");
     return speaker && json_bool(j, json_get(j, p, "enabled"), 1) && !json_bool(j, json_get(j, p, "hide_in_ui"), 0)
            && !json_bool(j, json_get(j, p, "private"), 0);
 }
@@ -422,10 +471,11 @@ static void player_put(struct json *j, int p)
     if (!e) {
         /* new: kept if the UI shows it or it may be this Echo (Music Assistant 2.10 has two or three players a device,
          * most of them protocol players nobody sees); with the table full, this Echo in place of one not shown */
-        const char *cid = sendspin_client_id(); char outs[300], ty[24] = "";
-        csv(j, json_get(j, p, "output_protocols"), outs, sizeof outs);
+        const char *cid = sendspin_client_id(); char outs[sizeof pl[0].outs], ty[24] = "", mc[48];
+        outs_of(j, p, outs, sizeof outs);
         json_str(j, json_get(j, p, "type"), ty, sizeof ty);
-        int mine = cid && cid[0] && (!strcmp(id, cid) || in_csv(outs, cid));
+        sendspin_multichannel_id(mc, sizeof mc);
+        int mine = is_me(id, outs, cid, mc);
         /* the player this Echo follows, or the group it plays in: kept though hidden (a sync group's leader may be a
          * protocol player), on_event watches its source for this Echo's queue */
         struct player *s = self[0] ? player_of(self) : NULL;
@@ -447,7 +497,7 @@ static void player_put(struct json *j, int p)
     csv(j, json_get(j, p, "group_members"), e->members, sizeof e->members);
     if (!e->members[0]) csv(j, json_get(j, p, "group_childs"), e->members, sizeof e->members);   /* before 2.4 */
     csv(j, json_get(j, p, "can_group_with"), e->can, sizeof e->can);
-    csv(j, json_get(j, p, "output_protocols"), e->outs, sizeof e->outs);
+    outs_of(j, p, e->outs, sizeof e->outs);
     e->vol = (int)json_int(j, json_get(j, p, "volume_level"), -1);
     e->gvol = (int)json_int(j, json_get(j, p, "group_volume"), -1);   /* (a leader's, a group player's: not its own) */
     e->muted = json_bool(j, json_get(j, p, "volume_muted"), 0);
@@ -488,9 +538,7 @@ static void player_gone(const char *id)    /* lk held */
 {
     for (int i = 0; i < npl; i++) if (!strcmp(pl[i].id, id)) {
         if (pl[i].told) ui("pl- %s", id);
-        if (!strcmp(id, self)) {                               /* this Echo gone from Music Assistant: no queue of its own */
-            self[0] = queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq);
-        }
+        if (!strcmp(id, self)) self_lost();                    /* this Echo gone from Music Assistant */
         memmove(&pl[i], &pl[i + 1], (size_t)(npl - i - 1) * sizeof pl[0]); npl--;
         return;
     }
@@ -577,14 +625,14 @@ static void queue_put(struct json *j, int q)               /* lk held */
 {
     char id[96] = "", st[16] = "", rp[8] = "", name[96] = "";
     if (json_type(j, q) != J_OBJ) {                         /* none: its leader plays from a source, or it is new */
-        if (queue[0]) fprintf(stderr, "mass: this Echo's queue: none\n");
+        if (queue[0]) LOGT(LOG_LIGHTS, "mass: this Echo's queue: none\n");
         queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq); return;
     }
     json_str(j, json_get(j, q, "queue_id"), id, sizeof id);
     json_str(j, json_get(j, q, "state"), st, sizeof st);
     json_str(j, json_get(j, q, "repeat_mode"), rp, sizeof rp);
     json_str(j, json_get(j, q, "display_name"), name, sizeof name); clean(name);
-    if (strcmp(queue, id)) fprintf(stderr, "mass: this Echo's queue: %s\n", id[0] ? id : "none");
+    if (strcmp(queue, id)) LOGT(LOG_LIGHTS, "mass: this Echo's queue: %s\n", id[0] ? id : "none");
     snprintf(queue, sizeof queue, "%s", id);
     char line[sizeof last_pq];
     snprintf(line, sizeof line, "pq %s\t%d\t%s\t%lld\t%lld\t%s", st, json_bool(j, json_get(j, q, "shuffle_enabled"), 0), rp[0] ? rp : "off",
@@ -813,7 +861,7 @@ static void session(unsigned seen)
     char why[300] = "";
     if (t ? ws_connect_tls(&w, h, p, "/ws", https_verify(-1), why, sizeof why) : ws_connect(&w, h, p, "/ws")) {
         wipe(tok, sizeof tok);
-        if (why[0]) log_private("mass: %s", why);                 /* (the household's own name, maybe) */
+        if (why[0]) { char w2[400]; log_private("mass: %-s", log_unnamed(w2, sizeof w2, why, h)); }     /* (the server's name, maybe the household's own: kept out) */
         pthread_mutex_lock(&lk);
         if (t && http_cert_refused(why)) set_state(4, "%s:%d: its certificate does not check out", h, p);
         else set_state(4, "%s:%d does not answer", h, p);
@@ -984,7 +1032,7 @@ static void *image_thread(void *arg)
     long long ping_at = 0;
     for (;;) {
         pthread_mutex_lock(&lk);
-        while (!iqn) {                                         /* (idle: the session's pings every third of quiet_s(),
+        while (!iqn && !self_due) {                            /* (idle: the session's pings every third of quiet_s(),
                                                                    see session(); and the end of held taps, which no
                                                                    answer may come to say) */
             long long now = mono_ms(), per = quiet_s() * 1000LL / 3;
@@ -998,6 +1046,7 @@ static void *image_thread(void *arg)
             ts.tv_sec += wait / 1000; ts.tv_nsec += (wait % 1000) * 1000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
             pthread_cond_timedwait(&iq_cv, &lk, &ts);
         }
+        if (self_due) { self_due = 0; pthread_mutex_unlock(&lk); ask_queue(); continue; }
         char key[12]; int size = iq[iqn - 1].size;              /* the newest first: what the UI shows now */
         snprintf(key, sizeof key, "%s", iq[iqn - 1].key); iqn--;
         struct imgkey e; memset(&e, 0, sizeof e); struct imgkey *f = img_slot(key, 0); if (f) e = *f;
@@ -1233,7 +1282,7 @@ int mass_set(const char *u, const char *t)
     pthread_mutex_lock(&wslk);
     if (wsopen) shutdown(w.fd, SHUT_RDWR);                     /* the session sees the new settings at once */
     pthread_mutex_unlock(&wslk);
-    log_private("mass: %s, %s", u && u[0] ? u : "server found by itself", token[0] ? "a token" : "no token");      /* (the address the owner entered) */
+    log_private("mass: %s, %-s", u && u[0] ? u : "server found by itself", token[0] ? "a token" : "no token");      /* (the address the owner entered) */
     return rc;
 }
 
@@ -1258,6 +1307,21 @@ void mass_stop(void)
     pthread_mutex_lock(&wslk);
     if (wsopen) shutdown(w.fd, SHUT_RDWR);
     pthread_mutex_unlock(&wslk);
+}
+
+/* sendspin.c: its client id read, or a multichannel group stored or taken away (its session's thread, no lock of its
+ * held): which player is this Echo's picked again, its queue asked for if that changed */
+void mass_self_changed(void)
+{
+    pthread_mutex_lock(&lk);
+    char was[96]; snprintf(was, sizeof was, "%s", self);
+    if (up) {
+        me_pick(1);
+        if (strcmp(was, self)) { players_tell(0); self_due = 1; pthread_cond_signal(&iq_cv); }   /* the queue asked for by
+                                                                   image_thread: a send to Music Assistant may wait, and
+                                                                   this is a Sendspin session's thread */
+    }
+    pthread_mutex_unlock(&lk);
 }
 
 void mass_start(void)

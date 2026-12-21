@@ -40,7 +40,8 @@ your own name in Home Assistant.
 ### The wake word and the button do nothing
 
 Most likely the Echo has no connection to Home Assistant. The ring then shows a short error animation. Look in the
-log ([Reading the log](Reading-the-log.md)) for these lines:
+log ([Reading the log](Reading-the-log.md)) for these lines. The first two are detail: switch on **Requests and
+wake words in detail** and **Network and links in detail** (System page, **What the log keeps**) and try again.
 
 | Log line | Means |
 |---|---|
@@ -49,7 +50,7 @@ log ([Reading the log](Reading-the-log.md)) for these lines:
 | `wake word: no Home Assistant link, nothing started` | No connection to Home Assistant. |
 | `wake word: a client is linked, no voice assistant running, nothing started` | Something is connected, but Home Assistant's voice assistant is not: no Assist pipeline picked, or the connection is another program's (ESPHome's dashboard reading the log). After Wi-Fi trouble it can also be Home Assistant itself: its connection came up, but setting up the voice assistant on it timed out. Reloading the Echo in Home Assistant brings it back: **Settings › Devices & services › ESPHome**, the ⋮ menu of the Echo's entry, **Reload**. |
 | `esphome: a client took nothing for 15 s, link closed`, or `esphome: a client takes too little (1 MB waits for it), link closed` | Home Assistant stopped taking what the Echo sent, or took it too slowly, mostly because of Wi-Fi. It connects again by itself. |
-| nothing after the last `client disconnected` | No connection to Home Assistant. |
+| nothing after the last `client disconnected` (detail: Network) | No connection to Home Assistant. |
 
 What to check:
 
@@ -118,6 +119,16 @@ at most every 30 minutes.
 
 To keep the address the same, give the Echo a reservation in your router, or a
 [fixed address](Network-and-Wi-Fi.md#a-fixed-address).
+
+### Unavailable after a restart, with an IPv6 address as host
+
+Before 2026-12-18 an Echo could come back from a restart as unavailable, with Home Assistant showing a long address
+with colons (an IPv6 address such as `fdde:…:fefd:1725`) as its host in **Settings › Devices & services › ESPHome**.
+The Echo announced itself on the network before it had its usual address, and Home Assistant kept the only other one
+it saw. The Echo does not answer there.
+
+Updates since then announce only the usual address. An Echo that is stuck like this gets its usual address back in
+Home Assistant by itself, within a few minutes of the update. To fix it at once, restart the Echo once more.
 
 ### The orange spinner does not stop
 

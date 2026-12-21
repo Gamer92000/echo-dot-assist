@@ -853,7 +853,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
             if (!k->won) sample(id, d, now);
             snprintf(late, sizeof late, ", %+lld ms%s", d, round_.decided ? ", after the decision" : "");
         }
-        fprintf(stderr, "arbitration: %02x%02x%02x%02x %s, score %d%s%s\n", id[0], id[1], id[2], id[3], k->won ? "answers" : "heard it",
+        LOGT(LOG_ARBITRATION, "arbitration: %02x%02x%02x%02x %s, score %d%s%s\n", id[0], id[1], id[2], id[3], k->won ? "answers" : "heard it",
                 k->score, k->prio ? " (in a conversation)" : "", late);
     } break;
     }
@@ -972,8 +972,8 @@ static void kiosk_packet(const char *t, long long now)
     kclaims[kclaim_next++ % NCLAIM] = c;
     if (ago(klogged, now, 1000)) { kunlogged++; return; }
     /* private: the phrase may be a model the owner named (a custom wake word); one line, one write (logread.h) */
-    if (kunlogged) log_private("arbitration: kiosk claim from %.16s: \"%s\", %.1f dB (%d more since the last one logged)", c.id, c.p, c.e / 10.0, kunlogged);
-    else log_private("arbitration: kiosk claim from %.16s: \"%s\", %.1f dB", c.id, c.p, c.e / 10.0);
+    if (kunlogged) LOGT_PRIVATE(LOG_ARBITRATION, "arbitration: kiosk claim from %.16s: \"%s\", %.1f dB (%d more since the last one logged)", c.id, c.p, c.e / 10.0, kunlogged);
+    else LOGT_PRIVATE(LOG_ARBITRATION, "arbitration: kiosk claim from %.16s: \"%s\", %.1f dB", c.id, c.p, c.e / 10.0);
     klogged = now; kunlogged = 0;
 }
 
@@ -1040,7 +1040,7 @@ static int kiosk_decide(void)
         struct kclaim *k = &kclaims[i];
         if (!k->at || llabs(k->at - round_.at) > kwindow || strcmp(k->p, kround.p)) continue;
         if (k->e > kround.e || (k->e == kround.e && strcmp(k->id, kid) < 0)) {
-            if (win) fprintf(stderr, "arbitration: %.16s heard it better (%.1f dB against our %.1f)\n", k->id, k->e / 10.0, kround.e / 10.0);
+            if (win) LOGT(LOG_ARBITRATION, "arbitration: %.16s heard it better (%.1f dB against our %.1f)\n", k->id, k->e / 10.0, kround.e / 10.0);
             win = 0;
         }
     }
@@ -1085,7 +1085,7 @@ static void *loop(void *arg)
             int ns, q, w = learned(now, &ns, &q);
             round_.dirty = 0; unsaved = 1;
             if (wauto && ns >= AUTO_LEARN && (w > wlogged + wlogged / 10 || w < wlogged - wlogged / 10)) {
-                fprintf(stderr, "arbitration: window learned: %d ms (95 %% of the last %d claims came within %d ms)\n", w, ns, q);
+                LOGT(LOG_ARBITRATION, "arbitration: window learned: %d ms (95 %% of the last %d claims came within %d ms)\n", w, ns, q);
                 wlogged = w;
             }
         }
@@ -1279,7 +1279,7 @@ long long arb_claim(const char *keyword, int score, int prio)
         else snprintf(why, sizeof why, ", waits up to %d ms for %d of %d (%s)", w, nw, nm, !wauto ? "set" : ns < AUTO_LEARN ? "learning" : "learned");
     } else snprintf(why, sizeof why, "%s", !arbitrate ? ", arbitration off" : ", no other Echo to ask");
     pthread_mutex_unlock(&lk);
-    fprintf(stderr, "arbitration: heard it, score %d%s%s\n", score, prio && !round_.kiosk ? " (in a conversation)" : "", why);
+    LOGT(LOG_ARBITRATION, "arbitration: heard it, score %d%s%s\n", score, prio && !round_.kiosk ? " (in a conversation)" : "", why);
     return due;
 }
 
@@ -1309,7 +1309,7 @@ int arb_decide(void)
     if (round_.kiosk) {
         win = kiosk_decide();
         pthread_mutex_unlock(&lk);
-        fprintf(stderr, "arbitration: %s\n", win ? "this Echo answers" : "another device answers");
+        LOGT(LOG_ARBITRATION, "arbitration: %s\n", win ? "this Echo answers" : "another device answers");
         return win;
     }
     win = !beaten(); round_.decided = 1; round_.won = win;
@@ -1317,7 +1317,7 @@ int arb_decide(void)
     const char *why = now >= round_.due ? "the window's end" : win ? "every other Echo's claim in" : "a better claim in";
     long long after = now - round_.at;
     pthread_mutex_unlock(&lk);
-    fprintf(stderr, "arbitration: %s (after %lld ms: %s)\n", win ? "this Echo answers" : "another Echo answers", after, why);
+    LOGT(LOG_ARBITRATION, "arbitration: %s (after %lld ms: %s)\n", win ? "this Echo answers" : "another Echo answers", after, why);
     return win;
 }
 

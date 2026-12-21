@@ -36,6 +36,7 @@
 #include "board.h"
 #include "json.h"
 #include "statefile.h"
+#include "logread.h"
 #include <ctype.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -657,7 +658,7 @@ static void *writer(void *arg)
         if (content || owned) {
             if (quit && held) owned = 0;    /* ending while the Echo's own shows: never written over */
             else if (hold_fn && hold_fn() && !quit) {    /* the Echo's own pattern, or muted: hands off, ledcontroller writes */
-                if (!held) fprintf(stderr, "light ring live: the Echo's own pattern shows, live waits\n");
+                if (!held) LOGT(LOG_LIGHTS, "light ring live: the Echo's own pattern shows, live waits\n");
                 held = 1; next = next < CHECK_MS ? next : CHECK_MS;
                 owned_now = 0;                  /* the ring is ledcontroller's meanwhile: SIGTERM leaves it alone */
             }
@@ -733,9 +734,9 @@ static void *writer(void *arg)
                         failed = 0;
                         snprintf(text, sizeof text, "%s", want);
                         if (frame_read(seen_back, sizeof seen_back)) seen_back[0] = 0;
-                        if (content && !owned) fprintf(stderr, "light ring live: on the ring (level %d)\n", lvl);
+                        if (content && !owned) LOGT(LOG_LIGHTS, "light ring live: on the ring (level %d)\n", lvl);
                         if (!content) {
-                            fprintf(stderr, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
+                            LOGT(LOG_LIGHTS, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
                             if (quit) { unlink(marker_path); marked = 0; }      /* a clean end: nothing left */
                         }
                         owned = content;

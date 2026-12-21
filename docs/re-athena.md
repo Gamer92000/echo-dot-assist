@@ -104,7 +104,9 @@ for the uninstall. Init loads the patched file at boot (the plat-and-mapping sha
   asked `system_server`'s `SchedulingPolicyService` for `SCHED_FIFO`, SELinux denied `setsched` on `u:r:su:s0`, and
   `AudioTrack` blocked ~633 ms ("did not receive expected priority boost on time") on every `s_open()`. Setting
   `SL_ANDROID_PERFORMANCE_NONE` in `audio_android.c` (and `slplay.c`) avoids `FAST` and drops first-callback latency to
-  4 ms cold / 13 ms warm (2026-11-29; `sepolicy.rules` also allows `system_server` `setsched` on `su`). Measured
+  4 ms cold / 13 ms warm (2026-11-29; `sepolicy.rules` also allows `system_server` `setsched` on `su`, for installs
+  from 2026-12-06; the fast track with it not measured).  athena's alone since 2026-12-19 (`board.sl_perf_none`):
+  everywhere, it moved the Echo Show 5's Sendspin timing off its measurement (issue #396). Measured
   acoustically with `tools/cold-lead.py` (2026-12-04, 4/8/15/30 s idle after TAS5805m deep sleep): 0 ms lead-in lost
   4/2/0/0 ms (`dmesg`: `tas5805m_mute` unmutes ~89 ms before `mtk_pcm_I2S0dl1_start`), and cold HAL open takes
   93-110 ms (`+ 85 ms = ~195 ms`, well under `earsup.c`'s 400 ms `D_MAX`), so `board.cold_lead_ms = -1` drops the
