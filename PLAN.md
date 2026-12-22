@@ -8020,13 +8020,19 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 
 ## Ganache port — 2026-12-22
 
-See `devices/ganache/README.md`.  The Echo Dot 4 with clock (B7W644), worked out from the 8349 firmware alone
+See `devices/ganache/README.md`.  The Echo Dot 4 with clock (B7W644), worked out from the 8349 firmware
 (`update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin`, sha256 `c8530e57…4683d`; its boot.img's FIT
-and its MP and DVT device trees, the kernel's IKCONFIG, the SquashFS rootfs): no ganache has run the port, and there
-is no install route for it yet — gamer-firebreak has no `ganache` device, so the layer the releases publish
-(`hassmic-ganache-overlay.zip`, `scripts/overlay.py`) is what that route will bake in.  TECHO5 Dot unlocks a B7W644
-over the same test pads (its `access` loader verified on three units, techo5-dot#112) but installs its own Linux
-(Alpine plus `echod`), a different stack from this port's Fire OS one.
+and its MP and DVT device trees, the kernel's IKCONFIG, the SquashFS rootfs).  On 2026-12-22 one unit (Fire OS
+6.5.7.5/8349, slot A) ran gamer-firebreak's route end to end with the layer: `unlock --device ganache --overlay
+hassmic-ganache-overlay.zip` wrote slot B's TWRP (Brownie's, with `recovery_product="brownie"`), backed up slot A,
+built the rooted image with `hassmic-ganache-overlay.zip` (`scripts/overlay.py`), wrote `system_a`, `boot_a` and
+`uboot_a`, and restarted into rooted Fire OS.  The overlay was mounted on `/system`, hassmic ran from
+`/system/hassmic/hassmic` in `u:r:hassmic:s0` with its ports listening, Home Assistant connected, and the wake word
+"Alexa" and a full voice turn (transcription, reply, TTS) worked; after a full reboot the overlay was still mounted,
+hassmic was running and Home Assistant reconnected.  **The clock display is lost for now**: it no longer shows the
+time after the install, and why is not yet known.  `stock` and the other five builds (6562, 8149, 8338, 8344, 8888)
+have not run.  TECHO5 Dot unlocks a B7W644 over the same test pads (its `access` loader verified on three units,
+techo5-dot#112) but installs its own Linux (Alpine plus `echod`), a different stack from this port's Fire OS one.
 
 What the firmware shows: brownie's platform with the clock display added.  MT8512, kernel 4.9.77+ (its own IKCONFIG:
 brownie's but the three build changes — LOCALVERSION "+", no stack protector, no trusted keys — with OVERLAY_FS and
@@ -8035,9 +8041,9 @@ UBIFS on, confirmed on ganache's own boot.img), the MT7663 behind btmtksdio v0.0
 (`devices/ganache/probe.md5`); the same NAND/UBI boot chain as brownie's (`INSTALL=cannoli-ubi`).  The clock is a
 second LED chip beside the ring's (the MP tree's lp5036@30 "ti,lp5036-frame", or is31fl3246@30 / aw21036@34 by
 board), which stock's `displayd` drives whole frames to (`led_display_config.json` gives each driver's frame and
-brightness paths): hassmic does not drive it and `LED_FRAME` does not match it.  Whether `displayd` keeps running
-behind `lockdown.sh` and `alexa-off.sh` (it is in neither's service lists) and whether stopping `sntpd`/`time_update`
-leaves it with a time are to check on a unit.  Every service of device.conf is in ganache's init files.
+brightness paths): hassmic does not drive it and `LED_FRAME` does not match it.  On the unit that ran the port the
+clock display no longer shows the time (lost for now; whether `displayd` stopped or stopping `sntpd`/`time_update`
+left it without a time is not yet known).  Every service of device.conf is in ganache's init files.
 
 - [x] **Builds.**  `make DEVICE=ganache`, and with `STUBS=1` every binary again.  The Wi-Fi motion's module
       (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way) built against ganache's own kernel: the driver's three symbols
@@ -8060,13 +8066,15 @@ leaves it with a time are to check on a unit.  Every service of device.conf is i
 - [x] **The clock, left to stock.**  No hassmic code: `displayd` keeps the chip (above).  board.c's `ring_led_chips`
       and device.conf's `LED_FRAME` match the ring's chip only, whichever of the three it is; the clock's frame paths
       (`lp5036`'s `0-0030/frame`, the others' `:frame_0`) are not matched.
+- [x] **The route and the layer on a unit.**  gamer-firebreak's `ganache` device (brownie route; Brownie's TWRP as
+      stand-in recovery with `recovery_product="brownie"`, `ganache-mt8512-nand-pvt-recovery`) ran `unlock --device
+      ganache --overlay hassmic-ganache-overlay.zip` end to end on one ganache on 2026-12-22 (Fire OS 6.5.7.5/8349,
+      slot A): rooted Fire OS, overlay mounted on `/system`, hassmic in `u:r:hassmic:s0`, Home Assistant connected,
+      wake word "Alexa" and a full voice turn working, and the same after a full reboot.  `stock` and the other five
+      builds have not run.
 - [ ] **Measured on a ganache.**  The volume curve (`board_vol_brownie` stands in: the audio path is byte-identical;
       this section is the convention's entry until it is measured on one), the music latency (brownie's 47 stands
-      in), the call channels and mSBC (cannoli's taken), Wi-Fi motion loaded, voice (the wake word, echo
-      cancellation in a room, a reply), the buttons and the mute switch in use, the live ring on the driver fitted,
-      the clock behind the lockdown, the speaker gain's ceiling, push updates, adb over Wi-Fi, the rollback, Amazon
-      downloads, guided setup.  And the route itself: gamer-firebreak's `ganache` device (the brownie route is the
-      model: platform, boot chain and partition sizes brownie's; TECHO5's verified `access` loader shows the
-      preloader window is the same), its tables derived from ganache's own images — the U-Boot FIT's RSA key, the
-      `-recovery` configuration's name, `ramdisk_rc`, `fstab`, the `access` loader's `partition-size` output — and
-      marked untested until a unit says otherwise; whether brownie's TWRP assets fit ganache's `boot.img`.
+      in), the call channels and mSBC (cannoli's taken), Wi-Fi motion loaded, echo cancellation in a room, the
+      buttons and the mute switch in use, the live ring on the driver fitted, the clock display (lost for now: it
+      no longer shows the time after the install, why is not yet known), the speaker gain's ceiling, push updates,
+      adb over Wi-Fi, the rollback, Amazon downloads, guided setup, `stock` and the other five builds.

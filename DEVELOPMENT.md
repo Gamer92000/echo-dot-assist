@@ -285,7 +285,8 @@ Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Ec
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
 The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, the
-Echo 4, `laser`, and the Echo Dot 4 with clock, `ganache`, whose route in gamer-firebreak is to come) have a
+Echo 4, `laser`, and the Echo Dot 4 with clock, `ganache`, whose route in gamer-firebreak ran on one unit on
+2026-12-22) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
 the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
 [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the

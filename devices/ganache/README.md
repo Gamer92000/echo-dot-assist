@@ -1,16 +1,19 @@
 # Echo Dot 4th gen with clock, 2020 (`ganache`)
 
 Model B7W644, MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349), `ro.product.device` = `ganache`
-(`ro.product.model` `AEOGN`, `ro.product.name` `ganache_mt8512_nand`). **This port builds and has not run on a
-ganache yet**: everything below is worked out from the 8349 firmware (`update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin`,
-sha256 `c8530e57…4683d`, `device.conf`), with brownie's runs behind it: ganache is the Echo Dot 4's platform with
-the clock display added, and the audio libraries are byte for byte brownie's (`probe.md5`; only `PuffinApp` differs).
-**gamer-firebreak has no ganache route yet** (`firebreak/devices/ganache.py` and its assets are to come), so there is
-no install command on this page yet either; the layer this port's releases publish,
-`hassmic-ganache-overlay.zip`, is what that route will bake in. The hardware is not locked away, though:
+(`ro.product.model` `AEOGN`, `ro.product.name` `ganache_mt8512_nand`). **This port runs on a ganache**: on
+2026-12-22 one unit (Fire OS 6.5.7.5, build 8349, slot A) was unlocked and rooted with gamer-firebreak's
+`unlock --device ganache --overlay hassmic-ganache-overlay.zip`, and the port came up from the layer, reached Home
+Assistant, and answered "Alexa" by voice. **The clock display is lost for now**: it no longer shows the time after
+the install, and why is not yet known. The rest of this page is what was read from the 8349 firmware
+(`update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin`, sha256 `c8530e57…4683d`, `device.conf`),
+with brownie's runs behind it: ganache is the Echo Dot 4's platform with the clock display added, and the audio
+libraries are byte for byte brownie's (`probe.md5`; only `PuffinApp` differs). gamer-firebreak's ganache route uses
+Brownie's TWRP as a stand-in recovery (no Ganache TWRP is published), and the layer this port's releases publish,
+`hassmic-ganache-overlay.zip`, is what that route bakes in. The hardware is not locked away, though:
 [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) unlocks a B7W644 over the same test pads with its own
 loaders and installs its own Linux (Alpine plus `echod`) — a different stack from this port's Fire OS one, and its
-`access` loader is verified on three units (techo5-dot#112), but nothing of its chain is gamer-firebreak's.
+`access` loader is verified on three units (techo5-dot#112).
 
 - **Platform**: the [Echo Dot 4's](../brownie/README.md) throughout — the [Echo 4's](../laser/README.md) MT8512 with
   kernel 4.9.77+ and an MT7663 for Wi-Fi and Bluetooth, `libmixerAPI.so` and `libpryon.so` byte for byte brownie's —
@@ -24,12 +27,12 @@ loaders and installs its own Linux (Alpine plus `echod`) — a different stack f
 - **Light ring**: 12 RGB LEDs on one of three drivers (TI LP5036, ISSI IS31FL3246 or Awinic AW21036), whichever the
   board was built with; the port finds it, as stock does.
 - **The clock**: a second LED chip beside the ring's — `lp5036@30`, `ti,lp5036-frame` on the MP tree (the tree's
-  `ringled0`/`display0` aliases), or `is31fl3246@30` / `aw21036@34` by board. Stock's `displayd` writes whole frames
-  to it (`/system/etc/led_display_config.json` gives each driver's frame and brightness paths) and it shows the time,
-  alarms and marquee text. **hassmic does not drive it**: it stays stock's, and the live ring's colour files
-  (`device.conf` `LED_FRAME`) do not match it. Open, to check on a unit: that `displayd` keeps running behind
-  `lockdown.sh` and `alexa-off.sh` (it is in neither's service lists), and that stopping `sntpd`/`time_update` (which
-  the lockdown does stop) leaves the clock with a time — Home Assistant's clock should carry it, as on every model.
+  `ringled0`/`display0` aliases), or `is31fl3246@30` / `aw21036@34` by board. In stock, `displayd` writes whole
+  frames to it (`/system/etc/led_display_config.json` gives each driver's frame and brightness paths) and it shows
+  the time, alarms and marquee text. **hassmic does not drive it**, and **the clock display is lost for now**: on
+  the unit that ran the port it no longer shows the time after the install, and why is not yet known (whether
+  `displayd` stopped, or stopping `sntpd`/`time_update` left it without a time). The live ring's colour files
+  (`device.conf` `LED_FRAME`) do not match it.
 - **Sensors**: a TSL2572 light sensor, as the Dot 4's (`tsl25723@39` on the DSP's I2C).
 - **USB**: no connector; it comes out on test pads inside the case. TECHO5's ganache documentation wires them as GND
   on `TM92`, D− on `TM49`, D+ on `TM48`, and `TM91` beside them carries 12 V: tape over it, never connect +5 V. The
@@ -38,15 +41,18 @@ loaders and installs its own Linux (Alpine plus `echod`) — a different stack f
 
 ## Read this first
 
-- **Nothing here has run on a ganache.** No flash, no NAND backup, no measurement on the hardware: the volume curve
-  and the music latency are brownie's, on a byte-identical audio path, until measured on a ganache unit (`board.c`,
-  PLAN.md "Ganache port").
-- **There is no install route in this project's tooling yet.** The layer is published with the releases
-  (`hassmic-ganache-overlay.zip`, packed by `scripts/overlay.py` from this port's bundle), but `firebreak unlock
-  --device ganache` does not exist until gamer-firebreak gains the device: its `brownie` route is the model (the
-  platform, the boot chain and the partition sizes are brownie's, and TECHO5's verified `access` loader shows the
-  preloader window is the same), with the tables derived from ganache's own payload and marked untested until a unit
-  says otherwise.
+- **One ganache has run the port** (2026-12-22, Fire OS 6.5.7.5/8349, slot A): unlocked and rooted with
+  gamer-firebreak's `unlock --device ganache --overlay hassmic-ganache-overlay.zip`; the overlay is mounted on
+  `/system`, hassmic runs from `/system/hassmic` in SELinux domain `u:r:hassmic:s0`, Home Assistant is connected, and
+  the wake word "Alexa" and a full voice turn (transcription, reply, TTS) worked. The clock display is lost for now
+  (above). `stock` has not run on a ganache, and the other five builds (6562, 8149, 8338, 8344, 8888) have not
+  either; the volume curve and the music latency are still brownie's, on a byte-identical audio path, until measured
+  on a ganache (`board.c`, PLAN.md "Ganache port").
+- **The install route is gamer-firebreak's `ganache` device**: `firebreak unlock --device ganache --overlay
+  hassmic-ganache-overlay.zip`, from a checkout of gamer-firebreak (the PyPI release does not have ganache yet). It
+  uses Brownie's TWRP as a stand-in recovery (no Ganache TWRP is published) and sets `recovery_product="brownie"`,
+  because that TWRP reports `ro.product.device=brownie`; it ran end to end on the unit above. See gamer-firebreak's
+  `docs/ganache.md`.
 - **`TM91`, one of the test pads, carries 12 V** (TECHO5's documentation). Tape over it before soldering anything.
 - **Never connect +5 V to the test pads.** The Echo keeps running on its own power adapter; the USB wires carry data
   and ground only.
@@ -81,13 +87,23 @@ Read from the firmware, as brownie's was before a Dot 4 confirmed it (the two de
   `nicRxGetRcpiValueFromRxv` as laser's and brownie's drivers).
 - The light ring live: each LED's colour file of whichever of the three drivers is there, at stock's brightness for
   that driver (`led_mute_ring_config.json` has a table per driver).
-- The clock: stock's, beside the port (above).
-- Open, on a unit: voice (the wake word, echo cancellation in a room, a reply); the buttons and the mute switch in
-  use; the live ring; the clock behind the lockdown; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback;
-  phone calls and Bluetooth audio; the volume curve and the music latency (brownie's stand in); the speaker gain's
-  ceiling; guided setup.
+- The clock: stock's, beside the port (above), lost for now.
+- Open, on a unit: the clock display (why it is lost); the buttons and the mute switch in use; the live ring; Wi-Fi
+  motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio; the volume curve and the
+  music latency (brownie's stand in); the speaker gain's ceiling; guided setup; `stock` and the other five builds.
 
-## What has been checked, without a ganache
+## What has run on a unit
+
+On 2026-12-22, one ganache (Fire OS 6.5.7.5, `NS6575`/8349, slot A) ran gamer-firebreak's route end to end with this
+port's layer: `unlock --device ganache --overlay hassmic-ganache-overlay.zip` wrote slot B's TWRP (Brownie's, with
+`recovery_product="brownie"`), backed up slot A, built the rooted image with the layer, wrote `system_a`, `boot_a`
+and `uboot_a`, and restarted into rooted Fire OS. The overlay was mounted on `/system`, `/system/hassmic` and
+`/init.hassmic.rc` were in place, and hassmic ran from `/system/hassmic/hassmic` in SELinux domain
+`u:r:hassmic:s0` with its ports listening and Home Assistant connected. The wake word "Alexa" and a full voice turn
+(transcription, reply, TTS) worked. After a full reboot the overlay was still mounted, hassmic was running and Home
+Assistant reconnected. The clock display no longer showed the time after the install (lost for now, above).
+
+## What was checked from the firmware
 
 - The firmware: the OTA's sha256, its images unpacked (the FIT's kernel, its MP and DVT device trees, the IKCONFIG,
   the SquashFS rootfs), the identity (`NS6575`, `AEOGN`, `ganache_mt8512_nand`, SDK 25, Android 7.1.2), the stock
@@ -101,23 +117,21 @@ Read from the firmware, as brownie's was before a Dot 4 confirmed it (the two de
 - The build: `make DEVICE=ganache STUBS=1` and the firmware build, the layer packed by `scripts/overlay.py`
   (`tests/overlay_test.py` holds its invariants for a ganache bundle).
 
-## Reference: what a route will have to settle
+## Reference: the ganache route
 
-From the firmware and from TECHO5's ganache work, for gamer-firebreak's `ganache` device (the brownie route is the
-model):
+gamer-firebreak's `ganache` device follows the brownie route (its `docs/ganache.md` is the guide):
 
 - The platform, the boot chain and the partition sizes are brownie's (`ganache-partitions.csv` in gamer-firebreak
-  already carries the twelve partitions' hashes per build, 6562 to 8888); the `boot` volume is `0xC1C000`, `uboot`
+  carries the twelve partitions' hashes per build, 6562 to 8888); the `boot` volume is `0xC1C000`, `uboot`
   `0xF8000`, `system` `0x7728000`, `misc` `0x3E000`, as brownie's.
 - TECHO5's verified loaders for ganache: an `access` loader resealed over the stock U-Boot payload (sha256
   `a9737d…8347`, image 970,752 bytes) run from the preloader window, and a `techo5b` loader written to `uboot_b`
   that forces the recovery configuration at every boot. The brownie-style route keeps `uboot_b` stock and loads a
-  `recovery-b` loader in RAM instead; which of the two a route takes is to be decided there, the brownie model
-  keeping the Echo's own bootloader untouched.
-- To read out of ganache's own images before writing any table: the U-Boot FIT's RSA key (`brhgptlk_0`'s signature
-  node), the `-recovery` configuration's name in `boot.img`'s FIT, `ramdisk_rc`, `fstab`, and the `access` loader's
-  `partition-size` output for the boot limit. No TWRP ganache exists; whether brownie's TWRP assets fit ganache's
-  `boot.img` is to be checked on a unit.
+  `recovery-b` loader in RAM instead; on the unit it ran with the `access`, `select-a`, `recovery-b` and `root-a`
+  loaders.
+- The route uses Brownie's TWRP as a stand-in recovery (no Ganache TWRP is published); it booted on the unit's
+  `boot.img` with the `ganache-mt8512-nand-pvt-recovery` configuration. The volume-up button hook in `root-a` has not
+  been tried on a ganache yet.
 
 The pinned firmware is `update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin`; unpacked, it sits
 under `firmware/ganache/` (git-ignored, never in the repository): `devices/README.md` and the Dot 5's page say how.

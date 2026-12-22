@@ -2,16 +2,18 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-22 — Echo Dot 4 with clock: a port, built but not run yet
+## 2026-12-22 — Echo Dot 4 with clock: the port runs on a unit, the clock display is lost for now
 
-- **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port**, worked out from its firmware (Fire OS 8349):
-  the Echo Dot 4's insides, plus a clock display this port leaves to stock's `displayd`, and the Echo Dot 5's storage
-  and boot chain, so it is meant to be rooted the Dot 5's way, with gamer-firebreak and this port's layer,
-  `hassmic-ganache-overlay.zip`, published in every release from now on
-  ([its page](devices/ganache/README.md)). **No Echo with a clock has run the port yet**, and there is no install
-  route yet: gamer-firebreak has no ganache device, and the layer is what that route will bake in. TECHO5 Dot
-  unlocks a B7W644 over the same test pads, but installs its own Linux. The volume curve and the music delay are the
-  Dot 4's, on the same audio path, until measured on one.
+- **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port and it runs on one unit**: gamer-firebreak's
+  `unlock --device ganache --overlay hassmic-ganache-overlay.zip` rooted one ganache on Fire OS 6.5.7.5 (8349, slot
+  A), the layer mounted on `/system`, hassmic ran from `/system/hassmic` in `u:r:hassmic:s0`, Home Assistant
+  connected, and the wake word "Alexa" and a full voice turn (transcription, reply, TTS) worked; the same after a
+  full reboot ([its page](devices/ganache/README.md)). The port is the Echo Dot 4's insides plus the Echo Dot 5's
+  storage and boot chain, and the layer `hassmic-ganache-overlay.zip` is published in every release. **The clock
+  display is lost for now**: it no longer shows the time after the install, and why is not yet known; hassmic does
+  not drive it, stock's `displayd` kept it. `stock` and the other five builds have not run yet, and there is no
+  guided setup. The volume curve and the music delay are the Dot 4's, on the same audio path, until measured on a
+  ganache.
 
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 

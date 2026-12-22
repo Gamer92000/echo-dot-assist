@@ -116,7 +116,7 @@ $(error PLUGINS_PUB2 "$(PLUGINS_PUB2)": $(call key_why,$(PLUGINS_PUB2_BAD)) (key
 endif
 endif
 # The models whose bundle is baked into a firmware image by an offline builder (cannoli-os-builder, laser-os-builder, and
-# firebreak's layer: cannoli, brownie, laser, and ganache, whose route in gamer-firebreak is to come).
+# firebreak's layer: cannoli, brownie, laser, and ganache, whose route in gamer-firebreak ran on one unit on 2026-12-22).
 SOURCE_ID := cannoli brownie laser ganache
 ifneq ($(filter $(DEVICE),$(SOURCE_ID)),)
 # BUILD from the sources themselves (tools/source-id.py), not git describe: two builds of one dirty tree must differ, since

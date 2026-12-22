@@ -3,10 +3,12 @@
  * trees, the kernel's IKCONFIG, init's files and the HALs).  Brownie's platform throughout (laser's MT8512 with
  * cannoli's storage; libmixerAPI.so, libpryon.so and libasp.so byte for byte brownie's, devices/ganache/probe.md5),
  * with the clock display's chip added: i2c 0's lp5036@30, "ti,lp5036-frame" (the MP tree's ringled0/display0 aliases),
- * which displayd drives and hassmic does not (devices/ganache/README.md, "The clock").  Build-only so far: no ganache
- * has run the port, so every path below is the firmware's word — brownie's was read on one Dot 4, and ganache's
- * device tree carries the same nodes (gpio-keys, gpio-privacy, tsl25723@39 on i2c-ipi, tas5805m@2c and max98396@3d,
- * the three ring drivers), what says "not run" or "until measured" is the firmware's word or brownie's. */
+ * which displayd drives and hassmic does not (devices/ganache/README.md, "The clock"); the clock display is lost for
+ * now (it no longer shows the time after the install, why is not yet known).  One ganache has run the port (2026-12-22,
+ * Fire OS 6.5.7.5/8349): the layer mounted, hassmic in u:r:hassmic:s0, Home Assistant connected, wake word and voice
+ * turn working.  Paths still marked "not run" or "until measured" are the firmware's word or brownie's: brownie's
+ * was read on one Dot 4, and ganache's device tree carries the same nodes (gpio-keys, gpio-privacy, tsl25723@39 on
+ * i2c-ipi, tas5805m@2c and max98396@3d, the three ring drivers). */
 #include "board.h"
 #include <stddef.h>
 
