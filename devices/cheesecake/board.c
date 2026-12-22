@@ -4,7 +4,7 @@
 const struct board board = {
     .displayd = 1,
     .model = "Amazon Echo (AEOCZ, cheesecake)",
-    .project = "hassmic.amazon-echo-cheesecake",
+    .project = "hassmic.echo-aeocz",
     .product = "Amazon Echo AEOCZ (hassmic)",
     .default_name = "Echo AEOCZ",
     .codename = "cheesecake",
