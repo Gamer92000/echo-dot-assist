@@ -58,6 +58,9 @@ ROLLBACK=${ROLLBACK:-$B/rollback}
 [ "$INSTALL" = cheesecake-ubi ] && [ "$ROLLBACK" = "$B/rollback" ] || fail "unexpected Cheesecake rollback mode or path"
 [ ! -L "$ROLLBACK" ] || fail "$ROLLBACK is a symlink"
 mkdir -p "$ROLLBACK" && chown 0:0 "$ROLLBACK" && chmod 700 "$ROLLBACK" || fail "cannot secure rollback state"
+if [ -f /system/hassmic/display-map.sh ]; then
+    sh /system/hassmic/display-map.sh /system/hassmic/LEDSegmentConfig.json || say "display map mount failed; stock map remains"
+fi
 chown puffin:aipc "$STATE" && chmod 700 "$STATE" || fail "cannot secure Hassmic state"
 links=$(find "$STATE" -type l -prune -o -type f -exec sh -c 'set -- $(ls -ld "$1" 2>/dev/null); [ "$2" = 1 ] || echo unsafe' sh {} \;) || fail "cannot inspect Hassmic state"
 [ -z "$links" ] || fail "refusing state ownership change because a regular file has multiple hard links"

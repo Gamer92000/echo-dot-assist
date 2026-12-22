@@ -872,14 +872,14 @@ static void send_light_entities(void)
           pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 1); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
           pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
         { PB(b, 160); pb_str(&b, 1, "display_text_timeout"); pb_fixed32(&b, 2, KEY_DISPLAY_TEXT_TIMEOUT); pb_str(&b, 3, "Display text timeout");
-          pb_str(&b, 5, "mdi:timer-outline"); pb_float(&b, 6, 1); pb_float(&b, 7, 300); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
+          pb_str(&b, 5, "mdi:timer-outline"); pb_float(&b, 6, 0); pb_float(&b, 7, 300); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
           pb_str(&b, 11, "s"); pb_uint(&b, 12, 1); send_msg(LIST_NUMBER, &b); }
         { PB(b, 160); pb_str(&b, 1, "matrix_display_text"); pb_fixed32(&b, 2, KEY_DISPLAY_RENDER_TEXT); pb_str(&b, 3, "Matrix text");
           pb_str(&b, 5, "mdi:led-matrix"); pb_uint(&b, 9, 255); send_msg(LIST_TEXT, &b); }
         { PB(b, 192);
           { PB(arg, 64); pb_str(&arg, 1, "text"); pb_uint(&arg, 2, SVC_STRING); pb_msg(&b, 3, &arg); }
           pb_str(&b, 1, "matrix_display_text"); pb_fixed32(&b, 2, KEY_DISPLAY_RENDER_TEXT);
-          pb_str(&b, 5, "Render UTF-8 text on the matrix display for the configured timeout"); send_msg(LIST_SERVICE, &b); }
+          pb_str(&b, 5, "Render UTF-8 text on the matrix display for the configured timeout (0 lets DisplayD calculate it)"); send_msg(LIST_SERVICE, &b); }
     }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
@@ -1328,7 +1328,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         char e[100]; settings_set(name, on ? "on" : "off", e, sizeof e); return;
     }
     else if (type == NUMBER_COMMAND && (key == KEY_DISPLAY_LEVEL || key == KEY_DISPLAY_TEXT_TIMEOUT) && listed(key)) {
-        char v[8], e[100]; int lo = 1, hi = key == KEY_DISPLAY_LEVEL ? 100 : 300;
+        char v[8], e[100]; int lo = key == KEY_DISPLAY_TEXT_TIMEOUT ? 0 : 1, hi = key == KEY_DISPLAY_LEVEL ? 100 : 300;
         int n = (int)lroundf(num); snprintf(v, sizeof v, "%d", n < lo ? lo : n > hi ? hi : n);
         settings_set(key == KEY_DISPLAY_LEVEL ? "display_brightness" : "display_text_timeout", v, e, sizeof e); return;
     }
@@ -1375,7 +1375,7 @@ static void on_text(const unsigned char *p, const unsigned char *end)
     }
     if (key != KEY_DISPLAY_RENDER_TEXT || !listed(key)) return;
     if (!seen || bad || display_text_set(text))
-        fprintf(stderr, "display: text request refused (UTF-8 text up to 255 bytes; timeout 1..300 seconds)\n");
+        fprintf(stderr, "display: text request refused (UTF-8 text up to 255 bytes; timeout 0..300 seconds)\n");
 }
 
 /* The action light_ring_leds: "#rrggbb" (or without "#") per LED from the fill's start, anything else dark.  The light
@@ -2487,7 +2487,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         if (key == KEY_DISPLAY_RENDER_TEXT && listed(key)) {
             if (argn != 1 || !isstr[0] || badarg[0] || display_text_set(args[0]))
-                fprintf(stderr, "display: text request refused (UTF-8 text up to 255 bytes; timeout 1..300 seconds)\n");
+                fprintf(stderr, "display: text request refused (UTF-8 text up to 255 bytes; timeout 0..300 seconds)\n");
             break;
         }
         free(lines);

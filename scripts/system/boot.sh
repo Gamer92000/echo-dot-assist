@@ -33,6 +33,7 @@ if [ "$INSTALL" = cheesecake-ubi ] && [ -L "$OTA/factory" ]; then
     esac
 fi
 D=$FACTORY
+MAP_DIR=$FACTORY
 CURRENT=$OTA/current
 if [ "$INSTALL" = cheesecake-ubi ]; then
     c=$(readlink "$OTA/current" 2>/dev/null); name=${c#"$OTA"/v}
@@ -50,8 +51,12 @@ if [ -n "$CURRENT" ] && [ -f "$CURRENT/main.sh" ] && [ -L "$CURRENT" ]; then
         [ "$1" = satellite ] && echo "$at == update $(cat "$CURRENT/VERSION" 2>/dev/null) failed to start $tries times: running the factory copy" >> $BASE/boot.log
     else
         D=$CURRENT
+        MAP_DIR=$c
         [ "$1" = satellite ] && echo $((tries + 1)) > $OTA/tries       # main.sh resets it once hassmic has run for a minute
     fi
+fi
+if [ "$INSTALL" = cheesecake-ubi ] && [ "$1" = satellite ] && [ -f "$SYS/display-map.sh" ]; then
+    sh "$SYS/display-map.sh" "$MAP_DIR/LEDSegmentConfig.json" || echo "display map mount failed; see boot.log" >> "$BASE/boot.log"
 fi
 export HASSMIC_DIR=$D HASSMIC_SYS=$SYS
 exec sh $D/main.sh "$@"

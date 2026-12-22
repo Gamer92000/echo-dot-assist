@@ -239,7 +239,7 @@ const HELP = {
   display_on: { ha: true, help: 'Turns Cheesecake’s matrix display on or off through DisplayD. This is separate from the clock and text content: when off, DisplayD may keep a rendered item until the display is enabled again.' },
   display_adaptive_brightness: { ha: true, help: 'Follows the room light using DisplayD’s stock adaptive brightness. Turn it off to use the manual display brightness slider.' },
   display_brightness: { ha: true, help: 'The manual display brightness level, from 1 to 100. It is used when adaptive brightness is off.' },
-  display_text_timeout: { ha: true, help: 'How long a text sent from this page or Home Assistant stays on the matrix, from 1 to 300 seconds. DisplayD returns to its normal content after the timeout.' },
+  display_text_timeout: { ha: true, help: 'How long text sent from this page or Home Assistant stays on the matrix. Choose 1–300 seconds, or 0 to let DisplayD calculate a duration from the text width.' },
   display_clock_24h: { ha: true, help: 'Shows the native clock in 24-hour format instead of 12-hour format.' },
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },

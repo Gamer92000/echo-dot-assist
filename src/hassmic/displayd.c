@@ -155,7 +155,7 @@ int displayd_adaptive(int set)
 int displayd_render(const char *text, int timeout_seconds)
 {
     char symbols[256]; size_t n;
-    if (!displayd_start() || !displayd_text_valid(text, &n) || timeout_seconds < 1 || timeout_seconds > 300) return -1;
+    if (!displayd_start() || !displayd_text_valid(text, &n) || timeout_seconds < 0 || timeout_seconds > 300) return -1;
     displayd_text_symbols(symbols, text); n = strlen(symbols);
 #if defined(__ANDROID__) && defined(HASSMIC_DISPLAYD)
     return displayd_native_render(symbols, timeout_seconds * 1000) ? 0 : -1;
@@ -166,6 +166,14 @@ int displayd_render(const char *text, int timeout_seconds)
     { char v[520]; snprintf(v, sizeof v, "%d %s", timeout_seconds, hex); fake_call("render", v); }
     free(hex); return 0;
 #endif
+}
+
+int displayd_media_title(const char *artist, const char *title)
+{
+    char text[256]; int n;
+    if (!title || !*title) return 0;
+    n = artist && *artist ? snprintf(text, sizeof text, "%s - %s", artist, title) : snprintf(text, sizeof text, "%s", title);
+    return n < 0 || n >= (int)sizeof text ? -1 : displayd_render(text, 0);
 }
 
 int displayd_timer_set(long long left_ms)

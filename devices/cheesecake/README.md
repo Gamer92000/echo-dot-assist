@@ -9,6 +9,9 @@ The rooted 8349 system image supplies the ARM32 libraries, mixer/Pryon assets, s
 `device.conf` selects `INSTALL=cheesecake-ubi` because the system image is immutable SquashFS.
 The generic ext4 installer refuses this mode; the normal release workflow builds a signed bundle and a Firebreak layer from it.
 The layer places runtime files under `/system/hassmic`, imports `init.hassmic.rc`, and pins the stock base to 8349 from `FIRMWARE_FILE`.
+`devices/cheesecake/LEDSegmentConfig.json` is an optional profile asset; when present, the bundle validates its JSON syntax and the overlay installs it at `/system/hassmic/LEDSegmentConfig.json`.
+The boot helper mounts the active bundle's file over `/system/etc/LEDSegmentConfig.json` and restarts DisplayD; when the active bundle omits the file, it unmounts the override and stock's map is used.
+The optional source file is not generated in this repository, so edit or replace it directly to update the map.
 
 For a device that must start from stock 8349, use Firebreak's restore command first, then unlock with the release's `hassmic-cheesecake-overlay.zip`:
 

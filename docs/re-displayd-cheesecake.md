@@ -803,8 +803,11 @@ Hassmic settings expose `display_on`, `display_adaptive_brightness`, `display_br
 The 24-hour clock toggle defaults to 12-hour mode, persists in Hassmic settings, and publishes `TimeFormatChanged("24_HOURS")` or `TimeFormatChanged("12_HOURS")`; Hassmic applies the selected value at startup and when the display is enabled.
 ESPHome exposes a `matrix_display_text` text entity for direct Home Assistant entry and retains the `matrix_display_text(text)` action for automations.
 The signed web endpoint is `POST /api/display/text` with JSON `{"text":"…"}`; all three paths use the configurable `display_text_timeout` setting.
-Text is UTF-8 validated and limited to 255 bytes, and timeouts are limited to 1–300 seconds.
-The submitted APLT document uses DisplayD's `idleTimeout` in milliseconds and leaves the existing native content arbitration in place.
+Text is UTF-8 validated and limited to 255 bytes, and timeouts are limited to 0–300 seconds.
+A timeout of 0 omits APLT's `idleTimeout`, so DisplayD calculates the duration from the mapped text width; explicit timeouts use `idleTimeout` in milliseconds.
+Explicit text and Sendspin title renders leave DisplayD's native content arbitration in place.
+Sendspin requests metadata on the matrix model and shows `$ARTIST - $TITLE` on playback start and when either value changes; it replaces the marquee with `⏸` for two seconds when playback pauses or stops.
+A future Home Assistant media player add-on can use the same `displayd_media_title` renderer.
 Unicode code points are accepted as input, but the stock matrix font has a finite glyph set, so unsupported characters may not render as supplied.
 The display power control is a cached desired state because the adapter does not yet subscribe to an authoritative current-state property.
 The registered `displayd` host test covers settings, signed web requests, UTF-8 validation, and ESPHome entity/service framing with a fake native adapter.

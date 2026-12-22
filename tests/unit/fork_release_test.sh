@@ -138,6 +138,32 @@ DEVICE=donut sh scripts/bundle.sh $Q/f.key 1 > /dev/null &&
     cmp -s $Q/u/release.pub $Q/f.pub
 ok_ $? "bundle.sh: the fork's key in it as release.pub"
 
+# Cheesecake's display map is an optional profile asset: present in its bundle and layer when there, absent when not.
+rm devices && cp -a "$ROOT/devices" devices
+if [ -f devices/cheesecake/LEDSegmentConfig.json ]; then mv devices/cheesecake/LEDSegmentConfig.json "$Q/stock-map.json"; fi
+mkdir -p $Q/cheese
+for f in hassmic runas plugrun otatool; do printf '%s\n' "$f" > "$Q/cheese/$f"; done
+BUNDLE_FROM=$Q/cheese DEVICE=cheesecake sh scripts/bundle.sh $Q/f.key 2 > /dev/null &&
+    python3 scripts/otatool.py install secrets/release.pub $Q/cheese/hassmic.bundle $Q/cheese/hassmic.bundle.sig $Q/no-map > /dev/null &&
+    [ ! -e $Q/no-map/LEDSegmentConfig.json ] && [ -f $Q/no-map/display-map.sh ]
+ok_ $? "Cheesecake bundle without LEDSegmentConfig.json: map omitted, mount helper included"
+printf '[{"NumberOfSegments":105,"Characters":{}}]\n' > devices/cheesecake/LEDSegmentConfig.json
+BUNDLE_FROM=$Q/cheese DEVICE=cheesecake sh scripts/bundle.sh $Q/f.key 3 > /dev/null &&
+    python3 scripts/otatool.py install secrets/release.pub $Q/cheese/hassmic.bundle $Q/cheese/hassmic.bundle.sig $Q/with-map > /dev/null &&
+    cmp -s devices/cheesecake/LEDSegmentConfig.json $Q/with-map/LEDSegmentConfig.json &&
+    python3 scripts/overlay.py pack $Q/cheese/hassmic.bundle $Q/cheese/with-map.zip > /dev/null &&
+    python3 - $Q/cheese/with-map.zip <<'PY'
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    manifest = json.loads(z.read("overlay.json"))
+    assert "LEDSegmentConfig.json" in z.namelist()
+    assert any(f["path"] == "system/hassmic/LEDSegmentConfig.json" for f in manifest["files"])
+PY
+ok_ $? "Cheesecake bundle with LEDSegmentConfig.json: bundled and layered at /system/hassmic"
+printf '{invalid json\n' > devices/cheesecake/LEDSegmentConfig.json
+if BUNDLE_FROM=$Q/cheese DEVICE=cheesecake sh scripts/bundle.sh $Q/f.key 4 > /dev/null 2>&1; then bad_json=0; else bad_json=1; fi
+[ "$bad_json" = 1 ]; ok_ $? "invalid optional LEDSegmentConfig.json: bundle refused"
+
 # make keeps what sh drops or reads otherwise: such a fork.conf stops both, never one of them going elsewhere
 conf() { printf '%s\nRELEASE_PUB=secrets/release.pub\n' "$1" > secrets/fork.conf; }
 for line in 'UPDATE_REPO="me/fork"' "UPDATE_REPO='me/fork'" 'UPDATE_REPO = me/fork'; do

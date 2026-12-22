@@ -247,11 +247,15 @@ extern "C" int displayd_native_render(const char *text, int timeout_ms)
     std::size_t n;
     std::lock_guard<std::mutex> guard(native_mutex);
     try {
-        if (timeout_ms < 1000 || timeout_ms > 300000 || !utf8_text(text, n) || !start_events_locked()) return 0;
+        if ((timeout_ms != 0 && (timeout_ms < 1000 || timeout_ms > 300000)) || !utf8_text(text, n) || !start_events_locked()) return 0;
         const unsigned id = token_id.fetch_add(1, std::memory_order_relaxed);
         const std::string token = "hassmic-" + std::to_string(static_cast<unsigned>(getpid())) + "-" + std::to_string(id);
         const std::string value = json_string(text, n);
-        const std::string json = "{\"presentationToken\":\"" + token + "\",\"document\":{\"type\":\"APLT\",\"version\":\"1.0\",\"mainTemplate\":{\"items\":[{\"type\":\"Text\",\"textAlign\":\"center\",\"overflow\":\"marquee\",\"msPerCharacter\":500,\"text\":" + value + "}]},\"settings\":{\"idleTimeout\":" + std::to_string(timeout_ms) + "}},\"datasources\":null}";
+        /* Match DisplayD's 250 ms-per-column fallback when it owns the timeout calculation. */
+        std::string json = "{\"presentationToken\":\"" + token + "\",\"document\":{\"type\":\"APLT\",\"version\":\"1.0\",\"mainTemplate\":{\"items\":[{\"type\":\"Text\",\"textAlign\":\"center\",\"overflow\":\"marquee\",\"msPerCharacter\":" +
+            std::to_string(timeout_ms ? 500 : 250) + ",\"text\":" + value + "}]}";
+        if (timeout_ms) json += ",\"settings\":{\"idleTimeout\":" + std::to_string(timeout_ms) + "}";
+        json += "},\"datasources\":null}";
         return event("RenderAPLTDocument", json);
     } catch (...) { return 0; }
 }
