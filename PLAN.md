@@ -8017,3 +8017,56 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Ganache port — 2026-12-22
+
+See `devices/ganache/README.md`.  The Echo Dot 4 with clock (B7W644), worked out from the 8349 firmware alone
+(`update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin`, sha256 `c8530e57…4683d`; its boot.img's FIT
+and its MP and DVT device trees, the kernel's IKCONFIG, the SquashFS rootfs): no ganache has run the port, and there
+is no install route for it yet — gamer-firebreak has no `ganache` device, so the layer the releases publish
+(`hassmic-ganache-overlay.zip`, `scripts/overlay.py`) is what that route will bake in.  TECHO5 Dot unlocks a B7W644
+over the same test pads (its `access` loader verified on three units, techo5-dot#112) but installs its own Linux
+(Alpine plus `echod`), a different stack from this port's Fire OS one.
+
+What the firmware shows: brownie's platform with the clock display added.  MT8512, kernel 4.9.77+ (its own IKCONFIG:
+brownie's but the three build changes — LOCALVERSION "+", no stack protector, no trusted keys — with OVERLAY_FS and
+UBIFS on, confirmed on ganache's own boot.img), the MT7663 behind btmtksdio v0.0.1.13 and `wlan_mt76x3_sdio`;
+`libmixerAPI.so`, `libpryon.so`, `libasp.so` and `bin/mixer` byte-identical to brownie's, PuffinApp ganache's own
+(`devices/ganache/probe.md5`); the same NAND/UBI boot chain as brownie's (`INSTALL=cannoli-ubi`).  The clock is a
+second LED chip beside the ring's (the MP tree's lp5036@30 "ti,lp5036-frame", or is31fl3246@30 / aw21036@34 by
+board), which stock's `displayd` drives whole frames to (`led_display_config.json` gives each driver's frame and
+brightness paths): hassmic does not drive it and `LED_FRAME` does not match it.  Whether `displayd` keeps running
+behind `lockdown.sh` and `alexa-off.sh` (it is in neither's service lists) and whether stopping `sntpd`/`time_update`
+leaves it with a time are to check on a unit.  Every service of device.conf is in ganache's init files.
+
+- [x] **Builds.**  `make DEVICE=ganache`, and with `STUBS=1` every binary again.  The Wi-Fi motion's module
+      (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way) built against ganache's own kernel: the driver's three symbols
+      (`nicRxFillRFB`, `nicRxGetRcpiValueFromRxv`, `nicRxProcessDataPacket`) are ganache's `wlan_mt76x3_sdio.ko`'s,
+      as laser's and brownie's; vermagic `4.9.77+ SMP preempt mod_unload modversions ARMv7 p2v8` as the stock
+      modules'.
+- [x] **The kernel's CRCs.**  `tools/kcrc.py --check` over ganache's own boot.img's vmlinux and all twelve of its
+      stock modules: all 21 the module imports are ganache's, and the modules agree with every one (465 of the 4890
+      `EXPORT_SYMBOL` and 184 of the 4168 `EXPORT_SYMBOL_GPL` checked against them); `devices/ganache/Module.symvers`
+      is brownie's byte for byte (laser's differ only in `kallsyms_lookup_name`'s kind, `EXPORT_SYMBOL` there,
+      `EXPORT_SYMBOL_GPL` here and on brownie's).  The module loading on a ganache — `kallsyms_lookup_name` finding
+      the driver's symbols — is a unit's job.
+- [x] **The layer.**  `device.conf` `LAYER=1` (cannoli, brownie, laser, ganache); the build matrix builds ganache
+      (`linux-4.9.77`, `arm-eabi-4.8`) and the release job packs `hassmic-ganache-overlay.zip` beside the three
+      layers; `tests/overlay_test.py` packs a ganache bundle: `ganache.rules` first in the chain, cannoli's not
+      there, the build 8349 from ganache's own `FIRMWARE_FILE`.
+- [x] **The SELinux policy.**  `tools/sepolicy-check.sh ganache` against ganache's stock policy: every type
+      `sepolicy.rules` and hassmic's own name is there, the plugins' domain its 18 rules and nothing else, only su
+      enters it.
+- [x] **The clock, left to stock.**  No hassmic code: `displayd` keeps the chip (above).  board.c's `ring_led_chips`
+      and device.conf's `LED_FRAME` match the ring's chip only, whichever of the three it is; the clock's frame paths
+      (`lp5036`'s `0-0030/frame`, the others' `:frame_0`) are not matched.
+- [ ] **Measured on a ganache.**  The volume curve (`board_vol_brownie` stands in: the audio path is byte-identical;
+      this section is the convention's entry until it is measured on one), the music latency (brownie's 47 stands
+      in), the call channels and mSBC (cannoli's taken), Wi-Fi motion loaded, voice (the wake word, echo
+      cancellation in a room, a reply), the buttons and the mute switch in use, the live ring on the driver fitted,
+      the clock behind the lockdown, the speaker gain's ceiling, push updates, adb over Wi-Fi, the rollback, Amazon
+      downloads, guided setup.  And the route itself: gamer-firebreak's `ganache` device (the brownie route is the
+      model: platform, boot chain and partition sizes brownie's; TECHO5's verified `access` loader shows the
+      preloader window is the same), its tables derived from ganache's own images — the U-Boot FIT's RSA key, the
+      `-recovery` configuration's name, `ramdisk_rc`, `fstab`, the `access` loader's `partition-size` output — and
+      marked untested until a unit says otherwise; whether brownie's TWRP assets fit ganache's `boot.img`.

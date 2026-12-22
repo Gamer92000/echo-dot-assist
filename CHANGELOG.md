@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-22 — Echo Dot 4 with clock: a port, built but not run yet
+
+- **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port**, worked out from its firmware (Fire OS 8349):
+  the Echo Dot 4's insides, plus a clock display this port leaves to stock's `displayd`, and the Echo Dot 5's storage
+  and boot chain, so it is meant to be rooted the Dot 5's way, with gamer-firebreak and this port's layer,
+  `hassmic-ganache-overlay.zip`, published in every release from now on
+  ([its page](devices/ganache/README.md)). **No Echo with a clock has run the port yet**, and there is no install
+  route yet: gamer-firebreak has no ganache device, and the layer is what that route will bake in. TECHO5 Dot
+  unlocks a B7W644 over the same test pads, but installs its own Linux. The volume curve and the music delay are the
+  Dot 4's, on the same audio path, until measured on one.
+
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 
 - **Music from Music Assistant no longer cuts in and out every few seconds when Android's timing goes wrong** (issue
