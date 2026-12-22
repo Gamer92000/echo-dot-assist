@@ -4277,6 +4277,7 @@ void core_speaker(int mode, int pct)
     LOGT(LOG_MUSIC, "volume: %d, mixer at %d (%s)\n", volume, mix, mode == SPEAKER_NONE ? "the Echo's speaker" :
             mode == SPEAKER_ABSOLUTE ? "a Bluetooth speaker sets the volume" : "a Bluetooth speaker, the mixer sets the volume");
     if (volume != was) {
+        displayd_volume(volume);
         if (connected && proto->volume_changed) proto->volume_changed(volume);
         music_volume_changed(volume);
     }
@@ -4536,6 +4537,7 @@ static void volume_sync(void)
         if (main_v != want && stream_owns_volume()) {               /* MainVolume is the volume: the user's wish */
             volume = main_written = main_v;
             LOGT(LOG_MUSIC, "volume: %d (changed outside)\n", volume);
+            displayd_volume(volume);
             if (connected && proto->volume_changed) proto->volume_changed(volume);
             music_volume_changed(volume);
         } else if (main_v != want) {                                /* the loudest of three: ours again */
