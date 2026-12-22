@@ -108,6 +108,7 @@ TESTS = [
     ("screen", [PY, "tests/fake_screen.py"]),
     ("screen-9", [PY, "tests/fake_screen.py", "--legacy"]),
     ("screen-words", [PY, "tests/fake_screen_words.py"]),
+    ("displayd", [PY, "tests/fake_web_displayd.py"]),
     ("ma-api", [PY, "tests/fake_ma_api.py"]),
     ("otatool", ["sh", "tests/otatool_test.sh"]),
     ("overlay", [PY, "tests/overlay_test.py"]),

@@ -4,7 +4,7 @@ info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pai
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
 import asyncio, os, signal, subprocess
-from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
+from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextInfo, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
@@ -25,6 +25,9 @@ async def main(e):
     check(info.voice_assistant_feature_flags == 189, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
     check(info.webserver_port == WEB, f"device info: settings page port {info.webserver_port} (Home Assistant's \"Visit\" link)")
     entities, _ = await cli.list_entities_services()
+    privacy = next((x for x in entities if x.object_id == "engage_hardware_privacy"), None)
+    check((privacy is not None) == (page.hello.get("codename") == "cheesecake"),
+          f"one-way hardware privacy button is listed only on Cheesecake: {privacy}")
     mp = [e for e in entities if isinstance(e, MediaPlayerInfo)]
     check(len(mp) == 1 and len(mp[0].supported_formats) == 2 and mp[0].supported_formats[1].sample_rate == 48000,
           f"media player entity with formats: {[(f.format, f.sample_rate, int(f.purpose)) for f in mp[0].supported_formats] if mp else None}")
@@ -94,8 +97,10 @@ async def main(e):
     check("arbitration_id" not in by and "join_arbitration_network" not in by and pv("arbitration") == 1 and isinstance(apeers, SensorInfo),
           "arbitration on by default (the page), peers sensor, no ID entity, no join switch")
     svcs = (await cli.list_entities_services())[1]
-    check(sorted((v.name, [(x.name, int(x.type)) for x in v.args]) for v in svcs) == [("arbitration_key", [("network", 3), ("key", 3)]), ("drop_in", [("target", 3)])],
-          "actions \"arbitration_key\" (network, key: strings) for other Echos to hand over their network, \"drop_in\" (target: string)")
+    expected_svcs = [("arbitration_key", [("network", 3), ("key", 3)]), ("drop_in", [("target", 3)])]
+    if isinstance(by.get("matrix_display_text"), TextInfo): expected_svcs.append(("matrix_display_text", [("text", 3)]))
+    check(sorted((v.name, [(x.name, int(x.type)) for x in v.args]) for v in svcs) == sorted(expected_svcs),
+          "actions: arbitration_key, drop_in, plus matrix_display_text on a display model")
     check(conf().get("noise_reduction") == "off" and conf().get("mic_level") == "-20", f"settings persisted: {conf()}")
     cfg = await cli.get_voice_assistant_configuration(5)
     avail = sorted((w.id, w.wake_word, list(w.trained_languages)) for w in cfg.available_wake_words)

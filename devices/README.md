@@ -7,6 +7,7 @@ and refuse a mismatch. Every Echo on Fire OS or Vega OS, with or without a direc
 
 | Model | Codename | `ro.product.device` | Status |
 |---|---|---|---|
+| Echo Dot 5th gen with clock | [`cheesecake`](cheesecake/README.md) | `cheesecake` | `INSTALL=cheesecake-ubi`; rooted 8349 and Hassmic bring-up exercised; product install, update/rollback, ring resources, and Cannoli parity remain unaccepted |
 | Echo Dot 3rd gen (2018), D9N29T | [`donut`](donut/README.md) | `donut_puffin` | supported, firmware 6574.1 (NS65741) only |
 | Echo Dot 2nd gen (2016), RS03QR | [`biscuit`](biscuit/README.md) | `biscuit_puffin` (OTA metadata) | tested on a real Echo Dot 2; guided setup; some on-device values still marked "verify" |
 | Echo 2nd gen (2017) | [`radar`](radar/README.md) | `radar_puffin` (OTA metadata) | in preparation: builds, Pryon verified under qemu against its own ALEXA model; unlock files staged; on-device values to check |
@@ -109,7 +110,8 @@ Rough order. Each step is safe to stop at.
      A/B: checkers) is `scripts/install-boot.sh`, which install-system.sh hands over to; `running` (athena: rooted
      from the running OS by patching system and vendor in place, the policy in `/vendor/etc/selinux`, named by
      `SEPOLICY_FILE`) is install-system.sh's in-OS path alone, no TWRP. A model that installs another way gets its own
-     method there, or its own script.
+     method there, or its own script. `cannoli-ubi` and `cheesecake-ubi` build immutable SquashFS images; each model
+     must use its documented runtime storage or overlay path instead of modifying the image's lower filesystem.
    - `ANDROID=1` in `device.conf` where Android's framework runs (Alexa as apps, WifiService): the Echo Shows, and
      cupcake, which installs as donut (`twrp-ab`) all the same.
 4. **Try it without installing**: `scripts/probe.sh`, `scripts/deploy.sh`, `adb shell sh /data/local/hassmic/run.sh`.

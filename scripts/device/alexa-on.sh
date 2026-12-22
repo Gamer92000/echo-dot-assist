@@ -5,6 +5,18 @@ pkill hassmic; pkill mixcap; pkill mixplay
 rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service
 command -v ledctrl > /dev/null && ledctrl -c
 for s in $UPDATE_SERVICES $BT_SERVICE; do start $s; done
+# Restore the properties and stock-only services saved before alexa-off stopped them.
+SERVICE_STATE=/data/local/hassmic/alexa-service-state
+if [ -f "$SERVICE_STATE" ]; then
+    ok=1
+    while read -r kind name value; do
+        case "$kind" in
+        property) setprop "$name" "$value" || ok=0;;
+        service) start "$name" || ok=0;;
+        esac
+    done < "$SERVICE_STATE"
+    [ "$ok" = 1 ] && rm -f "$SERVICE_STATE"
+fi
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 1     # init trigger starts the Alexa services ($ALEXA_SERVICES)
 # Alexa's apps that alexa-off.sh disabled (checkers).  "keep-updates": all but the updater (MODE=stock-online)
 DISABLED=/data/local/hassmic/alexa-disabled
@@ -42,4 +54,4 @@ if [ -n "$ANDROID_BROADCASTS" ] && command -v am > /dev/null; then
     else echo "alexa-on: Android still starting, broadcasts left out (a new system_server has stock's)"; fi
 fi
 # the rows hassmic's light band kept for itself (ring_band.c): the whole screen the apps' again
-[ -n "$SCREEN_BAND" ] && wm overscan reset < /dev/null > /dev/null 2>&1
+if [ -n "$SCREEN_BAND" ]; then wm overscan reset < /dev/null > /dev/null 2>&1; fi

@@ -41,6 +41,7 @@
  */
 #include "logread.h"
 #include "clock.h"
+#include "displayd.h"
 #include "tz.h"
 #include "apcountry.h"
 #include "geo.h"
@@ -305,6 +306,7 @@ static void zone_from_ha(const char *posix, int names)
     else snprintf(why, sizeof why, "no home location from Home Assistant, no country from the Wi-Fi");
     if (!found) { snprintf(zone, sizeof zone, "%s", posix); how = ZONE_RULE; }
     zone_note(zone, how, cc, home, wifi, why);
+    displayd_timezone(zone);                         /* DisplayD needs this AIPC event; setting persist.sys.timezone alone is invisible to it */
     if (!strcmp(zone, cur)) return;
     snprintf(p, sizeof p, "%s/timezone", state_dir()); snprintf(line, sizeof line, "%s\n", zone);
     if (statefile_write(p, 0666, line, strlen(line))) { fprintf(stderr, "time zone: cannot write %s\n", p); return; }

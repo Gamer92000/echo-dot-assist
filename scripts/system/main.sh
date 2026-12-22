@@ -59,7 +59,7 @@ svc_stop() {
         sleep 0.5; i=$((i + 1))
     done
 }
-[ -f $CONF ] || exit 0
+[ -f $CONF ] || [ "$1" = clock ] || exit 0
 # Without the model's facts the satellite cannot start, but the firewall needs none of them: it must go up regardless.
 if [ ! -f $D/device.conf ]; then
     say "== $D/device.conf missing: no satellite" >> $LOG
@@ -69,8 +69,7 @@ fi
 . $D/device.conf
 # Root runs what this file says, and ADB_WIFI in it opens a root shell: nobody else may write it.  "adb push" leaves it
 # writable for everyone (seen on two of three Echos), and hassmic faces the network.
-chown root:root $CONF; chmod 644 $CONF
-. $CONF
+if [ -f $CONF ]; then chown root:root $CONF; chmod 644 $CONF; . $CONF; fi
 
 # uxeventd plays the "ready for setup" voice prompts and the orange setup spinner on an unregistered device.  hassmic drives
 # LEDs (ledctrl) and earcons itself, so it goes.  Stopped before "class_start main" it never starts (SVC_DISABLED).
@@ -113,11 +112,11 @@ fwcheck() {
     fi
 }
 
-# Rollback (device.conf ROLLBACK, devices/cannoli/prepare.sh): the boot count goes back to 0 once the Echo is reached
+# Rollback (device.conf ROLLBACK; devices/cannoli/prepare.sh and devices/cheesecake/prepare.sh): the boot count goes back to 0 once the Echo is reached
 # from the network, a TCP connection from another address established on a port of ours (ESPHome 26053, Wyoming 16700,
 # Sendspin 28928, push updates 28929, the settings page 28931): what an update must not lose, since without it only a
-# USB cable reaches the Echo.  The version that runs is written down as reached (the last 8), and sysinstall.sh keeps
-# only a reached copy to roll back to.  Looked at every 10 s until the first such connection of the boot.  A boot
+# USB cable reaches the Echo.  The version that runs is written down as reached (the last 8); sysinstall.sh or the
+# Cheesecake data-backed factory pointer retains only a reached copy to roll back to.  Looked at every 10 s until the first such connection of the boot.  A boot
 # nobody could have reached the Echo on does not count (the count goes back down by one): one before it is set up
 # (Improv, a reset: no state/adopted), or one without a network address in its first 5 minutes, watched for a minute
 # at least (a satellite restarted later in the boot has not seen its start: the address is read here, not taken from
@@ -238,6 +237,10 @@ clock_set() {
     now=$(( t + (ds * 100 + 1${up#*.} - 1${at#*.} + 50) / 100 )) was=$(date +%s)     # 1xx: centiseconds without octal
     if ! date -u @$now > /dev/null 2>&1 || [ $(( $(date +%s) - now )) -gt 2 ]; then echo "clock: could not be set"; return; fi
     hwclock -w -u 2>/dev/null
+    if [ "$(getprop init.svc.sntpd)" = running ] && command -v lipc-set-prop > /dev/null 2>&1; then
+        date_header=$(date -u '+Date: %a, %d %b %Y %H:%M:%S GMT' 2>/dev/null)
+        [ -z "$date_header" ] || lipc-set-prop -s com.lab126.sntp set_time "$date_header" > /dev/null 2>&1
+    fi
     first=; [ "$(getprop hassmic.clock.synced)" = 1 ] || first=1
     setprop hassmic.clock.from $src                 # before .synced: hassmic reads "synced" first, then whose
     setprop hassmic.clock.synced 1
@@ -952,7 +955,8 @@ page_pub() {
 }
 rejected() { say "== update rejected: $1"; rm -rf $new; echo "FAILED $1" > $RES; }
 # The installed update passed its self test (hassmic left state/ota/healthy: started, wake word engine loaded, a second
-# of microphone audio; main.c): it becomes the factory copy on the system partition, bootstrap included, so the Echo
+# of microphone audio; main.c): it becomes the factory copy on ext4 models, or the data-backed accepted pointer on
+# Cheesecake, bootstrap included, so the Echo
 # falls back to the last version that worked.  Only if it is the update installed now and the hassmic running is its
 # binary: not after a fall back to the factory copy, not with a test binary from deploy.sh in /data.
 factory() {
@@ -962,10 +966,31 @@ factory() {
     for p in $(pidof hassmic); do [ "$(readlink /proc/$p/exe)" = "$cur/hassmic" ] && running=1; done
     if [ -z "$cur" ] || [ "$have" != "$want" ]; then echo "FAILED $want is not the installed update (that is ${have:-none}); nothing written"
     elif [ -z "$running" ]; then echo "FAILED $want is installed but not what runs now ($([ -x $TRIAL ] && echo "the test binary $TRIAL runs" || echo "fell back to the factory copy?")); nothing written"
+    elif [ "$INSTALL" = cheesecake-ubi ] && [ "$(readlink $OTA/factory 2>/dev/null)" = "$cur" ]; then echo "OK $want is the factory copy already"
+    elif [ "$INSTALL" = cheesecake-ubi ] && out=$(promote_data_factory "$cur" 2>&1); then echo "$out" | stamped >&2; echo "OK $want is now the factory copy"
+    elif [ "$INSTALL" = cheesecake-ubi ]; then echo "$out" | stamped >&2; echo "FAILED data-backed promotion failed"
     elif cmp -s $cur/VERSION $SYS/VERSION; then echo "OK $want is the factory copy already"
     elif out=$(sh $cur/sysinstall.sh factory $cur 2>&1); then echo "$out" | stamped >&2; echo "OK $want is now the factory copy"
     else echo "$out" | stamped >&2; echo "FAILED $(echo "$out" | tail -1)"
     fi
+}
+data_link() {
+    ln -sfn "$2" "$1"
+}
+promote_data_factory() {
+    local src=$1 name old
+    case "$src" in "$OTA"/v*) ;; *) echo "update path is outside $OTA"; return 1;; esac
+    name=${src#"$OTA"/v}
+    case "$name" in ''|*[!0-9-]*) echo "update path is not a version directory"; return 1;; esac
+    [ -d "$src" ] && [ ! -L "$src" ] && [ -f "$src/VERSION" ] || { echo "update directory is incomplete"; return 1; }
+    old=$(readlink "$OTA/factory" 2>/dev/null)
+    if [ -n "$old" ] && [ "$old" != "$src" ] && [ -f "$old/VERSION" ] &&
+       grep -qxF "$(cat "$old/VERSION")" "$ROLLBACK/reached" 2>/dev/null; then
+        data_link "$OTA/previous" "$old" || { echo "cannot retain the reached factory copy"; return 1; }
+    fi
+    data_link "$OTA/factory" "$src" || { echo "cannot switch the factory pointer"; return 1; }
+    sync
+    echo "$src promoted; previous $(readlink "$OTA/previous" 2>/dev/null || echo none)"
 }
 # hassmic's word that its self test passed, taken: `healthy` names the build that passed (ota.c ota_healthy, its
 # VERSION as the bundle's), and only the update installed now is promoted.  It said "1", and the update installed in
@@ -1132,6 +1157,8 @@ ota_watch() {
             rejected "$(echo "$ver" | tail -1)"
         elif prod=$(. $new/device.conf 2>/dev/null && echo "$PRODUCT"); [ "$prod" != "$(getprop ro.product.device)" ]; then
             rejected "version $ver is built for ${prod:-an unknown model}, this Echo is $(getprop ro.product.device); not installed"
+        elif install_mode=$(. $new/device.conf 2>/dev/null && echo "$INSTALL"); [ "$install_mode" != "$INSTALL" ]; then
+            rejected "version $ver uses INSTALL=${install_mode:-unset}, not this image's INSTALL=$INSTALL; not installed"
         elif ! { chmod 755 $new && [ -f $new/main.sh ] && $new/runas -Z u:r:hassmic:s0 $DAEMON_USER shell $new/hassmic -T > /dev/null 2>&1; }; then  # the daemon's user can really run it, where it runs
             rejected "version $ver does not run as the daemon's user (self-check failed), not installed"
         elif [ -s $OTA/refused ] && grep -qxF "$(cat $new/VERSION 2>/dev/null)" $OTA/refused; then
@@ -1146,7 +1173,8 @@ ota_watch() {
             old=$(readlink $OTA/current)
             ln -sfn $new $OTA/current                   # toybox: replaces the link itself (checked on the device); no mv -T there
             echo 0 > $OTA/tries
-            for d in $OTA/v*; do [ "$d" = "$new" ] || [ "$d" = "$old" ] || rm -rf "$d"; done        # keep the previous one
+            factory=$(readlink "$OTA/factory" 2>/dev/null); previous=$(readlink "$OTA/previous" 2>/dev/null)
+            for d in $OTA/v*; do [ "$d" = "$new" ] || [ "$d" = "$old" ] || [ "$d" = "$factory" ] || [ "$d" = "$previous" ] || rm -rf "$d"; done
             say "== update $ver installed (signed with ${key##*/}), restarting"
             trial_drop "the update $ver installed after it runs in its place"        # else it would (issue #251)
             echo "OK $ver" > $RES
@@ -1256,6 +1284,8 @@ ledc_watch() {
 
 LEDNEW=/data/local/hassmic/leds.new
 LEDLOCK=/data/local/hassmic/leds.lock
+LEDDIGEST=/system/etc/hassmic-leds.digest
+[ "$INSTALL" = cheesecake-ubi ] && LEDDIGEST=/data/local/hassmic/leds/etc/hassmic-leds.digest
 # leds()'s lock held by a shell of this boot that still runs (a pid of an earlier boot may be taken again by now)
 ledlock_live() {
     local p b; [ -d $LEDLOCK ] || return 1
@@ -1287,7 +1317,7 @@ leds() {
         sleep 1
     done
     echo "$$ $boot" > $LEDLOCK/pid
-    have=$(cat /system/etc/hassmic-leds.digest 2>/dev/null)
+    have=$(cat "$LEDDIGEST" 2>/dev/null)
     want=$($BIN -G - 2>/dev/null) || want=
     [ -n "$want" ] && [ "$want" != "$have" ] && [ -n "$have" ] && [ "$(HASSMIC_RING_LEDS=0 $BIN -G - 2>/dev/null)" = "$have" ] && want=$have
     if [ -n "$want" ] && [ "$want" = "$have" ]; then LEDS=same; rm -rf $LEDLOCK; return 0; fi  # 0.1 s, not 0.7
@@ -1623,6 +1653,10 @@ if [ "$1" = firewall ]; then
         c=$(dd if=$p/cmdline bs=4096 count=1 2>/dev/null | tr '\0' ' ')
         case "$c" in *lockdown.sh*watch*) kill ${p#/proc/} 2>/dev/null;; esac
     done
+fi
+
+if [ "$1" = clock ]; then
+    while :; do clock_set; tz_set; sleep 1; done
 fi
 
 if [ "$MODE" = stock-online ]; then

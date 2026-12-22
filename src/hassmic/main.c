@@ -88,6 +88,7 @@
 #include "sound.h"
 #include "whisper.h"
 #include "settings.h"
+#include "displayd.h"
 #include "sources.h"
 #include "stopcheck.h"
 #include "update.h"
@@ -1722,9 +1723,21 @@ int core_soft_mute(int set)
         soft_mute = set;
         fprintf(stderr, "soft mute: %d%s\n", set, !set && buttons_muted() ? " (hardware latch still on: only the button releases it)" : "");
         mute_update(was, satellite_running);            /* quiet when the saved setting is restored at start */
-        if (!set && buttons_muted() && connected && proto->mute_changed) proto->mute_changed(1);   /* switch bounces back */
+        if (!set && buttons_muted() && connected && proto->mute_changed) proto->mute_changed(1);   /* publish soft state while hardware still mutes */
     }
     return soft_mute;
+}
+
+int core_privacy_engage(void)
+{
+    if (!board.privacy_enable) return -1;
+    int fd = open(board.privacy_enable, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) { fprintf(stderr, "privacy latch: cannot open enable path: %s\n", strerror(errno)); return -1; }
+    ssize_t n = write(fd, "1\n", 2); int e = errno;
+    close(fd);
+    if (n != 2) { errno = n < 0 ? e : EIO; fprintf(stderr, "privacy latch: cannot engage: %s\n", strerror(errno)); return -1; }
+    fprintf(stderr, "privacy latch: hardware engagement requested\n");
+    return 0;
 }
 
 void core_mic_level(int dbfs)
@@ -2257,10 +2270,11 @@ static void stop_check_feed(void)
 static atomic_int afe_playing;                      /* our own sound was on at the wake word the reading is for */
 static int afe_score(long ts, long te, int *score)  /* afe_thread */
 {
-    char buf[512]; const char *v, *a; long long t0 = mono_ms();
-    if (!afe_arbitration(ts, te, buf, sizeof buf)) return 0;
+    char buf[512]; const char *v, *a; int attempted = 0; long long t0 = mono_ms();
+    int available = afe_arbitration(ts, te, buf, sizeof buf, &attempted);
+    if (attempted) atomic_store(&afe_asked, 1);
+    if (!available) return 0;
     if (!(v = strstr(buf, "\"voiceEnergy\":")) || !(a = strstr(buf, "\"ambientEnergy\":"))) return 0;
-    atomic_store(&afe_asked, 1);
     double voice = atof(strchr(v, ':') + 1), ambient = atof(strchr(a, ':') + 1);
     int heard; *score = scorebias_score(SB_AFE, voice, ambient, atomic_load(&afe_playing), &heard);
     LOGT(LOG_REQUESTS, "wake: front end: voice energy %.0f, ambient %.0f (%lld ms)\n", voice, ambient, mono_ms() - t0);
@@ -4139,6 +4153,7 @@ int core_call_volume(int v)
         else if (kinds[VOL_CALLS].linked) { if (v != kind_volume(VOL_CALLS)) core_set_volume(v - kinds[VOL_CALLS].offset); }
         else if (v != kinds[VOL_CALLS].level) {
             kinds[VOL_CALLS].level = v; mix_apply(); volume_led(v, 0);
+            displayd_volume(v);
             LOGT(LOG_MUSIC, "volume: calls %d\n", v);
             settings_save(); core_settings_changed();
         }
@@ -4178,8 +4193,10 @@ void core_speaker_volume(int pct)
 static void level_step(int k, int dir)
 {
     static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
+    int was = kinds[k].level;
     int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
     mix_apply();
+    if (v != was) displayd_volume(v);
     volume_led(v, k == VOL_ASSISTANT);
     LOGT(LOG_MUSIC, "volume: %s %d\n", what[k], v);
     settings_save();
@@ -4266,9 +4283,11 @@ static void volume_led(int v, int assistant)
 
 void core_set_volume(int v)
 {
+    int was = core_volume();
     volume = clamp100(v);
     if (!stream_owns_volume() && speaker_mode == SPEAKER_NONE) music_volume_keep();
     mix_apply();
+    if (volume != was) displayd_volume(volume);
     volume_led(volume, 0);
     LOGT(LOG_MUSIC, "volume: %d\n", volume);
     if (connected && proto->volume_changed) proto->volume_changed(volume);
@@ -4478,7 +4497,8 @@ int core_led_has_auto(void)
 }
 
 /* Anything may move MainVolume behind our back (audio_manager_set_prop, a stock daemon, the stock keys when -V), and
- * TTSVolume does not follow by itself: replies would then play at the old volume.  Poll both every 2 s: a changed
+ * TTSVolume does not follow by itself: replies would then play at the old volume.  Cheesecake's audiod notifications
+ * request an immediate authoritative reread; retain the 2 s poll as recovery if an event is missed.  A changed
  * MainVolume is the user's wish and is adopted (Home Assistant and Music Assistant are told, no LED), a strayed TTSVolume
  * is pulled back to what it should be (mix_target); while the volumes are separate MainVolume is not the volume and is
  * pulled back too.
@@ -4556,7 +4576,11 @@ static void *volume_led_thread(void *arg)
     int tick = 0;
     (void)arg;
     while (!atomic_load(&quit)) {
-        if (++tick % 10 == 0) { volume_sync(); music_volume_write(); }
+        int volume_sync_due = ++tick % 10 == 0;
+#if defined(NATIVE_AUDIO_LIPC)
+        volume_sync_due |= audio_volume_event_pending();
+#endif
+        if (volume_sync_due) { volume_sync(); music_volume_write(); }
         fake_speaker();                                 /* tests only: at once, as btout.c tells it on the Echo */
         long long at = atomic_load(&vol_clear_at);
         if (at && mono_ms() >= at) {
