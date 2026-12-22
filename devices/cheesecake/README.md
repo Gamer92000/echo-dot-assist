@@ -9,6 +9,7 @@ The rooted 8349 system image supplies the ARM32 libraries, mixer/Pryon assets, s
 `device.conf` selects `INSTALL=cheesecake-ubi` because the system image is immutable SquashFS.
 The generic ext4 installer refuses this mode; the normal release workflow builds a signed bundle and a Firebreak layer from it.
 The layer places runtime files under `/system/hassmic`, imports `init.hassmic.rc`, and pins the stock base to 8349 from `FIRMWARE_FILE`.
+Cheesecake stores its persistent ring set under `/data/local/hassmic/leds/etc`; the bootstrap exports that path as `HASSMIC_LED_ROOT` so ring generation and status use its saved stock config and digest.
 `devices/cheesecake/LEDSegmentConfig.json` is an optional profile asset; when present, the bundle validates its JSON syntax and the overlay installs it at `/system/hassmic/LEDSegmentConfig.json`.
 The boot helper mounts the active bundle's file over `/system/etc/LEDSegmentConfig.json` and restarts DisplayD; when the active bundle omits the file, it unmounts the override and stock's map is used.
 The optional source file is not generated in this repository, so edit or replace it directly to update the map.
@@ -20,8 +21,7 @@ uv run firebreak stock --device cheesecake 8349
 uv run firebreak unlock --device cheesecake --overlay /path/to/hassmic-cheesecake-overlay.zip
 ```
 
-The Cheesecake `stock` route is implemented but has not yet been run on Cheesecake hardware.
-It restores and verifies all non-padding images carried by the selected OTA: `system`, `boot`, and U-Boot on both slots; MCU firmware and SCP on both slots; both TEE volumes; and the four raw `brhgptlk` copies where they differ.
+The stock route restores and verifies all non-padding images carried by the selected OTA: `system`, `boot`, and U-Boot on both slots; MCU firmware and SCP on both slots; both TEE volumes; and the four raw `brhgptlk` copies where they differ.
 The three `reserve_*` partitions are 4096-byte zero padding in every surveyed OTA and remain untouched.
 IDME, persist, misc, cache, and userdata are outside the OTA image restore.
 After `unlock`, slot A contains the rooted 8349 system with Hassmic and slot B contains recovery, so the installed device is not literally stock on every partition.
@@ -32,9 +32,7 @@ Keep the firmware pin until the port is explicitly checked against a different b
 A rooted 8349 diagnostic image and Hassmic runtime have booted on the test device.
 The operator reports that Cheesecake now supports the features that work on Cannoli, including display controls, and that most audio settings use native LIPC.
 The display UI includes clock, adaptive brightness, manual brightness, timeout, and text rendering, while Home Assistant now receives a writable Matrix text entity and keeps the text action for automations.
-The Firebreak layer and first release image still need device acceptance.
 
-The current stage is to validate the 8349 Firebreak layer on hardware.
 The layer policy follows Cannoli's current permissive root model for this stage; privilege reduction remains a later hardening pass.
 The older Cheesecake builder also patched stock init triggers using `hassmic.debug.stock`; Firebreak layers leave those triggers stock.
 Check normal startup and `stock-online` mode during first layer acceptance.

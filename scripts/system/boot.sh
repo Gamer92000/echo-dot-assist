@@ -55,6 +55,9 @@ if [ -n "$CURRENT" ] && [ -f "$CURRENT/main.sh" ] && [ -L "$CURRENT" ]; then
         [ "$1" = satellite ] && echo $((tries + 1)) > $OTA/tries       # main.sh resets it once hassmic has run for a minute
     fi
 fi
+if [ "$INSTALL" = cheesecake-ubi ]; then
+    export HASSMIC_LED_ROOT=/data/local/hassmic/leds/etc
+fi
 if [ "$INSTALL" = cheesecake-ubi ] && [ "$1" = satellite ] && [ -f "$SYS/display-map.sh" ]; then
     sh "$SYS/display-map.sh" "$MAP_DIR/LEDSegmentConfig.json" || echo "display map mount failed; see boot.log" >> "$BASE/boot.log"
 fi
