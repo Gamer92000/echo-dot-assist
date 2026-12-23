@@ -200,6 +200,11 @@ while none is. For automations, such as moving the music to another speaker when
 
 Switched on, Home Assistant has **Illuminance**: the room's light in lux, for automations.
 
+- The value is smoothed over a few seconds, so a single wrong reading never reaches Home Assistant. A light switched
+  on shows within about 3 seconds.
+- A new value is sent when the light changes by a fifth (at least 2 lx). Smaller changes are sent every 10 minutes
+  at most, so Illuminance does not fill Home Assistant's history.
+
 - With it on, "LED brightness" in Home Assistant also follows the ring while auto brightness moves it. That puts an
   entry in Home Assistant's logbook every few minutes.
 - Off, auto brightness works the same; Home Assistant only sees the levels you set.

@@ -4392,15 +4392,21 @@ static float lux_tcs3400(const char *dir)
         snprintf(p, sizeof p, "%s/%s/name", dir, e->d_name);
         if ((f = fopen(p, "r"))) { if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0; fclose(f); }
         if (strcmp(n, "tcs3400_als")) continue;
-        static const char *const ch[] = { "als_red", "als_green", "als_blue", "als_clear", "als_itime", "als_gain" };
-        double v[6]; int ok = 1;
-        for (int i = 0; i < 6 && ok; i++) {
-            snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
-            ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;       /* "64 (auto)": the number first */
-            if (f) fclose(f);
+        /* gain, time, clear, the colours, then clear, gain, time again (lux.h lux_tcs3400_checked): a reading torn by
+         * the auto gain or a new cycle is read again, at most 3 times a second; a clipped one is none */
+        static const char *const ch[] = { "als_gain", "als_itime", "als_clear", "als_red", "als_green", "als_blue",
+                                          "als_clear", "als_gain", "als_itime" };
+        for (int tries = 0; tries < 3; tries++) {
+            double v[9]; int ok = 1;
+            for (int i = 0; i < 9 && ok; i++) {
+                snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
+                ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;   /* "64 (auto)": the number first */
+                if (f) fclose(f);
+            }
+            if (!ok) break;
+            lux = lux_tcs3400_checked(v[3], v[4], v[5], v[2], v[6], v[1], v[8], v[0], v[7]);
+            if (lux != LUX_TORN) break;
         }
-        if (!ok) break;
-        lux = lux_tcs3400_calc(v[0], v[1], v[2], v[3], v[4], v[5]);
         if (lux < 0) lux = NAN;
         break;
     }

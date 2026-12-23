@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-23 — Illuminance no longer floods Home Assistant's history
+
+- **The light sensor's "Illuminance" sends far fewer values** (forum). In a dim room its reading flickers by a few lux,
+  and every flicker of more than 10 % went to Home Assistant, every few seconds. Single wrong readings of 0 lx went
+  out too. Now the reading is smoothed over 5 seconds, so a single wrong one never gets out, and a new value is sent
+  only when the light changes by a fifth (at least 2 lx). Smaller changes go out every 10 minutes at most. A light
+  switched on still shows within about 3 seconds.
+- **On the Echo Show 8 (2nd gen), readings taken while the sensor changed its range are thrown away.** These gave
+  values that were far off, or 0 lx.
+- **The light sensor is only read while the "Light sensor" feature is on.**
+
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 
 - **Music from Music Assistant no longer cuts in and out every few seconds when Android's timing goes wrong** (issue

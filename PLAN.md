@@ -2239,6 +2239,18 @@ Run in this order. Each step says what it proves.
       on (forum, 2026-10-15; number entities are not filtered from the logbook as sensors with a unit are). Off:
       no "Illuminance", the level goes to HA only on subscribe and when set. On: as before. `fake_ha_esphome.py`:
       no illuminance by default, listed and sent once switched on on the page.
+      Illuminance damped (2026-12-23, forum): a room at 24-27 lx sent every swing (12 % against the 10 % rule) every
+      2-10 s, and single 0 lx readings went out and back; within a week Illuminance was the second largest entity in
+      the reporter's recorder.  Now (`luxfilt.h`): the median of the last 5 one-second readings (a lone 0 or spike never
+      gets out, a light switched on shows after 3 s), then a change of 20 % (at least 2 lx), or any change after 10
+      minutes.  The sensor is read only while the feature is on (nothing else here uses it).  The Show 8's TCS3400
+      (athena, `docs/re-athena.md` "Light sensor"): gain, time and clear read before and after the colours, a reading
+      whose two looks differ read again (3 tries a second), one with a channel at 65535 dropped (`lux_tcs3400_checked`):
+      counts of one gain with another's are both the jumps seen under a lamp and a 0 (colours of a higher gain than
+      clear's make the IR estimate as large as the colours).  `make unit-lux`, `fake_ha_esphome_timers.py` (12 %
+      flicker and a lone 0 not sent).  Not tried on an Echo yet.  The reporter's is an Echo Dot (its generation not
+      known), so the athena part is not theirs: there the 0s come from the driver's own `calibrated_lux` (the Dot 5:
+      from `lux_tsl2540`), their cause not looked into; the median keeps them from Home Assistant.
 - [x] Sound detection (Alexa Guard) as Home Assistant events (found 2026-10-01; stock path and model worked out, and
       built, the same day: `docs/re-aed.md` section 4). ESPHome switch "Sound detection" (off by default, in the
       settings file) and event entity "Sound" (8 types; smoke/CO merged, human presence left out). A window is dropped
