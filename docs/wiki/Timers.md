@@ -79,7 +79,7 @@ How Echos form a network: [Several Echos](Several-Echos.md).
 
 | Choice | What plays |
 |---|---|
-| **Alexa timer** (default) | Alexa's own timer tone, from the Echo's firmware. Where the firmware has none, the default is Beep. |
+| **Alexa timer** (default) | Alexa's own timer tone, from the Echo's firmware. On Echo Shows, both Alexa tones can also be found by name when the alarms app shortens their filenames. Where the firmware has none, the default is Beep. |
 | **Alexa alarm** | Alexa's alarm tone. |
 | **Beep** | A short triple beep, as loud as Alexa's tone. |
 | **Your own** | A sound you upload. |

@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## Unreleased
+
+- **Alexa timer and Alexa alarm** are available again under Voice → Timers on Echo Shows where the alarms app
+  shortened the filenames of the two tones. No sound upload is needed.
+
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 
 - **Music from Music Assistant no longer cuts in and out every few seconds when Android's timing goes wrong** (issue

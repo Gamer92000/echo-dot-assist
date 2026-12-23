@@ -2844,6 +2844,10 @@ Run in this order. Each step says what it proves.
       melodic_02 -16.56 LUFS on donut, -16.17 on checkers (another encode); melodic_01 -17.26; the blip's ring cycle
       at peak 6000 -20.81. So the ring's blip went to peak 9850 (`BEEP_PEAK`, -16.5 LUFS; the wake/touch stand-in
       stays 6000), and the page's target is -16.5 (`TS_LUFS`).
+      On the Echo Show 8 (2nd gen), an update can leave the same raw resources under shorter filenames. For the
+      timer and alarm only, if the board's APK entry is missing, `find_sound` looks up the default raw resource by
+      name in `resources.arsc` for both the page and playback. Stored entries only, one package, dense 32-bit offsets
+      and simple string values. `make unit-sounds` puts a qualified resource before the default one.
       Now setting `timer_sound` (timer / alarm / beep / custom, page-only, exported; default stock's timer tone, the
       blip where the firmware has none, `core_timer_sound_default`; a sound without its file is refused, also at
       start, and deleting the chosen upload goes back to the default). The chosen file loops through `play_earcon_while` with `alarm_go`: cut at once

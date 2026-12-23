@@ -179,11 +179,99 @@ done:
     return r;
 }
 
-static unsigned char *zip_entry(const char *path, const char *name, size_t *len)
+/* Fire OS may shorten res/raw/foo.mp3 to res/XY.mp3. Resolve only the two
+ * alarm app sounds, by raw resource key, not by filename or zip order.
+ * Android ResourceTypes.h: stored table, dense 32-bit offsets, simple
+ * string values. Unsupported layouts fall back to the built-in beep. */
+static size_t chunk_size(const unsigned char *p, size_t left, unsigned type, unsigned min)
+{
+    if (left < min || le16(p) != type) return 0;
+    size_t n = le32(p + 4), header = le16(p + 2);
+    return header >= min && header <= n && n <= left ? n : 0;
+}
+
+/* Only short ASCII Android resource keys, type names and paths are needed. */
+static int pool_ascii(const unsigned char *p, size_t left, unsigned index, char *out, size_t cap)
+{
+    size_t n = chunk_size(p, left, 1, 28);
+    if (!n || index >= le32(p + 8)) return 0;
+    size_t h = le16(p + 2), start = le32(p + 20);
+    if (start < h || start > n || index >= (start - h) / 4) return 0;
+    size_t off = le32(p + h + 4 * index);
+    if (off > n - start || n - start - off < 2) return 0;
+    const unsigned char *str = p + start + off;
+    int utf8 = le32(p + 16) & 0x100;
+    size_t len = utf8 ? str[1] : le16(str), width = utf8 ? 1 : 2;
+    if (len >= cap || (utf8 && (len >= 128 || str[0] != len)) ||
+        (len + 1) * width > n - start - off - 2) return 0;
+    for (size_t i = 0; i <= len; i++) {
+        unsigned c = utf8 ? str[2 + i] : le16(str + 2 + 2 * i);
+        if (i == len ? c != 0 : c < 32 || c > 126) return 0;
+        out[i] = (char)c;
+    }
+    return 1;
+}
+
+static int alarm_path(const unsigned char *data, size_t len, const char *key, char path[128])
+{
+    size_t size = chunk_size(data, len, 2, 12);
+    if (!size || le32(data + 8) != 1) return 0;
+    size_t pos = le16(data + 2);
+    const unsigned char *values = data + pos;
+    size_t pool = chunk_size(values, size - pos, 1, 28);
+    if (!pool) return 0;
+    pos += pool;
+    const unsigned char *pkg = data + pos;
+    size_t n = chunk_size(pkg, size - pos, 0x200, 284);
+    if (!n) return 0;
+    size_t types = le32(pkg + 268), keys = le32(pkg + 276);
+    if (types >= n || keys >= n) return 0;
+    for (size_t at = le16(pkg + 2), step; n - at >= 8; at += step) {
+        const unsigned char *t = pkg + at;
+        step = chunk_size(t, n - at, le16(t), 8);
+        if (!step) return 0;
+        if (!chunk_size(t, step, 0x201, 24) || !t[8] || t[9]) continue;
+        /* Choose only the unqualified resource, regardless of chunk order. */
+        size_t config = le32(t + 20);
+        if (config < 4 || config > (size_t)le16(t + 2) - 20) continue;
+        size_t j = 4;
+        while (j < config && !t[20 + j]) j++;
+        if (j != config) continue;
+        char name[64];
+        if (!pool_ascii(pkg + types, n - types, t[8] - 1, name, sizeof name) || strcmp(name, "raw")) continue;
+        size_t h = le16(t + 2), count = le32(t + 12), start = le32(t + 16);
+        if (start < h || start > step || count > (start - h) / 4) return 0;
+        for (size_t i = 0; i < count; i++) {
+            size_t off = le32(t + h + 4 * i);
+            if (off > step - start || step - start - off < 16) continue;
+            const unsigned char *e = t + start + off;
+            if (le16(e) != 8 || le16(e + 2) & 1 || le16(e + 8) != 8 || e[11] != 3) continue;
+            if (!pool_ascii(pkg + keys, n - keys, le32(e + 4), name, sizeof name) || strcmp(name, key)) continue;
+            if (pool_ascii(values, pool, le32(e + 12), path, 128) && !strncmp(path, "res/", 4) &&
+                strlen(path) > 8 && !strcmp(path + strlen(path) - 4, ".mp3")) return 1;
+        }
+    }
+    return 0;
+}
+
+static int find_sound(FILE *f, const struct board_sound *b, uint64_t *at, uint32_t *len)
+{
+    if (!zip_find(f, b->entry, at, len)) return 0;
+    if (strcmp(b->name, names[SND_TIMER]) && strcmp(b->name, names[SND_ALARM])) return -1;
+    uint64_t offset; uint32_t n; char path[128];
+    if (zip_find(f, "resources.arsc", &offset, &n) || fseek(f, (long)offset, SEEK_SET)) return -1;
+    unsigned char *table = malloc(n);
+    if (!table) return -1;
+    int found = fread(table, 1, n, f) == n && alarm_path(table, n, b->name, path);
+    free(table);
+    return found ? zip_find(f, path, at, len) : -1;
+}
+
+static unsigned char *zip_entry(const char *path, const struct board_sound *b, size_t *len)
 {
     FILE *f = fopen(path, "rb"); unsigned char *out = NULL; uint64_t at; uint32_t n;
     if (!f) return NULL;
-    if (!zip_find(f, name, &at, &n) && (out = malloc(n)) && (fseek(f, (long)at, SEEK_SET) || fread(out, 1, n, f) != n)) { free(out); out = NULL; }
+    if (!find_sound(f, b, &at, &n) && (out = malloc(n)) && (fseek(f, (long)at, SEEK_SET) || fread(out, 1, n, f) != n)) { free(out); out = NULL; }
     if (out) *len = n;
     fclose(f);
     return out;
@@ -222,7 +310,7 @@ static short *load_zip(const char *name, size_t *samples, unsigned *rate)
         if (strcmp(b->name, name)) continue;
         char path[300]; size_t len; unsigned char *buf; short *pcm;
         zip_path(b, path, sizeof path);
-        if (!(buf = zip_entry(path, b->entry, &len))) { fprintf(stderr, "sound %s: no stored %s in %s\n", name, b->entry, path); return NULL; }
+        if (!(buf = zip_entry(path, b, &len))) { fprintf(stderr, "sound %s: no stored %s in %s\n", name, b->entry, path); return NULL; }
         pcm = decode(b->entry, buf, len, samples, rate);
         free(buf);
         return pcm;
@@ -302,7 +390,7 @@ int sound_stock_present(enum sound s)
         if (!k) {
             FILE *f; uint64_t at; uint32_t n;
             zip_path(b, path, sizeof path);
-            k = (f = fopen(path, "rb")) && !zip_find(f, b->entry, &at, &n) ? 1 : 2;
+            k = (f = fopen(path, "rb")) && !find_sound(f, b, &at, &n) ? 1 : 2;
             if (f) fclose(f);
             atomic_store(&in_zip[s], k);
         }
@@ -372,4 +460,3 @@ unsigned sound_own_ms(enum sound s)
     if (stat(path, &st) || st.st_size <= 44) return 0;
     return (unsigned)((unsigned long long)(st.st_size - 44) / 2 * 1000 / SOUND_CUSTOM_RATE);
 }
-
