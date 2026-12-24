@@ -229,6 +229,12 @@ What changed for people using the Echo, newest first. Details and measurements a
   the layer in, whatever the Echo held, and refuses a layer that names none. A layer from a release before this one is
   refused as one that names none (*names no Fire OS build*): take this release's. Nothing else in a layer changes.
 
+## 2026-12-13 — A held volume key skips
+
+- **Hold a volume key for a second** to skip to the next track (Volume up) or the previous one (Volume down) of
+  whichever source plays: Music Assistant, a phone over Bluetooth or plugin music. A short press still steps the
+  volume, and Home Assistant's `volume_up_hold` and `volume_down_hold` events still fire.
+
 ## 2026-12-13 — Clips of false wakes
 
 - **Keep what the wake word engine heard** (issue #356). For training a wake word model of your own against its false
