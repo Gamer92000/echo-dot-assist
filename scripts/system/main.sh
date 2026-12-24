@@ -1216,6 +1216,7 @@ trial_check() {
 trial_check >> $LOG 2>&1
 BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
 # <<< trial
+# >>> ledc
 # ledcontroller with libhmled.so (the Echo Dot 5, where the build brings it: src/ledshim/ledshim.c says why): root runs
 # ledcontroller itself in place of init's service, with the shim preloaded.  Its binary carries a file capability
 # (CAP_WAKE_ALARM), and exec of such a file marks the process secure: the linker then ignores LD_PRELOAD.  So a copy
@@ -1224,17 +1225,43 @@ BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
 # that leaves the exec as it is).  Without it every pattern's start logged "PowerServiceTimer: Error while creating
 # alarm timer" and the ring kept one frame of the first pattern for good, patterns piling up as active (a Dot 5 whose
 # SCP runs 8349's image, 2026-11-30).  One LED manager session at a time: init's
-# is stopped first.  ledc_watch (netwatch) starts it again when it died or init's came back.
+# is stopped first, and gone before ours starts (issue #424: `stop` and kill only ask, and the SCP serves one client; an
+# LED manager whose init failed stayed dark until a reboot; an overlap is the suspected cause, not a proven one).  ledc_watch (netwatch) starts it again when it died, which
+# is also what libhmled.so makes of a failed init, or when init's came back.
 LEDC=/data/local/hassmic/ledcontroller-hm
 ledc_ours() { [ -f $D/libhmled.so ] && [ -x /system/bin/ledcontroller ]; }
+ledc_gone() {       # program, tenths of a second: waits until none of it runs
+    local i=0
+    while [ -n "$(pidof $1)" ]; do [ $i -lt $2 ] || return 1; sleep 0.1; i=$((i + 1)); done
+}
+# "missing": only where ours does not run already.  The satellite's start and netwatch are two processes: one at a time
+# (flock; without it as before), until ours is there, or the second would end the first's in the middle of its init.
+# The lock's descriptor is not ledcontroller's (9>&-): it would hold it for as long as it runs.
 ledc_start() {
+    {
+        flock 9 2>/dev/null
+        [ "$1" = missing ] && [ -n "$(pidof ledcontroller-hm)" ] && [ "$(getprop init.svc.ledcontroller)" != running ] && return 0
+        ledc_run
+    } 9> $LEDC.lock
+}
+ledc_run() {
+    local p i=0
     stop ledcontroller
     for p in $(pidof ledcontroller-hm); do kill $p; done
+    ledc_gone ledcontroller-hm 50 || { for p in $(pidof ledcontroller-hm); do kill -9 $p; done; ledc_gone ledcontroller-hm 20; } ||
+        echo "light ring: the ledcontroller before does not end"
+    ledc_gone ledcontroller 50 || echo "light ring: init's ledcontroller does not end"
     cmp -s /system/bin/ledcontroller $LEDC 2>/dev/null ||
         { cp /system/bin/ledcontroller $LEDC.new && chmod 755 $LEDC.new && mv $LEDC.new $LEDC; } ||
         { echo "light ring: cannot copy ledcontroller, init's runs (no light from Home Assistant)"; start ledcontroller; return 1; }
     setsid $D/runas -C WAKE_ALARM ledcontroller aipc,dbus,als env LD_PRELOAD=$D/libhmled.so HASSMIC_LED_UID=$(id -u $DAEMON_USER) $LEDC \
-        < /dev/null > /dev/null 2>&1 &
+        < /dev/null > /dev/null 2>&1 9>&- &
+    while [ -z "$(pidof ledcontroller-hm)" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+}
+# why ours ended, as far as libhmled.so said (logcat has its own time on the line: it may be an older one's)
+ledc_why() {
+    local t=; command -v timeout > /dev/null && t="timeout 5"
+    $t logcat -d -s hassmic-led:E 2>/dev/null | grep aceLedMgr_init | tail -n 1
 }
 ledc_restart() { if ledc_ours; then ledc_start; else stop ledcontroller; start ledcontroller; fi; }
 # Not while leds() holds its lock (it restarts ledcontroller itself; two LED managers would fight for the session); a
@@ -1244,15 +1271,18 @@ ledc_died=0 ledc_since=0
 ledc_watch() {
     ledc_ours && [ $ledc_died -lt 3 ] && ! ledlock_live || return 0
     [ -n "$(pidof ledcontroller-hm)" ] && [ "$(getprop init.svc.ledcontroller)" != running ] && return 0
+    local now why
     if [ -z "$(pidof ledcontroller-hm)" ]; then
+        why=$(ledc_why); [ -z "$why" ] || echo "light ring: libhmled.so's last word on a failed start (maybe an earlier one): $why"
         now=$(cut -d. -f1 /proc/uptime)
         [ $((now - ledc_since)) -lt 600 ] || ledc_died=0
         ledc_since=$now ledc_died=$((ledc_died + 1))
-        [ $ledc_died -lt 3 ] || { echo "light ring: ledcontroller with libhmled.so died 3 times, init's runs"; stop ledcontroller; start ledcontroller; return 0; }
+        [ $ledc_died -lt 3 ] || { echo "light ring: ledcontroller with libhmled.so died 3 times, init's runs; if the ring stays dark, restart the Echo"; stop ledcontroller; start ledcontroller; return 0; }
     fi
-    echo "light ring: $([ -n "$(pidof ledcontroller-hm)" ] && echo "init's ledcontroller ran again" || echo "ledcontroller with libhmled.so was gone"), started ours"
-    ledc_start
+    echo "light ring: $([ -n "$(pidof ledcontroller-hm)" ] && echo "init's ledcontroller ran again" || echo "ledcontroller with libhmled.so was gone"), starting ours"
+    ledc_start missing
 }
+# <<< ledc
 
 LEDNEW=/data/local/hassmic/leds.new
 LEDLOCK=/data/local/hassmic/leds.lock
@@ -1653,7 +1683,7 @@ satellite)
         [ -f $D/artifact-install.sh ] && READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" sh $D/artifact-install.sh migrate /data/local/hassmic/state /data/local/hassmic
         leds                              # before alexa-off.sh: a ledcontroller that started again may want Alexa back
         led_frame
-        ledc_ours && [ -z "$(pidof ledcontroller-hm)" ] && { echo "light ring: ledcontroller with libhmled.so"; ledc_start; }
+        ledc_ours && [ -z "$(pidof ledcontroller-hm)" ] && { echo "light ring: ledcontroller with libhmled.so"; ledc_start missing; }
         sh $D/alexa-off.sh; quiet
         # Android models: with the screen off Android lets the SoC suspend once no wake lock is held (autosleep), and the
         # satellite must keep listening: a kernel wake lock of root's, for as long as the satellite runs

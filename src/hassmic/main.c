@@ -4332,8 +4332,9 @@ static void live_names_check(void)
     gen = g; had = h;
 }
 
-/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, which starts
- * with auto brightness on: a fixed level once more, and Home Assistant's light listed anew if it came or went */
+/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, or that ended
+ * and was started again (ring.c level_check).  It starts with auto brightness on: a fixed level once more, and Home
+ * Assistant's light listed anew if it came or went */
 static void ring_reloaded(int custom_changed)
 {
     pthread_mutex_lock(&core_lock);
@@ -5066,7 +5067,7 @@ int main(int argc, char **argv)
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
-    if (access("/system/bin/ledctrl", X_OK)) use_led = 0;
+    if (access("/system/bin/ledctrl", X_OK) && !getenv("HASSMIC_FAKE_LED")) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);
     { char rows[8];                                 /* the band's height before it starts (a preset's too): else the
                                                      * default 10 px came up first, and with "Light band" 0 the apps were

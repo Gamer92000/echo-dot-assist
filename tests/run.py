@@ -134,7 +134,7 @@ DURATIONS = {
     "sendspin": 17, "sendspin-14": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
     "sendspin-9": 15, "timer-sound": 13, "radio": 13, "talk-duplex": 12, "plugins-button": 12, "volumes": 12,
     "plugins-listen": 11, "arb-join": 10, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
-    "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 3, "remote-followup": 2,
+    "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
     "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24
 }
 DEFAULT_SECS = 60

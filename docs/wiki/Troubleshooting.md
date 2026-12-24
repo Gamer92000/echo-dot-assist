@@ -106,6 +106,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | What you see | Where it is answered |
 |---|---|
 | The light ring: your colour does not show, or goes away | [Light ring](Light-ring.md#my-colour-does-not-show-or-goes-away) |
+| Echo Dot 5: the light ring stays dark | [Light ring](Light-ring.md#echo-dot-5-the-ring-stays-dark-for-the-echos-own-lights-too) |
 | The settings page says the ring's animations are not installed | [Light ring](Light-ring.md#the-settings-page-says-the-rings-animations-are-not-installed) |
 | Echo Show: the screen | [Echo Show](Echo-Show.md#when-something-goes-wrong) |
 | Echo Show: the music tabs | [Music Assistant on the Echo Show](Echo-Show-music.md#when-something-goes-wrong) |
