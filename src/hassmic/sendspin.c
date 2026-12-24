@@ -11,8 +11,9 @@
  *               preference (HASSMIC_SENDSPIN_CODECS changes it); the server resamples to it
  *   roles       controller@v1: the action button pauses / resumes the group; the screen's music view (screen.h) sends
  *               play/pause/next/previous/volume, what the server's supported_commands allow
- *   roles       metadata@v1 and artwork@v1, where the model has a screen: title, artist, album, progress, and the album
- *               art as a 400 px JPEG (the server scales it), for the screen.  1.0: the channel in client/state, an image
+ *   roles       metadata@v1 where the model has a screen or matrix display, and artwork@v1 where it has a screen: title,
+ *               artist, album and progress for the screen, or the artist/title marquee on the matrix.  Album art is a
+ *               400 px JPEG (the server scales it).  1.0: the channel in client/state, an image
  *               in parts after its announce, shown at its time (on_artwork); 9.1.1: the channel in client/hello, an image
  *               one message, beyond one Noise message in the library's fragments (types 2/3), put back together here
  *   trust       unpaired access under the published Sentinel PSK (the operator approves the device in Music Assistant),
@@ -47,6 +48,7 @@
 #include "board.h"
 #include "btout.h"
 #include "core.h"
+#include "displayd.h"
 #include "duck.h"
 #include "hash.h"
 #include "settings.h"
@@ -1044,6 +1046,8 @@ static void meta_apply(struct session *s, const char *j, long long t_recv)     /
     }
     /* 9.1.1 sends what changed (diff_update: left out = unchanged); 1.0 the whole state each time (snapshot_update,
      * None left out): there a field not in it is empty, and only timestamp is everything cleared */
+    char old_title[sizeof s->m_title], old_artist[sizeof s->m_artist];
+    snprintf(old_title, sizeof old_title, "%s", s->m_title); snprintf(old_artist, sizeof old_artist, "%s", s->m_artist);
     char *f[3] = { s->m_title, s->m_artist, s->m_album }; static const char *k[3] = { "title", "artist", "album" };
     int changed = 0;
     for (int i = 0; i < 3; i++) {
@@ -1062,6 +1066,8 @@ static void meta_apply(struct session *s, const char *j, long long t_recv)     /
     } else if (js_field(sec, "progress", prog, sizeof prog) || s->spec) s->m_known = 0;   /* null (1.0: left out): no position any more */
     else if (!changed) return;
     music_progress(s, s->group_playing ? 1 : s->m_known ? 2 : 0);
+    if (board.displayd && s->group_playing && s->m_title[0] &&
+        (strcmp(old_title, s->m_title) || strcmp(old_artist, s->m_artist))) displayd_media_title(s->m_artist, s->m_title);
 }
 
 /* 1.0: metadata whose timestamp is ahead is the next track's (sent up to 20 s early): held until then and applied by
@@ -1141,13 +1147,14 @@ static void on_json(struct session *s, char *j, long long t_recv)
         /* 1.0: the player's commands go to client/state, the pairing methods are an object keyed by method.  The
          * 9.1.1 shapes are what that library requires, and what marks a client as its dialect for 10.x.  Forced: 9.1.1
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
-         * also takes the track's metadata and its cover (screen.h). */
+         * takes metadata and cover art; Cheesecake takes metadata for its matrix display. */
         int scr = screen_present();
         send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":\"%s\",\"device_info\":{\"product_name\":\"%s\","
-                     "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s],"
+                     "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
+                  core_name, board.product, (scr || board.displayd) ? ",\"metadata@v1\"" : "", scr ? ",\"artwork@v1\"" : "",
+                  formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
                   s->spec ? "{\"pairing_psk\":{\"locations\":[\"device\"]}}" : "[{\"method\":\"pairing_psk\",\"locations\":[\"device\"]}]",
@@ -1183,12 +1190,16 @@ static void on_json(struct session *s, char *j, long long t_recv)
                         : "pair it with the token (or allow Music Assistant without pairing on the settings page)");
             s->player_active = on;
             int ctl = strstr(sec, "controller@v1") != NULL, meta = strstr(sec, "metadata@v1") != NULL, art = strstr(sec, "artwork@v1") != NULL;
-            if (!ctl) { s->ctl_commands[0] = 0; s->group_playing = 0; }      /* its server/state goes with it */
-            if (screen_present()) {                                          /* and what the screen showed of it */
+            if (!ctl) {
+                s->ctl_commands[0] = 0;                                      /* its server/state goes with it */
+                pthread_mutex_lock(&s->meta_lock); s->group_playing = 0; pthread_mutex_unlock(&s->meta_lock);
+            }
+            int scr = screen_present();
+            if (scr) {                                                       /* and what the screen showed of it */
                 if (s->controller_active && !ctl) screen_music_controller(0, 0, "", NULL, -1);
-                if (s->meta_role && !meta) meta_gone(s);
                 if (s->art_role && !art) art_gone(s);
             }
+            if ((scr || board.displayd) && s->meta_role && !meta) meta_gone(s);
             s->controller_active = ctl; s->meta_role = meta; s->art_role = art;
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
@@ -1253,7 +1264,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 screen_music_controller((int)vol, (int)mu, list, rep[0] ? rep : NULL, sh < 0 ? -1 : sh != 0);
             }
         }
-        if (screen_present() && s->admitted) on_metadata(s, j, t_recv);
+        if ((screen_present() || board.displayd) && s->admitted) on_metadata(s, j, t_recv);
     } else if (!strcmp(type, "stream/start")) {
         if (!s->player_active || !js_section(j, "player", sec, sizeof sec)) return;
         static char hdr64[1024]; static uint8_t hdr[768]; long hl = 0;
@@ -1274,10 +1285,23 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (s->spec && s->admitted && screen_present() && (all || strstr(sec, "artwork"))) art_gone(s);   /* 1.0: its images with it (9.1.1 ends every track) */
     } else if (!strcmp(type, "group/update")) {
         if (js_str(j, "playback_state", str, sizeof str)) {
-            s->group_playing = !strcmp(str, "playing"); LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
-            if (screen_present() && s->admitted) {
-                pthread_mutex_lock(&s->meta_lock); music_progress(s, !strcmp(str, "playing") ? 1 : !strcmp(str, "paused") ? 2 : 0); pthread_mutex_unlock(&s->meta_lock);
+            int playing = !strcmp(str, "playing"), render = 0, show_pause = 0;
+            char title[sizeof s->m_title], artist[sizeof s->m_artist];
+            LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
+            pthread_mutex_lock(&s->meta_lock);
+            int was_playing = s->group_playing, started = playing && !was_playing;
+            s->group_playing = playing;
+            if ((screen_present() || board.displayd) && s->admitted) {
+                music_progress(s, playing ? 1 : !strcmp(str, "paused") ? 2 : 0);
+                show_pause = board.displayd && was_playing &&
+                    (!strcmp(str, "paused") || !strcmp(str, "stopped"));
+                if (board.displayd && started && s->m_title[0]) {
+                    snprintf(title, sizeof title, "%s", s->m_title); snprintf(artist, sizeof artist, "%s", s->m_artist); render = 1;
+                }
             }
+            pthread_mutex_unlock(&s->meta_lock);
+            if (show_pause) displayd_render("⏸", 2);
+            if (render) displayd_media_title(artist, title);
         }
     }
 }

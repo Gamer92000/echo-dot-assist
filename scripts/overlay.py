@@ -5,7 +5,7 @@
                                                  bakes into the rooted system image it builds on the computer
 
 The models firebreak roots (device.conf LAYER=1: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, which has
-cannoli's storage and boot chain, and the Echo 4, `laser`, on eMMC) are rooted with nothing to build (firebreak,
+cannoli's storage and boot chain, the Echo 4, `laser`, on eMMC, and the Echo Dot 5 with clock, `cheesecake`) are rooted with nothing to build (firebreak,
 devices/<codename>/README.md): firebreak takes Amazon's stock system image, makes the edits the OS builder made, and
 writes it; that image is plain rooted stock unless it is given a
 layer.  A layer is a ZIP with an overlay.json (firebreak/overlay.py says what it reads): the files to add, each taking

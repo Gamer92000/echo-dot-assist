@@ -76,9 +76,22 @@ within 1 dB of micRaw over 4 s).
   `testdata/alexa_espeak.raw` (`pryon_test` prints the JSON as `META`); a file without them gives
   `has_audio_lsb_metadata:0` and no times. The clock is not the pipeline's sample count: (InSampleCnt / 16 + ~2600)
   mod 65536 on one mixer run.
-- hassmic's arbitration score (2026-09-30) is stock's sequence: metadata times to the front end, read the JSON,
-  1000 * log10(voiceEnergy / ambientEnergy); `LASP_CMD_NOTIFY_ASR_STREAM_STOPPED` afterwards. Both lipc tools in one
-  `sh -c`: 150 ms on the device.
+- Cheesecake's native path sends the mic-clock metadata with `LipcSetStringProperty`, then reads
+  `LASP_CMD_REQUEST_ARBITRATION_JSON` once with `LipcGetStringProperty` on the same client.  The request is serialized
+  through the LASP FIFO with listening-mode, equalizer, and stream-stopped writes; only the AFE scoring thread waits
+  for its result, never the core-lock caller.
+- The arbitration getter is side-effectful even when it returns an error or unusable JSON, so the caller records that it
+  was attempted before checking its reply and queues `LASP_CMD_NOTIFY_ASR_STREAM_STOPPED` cleanup in every such case.
+  A getter that was attempted is never repeated through the CLI; the old combined CLI sequence is used only when native
+  setup or the metadata setter fails before the getter runs.
+- `LASP_CMD_NOTIFY_ASR_STREAM_STOPPED` now uses `LipcSetIntProperty` on that same FIFO and falls back to
+  `lipc-set-prop` if the native setter fails.  Host tests cover sequence order, side-effectful getter errors, malformed,
+  missing and oversized replies, cleanup, and the stop-setter fallback (`make unit-audio-lipc`).
+- With `log_requests` enabled, Hassmic logs the native arbitration success and identifies each CLI fallback by its LASP
+  operation; a failed arbitration getter is marked as cleanup-required and no-retry.
+- The arbitration score remains stock's calculation: `1000 * log10((voiceEnergy + 1) / (ambientEnergy + 1))`.
+  `audio_android.c` retains its existing binder command path and reports an attempted arbitration call for cleanup;
+  the PC fake AFE has no device-side arbitration side effect.
 - `LASP_CMD_SET_NDVC_BYPASS` (Int): noise dependent volume control off; no effect on micAsr (one capture).
 - ARA step size in `AFE.cfg` ("ARA_V2 Steady state mu <mode>", 0.75): 0.01 gives nearly the same result as the flag
   (mode here was "lineout": something in the 3.5 mm jack switches the tuning). Not needed with the flag.
@@ -111,6 +124,10 @@ within 1 dB of micRaw over 4 s).
 - Amazon's attestation module (`lib/hw/amzn_dha.<soc>.so`) runs `/system/bin/idme` and waits for it with a plain
   `wait()`; in a process that ignores SIGCHLD that blocks until every child has exited (POSIX), so a long-lived child
   of hassmic hung it (`clock.c` double-forks its log reader).
+- On Cheesecake, `scripts/device/run.sh` used to leave its manually started `avahi-daemon` as a child when it exec'd Hassmic.
+  The attestation `wait()` then also waited on Avahi and delayed the ESPHome listener.
+  The launcher now starts Avahi in a short-lived subshell so it is reparented before Hassmic starts.
+  The system `main.sh` path already starts Avahi outside the Hassmic process.
 
 ## Running bionic binaries on the PC
 

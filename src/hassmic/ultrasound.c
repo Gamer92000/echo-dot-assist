@@ -13,8 +13,9 @@
  *
  * Each callback record is 16 bytes:
  *   [0..7]   uint64_t timestamp_ns
- *   [8..11]  uint32_t reserved (0)
- *   [12..15] uint32_t event (0 = not detected; 1,2,4,5,6 = detected; 3 or >=7 invalid)
+ *   [8..11]  uint32_t seq_num
+ *   [12..15] uint32_t status/event (0 = not detected; 1,2,4,5,6 = detected; 3 or >=7 invalid)
+ * data_callback currently ignores seq_num and timestamp freshness, consuming only the status/event field.
  *
  * Both libace_sensors_client.so and liblipc.so are loaded with dlopen so models
  * without them and the PC test build link without stubs.

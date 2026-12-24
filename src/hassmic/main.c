@@ -88,6 +88,7 @@
 #include "sound.h"
 #include "whisper.h"
 #include "settings.h"
+#include "displayd.h"
 #include "sources.h"
 #include "stopcheck.h"
 #include "update.h"
@@ -1722,9 +1723,21 @@ int core_soft_mute(int set)
         soft_mute = set;
         fprintf(stderr, "soft mute: %d%s\n", set, !set && buttons_muted() ? " (hardware latch still on: only the button releases it)" : "");
         mute_update(was, satellite_running);            /* quiet when the saved setting is restored at start */
-        if (!set && buttons_muted() && connected && proto->mute_changed) proto->mute_changed(1);   /* switch bounces back */
+        if (!set && buttons_muted() && connected && proto->mute_changed) proto->mute_changed(1);   /* publish soft state while hardware still mutes */
     }
     return soft_mute;
+}
+
+int core_privacy_engage(void)
+{
+    if (!board.privacy_enable) return -1;
+    int fd = open(board.privacy_enable, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) { fprintf(stderr, "privacy latch: cannot open enable path: %s\n", strerror(errno)); return -1; }
+    ssize_t n = write(fd, "1\n", 2); int e = errno;
+    close(fd);
+    if (n != 2) { errno = n < 0 ? e : EIO; fprintf(stderr, "privacy latch: cannot engage: %s\n", strerror(errno)); return -1; }
+    fprintf(stderr, "privacy latch: hardware engagement requested\n");
+    return 0;
 }
 
 void core_mic_level(int dbfs)
@@ -2257,10 +2270,11 @@ static void stop_check_feed(void)
 static atomic_int afe_playing;                      /* our own sound was on at the wake word the reading is for */
 static int afe_score(long ts, long te, int *score)  /* afe_thread */
 {
-    char buf[512]; const char *v, *a; long long t0 = mono_ms();
-    if (!afe_arbitration(ts, te, buf, sizeof buf)) return 0;
+    char buf[512]; const char *v, *a; int attempted = 0; long long t0 = mono_ms();
+    int available = afe_arbitration(ts, te, buf, sizeof buf, &attempted);
+    if (attempted) atomic_store(&afe_asked, 1);
+    if (!available) return 0;
     if (!(v = strstr(buf, "\"voiceEnergy\":")) || !(a = strstr(buf, "\"ambientEnergy\":"))) return 0;
-    atomic_store(&afe_asked, 1);
     double voice = atof(strchr(v, ':') + 1), ambient = atof(strchr(a, ':') + 1);
     int heard; *score = scorebias_score(SB_AFE, voice, ambient, atomic_load(&afe_playing), &heard);
     LOGT(LOG_REQUESTS, "wake: front end: voice energy %.0f, ambient %.0f (%lld ms)\n", voice, ambient, mono_ms() - t0);
@@ -3217,6 +3231,13 @@ static struct { char id[40], name[64]; unsigned total; int active; long long end
 static int nrunning;                                            /* lock held; end: mono_ms (active), left: ms (paused) */
 static atomic_llong timers_stale_at = LLONG_MAX;                /* mono_ms the first active one is overdue */
 
+static void timer_display_sync(int clear_if_empty)
+{
+    long long left;
+    if (core_timer_next(NULL, 0, NULL, &left)) displayd_timer_set(left);
+    else if (clear_if_empty || !atomic_load(&alarm_on)) displayd_timer_clear();
+}
+
 static void running_drop(int i)         /* lock held */
 {
     memmove(running + i, running + i + 1, sizeof running[0] * (size_t)(nrunning - i - 1));
@@ -3254,6 +3275,7 @@ void core_timer_running(const char *id, const char *name, unsigned total, unsign
     running_stale_at();
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    timer_display_sync(0);
 }
 
 /* "set a timer for 5 minutes" has no name: its length stands in (the ringing sensor, the screen) */
@@ -3299,6 +3321,7 @@ static void timers_prune(void)          /* lock held */
     running_stale_at();
     if (gone) screen_timers_changed();
     if (gone && connected && proto->timers_changed) proto->timers_changed();
+    if (gone) timer_display_sync(0);
 }
 
 static void alarm_set(int on)          /* lock held */
@@ -3329,23 +3352,28 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     alarm_set(1);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    timer_display_sync(0);
 }
 
 void core_timer_cancelled(const char *id)
 {
+    int changed = 0;
     int r = running_find(id);
     if (r >= 0) {
         running_drop(r); running_stale_at();
         screen_timers_changed();
         if (connected && proto->timers_changed) proto->timers_changed();
+        changed = 1;
     }
     for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) {
         memmove(ringing + i, ringing + i + 1, sizeof ringing[0] * (size_t)(nringing - i - 1));
         if (!--nringing) alarm_set(0);
         screen_timers_changed();
         if (connected && proto->timers_changed) proto->timers_changed();
-        return;
+        changed = 1;
+        break;
     }
+    if (changed) timer_display_sync(1);
 }
 
 void core_alarm_stop(const char *why)
@@ -3356,6 +3384,7 @@ void core_alarm_stop(const char *why)
     alarm_set(0);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+    timer_display_sync(1);
 }
 
 /* What core_transcript compares: lower case, without spaces, punctuation and hyphens ("drop-in"), and the letters of
@@ -4139,6 +4168,7 @@ int core_call_volume(int v)
         else if (kinds[VOL_CALLS].linked) { if (v != kind_volume(VOL_CALLS)) core_set_volume(v - kinds[VOL_CALLS].offset); }
         else if (v != kinds[VOL_CALLS].level) {
             kinds[VOL_CALLS].level = v; mix_apply(); volume_led(v, 0);
+            displayd_volume(v);
             LOGT(LOG_MUSIC, "volume: calls %d\n", v);
             settings_save(); core_settings_changed();
         }
@@ -4178,8 +4208,10 @@ void core_speaker_volume(int pct)
 static void level_step(int k, int dir)
 {
     static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
+    int was = kinds[k].level;
     int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
     mix_apply();
+    if (v != was) displayd_volume(v);
     volume_led(v, k == VOL_ASSISTANT);
     LOGT(LOG_MUSIC, "volume: %s %d\n", what[k], v);
     settings_save();
@@ -4245,6 +4277,7 @@ void core_speaker(int mode, int pct)
     LOGT(LOG_MUSIC, "volume: %d, mixer at %d (%s)\n", volume, mix, mode == SPEAKER_NONE ? "the Echo's speaker" :
             mode == SPEAKER_ABSOLUTE ? "a Bluetooth speaker sets the volume" : "a Bluetooth speaker, the mixer sets the volume");
     if (volume != was) {
+        displayd_volume(volume);
         if (connected && proto->volume_changed) proto->volume_changed(volume);
         music_volume_changed(volume);
     }
@@ -4266,9 +4299,11 @@ static void volume_led(int v, int assistant)
 
 void core_set_volume(int v)
 {
+    int was = core_volume();
     volume = clamp100(v);
     if (!stream_owns_volume() && speaker_mode == SPEAKER_NONE) music_volume_keep();
     mix_apply();
+    if (volume != was) displayd_volume(volume);
     volume_led(volume, 0);
     LOGT(LOG_MUSIC, "volume: %d\n", volume);
     if (connected && proto->volume_changed) proto->volume_changed(volume);
@@ -4485,7 +4520,8 @@ int core_led_has_auto(void)
 }
 
 /* Anything may move MainVolume behind our back (audio_manager_set_prop, a stock daemon, the stock keys when -V), and
- * TTSVolume does not follow by itself: replies would then play at the old volume.  Poll both every 2 s: a changed
+ * TTSVolume does not follow by itself: replies would then play at the old volume.  Cheesecake's audiod notifications
+ * request an immediate authoritative reread; retain the 2 s poll as recovery if an event is missed.  A changed
  * MainVolume is the user's wish and is adopted (Home Assistant and Music Assistant are told, no LED), a strayed TTSVolume
  * is pulled back to what it should be (mix_target); while the volumes are separate MainVolume is not the volume and is
  * pulled back too.
@@ -4508,6 +4544,7 @@ static void volume_sync(void)
         if (main_v != want && stream_owns_volume()) {               /* MainVolume is the volume: the user's wish */
             volume = main_written = main_v;
             LOGT(LOG_MUSIC, "volume: %d (changed outside)\n", volume);
+            displayd_volume(volume);
             if (connected && proto->volume_changed) proto->volume_changed(volume);
             music_volume_changed(volume);
         } else if (main_v != want) {                                /* the loudest of three: ours again */
@@ -4563,7 +4600,11 @@ static void *volume_led_thread(void *arg)
     int tick = 0;
     (void)arg;
     while (!atomic_load(&quit)) {
-        if (++tick % 10 == 0) { volume_sync(); music_volume_write(); }
+        int volume_sync_due = ++tick % 10 == 0;
+#if defined(NATIVE_AUDIO_LIPC)
+        volume_sync_due |= audio_volume_event_pending();
+#endif
+        if (volume_sync_due) { volume_sync(); music_volume_write(); }
         fake_speaker();                                 /* tests only: at once, as btout.c tells it on the Echo */
         long long at = atomic_load(&vol_clear_at);
         if (at && mono_ms() >= at) {
@@ -5078,6 +5119,7 @@ int main(int argc, char **argv)
     term_start();                       /* (after ringlive_start: its SIGTERM handler is the one before ours) */
     rd_start();                         /* designs asked for before this start: still installing, or back */
     screen_start();                                 /* a model with a screen: its UI process (screen.h) */
+    displayd_timer_clear();                         /* this process may have left its stable DisplayD alert behind */
     /* Wi-Fi motion for the screen ("Motion keeps the screen on", "... wakes"): its changes to the UI as they come, not at
        the band's next look; the poller from here, whatever the protocol (proto_esphome.c starts it only with Home
        Assistant's first link, and Wyoming never did) */

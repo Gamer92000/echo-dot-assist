@@ -204,7 +204,7 @@ const PAGES = [
   { id: 'voice', title: 'Voice', icon: 'mic', nav: 'This Echo', groups: ['Voice'], intro: 'How the Echo hears you, and how it sounds when it does.' },
   { id: 'wake', title: 'Wake word', icon: 'ear', nav: 'This Echo', groups: ['Wake word'], intro: 'Which engine listens for the wake word. Home Assistant picks the wake word itself, from the engine\'s list (the satellite\'s "Wake word" select), and a second one in "Wake word 2" if you like: each starts its own assistant ("Assistant", "Assistant 2").' },
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
-  { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring. It shows listening, thinking, speaking, errors and mute whatever you set here.' },
+  { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring, and on Cheesecake the matrix display. The ring shows listening, thinking, speaking, errors and mute whatever you set here.' },
   { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
   { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
@@ -229,12 +229,18 @@ const LAYOUT = {
   voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute', 'mute', 'do_not_disturb'], ['Wake sound', 'wake_sound', 'wake_sound_removal'],
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
-  lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
+  lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS],
+    ['Matrix display', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
 // icon: features.  parent: shown inside that feature's card while it is on.  tag: an extra badge.
 const HELP = {
+  display_on: { ha: true, help: 'Turns Cheesecake’s matrix display on or off through DisplayD. This is separate from the clock and text content: when off, DisplayD may keep a rendered item until the display is enabled again.' },
+  display_adaptive_brightness: { ha: true, help: 'Follows the room light using DisplayD’s stock adaptive brightness. Turn it off to use the manual display brightness slider.' },
+  display_brightness: { ha: true, help: 'The manual display brightness level, from 1 to 100. It is used when adaptive brightness is off.' },
+  display_text_timeout: { ha: true, help: 'How long text sent from this page or Home Assistant stays on the matrix. Choose 1–300 seconds, or 0 to let DisplayD calculate a duration from the text width.' },
+  display_clock_24h: { ha: true, help: 'Shows the native clock in 24-hour format instead of 12-hour format.' },
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
   wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Automatic plays it only when you pause after the wake word: go straight on and there is no tone, so none of its echo reaches speech-to-text; wait, and it comes about a second after the word while the Echo listens on. Speak very quietly and it may play over you, but nothing is cut off. The action button and follow-up questions keep their tone. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },
@@ -245,7 +251,7 @@ const HELP = {
   sound_bluetooth_on: { help: 'The chime when a phone connects. The spoken "Connected to …" is a setting of its own, "Bluetooth announcements": either can be off without the other. A login on this page, a phone\'s setup and pairing Echos borrow this sound and play it either way. Off keeps the sound you chose.' },
   sound_bluetooth_off: { help: 'The chime when a phone leaves. The spoken "Disconnected from …" is a setting of its own, "Bluetooth announcements": either can be off without the other. A refused login on this page and a failed pairing of Echos borrow this sound and play it either way. Off keeps the sound you chose.' },
   wake_sound_removal: { tag: 'Experimental', help: 'Takes the wake sound back out of what speech-to-text hears, so you can speak straight on without waiting for the tone. The Echo\'s own echo canceller leaves part of it in, about as loud as a quiet voice. Each time, the Echo finds the tone in the microphone and turns down only its few pitches. Your first second of speech then reaches Home Assistant all at once, a moment later. The log says how much was taken off each time.' },
-  mute: { ha: true, help: 'Stops listening for the wake word, as the switch in Home Assistant does. The mic-off button on the Echo is a separate, hardware mute: only the button can lift it.' },
+  mute: { ha: true, help: 'Software mute stops listening for the wake word and lights the ring. It does not engage the hardware privacy latch.' },
   do_not_disturb: { ha: true, help: 'Drops announcements from Home Assistant while on. The ring pulses purple when you switch it on.' },
   timer_ring: { step: 10, help: 'How long a finished timer rings before it gives up. All the way left: until someone stops it ("<wake word>, stop", the action button, or "Stop ringing" in Home Assistant; the wake word alone only pauses it while you talk). Home Assistant\'s "Timer ringing" stays on just as long, so an automation can tell when nobody heard it. Default 1 min.' },
   timer_sound: { help: 'What a finished timer plays. Alexa timer and Alexa alarm: Amazon\'s own tones from the Echo\'s firmware, the ones a stock Echo rings with. Beep: a short triple beep, just as loud. Your own: a sound you upload here (MP3, WAV, OGG, or whatever else this browser plays), its first 30 seconds, played over and over; the page measures how loud it is and offers to bring it to Alexa\'s level, so one timer volume suits them all. Each Echo keeps its own, at the timer volume, and every way of stopping a ring stops it. Default Alexa timer (Beep where the firmware has no such tone).',
@@ -502,7 +508,7 @@ const SUB = {
   sound_bluetooth_on: 'A phone connects to play',
   sound_bluetooth_off: 'The phone leaves',
   wake_sound_removal: 'Speak straight on, without waiting for the tone',
-  mute: 'Stops listening for the wake word',
+  mute: 'Software mute; the hardware privacy latch is a separate one-way action',
   do_not_disturb: 'Drops announcements from Home Assistant',
   wake_word_in_request: 'Speech-to-text hears the wake word too',
   end_of_request: 'A request ends when you stop, not when the room is quiet',
@@ -1393,10 +1399,38 @@ function settingCards(list, id) {
   const take = (n) => { const s = list.find((x) => x.name === n); if (s) left.delete(s); return s; };
   const cards = (LAYOUT[id] || []).map(([title, ...names]) => {
     const rows = names.map(take).filter(Boolean);
-    return rows.length ? titled(title, rows.map(settingRow)) : null;
+    if (!rows.length) return null;
+    const card = titled(title, rows.map(settingRow));
+    if (id === 'voice' && title === 'Mute' && state.device.codename === 'cheesecake') card.append(privacyAction());
+    return card;
   }).filter(Boolean);
   if (left.size) cards.push(titled(cards.length ? 'More' : null, [...left].map(settingRow)));
   return cards;
+}
+
+function privacyAction() {
+  const button = h('button', { type: 'button', class: 'small', onclick: async () => {
+    button.disabled = true;
+    try { await echo.call('POST', '/api/privacy/engage'); toast('Hardware privacy engaged. Press the physical Mute button to release it.'); }
+    catch (e) { toast(errText(e)); }
+    finally { button.disabled = false; }
+  } }, 'Engage hardware privacy');
+  return h('div', { class: 'card-foot' }, h('p', { class: 'help' }, 'One-way from software: this engages the microphone privacy latch and its button light. Press the physical Mute button to release it. Use the Mute switch above for ordinary remote software mute.'), button);
+}
+
+function displayTextCard(timeout) {
+  const text = h('textarea', { id: 'matrix-display-text', class: 'display-text-input', rows: 2, maxlength: 255, spellcheck: false,
+    'aria-label': 'Text to render on the matrix display', placeholder: 'Type text to show on the matrix display' });
+  const show = h('button', { type: 'button', class: 'small', onclick: async () => {
+    if (new TextEncoder().encode(text.value).length > 255) { toast('Text must fit within 255 UTF-8 bytes'); return; }
+    try { await echo.call('POST', '/api/display/text', JSON.stringify({ text: text.value })); toast('Text queued for the matrix display'); }
+    catch (e) { toast(errText(e)); }
+  } }, 'Show text');
+  return h('div', { class: 'card' }, h('div', { class: 'sub-head' }, 'Matrix text'),
+    h('div', { class: 'card-body' }, h('div', { class: 'row-label' }, h('label', { for: 'matrix-display-text' }, 'Text'), haMark()), text,
+      h('p', { class: 'help' }, 'UTF-8 text, up to 255 bytes. The display must be on; its available glyphs depend on the stock font.')),
+    timeout ? settingRow(timeout) : null,
+    h('div', { class: 'card-foot' }, h('span', { class: 'grow' }), show));
 }
 
 // What only some pages have, beside their settings cards
@@ -1418,7 +1452,12 @@ const PAGE_BUILD = {
     if (rest.length) cards.push(titled('Speaker', rest.map(settingRow)));
     el.append(flow(cards));
   },
-  lights: (el, list) => { el.append(flow(settingCards(list, 'lights'))); buildRing(el); },
+  lights: (el, list) => {
+    const timeout = list.find((s) => s.name === 'display_text_timeout');
+    const cards = settingCards(list.filter((s) => s !== timeout), 'lights');
+    if (list.some((s) => s.name === 'display_on')) cards.push(displayTextCard(timeout));
+    el.append(flow(cards)); buildRing(el);
+  },
   screen: (el, list) => {      // ring.js: the designs and where they show
     const bright = list.filter((s) => BRIGHTNESS.includes(s.name)), words = list.filter((s) => WORDS.includes(s.name)), idle = list.filter((s) => IDLE.includes(s.name));
     el.append(flow([titled(null, h('div', { id: 'home-app' }, homeRow()), list.filter((s) => !bright.includes(s) && !words.includes(s) && !idle.includes(s)).map(settingRow)),

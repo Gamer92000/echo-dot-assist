@@ -66,7 +66,7 @@ void      bt_close(void);
 /* Playing to a Bluetooth speaker (btout.c): btout.c serves the A2DP HAL's sockets (audio.a2dp.default.so, AOSP's
  * audio_a2dp_hw) in Fluoride's place; the backend moves what the Echo plays onto that HAL and back.  The Dots: the
  * mixer's LIPC property A2DPSourceConnect; Android: AudioPolicy's connection state of an A2DP device.
- * audio_a2dp_route blocks until the output moved or gave up: 0 done.  audio_a2dp_lost: 1 the route is gone without
+ * audio_a2dp_route blocks until the backend confirms the requested output: 0 confirmed, -1 not confirmed.  audio_a2dp_lost: 1 the route is gone without
  * being asked (audioserver restarted: its policy starts from nothing), 0 it is there, -1 no answer (yet).  audio_a2dp_reset, once at start: a route an earlier
  * hassmic left goes back.  audio_a2dp_aipc: the route asks btmanagerd's AIPC service things (the mixer), which btout.c
  * then answers. */
@@ -104,18 +104,24 @@ int  audio_sco_native(void);
 /* Volume, 0..100.  VOL_MAIN: music, sounds and calls (what the keys move); VOL_TTS: the assistant's replies; VOL_MUTE:
  * a global mute the backend keeps (1 = set; nothing of ours sets it, main.c clears it).  vol_read gives fallback when
  * the backend cannot tell.  The Dots: the mixer's MainVolume, TTSVolume and Mute (audio_manager_*_prop, kept by the
- * mixer across reboots); Android: a gain on each player, kept in state/volume; the PC: in memory. */
+ * mixer across reboots); Cheesecake uses liblipc for these with the stock wrapper as fallback.  Android: a gain on each
+ * player, kept in state/volume; the PC: in memory. */
 enum vol { VOL_MAIN, VOL_TTS, VOL_MUTE };
 int  vol_read(enum vol which, int fallback);
 void vol_write(enum vol which, int v);
+#if defined(NATIVE_AUDIO_LIPC)
+/* True once when an audiod volume or global-mute event asks the core to resync authoritative properties. */
+int  audio_volume_event_pending(void);
+#endif
 
 /* Amazon's front end (the mixer's libasp on the Dots, the audio HAL's on Android; main.c listening() and afe_score()).
  * afe_listening: its utterance flag, which holds the cancellers still while a command is spoken (FINDINGS.md "Listening
- * mode"); afe_arbitration: the wake word's place on its clock (ms), then its energies as JSON into json (1 = got them);
+ * mode"); afe_arbitration: the wake word's place on its clock (ms), then its energies as JSON into json (1 = valid data);
  * afe_stream_stopped: the end of a command, which also ends the diagnostics that reading the energies starts.  Nothing
- * on the PC. */
+ * on the PC. `attempted` is set once the side-effectful arbitration getter is dispatched, even if its reply is invalid,
+ * so main.c can still call `afe_done()` and stop AFE diagnostics. */
 void afe_listening(int on);
-int  afe_arbitration(long ts, long te, char *json, size_t n);
+int  afe_arbitration(long ts, long te, char *json, size_t n, int *attempted);
 void afe_stream_stopped(void);
 /* Its user equalizer, {"bands":[{"name":"BASS","level":n},..]} both ways (main.c core_eq): get = 1 when json got one */
 int  afe_eq_get(char *json, size_t n);

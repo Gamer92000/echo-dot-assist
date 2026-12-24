@@ -275,12 +275,14 @@ void vol_write(enum vol which, int v)
  * after <ms> (an Echo Show 5's took 240 and 380 ms, issue #77), for SIGUSR1's wake word too (wake_none.c) */
 void afe_listening(int on) { if (getenv("HASSMIC_FAKE_LISTEN")) fprintf(stderr, "front end: listening %d\n", on); }
 void afe_stream_stopped(void) { if (getenv("HASSMIC_FAKE_AFE")) fprintf(stderr, "front end: stream stopped\n"); }
-int  afe_arbitration(long ts, long te, char *json, size_t n)
+int  afe_arbitration(long ts, long te, char *json, size_t n, int *attempted)
 {
     const char *e = getenv("HASSMIC_FAKE_AFE"); int ms; double voice, ambient;
     (void)ts; (void)te;
+    if (attempted) *attempted = 0;
     if (n) json[0] = 0;
     if (!e || sscanf(e, "%d:%lf:%lf", &ms, &voice, &ambient) != 3) return 0;
+    if (attempted) *attempted = 1; /* The fake models the diagnostic side effect so cleanup paths stay testable on the PC. */
     usleep((useconds_t)ms * 1000);
     snprintf(json, n, "{\"voiceEnergy\":%.0f,\"ambientEnergy\":%.0f}", voice, ambient);
     return 1;
@@ -289,3 +291,6 @@ int  afe_eq_get(char *json, size_t n) { if (n) json[0] = 0; return 0; }
 void afe_eq_set(const char *json) { (void)json; }
 
 int audio_sco_native(void) { return 0; }
+#if defined(NATIVE_AUDIO_LIPC)
+int audio_volume_event_pending(void) { return 0; }
+#endif

@@ -10,6 +10,7 @@ struct board {
     int kiosk;                      /* device.conf has KIOSK_PACKAGE: the Kiosk Satellite settings exist */
     int backlight;                  /* a screen whose backlight Android's settings set (screen_brightness*): the Echo Shows;
                                        root's main.sh backlight applies the screen brightness settings */
+    int displayd;                   /* Cheesecake's matrix, owned by stock displayd over AIPC */
     int adaptive_colour;            /* Fire OS's "Adaptive Color" (binder service ambientdisplayinfo, the picture quality HAL):
                                        athena; root's main.sh backlight applies the setting (device.conf ADAPTIVE_COLOUR) */
     /* identity towards Home Assistant and Music Assistant */
@@ -23,6 +24,7 @@ struct board {
     const char *keypad;             /* input device with action and volume keys (-b overrides) */
     const char *keypad2;            /* second input device with more keys; NULL if one is enough */
     const char *privacy_state;      /* sysfs file, '1' = mics muted by the hardware latch; NULL if there is no latch */
+    const char *privacy_enable;     /* sysfs path Hassmic may write '1' to engage the latch; NULL if unsupported */
     const char *privacy_input;      /* input device that reports changes of that latch; NULL if the keypad does */
     int action_combo;               /* 1: no action button: both volume keys pressed together and let go within a second
                                        stand in for it (buttons.c); held 2 s they still pair (arbitration) */

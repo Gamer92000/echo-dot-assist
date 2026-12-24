@@ -63,6 +63,10 @@ def main(android=False):
         f.write("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
                 "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n")
     W = lambda: json.load(open(world))
+    def world_set(**kw):
+        wd = W(); wd.update(kw)
+        with open(world, "w") as f: json.dump(wd, f)
+
     renv = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", FAKE_WIFI_WORLD=world, WIFI_ARP=arp, WIFI_ROUTE=route,
                 WIFI_SCAN_SECS="0", WIFI_STEP="0.1", WIFI_JOIN_SECS="6", WIFI_ADDR_SECS="5", WIFI_BACK_SECS="6",
                 WIFI_TCP=os.path.join(tmp, "tcp"), WIFI_REACH_SECS="8",
@@ -377,6 +381,39 @@ def main(android=False):
               "the networks from before forgotten once it works (the P2P group left alone)")
         check(w["address"] == {"mode": "auto"} and not os.path.exists(os.path.join(out, "address")) and any("was the old network's" in o for o in rootlog),
               "the fixed address was HomeNet's: on the new network DHCP")
+
+        # ---- Cheesecake: stop wifisvc for a network switch, retain saved networks, then restore its service state
+        if not android:
+            conf = os.path.join(dev, "device.conf")
+            with open(conf, "w") as f:
+                f.write("WIFI_SERVICE=wifisvc\nWIFI_KEEP_NETWORKS=1\nWIFI_RESTORE_SERVICE=1\n")
+            os.symlink(f"{ROOT}/tests/fake_wifi_tools.py", os.path.join(fake, "sleep"))
+            world_set(networks=[dict(home), dict(attic), dict(p2p)], next_id=3, current=0, target=None,
+                      saved=[dict(home), dict(attic), dict(p2p)], calls=[], svc={"dhcpcd-wlan0": "running", "wifisvc": "running"},
+                      carrier=True, lease={"ip": "192.168.1.20", "gw": "192.168.1.1"},
+                      props={"result": "ok", "reason": "BOUND"}, addrs=["192.168.1.20"], wifisvc_stop_delay=3)
+            st, r = join(KITCHEN, "kitchen pass"); root_run(); wd = W()
+            saved_ssids = [n["ssid"] for n in wd["saved"]]
+            check(st == 200 and json.loads(b.call("GET", "/api/wifi")[2])["result"]["state"] == "ok"
+                  and wd["current"] == 3 and saved_ssids == [H("HomeNet"), H("Attic"), H("DIRECT-xy"), H(KITCHEN)]
+                  and [n["disabled"] for n in wd["saved"]] == [0, 0, 2, 0],
+                  f"Cheesecake retains the old networks, enables their saved entries, and leaves P2P disabled ({wd['saved']})")
+            calls = wd["calls"]
+            stop_at = calls.index("stop wifisvc")
+            add_at = next(i for i, call in enumerate(calls) if call.endswith(" add_network"))
+            start_at = calls.index("start wifisvc")
+            check(wd["svc"]["wifisvc"] == "running" and stop_at < add_at < start_at
+                  and sum(call == "getprop init.svc.wifisvc" for call in calls) >= 4,
+                  "wifisvc is confirmed stopped before association and restarted afterward")
+
+            world_set(wifisvc_stuck=True, wifisvc_stop_polls=0, calls=[])
+            st, r = join("NoDHCP", None); root_run(); wd = W()
+            result = json.loads(b.call("GET", "/api/wifi")[2])["result"]
+            check(result["state"] == "failed" and result["reason"] == "service" and wd["current"] == 3
+                  and wd["svc"]["wifisvc"] == "running" and "stop wifisvc" in wd["calls"]
+                  and "start wifisvc" in wd["calls"] and not any(call.endswith(" add_network") for call in wd["calls"]),
+                  "a wifisvc stop timeout leaves the association alone and still restores the service")
+            os.unlink(conf); os.unlink(os.path.join(fake, "sleep"))
 
         # ---- the same network with another password (the router's changed): replaced, not added
         st, r = join(KITCHEN, "f" * 64); assert open(reqf).read().split()[3] == "f" * 64

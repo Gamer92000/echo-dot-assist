@@ -10,6 +10,9 @@ cd "$(dirname "$0")/.."
 . scripts/lib/device.sh; device_load
 OUT=${BUNDLE_FROM:-$OUT}            # scripts/content-id.sh: packs from a build of its own
 [ $# = 2 ] || die "usage: [DEVICE=<codename>] scripts/bundle.sh KEY VERSION"
+if [ -f "$DDIR/LEDSegmentConfig.json" ]; then
+    python3 -m json.tool "$DDIR/LEDSegmentConfig.json" > /dev/null || die "$DDIR/LEDSegmentConfig.json: invalid JSON"
+fi
 notice_make
 python3 scripts/otatool.py pack "$1" "$2" $OUT/hassmic.bundle \
     $OUT/hassmic $OUT/runas $OUT/plugrun $OUT/otatool $(ls $OUT/latency $OUT/mixcap $OUT/mixplay $OUT/pryon_test 2>/dev/null) $DDIR/device.conf:644 $OUT/NOTICE:644 \
@@ -17,6 +20,8 @@ python3 scripts/otatool.py pack "$1" "$2" $OUT/hassmic.bundle \
     $(for k in wakealign/*.wa wakealign/*.was; do echo "$k:644"; done) \
     scripts/system/main.sh scripts/system/boot.sh scripts/system/sysinstall.sh $DDIR/hassmic.rc:644 \
     $([ ! -f "$DDIR/prepare.sh" ] || echo "$DDIR/prepare.sh") \
+    $([ ! -f "$DDIR/display-map.sh" ] || echo "$DDIR/display-map.sh:755") \
+    $([ ! -f "$DDIR/LEDSegmentConfig.json" ] || echo "$DDIR/LEDSegmentConfig.json:644") \
     scripts/device/lockdown.sh scripts/device/alexa-off.sh scripts/device/alexa-on.sh scripts/device/artifact-install.sh scripts/device/wifi.sh scripts/device/roam.sh \
     $([ -z "$HOME_APK" ] || echo scripts/device/$HOME_APK:644) \
     $([ -n "$ANDROID" ] && echo scripts/device/wifictl.dex:644) $([ -n "$SCREEN_BAND" ] && echo scripts/device/ringbar.dex:644) \

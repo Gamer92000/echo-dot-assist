@@ -1552,13 +1552,15 @@ static void afe_send(int cmd, const void *in, size_t len)
 void afe_listening(int on) { int32_t v = on ? 1 : 0; afe_send(146, &v, sizeof v); }
 void afe_stream_stopped(void) { int32_t v = 1; afe_send(14, &v, sizeof v); }
 
-int afe_arbitration(long ts, long te, char *json, size_t n)
+int afe_arbitration(long ts, long te, char *json, size_t n, int *attempted)
 {
     char meta[96], out[2048]; struct afe_call c; int32_t size = 256;
+    if (attempted) *attempted = 0;
     snprintf(meta, sizeof meta, "{\"timestamp_before_ww_start\":%ld,\"timestamp_before_ww_end\":%ld}", ts, te);
     if (afe_call_build(&c, 114, meta, strlen(meta), 4)) return 0;
     core_run(c.argv, out, sizeof out);                  /* the times first: the JSON's energies are measured on them */
     if (afe_call_build(&c, 23, &size, sizeof size, 256)) return 0;
+    if (attempted) *attempted = 1;                       /* the arbitration call starts AFE diagnostics even on a bad reply */
     core_run(c.argv, out, sizeof out);
     return afe_call_reply(out, (unsigned char *)json, n) > 0;
 }

@@ -43,6 +43,7 @@
 #include "ble.h"
 #include "btout.h"
 #include "call.h"
+#include "displayd.h"
 #include "core.h"
 #include "duck.h"
 #include "hci.h"
@@ -190,6 +191,7 @@ static struct link {
     long long avctp_at;                         /* when we open AVRCP ourselves if the device has not (0: done / not due) */
     int avctp, av_label, vol_label, vol_pct;    /* AVRCP: our CID, 0 = none; next transaction label of ours; label of the
                                                    device's volume notification (-1: none registered), the volume it knows */
+    unsigned char av_meta[16]; int av_meta_track; /* our metadata requests by transaction label; track notification: pending/registered */
     char name[80]; int named, told;             /* the device's name (Remote Name Request), asked yet; connect announced */
     unsigned cod;                               /* its class of device (Connection Request), 0 unknown: a link we paged */
 } links[MAX_LINKS];
@@ -204,6 +206,7 @@ static struct frag *fhead, **ftail = &fhead;
 static int is_speaker(const struct link *l);            /* the one we play to (below) */
 static struct link *link_by(int handle) { for (int i = 0; i < MAX_LINKS; i++) if (links[i].used && links[i].handle == handle) return &links[i]; return NULL; }
 static struct chan *chan_by(struct link *l, int lcid) { for (int i = 0; i < MAX_CHANS; i++) if (l->ch[i].used && l->ch[i].lcid == lcid) return &l->ch[i]; return NULL; }
+static void avrcp_metadata_start(struct link *l);
 
 static void acl_flush(void)
 {
@@ -774,6 +777,8 @@ static void set_streaming(int on)
     if (atomic_exchange(&streaming, on) == on) return;
     LOGT(LOG_MUSIC, "a2dp: %s\n", on ? "streaming" : "stream stopped");
     core_music(music_src, on);
+    if (!on) displayd_render("⏸", 2);
+    if (on && av.l && av.l->avctp) avrcp_metadata_start(av.l);
 }
 
 static void av_reset(void)
@@ -1031,7 +1036,10 @@ static void media_rx(const unsigned char *p, size_t n)
 enum { AVC_CONTROL = 0x00, AVC_STATUS = 0x01, AVC_NOTIFY = 0x03, AVC_NOT_IMPLEMENTED = 0x08, AVC_ACCEPTED, AVC_REJECTED, AVC_STABLE = 0x0c,
        AVC_CHANGED, AVC_INTERIM = 0x0f };
 enum { AVC_VENDOR = 0x00, AVC_UNIT_INFO = 0x30, AVC_SUBUNIT_INFO, AVC_PASS_THROUGH = 0x7c };
-enum { PDU_GET_CAPS = 0x10, PDU_REGISTER = 0x31, PDU_SET_VOLUME = 0x50, EVENT_VOLUME = 0x0d, KEY_PLAY = 0x44, KEY_PAUSE = 0x46, KEY_FORWARD = 0x4b, KEY_BACKWARD = 0x4c };
+enum { PDU_GET_CAPS = 0x10, PDU_GET_ATTRIBUTES = 0x20, PDU_REGISTER = 0x31, PDU_SET_VOLUME = 0x50,
+       EVENT_TRACK_CHANGED = 0x02, EVENT_VOLUME = 0x0d, KEY_PLAY = 0x44, KEY_PAUSE = 0x46, KEY_FORWARD = 0x4b, KEY_BACKWARD = 0x4c };
+#define AVRCP_META_REGISTER 1
+#define AVRCP_META_ATTRIBUTES 2
 #define PANEL 0x48                                      /* subunit type panel (9), ID 0 */
 
 static atomic_int echo_volume = -1, vol_dirty, key_req, avrcp_links;
@@ -1083,6 +1091,73 @@ static void avctp_send(struct link *l, unsigned label, int response, const unsig
     memcpy(b + 3, avc, n); l2_send(l, c->rcid, b, 3 + n);
 }
 
+static void avrcp_metadata_request(struct link *l, unsigned pdu, const unsigned char *par, size_t n, int kind)
+{
+    unsigned char a[32] = { pdu == PDU_REGISTER ? AVC_NOTIFY : AVC_STATUS, PANEL, AVC_VENDOR, 0x00, 0x19, 0x58,
+                            pdu, 0, n >> 8, n };
+    if (!l->avctp || n > sizeof a - 10) return;
+    unsigned label = l->av_label++ & 15;
+    if (n) memcpy(a + 10, par, n);
+    l->av_meta[label] = kind;
+    avctp_send(l, label, 0, a, 10 + n);
+}
+
+static void avrcp_track_register(struct link *l)
+{
+    unsigned char event = EVENT_TRACK_CHANGED;
+    if (!l->av_meta_track) {
+        l->av_meta_track = 1;
+        avrcp_metadata_request(l, PDU_REGISTER, &event, 1, AVRCP_META_REGISTER);
+    }
+}
+
+static void avrcp_metadata_get(struct link *l)
+{
+    static const unsigned char attrs[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0, 1, 0, 0, 0, 2 };
+    avrcp_metadata_request(l, PDU_GET_ATTRIBUTES, attrs, sizeof attrs, AVRCP_META_ATTRIBUTES);
+}
+
+static void avrcp_metadata_start(struct link *l)
+{
+    avrcp_metadata_get(l);
+    avrcp_track_register(l);
+}
+
+static void avrcp_metadata_response(struct link *l, unsigned label, unsigned code, unsigned pdu, const unsigned char *par, size_t n)
+{
+    int kind = l->av_meta[label];
+    l->av_meta[label] = 0;
+    if (kind == AVRCP_META_REGISTER && pdu == PDU_REGISTER) {
+        if (n && par[0] == EVENT_TRACK_CHANGED && code == AVC_INTERIM) l->av_meta_track = 2;
+        else if (n && par[0] == EVENT_TRACK_CHANGED && code == AVC_CHANGED) {
+            l->av_meta_track = 0;
+            if (l == av.l && atomic_load(&streaming) && !atomic_load(&yielded)) avrcp_metadata_get(l);
+            avrcp_track_register(l);
+        } else l->av_meta_track = 0;
+        return;
+    }
+    if (kind != AVRCP_META_ATTRIBUTES || pdu != PDU_GET_ATTRIBUTES || code != AVC_STABLE || n < 1) return;
+
+    char title[120] = "", artist[120] = "";
+    size_t i = 1;
+    for (unsigned j = 0; j < par[0]; j++) {
+        if (n - i < 8) return;
+        unsigned id = (unsigned)par[i] << 24 | par[i + 1] << 16 | par[i + 2] << 8 | par[i + 3];
+        unsigned charset = par[i + 4] << 8 | par[i + 5], len = par[i + 6] << 8 | par[i + 7];
+        i += 8;
+        if (len > n - i) return;
+        if ((id == 1 || id == 2) && charset == 106 && !memchr(par + i, 0, len)) {
+            char *out = id == 1 ? title : artist;
+            size_t cap = id == 1 ? sizeof title : sizeof artist, copy = len < cap - 1 ? len : cap - 1;
+            while (copy < len && copy && (par[i + copy] & 0xc0) == 0x80) copy--;
+            memcpy(out, par + i, copy); out[copy] = 0;
+            if (!displayd_text_valid(out, NULL)) out[0] = 0;
+        }
+        i += len;
+    }
+    if (l == av.l && atomic_load(&streaming) && !atomic_load(&yielded)) displayd_media_title(artist, title);
+}
+
 static void vendor_reply(struct link *l, unsigned label, unsigned code, unsigned pdu, const unsigned char *par, size_t n)
 {
     unsigned char a[32] = { code, PANEL, AVC_VENDOR, 0x00, 0x19, 0x58, pdu, 0, n >> 8, n };      /* Bluetooth SIG company */
@@ -1102,6 +1177,9 @@ static void avrcp_rx(struct link *l, const unsigned char *p, size_t n)
         return;
     }
     if (p[0] & 2) {                                         /* answers to our pass-through commands */
+        if (!is_speaker(l) && n >= 13 && p[5] == AVC_VENDOR && p[6] == 0 && p[7] == 0x19 && p[8] == 0x58 &&
+            p[10] == 0 && (size_t)(p[11] << 8 | p[12]) <= n - 13)
+            avrcp_metadata_response(l, label, p[3], p[9], p + 13, p[11] << 8 | p[12]);
         if (n >= 7 && p[5] == AVC_PASS_THROUGH && !(p[6] & 0x80))
             LOGT(LOG_BLUETOOTH, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : (p[6] & 0x7f) == KEY_FORWARD ? "next" : (p[6] & 0x7f) == KEY_BACKWARD ? "previous" : "pause",
                     p[3] == AVC_ACCEPTED ? "accepted" : p[3] == AVC_NOT_IMPLEMENTED ? "not implemented" : "rejected");
@@ -1916,8 +1994,14 @@ static void chan_opened(struct link *l, struct chan *c)
         else hfp_rfcomm_up((int)(l - links), l->addr, l->cod);
         return;
     }
-    if (c->psm == PSM_AVCTP && !l->avctp) { l->avctp = c->lcid; l->vol_label = -1; atomic_fetch_add(&avrcp_links, 1);
-                                            LOGT(LOG_BLUETOOTH, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr); }
+    if (c->psm == PSM_AVCTP && !l->avctp) {
+        l->avctp = c->lcid; l->vol_label = -1; atomic_fetch_add(&avrcp_links, 1);
+        LOGT(LOG_BLUETOOTH, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr);
+        if (!is_speaker(l)) {
+            avrcp_track_register(l);
+            if (l == av.l && atomic_load(&streaming) && !atomic_load(&yielded)) avrcp_metadata_get(l);
+        }
+    }
     if (c->psm != PSM_AVDTP) return;
     if (!l->av_sig) {
         l->av_sig = c->lcid;
@@ -1935,7 +2019,7 @@ static void chan_closed(struct link *l, struct chan *c)
 {
     if (c->psm == PSM_RFCOMM) { hfp_rfcomm_down((int)(l - links)); return; }
     if (c->lcid == l->avctp) {
-        l->avctp = 0; atomic_fetch_sub(&avrcp_links, 1);
+        l->avctp = 0; l->av_meta_track = 0; memset(l->av_meta, 0, sizeof l->av_meta); atomic_fetch_sub(&avrcp_links, 1);
         if (l == out.l && out.absvol != A_UNKNOWN) { out.absvol = A_UNKNOWN; btout_absvol(0, 0); }
     }
     if (c->lcid == l->av_sig) {
