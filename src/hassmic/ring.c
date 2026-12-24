@@ -162,15 +162,15 @@ static char *slurp(const char *file)
 /* The Echo Dot 5's format, read from its LED HAL (libace_ledmgr.so mpcClient_validateAnimDataHeader 0x4e84) and the
  * SCP's loader (animationResource_loadBinaryAnimation), every stock file round-tripped (2026-11-15): big-endian,
  * "animagic" "totl" <u32 frames>, then per frame an optional "loop" (the loop starts there, as the text's "loop"
- * line) and "fram" <u32 ms> and 12 x R,G,B, the text's pixels as they are (no gamma in the file: donut's F30 is
- * ff 33 00; 25 of stock's are donut's text byte for byte).  Stock's index files: acs_animation_list.txt
+ * line) and "fram" <u32 ms> and the ring's R,G,B pixels (12 on the Dot 5, 5 on the Echo Pop), the text's pixels as
+ * they are (no gamma in the file: donut's F30 is ff 33 00; 25 of stock's are donut's text byte for byte).  The pixel
+ * count is not in the header: it is inferred from the frame boundaries.  Stock's index files: acs_animation_list.txt
  * ("<i>.<name>.animation_bin" a line, every i below the count; the HAL loads file i into the SCP's slot i),
  * acs_animation_count.txt (the count, no newline), acs_animation_name_list.txt ("name," in index order: what makes a
  * name playable; the SCP fails its init unless as many names as animations), acs_auto_stop_conf.txt ("<name> 0|1",
  * ledcontroller's: 1 for exactly those of stock's whose loop is black, the ones that end by themselves) and
  * layer_config_common.txt (the JSON's layers flattened, highest first: what the SCP composes by; stock's is its JSON
  * byte for byte, which uxeventd alone reads).  A name may not hold a dot, nor be over 30 characters. */
-#define ACS_LEDS 12
 static int line_pixels(const char *l, const char **px);
 static const char *layer_open(const char *t, const char *layer);
 static const char *const acs_files[] = { "acs_animation_list.txt", "acs_animation_count.txt", "acs_animation_name_list.txt",
@@ -195,43 +195,54 @@ static int acs(void)
 
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
-/* a binary animation as text, NULL if it is not one */
-static char *acs_text(const unsigned char *b, size_t n)
+/* a binary animation of px pixels as text, NULL if it does not parse as one */
+static char *acs_text_px(const unsigned char *b, size_t n, int px)
 {
     static const char hex[] = "0123456789ABCDEF";
-    struct buf o = { 0 }; size_t p = 16; uint32_t k = 0, fr;
-    if (n < 16 || memcmp(b, "animagic", 8) || memcmp(b + 8, "totl", 4)) return NULL;
-    fr = be32(b + 12);
+    struct buf o = { 0 }; size_t p = 16; uint32_t k = 0, fr = be32(b + 12);
     while (p < n && k < fr) {
         if (n - p >= 4 && !memcmp(b + p, "loop", 4)) { bcat(&o, "loop\n", 5); p += 4; continue; }
-        if (n - p < 8 + 3 * ACS_LEDS || memcmp(b + p, "fram", 4)) break;
-        char line[16 + 7 * ACS_LEDS]; int m = snprintf(line, 16, "%u:", (unsigned)be32(b + p + 4));
-        for (int i = 0; i < ACS_LEDS; i++) {
+        if (n - p < (size_t)(8 + 3 * px) || memcmp(b + p, "fram", 4)) break;
+        char line[16 + 7 * MAX_LEDS]; int m = snprintf(line, sizeof line, "%u:", (unsigned)be32(b + p + 4));
+        for (int i = 0; i < px; i++) {
             if (i) line[m++] = ',';
             for (int c = 0; c < 3; c++) { unsigned v = b[p + 8 + 3 * i + c]; line[m++] = hex[v >> 4]; line[m++] = hex[v & 15]; }
         }
         line[m++] = '\n'; bcat(&o, line, m);
-        p += 8 + 3 * ACS_LEDS; k++;
+        p += 8 + 3 * px; k++;
     }
     if (k != fr || p != n || o.bad) { free(o.p); return NULL; }
     if (!o.p) bcat(&o, "", 0);
     return o.p;
 }
 
-/* text into the binary form (out, bytes): 0, or -1 for a frame not of 12 pixels or a pixel not 3 or 6 hex digits.
- * *ends: its loop is black (or it has a "loop" with nothing lit after it): ledcontroller's auto-stop */
+/* a binary animation as text, NULL if it is not one: the pixel count is the one that lands exactly on the end */
+static char *acs_text(const unsigned char *b, size_t n)
+{
+    if (n < 16 || memcmp(b, "animagic", 8) || memcmp(b + 8, "totl", 4)) return NULL;
+    for (int px = 1; px <= MAX_LEDS; px++) {
+        char *t = acs_text_px(b, n, px);
+        if (t) return t;
+    }
+    return NULL;
+}
+
+/* text into the binary form (out, bytes): 0, or -1 for frames of different pixel counts, over MAX_LEDS pixels, or a
+ * pixel not 3 or 6 hex digits.  *ends: its loop is black (or it has a "loop" with nothing lit after it): ledcontroller's
+ * auto-stop */
 static int acs_encode(struct buf *out, const char *text, int *ends)
 {
-    uint32_t frames = 0; int loop = 0, lit_loop = 0, has_loop = 0; size_t head = out->n;
+    uint32_t frames = 0; int loop = 0, lit_loop = 0, has_loop = 0, npx = 0; size_t head = out->n;
     bcat(out, "animagictotl\0\0\0\0", 16);
     for (const char *l = text; *l; ) {
         const char *e = strchr(l, '\n'), *px; size_t len = e ? (size_t)(e - l) : strlen(l);
         if (len >= 4 && !strncmp(l, "loop", 4)) { loop = 1; has_loop = 1; }
         else if (line_pixels(l, &px)) {
-            unsigned char f[8 + 3 * ACS_LEDS]; int i = 0; unsigned ms = (unsigned)strtoul(l, NULL, 10);
-            if (line_pixels(l, &px) != ACS_LEDS) return -1;
+            unsigned char f[8 + 3 * MAX_LEDS]; int i = 0, k = line_pixels(l, &px); unsigned ms = (unsigned)strtoul(l, NULL, 10);
+            if (k < 1 || k > MAX_LEDS || (npx && k != npx)) return -1;
+            npx = k;
             memcpy(f, "fram", 4); f[4] = ms >> 24; f[5] = ms >> 16; f[6] = ms >> 8; f[7] = ms;
-            for (const char *c = px; c < l + len && i < ACS_LEDS; i++) {
+            for (const char *c = px; c < l + len && i < npx; i++) {
                 size_t w = strcspn(c, ",\n\r");
                 if (w != 3 && w != 6) return -1;
                 for (int ch = 0; ch < 3; ch++) {
@@ -244,9 +255,9 @@ static int acs_encode(struct buf *out, const char *text, int *ends)
                 }
                 c += w; if (*c == ',') c++; else { i++; break; }
             }
-            if (i != ACS_LEDS) return -1;
+            if (i != npx) return -1;
             if (loop) { bcat(out, "loop", 4); loop = 0; }
-            bcat(out, (const char *)f, sizeof f); frames++;
+            bcat(out, (const char *)f, 8 + 3 * npx); frames++;
         }
         if (!e) break;
         l = e + 1;

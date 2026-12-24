@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-24 — Echo Pop: a profile that builds, worked out from its firmware
+
+- **The Echo Pop (2023, `churro`, AEOCO/C2H4R9) has a profile and it builds** (`STUBS=1`), worked out from its
+  firmware (Fire OS 6.5.7.5/8349): the Echo Dot 5's platform (MT8519, kernel 5.4.86, NAND, UBI, `INSTALL=cannoli-ubi`)
+  with a 5-LED ring and TAS5805m as the primary amplifier (MAX98396 alternate). The light ring's ACS animations and
+  the LED shim now take their pixel count from the installed set (12 on the Dot 5, 5 on the Pop) instead of assuming
+  12 ([its page](devices/churro/README.md)). **Not run on hardware yet**: the BL2 serial upload of the access loader
+  and its RAM fastboot answer (`product: churro`, locked), but the newer boot chain does not set `bootimage_size`, so
+  the TECHO5 install stops before writing; there is no root yet. The layer `hassmic-churro-overlay.zip` is published
+  in every release, for a route that does not exist yet.
+
 ## 2026-12-22 — Echo Dot 4 with clock: the port runs on a unit, the clock display is lost for now
 
 - **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port and it runs on one unit**: gamer-firebreak's

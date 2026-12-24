@@ -33,10 +33,10 @@ async def until(cond, timeout=5.0):
     return cond()
 
 
-async def main():
+async def main(nleds=12):
     tmp = tempfile.mkdtemp(); etc = os.path.join(tmp, "etc"); state = os.path.join(tmp, "state"); os.makedirs(state)
-    stock(etc)
-    leds, beam, shimname = os.path.join(tmp, "ledctrl.log"), os.path.join(tmp, "beam"), f"hassmic-led-live-{os.getpid()}"
+    stock(etc, nleds)
+    leds, beam, shimname = os.path.join(tmp, "ledctrl.log"), os.path.join(tmp, "beam"), f"hassmic-led-live-{os.getpid()}-{nleds}"
     env = dict(os.environ, HASSMIC_LED_ROOT=etc, HASSMIC_FAKE_LED=leds, HASSMIC_FAKE_BEAM=beam, HASSMIC_STATE=state,
                HASSMIC_LED_SHIM=shimname, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(tmp, "play.raw"),
                HASSMIC_MDNS_FILE=os.path.join(tmp, "mdns"), HASSMIC_FAKE_ADDRS=os.path.join(tmp, "addrs"),
@@ -47,7 +47,7 @@ async def main():
     open(env["HASSMIC_PLAY"], "wb").close()
     os.makedirs(os.path.join(state, "ring"))
     with open(os.path.join(state, "ring", "1"), "w") as f:
-        f.write("name Sunrise\nleds 12\nloop 0\n200:FF8000," + ",".join(["000000"] * 11) + "\n200:000000,FF8000," + ",".join(["000000"] * 10) + "\n")
+        f.write(f"name Sunrise\nleds {nleds}\nloop 0\n200:FF8000," + ",".join(["000000"] * (nleds - 1)) + "\n200:000000,FF8000," + ",".join(["000000"] * (nleds - 2)) + "\n")
 
     # the set, installed as root's sysinstall.sh leds does
     out = os.path.join(tmp, "out"); os.makedirs(out)
@@ -90,29 +90,30 @@ async def main():
         ring = next((e for e in ents if isinstance(e, LightInfo) and e.object_id == "light_ring"), None)
         sel = next((e for e in ents if isinstance(e, SelectInfo) and e.object_id == "light_ring_design"), None)
         svc = {s.name: s for s in services}
-        check(len(lights) == 12 and ring is not None and "Fire" in ring.effects and sel is not None
+        check(len(lights) == nleds and ring is not None and "Fire" in ring.effects and sel is not None
               and all(n in svc for n in ("light_ring_frame", "light_ring_animation", "light_ring_design", "light_ring_stop")),
-              f"Echo Dot 5: the 12 LED lights, the live effects, the design select and the actions ({len(lights)})")
+              f"{nleds} LEDs: the LED lights, the live effects, the design select and the actions ({len(lights)})")
         check(ops(SLOT) == ["-u"], f"  at the start: what a run killed outright left unset ({ops(SLOT)})")
         states = []; c.subscribe_states(states.append)
         def last(key): return ([s for s in states if isinstance(s, LightState) and s.key == key] or [None])[-1]
 
         open(leds, "w").close(); shim.updates.clear()
         c.light_command(lights[0].key, state=True, rgb=(1.0, 0.0, 0.0), brightness=1.0)
-        await until(lambda: px()[11:] == ["FF0000"])
-        check(px()[11:] == ["FF0000"] and px()[:11] == ["000000"] * 11 and frames()[-1].startswith("loop\n1000:"),
-              f"LED 1 red: one looped frame into the slot, LED 11 of the ring at FF, full duty at level 50 ({px()})")
+        await until(lambda: px()[nleds - 1:] == ["FF0000"])
+        check(px()[nleds - 1:] == ["FF0000"] and px()[:nleds - 1] == ["000000"] * (nleds - 1) and frames()[-1].startswith("loop\n1000:"),
+              f"LED 1 red: one looped frame into the slot, LED {nleds - 1} of the ring at FF, full duty at level 50 ({px()})")
         check(ops(SLOT) == ["-s"], f"  the slot set once ({ops(SLOT)})")
         n0 = len(frames())
         c.light_command(lights[0].key, rgb=(0.0, 0.0, 1.0))
-        await until(lambda: px()[11:] == ["0000FF"])
-        check(px()[11:] == ["0000FF"] and len(frames()) > n0 and ops(SLOT) == ["-s"], "  blue: replaced in place, not set again")
+        await until(lambda: px()[nleds - 1:] == ["0000FF"])
+        check(px()[nleds - 1:] == ["0000FF"] and len(frames()) > n0 and ops(SLOT) == ["-s"], "  blue: replaced in place, not set again")
         await until(lambda: last(lights[0].key) and last(lights[0].key).blue == 1.0)
 
         # "Light ring" drawn live: its exact colour, the LED over it, the palette's slots left alone
+        mid = nleds // 2 - 1
         c.light_command(ring.key, state=True, rgb=(1.0, 0.5, 0.0), brightness=1.0, transition_length=0.0)
-        await until(lambda: px()[5:6] == ["FF3700"])
-        check(px()[5] == "FF3700" and px()[11] == "0000FF", f"\"Light ring\" orange live: 0.5 green exact (37), LED 1 over it ({px()})")
+        await until(lambda: px()[mid:mid + 1] == ["FF3700"])
+        check(px()[mid] == "FF3700" and px()[nleds - 1] == "0000FF", f"\"Light ring\" orange live: 0.5 green exact (37), LED 1 over it ({px()})")
         check(not [x for x in log() if len(x) > 1 and x[1].startswith("hassmic_light_")], "  no slot of the palette's light set")
 
         # an effect: frames stream into the slot, set only once
@@ -155,7 +156,7 @@ async def main():
         await asyncio.sleep(0.4); open(leds, "w").close(); conns = shim.conns
         shim.drop()
         await until(lambda: ops(SLOT) == ["-s"] and shim.conns > conns, 3)
-        check(ops(SLOT) == ["-s"] and shim.conns == conns + 1 and px()[5] == "FF3700",
+        check(ops(SLOT) == ["-s"] and shim.conns == conns + 1 and px()[mid] == "FF3700",
               f"ledcontroller started again, the picture still: drawn and set again on a new connection ({ops(SLOT)}, {shim.conns - conns})")
 
         # a design of the library from the select, through the slot
@@ -190,8 +191,11 @@ async def main():
     check("frames into the LED manager's slot" in lg and "cannot write" not in lg, "the log says how it draws, no failed frame")
     if not check.failed: shutil.rmtree(tmp, ignore_errors=True)
     else: print("kept:", tmp)
+
+
+if __name__ == "__main__":
+    for nleds in (12, 5):
+        print(f"--- {nleds} LEDs")
+        asyncio.run(main(nleds))
     print("FAILED" if check.failed else "all ok")
     sys.exit(1 if check.failed else 0)
-
-
-asyncio.run(main())
