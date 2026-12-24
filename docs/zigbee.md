@@ -14,7 +14,8 @@ as a client of the RCP like our Thread border router.
   (`radio.c`) and announces `_zigbee-coordinator._tcp` with `radio_type=deconz`, so ZHA discovers it. The network
   runs on after the first start whether a host is connected or not.
 - **Router** (`-r router`): joins the network the owner chose on the page from those it heard (`prefer`), or the
-  first that lets it (an open permit joining, Zigbee PRO, router capacity), and extends it: relays, takes children,
+  first that lets it (an open permit joining, Zigbee PRO, router capacity; those
+  that let it associate and gave no key come after the others at the next tries), and extends it: relays, takes children,
   holds broadcasts for its sleepy children, answers its ZDO and a ZCL Basic cluster ("hassmic", "Echo 4 Zigbee
   router"), so ZHA and Zigbee2MQTT interview it as any router; and a Green Power basic proxy (below).
 - **End device** (`-r enddevice`, tests only): a sleepy end device that polls every second (at once again while its
@@ -103,6 +104,8 @@ pending, energy scans one channel at a time as Amazon's, a pcap of everything):
   coordinator (a router joins and is interviewed and read); and its own stack, zigbee-on-host (written by others),
   as the trust center that zigbeed's router joins (its own link key confirmed), with an end device that hears only
   our router joining through it, interviewed and read through it.
+- `tests/fake_zigbee_choice.py`: which network a router joins: another chosen after one that never gave its key, or
+  while it waits for that key; none chosen; the state an Echo stuck on the first had saved (issue #426).
 - `tests/fake_radio.py`: the whole chain through hassmic: the page's settings, the port forwarded to Home
   Assistant's address only, zigpy forming the network through it, the mDNS service, permit joining from the page.
 - `make unit-zb_crypto`: CCM* against Python's AES-CCM (300 cases), HMAC-MMO against an MMO of its own, the install

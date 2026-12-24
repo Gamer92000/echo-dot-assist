@@ -85,6 +85,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_zigbee_z2m.py     # zigbeed against Zigbee2MQTT's library (tests/zigbee-js, npm ci): its deconz
                                              # adapter on our coordinator; zigbee-on-host as the trust center our router
                                              # joins, an end device joining through our router
+.venv/bin/python tests/fake_zigbee_choice.py  # which network zigbeed's router joins: chosen after one that gave no key, or
+                                             # during it, none chosen, a stuck Echo's saved state; the device count
+                                             # (ZIGBEED=<binary> tries another build)
 .venv/bin/python tests/fake_log_detail.py     # the log's detail off again by itself (settings.c settings_log_tick):
                                              # this boot's deadline, another boot's by the wall clock, none, no clock
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud

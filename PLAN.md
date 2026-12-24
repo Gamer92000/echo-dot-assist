@@ -7637,6 +7637,18 @@ as border router/coordinator and as a plain router extending a network.
       a request carried never counted past one hop; now command() alone, repeated as broadcasts are), a `heard` of 0 taken as
       heard in the last 2 min (address conflicts), the conflict report's 0 for "none yet", and the clean stop's
       numbers taken twice if zigbeed fell within seconds of a clean start (used up by a save at once).
+- [x] **Zigbee: joins that got stuck (2026-12-24, issues #426, #389).**  The router's scan filtered on `zb.epan`, which
+      is set as an association begins: after one that got no key only that network counted, beside the owner's choice
+      (`prefer_epan`) none, and the state file kept it over restarts.  The scan now filters on the choice and `-e`
+      (`only_epan`) alone; networks that failed come after the others; a choice made during an association ends it;
+      a network key is taken only while one is awaited.  The trust center sealed a device's own link key with the
+      key-transport key where the spec has the key-load key (zigbee-on-host does it so too): our joiner takes either,
+      so no test saw it; it now logs which.  The page's device count took joiners in from their association request, and
+      devices the host only gave an install code's key for.
+      tests/fake_zigbee_choice.py (the binary before fails it), the key checks in fake_zigbee.py and _z2m.py.
+- [ ] **#389's devices that pair but stay unknown to ZHA:** whether the key-load key was it; needs a log of a real
+      device's join on this build.  The network key goes to a joiner that does not sleep once, with the MAC's
+      retries only: the next suspect.
 - [ ] **Zigbee: routes by cost.**  A route request now carries its path's cost, but every later copy of it is
       dropped by the broadcast table (`btt_seen` in `nwk_rx`) before command()'s discovery table could compare
       costs, so the first copy to arrive wins, not the cheapest.  Let route requests past the broadcast table to the

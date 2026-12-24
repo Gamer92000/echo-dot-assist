@@ -47,6 +47,7 @@ TESTS = [
     ("radio", [PY, "tests/fake_radio.py"]),
     ("zigbee", [PY, "tests/fake_zigbee.py"]),
     ("zigbee-z2m", [PY, "tests/fake_zigbee_z2m.py"]),
+    ("zigbee-choice", [PY, "tests/fake_zigbee_choice.py"]),
     ("esphome", [PY, "tests/fake_ha_esphome.py"]),
     ("log-detail", [PY, "tests/fake_log_detail.py"]),
     ("esphome-buttons", [PY, "tests/fake_ha_esphome_buttons.py"]),
@@ -125,7 +126,7 @@ RETRY_MAX = 4           # more failing at once than load makes (at most 2 a run 
 DURATIONS = {
     "plugins-request": 216, "improv": 196, "plugins": 191, "plugins-sync": 149, "web": 137, "plugins-selftest": 98,
     "screen": 96, "plugins-net": 95, "wifi": 87, "zigbee-z2m": 87, "plugins-call": 82, "plugins-fetch": 82,
-    "arb-window": 80, "zigbee": 78, "screen-9": 77, "wifi-roam": 73, "ma-api": 69, "ota-port": 68,
+    "arb-window": 80, "zigbee": 78, "zigbee-choice": 32, "screen-9": 77, "wifi-roam": 73, "ma-api": 69, "ota-port": 68,
     "plugins-community": 61, "esphome": 58, "sources": 58, "screen-words": 57, "dropin": 56, "remote-retry": 55,
     "wifi-join": 54, "arb-duck": 54, "esphome-features": 51, "arb-ringstop": 49, "plugins-race": 47, "plugins-music": 46,
     "mww-migrate": 42, "wakealign": 40, "ring-live": 38, "stop-word": 35, "bt-reconnect": 35, "hfp": 34, "bt-chime": 32,

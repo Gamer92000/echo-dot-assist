@@ -2,6 +2,21 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-24 — Echo 4: Zigbee joins that got stuck
+
+- **A Zigbee router joins the network you pick, also after a failed try** (issue #426). When a network let the Echo in
+  but never sent its key, the Echo kept looking for that network only. Picking another one on the page did not help,
+  nor did a restart. Now every try starts fresh, picking another network takes effect at once, and with no network
+  picked the Echo tries every other open one before it goes back to one that failed. An Echo that is stuck now gets free with this update.
+  Thanks to the reporter, who found the cause.
+- **New: "Look again"** on the Thread & Zigbee page, while the router looks for a network: it starts the search over.
+- **The Zigbee coordinator hands devices their own key the way the standard asks.** It used the wrong one of two
+  sealing methods for it, which strict Zigbee 3.0 devices may refuse. This may be why some devices seemed to pair but
+  never showed up in ZHA (reported in issue #389). We could not test it with such a device: if yours still does not
+  pair, please open an issue with the log's `zigbee:` lines.
+- **The page counts a Zigbee device only once it is really on the network.** One that has only asked to join is shown
+  as "still joining". It counted as a known device before, though Home Assistant had never heard of it.
+
 ## 2026-12-24 — Echo Dot 5: a ring that stays dark after a start is started again
 
 - **An Echo Dot 5 whose light ring did not start is now helped by itself** (issue #424). On one Echo, once, the

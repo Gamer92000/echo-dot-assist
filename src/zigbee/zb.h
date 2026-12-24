@@ -108,6 +108,8 @@ struct zb {
     int joined;                          /* the network key arrived */
     int64_t poll_at;
     uint64_t prefer_epan;               /* a router's choice of network (the page's): 0 the first open one */
+    uint64_t only_epan;                 /* the command line's (-e), until it leaves: 0 none.  Never zb.epan: that is
+                                         * the network it is on or tried last, joined or not */
     struct seen_net { uint64_t epan; uint16_t pan; uint8_t channel, lqi, permit, room; int64_t at; } nets[16];   /* the last scans' */
     /* diagnostics */
     unsigned tx_ok, tx_fail, rx_frames, rx_bad;
@@ -209,6 +211,8 @@ void nwk_join_found(void *unused);      /* router / end device: scan, associate 
 void nwk_assoc_result(uint16_t addr, uint8_t status);
 void nwk_joined(void);
 void nwk_begin_join(void);
+void nwk_join_choice(void);             /* prefer_epan changed: a join under way with another network ends */
+int  nwk_awaits_key(void);              /* associated, the network key not here yet */
 void nwk_resume_enddev(void);
 int  nwk_deliver_unsecured(uint64_t ieee, uint16_t nwk, const uint8_t *f, size_t n);   /* a joiner's or rejoiner's key */
 int  nwk_joiners(void);                 /* entries of joiners that have not proven the network key */
