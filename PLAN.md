@@ -4438,7 +4438,9 @@ Run in this order. Each step says what it proves.
       first, 2026-12-06 in its own micRaw, flattened above 50 and put even steps' 90 at mixer 50, 20 dB down, issue
       #388).
       Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, crumpet (2026-12-16, one
+      unit, manual install only: its TAS5770 amplifier differs from donut's TAS2770, so donut's curve is not
+      assumed to carry over the way board.speaker_gain's control name and stock value did).
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.

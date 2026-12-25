@@ -238,6 +238,18 @@ What changed for people using the Echo, newest first. Details and measurements a
   Echo 4 that had the port from the earlier route keeps running the copies in its data, working as before, until they
   are moved aside; [the Echo 4's page](devices/laser/README.md) says how, and what has run and what has not.
 
+## 2026-12-16 — Echo Dot 3rd gen refresh (`crumpet`)
+
+- **A new model: the Echo Dot 3rd gen refresh (C78MP8, 2019-2020)**, running on one unit (manual install only, no
+  guided setup yet). Unlocked and rooted by a separate project
+  ([Devily0204/echo-mt8167-installer](https://github.com/Devily0204/echo-mt8167-installer)); installed by a new
+  `INSTALL=twrp-ubi` mode (`scripts/install-system-ubi.sh`), since `/` here is squashfs on a UBI volume with no
+  writable A/B partition the running OS can remount. `/sepolicy` lives in `boot.img`'s ramdisk rather than on the
+  system partition, so hassmic's SELinux domain is reapplied to the live kernel policy at every boot instead of
+  patched once. Voice and audio confirmed working, including a speaker amplifier difference from `donut` (TI
+  TAS5770, not TAS2770) found and worked around with
+  [Devily0204/echo-mt8167-installer](https://github.com/Devily0204/echo-mt8167-installer)'s own board-selector fix.
+
 ## 2026-12-16 — A layer names the Fire OS it is made for
 
 - **Every layer for gamer-firebreak says which Fire OS it was made for**, in its manifest: `hassmic-cannoli-overlay.zip`
