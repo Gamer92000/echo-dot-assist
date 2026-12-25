@@ -1,6 +1,7 @@
 # Amazon proprietary firmware and anything derived from it
 firmware/
 re/
+devices/crumpet/private/
 *.bin
 # ... except ours: the countries' borders (geo/README.md, Natural Earth's, public domain)
 !geo/borders.bin
