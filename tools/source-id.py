@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stable local build identity, including uncommitted changes and archive builds.
 
-For the models whose bundle is baked into a firmware image or into firebreak's layer (cannoli, brownie, laser: the
+For the models whose bundle is baked into a firmware image or into firebreak's layer (cannoli, cheesecake, brownie, laser: the
 Makefile's SOURCE_ID): their factory
 promotion compares the bundle's VERSION, so two builds of one dirty tree must differ.  This is a source identity for
 the model's pinned toolchain/firmware, not a binary checksum or an upstream release version. Private signing keys

@@ -332,13 +332,13 @@ build jobs sign with a throwaway key) with the release key (base64 of `secrets/r
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
 own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models gamer-firebreak roots
-(device.conf `LAYER=1`: cannoli, brownie, laser) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
+(device.conf `LAYER=1`: cannoli, cheesecake, brownie, laser) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
 for gamer-firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
 the model from its device.conf's PRODUCT and LAYER=1, the Fire OS build the layer is made for from its FIRMWARE_FILE
 (`_user_<build>_`: gamer-firebreak refuses a layer that names none, and puts the build a layer names on the Echo), the bundle's files, the release key's public half as
 `update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
 script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
-`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/brownie/README.md`, `devices/laser/README.md`).  No key may be of small order
+`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/cheesecake/README.md`, `devices/brownie/README.md`, `devices/laser/README.md`).  No key may be of small order
 (`src/include/edkey.h` `ed_key_weak`: the null signature verifies under it for every text; Monocypher's check is
 cofactored): the Makefile refuses one (`key_bad`, through `scripts/otatool.py` `weak()`, which also refuses every
 encoding `decode()` does not read: six Monocypher reads as small order; no python3: no key passes), and every place

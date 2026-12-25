@@ -1374,9 +1374,9 @@ led_frame() {
 # (BrightnessManager in its logcat, 2026-12-08).  Whatever starts it again -- the UX layer does -- it goes down
 # again while ours is the display's writer.  Only where ours is: device.conf DISPLAY_FRAME (display.c).
 displayd_watch() {
-    [ -n "$DISPLAY_FRAME" ] || return 0
+    [ -n "$DISPLAY_FRAME" ] && [ -n "$DISPLAY_SERVICE" ] || return 0
     while :; do
-        case "$(getprop init.svc.displayd)" in running) stop displayd 2>/dev/null;; esac
+        [ "$(getprop init.svc.$DISPLAY_SERVICE)" = running ] && stop $DISPLAY_SERVICE
         sleep 20
     done
 }
@@ -1394,7 +1394,7 @@ display_frame() {
     # Stock's displayd also draws the clock, and it blanks the display in a dark room (the trap of the first port's
     # night, 2026-12-08): whatever ours drew, it wrote a blank over.  Ours (display.c) is the only writer; stopped
     # here at once and kept down by displayd_watch -- a boot of stock may show its own clock until ours starts.
-    svc_stop displayd && echo "clock display: stock's displayd stopped, ours the only writer"
+    [ -n "$DISPLAY_SERVICE" ] && svc_stop $DISPLAY_SERVICE && echo "clock display: stock's $DISPLAY_SERVICE stopped, ours the only writer"
 }
 
 # The 802.15.4 radio (device.conf RADIO_RCP: the Echo 4's GP712 behind Amazon's ot-rcp; hassmic's radio.c,

@@ -285,7 +285,7 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, and the
+The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the one with clock, `cheesecake`, the Echo Dot 4, `brownie`, and the
 Echo 4, `laser`) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
 the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;

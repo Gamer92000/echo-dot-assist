@@ -7,7 +7,7 @@ LIBS := libmixerAPI.so libpryon.so libopus.so libz.so
 # ledcontroller with libhmled.so: Home Assistant's light drawn into an animation the LED manager holds (ledshim.c)
 LEDSHIM := 1
 # the clock display: the LED matrix written by the daemon itself (display.c; board.c names the chips' files)
-DISPLAY := src/hassmic/display.c
+CLOCK_DISPLAY := src/hassmic/display.c
 # Wi-Fi motion: MediaTek's wlan_mt76x3_sdio.ko (MT7653, a module of its own, on mac80211 here) has gen4m's RX path as
 # athena's driver of that name: nicRxProcessDataPacket calls nicRxFillRFB once (+0xa0), the RFB's group-valid byte at +16
 # and RX vector pointer at +32, nicRxGetRcpiValueFromRxv reads word 3 byte 0: src/kmod/hassmic_rcpi4m.c with its 32-bit

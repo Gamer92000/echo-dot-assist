@@ -2,9 +2,48 @@
 
 **A note on where this model stands.** The port runs on one clock Dot (installed 2026-12-07): voice,
 Home Assistant, the settings page, push updates and adb over Wi-Fi all work there, and the LED time
-display is mapped dot by dot and drawn by the daemon (below). The install is not written up: see
-cannoli's [README.md](../cannoli/README.md) for the hardware, the pads and the layer, and
-firebreak's page for the rooted image.
+display is mapped dot by dot and drawn by the daemon (below). Two more owners report it running on
+theirs. It installs as the Echo Dot 5 does, with gamer-firebreak and this port's layer
+([Install](#install)). There is no guided setup.
+
+## Install
+
+This is the [Echo Dot 5's install](../cannoli/README.md#install) with this model's names. Read that page first,
+[Read this first](../cannoli/README.md#read-this-first) included: the tools, the warnings and each step are there.
+The USB pads are where the Dot 5 has them (GND the centre pad, D− straight below it, D+ left of D−). Pad 6, right
+of the centre, carries 12 V: tape over it before you solder. gamer-firebreak's
+[Cheesecake guide][firebreak-guide] says what it does to this Echo, and what has run on one so far.
+
+1. Set up [gamer-firebreak](../cannoli/README.md#gamer-firebreak) as there, with `contrib/73-cheesecake.rules` in place of
+   `contrib/73-cannoli.rules`.
+2. Download this port's layer, `hassmic-cheesecake-overlay.zip`, from the newest release on the [releases page][releases]
+   that has one. Take this one, not the Dot 5's: gamer-firebreak cannot tell them apart.
+3. [Wire USB and connect the Dot](../cannoli/README.md#1-open-the-dot-and-wire-usb), then run this in the gamer-firebreak
+   checkout and follow what it asks:
+
+```sh
+uv run firebreak unlock --device cheesecake --overlay ~/Downloads/hassmic-cheesecake-overlay.zip
+```
+
+The layer names Fire OS build 8888, from `FIRMWARE_FILE` in [`device.conf`](device.conf), so gamer-firebreak puts that build
+on the Echo before it bakes the layer in. A released layer has not been installed on a clock Dot yet: the units
+that run the port got it from bundles their owners built.
+
+A layer of your own, signed with your `secrets/update.key`:
+
+```sh
+[ -f secrets/update.pub ] || python3 scripts/otatool.py keygen secrets/update.key secrets/update.pub
+DEVICE=cheesecake STUBS=1 make all
+DEVICE=cheesecake scripts/bundle.sh secrets/update.key "$(DEVICE=cheesecake make -s version)"
+scripts/overlay.py pack build/cheesecake/hassmic.bundle hassmic-cheesecake-mine.zip
+```
+
+Later updates come over Wi-Fi: from the channel picked on the settings page, or pushed with
+`DEVICE=cheesecake scripts/ota-push.sh <echo-ip>`. Back to Amazon's software: `uv run firebreak stock --device cheesecake`,
+which has not run on this model yet.
+
+[firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/cheesecake.md
+[releases]: https://github.com/Gamer92000/echo-dot-assist/releases
 
 ## What this model is
 

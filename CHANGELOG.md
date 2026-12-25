@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-24 — Echo Dot 5 with clock: a port, with its clock display
+
+- **The Echo Dot 5th gen with clock (2022, `cheesecake`) has a port.** It is the Echo Dot 5's hardware with a clock
+  display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
+  published in every release from now on ([its page](devices/cheesecake/README.md)). The port runs on three of them, by
+  their owners' reports. The released layer has not been tried on one yet, and the volume curve is not measured.
+- **The clock display shows the time, running timers and what a spoken weather answer says.** Home Assistant gets its
+  settings (on or off, brightness, automatic brightness, 12-hour clock, what it shows) and an action, `clock_show`, that
+  puts a short text on it.
+
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 
 - **A Zigbee router joins the network you pick, also after a failed try** (issue #426). When a network let the Echo in
