@@ -1137,4 +1137,6 @@ file (`keystore`). "Sign out" on the page removes the registration again.
 ## Factory reset
 
 From Home Assistant only over its encrypted link (once it set a key), from the settings page only from an approved
-browser, else by holding the button.
+browser, else by holding the button.  The setting "Factory reset by holding the action button" (issue #429) takes the
+last away, and with it Amazon's own at 21 seconds: root stops the services that carry it out.  That is against
+accidents, not against someone at the Echo who means it: USB and the unlock are still there.
