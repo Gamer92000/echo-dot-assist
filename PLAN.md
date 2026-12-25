@@ -8083,3 +8083,24 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Hybrid Gemini Live API (dual wake word routing)
+
+- [x] **Client (`src/hassmic/gemini.h`, `src/hassmic/gemini.c`).** Connects lazily over WebSocket (`BidiGenerateContent`)
+      using `ws_connect_tls_hdr()` / `ws_connect_hdr()` (`src/hassmic/ws.c`: custom headers, 2048-byte upgrade buffer,
+      truncation check, default port omitted from `Host:`). API key sent via `x-goog-api-key` header, stored in
+      `state/gemini` (`0600`), wiped on update/stop, never logged or returned in JSON. 4 s PCM ring buffer during
+      setup, 120 s warm idle session, `realtimeInput.audio`, `audioStreamEnd`, 24 kHz PCM playback, `interrupted`
+      flush, `turnComplete`, `goAway`, `log_private()` transcripts.
+- [x] **Core routing (`src/hassmic/main.c`).** Wake word slot assigned to Gemini (default slot 1) skips HA
+      arbitration and runs even without an active HA link; the other slot continues to use `proto_esphome` /
+      `proto_wyoming` unchanged. Added `HASSMIC_FAKE_WAKE_SLOT` for host testing.
+- [x] **Settings API and UI (`src/hassmic/web.c`, `web/app.js`).** `/api/state` exposes `gemini` status (boolean
+      `key` only); signed `POST /api/gemini` unseals the API key (`unseal()`). Added the **Gemini Live** card on the
+      **Wake word** page and search index.
+- [x] **PC test (`tests/fake_gemini.py`).** Stdlib mock WebSocket server verifies slot 1 routes to Gemini, slot 0 does
+      not, `x-goog-api-key` is in headers (not URL), `setup` matches config, 16 kHz PCM uploads, 24 kHz PCM writes to
+      `HASSMIC_PLAY`, `/api/state` returns `401` unauthenticated, and the key never appears in logs.
+- [ ] **(device) On a real Echo.** Cross-build with NDK r21e (`STUBS=1` or firmware), test TLS 1.3 handshake against
+      `generativelanguage.googleapis.com`, verify authenticated `POST /api/gemini` from an approved browser, and check
+      room echo cancellation / turn-taking with two active wake words.
