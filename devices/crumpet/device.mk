@@ -1,4 +1,4 @@
-# Echo Dot 3rd gen refresh, 2019-2020 (crumpet), Fire OS 6574.1: armv7, Android 7.1 bionic (API 24 NDK target), same
+# Echo Dot 3rd gen refresh, 2019-2020 (crumpet), Fire OS 6575.1 (NS6575): armv7, Android 7.1 bionic (API 24 NDK target), same
 # Amazon mixer + Pryon audio stack as donut (same hardware generation, raw NAND instead of eMMC).
 TARGET  := armv7a-linux-androideabi24
 AUDIO   := src/hassmic/audio_mixer.c

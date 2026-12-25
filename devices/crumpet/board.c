@@ -1,4 +1,4 @@
-/* Echo Dot 3rd gen refresh (crumpet), Fire OS 6574.1.  Device facts: this file's own comments (crumpet has no
+/* Echo Dot 3rd gen refresh (crumpet), Fire OS 6575.1 (NS6575).  Device facts: this file's own comments (crumpet has no
  * docs/re-platform.md section yet; see devices/crumpet/README.md).  Paths and values marked "confirmed" were read
  * directly from a mp-prq board-revision unit, 2026-12-16; values marked "from donut" are an acoustic-calibration
  * stand-in, never measured on this model (same convention donut's own board.c uses for volume_curve). */

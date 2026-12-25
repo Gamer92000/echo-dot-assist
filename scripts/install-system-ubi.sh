@@ -45,7 +45,7 @@ UNINSTALL=; [ "$1" != --uninstall ] || UNINSTALL=1
 . scripts/lib/build.sh
 if [ -z "$UNINSTALL" ]; then
     [ -f $SEPOLICY_TOOL ] || die "no $SEPOLICY_TOOL: lib/armeabi-v7a/libmagiskpolicy.so of Magisk v30.7's APK ($DDIR/README.md; scripts/setup.sh fetches it)"
-    sudo -n /usr/bin/mksquashfs -version > /dev/null 2>&1 && sudo -n /usr/bin/unsquashfs -version > /dev/null 2>&1 ||
+    sudo -n /usr/bin/mksquashfs -version > /dev/null 2>&1 && sudo -n /usr/bin/unsquashfs -version 2>&1 | grep -q '^unsquashfs version' ||
         die "mksquashfs/unsquashfs must run as root without a password prompt here (a scoped NOPASSWD sudoers rule for
   /usr/bin/mksquashfs and /usr/bin/unsquashfs is enough): an unprivileged extraction silently drops the stock
   files' real ownership, which hangs the Echo at boot -- see this script's own comment at the top"
@@ -117,6 +117,9 @@ ensure_dirs() {   # ensure_dirs PATH: pseudo "d" lines for every directory above
         case " $dirs_seen " in *" $_path "*) continue;; esac
         dirs_seen="$dirs_seen $_path"
         echo "$_path d 755 0 2000" >> $PSEUDO
+        if [ "$_path" = system/hassmic ]; then
+            echo "$_path x security.selinux=u:object_r:system_file:s0" >> $PSEUDO
+        fi
     done
 }
 # pseudo_file DEST SRC MODE UID GID: a regular file at system/hassmic/DEST (or system/etc/init/DEST for hassmic.rc),
