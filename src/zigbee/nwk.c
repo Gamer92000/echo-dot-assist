@@ -39,7 +39,7 @@ static struct pend {
     uint8_t used; uint16_t dst; uint64_t dst_ieee; uint8_t a[110]; uint8_t n; int secure; uint8_t radius;
     void (*done)(int, void *); void *arg; int64_t until;
 } pend[ZB_PENDING_MAX];
-static struct join_state { int phase, ch; int64_t at; struct beacon best; int tries; } js;
+static struct join_state { int phase, ch; int64_t at; struct beacon best; int tries; uint64_t failed[16]; int nfailed; } js;   /* failed: the networks tried in vain, until each open one was */
 
 /* ---------------------------------------------------------------- the address map */
 
@@ -602,13 +602,22 @@ void nwk_leave(uint16_t nwk, uint64_t ieee, int rejoin, int remove_children)
     nwk_send_cmd(nwk, c, 2, 1, MAX_RADIUS, 1, ieee);
 }
 
-void nwk_device_announced(uint16_t nwk, uint64_t ieee, uint8_t cap)
+uint64_t nwk_rx_hop;
+
+/* a device announce, secured: its word on what it is.  to_us: a broadcast that came to us alone, as an end device
+ * hands its broadcasts to its parent, and secured by itself (not a router's copy): our child, also where the
+ * capability we had was another's (prj_proved goes by that one).  The MAC header is nobody's word: someone without a
+ * key can send us a frame meant for its real parent, and has us take it for our child until its timeout
+ * (docs/zigbee.md) */
+void nwk_device_announced(uint16_t nwk, uint64_t ieee, uint8_t cap, int to_us)
 {
     nwk_address_seen(nwk, ieee);
     struct node *n = node_add(ieee, nwk);
     if (!n) return;
     n->cap = cap;
     if (n->child && n->nwk != nwk) n->child = 0;
+    if (cap & 0x02) n->child = 0;
+    else if (to_us && zb.role != R_ENDDEV) { n->child = 1; n->parent = zb.nwk; n->seen = now_ms(); if (!n->timeout_s) n->timeout_s = 256; }
     zb_save_soon();
 }
 
@@ -629,23 +638,34 @@ static struct prj *prj_find(uint64_t ieee)
     return NULL;
 }
 
+/* NULL: PRJ devices rejoined in the last 2 s, no more are answered (each costs us several frames, and names are free) */
 static struct prj *prj_put(uint64_t ieee, uint16_t poll, uint8_t cap)
 {
     struct prj *p = prj_find(ieee);
-    if (!p) { p = &prj[0]; for (int i = 1; i < PRJ; i++) if (prj[i].at < p->at) p = &prj[i]; }
+    if (!p) {
+        p = &prj[0];
+        for (int i = 1; i < PRJ && p->ieee; i++) if (!prj[i].ieee || prj[i].at < p->at) p = &prj[i];
+        if (p->ieee && now_ms() - p->at < 2000) return NULL;
+    }
     p->ieee = ieee; p->poll = poll; p->cap = cap; p->at = now_ms();
     return p;
 }
 
-/* a secured frame of the device's own (the aux header's source, the last hop: it came to us straight) */
+/* a secured frame of the device's own (the aux header's source, the last hop: it came to us straight).  It proves that
+ * the device holds the key, not that the rejoin was its own: anyone can send one in its name, with any capability, and
+ * the device's next ordinary frame would then vouch for it.  So a capability we know stays (a device announce, secured,
+ * may change it), a child of ours stays one, and another becomes one only by a frame sent to us alone, as an end
+ * device sends to its parent */
 static void prj_proved(uint64_t ieee, uint16_t mac_src)
 {
     struct prj *p = prj_find(ieee);
-    if (!p) return;
+    if (!p || !mac_rx_unicast) return;
     struct node *n = node_by_ieee(ieee);
     p->ieee = 0;
     if (!n) return;
-    n->cap = p->cap; n->child = !(p->cap & 0x02); n->parent = zb.nwk; n->seen = now_ms();
+    if (!n->cap) n->cap = p->cap;
+    if (!n->child) n->child = !(n->cap & 0x02);
+    n->parent = zb.nwk; n->seen = now_ms();
     n->timeout_s = n->timeout_s ? n->timeout_s : 256;
     if (mac_src < 0xFFF8 && mac_src != n->nwk) node_add(ieee, mac_src);
     LOG("nwk: %016llx proved the key after its rejoin: %s", (unsigned long long)ieee, n->child ? "our child" : "a router");
@@ -659,29 +679,95 @@ int nwk_joiners(void)
     return k;
 }
 
-/* an unsecured NWK frame to a device joining or rejoining through us (a rejoin response, the network key; nwk the
- * address it is told to use): to a sleepy one held for the poll it sends by the address it has now, in the places
- * joiners have (mac.c: one each, four in all); to one awake straight, by its EUI-64 */
-int nwk_deliver_unsecured(uint64_t ieee, uint16_t nwk, const uint8_t *f, size_t n)
+/* an unsecured NWK frame to a device joining or rejoining through us (nwk the address it is told to use): to a
+ * sleepy one held for its poll, in the places joiners have (mac.c); to one awake straight.  A rejoin response: for the
+ * poll by the address it has now, by its EUI-64 at the MAC (it does not know the new address yet).  The key (key 1),
+ * which follows: for the poll by the address it was told, and by that at the MAC (none known: by its EUI-64) */
+static int deliver_unsecured(uint64_t ieee, uint16_t nwk, int key, const uint8_t *f, size_t n, void (*done)(int, void *), void *arg)
 {
     struct prj *p = prj_find(ieee);
     struct node *d = node_by_ieee(ieee);
     uint8_t cap = p ? p->cap : d ? d->cap : 0x80;
-    uint16_t poll = p ? p->poll : d ? d->nwk : nwk;
-    if (!(cap & 0x08)) return mac_indirect_as(ieee, poll, f, n, 1);
-    return mac_data_direct(nwk, ieee, 1, f, n, NULL, NULL);
+    uint16_t poll = key ? nwk : p ? p->poll : d ? d->nwk : nwk;
+    if (!(cap & 0x08)) return mac_indirect_as(ieee, poll, key ? nwk : 0xFFFF, f, n, key ? 2 : 1, done, arg);
+    return mac_data_direct(nwk, ieee, !key || nwk >= 0xFFF8, f, n, done, arg);
 }
 
-static void rejoin_reply(uint64_t ieee, uint16_t nwk, int secured)
+/* The keys on their way.  To a device that is awake the key goes right behind its response, by the short address that
+ * response gave it: one that has not set that address yet does not take it.  Not acked, it goes again, KEY_TRIES times
+ * in all, the last by its EUI-64, which its radio's filter takes whatever its short address.  A sleepy one's goes once,
+ * at its poll.  A callback's or timer's arg names the slot and the key it was for */
+#define KEY_TRIES 3
+static struct keytx { uint64_t ieee; uint16_t nwk; uint8_t sleepy, tries, n, f[ZB_MAX_FRAME]; unsigned gen; int64_t at; } keytx[8];
+static void *key_tag(const struct keytx *k) { return (void *)(uintptr_t)(k->gen << 3 | (unsigned)(k - keytx)); }
+static struct keytx *key_of(void *tag)
+{
+    struct keytx *k = &keytx[(uintptr_t)tag & 7];
+    return key_tag(k) == tag ? k : NULL;
+}
+
+static void key_sent(int st, void *tag);
+static void key_again(void *tag)
+{
+    struct keytx *k = key_of(tag);
+    if (!k || zb.state != NS_CONNECTED) return;
+    k->tries++;
+    deliver_unsecured(k->ieee, k->nwk, k->tries < KEY_TRIES, k->f, k->n, key_sent, tag);
+}
+
+static void key_sent(int st, void *tag)
+{
+    struct keytx *k = key_of(tag);
+    if (!k) return;                     /* another key took its place since */
+    unsigned long long ie = k->ieee;
+    if (!st) LOG("nwk: %016llx acknowledged the network key's frame%s", ie, k->tries > 1 ? " (sent again)" : "");
+    else if (st == -5) LOG("nwk: the network key to %016llx was never sent: it did not poll for it, or a new one took its place", ie);
+    else if (st < -2) LOG("nwk: the network key to %016llx was not sent (%d)", ie, st);
+    /* no ack, the channel busy, -2 our queue full, -1 never confirmed by the radio */
+    else if (!k->sleepy && k->tries < KEY_TRIES && !timer_at(now_ms() + 60 * k->tries, key_again, tag)) return;
+    else LOG("nwk: the network key to %016llx was not acknowledged (%d, sent %d times)", ie, st, k->tries);
+}
+
+/* the network key (aps: the sealed transport key) to a joiner, framed as another coordinator's: the MAC's destination
+ * the short address it was just given, no EUI-64s in the NWK header, the usual radius (a capture of a coordinator
+ * with a Silicon Labs EUI-64, NET2_TRANSPORT_KEY_NWK_FROM_COORD in zigbee-on-host's tests; the command inside names
+ * both EUI-64s).  Ours went by EUI-64 at the MAC with both in the NWK header and radius 1 until 2026-12-25; Sonoff's
+ * ZBMINIR2 took its association response and asked anew every 10 s, never a frame under the key (issue #427) */
+int nwk_deliver_key(uint64_t ieee, uint16_t nwk, const uint8_t *aps, size_t n)
+{
+    struct prj *r = prj_find(ieee);
+    struct node *d = node_by_ieee(ieee);
+    struct keytx *k = &keytx[0];
+    if (n + 8 > sizeof k->f) return -1;
+    for (int i = 0; i < 8; i++) {       /* its last one's place, else the oldest */
+        if (keytx[i].ieee == ieee) { k = &keytx[i]; break; }
+        if (keytx[i].at < k->at) k = &keytx[i];
+    }
+    timer_cancel(key_again, key_tag(k));
+    k->gen++; k->ieee = ieee; k->nwk = nwk; k->tries = 1; k->at = now_ms();
+    k->sleepy = !((r ? r->cap : d ? d->cap : 0x80) & 0x08);
+    uint8_t *p = k->f;
+    p = wr16(p, NF_DATA | PROTO << 2);
+    p = wr16(p, nwk); p = wr16(p, zb.nwk); *p++ = MAX_RADIUS; *p++ = zb.nwk_seq++;
+    memcpy(p, aps, n); p += n;
+    k->n = (uint8_t)(p - k->f);
+    return deliver_unsecured(ieee, nwk, 1, k->f, k->n, key_sent, key_tag(k));
+}
+
+/* the rejoin response, telling nwk to the device at was (the NWK destination: the address it goes by until it took
+ * this).  0; -1 not on its way (no place for it): then no key either, which would come alone */
+static int rejoin_reply(uint64_t ieee, uint16_t nwk, uint16_t was, int secured)
 {
     uint8_t c[4] = { NC_REJOIN_RSP }, f[ZB_MAX_FRAME];
     wr16(c + 1, nwk); c[3] = 0;
-    struct nhdr h = { .fcf = NF_CMD | PROTO << 2 | 1 << 11 | 1 << 12, .dst = nwk, .src = zb.nwk, .radius = 1, .seq = zb.nwk_seq++,
+    struct nhdr h = { .fcf = NF_CMD | PROTO << 2 | 1 << 11 | 1 << 12, .dst = was < 0xFFF8 ? was : nwk, .src = zb.nwk, .radius = 1, .seq = zb.nwk_seq++,
                       .dst_ieee = ieee, .src_ieee = zb.ieee };
     size_t m = frame(f, &h, c, 4, secured);
-    if (!m) return;
-    if (secured) mac_data(nwk, ieee, 1, f, m, NULL, NULL);
-    else nwk_deliver_unsecured(ieee, nwk, f, m);
+    if (!m) return -1;
+    if (secured) { mac_data(nwk, ieee, 1, f, m, NULL, NULL); return 0; }
+    int r = deliver_unsecured(ieee, nwk, 0, f, m, NULL, NULL);
+    if (r) LOG("nwk: no room for the rejoin response to %016llx: no key either", (unsigned long long)ieee);
+    return r;
 }
 
 static void rejoin_request(const struct nhdr *h, uint64_t mac_ext, int src_ext, uint8_t cap, int secured, uint8_t lqi)
@@ -709,14 +795,14 @@ static void rejoin_request(const struct nhdr *h, uint64_t mac_ext, int src_ext, 
             /* a member: told the address it has with us; its entry as it is until it proves the key */
             uint16_t addr = n->nwk < 0xFFF8 ? n->nwk : was < 0xFFF8 && !node_by_nwk(was) ? was : nwk_new_address();
             if (n->nwk >= 0xFFF8) node_add(ieee, addr);
-            prj_put(ieee, was, cap);
+            if (!prj_put(ieee, was, cap)) return;
             LOG("nwk: unsecured (trust center) rejoin of %016llx: told %04x, waiting for it to prove the key", (unsigned long long)ieee, addr);
-            rejoin_reply(ieee, addr, 0);
+            if (rejoin_reply(ieee, addr, was, 0)) return;
             if (zb.role == R_COORD) aps_tc_joined(n, 0x0000, 1);
             else aps_update_device(ieee, addr, 0x03);
             return;
         }
-        prj_put(ieee, was, cap);                          /* a joiner's: where its frames wait */
+        if (!prj_put(ieee, was, cap)) return;             /* a joiner's: where its frames wait */
     }
     uint16_t addr = was;
     struct node *o = node_by_nwk(addr);
@@ -734,8 +820,8 @@ static void rejoin_request(const struct nhdr *h, uint64_t mac_ext, int src_ext, 
         struct nhdr rh = { .fcf = NF_CMD | PROTO << 2 | 1 << 11 | 1 << 12, .dst = was, .src = zb.nwk, .radius = 1, .seq = zb.nwk_seq++,
                            .dst_ieee = ieee, .src_ieee = zb.ieee };
         size_t m = frame(f, &rh, c, 4, 1);
-        if (m) mac_indirect_as(ieee, was, f, m, 0);
-    } else rejoin_reply(ieee, n->nwk, secured);
+        if (m) mac_indirect_as(ieee, was, 0xFFFF, f, m, 0, NULL, NULL);
+    } else if (rejoin_reply(ieee, n->nwk, was, secured)) return;
     if (zb.role == R_COORD) { if (!secured) aps_tc_joined(n, 0x0000, 1); }
     else aps_update_device(ieee, n->nwk, secured ? 0x00 : 0x03);
     zb_save_soon();
@@ -770,7 +856,7 @@ static void child_new_address(struct node *c)
     LOG("nwk: address conflict: our child %016llx at %04x moves to %04x", (unsigned long long)c->ieee, old, nw);
     mac_drop_indirect(c->ieee);
     c->nwk = nw;
-    if (k) mac_indirect_as(c->ieee, old, f, k, 0);
+    if (k) mac_indirect_as(c->ieee, old, 0xFFFF, f, k, 0, NULL, NULL);
     zb_save_soon();
 }
 
@@ -858,15 +944,48 @@ void nwk_beacon_heard(uint16_t pan, uint64_t epan)
 
 /* ---------------------------------------------------------------- joining (router, end device) */
 
+static int has_failed(uint64_t epan)
+{
+    for (int i = 0; i < 16 && i < js.nfailed; i++) if (js.failed[i] == epan) return 1;
+    return 0;
+}
+
+/* this try got nowhere (no answer, refused, no key): the next scan looks at every network again, at those tried in
+ * vain after the others */
+static void join_failed(int wait_ms)
+{
+    if (!has_failed(js.best.epan)) js.failed[js.nfailed++ % 16] = js.best.epan;
+    zb.nwk = 0xFFFF;
+    js.phase = 0;
+    timer_at(now_ms() + wait_ms, nwk_join_found, NULL);
+}
+
 void nwk_assoc_result(uint16_t addr, uint8_t status)
 {
     if (js.phase != 2) return;
-    if (status) { LOG("nwk: association refused by %04x (status %u)", js.best.src, status); js.phase = 0; timer_at(now_ms() + 3000, nwk_join_found, NULL); return; }
+    if (status) { LOG("nwk: association refused by %04x (status %u)", js.best.src, status); join_failed(3000); return; }
     zb.nwk = addr; zb.parent = js.best.src;
     rcp_set_u16(SP_MAC_SADDR, addr);
     LOG("nwk: associated with %04x on channel %u, PAN %04x: address %04x; waiting for the network key", js.best.src, js.best.channel, js.best.pan, addr);
     js.phase = 3; js.at = now_ms();
     timer_at(now_ms() + 300, nwk_join_found, NULL);
+}
+
+int nwk_awaits_key(void)
+{
+#ifdef ZB_FUZZ
+    return zb.state == NS_JOINING;      /* the fuzzer's joiner never associated: the key's path open to it all the same */
+#else
+    return zb.state == NS_JOINING && js.phase == 3;
+#endif
+}
+
+/* the owner chose another network while we ask one for its address or key: scanned for at once (issue #426) */
+void nwk_join_choice(void)
+{
+    if (zb.state != NS_JOINING || js.phase < 2 || !zb.prefer_epan || js.best.epan == zb.prefer_epan) return;
+    LOG("nwk: joining %016llx given up for it", (unsigned long long)js.best.epan);
+    join_failed(0);
 }
 
 /* the key came (aps.c): the network is ours */
@@ -940,9 +1059,12 @@ void nwk_join_found(void *unused)
             for (int i = 0; i < nb; i++) {
                 if (!b[i].permit || b[i].stack != 2) continue;
                 if (zb.role == R_ROUTER ? !b[i].router_cap : !b[i].ed_cap) continue;
-                if (zb.epan && zb.epan != b[i].epan) continue;
+                if (zb.only_epan && zb.only_epan != b[i].epan) continue;
                 if (zb.prefer_epan && zb.prefer_epan != b[i].epan) continue;     /* the owner's choice of network */
-                if (best < 0 || b[i].lqi > b[best].lqi) best = i;
+                /* the strongest, but one tried in vain only where no other is open: strong ones that never give
+                 * their key would keep us from every other */
+                int again = has_failed(b[i].epan), best_again = best >= 0 && has_failed(b[best].epan);
+                if (best < 0 || (again != best_again ? !again : b[i].lqi > b[best].lqi)) best = i;
             }
             if (best < 0) {
                 if (js.tries++ % 12 == 0) LOG("nwk: no network open for joining%s (%d beacons heard): looking again", zb.prefer_epan ? " of the chosen one" : "", nb);
@@ -950,6 +1072,7 @@ void nwk_join_found(void *unused)
                 timer_at(now + 5000, nwk_join_found, NULL);
                 return;
             }
+            if (has_failed(b[best].epan)) js.nfailed = 0;       /* each open one was tried: from the strongest again */
             js.best = b[best];
             LOG("nwk: joining %016llx through %04x on channel %u (lqi %u)", (unsigned long long)b[best].epan, b[best].src, b[best].channel, b[best].lqi);
             zb.channel = b[best].channel; zb.pan = b[best].pan; zb.epan = b[best].epan; zb.update_id = b[best].update_id;
@@ -962,12 +1085,12 @@ void nwk_join_found(void *unused)
             return;
         }
     case 2:                             /* the association response is kept for our poll */
-        if (now - js.at > 3000) { LOG("nwk: no association response"); js.phase = 0; timer_at(now + 2000, nwk_join_found, NULL); return; }
+        if (now - js.at > 3000) { LOG("nwk: no association response"); join_failed(2000); return; }
         mac_poll();
         timer_at(now + 400, nwk_join_found, NULL);
         return;
     case 3:                             /* the key: a router hears it straight, an end device polls for it */
-        if (now - js.at > 6000) { LOG("nwk: the network key never came"); zb.nwk = 0xFFFF; js.phase = 0; timer_at(now + 2000, nwk_join_found, NULL); return; }
+        if (now - js.at > 6000) { LOG("nwk: the network key never came"); join_failed(2000); return; }
         if (zb.role == R_ENDDEV) mac_poll();
         timer_at(now + 300, nwk_join_found, NULL);
         return;
@@ -1032,7 +1155,7 @@ static void ed_poll(void *unused)
 
 void nwk_begin_join(void)
 {
-    zb.state = NS_JOINING; js.phase = 0; js.tries = 0;
+    zb.state = NS_JOINING; js.phase = 0; js.tries = 0; js.nfailed = 0;
     timer_at(now_ms(), nwk_join_found, NULL);
     if (zb.role == R_ENDDEV) timer_at(now_ms() + 1000, ed_poll, NULL);
 }
@@ -1064,11 +1187,13 @@ void nwk_rx(const uint8_t *in, size_t n, uint16_t mac_src, uint64_t mac_ext, int
     size_t po = h.len, pn = n - h.len;
     uint64_t sender = 0;
     int secured = h.fcf >> 9 & 1;
+    nwk_rx_hop = 0;
     if (secured) {
         int r = unsecure(f, n, &h, &sender, &po, &pn);
         if (r) { if (r == -1) zb.rx_bad++; return; }
         /* the last hop: a neighbor heard, only once its frame held (garbage with its address keeps nothing alive).
          * The aux header names the EUI-64 that secured it, the last hop's */
+        nwk_rx_hop = sender;
         prj_proved(sender, mac_src);
         struct node *last = node_by_ieee(sender);
         if (last && mac_src < 0xFFF8 && mac_src != 0xFFFE && last->nwk != mac_src) last = node_add(sender, mac_src);

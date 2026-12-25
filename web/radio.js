@@ -70,14 +70,17 @@ function radioRows(r) {
       if (z.state === 'connected') {
         rows.push(infoRow('Network', `channel ${z.channel}, PAN ${z.pan.toString(16).padStart(4, '0')}`, 'The Zigbee network\'s channel, PAN ID and extended PAN ID: the same on every device of that network.', null, null,
           h('span', { class: 'row-val' }, z.epan)));
-        rows.push(infoRow(r.zigbee_role === 'coordinator' ? 'Devices' : 'Near it', r.zigbee_role === 'coordinator' ? `${z.devices} known, ${z.children} its own children` : `${z.neighbors} routers heard, ${z.children} children`,
-          'Children: devices that sleep (sensors, remotes) and talk to the network through this Echo.', null));
+        rows.push(infoRow(r.zigbee_role === 'coordinator' ? 'Devices' : 'Near it', r.zigbee_role === 'coordinator' ? `${z.devices} known, ${z.children} its own children${z.joiners ? `, ${z.joiners} still joining` : ''}` : `${z.neighbors} routers heard, ${z.children} children`,
+          'Children: devices that sleep (sensors, remotes) and talk to the network through this Echo. Still joining: asked to join and has not shown yet that it got the network\'s key; one that does not within a minute or so is no longer shown.', null));
       }
       if (r.zigbee_role === 'coordinator') rows.push(infoRow('Host', z.host ? `connected${r.zb_holder ? ' (' + r.zb_holder + ')' : ''}` : 'none connected', 'ZHA or Zigbee2MQTT, connected to the coordinator now.', null));
       if (r.zigbee_role === 'coordinator' && z.state === 'connected')
         rows.push(infoRow('Network key', z.rotating ? 'a new one on its way: the switch in a few seconds' : `number ${z.key_seq}`, 'The key every device of the network holds. A new one goes to every device (sealed with its own key where it has one), and the network switches to it 20 s later; a sleepy device that missed it gets it when it next asks.', null,
           h('div', { class: 'row-x btns' }, h('button', { onclick: radioRotate, disabled: !!z.rotating }, 'New network key…'))));
       if (r.zigbee_role === 'router') rows.push(...radioNetworks(z));
+      if (r.zigbee_role === 'router' && z.state === 'joining')
+        rows.push(infoRow('Start over', 'if it does not get on a network', 'The Echo forgets what it tried so far and looks for a network again. Which network it may join (above) stays as you chose.', null,
+          h('div', { class: 'row-x btns' }, h('button', { onclick: radioZbAgain }, 'Look again'))));
       if (r.zigbee_role === 'router' && z.state === 'connected')
         rows.push(infoRow('Green Power', `${z.gp || 0} switch${z.gp === 1 ? '' : 'es'} paired${z.gp_commissioning ? ', taking new ones' : ''}`, 'Battery-less switches (Friends of Hue, the Hue Tap) in this Echo\'s range: it passes what they send on to Home Assistant (a Green Power proxy). Pair one with "Add device" in ZHA open, then press it.', null));
       if (r.zigbee_role === 'router' && z.state === 'connected') rows.push(infoRow('Trust center', z.key_confirmed ? 'a link key of its own, confirmed' : 'the network\'s common key', 'Zigbee 3.0 coordinators give each device a key of its own once it joined; older ones keep the common one.', null));
@@ -225,6 +228,11 @@ async function radioUnshare() {
 
 async function radioPermit(sec) {
   try { await echo.call('POST', '/api/radio', `permit ${sec}`); toast(sec ? 'Joining is open for 3 minutes' : 'Joining closed'); } catch (e) { toast(errText(e)); }
+  radioRefresh();
+}
+
+async function radioZbAgain() {
+  try { await echo.call('POST', '/api/radio', 'zb_leave'); toast('Looking for a network again'); } catch (e) { toast(errText(e)); }
   radioRefresh();
 }
 

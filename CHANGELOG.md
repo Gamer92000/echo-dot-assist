@@ -15,6 +15,22 @@ What changed for people using the Echo, newest first. Details and measurements a
   volume curve and the music delay are the Dot 5's, on the same audio path, until measured on a churro; the light
   sensor, speaker gain and calls are unconfirmed.
 
+## 2026-12-25 — Echo 4: Zigbee devices that stay at "still joining"
+
+- **The Zigbee coordinator now sends devices the network's key the way another coordinator does** (issue #427).
+  Sonoff's ZBMINIR2 asked to join again every ten seconds and never got onto the network. The Echo addressed the
+  message with the key differently from the coordinator we compared it with, and such devices may ignore that. A key
+  that is not acknowledged is now also sent again. We could not test it with such a device: if yours still does not
+  pair, please send the log's `zigbee:` lines.
+- **The log says whether a device acknowledged that message.**
+- **Battery devices that lost the network's key can get back on the network.** A sensor or button that asked to come
+  back without the key got only the key, not the answer to its request that belongs before it. This applied to the
+  Echo as coordinator and, most of the time, as router. It works for devices that have a confirmed key of their own,
+  and for others while joining is open. We found it while looking into the issue above and reproduced it in a
+  simulation; we have not tried it with a real sensor.
+- **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
+  took a forged request in the device's name, and the device then missed its messages. An independent review found it.
+
 ## 2026-12-24 — Echo Pop: a profile that builds, worked out from its firmware
 
 - **The Echo Pop (2023, `churro`, AEOCO/C2H4R9) has a profile and it builds** (`STUBS=1`), worked out from its
@@ -25,6 +41,43 @@ What changed for people using the Echo, newest first. Details and measurements a
   and its RAM fastboot answer (`product: churro`, locked), but the newer boot chain does not set `bootimage_size`, so
   the TECHO5 install stops before writing; there is no root yet. The layer `hassmic-churro-overlay.zip` is published
   in every release, for a route that does not exist yet.
+
+## 2026-12-24 — Echo 4: Zigbee joins that got stuck
+
+- **A Zigbee router joins the network you pick, also after a failed try** (issue #426). When a network let the Echo in
+  but never sent its key, the Echo kept looking for that network only. Picking another one on the page did not help,
+  nor did a restart. Now every try starts fresh, picking another network takes effect at once, and with no network
+  picked the Echo tries every other open one before it goes back to one that failed. An Echo that is stuck now gets free with this update.
+  Thanks to the reporter, who found the cause.
+- **New: "Look again"** on the Thread & Zigbee page, while the router looks for a network: it starts the search over.
+- **The Zigbee coordinator hands devices their own key the way the standard asks.** It used the wrong one of two
+  sealing methods for it, which strict Zigbee 3.0 devices may refuse. This may be why some devices seemed to pair but
+  never showed up in ZHA (reported in issue #389). We could not test it with such a device: if yours still does not
+  pair, please open an issue with the log's `zigbee:` lines.
+- **The page counts a Zigbee device only once it is really on the network.** One that has only asked to join is shown
+  as "still joining". It counted as a known device before, though Home Assistant had never heard of it.
+
+## 2026-12-24 — Echo Dot 5: a ring that stays dark after a start is started again
+
+- **An Echo Dot 5 whose light ring did not start is now helped by itself** (issue #424). On one Echo, once, the
+  ring did not start after a power-up. It then stayed dark until the Echo was restarted, while Home Assistant showed the light as on. Now Amazon's ring program is ended when that happens and
+  started again, up to two more times. If that does not help either, Amazon's own copy of it runs, and the log says to
+  restart the Echo. Whether starting it again is enough in every such case is not known yet: the fault is rare and we
+  could not cause it here. If your ring stays dark, please send the log's `light ring` lines.
+- **A fixed LED brightness is kept when the ring program starts again.** It went back to automatic brightness before.
+  (Not where Amazon's own copy had to take over.)
+- **The ring program is only started once the one before it has ended.** Two at once may have caused the fault.
+
+## 2026-12-23 — Illuminance no longer floods Home Assistant's history
+
+- **The light sensor's "Illuminance" sends far fewer values** (forum). In a dim room its reading flickers by a few lux,
+  and every flicker of more than 10 % went to Home Assistant, every few seconds. Single wrong readings of 0 lx went
+  out too. Now the reading is smoothed over 5 seconds, so a single wrong one never gets out, and a new value is sent
+  only when the light changes by a fifth (at least 2 lx). Smaller changes go out every 10 minutes at most. A light
+  switched on still shows within about 3 seconds.
+- **On the Echo Show 8 (2nd gen), readings taken while the sensor changed its range are thrown away.** These gave
+  values that were far off, or 0 lx.
+- **The light sensor is only read while the "Light sensor" feature is on.**
 
 ## 2026-12-22 — Echo Dot 4 with clock: the port runs on a unit, the clock display is lost for now
 

@@ -256,6 +256,12 @@ Then your designs cannot show either. Look for `ring:` in the log: `stock's anim
 The Echo's own lights come first: while it listens, answers, rings a timer, shows the volume or has its microphones
 off, your colour waits, and comes back afterwards.
 
+### Echo Dot 5: the ring stays dark, for the Echo's own lights too
+
+Rarely, the ring does not start after a power-up. The Echo notices and starts it again by itself, within about a
+minute. If the ring is still dark after that, restart the Echo. The log says what happened: look for `light ring`
+([Reading the log](Reading-the-log.md)).
+
 ### The colour is not quite the one I picked
 
 Without Light ring live, the ring shows the nearest of a fixed set of colours. Light ring live shows the exact one.

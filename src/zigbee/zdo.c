@@ -172,7 +172,7 @@ int zdo_local(const struct apsind *in, uint8_t *r, size_t *rn, uint16_t *rc)
         break;
     }
     case 0x0013:                        /* Device_annce: an address learnt */
-        if (n >= 12) nwk_device_announced(rd16(d + 1), rd64(d + 3), d[11]);
+        if (n >= 12) nwk_device_announced(rd16(d + 1), rd64(d + 3), d[11], bcast && mac_rx_unicast && nwk_rx_hop == rd64(d + 3));
         return 0;
     case 0x0015:                        /* System_Server_Discovery_req: the coordinator is the trust center */
         if (n < 3 || zb.role != R_COORD) return 0;

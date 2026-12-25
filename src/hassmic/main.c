@@ -4332,8 +4332,9 @@ static void live_names_check(void)
     gen = g; had = h;
 }
 
-/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, which starts
- * with auto brightness on: a fixed level once more, and Home Assistant's light listed anew if it came or went */
+/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, or that ended
+ * and was started again (ring.c level_check).  It starts with auto brightness on: a fixed level once more, and Home
+ * Assistant's light listed anew if it came or went */
 static void ring_reloaded(int custom_changed)
 {
     pthread_mutex_lock(&core_lock);
@@ -4392,15 +4393,21 @@ static float lux_tcs3400(const char *dir)
         snprintf(p, sizeof p, "%s/%s/name", dir, e->d_name);
         if ((f = fopen(p, "r"))) { if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0; fclose(f); }
         if (strcmp(n, "tcs3400_als")) continue;
-        static const char *const ch[] = { "als_red", "als_green", "als_blue", "als_clear", "als_itime", "als_gain" };
-        double v[6]; int ok = 1;
-        for (int i = 0; i < 6 && ok; i++) {
-            snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
-            ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;       /* "64 (auto)": the number first */
-            if (f) fclose(f);
+        /* gain, time, clear, the colours, then clear, gain, time again (lux.h lux_tcs3400_checked): a reading torn by
+         * the auto gain or a new cycle is read again, at most 3 times a second; a clipped one is none */
+        static const char *const ch[] = { "als_gain", "als_itime", "als_clear", "als_red", "als_green", "als_blue",
+                                          "als_clear", "als_gain", "als_itime" };
+        for (int tries = 0; tries < 3; tries++) {
+            double v[9]; int ok = 1;
+            for (int i = 0; i < 9 && ok; i++) {
+                snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
+                ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;   /* "64 (auto)": the number first */
+                if (f) fclose(f);
+            }
+            if (!ok) break;
+            lux = lux_tcs3400_checked(v[3], v[4], v[5], v[2], v[6], v[1], v[8], v[0], v[7]);
+            if (lux != LUX_TORN) break;
         }
-        if (!ok) break;
-        lux = lux_tcs3400_calc(v[0], v[1], v[2], v[3], v[4], v[5]);
         if (lux < 0) lux = NAN;
         break;
     }
@@ -5060,7 +5067,7 @@ int main(int argc, char **argv)
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
-    if (access("/system/bin/ledctrl", X_OK)) use_led = 0;
+    if (access("/system/bin/ledctrl", X_OK) && !getenv("HASSMIC_FAKE_LED")) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);
     { char rows[8];                                 /* the band's height before it starts (a preset's too): else the
                                                      * default 10 px came up first, and with "Light band" 0 the apps were

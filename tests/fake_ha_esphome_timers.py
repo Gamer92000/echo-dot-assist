@@ -406,12 +406,16 @@ async def main(e):
     check(isinstance(lux, SensorInfo) and lux.device_class == "illuminance" and lux.unit_of_measurement == "lx" and int(lux.state_class) == 1
           and conf().get("light_sensor") == "on", "light sensor switched on on the page: illuminance listed, kept in the settings file")
     await until(lambda: last3(lux.key, SensorState) is not None)
-    with open(env["HASSMIC_LUX"], "w") as f: f.write("68\n")                # flicker: not sent
-    await asyncio.sleep(1.5)                                               # the sensor is read once a second
-    with open(env["HASSMIC_LUX"], "w") as f: f.write("150\n")
+    def lux_to(v):
+        with open(env["HASSMIC_LUX"], "w") as f: f.write(f"{v}\n")
+    # flicker of 12 % (a 24-27 lx room sent every swing, forum 2026-12-23) and a lone 0 for a second: neither goes out
+    # (luxfilt.h: the median of 5 s, then 20 %, at least 2 lx); the sensor is read once a second
+    for v in (75, 67, 75, 67): lux_to(v); await asyncio.sleep(1.1)
+    lux_to(0); await asyncio.sleep(1.1); lux_to(67); await asyncio.sleep(2.2)
+    lux_to(150)
     await until(lambda: last3(lux.key, SensorState) == 150)
     sent = [x.state for x in st3 if isinstance(x, SensorState) and x.key == lux.key]
-    check(sent == [67, 150], f"illuminance from the sensor file, sent on a real change, not on flicker: {sent}")
+    check(sent == [67, 150], f"illuminance from the sensor file, sent on a real change, not on flicker or a lone 0: {sent}")
 
     # The Echo Show's backlight (issue #126): stock's "Adaptive brightness", the level without it, the curve's adjustment
     # with it.  Into state/config, which root's main.sh backlight sets as Android's settings (tests/unit/backlight_test.py)

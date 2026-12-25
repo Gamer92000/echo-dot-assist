@@ -1,5 +1,6 @@
 /* lux.h against stock's own values: readings taken together with `dumpsys sensorservice`'s virtual_als (2026-10-14). */
 #include "lux.h"
+#include "luxfilt.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -20,6 +21,36 @@ int main(void)
     near(lux_tcs3400_calc(12199, 10776, 6714, 27202, 700, 16), 2100, "bright, gain 16, another");
     printf("%s no integration time: no answer\n", lux_tcs3400_calc(1, 1, 1, 1, 0, 64) < 0 ? "ok  " : "FAIL");
     printf("%s no light: 0\n", lux_tcs3400_calc(0, 0, 0, 0, 700, 64) == 0 ? "ok  " : "FAIL");
+
+    /* read one after the other (main.c lux_tcs3400): clear, gain or time that moved between the two looks is a torn
+     * reading; the colours of the dark room's gain 64 with the clear of gain 16 gave the forum's 0 lx */
+    exact(lux_tcs3400_checked(97, 50, 48, 182, 182, 700, 700, 64, 64) > 2, "steady: the reading");
+    exact(lux_tcs3400_calc(97, 50, 48, 182 / 4, 700, 64) == 0, "colours of gain 64, clear of gain 16: 0 lx (the bug)");
+    exact(lux_tcs3400_checked(97, 50, 48, 182, 46, 700, 700, 64, 16) == LUX_TORN, "the gain moved: torn");
+    exact(lux_tcs3400_checked(97, 50, 48, 182, 190, 700, 700, 64, 64) == LUX_TORN, "a new cycle between: torn");
+    exact(lux_tcs3400_checked(97, 50, 48, 182, 182, 700, 350, 64, 64) == LUX_TORN, "the time moved: torn");
+    exact(lux_tcs3400_checked(30000, 30000, 20000, 65535, 65535, 700, 700, 64, 64) == LUX_CLIPPED, "clipped clear");
+    exact(lux_tcs3400_checked(65535, 30000, 20000, 60000, 60000, 700, 700, 64, 64) == LUX_CLIPPED, "clipped red");
+
+    /* luxfilt.h: the median of 5 s, then 20 % (at least 2 lx) or any change after 10 minutes */
+    struct lux_filter f = { .n = 0 };
+    float nan_ = 0.0f / 0.0f, out;
+    exact(isnan(lux_filter_put(&f, 25)) && isnan(lux_filter_put(&f, 26)), "fewer than 3 readings: none yet");
+    exact(lux_filter_put(&f, 24) == 25, "3 readings: their median");
+    exact(lux_filter_put(&f, 0) == 24.5f, "a lone 0 moves the median by half a step at most");
+    exact(lux_filter_put(&f, 27) == 25, "the 0 never comes out");
+    out = 0;
+    for (int i = 0; i < 2; i++) out = lux_filter_put(&f, 300);
+    exact(out < 30, "a light switched on: not yet after 2 s");
+    exact(lux_filter_put(&f, 300) == 300, "after 3 s");
+    struct lux_filter g = { .n = 0 };
+    lux_filter_put(&g, 10); lux_filter_put(&g, nan_); lux_filter_put(&g, nan_);
+    exact(isnan(lux_filter_put(&g, nan_)), "no readings (torn, clipped): none");
+    exact(lux_send(25, nan_, 0) && !lux_send(nan_, 25, 9999), "first value goes out; none never");
+    exact(!lux_send(27, 25, 5) && !lux_send(24, 27, 5), "flicker 24-27: kept back (the forum's room)");
+    exact(lux_send(30, 25, 5) && lux_send(20, 25, 5), "20 %: out");
+    exact(!lux_send(1, 0, 5) && lux_send(2, 0, 5), "dark: at least 2 lx");
+    exact(!lux_send(26, 25, 599) && lux_send(26, 25, 600) && !lux_send(25, 25, 6000), "drift: after 10 minutes, if any");
 
     /* TSL2540 (cannoli), against stock's alsctrl on the Echo, 2026-11-15: it prints whole numbers (truncated), read
      * together with the raw channels.  With idme's data (-P alsparams -C alscal): uncalibrated, calibrated */

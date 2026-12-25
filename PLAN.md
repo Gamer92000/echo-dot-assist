@@ -2239,6 +2239,18 @@ Run in this order. Each step says what it proves.
       on (forum, 2026-10-15; number entities are not filtered from the logbook as sensors with a unit are). Off:
       no "Illuminance", the level goes to HA only on subscribe and when set. On: as before. `fake_ha_esphome.py`:
       no illuminance by default, listed and sent once switched on on the page.
+      Illuminance damped (2026-12-23, forum): a room at 24-27 lx sent every swing (12 % against the 10 % rule) every
+      2-10 s, and single 0 lx readings went out and back; within a week Illuminance was the second largest entity in
+      the reporter's recorder.  Now (`luxfilt.h`): the median of the last 5 one-second readings (a lone 0 or spike never
+      gets out, a light switched on shows after 3 s), then a change of 20 % (at least 2 lx), or any change after 10
+      minutes.  The sensor is read only while the feature is on (nothing else here uses it).  The Show 8's TCS3400
+      (athena, `docs/re-athena.md` "Light sensor"): gain, time and clear read before and after the colours, a reading
+      whose two looks differ read again (3 tries a second), one with a channel at 65535 dropped (`lux_tcs3400_checked`):
+      counts of one gain with another's are both the jumps seen under a lamp and a 0 (colours of a higher gain than
+      clear's make the IR estimate as large as the colours).  `make unit-lux`, `fake_ha_esphome_timers.py` (12 %
+      flicker and a lone 0 not sent).  Not tried on an Echo yet.  The reporter's is an Echo Dot (its generation not
+      known), so the athena part is not theirs: there the 0s come from the driver's own `calibrated_lux` (the Dot 5:
+      from `lux_tsl2540`), their cause not looked into; the median keeps them from Home Assistant.
 - [x] Sound detection (Alexa Guard) as Home Assistant events (found 2026-10-01; stock path and model worked out, and
       built, the same day: `docs/re-aed.md` section 4). ESPHome switch "Sound detection" (off by default, in the
       settings file) and event entity "Sound" (8 types; smoke/CO merged, human presence left out). A window is dropped
@@ -5512,6 +5524,23 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       checked by eye.  tests/fake_ha_ring_acs.py.  Designs from the settings page checked on the Echo too
       (2026-11-15).
 
+- [~] **Cannoli's ring dark after a power-up, issue #424, 2026-12-24.**  One of a reporter's five Dot 5s, once:
+      ledcontroller-hm ran, `led_interface_hal_initialized = 0. Bailing out`, every update answered -25; a reboot
+      cured it.  From the 8349 libraries, disassembled: -25 is "not initialised" (`aceLedMgr_updateAnimationData`,
+      `_getLedState`), the flag set only by an `aceLedMgr_init` whose `mpcClient_init` worked; the HAL's
+      `led_initAnimation` calls init again after a -1, five times 2 s apart, and gives up at any other error; nothing
+      tries again after that, and ledc_watch only looked whether the process was there.  Now libhmled.so wraps
+      `aceLedMgr_init` and ends the process once it failed for good (the HAL's own tries left alone); ledc_watch logs
+      the shim's line from logcat and starts it again, init's at the third death as before.  `ledc_start` waits until
+      the ledcontroller before is gone and is under a lock (satellite start and netwatch are two processes): an
+      overlap of two clients of the SCP, or one killed in its init, is the suspected cause, not proven.  And
+      ring.c `level_check`: a ledcontroller started again has auto brightness on, so a fixed level is set again once
+      its LED manager answers ("?up"), and 10 s later once more.  `make unit-ledc`, `tests/fake_ha_ring_acs.py`; the
+      lock also under the firmware's own mksh and toybox flock in qemu.  No reboot by itself (the reporter's patch had
+      one).  Not covered: a HAL that gives up before it calls init (its animation files, memory), an init that never
+      returns, and the fixed level once init's own ledcontroller runs (no shim to ask).  Open: nothing of this ran on an Echo; whether a new process cures the real failure is not known (the
+      reporter faked theirs); a set refused for its size needed a reboot (entry above).
+
 - [x] **Wi-Fi motion on cannoli, 2026-11-15.**  The driver, `wlan_mt76x3_sdio.ko` (MT7653; MediaTek's gen4m code with
       a mac80211 side for eero's mesh), has athena's RX path byte for byte where it counts: `nicRxProcessDataPacket` calls
       `nicRxFillRFB` once (+0xa0), the RFB's group-valid byte at +16 and group 3 at +32, `nicRxGetRcpiValueFromRxv` reads
@@ -7608,6 +7637,43 @@ as border router/coordinator and as a plain router extending a network.
       a request carried never counted past one hop; now command() alone, repeated as broadcasts are), a `heard` of 0 taken as
       heard in the last 2 min (address conflicts), the conflict report's 0 for "none yet", and the clean stop's
       numbers taken twice if zigbeed fell within seconds of a clean start (used up by a save at once).
+- [x] **Zigbee: joins that got stuck (2026-12-24, issues #426, #389).**  The router's scan filtered on `zb.epan`, which
+      is set as an association begins: after one that got no key only that network counted, beside the owner's choice
+      (`prefer_epan`) none, and the state file kept it over restarts.  The scan now filters on the choice and `-e`
+      (`only_epan`) alone; networks that failed come after the others; a choice made during an association ends it;
+      a network key is taken only while one is awaited.  The trust center sealed a device's own link key with the
+      key-transport key where the spec has the key-load key (zigbee-on-host does it so too): our joiner takes either,
+      so no test saw it; it now logs which.  The page's device count took joiners in from their association request, and
+      devices the host only gave an install code's key for.
+      tests/fake_zigbee_choice.py (the binary before fails it), the key checks in fake_zigbee.py and _z2m.py.
+- [ ] **#389's devices that pair but stay unknown to ZHA:** whether the key-load key was it; needs a log of a real
+      device's join on this build.  The network key's frame differed from other coordinators', and went once
+      only: changed for #427, below.
+- [ ] **#427: Sonoff ZBMINIR2, on the build with the key-load key: associates every ~10 s (LQI 221-255, the association
+      response acked), never a frame under the network key** (2026-12-25).  Our network key's frame differed from a
+      real coordinator's (a Silicon Labs EUI-64; zigbee-on-host's test vector NET2_TRANSPORT_KEY_NWK_FROM_COORD) in the
+      MAC's destination (EUI-64, there the short address), the NWK header (both EUI-64s, there none) and radius (1,
+      there 30); now the same, from the router's tunnel too (`nwk_deliver_key`), and its ack is logged.
+      fake_zigbee.py holds the shape.  Whether that was the cause: not tried with a device.  "acknowledged" and still
+      joining anew: the device refuses the frame; "not acknowledged" (three tries): the radio, its timing or its
+      address; "never sent": it did not poll.
+- [x] **Zigbee: a sleepy device's unsecured rejoin never got its response** (2026-12-25, found reading #427's path).
+      `queue_indirect` kept one frame per joiner, and the network key, queued right behind the rejoin response, took
+      its place (coordinator; a router unless the device polled before the tunnelled key came; since the stack's first
+      version).  Now one response and one key each, in that order, ahead of older frames, the key held for the poll by the address the device was told.  Second: a rejoiner whose old address is
+      another device's by now polled in vain (its poll was looked up as that device's; still so while that one has
+      frames waiting).  An independent review found two regressions in the first try (a stranger's rejoins from a sleepy
+      child's address got that child dropped; an awake device slow to set its new address missed the key, now sent up
+      to three times, the last by EUI-64), a key without its response where the places were full, refusals taking the
+      places, and the response's NWK destination (now the address the device has).  Its second round: forged rejoins
+      starving a child of its own frames (new), and, from before, changing a member's capability and child state.  Its third: a
+      member known as a router that comes back as a sleepy device was never our child (now by its announce), and a child
+      that polls every 3 s and more still starved (its own frames are passed over a second time only with half their time left).  Its fourth: that rule put frames
+      over 3.84 s old before the response (fixed), and an announce sent to us alone makes a child although the MAC
+      header is nobody's word (docs/zigbee.md "Security"; one a router secured no longer does).
+      tests/fake_zigbee_rejoin.py: scripted devices, frame by frame; the build before fails it.  Not tried with a real
+      sensor.  Known limit: while a key rotation's frames for many sleepy children that do not poll fill the 32 places
+      (7.68 s at most), a rejoin finds none and is not answered ("no room for the rejoin response"); the device tries again.
 - [ ] **Zigbee: routes by cost.**  A route request now carries its path's cost, but every later copy of it is
       dropped by the broadcast table (`btt_seen` in `nwk_rx`) before command()'s discovery table could compare
       costs, so the first copy to arrive wins, not the cheapest.  Let route requests past the broadcast table to the

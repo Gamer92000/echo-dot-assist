@@ -132,11 +132,13 @@ To add one: "Add device" in ZHA, then press the switch near the Echo.
 
 With Zigbee, **On the Echo** shows:
 
-- the network: channel, PAN ID, and how many devices and children;
+- the network: channel, PAN ID, and how many devices and children. A device that has asked to join but is not on the
+  network yet is counted as **still joining**;
 - for a coordinator, whether a host (ZHA or Zigbee2MQTT) is connected;
 - for a router, whether the trust center gave the Echo a key of its own, and the networks it heard;
 - **Allow joining (3 min)**: opens the network for new devices for 3 minutes;
-- for a router, **Leave the network…**, to leave and look for another.
+- for a router, **Leave the network…**, to leave and look for another; while it looks for one, **Look again** starts
+  the search over.
 
 ### A new network key
 
@@ -227,6 +229,18 @@ it is on.
 
 You gave the network a new key and have not made a new backup since. Keep the radio's settings, never restore the
 older backup, and make a new one ([A new network key](#a-new-network-key)).
+
+### The Zigbee router does not get on the network
+
+Check that joining is open on that network, and that **Joins** names the right one. A network that lets the Echo in but
+never sends its key (the log says `the network key never came`) may want an install code, which the Echo does not have.
+Pick another network, or press **Look again**.
+
+### A device stays at "still joining"
+
+It asked to join but has not shown that it got the network's key. After a minute or so it is no longer shown. Hold the
+device close to the Echo, reset it, and pair it again. If that does not help, open an issue with the log's `zigbee:`
+lines ([Reading the log](Reading-the-log.md)).
 
 ### ZHA or Zigbee2MQTT cannot connect
 

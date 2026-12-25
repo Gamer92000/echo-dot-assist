@@ -20,8 +20,15 @@
 #define PERSIST_MS 7680
 
 /* a frame for a child that sleeps */
-static struct ind { uint8_t used, assoc; uint64_t ieee; uint16_t nwk; int64_t until; struct txf f; } ind[ZB_IND_MAX];
-#define ASSOC_SLOTS 4                   /* of ind[]: association responses (anyone in range can ask for one) */
+static struct ind { uint8_t used, assoc, passed; uint64_t ieee; uint16_t nwk; int64_t until; struct txf f; } ind[ZB_IND_MAX];
+/* of ind[]: devices joining or rejoining at once, a response and a key each (anyone in range can ask for them), and as
+ * many refusals.  The kinds, struct ind's
+ * assoc (0: a child's) */
+#define ASSOC_SLOTS 4
+#define KEY_SLOTS 8                     /* a key comes after its response was fetched: others may have come in between */
+#define J_RSP 1                         /* an association or rejoin response */
+#define J_KEY 2                         /* the network key that follows it */
+#define J_NO 3                          /* an association refused: never in the way of the two above */
 static int64_t expire_at;               /* when mac_indirect_expire runs next: 0 none set */
 
 /* the expiry's timer, at the earliest it is wanted: never moved later (a steady stream of new frames would keep it
@@ -85,21 +92,34 @@ static int queue_indirect(struct node *c, uint8_t *start, uint8_t *end, void (*d
 {
     int i;
     if (assoc) {
-        /* one association response per joiner (a new one replaces its last), and only so many in all: the rest of
-         * the queue stays the children's */
+        /* one response and one key per joiner (a new response begins anew: it replaces both, a new key the last
+         * key, a refusal the last refusal), and only so many devices in all: the rest of the queue stays the
+         * children's.  Until 2026-12-25 one frame of either kind: the key, queued right behind an unsecured rejoin's
+         * response, took its place; a coordinator's sleepy devices never got that response, a router's only by
+         * polling before the tunnelled key came (tests/fake_zigbee_rejoin.py) */
         int na = 0;
         for (i = 0; i < ZB_IND_MAX; i++) if (ind[i].used && ind[i].assoc) {
-            if (ind[i].ieee == c->ieee) { ind[i].used = 0; sm_del(&ind[i]); if (ind[i].f.done) ind[i].f.done(-5, ind[i].f.arg); }
-            else na++;
+            if (ind[i].ieee == c->ieee) {
+                if (assoc != J_RSP && ind[i].assoc != assoc) continue;
+                struct ind q = ind[i];
+                ind[i].used = 0; sm_del(&q);
+                if (q.f.done) q.f.done(-5, q.f.arg);
+            } else if (assoc == J_NO || ind[i].assoc == J_NO) na += ind[i].assoc == assoc;
+            else if (assoc == J_KEY) na += ind[i].assoc == J_KEY;   /* it follows a response that had a place */
+            else {                      /* a device counts once, its response and its key */
+                int k = 0;
+                while (k < i && !(ind[k].used && ind[k].ieee == ind[i].ieee && (ind[k].assoc == J_RSP || ind[k].assoc == J_KEY))) k++;
+                na += k == i;
+            }
         }
-        if (na >= ASSOC_SLOTS) { if (done) done(-4, arg); return -1; }
+        if (na >= (assoc == J_KEY ? KEY_SLOTS : ASSOC_SLOTS)) { if (done) done(-4, arg); return -1; }
     }
     for (i = 0; i < ZB_IND_MAX && ind[i].used; i++) ;
     if (i == ZB_IND_MAX) { if (done) done(-4, arg); return -1; }
     size_t n = (size_t)(end - start);
     if (n + 2 > ZB_MAX_FRAME) { if (done) done(-3, arg); return -1; }
     struct ind *q = &ind[i];
-    q->used = 1; q->assoc = (uint8_t)assoc; q->ieee = c->ieee; q->nwk = c->nwk; q->until = now_ms() + PERSIST_MS;
+    q->used = 1; q->assoc = (uint8_t)assoc; q->passed = 0; q->ieee = c->ieee; q->nwk = c->nwk; q->until = now_ms() + PERSIST_MS;
     memcpy(q->f.psdu, start, n); q->f.psdu[n] = q->f.psdu[n + 1] = 0;
     q->f.len = (uint8_t)(n + 2); q->f.retries = 3; q->f.done = done; q->f.arg = arg;
     sm_add(q);
@@ -135,27 +155,37 @@ void mac_drop_indirect(uint64_t ieee)
 
 int mac_indirect_pending(uint64_t ieee) { return ind_with(ieee, 0); }
 /* a frame for a child held under the short address it polls by now (not yet the one in the node: a new one it is
- * being told), by its EUI-64 at the MAC */
-int mac_indirect_as(uint64_t ieee, uint16_t poll_nwk, const uint8_t *f, size_t n, int unproven)
+ * being told), by its EUI-64 at the MAC, or by the short address dst (0xFFFF: none).  joiner: 0 a child's, else what of
+ * a joiner's or rejoiner's, 1 the response, 2 the key */
+int mac_indirect_as(uint64_t ieee, uint16_t poll_nwk, uint16_t dst, const uint8_t *f, size_t n, int joiner, void (*done)(int, void *), void *arg)
 {
     uint8_t b[ZB_MAX_FRAME + 16], *p = b;
-    p = hdr(p, FT_DATA, 1, 0, AM_EXT, zb.pan, ieee, AM_SHORT, zb.pan, zb.nwk);
-    if ((size_t)(p - b) + n + 2 > ZB_MAX_FRAME) return -1;
+    p = hdr(p, FT_DATA, 1, 0, dst < 0xFFF8 ? AM_SHORT : AM_EXT, zb.pan, dst < 0xFFF8 ? dst : ieee, AM_SHORT, zb.pan, zb.nwk);
+    if ((size_t)(p - b) + n + 2 > ZB_MAX_FRAME) { if (done) done(-3, arg); return -1; }
     memcpy(p, f, n); p += n;
     struct node tmp = { .ieee = ieee, .nwk = poll_nwk };
-    return queue_indirect(&tmp, b, p, NULL, NULL, unproven);   /* one not yet in the network: a joiner's places */
+    return queue_indirect(&tmp, b, p, done, arg, joiner);
 }
 
 int mac_indirect_free(void) { int n = 0; for (int i = 0; i < ZB_IND_MAX; i++) n += !ind[i].used; return n; }
 
-/* a child's data request: its oldest frame, with frame pending set where more wait */
+/* a joiner's or rejoiner's response goes first, then its key: what waits for it from before is sealed with a network
+ * key it may have lost.  It stays, the rejoin may be anyone's in its name, and is passed over once, and
+ * once more while half its time is left (none is for a device that polls every few seconds): rejoins sent on and on
+ * would else keep a device from ever getting its own.  Once always, however old: the response goes first */
+static int rank(const struct ind *q) { return q->assoc == J_RSP ? 1 : q->assoc == J_KEY ? 2 : !q->passed || (q->passed < 2 && q->until - now_ms() > PERSIST_MS / 2) ? 3 : 0; }
+
+/* a child's data request: its oldest frame of the first rank, with frame pending set where more wait */
 static void data_request(struct node *c)
 {
     int first = -1;
     int64_t best = 0;
     for (int i = 0; i < ZB_IND_MAX; i++)
-        if (ind[i].used && ind[i].ieee == c->ieee && (first < 0 || ind[i].until < best)) { first = i; best = ind[i].until; }
+        if (ind[i].used && ind[i].ieee == c->ieee &&
+            (first < 0 || rank(&ind[i]) < rank(&ind[first]) || (rank(&ind[i]) == rank(&ind[first]) && ind[i].until < best))) { first = i; best = ind[i].until; }
     if (first < 0) return;
+    if (ind[first].assoc)
+        for (int i = 0; i < ZB_IND_MAX; i++) if (ind[i].used && ind[i].ieee == c->ieee && !ind[i].assoc && ind[i].passed < 2) ind[i].passed++;
     struct ind q = ind[first];
     struct txf t = q.f;
     ind[first].used = 0;
@@ -253,7 +283,7 @@ static void association(uint64_t ieee, uint8_t cap, uint8_t lqi)
      * short address yet) */
     struct node tmp = { .ieee = ieee, .nwk = 0xFFFF };
     if (ok) zb_save_soon();
-    queue_indirect(&tmp, b, p, ok ? assoc_sent : NULL, ok ? n : NULL, 1);
+    queue_indirect(&tmp, b, p, ok ? assoc_sent : NULL, ok ? n : NULL, ok ? J_RSP : J_NO);
 }
 
 /* ---------------------------------------------------------------- joining (router, end device) */
@@ -284,7 +314,7 @@ void nwk_assoc_result(uint16_t addr, uint8_t status);
 
 /* ---------------------------------------------------------------- receiving */
 
-uint8_t mac_rx_seq;
+uint8_t mac_rx_seq, mac_rx_unicast;     /* of the frame nwk_rx is given: its number; sent to us alone */
 
 void mac_rx(const uint8_t *f, size_t len, const struct rxinfo *ri)
 {
@@ -351,16 +381,21 @@ void mac_rx(const uint8_t *f, size_t len, const struct rxinfo *ri)
                 data_request(&tmp);
                 return;
             }
-            if (!c && sm == AM_SHORT) {
-                /* a child polling by the address it had before we gave it another (address conflict): the rejoin
-                 * response that tells it waits under the old one */
+            /* whoever's frame it brings: the poll of the device that has this address counts as heard.  Else anyone
+             * could, by unsecured rejoins from its address in another's name, have its polls spent on that one's
+             * response and it dropped as a child not heard */
+            if (c) { c->seen = now_ms(); c->lqi = ri->lqi; if (c->child) dz_mac_poll(c, ri); }
+            if (sm == AM_SHORT && (!c || !ind_with(c->ieee, 0))) {
+                /* a child polling by the address it had before we gave it another (address conflict, a rejoin): the
+                 * rejoin response that tells it waits under the old one, which may be another device's by now (one
+                 * with frames of its own waiting comes first: whose poll it is cannot be told) */
                 for (int i = 0; i < ZB_IND_MAX; i++) if (ind[i].used && ind[i].nwk == sshort) {
                     struct node tmp = { .ieee = ind[i].ieee, .nwk = sshort };
                     data_request(&tmp);
                     return;
                 }
             }
-            if (c) { c->seen = now_ms(); c->lqi = ri->lqi; data_request(c); if (c->child) dz_mac_poll(c, ri); }
+            if (c) data_request(c);
             return;
         }
         default:
@@ -372,6 +407,7 @@ void mac_rx(const uint8_t *f, size_t len, const struct rxinfo *ri)
         /* an end device: our parent holds more for us (frame pending): asked for at once, not at the next poll */
         if (zb.role == R_ENDDEV && fcf & 1 << 4 && zb.state == NS_CONNECTED) timer_at(now_ms() + 20, poll_again, NULL);
         if (dm == AM_SHORT && dshort != 0xFFFF && dshort != zb.nwk) return;
+        mac_rx_unicast = dm == AM_EXT || (dm == AM_SHORT && dshort != 0xFFFF);
         nwk_rx(pl, pn, sshort, sext, sm == AM_EXT, ri);
     }
 }
