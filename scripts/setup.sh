@@ -117,14 +117,47 @@ device_load
 
 mkdir -p $OUT
 STATE=$PWD/$OUT/setup.done LOG=$PWD/$OUT/setup.log
+mapfile -t STEP_LIST < <(printf '%s\n' "$STEPS" | grep .)
+n=${#STEP_LIST[@]}
+# --- a run after the last step (every model's is install): most likely for the next Echo.  It showed the last
+# screen again, the one set up before, and --restart was found in the README only (issue #368).  Asked only on a
+# terminal: without one the menu would pick its first item, and the progress is not forgotten unasked.  "No" first:
+# an Enter out of habit must not forget the last screen's name, address and Music Assistant token (setup.env).
+PREV_NAME= PREV_IP=
+[ -f $OUT/setup.env ] && PREV_NAME=$(. $OUT/setup.env; echo "$SAT_NAME") PREV_IP=$(. $OUT/setup.env; echo "$SAT_IP")
+if [ -z "$RESTART$DRY$FROM" ] && [ -n "$TTY" ] && grep -qx "${STEP_LIST[n-1]%%|*}" $STATE 2>/dev/null; then
+    DONE_IDS=$(tr '\n' ' ' < $STATE)
+    header $((n + 1)) $n "${STEP_LIST[@]}"
+    prev="an $MODEL_NAME"; [ -n "$PREV_NAME" ] && prev="\"$PREV_NAME\""
+    ok "This PC has set up $prev${PREV_IP:+ at $PREV_IP} already: every step is done."
+    printf '\n  Setting up another one?\n\n'
+    MENU_SEL=1 menu a "Yes: start over for the next $MODEL_NAME" "No: show the last screen again"
+    if [ "$a" = 0 ]; then
+        RESTART=1
+        info "Downloads, the build and the Wi-Fi details are kept; the steps run again for the new Echo."
+        info "Next time, scripts/setup.sh $DEVICE --restart goes straight to this."
+        sleep 3
+    fi
+fi
+# --- starting over with the Echo set up still on USB: the rooted shortcut would offer it as the next one, and "Start
+# from scratch" wipe it.  Known by the name its hassmic logs, the one setup.env kept (install_satellite).
+same_echo() {
+    [ -n "$PREV_NAME" ] && adb_is device 2>/dev/null &&
+        [ "$(ashell "grep -o 'name: .* (node' /data/local/hassmic/boot.log" 2>/dev/null | tail -1 |
+             sed 's/^name: //; s/ (node$//')" = "$PREV_NAME" ]
+}
+if [ -n "$RESTART" ] && [ -z "$DRY" ]; then
+    while same_echo; do
+        warn "The Echo on USB is \"$PREV_NAME\", the one set up already."
+        todo "Unplug it from this PC" "The steps say when to plug in the next one."
+    done
+fi
 [ -n "$RESTART" ] && [ -z "$DRY" ] && rm -f $STATE $OUT/setup.env $OUT/setup.build
 touch $STATE
 # asked in the tools step; a rerun past it goes on as decided then
 [ -f $OUT/setup.build ] && build_mode_set "$(cat $OUT/setup.build)"
 [ -n "$WINDOWS" ] && build_mode_set prebuilt          # nothing else there (build_mode)
 [ -n "$DRY" ] && STATE=/dev/null LOG=/dev/null        # a dry run walks every step, and leaves the progress alone
-mapfile -t STEP_LIST < <(printf '%s\n' "$STEPS" | grep .)
-n=${#STEP_LIST[@]}
 DONE_IDS=$(tr '\n' ' ' < $STATE)
 done_ids() { DONE_IDS="$DONE_IDS $1"; [ -n "$DRY" ] || echo "$1" >> $STATE; }
 mark_done() { local id; for id; do [[ " $DONE_IDS " == *" $id "* ]] || done_ids $id; done; }

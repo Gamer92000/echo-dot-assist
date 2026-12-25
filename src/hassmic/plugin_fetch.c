@@ -60,6 +60,7 @@
 #include "hash.h"
 #include <stdint.h>
 #include "json.h"
+#include "logread.h"
 #include "net.h"
 #include "plugin.h"
 #include "plugin_index.h"
@@ -364,7 +365,7 @@ done:
     if (state == PF_CANCELLED) { snprintf(err, cap, "%s", why[0] ? why : "cancelled"); if (strcmp(err, "cancelled")) fprintf(stderr, "plugins: the plugin index not looked at: %s\n", err); }
     else if (state == PF_OK) {
         pthread_mutex_lock(&fl);
-        fprintf(stderr, "plugins: the plugin index looked at: serial %lld, %d plugin%s%s; revocations: serial %lld%s\n", known.ix.serial, known.ix.n, known.ix.n == 1 ? "" : "s",
+        LOGT(LOG_PLUGINS, "plugins: the plugin index looked at: serial %lld, %d plugin%s%s; revocations: serial %lld%s\n", known.ix.serial, known.ix.n, known.ix.n == 1 ? "" : "s",
                 known.ix.dropped ? " (some left out: more than this hassmic keeps)" : "", pi_revoked_serial(), withdrawn ? ", new" : "");
         pthread_mutex_unlock(&fl);
     } else {

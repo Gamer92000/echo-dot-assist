@@ -60,8 +60,39 @@ and where it works, for example:
 audio: music stream: AudioTrack's timestamp 160.4 ms behind the slots (mean of 412; at its first +109.7 ms more), timed by it
 ```
 
-Only the Show 5 has run this.  On the other Android models the AudioTrack is looked for the same way (the Show 8
-2nd gen, on Android 9, one level deeper), untried.
+Only the Echo Show 5 2nd gen (cronos) and the Echo Show 8 2nd gen (athena) are known to give good timestamps; the
+figures above are the Echo Show 5 1st gen's (checkers), whose latency was measured timed by it.  Elsewhere (the Echo
+Show 8 1st gen, crown; the Echo Input, cupcake) every new timestamp is checked against the buffers
+(`src/hassmic/tsguard.h`, issue #408: on an Echo Show 8 1st gen one stream's timestamp fell behind by 36 s in six
+minutes, in steps, and the music was dropped as late every few seconds).  While the buffers are being taken at the
+rate, the output plays at the rate, so what the timestamp says AudioTrack holds behind them stays put: a jump of
+more than 250 ms within 2 s of that, or a reading 500 ms from the stream's first, means the timestamp is wrong.  The
+rest of that stream is then timed by the buffers plus the stream's own figure (its mean where that agrees with its
+first reading, else the last good stream's, else its first reading), once, without switching back and forth; a
+stream with such a reading does not set the next one's start, and one refused after its mean was learnt puts the
+guess before it back.  After an underrun or a pause (nothing taken for 300 ms) the check waits 1 s; when
+AudioTrack's output or device changes under a stream (a Bluetooth speaker), the check starts anew from the next
+reading and that stream's mean is not learnt.  The log says so:
+
+```
+audio: music stream: AudioTrack's timestamp 868.1 ms behind the slots, +612.0 ms within: wrong, timed by the slots plus 256.1 ms for the rest of the stream
+audio: music stream: its timestamp's mean not learnt for the next stream's start
+```
+
+On checkers, cronos and athena (`board.music_ts_trusted`) the same is judged and only logged ("looks wrong: still
+timed by it (trusted on this model)"): their timing is the timestamp's, as before the check.
+
+Sendspin's resync line gives both counts, `queued` (what the timing counts) and `slots` (the buffers alone).
+
+Why a timestamp goes wrong is not known yet.  So the Echo keeps what AudioTrack said every 80 ms (the timestamp and
+its status, the buffers' counts, AudioTrack's own position, underruns, output and device), and when a timestamp is
+refused or doubted it writes the last 5 s and the next 3 s into the log (`audio: ts ...` lines), followed by the audio
+path's lines of Android's own log (`audio: logcat: ...`, private: kept from plugins; the audio policy's, which may
+name a Bluetooth speaker, only with the log's words on).  Each at most once in 10 minutes.  Those lines are what to
+send with a report.
+
+The Show 5 (checkers) ran the timestamp timing first; on the other Android models the AudioTrack is looked for the
+same way (the Show 8 2nd gen, on Android 9, one level deeper).  The check and its log have run on none yet.
 
 `HASSMIC_OUTPUT_LATENCY_MS` overrides the model's number for a test.  Music Assistant's per-player delay is the
 owner's, for whatever comes after the Echo (an amplifier, a soundbar), and applies on top of this.

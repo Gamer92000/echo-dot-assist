@@ -124,7 +124,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/keep": return self.send(307, headers=[("Location", "/echo")])
         if p == "/echo": return self.send(200, (self.command + " ").encode() + body_in)
         if p == "/sum": return self.send(200, hashlib.sha256(body_in).hexdigest().encode())
-        if p == "/long": return self.send(302, headers=[("Location", "/echo?" + "a" * 3000)])
+        # past HTTP_URL_MAX (8192, http.h) and within it: a signed media address of 3000 bytes is followed (issue #375)
+        if p == "/long": return self.send(302, headers=[("Location", "/echo?" + "a" * 9000)])
+        if p == "/long3k": return self.send(302, headers=[("Location", "/echo?" + "a" * 3000)])
         if p.startswith("/to/") or p.startswith("/to7/"):    # /to/<port>/<scheme>: a redirect to another server (to7: 307)
             _, kind, port, scheme = p.split("/")
             return self.send(302 if kind == "to" else 307, headers=[("Location", f"{scheme}://127.0.0.1:{port}/echo")])
@@ -258,6 +260,8 @@ r = run("-n", "3", "-d", "abc", f"https://127.0.0.1:{s13}/keep")
 check(ok(r) and body() == b"POST abc", f"307 after a POST: the POST again with its body ({r['err']}, {body()})")
 r = run("-n", "3", f"https://127.0.0.1:{s13}/long")
 check(r["rc"] == -1 and "longer than" in r["err"], f"a redirect's address too long to keep: refused, not followed cut ({r['err']})")
+r = run("-n", "3", f"https://127.0.0.1:{s13}/long3k")
+check(ok(r) and body() == b"GET ", f"a redirect's address of 3000 bytes: followed whole ({r['err']})")
 r = run("-n", "3", "-d", "secret", f"https://127.0.0.1:{s13}/to/{s12}/https".replace("/to/", "/to7/"))
 check(r["rc"] == -1 and "body to another server" in r["err"], f"a 307 that would take the body to another server: refused ({r['err']})")
 r = run("-P", f"http://127.0.0.1:{plain}/big")
@@ -297,6 +301,25 @@ for port, what in ((s13, "TLS"), (plain, "plain")):
     check(ok(r) and body() == hashlib.sha256(big).hexdigest().encode(), f"3 MB POST to a server that reads late ({what}): the body whole, each byte once ({r['err']})")
 r = run("-e", "20000", f"https://127.0.0.1:{s13}/big")
 check(r["rc"] == -2 and 20000 <= r["bytes"] < len(BIG), f"the reader ends it ({r})")
+# each address's failure by its kind, never the address (issue #378): the log said "No route to host" alone
+addrs = ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.32.0.1", "192.168.178.1", "169.254.1.1", "100.64.0.1", "8.8.8.8",
+         "::1", "fe80::1", "fd00::1", "fc00::1", "2001:db8::1", "::ffff:192.168.1.1", "::ffff:1.1.1.1"]
+want = ["IPv4, local"] * 3 + ["IPv4, public", "IPv4, local", "IPv4, local", "IPv4, public", "IPv4, public",
+        "IPv6, local", "IPv6, local", "IPv6, local", "IPv6, local", "IPv6, public", "IPv6, local", "IPv6, public"]
+got = subprocess.run([BIN, "kinds", *addrs], capture_output=True, text=True).stdout.split("\n")[:-1]
+check(got == want, f"address kinds: {[(a, g) for a, g, w in zip(addrs, got, want) if g != w] or 'all as meant'}")
+closed = socket.socket(); closed.bind(("127.0.0.1", 0)); cport = closed.getsockname()[1]; closed.close()
+r = run("-c", "2", f"http://127.0.0.1:{cport}/")
+check(r["rc"] == -1 and f"127.0.0.1:{cport}: IPv4, local: connect: Connection refused" == r["err"],
+      f"one address refused: named by its kind ({r['err']})")
+names = {i[4][0] for i in socket.getaddrinfo("localhost", cport, type=socket.SOCK_STREAM)}
+if names >= {"127.0.0.1", "::1"}:
+    r = run("-c", "2", f"http://localhost:{cport}/")
+    check(r["rc"] == -1 and "IPv6, local: connect:" in r["err"] and "; " in r["err"] and "IPv4, local: connect: Connection refused" in r["err"]
+          and "127.0.0.1" not in r["err"] and "::1" not in r["err"],
+          f"a name of two addresses, both failing: each one's failure, no address ({r['err']})")
+else: check(True, f"(localhost is {sorted(names)} here: the two-address case left out)")
+
 # a server that never answers the handshake: the connection's time
 silent = socket.socket(); silent.bind(("127.0.0.1", 0)); silent.listen(5)
 t = time.time(); r = run("-c", "2", f"https://127.0.0.1:{silent.getsockname()[1]}/"); dt = time.time() - t

@@ -4,6 +4,7 @@ from stock's files (stand-ins written here: no Amazon file), the light entity it
 what goes to ledctrl (HASSMIC_FAKE_LED), the Echo's own patterns before the light, and the listening ring turned by
 the beam (HASSMIC_FAKE_BEAM) and turned again when the talker moves; the light's fill on a layer per LED and its rotation (issue #57)."""
 import asyncio, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from aioesphomeapi import APIClient, LightInfo, LightState, NumberInfo, NumberState, VoiceAssistantEventType as Ev
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

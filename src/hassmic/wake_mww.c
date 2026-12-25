@@ -43,7 +43,7 @@ static int mww_open(int slot, const char *manifest, wake_cb cb)
         if ((mf = malloc(8193))) { n = fread(mf, 1, 8192, f); mf[n] = 0; }
         fclose(f);
     }
-    if (!mf || mww_manifest_parse(mf, n, &i, err, sizeof err)) { log_private("microwakeword: %s: %s", manifest, mf ? err : "cannot read"); free(mf); return -1; }
+    if (!mf || mww_manifest_parse(mf, n, &i, err, sizeof err)) { log_private("microwakeword: %s: %-s", manifest, mf ? err : "cannot read"); free(mf); return -1; }
     free(mf);
     snprintf(path, sizeof path, "%s", manifest);
     if ((slash = strrchr(path, '/'))) slash[1] = 0; else path[0] = 0;
@@ -52,7 +52,7 @@ static int mww_open(int slot, const char *manifest, wake_cb cb)
         if ((buf = malloc(MWW_MODEL_MAX))) n = fread(buf, 1, MWW_MODEL_MAX, f);
         fclose(f);
     }
-    if (!buf || !(m->model = mww_model_load(buf, n, err, sizeof err))) { log_private("microwakeword: %s: %s", path, buf ? err : "cannot read"); free(buf); return -1; }
+    if (!buf || !(m->model = mww_model_load(buf, n, err, sizeof err))) { log_private("microwakeword: %s: %-s", path, buf ? err : "cannot read"); free(buf); return -1; }
     free(buf);
     if (mww_features_init(&m->fe)) { mww_close(slot); return -1; }
     snprintf(m->keyword, sizeof m->keyword, "%s", i.name);
@@ -87,7 +87,7 @@ static void mww_feed(int slot, const int16_t *s, size_t n)
         for (int i = 0; i < m->window; i++) sum += m->prob[i];
         if (sum <= m->threshold * m->window) continue;
         /* the window ends a feature window (30 ms) and up to window inferences after the word: begin a second before */
-        log_private("wake: %s (microwakeword, mean %d/255%s)", m->keyword, sum / m->window, slot ? ", second wake word" : "");
+        LOGT_PRIVATE(LOG_REQUESTS, "wake: %s (microwakeword, mean %d/255%-s)", m->keyword, sum / m->window, slot ? ", second wake word" : "");    /* (as Pryon's: detail) */
         m->nprob = 0; m->hold = HOLD_INFERENCES;
         callback(slot, m->keyword, m->fed > RATE ? m->fed - RATE : 0, m->fed);
     }
@@ -97,4 +97,4 @@ static void mww_reset(int slot) { atomic_store(&slots[slot].reset_pending, 1); }
 static void mww_property(const char *name, int value) { (void)name; (void)value; }
 static int  mww_afe_times(int slot, long *start, long *end) { (void)slot; (void)start; (void)end; return 0; }
 
-const struct wake_engine wake_mww = { mww_open, mww_feed, mww_reset, mww_property, mww_close, mww_afe_times };
+const struct wake_engine wake_mww = { mww_open, mww_feed, mww_reset, mww_property, mww_close, mww_afe_times, NULL };

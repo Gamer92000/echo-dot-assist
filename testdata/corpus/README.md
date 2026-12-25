@@ -5,10 +5,10 @@ English accents): German, English, French and Spanish, six voices in a second la
 fixtures with speech in them, such as where the wake word ends (`src/hassmic/wakealign.h`). Made by
 `tools/speechcorpus/run.sh` (DEVELOPMENT.md "Speech corpus"), 2026-10-29.
 
-The clips are in Git LFS: a clone has pointers only. To get them:
+The clips are in Git LFS: a clone has pointers only (`.lfsconfig` excludes them). To get them:
 
 ```sh
-git lfs pull --include "testdata/corpus/**"
+git lfs pull --include "testdata/corpus/**" --exclude ""
 ```
 
 - `<voice>/<language>-<wake word>-<n>.wav`: 16 kHz mono 16-bit, the Echo's rate. `joined-…` are a wake word alone and a

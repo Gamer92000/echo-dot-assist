@@ -22,6 +22,7 @@
 #include "statefile.h"
 #include "netio.h"
 #include "settings.h"
+#include "logread.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -229,7 +230,7 @@ static void *link_thread(void *arg)
     link_free(l.kind);
     pthread_mutex_unlock(&lk);
     close(l.a); close(l.b);
-    if (l.kind != K_REST) fprintf(stderr, "radio: %s: the host's connection ended\n", kind_name[l.kind]);
+    if (l.kind != K_REST) LOGT(LOG_NETWORK, "radio: %s: the host's connection ended\n", kind_name[l.kind]);
     return NULL;
 }
 
@@ -276,7 +277,7 @@ static void take(int ls, int kind)
     if (same) {
         /* the holder again: its old connection is one it gave up (Zigbee2MQTT or Home Assistant restarted, a
          * reboot): the new one takes over (rcpbridge gives it a fresh RCP; zigbeed a fresh host session) */
-        fprintf(stderr, "radio: %s: %s connected again, its old connection ends\n", kind_name[kind], ip);
+        LOGT(LOG_NETWORK, "radio: %s: %s connected again, its old connection ends\n", kind_name[kind], ip);
         excl_drop(kind);
         for (int i = 0; i < 40 && busy; i++) {
             usleep(50000);

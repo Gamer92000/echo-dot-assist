@@ -4,8 +4,9 @@
  * BTSinkPlayer, without the Alexa app: Home Assistant's "Bluetooth pairing" switch makes the Echo discoverable for
  * A2DP_PAIR_SECONDS, like "Alexa, pair".
  *
- *   GAP       page scan whenever a paired device exists (it connects to us, we never page), inquiry scan only while
- *             pairing.  Class of device: audio / loudspeaker.  One source streams at a time, MAX_LINKS may be connected.
+ *   GAP       page scan whenever a paired device exists, inquiry scan only while pairing.  Class of device: audio /
+ *             loudspeaker.  One source streams at a time, MAX_LINKS may be connected.  A source that was connected and
+ *             lost (out of range, the Echo restarted) is paged again, as stock did: "reconnecting" below (issue #324).
  *   pairing   Secure Simple Pairing, NoInputNoOutput (Just Works: the phone asks its user, we accept), legacy PIN 0000
  *             for old devices; both only while pairing is on.  Link keys in state/bt_keys (0600).  Connections from
  *             unknown devices are refused outside the pairing window.
@@ -41,10 +42,12 @@
 #include "audio.h"
 #include "ble.h"
 #include "btout.h"
+#include "call.h"
 #include "core.h"
 #include "duck.h"
 #include "hci.h"
 #include "settings.h"
+#include "web.h"
 #include "a2dp_codec.h"
 #include "resample.h"
 #include "scoaudio.h"
@@ -63,7 +66,7 @@ enum { H4_CMD = 1, H4_ACL = 2 };
 enum { EV_INQUIRY_COMPLETE = 0x01, EV_CONN_COMPLETE = 0x03, EV_CONN_REQUEST, EV_DISCONNECT, EV_AUTH_COMPLETE, EV_REMOTE_NAME = 0x07, EV_ENC_CHANGE, EV_PIN_REQUEST = 0x16,
        EV_LINK_KEY_REQUEST, EV_LINK_KEY_NOTIFY, EV_KEY_REFRESH = 0x30, EV_IO_CAP_REQUEST, EV_IO_CAP_RESPONSE, EV_USER_CONFIRM,
        EV_SSP_COMPLETE = 0x36, EV_INQUIRY_RSSI = 0x22, EV_INQUIRY_EXT = 0x2f };
-enum { OP_INQUIRY = 0x0401, OP_INQUIRY_CANCEL, OP_CREATE_CONN = 0x0405, OP_DISCONNECT = 0x0406, OP_ACCEPT = 0x0409, OP_REJECT, OP_LINK_KEY_REPLY, OP_LINK_KEY_NEG, OP_PIN_REPLY, OP_PIN_NEG,
+enum { OP_INQUIRY = 0x0401, OP_INQUIRY_CANCEL, OP_CREATE_CONN = 0x0405, OP_CREATE_CONN_CANCEL = 0x0408, OP_DISCONNECT = 0x0406, OP_ACCEPT = 0x0409, OP_REJECT, OP_LINK_KEY_REPLY, OP_LINK_KEY_NEG, OP_PIN_REPLY, OP_PIN_NEG,
        OP_AUTH = 0x0411, OP_ENCRYPT = 0x0413, OP_REMOTE_NAME = 0x0419, OP_IO_CAP_REPLY = 0x042b, OP_CONFIRM_REPLY, OP_CONFIRM_NEG, OP_IO_CAP_NEG = 0x0434,
        OP_LINK_POLICY = 0x080f, OP_LOCAL_NAME = 0x0c13, OP_SCAN_ENABLE = 0x0c1a, OP_CLASS = 0x0c24, OP_INQUIRY_MODE = 0x0c45,
        OP_EIR = 0x0c52, OP_SSP_MODE = 0x0c56, OP_READ_BUFFER = 0x1005, OP_ACCEPT_SYNC = 0x0429, OP_REJECT_SYNC = 0x042a };
@@ -120,12 +123,14 @@ static void keys_save(void)
 
 static struct key *key_for(uint64_t a) { for (int i = 0; i < nkeys; i++) if (keys[i].addr == a) return &keys[i]; return NULL; }
 
+static void src_forget(uint64_t a);
 static void key_forget(uint64_t a)
 {
     struct key *k = key_for(a);
     if (!k) return;
     fprintf(stderr, "a2dp: forgetting %012llx\n", (unsigned long long)a);
     *k = keys[--nkeys]; keys_save();
+    src_forget(a);                                  /* never called back: it would not know us */
 }
 
 /* ---------------------------------------------------------------- pairing window, scan mode */
@@ -167,9 +172,18 @@ static int later_addr(unsigned op, const unsigned char *addr, const void *extra,
 
 /* ---------------------------------------------------------------- links, ACL, L2CAP */
 
-struct chan { int used, psm, lcid, rcid, rmtu, cfg_in, cfg_out, pending, pend_id, out_id; };   /* out_id: ours, awaiting the answer */
+struct chan { int used, psm, lcid, rcid, rmtu, cfg_in, cfg_out, pending, pend_id, out_id,   /* out_id: ours, awaiting the answer */
+              ours, drop; long long out_at; };  /* ours: we opened it; drop: closed as soon as the device answers;
+                                                   out_at: when we asked for it */
 static struct link {
     int used, handle, enc, auth_sent, queued, dropping; uint64_t addr;   /* queued: our ACL fragments not yet sent */
+    int paged, opened, had;                     /* a source we called back (reconnecting); its channels asked for once
+                                                   (encrypted); it has had AVDTP or RFCOMM up (src_seen) */
+    long long up_at;                            /* its Connection Complete: how long it lasted (src_gone) */
+    long long open_at, snk_at, sdp_at;          /* a paged source, encrypted: when we open AVDTP (and HFP); when we
+                                                   configure its stream ourselves if it has not; our SDP query's deadline */
+    int sdp_lcid, sdp_tid, rf_chan;             /* our SDP channel to it (the gateway's RFCOMM channel), the channel found */
+    unsigned char sdp_buf[512]; size_t sdp_n;   /* the answer so far (continuation) */
     long long auth_at, pend_until;              /* AVDTP waits for encryption: when we authenticate ourselves, give up */
     unsigned char rx[4 + 2048]; size_t rxlen, rxwant;
     struct chan ch[MAX_CHANS]; int next_id, av_sig, unacked;    /* av_sig: our CID of the AVDTP signalling channel, 0 = none */
@@ -241,6 +255,21 @@ static void conn_response(struct link *l, unsigned id, unsigned lcid, unsigned r
 
 static void chan_opened(struct link *l, struct chan *c);
 static void chan_closed(struct link *l, struct chan *c);
+static void chan_free(struct link *l, struct chan *c);
+static void src_closed(struct link *l, int psm);
+static void link_drop(struct link *l, int reason);
+static void sdp_client_rx(struct link *l, struct chan *c, const unsigned char *p, size_t n);
+
+/* one of ours closed: a Disconnection Request once it has the device's CID, else as soon as the answer brings it (its
+ * response is not waited for: what comes on it meanwhile finds no channel) */
+static void chan_close(struct link *l, struct chan *c)
+{
+    if (c->out_id) { c->drop = 1; return; }
+    unsigned char d[4]; put16(d, c->rcid); put16(d + 2, c->lcid);
+    if (++l->next_id > 255) l->next_id = 1;
+    sig_send(l, 0x06, l->next_id, d, 4);
+    chan_free(l, c);
+}
 
 /* pending AVDTP channels once security is settled: go on, or refuse (security block) */
 static void pending_resolve(struct link *l, int ok)
@@ -253,6 +282,7 @@ static void pending_resolve(struct link *l, int ok)
         if (ok) config_request(l, c); else memset(c, 0, sizeof *c);
     }
     l->auth_at = l->pend_until = 0; l->auth_sent = 0;
+    if (!ok && l->paged && !l->enc) link_drop(l, 0x05);   /* a source we called back: nothing to do on it (src_gone) */
 }
 
 static void conn_request(struct link *l, unsigned id, const unsigned char *d, size_t n)
@@ -260,6 +290,16 @@ static void conn_request(struct link *l, unsigned id, const unsigned char *d, si
     if (n < 4) return;
     unsigned psm = u16(d), rcid = u16(d + 2); struct chan *c = NULL;
     if (psm != PSM_SDP && psm != PSM_AVDTP && psm != PSM_AVCTP && !(psm == PSM_RFCOMM && hfp_listed())) { conn_response(l, id, 0, rcid, 2, 0); return; }  /* not supported */
+    /* the device opens what we are opening ourselves (a source we paged, "reconnecting"): its channel wins and ours
+     * goes; with our RFCOMM session up already, its own is refused (one session a link: hfp.c reads a link's frames as
+     * one).  Its AVDTP channel after our signalling one is a media channel, as ever.  Only on a link we paged: the
+     * speaker's (is_speaker) and a phone's own links keep their ways */
+    if (l->paged && (psm == PSM_RFCOMM || (psm == PSM_AVDTP && !l->av_sig))) for (int i = 0; i < MAX_CHANS; i++) {
+        struct chan *o = &l->ch[i];
+        if (!o->used || !o->ours || o->psm != (int)psm) continue;
+        if (o->cfg_in && o->cfg_out) { conn_response(l, id, 0, rcid, 4, 0); return; }                 /* no resources */
+        chan_close(l, o);
+    }
     for (int i = 0; i < MAX_CHANS && !c; i++) if (!l->ch[i].used) c = &l->ch[i];
     if (!c) { conn_response(l, id, 0, rcid, 4, 0); return; }                                           /* no resources */
     memset(c, 0, sizeof *c);
@@ -294,9 +334,17 @@ static void config_req_rx(struct link *l, unsigned id, const unsigned char *d, s
     if (!u16(r + 4) && !(flags & 1) && !c->cfg_in) { c->cfg_in = 1; if (c->cfg_out) chan_opened(l, c); }
 }
 
+/* a channel of ours gone (closed, refused, rejected): our SDP query's marks with it, so a later channel in its slot,
+ * which gets the same CID (0x40 + slot + 8 x link, ours and the device's alike), is never taken for it */
+static void chan_unmark(struct link *l, const struct chan *c)
+{
+    if (c->ours && c->psm == PSM_SDP && c->lcid == l->sdp_lcid) { l->sdp_lcid = 0; l->sdp_at = 0; }
+}
+
 static void chan_free(struct link *l, struct chan *c)
 {
     if (c->cfg_in && c->cfg_out) chan_closed(l, c);
+    chan_unmark(l, c);
     memset(c, 0, sizeof *c);
 }
 
@@ -322,7 +370,7 @@ static void sig_rx(struct link *l, const unsigned char *p, size_t n)
         case 0x06:                                          /* Disconnection Request */
             if (len >= 4) {
                 memcpy(r, d, 4); sig_send(l, 0x07, id, r, 4);
-                if ((c = chan_by(l, u16(d)))) chan_free(l, c);
+                if ((c = chan_by(l, u16(d)))) { int psm = c->psm; chan_free(l, c); src_closed(l, psm); }
             }
             break;
         case 0x08: sig_send(l, 0x09, id, d, len < 48 ? len : 48); break;           /* Echo */
@@ -339,12 +387,13 @@ static void sig_rx(struct link *l, const unsigned char *p, size_t n)
                 if (!c->used || c->out_id != (int)id || c->lcid != (int)u16(d + 2)) continue;
                 if (u16(d + 4) == 1) break;                 /* pending: the final answer follows */
                 c->out_id = 0;
-                if (u16(d + 4) == 0) { c->rcid = u16(d); config_request(l, c); }
-                else { fprintf(stderr, "a2dp: %012llx refused our channel (%u)\n", (unsigned long long)l->addr, u16(d + 4)); memset(c, 0, sizeof *c); }
+                if (u16(d + 4) == 0 && c->drop) { c->rcid = u16(d); chan_close(l, c); }      /* the device's own won meanwhile */
+                else if (u16(d + 4) == 0) { c->rcid = u16(d); config_request(l, c); }
+                else { if (!c->drop) fprintf(stderr, "a2dp: %012llx refused our channel (%u)\n", (unsigned long long)l->addr, u16(d + 4)); chan_unmark(l, c); memset(c, 0, sizeof *c); }
             }
             break;
         case 0x01:                                          /* Command Reject: of our connection request, maybe */
-            for (int i = 0; i < MAX_CHANS; i++) if (l->ch[i].used && l->ch[i].out_id == (int)id) memset(&l->ch[i], 0, sizeof l->ch[i]);
+            for (int i = 0; i < MAX_CHANS; i++) if (l->ch[i].used && l->ch[i].out_id == (int)id) { chan_unmark(l, &l->ch[i]); memset(&l->ch[i], 0, sizeof l->ch[i]); }
             break;
         case 0x07: case 0x09: case 0x0b: break;             /* responses */
         default: r[0] = 0; r[1] = 0; sig_send(l, 0x01, id, r, 2); break;          /* Command Reject: not understood */
@@ -550,6 +599,59 @@ static void sdp_rx(struct link *l, struct chan *c, const unsigned char *p, size_
     l2_send(l, c->rcid, r, rn);
 }
 
+/* ---------------------------------------------------------------- SDP client: a phone's Hands-Free gateway channel
+ * For a phone we called back ("reconnecting"), the hands-free unit connects to the gateway as a car kit does: its
+ * RFCOMM channel is in its Hands-Free Audio Gateway record (0x111f), attribute ProtocolDescriptorList (0x0004). */
+
+static void sdp_ask(struct link *l, const struct chan *c, const unsigned char *cont, unsigned ncont)
+{
+    unsigned char q[48] = { 0x06, 0, 0, 0, 0, 0x35, 0x03, 0x19, 0x11, 0x1f, (sizeof l->sdp_buf) >> 8, (sizeof l->sdp_buf) & 0xff,
+                            0x35, 0x03, 0x09, 0x00, 0x04 };
+    size_t n = 17;
+    if (ncont > 16) ncont = 0;                              /* (the spec's longest) */
+    q[n++] = ncont; memcpy(q + n, cont, ncont); n += ncont;
+    l->sdp_tid = (l->sdp_tid + 1) & 0xffff; q[1] = l->sdp_tid >> 8; q[2] = l->sdp_tid;
+    q[3] = (n - 5) >> 8; q[4] = n - 5;
+    l2_send(l, c->rcid, q, n);
+}
+
+/* the first sequence that holds the UUID RFCOMM (0x0003) followed by a uint8: its channel, -1 none */
+static int rfcomm_channel(const unsigned char *p, size_t n, int depth)
+{
+    for (size_t i = 0; i < n && depth < 8; ) {
+        unsigned t; size_t len, h = de(p + i, n - i, &t, &len);
+        if (!h) return -1;
+        const unsigned char *v = p + i + h;
+        if (t == 6 || t == 7) {
+            unsigned t1, t2; size_t l1, l2, h1 = de(v, len, &t1, &l1), h2 = h1 ? de(v + h1 + l1, len - h1 - l1, &t2, &l2) : 0;
+            if (h1 && h2 && t1 == 3 && uuid16(v + h1, l1) == 0x0003 && t2 == 1 && l2 == 1) return v[h1 + l1 + h2];
+            int r = rfcomm_channel(v, len, depth + 1);
+            if (r >= 0) return r;
+        }
+        i += h + len;
+    }
+    return -1;
+}
+
+static void hf_rfcomm_open(struct link *l);
+static void sdp_client_rx(struct link *l, struct chan *c, const unsigned char *p, size_t n)
+{
+    if (n < 7 || (unsigned)(p[1] << 8 | p[2]) != (unsigned)l->sdp_tid) return;
+    if (p[0] != 0x07) { fprintf(stderr, "a2dp: %012llx: SDP refused (0x%02x)\n", (unsigned long long)l->addr, p[0]); chan_close(l, c); l->sdp_lcid = 0; l->sdp_at = 0; return; }
+    size_t cnt = (size_t)(p[5] << 8 | p[6]);
+    if (7 + cnt + 1 > n || 7 + cnt + 1 + p[7 + cnt] > n) return;
+    if (l->sdp_n + cnt > sizeof l->sdp_buf) cnt = sizeof l->sdp_buf - l->sdp_n;     /* the record is a few dozen bytes */
+    memcpy(l->sdp_buf + l->sdp_n, p + 7, cnt); l->sdp_n += cnt;
+    unsigned ncont = p[7 + (size_t)(p[5] << 8 | p[6])];
+    if (ncont && l->sdp_n < sizeof l->sdp_buf) { sdp_ask(l, c, p + 8 + (size_t)(p[5] << 8 | p[6]), ncont); return; }
+    int ch = rfcomm_channel(l->sdp_buf, l->sdp_n, 0);
+    chan_close(l, c); l->sdp_lcid = 0; l->sdp_at = 0;
+    if (ch < 1 || ch > 30) { fprintf(stderr, "a2dp: %012llx has no hands-free gateway\n", (unsigned long long)l->addr); return; }
+    LOGT(LOG_BLUETOOTH, "a2dp: %012llx: hands-free gateway on RFCOMM channel %d\n", (unsigned long long)l->addr, ch);
+    l->rf_chan = ch;
+    hf_rfcomm_open(l);
+}
+
 /* ---------------------------------------------------------------- audio: jitter buffer and player */
 
 #define RING_FRAMES 48000                               /* 1 s of stereo at 48 kHz */
@@ -602,7 +704,7 @@ static void *player(void *arg)
             pthread_mutex_unlock(&r_lock);
             if (primed && !have) { primed = 0; if (atomic_load(&streaming)) { atomic_fetch_add(&dry_count, 1); fprintf(stderr, "a2dp: buffer ran dry\n"); } }
             if (open && !atomic_load(&streaming) && (quiet ? ms() - quiet > 3000 : (quiet = ms(), 0))) {
-                bt_close(); open = 0; fprintf(stderr, "a2dp: output closed\n");
+                bt_close(); open = 0; LOGT(LOG_MUSIC, "a2dp: output closed\n");
             }
             continue;
         }
@@ -630,7 +732,7 @@ static void *player(void *arg)
         if (open && rate != rr) { bt_close(); open = 0; }
         if (!open) {
             if (bt_open(rr, 2)) { usleep(200000); continue; }
-            open = 1; rate = rr; fprintf(stderr, "a2dp: output open, %u Hz\n", rr);
+            open = 1; rate = rr; LOGT(LOG_MUSIC, "a2dp: output open, %u Hz\n", rr);
         }
         music_duck(buf, out, rr, &duck_g, duck_active() ? settings_duck_gain() : 1);       /* under the voice assistant, ours or another Echo's (duck.c) */
         while (bt_queued_us() > MIXER_US) usleep(5000);
@@ -639,8 +741,12 @@ static void *player(void *arg)
         if (out && bt_write(buf, out * 4) < 0) fprintf(stderr, "a2dp: mixer write failed\n");   /* 0: a frame or two held back */
         if (ms() - stat > 60000 && atomic_load(&streaming)) {     /* peak: whether the source sends more than silence */
             stat = ms();
-            fprintf(stderr, "a2dp: buffer %.0f ms, source clock %+.0f ppm, peak %.0f dBFS; packets: longest gap %d ms, %d gaps > 100 ms; ran dry %d times\n",
-                    avg, (base - 1) * 1e6, 20 * log10((peak + 1) / 32768.0), atomic_exchange(&gap_max, 0), atomic_exchange(&gaps_long, 0), atomic_exchange(&dry_count, 0));
+            /* (the counters each minute whether written or not: switched on, the line says that minute's; ran dry or
+             * long gaps: always, the sound broke up) */
+            int gm = atomic_exchange(&gap_max, 0), gl = atomic_exchange(&gaps_long, 0), dry = atomic_exchange(&dry_count, 0);
+            if (dry || gl || log_on(LOG_MUSIC))
+                fprintf(stderr, "a2dp: buffer %.0f ms, source clock %+.0f ppm, peak %.0f dBFS; packets: longest gap %d ms, %d gaps > 100 ms; ran dry %d times\n",
+                        avg, (base - 1) * 1e6, 20 * log10((peak + 1) / 32768.0), gm, gl, dry);
             peak = 0;
         }
     }
@@ -666,7 +772,7 @@ static int music_src = -1;              /* our number in the core's table of mus
 static void set_streaming(int on)
 {
     if (atomic_exchange(&streaming, on) == on) return;
-    fprintf(stderr, "a2dp: %s\n", on ? "streaming" : "stream stopped");
+    LOGT(LOG_MUSIC, "a2dp: %s\n", on ? "streaming" : "stream stopped");
     core_music(music_src, on);
 }
 
@@ -728,8 +834,109 @@ static int av_config(int seid, const unsigned char *d, size_t n, unsigned *cat, 
 static void log_config(struct link *l)
 {
     char hex[40] = ""; for (unsigned i = 0; i < av.ncfg && i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", av.cfg[i]);
-    fprintf(stderr, "a2dp: %012llx configured %s (%s)%s\n", (unsigned long long)l->addr, sep_codec(av.sep)->name, hex,
+    LOGT(LOG_MUSIC, "a2dp: %012llx configured %s (%s)%s\n", (unsigned long long)l->addr, sep_codec(av.sep)->name, hex,
             av.delay ? ", delay reporting" : "");
+}
+
+/* A source we paged ("reconnecting") whose stream nobody configured once we opened the signalling channel: we
+ * configure it ourselves (AVDTP initiator), as headphones calling a phone back do.  SBC, which every source has (A2DP
+ * 1.3, 4.2), with what both take.  Only after SNK_INT_MS: the source's own choice of codec is the better one, and
+ * Android makes it by itself about 8 s after a sink opened the channel (its AVDTP signalling timeout, then
+ * BTA_AV_PENDING_EVT: btif_av opens the stream), so ours comes only from sources that do not. */
+#define SNK_INT_MS 12000
+enum { K_IDLE, K_DISCOVER, K_CAPS, K_SETCONF, K_OPEN };
+static struct { struct link *l; int phase, label, sig, reserved, seps[8], nseps, i, rseid; long long sent_at; } snk;
+static int chan_open(struct link *l, int psm);
+
+static void snk_reset(void) { memset(&snk, 0, sizeof snk); }
+
+static void snk_fail(const char *why)
+{
+    if (snk.l) fprintf(stderr, "a2dp: %012llx: configuring its stream ourselves: %s\n", (unsigned long long)snk.l->addr, why);
+    if (snk.reserved && av.l == snk.l && av.state == ST_CONFIGURED) av_reset();      /* our configuration, never the source's */
+    snk_reset();
+}
+
+static void snk_cmd(int sig, const unsigned char *d, size_t n)
+{
+    unsigned char p[24];
+    if (!snk.l || n > sizeof p - 2) return;
+    snk.label = (snk.label + 1) & 15; snk.sig = sig; snk.sent_at = ms();
+    p[0] = snk.label << 4; p[1] = sig; memcpy(p + 2, d, n);
+    av_send(snk.l, p, 2 + n);
+}
+
+static void snk_seid_cmd(int sig) { unsigned char d = snk.rseid << 2; snk_cmd(sig, &d, 1); }
+
+static int sbc_seid(void) { for (int i = 0; i < nseps; i++) if (a2dp_codecs[seps[i]].type == A2DP_SBC) return i + 1; return 0; }
+
+static void snk_start(struct link *l)
+{
+    if (av.l || snk.l || !sbc_seid() || !l->av_sig) return;
+    LOGT(LOG_BLUETOOTH, "a2dp: %012llx has not configured a stream: we do\n", (unsigned long long)l->addr);
+    snk.l = l; snk.phase = K_DISCOVER; snk_cmd(AV_DISCOVER, NULL, 0);
+}
+
+/* SBC as both take it: 44.1 kHz before 48, joint stereo before stereo, dual, mono, 16 blocks, 8 subbands, loudness
+ * before SNR, the bitpools both have (ours 2..53).  0: none */
+static int sbc_pick(const unsigned char *s, unsigned char *cfg)
+{
+    static const unsigned char freq[] = { 0x20, 0x10 }, mode[] = { 0x01, 0x02, 0x04, 0x08 }, blk[] = { 0x10, 0x20, 0x40, 0x80 },
+                               sub[] = { 0x04, 0x08 }, alloc[] = { 0x01, 0x02 };
+    const unsigned char *ours = a2dp_codecs[seps[sbc_seid() - 1]].caps;
+    unsigned f = s[0] & ours[0] & 0xf0, m = s[0] & ours[0] & 0x0f, b = s[1] & ours[1] & 0xf0, sb = s[1] & ours[1] & 0x0c, a = s[1] & ours[1] & 0x03;
+    int lo = s[2] > ours[2] ? s[2] : ours[2], hi = s[3] < ours[3] ? s[3] : ours[3];
+    cfg[0] = cfg[1] = 0;
+    for (unsigned i = 0; i < sizeof freq; i++) if (f & freq[i]) { cfg[0] |= freq[i]; break; }
+    for (unsigned i = 0; i < sizeof mode; i++) if (m & mode[i]) { cfg[0] |= mode[i]; break; }
+    for (unsigned i = 0; i < sizeof blk; i++) if (b & blk[i]) { cfg[1] |= blk[i]; break; }
+    for (unsigned i = 0; i < sizeof sub; i++) if (sb & sub[i]) { cfg[1] |= sub[i]; break; }
+    for (unsigned i = 0; i < sizeof alloc; i++) if (a & alloc[i]) { cfg[1] |= alloc[i]; break; }
+    cfg[2] = lo; cfg[3] = hi;
+    return lo <= hi && sep_codec(sbc_seid())->check(cfg, 4);
+}
+
+static void snk_answer(struct link *l, int ok, const unsigned char *d, size_t dn)
+{
+    int seid = sbc_seid(); unsigned char cfg[4];
+    /* before ours went out, nobody's; after, ours still: else the source (or another) configured one meanwhile, or
+     * closed ours */
+    if (snk.reserved ? av.l != l || av.state != ST_CONFIGURED : av.l != NULL) { snk_reset(); return; }
+    switch (snk.phase) {
+    case K_DISCOVER:
+        if (!ok) { snk_fail("discover refused"); return; }
+        snk.nseps = 0;
+        for (size_t i = 0; i + 1 < dn && snk.nseps < 8; i += 2)        /* audio sources not in use */
+            if (!(d[i] & 2) && d[i + 1] >> 4 == 0 && !(d[i + 1] & 8)) snk.seps[snk.nseps++] = d[i] >> 2;
+        if (!snk.nseps) { snk_fail("no free audio source endpoint"); return; }
+        snk.i = 0; snk.rseid = snk.seps[0]; snk.phase = K_CAPS; snk_seid_cmd(AV_GET_CAP);
+        return;
+    case K_CAPS:
+        for (size_t i = 0; ok && i + 2 <= dn && i + 2 + d[i + 1] <= dn; i += 2 + d[i + 1]) {
+            const unsigned char *s = d + i + 2;
+            if (d[i] != 7 || d[i + 1] < 6 || s[0] >> 4 != 0 || s[1] != A2DP_SBC || !sbc_pick(s + 2, cfg)) continue;
+            if (sep_codec(seid)->open(cfg, 4)) break;
+            av.l = l; av.sep = seid; av.state = ST_CONFIGURED; av.rseid = snk.rseid; av.delay = 0;
+            memcpy(av.cfg, cfg, 4); av.ncfg = 4; snk.reserved = 1;
+            unsigned char c[12] = { snk.rseid << 2, seid << 2, 1, 0, 7, 6, 0x00, A2DP_SBC, cfg[0], cfg[1], cfg[2], cfg[3] };
+            snk.phase = K_SETCONF; snk_cmd(AV_SET_CONF, c, 12);
+            return;
+        }
+        if (++snk.i < snk.nseps) { snk.rseid = snk.seps[snk.i]; snk_seid_cmd(AV_GET_CAP); return; }
+        snk_fail("no SBC endpoint we can take");
+        return;
+    case K_SETCONF:
+        if (!ok) { snk_fail("configuration refused"); return; }
+        log_config(l);
+        snk.phase = K_OPEN; snk_seid_cmd(AV_OPEN);
+        return;
+    case K_OPEN:
+        if (!ok) { snk_fail("open refused"); return; }
+        av.state = ST_OPEN;                                 /* the media channel is ours to open (chan_opened takes it) */
+        if (!chan_open(l, PSM_AVDTP)) { snk_fail("no room for the media channel"); return; }
+        snk_reset();
+        return;
+    }
 }
 
 static void av_rx(struct link *l, const unsigned char *p, size_t n)
@@ -737,7 +944,11 @@ static void av_rx(struct link *l, const unsigned char *p, size_t n)
     if (n < 2) return;
     unsigned label = p[0] >> 4, type = p[0] >> 2 & 3, msg = p[0] & 3, sig = p[1] & 0x3f;
     const unsigned char *d = p + 2; size_t dn = n - 2; unsigned char r[48]; unsigned cat = 0; int e;
-    if (type != 0 || msg != 0) return;                     /* fragments (never this small) and answers to our delay reports */
+    if (type != 0) return;                                 /* fragments: never this small */
+    if (msg != 0) {                                        /* answers: to our delay reports, to our configuring */
+        if (snk.l == l && snk.sig && label == (unsigned)snk.label && sig == (unsigned)snk.sig) { snk.sig = 0; snk_answer(l, msg == 2, d, dn); }
+        return;
+    }
     int mine = av.l == l, seid = dn >= 1 ? d[0] >> 2 : 0; const struct a2dp_codec *codec = sep_codec(seid);
     int ours = mine && seid == av.sep;                      /* the endpoint this link has configured */
     switch (sig) {
@@ -892,7 +1103,7 @@ static void avrcp_rx(struct link *l, const unsigned char *p, size_t n)
     }
     if (p[0] & 2) {                                         /* answers to our pass-through commands */
         if (n >= 7 && p[5] == AVC_PASS_THROUGH && !(p[6] & 0x80))
-            fprintf(stderr, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : (p[6] & 0x7f) == KEY_FORWARD ? "next" : (p[6] & 0x7f) == KEY_BACKWARD ? "previous" : "pause",
+            LOGT(LOG_BLUETOOTH, "a2dp: %012llx: %s %s\n", (unsigned long long)l->addr, (p[6] & 0x7f) == KEY_PLAY ? "play" : (p[6] & 0x7f) == KEY_FORWARD ? "next" : (p[6] & 0x7f) == KEY_BACKWARD ? "previous" : "pause",
                     p[3] == AVC_ACCEPTED ? "accepted" : p[3] == AVC_NOT_IMPLEMENTED ? "not implemented" : "rejected");
         return;
     }
@@ -958,7 +1169,7 @@ static int chan_open(struct link *l, int psm)           /* a channel of ours: it
     for (int i = 0; i < MAX_CHANS && !c; i++) if (!l->ch[i].used) c = &l->ch[i];
     if (!c) return 0;
     memset(c, 0, sizeof *c);
-    c->used = 1; c->psm = psm; c->rmtu = 672; c->lcid = 0x40 + (int)(c - l->ch) + 8 * (int)(l - links);
+    c->used = 1; c->ours = 1; c->out_at = ms(); c->psm = psm; c->rmtu = 672; c->lcid = 0x40 + (int)(c - l->ch) + 8 * (int)(l - links);
     if (++l->next_id > 255) l->next_id = 1;
     c->out_id = l->next_id;
     unsigned char d[4]; put16(d, psm); put16(d + 2, c->lcid);
@@ -983,7 +1194,7 @@ static void avrcp_upkeep(void)
             unsigned char a[5] = { AVC_CONTROL, PANEL, AVC_PASS_THROUGH, key | (release ? 0x80 : 0), 0 };
             avctp_send(l, l->av_label++ & 15, 0, a, 5);
         }
-        fprintf(stderr, "a2dp: %012llx: %s\n", (unsigned long long)l->addr, key == KEY_PLAY ? "play" : key == KEY_FORWARD ? "next" : key == KEY_BACKWARD ? "previous" : "pause");
+        LOGT(LOG_BLUETOOTH, "a2dp: %012llx: %s\n", (unsigned long long)l->addr, key == KEY_PLAY ? "play" : key == KEY_FORWARD ? "next" : key == KEY_BACKWARD ? "previous" : "pause");
     }
     if (atomic_exchange(&vol_dirty, 0)) for (int i = 0; i < MAX_LINKS; i++) {
         l = &links[i]; int pct = volume_now();
@@ -1049,7 +1260,7 @@ static void speaker_load(void)                  /* address, play on it, latency 
         out.addr = a; out.on = on != 0; out.psrm = 1; atomic_store(&out_enabled, out.on);   /* page scan R1: most devices */
         atomic_store(&out_delay, d >= 0 && d <= 2000 ? d : OUT_DELAY_MS);
         snprintf(out.name, sizeof out.name, "%s", l + n);
-        log_private("a2dp: speaker %012llx \"%s\"%s", a, out.name, out.on ? ", playing on it" : "");
+        log_private("a2dp: speaker %012llx \"%s\"%-s", a, out.name, out.on ? ", playing on it" : "");
         btout_route(out.on);
     }
     fclose(f);
@@ -1199,7 +1410,7 @@ static void out_command(struct link *l, unsigned label, unsigned sig, const unsi
         }
         if (!bp) { r[0] = 7; r[1] = E_UNSUPPORTED_CONF; av_reply(l, label, sig, 0, r, 2); return; }
         out.rseid = d[1] >> 2; out.bitpool = bp; out.sig = 0; out.int_at = 0; out_phase(O_ACP);
-        fprintf(stderr, "a2dp: speaker %012llx configured us, SBC bitpool %d\n", (unsigned long long)l->addr, bp);
+        LOGT(LOG_BLUETOOTH, "a2dp: speaker %012llx configured us, SBC bitpool %d\n", (unsigned long long)l->addr, bp);
         av_reply(l, label, sig, 1, NULL, 0);
         return; }
     case AV_OPEN:
@@ -1215,13 +1426,13 @@ static void out_command(struct link *l, unsigned label, unsigned sig, const unsi
         return;
     case AV_CLOSE: case AV_ABORT:
         av_reply(l, label, sig, 1, NULL, 0);
-        fprintf(stderr, "a2dp: speaker %012llx closed the stream\n", (unsigned long long)l->addr);
+        LOGT(LOG_BLUETOOTH, "a2dp: speaker %012llx closed the stream\n", (unsigned long long)l->addr);
         out_stream_reset(); out.int_at = ms() + 2000;    /* configure again unless it does */
         return;
     case AV_DELAY:                                      /* its latency, 1/10 ms: logged, Sendspin goes by the setting */
         if (dn >= 3 && (d[1] << 8 | d[2]) != out.delay_report) {
             out.delay_report = d[1] << 8 | d[2];
-            fprintf(stderr, "a2dp: speaker reports %d ms of delay\n", out.delay_report / 10);
+            LOGT(LOG_BLUETOOTH, "a2dp: speaker reports %d ms of delay\n", out.delay_report / 10);
         }
         av_reply(l, label, sig, 1, NULL, 0);
         return;
@@ -1256,7 +1467,7 @@ static void out_found(const unsigned char *r, size_t n, int eir)
         memcpy(name, r + i + 2, k); name[k] = 0;
     }
     if (cand.addr && rssi <= cand.rssi && a != cand.addr) return;
-    if (a != cand.addr) log_private("a2dp: found speaker %012llx \"%s\", %d dBm", (unsigned long long)a, name, rssi);
+    if (a != cand.addr) LOGT_PRIVATE(LOG_BLUETOOTH, "a2dp: found speaker %012llx \"%s\", %d dBm", (unsigned long long)a, name, rssi);
     cand.addr = a; cand.rssi = rssi; cand.psrm = r[6]; cand.clock = u16(r + 11) | 0x8000;
     if (name[0] || !cand.name[0]) snprintf(cand.name, sizeof cand.name, "%s", name);
 }
@@ -1303,7 +1514,7 @@ static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *p
     if (pdu == PDU_REGISTER) {
         if (code == AVC_INTERIM && n >= 2 && par[0] == EVENT_VOLUME && out.absvol == A_ASKED) {
             unsigned v = par[1] & 0x7f; int pct = (v * 100 + 63) / 127, want = out_volume_now();     /* the loudest kind (separate volumes) */
-            fprintf(stderr, "a2dp: speaker has absolute volume, at %d %%: asked to take the Echo's %d %%\n", pct, want);
+            LOGT(LOG_BLUETOOTH, "a2dp: speaker has absolute volume, at %d %%: asked to take the Echo's %d %%\n", pct, want);
             out.absvol = A_PENDING; out.avol_at = ms() + 3000;
             out_set_volume(want);
         } else if (code == AVC_CHANGED && n >= 2 && par[0] == EVENT_VOLUME) {
@@ -1324,7 +1535,7 @@ static void out_avrcp_answer(unsigned code, unsigned pdu, const unsigned char *p
         int got = code == AVC_ACCEPTED && n >= 1 ? par[0] & 0x7f : -1;
         if (got >= 0 && abs(got - out.sent_v) <= 2) {          /* a step of rounding either way */
             out.absvol = A_ON; out.sent_v = got;
-            fprintf(stderr, "a2dp: speaker took the Echo's volume: it sets the volume now\n");
+            LOGT(LOG_BLUETOOTH, "a2dp: speaker took the Echo's volume: it sets the volume now\n");
             btout_absvol(1, (got * 100 + 63) / 127);
         } else {
             out.absvol = A_NO;
@@ -1358,6 +1569,7 @@ static void out_link_gone(void)
     if (out.next_page < ms() + 5000) out.next_page = ms() + 5000;
 }
 
+static uint64_t src_paging;                     /* a source of ours being paged ("reconnecting", below) */
 static int out_upkeep(void)
 {
     long long now = ms(); int r, st;
@@ -1387,13 +1599,13 @@ static int out_upkeep(void)
             fprintf(stderr, "a2dp: no speaker found\n");
             if (inquiring && hci_cmd(OP_INQUIRY_CANCEL, NULL, 0) < 0) return -1;
             inquiring = 0; search_end();
-        } else if (!inquiring && !out.paging) {
+        } else if (!inquiring && !out.paging && !src_paging) {          /* (not beside a source's page) */
             unsigned char p[5] = { 0x33, 0x8b, 0x9e, 4, 0 };    /* general inquiry, 5.12 s, any number of responses */
             if ((st = hci_cmd(OP_INQUIRY, p, 5)) < 0) return -1;
             if (!st) inquiring = 1; else { fprintf(stderr, "a2dp: inquiry refused (0x%02x)\n", st); search_until = 0; }
         }
     }
-    if (out.on && out.addr && !out.l && !out.paging && !inquiring && now >= out.next_page) {
+    if (out.on && out.addr && !out.l && !out.paging && !inquiring && !src_paging && now >= out.next_page) {
         unsigned char p[13];
         for (int i = 0; i < 6; i++) p[i] = out.addr >> 8 * i;
         put16(p + 6, 0xcc18); p[8] = out.psrm <= 2 ? out.psrm : 1; p[9] = 0; put16(p + 10, out.clock); p[12] = 1;   /* DM/DH 1-5; role switch ok */
@@ -1424,6 +1636,265 @@ static int out_upkeep(void)
     return 0;
 }
 
+/* ---------------------------------------------------------------- reconnecting (issue #324)
+ * Phones and TV boxes do not call a speaker back after a link loss; they wait for it to page them, and stock Alexa did
+ * within seconds.  So every source that opened AVDTP or RFCOMM with us is remembered (state/bt_sources, the most recent
+ * first, SRC_MAX), with whether it should be connected now.  It should once it connects; it should not once it left on
+ * purpose: it closed its profiles itself (Android's "Disconnect" closes AVDTP and AVRCP and keeps the link a while), or
+ * ended the link as its user did (0x13), switching its Bluetooth off (0x15) or short of resources (0x14).  A link that
+ * ends any other way (the supervision timeout 0x08 out of range, LMP response timeout 0x22, the Echo's own restart with
+ * no event at all) leaves it wanted, and a wanted source that is not connected is paged: SRC_START_MS after the
+ * controller is up, SRC_FIRST_MS after the loss, then after 5, 10, 20, 40 s and every minute, after SRC_SLOW_MS of that
+ * every 5 min, given up after SRC_GIVE_UP_MS (the next start pages it again).  A link that ends within SRC_STABLE_MS
+ * of coming up (at the edge of range, or a device that drops our call back) is no loss of a link that held: its next
+ * page comes as a failed one's would, so a link that comes and goes backs off and is given up as a page that finds
+ * nobody is.  One page at a time, never beside the speaker's or its search, nor while the pairing window is open or
+ * a wake word round listens for the other Echos (ble_quiet: a page has the radio for up to its 5.12 s timeout; one
+ * out when the round begins is cancelled), nor during a call (the call's audio, on the radio or on Wi-Fi beside it),
+ * nor more than once per SRC_STREAM_MS while music streams either way (unmeasured: what a page costs a stream);
+ * phones before other sources.  A source that never had A2DP nor a hands-free connection (a phone refused the
+ * hands-free place, lost before it had one) is not paged: there would be nothing to open.  Called back and encrypted, the source gets AVDTP's signalling channel when it
+ * had A2DP (it configures the stream, else snk_start does after SNK_INT_MS), and a phone that was a hands-free gateway
+ * the hands-free connection, as a car kit makes it (SDP for its channel, RFCOMM, hfp.c hfp_connect).  Setting
+ * bluetooth_reconnect (on, as stock). */
+#define SRC_MAX 4
+#define SRC_START_MS 3000
+#define SRC_FIRST_MS 2000
+#define SRC_SLOW_MS (10 * 60 * 1000LL)
+#define SRC_GIVE_UP_MS (12 * 3600 * 1000LL)
+#define SRC_STREAM_MS (5 * 60 * 1000LL)
+#define SRC_STABLE_MS 60000             /* a link that lasted this long held: its loss starts the pages anew */
+#define CHAN_ASK_MS 10000               /* a channel of ours on a link we paged: the device's answer, surely */
+#define SRC_OPEN_MS 1500                /* after encryption: the source opens its own channels first, where it does */
+#define SRC_SDP_MS 10000
+#define PAGE_MS 15000                   /* a page's Connection Complete: within the page timeout (5.12 s), surely */
+
+static struct src { uint64_t addr; unsigned cod; int want, av, hf, fails; long long next, since; } srcs[SRC_MAX];
+static long long src_scale = 1;         /* HASSMIC_RECONNECT_SCALE (tests): every time above and SNK_INT_MS divided by it */
+#define SRC_T(ms) ((ms) / src_scale)
+static int nsrcs;
+static atomic_int reconnect = 1, src_wake_req;
+static long long src_paged_at; static int src_cancelled;     /* (src_paging: above out_upkeep) */   /* the page: cancelled for a round */
+
+static int is_phone_cod(unsigned cod) { return (cod >> 8 & 0x1f) == 0x02; }     /* major device class "Phone" */
+static struct src *src_of(uint64_t a) { for (int i = 0; i < nsrcs; i++) if (srcs[i].addr == a) return &srcs[i]; return NULL; }
+static struct link *link_of(uint64_t a) { for (int i = 0; i < MAX_LINKS; i++) if (links[i].used && links[i].addr == a) return &links[i]; return NULL; }
+static int has_chan(const struct link *l, int psm) { for (int i = 0; i < MAX_CHANS; i++) if (l->ch[i].used && l->ch[i].psm == psm) return 1; return 0; }
+
+static const char *sources_path(void)
+{
+    static char p[256]; const char *d = getenv("HASSMIC_STATE");
+    snprintf(p, sizeof p, "%s/bt_sources", d ? d : "/data/local/hassmic/state");
+    return p;
+}
+
+static void sources_load(void)                  /* one line per source: address class-of-device want a2dp hands-free */
+{
+    char l[96]; unsigned long long a; unsigned cod; int want, av, hf; FILE *f = fopen(sources_path(), "r");
+    if (!f) return;
+    while (nsrcs < SRC_MAX && fgets(l, sizeof l, f))
+        if (sscanf(l, "%llx %x %d %d %d", &a, &cod, &want, &av, &hf) == 5 && a && !src_of(a))
+            srcs[nsrcs++] = (struct src){ .addr = a, .cod = cod, .want = want != 0, .av = av != 0, .hf = hf != 0 };
+    fclose(f);
+}
+
+static void sources_save(void)
+{
+    struct statefile s;
+    if (statefile_open(&s, sources_path(), 0600)) { fprintf(stderr, "a2dp: cannot write %s.tmp\n", sources_path()); return; }
+    for (int i = 0; i < nsrcs; i++)
+        fprintf(s.f, "%012llx %06x %d %d %d\n", (unsigned long long)srcs[i].addr, srcs[i].cod, srcs[i].want, srcs[i].av, srcs[i].hf);
+    if (statefile_commit(&s)) fprintf(stderr, "a2dp: cannot write %s\n", sources_path());
+}
+
+static void src_forget(uint64_t a)
+{
+    struct src *s = src_of(a);
+    if (!s) return;
+    memmove(s, s + 1, (size_t)(srcs + nsrcs - s - 1) * sizeof *s); nsrcs--;
+    if (src_paging == a) src_paging = 0;            /* (its Connection Complete finds no source: nothing done) */
+    sources_save();
+}
+
+/* the device opened AVDTP's signalling channel (av), RFCOMM, or its service level connection came up (hf): remembered
+ * first, wanted.  The file is written only when that changes something */
+static void src_seen(struct link *l, int av, int hf)
+{
+    if (is_speaker(l) || !key_for(l->addr)) return;
+    l->had = 1;
+    struct src *s = src_of(l->addr), t = s ? *s : (struct src){ .addr = l->addr };
+    int changed = s != srcs || !t.want || (av && !t.av) || (hf && !t.hf) || (l->cod && l->cod != t.cod);
+    if (s) { memmove(s, s + 1, (size_t)(srcs + nsrcs - s - 1) * sizeof *s); nsrcs--; }
+    if (nsrcs == SRC_MAX) nsrcs--;                  /* the oldest goes */
+    memmove(srcs + 1, srcs, (size_t)nsrcs * sizeof *srcs); nsrcs++;
+    t.want = 1; t.av |= av; t.hf |= hf; t.next = 0;     /* (fails and since: src_gone judges by how long it held) */
+    if (l->cod) t.cod = l->cod;
+    srcs[0] = t;
+    if (changed) sources_save();
+}
+
+static void src_left(struct src *s, const char *how)
+{
+    if (!s->want) return;
+    s->want = 0; s->next = 0;
+    LOGT(LOG_BLUETOOTH, "a2dp: %012llx left (%s): not called back\n", (unsigned long long)s->addr, how);
+    sources_save();
+}
+
+/* a page that found nobody (or a call back that never got encrypted): the next one later */
+static void src_failed(struct src *s, long long now)
+{
+    s->fails++;
+    long long d = s->fails >= 5 ? 60000 : 5000LL << (s->fails - 1);
+    if (now - s->since > SRC_T(SRC_SLOW_MS)) d = 300000;
+    s->next = now + SRC_T(d);
+    if (s->fails == 1) LOGT(LOG_BLUETOOTH, "a2dp: %012llx not reachable: trying again\n", (unsigned long long)s->addr);
+}
+
+/* the device closed a channel itself: with neither AVDTP's signalling nor RFCOMM left it disconnected its profiles,
+ * its user's choice (the link may stay a while) */
+static void src_closed(struct link *l, int psm)
+{
+    struct src *s;
+    if ((psm != PSM_AVDTP && psm != PSM_RFCOMM) || l->av_sig || has_chan(l, PSM_RFCOMM) || is_speaker(l) || !(s = src_of(l->addr))) return;
+    src_left(s, "closed its profiles");
+}
+
+/* its link ended: left on purpose, lost, or a call back of ours that went nowhere */
+static void src_gone(struct link *l, int reason)
+{
+    struct src *s = src_of(l->addr); long long now = ms();
+    if (!s || is_speaker(l)) return;
+    if (reason == 0x13 || reason == 0x14 || reason == 0x15) { src_left(s, reason == 0x15 ? "switched off" : "disconnected"); return; }
+    if (!s->want) return;                           /* it had closed its profiles */
+    if (l->paged && !l->had) { src_failed(s, now); return; }      /* (never got as far as a profile: no tight loop) */
+    /* one of our call backs that came and went: backs off, given up in time.  Only ours: a link the device made
+     * itself is a new episode (since and fails may be an old one's, given up hours ago) */
+    if (l->paged && s->since && now - l->up_at < SRC_T(SRC_STABLE_MS)) {
+        src_failed(s, now);
+        LOGT(LOG_BLUETOOTH, "a2dp: %012llx lost again (0x%02x) after %lld s: called back later\n", (unsigned long long)s->addr, reason, (now - l->up_at) / 1000);
+        return;
+    }
+    s->since = now; s->fails = 0; s->next = now + SRC_T(SRC_FIRST_MS);
+    fprintf(stderr, "a2dp: %012llx lost (0x%02x): calling it back\n", (unsigned long long)s->addr, reason);
+}
+
+/* every wanted source that is not connected: paged after `after` ms (the controller's start, the setting on) */
+static void src_wake(long long after)
+{
+    long long now = ms();
+    for (int i = 0; i < nsrcs; i++) if (srcs[i].want) { srcs[i].next = now + SRC_T(after); srcs[i].since = now; srcs[i].fails = 0; }
+}
+
+/* timers of a call back under way (a2dp_busy: the controller's thread looks every 500 ms); the next page is
+ * a2dp_wake_in's, which may be minutes away */
+static int src_due(void)
+{
+    if (src_paging || snk.l) return 1;
+    for (int i = 0; i < MAX_LINKS; i++) if (links[i].used && (links[i].open_at || links[i].snk_at || links[i].sdp_at)) return 1;
+    return 0;
+}
+
+int a2dp_wake_in(void)
+{
+    long long now = ms(), w = -1;
+    if (atomic_load(&reconnect)) for (int i = 0; i < nsrcs; i++) if (srcs[i].want && srcs[i].next) {
+        long long d = srcs[i].next - now;
+        if (a2dp_streaming() && src_paged_at && src_paged_at + SRC_T(SRC_STREAM_MS) - now > d) d = src_paged_at + SRC_T(SRC_STREAM_MS) - now;
+        if (d <= 0) d = 2000;                       /* due, but held (another page, a call, no link free; a round's end
+                                                       wakes the thread by itself): looked at again */
+        if (w < 0 || d < w) w = d;
+    }
+    if (atomic_load(&src_wake_req)) w = 0;
+    return w < 0 ? -1 : w > 3600000 ? 3600000 : (int)w;
+}
+
+/* a phone's hands-free gateway channel known (sdp_client_rx): RFCOMM, if hfp.c takes a connection to it now */
+static void hf_rfcomm_open(struct link *l)
+{
+    if (!hfp_listed() || has_chan(l, PSM_RFCOMM) || !hfp_may_connect(l->addr, l->cod)) return;
+    if (!chan_open(l, PSM_RFCOMM)) fprintf(stderr, "a2dp: %012llx: no room for RFCOMM\n", (unsigned long long)l->addr);
+}
+
+static void link_drop(struct link *l, int reason)
+{
+    if (l->dropping) return;
+    unsigned char d[3]; put16(d, l->handle); d[2] = reason;
+    l->dropping = 1; later(OP_DISCONNECT, d, 3);
+}
+
+static int src_upkeep(long long now)
+{
+    if (atomic_exchange(&src_wake_req, 0)) src_wake(1000);
+    for (int i = 0; i < MAX_LINKS; i++) {           /* sources called back: their channels */
+        struct link *l = &links[i]; struct src *s;
+        if (!l->used || !l->paged || l->dropping) continue;
+        if (l->open_at && now >= l->open_at) {
+            l->open_at = 0;
+            if ((s = src_of(l->addr)) && s->av && !l->av_sig && !has_chan(l, PSM_AVDTP)) {
+                if (chan_open(l, PSM_AVDTP)) l->snk_at = now + SRC_T(SNK_INT_MS);
+            }
+            /* (not when the device opened RFCOMM itself; its own SDP query to us is no reason not to ask) */
+            if (s && s->hf && hfp_listed() && !has_chan(l, PSM_RFCOMM) && !l->sdp_lcid && hfp_may_connect(l->addr, l->cod)) {
+                l->sdp_n = 0;
+                if ((l->sdp_lcid = chan_open(l, PSM_SDP))) l->sdp_at = now + SRC_T(SRC_SDP_MS);
+            }
+        }
+        if (l->snk_at && now >= l->snk_at) { l->snk_at = 0; if (l->av_sig && !av.l) snk_start(l); }
+        if (l->sdp_at && now >= l->sdp_at) {
+            struct chan *c = chan_by(l, l->sdp_lcid);
+            fprintf(stderr, "a2dp: %012llx: no answer to our SDP query\n", (unsigned long long)l->addr);
+            if (c && c->ours && c->psm == PSM_SDP) chan_close(l, c);
+            l->sdp_at = 0; l->sdp_lcid = 0;
+        }
+        /* a channel of ours the device never answered (one closed meanwhile waits for that answer to go): its slot
+         * back.  An answer after this finds nothing and is let be */
+        for (int k = 0; k < MAX_CHANS; k++) {
+            struct chan *c = &l->ch[k];
+            /* (not the stream's media channel: av waits for it, and a2dp's own rules end that) */
+            if (c->used && c->ours && c->out_id && now - c->out_at > CHAN_ASK_MS && !(c->psm == PSM_AVDTP && l->av_sig && !c->drop)) { chan_unmark(l, c); memset(c, 0, sizeof *c); }
+        }
+    }
+    if (snk.l && snk.sig && now - snk.sent_at > 5000) snk_fail("no answer");
+    if (src_paging && now - src_paged_at > PAGE_MS) {   /* its Connection Complete never came: as a page that failed */
+        struct src *s = src_of(src_paging);
+        src_paging = 0;
+        if (s && !link_of(s->addr)) src_failed(s, now);
+    }
+    /* a wake word round began while a page is out: the radio is the round's (the page's own end, Connection Complete
+     * with "unknown connection" 0x02, is no failure: src_cancelled) */
+    if (src_paging && !src_cancelled && ble_quiet_left() > 0) {
+        unsigned char a[6]; int st;
+        for (int i = 0; i < 6; i++) a[i] = src_paging >> 8 * i;
+        if ((st = hci_cmd(OP_CREATE_CONN_CANCEL, a, 6)) < 0) return -1;
+        if (!st) src_cancelled = 1;                     /* (else it had ended already: its Connection Complete says how) */
+    }
+    if (!atomic_load(&reconnect) || src_paging || out.paging || inquiring || atomic_load(&out_searching) || atomic_load(&pairing_on) || ble_quiet_left() > 0) return 0;
+    if (call_claimed() != CALL_NOBODY) return 0;
+    int room = 0;
+    for (int i = 0; i < MAX_LINKS; i++) room += !links[i].used;
+    if (out.on && out.addr && !out.l) room--;      /* the speaker's place */
+    if (room < 1 || (a2dp_streaming() && src_paged_at && now - src_paged_at < SRC_T(SRC_STREAM_MS))) return 0;
+    struct src *best = NULL;
+    for (int i = 0; i < nsrcs; i++) {
+        struct src *s = &srcs[i];
+        if (!s->want || !s->next || now < s->next) continue;
+        if (!s->av && !s->hf) { s->next = 0; continue; }    /* nothing to open on it */
+        if (link_of(s->addr) || !key_for(s->addr)) { s->next = 0; continue; }     /* it called us itself; forgotten */
+        if (now - s->since > SRC_T(SRC_GIVE_UP_MS)) { s->next = 0; fprintf(stderr, "a2dp: %012llx not reachable for hours: no longer called\n", (unsigned long long)s->addr); continue; }
+        if (!best || (is_phone_cod(s->cod) && !is_phone_cod(best->cod))) best = s;   /* (in order: the most recent first) */
+    }
+    if (!best) return 0;
+    unsigned char p[13]; int st;
+    for (int i = 0; i < 6; i++) p[i] = best->addr >> 8 * i;
+    put16(p + 6, 0xcc18); p[8] = 1; p[9] = 0; put16(p + 10, 0); p[12] = 1;      /* DM/DH 1-5; page scan R1; role switch ok */
+    if ((st = hci_cmd(OP_CREATE_CONN, p, 13)) < 0) return -1;
+    src_paged_at = now;
+    if (!st) { src_paging = best->addr; src_cancelled = 0; LOGT(LOG_BLUETOOTH, "a2dp: calling %012llx back\n", (unsigned long long)best->addr); }
+    else src_failed(best, now);
+    return 0;
+}
+
 /* "Connected to <name>" like stock Alexa, once the device has opened AVDTP (a speaker connection, not just an ACL link)
  * and its name is in.  Phones ask for AVDTP a second or two after connecting; the name takes some 100 ms.  A Pixel
  * "disconnecting" in its Bluetooth settings closes AVDTP and AVRCP but keeps the ACL link up: the announcement follows
@@ -1437,13 +1908,21 @@ static void maybe_tell(struct link *l)
 
 static void chan_opened(struct link *l, struct chan *c)
 {
-    if (c->psm == PSM_RFCOMM) { hfp_rfcomm_up((int)(l - links), l->addr, l->cod); return; }
+    if (c->psm == PSM_SDP) { if (c->ours && c->lcid == l->sdp_lcid) sdp_ask(l, c, NULL, 0); return; }     /* (reconnecting) */
+    if (c->psm == PSM_RFCOMM) {
+        src_seen(l, 0, 0);
+        /* ours: a phone called back, connected for calls as a car kit does; one hfp.c does not take now is closed */
+        if (c->ours) { if (hfp_connect((int)(l - links), l->addr, l->cod, l->rf_chan)) chan_close(l, c); }
+        else hfp_rfcomm_up((int)(l - links), l->addr, l->cod);
+        return;
+    }
     if (c->psm == PSM_AVCTP && !l->avctp) { l->avctp = c->lcid; l->vol_label = -1; atomic_fetch_add(&avrcp_links, 1);
-                                            fprintf(stderr, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr); }
+                                            LOGT(LOG_BLUETOOTH, "a2dp: %012llx: remote control\n", (unsigned long long)l->addr); }
     if (c->psm != PSM_AVDTP) return;
     if (!l->av_sig) {
         l->av_sig = c->lcid;
         if (is_speaker(l)) out.int_at = ms() + (c->lcid == out.sig_lcid ? 0 : 1500);  /* it opened it: let it configure */
+        else src_seen(l, 1, 0);
         if (!l->avctp) l->avctp_at = ms() + 2000;
         maybe_tell(l);
         return;
@@ -1461,6 +1940,7 @@ static void chan_closed(struct link *l, struct chan *c)
     }
     if (c->lcid == l->av_sig) {
         l->av_sig = 0; if (av.l == l) av_reset();
+        if (snk.l == l) snk_reset();
         if (l == out.l) { out_stream_reset(); out.sig_lcid = 0; out.int_at = 0; }
         if (l->told) { l->told = 0; core_bt_device(l->name, 0); }  /* phones drop the profile, not always the link */
     }
@@ -1474,7 +1954,7 @@ static void l2_rx(struct link *l, const unsigned char *p, size_t n)
     p += 4; n -= 4;
     if (cid == 0x0001) { sig_rx(l, p, n); return; }
     if (!(c = chan_by(l, cid)) || !c->cfg_in || !c->cfg_out) return;
-    if (c->psm == PSM_SDP) sdp_rx(l, c, p, n);
+    if (c->psm == PSM_SDP) { if (c->ours) sdp_client_rx(l, c, p, n); else sdp_rx(l, c, p, n); }
     else if (c->psm == PSM_RFCOMM) hfp_rfcomm_rx((int)(l - links), p, n);
     else if (cid == l->av_sig) { if (is_speaker(l)) out_rx(l, p, n); else av_rx(l, p, n); }
     else if (cid == l->avctp) avrcp_rx(l, p, n);
@@ -1487,6 +1967,7 @@ static void link_gone(struct link *l)
 {
     for (int i = 0; i < MAX_CHANS; i++) if (l->ch[i].used) chan_free(l, &l->ch[i]);
     if (av.l == l) av_reset();
+    if (snk.l == l) snk_reset();
     if (out.l == l) out_link_gone();
     for (struct frag **p = &fhead; *p; ) {
         struct frag *f = *p;
@@ -1564,6 +2045,19 @@ int a2dp_event(const unsigned char *e, size_t n)
             if (ms() - req_cod[k].at < REQ_COD_MS) req_class = req_cod[k].cod;
             req_cod[k].addr = 0;
         }
+        int ours = 0;                                   /* a source we paged ("reconnecting") */
+        if (src_paging && addr_of(q + 3) == src_paging) {
+            struct src *s = src_of(src_paging);
+            src_paging = 0;
+            if (q[0]) {                                     /* page timeout (0x04) mostly: away, or off */
+                if (s && !link_of(s->addr)) {
+                    if (src_cancelled) s->next = ms() + SRC_T(1000);   /* cancelled for a round: again after it */
+                    else src_failed(s, ms());
+                }
+                return 1;
+            }
+            ours = !req_class && s;                         /* (its own connection at that moment came as a request) */
+        }
         if (out.addr && addr_of(q + 3) == out.addr && out.paging) {
             out.paging = 0; paged = 1;
             if (q[0]) {                                     /* page timeout (0x04) mostly: off, or out of reach */
@@ -1577,8 +2071,13 @@ int a2dp_event(const unsigned char *e, size_t n)
         for (int i = 0; i < MAX_LINKS; i++) if (!links[i].used) {
             l = &links[i]; memset(l, 0, sizeof *l);
             l->used = 1; l->handle = u16(q + 1) & 0x0fff; l->addr = addr_of(q + 3); l->enc = q[10];
-            l->cod = req_class;
-            fprintf(stderr, "a2dp: %012llx connected\n", (unsigned long long)l->addr);
+            l->cod = req_class; l->up_at = ms();
+            if (ours) {                                     /* we secure it, then open what it had (src_upkeep) */
+                struct src *s = src_of(l->addr);
+                l->paged = 1; l->cod = s->cod; l->auth_at = ms(); l->pend_until = ms() + 20000;
+                if (l->enc) { l->opened = 1; l->open_at = ms() + SRC_T(SRC_OPEN_MS); }
+            }
+            LOGT(LOG_BLUETOOTH, "a2dp: %012llx connected%s\n", (unsigned long long)l->addr, ours ? ": called back" : "");
             { unsigned char r[4] = { 0x01, 0, 0, 0 }; later_addr(OP_REMOTE_NAME, q + 3, r, 4); }   /* page scan R1, clock offset unknown */
             if (is_speaker(l)) out_link_up(l, paged);
             return 1;
@@ -1592,7 +2091,8 @@ int a2dp_event(const unsigned char *e, size_t n)
     case EV_DISCONNECT:
         if (qn >= 4 && !q[0] && !link_by(u16(q + 1) & 0x0fff) && hfp_sco_down(u16(q + 1) & 0x0fff)) return 1;
         if (qn < 4 || q[0] || !(l = link_by(u16(q + 1) & 0x0fff))) return 0;
-        fprintf(stderr, "a2dp: %012llx disconnected (0x%02x)\n", (unsigned long long)l->addr, q[3]);
+        LOGT(LOG_BLUETOOTH, "a2dp: %012llx disconnected (0x%02x)\n", (unsigned long long)l->addr, q[3]);
+        src_gone(l, q[3]);
         link_gone(l);
         return 1;
     case EV_REMOTE_NAME: {                                  /* status, address, name (UTF-8, NUL padded to 248) */
@@ -1607,7 +2107,7 @@ int a2dp_event(const unsigned char *e, size_t n)
         for (size_t i = 0; i < nl; i++) if ((unsigned char)l->name[i] < 0x20) l->name[i] = ' ';
         if (is_speaker(l) && nl && strcmp(out.name, l->name)) { out_name(l->name); atomic_store(&out_save_req, 1); if (notify) notify(); }
         if (q[0]) fprintf(stderr, "a2dp: %012llx: no name (0x%02x)\n", (unsigned long long)a, q[0]);
-        else log_private("a2dp: %012llx is \"%s\"", (unsigned long long)a, l->name);
+        else LOGT_PRIVATE(LOG_BLUETOOTH, "a2dp: %012llx is \"%s\"", (unsigned long long)a, l->name);
         l->named = 1;
         maybe_tell(l);
         return 1; }
@@ -1658,6 +2158,7 @@ int a2dp_event(const unsigned char *e, size_t n)
     case EV_ENC_CHANGE:                                     /* status, handle, on */
         if (qn < 4 || !(l = link_by(u16(q + 1) & 0x0fff))) return 0;
         l->enc = !q[0] && q[3];
+        if (l->enc && l->paged && !l->opened) { l->opened = 1; l->open_at = ms() + SRC_T(SRC_OPEN_MS); }
         if (q[0] || l->enc) pending_resolve(l, l->enc);
         return 1;
     case EV_KEY_REFRESH:
@@ -1671,6 +2172,7 @@ int a2dp_upkeep(void)
     avrcp_upkeep();
     if (hfp_upkeep() < 0 || class_eir() < 0) return -1;
     if (out_upkeep() < 0) return -1;
+    if (src_upkeep(ms()) < 0) return -1;
     for (int i = 0; i < npend; i++) {
         int st = hci_cmd(pend[i].op, pend[i].p, pend[i].n);
         if (st < 0) { npend = 0; return -1; }
@@ -1705,7 +2207,7 @@ int a2dp_streaming(void) { return atomic_load(&streaming) || (atomic_load(&out_l
 
 int a2dp_busy(void)
 {
-    int b = pair_until != 0 || npend > 0 || atomic_load(&out_searching) || out.paging || (out.on && out.addr) || out.l;
+    int b = pair_until != 0 || npend > 0 || atomic_load(&out_searching) || out.paging || (out.on && out.addr) || out.l || src_due();
     for (int i = 0; i < MAX_LINKS; i++) b |= links[i].used && (links[i].pend_until || links[i].avctp_at);
     return b || hfp_busy() || hfp_listed() != hf_shown;
 }
@@ -1716,7 +2218,7 @@ void a2dp_lost(void)
     for (int i = 0; i < MAX_LINKS; i++) if (links[i].used) link_gone(&links[i]);
     for (struct frag *f = fhead, *n; f; f = n) { n = f->next; free(f); }
     fhead = NULL; ftail = &fhead; npend = 0; scan_mode = -1;
-    out.paging = 0; inquiring = 0;
+    out.paging = 0; inquiring = 0; src_paging = 0; snk_reset();
 }
 
 /* Class of device and extended inquiry response, as the phone call feature has it now (hf_shown: what was sent, -1
@@ -1724,36 +2226,49 @@ void a2dp_lost(void)
  * (and Hands-Free) UUIDs, so phones show what it is before they connect */
 static int class_eir(void)
 {
+    static char shown[233];                         /* controller thread; hf_shown is reset on setup */
+    char name[249];
+    web_bluetooth_name(name, sizeof name);
+    size_t nl = strlen(name);
+    if (nl > 232) {
+        nl = 232;
+        while (((unsigned char)name[nl] & 0xc0) == 0x80) nl--;
+        name[nl] = 0;
+    }
     int hf = hfp_listed();
-    if (hf == hf_shown) return 0;
-    const char *name = core_name; size_t nl = strlen(name) < 232 ? strlen(name) : 232;
+    if (hf == hf_shown && !strcmp(name, shown)) return 0;
+    if (hf_shown < 0 || strcmp(name, shown)) {
+        unsigned char local[248] = {0};
+        memcpy(local, name, nl);
+        if (hci_cmd(OP_LOCAL_NAME, local, sizeof local) < 0) return -1;
+    }
     unsigned char cod[3] = { 0x14, 0x04, 0x24 | (hf ? 0x40 : 0) }, b[241];
     if (hci_cmd(OP_CLASS, cod, 3) < 0) return -1;
     memset(b, 0, sizeof b); b[1] = nl + 1; b[2] = 0x09; memcpy(b + 3, name, nl);
     { unsigned char *u = b + 3 + nl; u[0] = hf ? 5 : 3; u[1] = 0x03; u[2] = 0x0b; u[3] = 0x11; if (hf) { u[4] = 0x1e; u[5] = 0x11; } }
     b[0] = 0;                                               /* FEC not required */
     if (hci_cmd(OP_EIR, b, 241) < 0) return -1;
+    memcpy(shown, name, nl + 1);
     hf_shown = hf;
     return 0;
 }
 
 int a2dp_setup(void)
 {
-    unsigned char b[248]; const char *name = core_name; size_t nl = strlen(name) < 232 ? strlen(name) : 232;
     a2dp_lost();
     if (hci_cmd(OP_READ_BUFFER, NULL, 0) == 0) { const unsigned char *r = hci_ret(); acl_len = u16(r); acl_num = u16(r + 3); }
     if (acl_len < 27) acl_len = 27;
     if (acl_len > 1021) acl_len = 1021;
     if (!acl_num) acl_num = 1;
     credits = acl_num;
-    memset(b, 0, sizeof b); memcpy(b, name, nl);
-    if (hci_cmd(OP_LOCAL_NAME, b, 248) < 0) return -1;
     { unsigned char one = 1, two = 2, pol[2] = { 0x05, 0x00 };   /* link policy: role switch, sniff */
       if (hci_cmd(OP_SSP_MODE, &one, 1) < 0 || hci_cmd(OP_INQUIRY_MODE, &two, 1) < 0 ||
           hci_cmd(OP_LINK_POLICY, pol, 2) < 0) return -1; }
     hf_shown = -1;
     if (class_eir() < 0 || sco_chip_setup() < 0) return -1;
-    fprintf(stderr, "a2dp: ready as \"%s\", ACL %u x %u\n", name, acl_num, acl_len);
+    src_wake(SRC_START_MS);                             /* the sources the Echo had: a restart, a controller reset */
+    char name[249]; web_bluetooth_name(name, sizeof name);
+    log_private("a2dp: ready as \"%s\", ACL %u x %u", name, acl_num, acl_len);      /* (the owner's note, bluetooth_note_name) */
     return 0;
 }
 
@@ -1770,10 +2285,25 @@ void a2dp_later(unsigned op, const void *par, unsigned n) { later(op, par, n); }
 unsigned a2dp_link_handle(int link) { return link >= 0 && link < MAX_LINKS && links[link].used ? (unsigned)links[link].handle : 0; }
 const char *a2dp_link_name(int link) { return link >= 0 && link < MAX_LINKS && links[link].used ? links[link].name : ""; }
 unsigned a2dp_link_cod(int link) { return link >= 0 && link < MAX_LINKS && links[link].used ? links[link].cod : 0; }
+void a2dp_source_hf(int link) { if (link >= 0 && link < MAX_LINKS && links[link].used) src_seen(&links[link], 0, 1); }
+void a2dp_rfcomm_close(int link)
+{
+    if (link < 0 || link >= MAX_LINKS || !links[link].used) return;
+    for (int i = 0; i < MAX_CHANS; i++) if (links[link].ch[i].used && links[link].ch[i].psm == PSM_RFCOMM && links[link].ch[i].ours) chan_close(&links[link], &links[link].ch[i]);
+}
 
 /* ---------------------------------------------------------------- API */
 
 void a2dp_pair(int on) { atomic_store(&pair_req, on != 0); hci_poke(); }
+void a2dp_name_changed(void) { hci_poke(); }            /* a2dp_upkeep's class_eir compares the name */
+int a2dp_reconnect(int set)
+{
+    if (set >= 0 && atomic_exchange(&reconnect, set != 0) != (set != 0)) {
+        if (set) atomic_store(&src_wake_req, 1);    /* on again: the wanted ones paged from now */
+        hci_poke();
+    }
+    return atomic_load(&reconnect);
+}
 void a2dp_volume_changed(int percent) { atomic_store(&echo_volume, percent); atomic_store(&vol_dirty, 1); hci_poke(); }
 void a2dp_speaker_volume(int percent) { if (atomic_exchange(&out_volume, percent) != percent) hci_poke(); }
 
@@ -1806,7 +2336,7 @@ void a2dp_pause(void)
     if (!atomic_load(&streaming)) return;
     atomic_store(&button_paused_at, 0);
     if (atomic_load(&avrcp_links)) { atomic_store(&key_req, KEY_PAUSE); hci_poke(); return; }
-    if (!atomic_exchange(&yielded, 1)) fprintf(stderr, "a2dp: no remote control: silent while the other source plays\n");
+    if (!atomic_exchange(&yielded, 1)) LOGT(LOG_MUSIC, "a2dp: no remote control: silent while the other source plays\n");
 }
 
 /* "<wake word>, stop": pause as the button does (the button resumes it); without AVRCP, play nothing until the
@@ -1816,11 +2346,11 @@ int a2dp_stop(void)
     if (!atomic_load(&streaming) || atomic_load(&yielded)) return 0;
     if (atomic_load(&avrcp_links)) { atomic_store(&button_paused_at, ms()); atomic_store(&key_req, KEY_PAUSE); hci_poke(); }
     else atomic_store(&yielded, 1);
-    fprintf(stderr, "a2dp: told to stop: %s\n", atomic_load(&avrcp_links) ? "paused" : "no remote control, silent");
+    LOGT(LOG_MUSIC, "a2dp: told to stop: %s\n", atomic_load(&avrcp_links) ? "paused" : "no remote control, silent");
     return 1;
 }
 
-void a2dp_unyield(void) { if (atomic_exchange(&yielded, 0)) fprintf(stderr, "a2dp: audible again\n"); }
+void a2dp_unyield(void) { if (atomic_exchange(&yielded, 0)) LOGT(LOG_MUSIC, "a2dp: audible again\n"); }
 
 static const struct music_source source = { "bluetooth", a2dp_pause, a2dp_stop, a2dp_button, a2dp_skip, a2dp_volume_changed, a2dp_unyield };
 void a2dp_music_join(void) { if (music_src < 0) music_src = music_register(&source); }
@@ -1854,6 +2384,8 @@ void a2dp_start(void (*changed)(void))
     started = 1;
     pthread_mutex_lock(&core_lock); atomic_store(&echo_volume, core_volume()); pthread_mutex_unlock(&core_lock);
     keys_load();
+    { const char *e = getenv("HASSMIC_RECONNECT_SCALE"); if (e && atoll(e) > 0) src_scale = atoll(e); }
+    sources_load();
     speaker_load();
     btout_start();
     for (int i = 0; i < a2dp_ncodecs && nseps < (int)(sizeof seps / sizeof *seps); i++) if (a2dp_codecs[i].usable()) seps[nseps++] = i;

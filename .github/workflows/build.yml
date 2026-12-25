@@ -203,7 +203,7 @@ jobs:
           done
           # the bundle's bytes do not depend on the key (the signature is the .sig): the release job's must be this one
           sha256sum build/${{ matrix.device }}/hassmic.bundle | cut -d' ' -f1 > build/${{ matrix.device }}.bundle-sha256
-          # the layer for firebreak of the models it roots (device.conf LAYER=1: the Echo Dot 5 and 4; scripts/overlay.py,
+          # the layer for firebreak of the models it roots (device.conf LAYER=1: the Echo Dot 5 and 4 and the Echo 4; scripts/overlay.py,
           # devices/<codename>/README.md): from this same bundle, with the release key's public half as its update key,
           # as a released bundle's layer has it
           d=${{ matrix.device }}
@@ -527,8 +527,8 @@ jobs:
               fi
           done
           rm -f secrets/release.key
-          # three files per model, and the firebreak layer of each model that has one (cannoli and brownie: two)
-          [ "$layers" -ge 2 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
+          # three files per model, and the firebreak layer of each model that has one (cannoli, brownie and laser: three)
+          [ "$layers" -ge 3 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
               { echo "::error::a bundle, or a firebreak layer, is missing"; ls -l dist; exit 1; }
           ls -l dist
       # A beta only when the Echos get something new: a commit that changes only CI, tests or the docs builds bundles
@@ -565,8 +565,9 @@ jobs:
               git log --no-merges --format='- %s' ${prev:+$prev..}HEAD | head -40
               echo
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
-              echo "Echo Dot 5th gen rooted with firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
-              echo "Echo Dot 4th gen rooted with firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
+              echo "Echo Dot 5th gen rooted with gamer-firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
+              echo "Echo Dot 4th gen rooted with gamer-firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
+              echo "Echo 4th gen rooted with gamer-firebreak (the port runs on one Echo 4: installed from a baked image, and on 2026-12-17 rooted again with this layer, from which the port ran and reached Home Assistant; voice not yet tried from the layer): hassmic-laser-overlay.zip, for \`firebreak unlock --device laser --overlay\` (devices/laser/README.md)."
           } > notes.md
           cat notes.md; ls -l dist
       - name: Publish

@@ -3501,13 +3501,13 @@ int ps_mww_own(void)
                   if (!eq) continue;
                   *eq = 0;
                   if (ps_item_field_of(sp, "models", line) && ps_item_field_staged(sp, "models", e->d_name, line, eq + 1, fe, sizeof fe))
-                      log_private("plugins: microwakeword: model %s: its %s from state/mww left out: %s", e->d_name, line, fe);
+                      log_private("plugins: microwakeword: model %s: its %-s from state/mww left out: %s", e->d_name, line, fe);
               }
               if (f) fclose(f); }
             if (!bad && ps_item_keep(sp, "models", e->d_name, err, sizeof err)) bad = 1;
             if (bad) {
                 ps_item_drop(sp, "models", e->d_name);
-                log_private("plugins: microwakeword: its model %s could not be copied out of state/mww into its own list (%s)%s", e->d_name, err[0] ? err : "cannot read it",
+                log_private("plugins: microwakeword: its model %s could not be copied out of state/mww into its own list (%s)%-s", e->d_name, err[0] ? err : "cannot read it",
                         bad > 0 ? ": tried again at the next start" : "");
                 if (bad > 0) { failed = 1; continue; }
             } else n++;

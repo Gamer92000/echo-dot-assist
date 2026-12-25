@@ -38,10 +38,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 const char *logread_path(void) { const char *e = getenv("HASSMIC_LOG"); return e ? e : "/data/local/hassmic/boot.log"; }
@@ -58,25 +61,151 @@ void logread_redact(char *t, size_t n)
 
 /* ---------------------------------------------------------------- marked lines (logread.h) */
 
-void log_marked(const char *mark, const char *fmt, va_list ap)
+/* ---------------------------------------------------------------- topics and words (logread.h, issue #363) */
+
+_Atomic unsigned log_topics_mask;
+static _Atomic int words_on, forced;
+
+/* before main(): a test's environment holds from the first line on, settings_load comes later */
+__attribute__((constructor)) static void topics_env(void)
+{
+    const char *e = getenv("HASSMIC_LOG_TOPICS");
+    if (e && !strcmp(e, "all")) { atomic_store(&forced, 1); atomic_store(&log_topics_mask, (1u << LOG_TOPICS) - 1); atomic_store(&words_on, 1); }
+}
+int log_topics_forced(void) { return atomic_load(&forced); }
+void log_topic_set(enum log_topic t, int on)
+{
+    if (atomic_load(&forced) || (unsigned)t >= LOG_TOPICS) return;
+    if (on) atomic_fetch_or(&log_topics_mask, 1u << t); else atomic_fetch_and(&log_topics_mask, ~(1u << t));
+}
+void log_words_set(int on) { if (!atomic_load(&forced)) atomic_store(&words_on, !!on); }
+int log_words_on(void) { return atomic_load(&words_on); }
+
+/* Words off (logread.h): LINE (LEN bytes, as FMT and AP made it) written again into LINE with every string argument
+ * (%s) as its length, "(17 characters, not logged)": what was said, a name, an address are strings; the words of the
+ * line (an error's "cannot resolve", a port, a count) are the format's own and stay.  But for what names the line:
+ * strings within its head, the text up to the first ": " in its first 48 bytes ("plugin <id>: ", "timer started: "),
+ * are kept, and only those the format puts before its own first ": " (a value's ": " makes no head); and "%-s" (a
+ * '-' with no width, which printf ignores) marks a string of hassmic's own words, kept wherever it is.  Returns the new length, at most CAP.  Formats are hassmic's own: printf's conversions, each formatted
+ * alone through snprintf with its own argument */
+static size_t blanked(char *line, size_t cap, size_t len, const char *fmt, va_list ap)
+{
+    char out[LOG_MARKED_MAX + 1], spec[32], tmp[LOG_MARKED_MAX + 1]; size_t o = 0, ro = 0, head = 0;
+    const char *fhead = fmt;                            /* the format's own ": ", never one inside a value */
+    if (len > cap) len = cap;
+    for (const char *f = fmt; *f; f++) {
+        if (*f == '%') { if (f[1] == '%') { f++; continue; } while (f[1] && strchr("-+ #0'*.0123456789hlLqjzt", f[1])) f++; if (f[1]) f++; continue; }
+        if (f[0] == ':' && f[1] == ' ') { fhead = f; break; }
+    }
+    for (size_t i = 0; i + 1 < len && i < 48; i++) if (line[i] == ':' && line[i + 1] == ' ') { head = i + 2; break; }
+#define PUT(t, l) do { size_t l_ = (l); if (o + l_ > cap) l_ = cap - o; memcpy(out + o, (t), l_); o += l_; } while (0)
+    for (const char *f = fmt; *f && o < cap; ) {
+        if (*f != '%') { const char *e = strchr(f, '%'); size_t l = e ? (size_t)(e - f) : strlen(f); PUT(f, l); ro += l; f += l; continue; }
+        if (f[1] == '%') { PUT("%", 1); ro++; f += 2; continue; }
+        const char *st = f++; int w = 0, pr = -1, star_w = 0, star_p = 0, lng = 0, minus = 0, width = 0; char c;
+        while (*f && strchr("-+ #0'", *f)) minus |= *f++ == '-';
+        if (*f == '*') { star_w = 1; w = va_arg(ap, int); f++; } else while (*f >= '0' && *f <= '9') { f++; width = 1; }
+        if (*f == '.') { f++; if (*f == '*') { star_p = 1; pr = va_arg(ap, int); f++; } else { pr = 0; while (*f >= '0' && *f <= '9') pr = pr * 10 + (*f++ - '0'); } }
+        /* the argument's size: 'l' long, 'L' long long ("ll", "q"), 'z' size_t, 't' ptrdiff_t, 'j' intmax_t (32 bits
+         * or 64 on the Echo's ARM: each read as what it is), 'D' long double, 0 int/double */
+        while (*f && strchr("hlLqjzt", *f)) { lng = *f == 'l' ? (lng == 'l' ? 'L' : 'l') : *f == 'q' ? 'L' : *f == 'L' ? 'D' : *f == 'h' ? lng : *f; f++; }
+        if (!(c = *f)) break;
+        f++;
+        size_t sl = (size_t)(f - st) < sizeof spec ? (size_t)(f - st) : sizeof spec - 1;
+        memcpy(spec, st, sl); spec[sl] = 0;
+        int t = -1;
+        /* (each conversion alone: the stars' values handed on in front of the value, as the spec asks for them) */
+#define FMT1(v) (star_w && star_p ? snprintf(tmp, sizeof tmp, spec, w, pr, v) : star_w ? snprintf(tmp, sizeof tmp, spec, w, v) \
+                 : star_p ? snprintf(tmp, sizeof tmp, spec, pr, v) : snprintf(tmp, sizeof tmp, spec, v))
+        switch (c) {
+        case 'd': case 'i':
+            t = lng == 'L' ? FMT1(va_arg(ap, long long)) : lng == 'l' ? FMT1(va_arg(ap, long)) : lng == 'z' ? FMT1(va_arg(ap, ssize_t))
+              : lng == 't' ? FMT1(va_arg(ap, ptrdiff_t)) : lng == 'j' ? FMT1(va_arg(ap, intmax_t)) : FMT1(va_arg(ap, int)); break;
+        case 'u': case 'x': case 'X': case 'o':
+            t = lng == 'L' ? FMT1(va_arg(ap, unsigned long long)) : lng == 'l' ? FMT1(va_arg(ap, unsigned long)) : lng == 'z' ? FMT1(va_arg(ap, size_t))
+              : lng == 't' ? FMT1(va_arg(ap, ptrdiff_t)) : lng == 'j' ? FMT1(va_arg(ap, uintmax_t)) : FMT1(va_arg(ap, unsigned)); break;
+        case 'c': t = FMT1(va_arg(ap, int)); break;
+        case 'f': case 'F': case 'g': case 'G': case 'e': case 'E': case 'a': case 'A':
+            t = lng == 'D' ? FMT1(va_arg(ap, long double)) : FMT1(va_arg(ap, double)); break;
+        case 'p': t = FMT1(va_arg(ap, void *)); break;
+        case 's': {
+            const char *v = va_arg(ap, const char *);
+            t = FMT1(v ? v : "(null)");
+            if (t < 0) break;
+            size_t tl = (size_t)t < sizeof tmp - 1 ? (size_t)t : sizeof tmp - 1;
+            if (minus && !width && !star_w) break;      /* "%-s": hassmic's own words (logread.h), kept */
+            if (tl && (st >= fhead || ro + (size_t)t > head)) { /* not (all of it) within the head: its length only (empty: nothing to hide) */
+                size_t chars = 0;                       /* characters, not bytes, of the value itself (tmp may be cut) */
+                for (const char *q = v ? v : "(null)"; (pr < 0 || q - (v ? v : "(null)") < pr) && *q; q++) chars += ((unsigned char)*q & 0xC0) != 0x80;
+                if (!chars) break;                      /* (only padding: nothing to hide) */
+                ro += (size_t)t;
+                t = snprintf(tmp, sizeof tmp, chars == 1 ? "(%zu character, not logged)" : "(%zu characters, not logged)", chars);
+                PUT(tmp, (size_t)t); continue;
+            }
+            break;
+        }
+        default: t = -1; break;                         /* none of hassmic's: the rest of the line left out */
+        }
+        if (t < 0) break;
+        size_t tl = (size_t)t < sizeof tmp - 1 ? (size_t)t : sizeof tmp - 1;
+        PUT(tmp, tl); ro += (size_t)t;
+#undef FMT1
+    }
+#undef PUT
+    if (o == cap) {                                     /* cut: not inside a character */
+        size_t q = o;
+        while (q > 0 && ((unsigned char)out[q - 1] & 0xC0) == 0x80) q--;
+        if (q > 0 && (unsigned char)out[q - 1] >= 0xC0) {
+            unsigned char lead = (unsigned char)out[q - 1]; size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+            if (o - (q - 1) < need) o = q - 1;
+        }
+    } else if (o && out[o - 1] == '\n') o--;           /* (a caller's own line end) */
+    memcpy(line, out, o);
+    return o;
+}
+
+static void marked(const char *mark, int whole, const char *fmt, va_list ap)
 {
     /* LOG_MARKED_MAX bytes of line at most, and one more formatted: the first byte the cut leaves out, which says
      * whether the cut is inside a character (vsnprintf's NUL stood there, and it never backed off: Q5 of a review,
      * 2026-11-21); then the line end and the NUL */
     char b[LOG_MARKED_MAX + 3]; size_t m = mark ? strlen(mark) : 0, n; int k; ssize_t w;
     memcpy(b, mark ? mark : "", m);
-    if ((k = vsnprintf(b + m, LOG_MARKED_MAX + 2 - m, fmt, ap)) < 0) return;
+    va_list ap2; va_copy(ap2, ap);
+    if ((k = vsnprintf(b + m, LOG_MARKED_MAX + 2 - m, fmt, ap)) < 0) { va_end(ap2); return; }
     n = m + (size_t)k;
     if (n > LOG_MARKED_MAX) {
         n = LOG_MARKED_MAX;
         while (n > m && ((unsigned char)b[n] & 0xC0) == 0x80) n--;        /* cut: not inside a character */
     } else if (n > m && b[n - 1] == '\n') n--;              /* (a caller's own line end) */
+    if (!whole && mark && !strcmp(mark, LOG_PRIVATE_MARK) && !atomic_load(&words_on)) n = m + blanked(b + m, LOG_MARKED_MAX - m, (size_t)k, fmt, ap2);
     /* every control character a space: a line break in a value made a second line, and that line had no mark */
     for (size_t i = m; i < n; i++) if ((unsigned char)b[i] < 0x20 || b[i] == 0x7f) b[i] = ' ';
     b[n++] = '\n';
     while ((w = write(2, b, n)) < 0 && errno == EINTR) ;      /* one write: whole, or (a full pipe) not at all */
+    va_end(ap2);
 }
 
+static int name_char(char c) { return isalnum((unsigned char)c) || c == '.' || c == '-' || c == '_' || (unsigned char)c >= 0x80; }
+const char *log_unnamed(char *buf, size_t cap, const char *text, const char *name)
+{
+    size_t o = 0, nl = name ? strlen(name) : 0;
+    if (!cap) return "";
+    if (!nl || atomic_load(&words_on)) { snprintf(buf, cap, "%s", text); return buf; }
+    for (const char *t = text; *t && o + 1 < cap; ) {
+        /* whole only: "ma" is no name inside "malformed" */
+        if (!strncmp(t, name, nl) && (t == text || !name_char(t[-1]) || !name_char(name[0])) && (!name_char(t[nl]) || !name_char(name[nl - 1]))) {
+            static const char ph[] = "(the name)";     /* whole or not at all: a cut "(the n" could pass for the name */
+            if (o + sizeof ph > cap) break;
+            memcpy(buf + o, ph, sizeof ph - 1); o += sizeof ph - 1; t += nl;
+        } else buf[o++] = *t++;
+    }
+    buf[o] = 0;
+    return buf;
+}
+
+void log_marked(const char *mark, const char *fmt, va_list ap) { marked(mark, 0, fmt, ap); }
+void log_marked_whole(const char *mark, const char *fmt, ...) { va_list ap; va_start(ap, fmt); marked(mark, 1, fmt, ap); va_end(ap); }
 void log_private(const char *fmt, ...) { va_list ap; va_start(ap, fmt); log_marked(LOG_PRIVATE_MARK, fmt, ap); va_end(ap); }
 void log_sealed(const char *fmt, ...) { va_list ap; va_start(ap, fmt); log_marked(LOG_SEALED_MARK, fmt, ap); va_end(ap); }
 void log_marked_f(const char *mark, const char *fmt, ...) { va_list ap; va_start(ap, fmt); log_marked(mark, fmt, ap); va_end(ap); }

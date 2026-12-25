@@ -250,7 +250,7 @@ int wifi_join(const uint8_t *ssid, size_t n, const char *pass, unsigned *id, int
     pthread_mutex_unlock(&mu);
     crypto_wipe(line, sizeof line); crypto_wipe(ph, sizeof ph);
     jesc(name, sizeof name, ssid, n);
-    if (!r) log_private("wifi: asked root to switch to \"%s\" (%s)", name, pl ? "with a password" : "open");
+    if (!r) log_private("wifi: asked root to switch to \"%s\" (%-s)", name, pl ? "with a password" : "open");
     return r;
 }
 

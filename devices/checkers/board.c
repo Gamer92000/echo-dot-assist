@@ -107,4 +107,5 @@ const struct board board = {
      * timestamp lay 160.2..163.2 ms behind the slots from stream to stream.  Timed by the slots alone the same station
      * found runs 7.7 ms apart (2026-12-02).  70 - 32.5, so 38 */
     .music_latency_ms = 38,
+    .music_ts_trusted = 1,          /* the latency station measured it timed by AudioTrack's timestamp */
 };
