@@ -2,6 +2,19 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Echo Pop: the port runs on one unit
+
+- **The Echo Pop (2023, `churro`, AEOCO/C2H4R9) has a port and it runs on one unit**: gamer-firebreak's
+  `unlock --device churro --overlay hassmic-churro-overlay.zip` rooted one churro on Fire OS 6.5.7.5 (8349, slot
+  A), with a Dot 5 TWRP repacked for churro in slot B, the layer mounted on `/system`, hassmic starting at boot from
+  `/system/hassmic` in `u:r:hassmic:s0` with SELinux Enforcing, its self test passing, and a real capture dump
+  working (16 kHz mono s16le) ([its page](devices/churro/README.md)). The port is the Echo Dot 5's platform with a
+  5-LED ring and TAS5805m as the primary amplifier (MAX98396 alternate), and the layer
+  `hassmic-churro-overlay.zip` is published in every release. **Home Assistant is not connected yet** and a voice
+  turn has not been tried; `stock` and the other five builds have not run yet, and there is no guided setup. The
+  volume curve and the music delay are the Dot 5's, on the same audio path, until measured on a churro; the light
+  sensor, speaker gain and calls are unconfirmed.
+
 ## 2026-12-24 — Echo Pop: a profile that builds, worked out from its firmware
 
 - **The Echo Pop (2023, `churro`, AEOCO/C2H4R9) has a profile and it builds** (`STUBS=1`), worked out from its

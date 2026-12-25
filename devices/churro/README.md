@@ -2,8 +2,10 @@
 
 Model AEOCO (also C2H4R9), MediaTek MT8519, Fire OS 6.5.7.5 (`NS6575`/8349), `ro.product.device` = `churro`
 (`ro.product.model` `AEOCO`, `ro.build.fingerprint` `Amazon/churro/churro:6.0/NS6575/8349N:user/amz-p,release-keys`).
-**This port is built from the firmware only; no churro has run it yet.** The pinned firmware is
-`update-kindle-churro-NS6575_user_8349_0013323246980.bin` (sha256
+**This port runs on a churro**: on 2026-12-25 one unit (Fire OS 6.5.7.5, build 8349, slot A) was unlocked and
+rooted with gamer-firebreak's `unlock --device churro --overlay hassmic-churro-overlay.zip`, and the port came up
+from the layer, started at boot in `u:r:hassmic:s0` with SELinux Enforcing, passed its self test and captured
+audio. The pinned firmware is `update-kindle-churro-NS6575_user_8349_0013323246980.bin` (sha256
 `46ea04f79755d3745f1d93863847d6f70ac5b96905e867a2d1362873e52a389e`, `device.conf`), unpacked under
 `firmware/churro/` (git-ignored, never in the repository).
 
@@ -34,13 +36,16 @@ Model AEOCO (also C2H4R9), MediaTek MT8519, Fire OS 6.5.7.5 (`NS6575`/8349), `ro
 
 ## Read this first
 
-- **No flash has been written on a churro yet.** Read-only checks on one unit (2026-12-24) went as far as the RAM
-  access loader: BL2 accepted it, and its fastboot answers `product: churro`, `version: 0.4`,
-  `version-bootloader: U-Boot 2019.04-tfffffff`, `secure: yes`, `fastboot_locked: yes`, `current-slot: _a`,
-  `oem is_ubi: yes`. But `bootimage_size` is not set, the newer-boot-chain symptom of
-  [techo5-dot#141](https://github.com/HuskerMinion/techo5-dot/issues/141): the access loader's `s1` step leaves
-  `fastboot.bootimage_size` empty, so the TECHO5 installer would stop before writing. The unit was power-cycled back
-  to stock Fire OS. A rooted/adb route or an unlocked fastboot is needed to go further.
+- **The route writes slot A and uses a repacked Dot 5 TWRP in slot B.** On 2026-12-25 gamer-firebreak's
+  `unlock --device churro --overlay hassmic-churro-overlay.zip` backed up slot A, slot B and misc, wrote a rooted
+  `system_a` with the layer, stock `boot_a` and rooted `uboot_a`, then rebooted into slot A. TWRP is the Dot 5's,
+  repacked with churro's USB init and fitted under U-Boot's boot read limit (`BOOT_READ=0xC1C000`); the loaders
+  `access`, `select-a`, `recovery-b` and `root-a` are churro's own, built from its stock U-Boot, and start in RAM.
+  The stock U-Boot's `bootimage_size` is `0xc1c000`, so the repacked TWRP had to fit under that read limit.
+  The older-boot-chain symptom of [techo5-dot#141](https://github.com/HuskerMinion/techo5-dot/issues/141) is why
+  TECHO5's installer stops before writing; firebreak's `access` loader answers its RAM fastboot (`product: churro`,
+  `version: 0.4`, `version-bootloader: U-Boot 2019.04-tfffffff`, `secure: yes`, `fastboot_locked: yes`,
+  `current-slot: _a`, `oem is_ubi: yes`) and its route does not rely on TECHO5's installer.
 - **The older the Echo's firmware, the likelier an unlock works.** Never let the Echo update: do not set it up with
   the Alexa app, and keep it off Wi-Fi until any install is done (an update would also move it off build 8349, which
   everything here is pinned against).
@@ -49,7 +54,7 @@ Model AEOCO (also C2H4R9), MediaTek MT8519, Fire OS 6.5.7.5 (`NS6575`/8349), `ro
 
 ## What the port runs
 
-Read from the firmware, before any churro has run it:
+Read from the firmware and seen on one unit:
 
 - Stock kernel (5.4.86), Amazon's mixer, Pryon wake word engine (`/system/local/models/keyword/en-US/ALEXA/pryon.manifest`)
   and DSP firmware. `INSTALL=cannoli-ubi`: `/system` gets the Dot 5's writable OverlayFS on `/data`, mounted early
@@ -59,9 +64,9 @@ Read from the firmware, before any churro has run it:
   (micHfp; `AFE.cfg` has the "Voice" path).
 - The light ring live through the LED shim (`LEDSHIM := 1`), ACS animations, 5 pixels.
 - Wi-Fi motion: `hassmic_rcpi4m.ko` built against cannoli's kernel config and CRCs.
-- Open, on a unit: everything hardware (buttons, mute, ring, light sensor, Wi-Fi motion, calls, Bluetooth audio);
-  the volume curve and music latency (cannoli's stand in); the speaker gain's ceiling; the install route (newer
-  boot chain above); `stock` and the other five builds (6562, 8149, 8338, 8344, 8888).
+- Open, on a unit: Home Assistant connection and a voice turn; the buttons, mute, ring, light sensor, Wi-Fi motion,
+  calls and Bluetooth audio; the volume curve and music latency (cannoli's stand in); the speaker gain's ceiling;
+  `stock` and the other five builds (6562, 8149, 8338, 8344, 8888).
 
 ## What was checked from the firmware
 
@@ -80,6 +85,8 @@ Read from the firmware, before any churro has run it:
 TECHO5 (HuskerMinion/techo5-dot, `docs/install-churro.md`) is the reference for the BL2 window (`0e8d:2000`,
 CDC ACM serial, handshake `a0`→`5f`, then `0a`/`50`/`05` echo-xor) and its RAM `access` loader, built from stock
 `uboot.img` + `brhgptlk_0.img` + the echo64 EL3 stub (marker `U-Boot 2019.04-tfffffff`). Factory-2023 units accept
-it; units updated by Fire OS have the newer boot chain and stop before writing (`techo5-dot#141`). The pinned
+it; units updated by Fire OS have the newer boot chain and stop before writing (`techo5-dot#141`). gamer-firebreak's
+churro route (`firebreak/devices/churro.py`) builds on that window with its own loaders, the repacked Dot 5 TWRP in
+slot B and the layer in `system_a`. The pinned
 firmware is `update-kindle-churro-NS6575_user_8349_0013323246980.bin`; unpacked, it sits under `firmware/churro/`
 (git-ignored, never in the repository): `devices/README.md` and the Dot 5's page say how.
