@@ -3985,13 +3985,14 @@ static int vol_split;                        /* under lock */
  * bottom half and 20 in the top, and its 31 indices take 3 or 4 of our points each, so a slider moved by a point
  * often does nothing (45, 46 and 47 all play index 14); the Dot 2's gains 1 dB from 60 to 70 and 10 from 90 to 100
  * (volcurve.c).  On, each point is the same number of dB (EVEN_FLOOR_DB at 1 up to 0 dB at 100: 5 dB a press of the
- * keys; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve at least that loud
- * (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at most the gap
- * between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these Echos: their
- * outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning 16-bit audio down
- * before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So MainVolume is not the
- * volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker with absolute volume sets
- * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
+ * keys at their default step; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve
+ * at least that loud (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at
+ * most the gap between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these
+ * Echos: their outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning
+ * 16-bit audio down before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So
+ * MainVolume is not the volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker
+ * with absolute volume sets its own loudness from the number, as before.  On by default; off gives stock's curve
+ * back. */
 static int vol_even = 1;                     /* under lock; on by default */
 #define EVEN_FLOOR_DB (-50.0f)
 static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 } };   /* under lock */
@@ -4176,7 +4177,7 @@ void core_speaker_volume(int pct)
     if (vol_split && loudest() != pct) LOGT(LOG_MUSIC, "volume: the speaker back at %d, the loudest\n", loudest());
 }
 
-/* What a press of a volume button moves (setting volume_button_step): 10 points as stock, from the nearest multiple of
+/* What a press of a volume button moves (setting volume_button_step): 10 points by default, from the nearest multiple of
  * the step, so that a volume set elsewhere is back on the round numbers after one press.  core_lock held */
 static int vol_step = 10;
 
