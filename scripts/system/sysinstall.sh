@@ -1,5 +1,6 @@
 #!/system/bin/sh
-# Writes hassmic onto the system partition from the running OS, as root: no TWRP.  boot-root turned dm-verity off, so
+# Writes hassmic onto the system partition from the running OS, as root: no TWRP; Cheesecake uses this only for its
+# data-backed ring-resource updates.  boot-root turned dm-verity off, so
 # the partition only has to be remounted writable (otatool remount: toybox mount cannot, /dev/root does not exist).
 #   sysinstall.sh install SRC      what scripts/install-system.sh puts there: SRC holds the files of /system/hassmic, plus
 #                                  hassmic.rc and optionally sepolicy (the patched policy: /sepolicy, or device.conf's
@@ -29,6 +30,9 @@ H=/system/hassmic
 RC=/system/etc/init/hassmic.rc
 LR=/system/etc/led-resources
 LSTOCK=/system/etc/layer_config_common.json.pre-hassmic
+ETC=/system/etc
+LEDSTORE=/system
+ROOM_NAME="system partition"
 # Binary animations (the Echo Dot 5, ring.c "ACS"): ours are "<index>.hassmic_<name>.animation_bin", and the index files
 # are rewritten with them; stock's are kept as /system/etc/<file>.pre-hassmic, as the layer config is
 ACSIDX="acs_animation_list.txt acs_animation_count.txt acs_animation_name_list.txt acs_auto_stop_conf.txt layer_config_common.txt"
@@ -38,6 +42,19 @@ say() { echo "sysinstall $MODE: $*"; }
 case "$MODE" in install|factory|uninstall|leds) ;; *) say "usage: sysinstall.sh install|factory|uninstall|leds SRC [DIR]"; exit 2;; esac
 [ -x "$SRC/otatool" ] || { say "no $SRC/otatool"; exit 1; }
 [ "$(id -u)" = 0 ] || { say "needs root"; exit 1; }
+conf_get() { c=$SRC/device.conf; [ -f "$c" ] || c=$H/device.conf; [ -f "$c" ] && (. "$c"; eval "echo \"\${$1}\""); }
+INSTALL_METHOD=$(conf_get INSTALL)
+case "$INSTALL_METHOD" in cheesecake-ubi)
+    [ "$MODE" = leds ] || { say "Cheesecake factory updates use boot.sh's data-backed promotion; this script never writes its read-only SquashFS"; exit 1; }
+    LEDSTORE=/data/local/hassmic/leds
+    ROOM_NAME="ring store"
+    ETC=$LEDSTORE/etc
+    LR=$ETC/led-resources
+    LSTOCK=$ETC/layer_config_common.json.pre-hassmic
+    [ -d "$LR" ] && awk '$2 == "/system/etc/led-resources" { found = 1 } END { exit !found }' /proc/mounts ||
+        { say "persistent ring resources are not mounted; nothing written"; exit 1; }
+    ;;
+esac
 
 if [ "$MODE" = leds ]; then
     L=$3
@@ -46,16 +63,16 @@ if [ "$MODE" = leds ]; then
     ACS=; [ -f "$L/acs_animation_list.txt" ] && ACS=1
     for f in $ACSIDX; do
         [ -z "$ACS" ] || [ -s "$L/$f" ] || { say "no $f in $L, nothing written"; exit 1; }
-        [ -z "$ACS" ] || [ -f /system/etc/$f.pre-hassmic ] || ! grep -q hassmic_ $LR/$f || { say "stock's $f is gone, nothing written"; exit 1; }
+        [ -z "$ACS" ] || [ -f "$ETC/$f.pre-hassmic" ] || ! grep -q hassmic_ "$LR/$f" || { say "stock's $f is gone, nothing written"; exit 1; }
     done
     # Designs from the settings page make the set as large as people draw them (ring.c caps them at 3 MB): room for it
     # on the partition, counting ours it replaces, and half a megabyte to spare
     need=$(du -sk "$L" | { read -r k _; echo "$k"; })
-    have=$(df -k /system | { read -r _; read -r _ _ _ a _; echo "$a"; })
+    have=$(df -k "$LEDSTORE" | { read -r _; read -r _ _ _ a _; echo "$a"; })
     mine=$(du -ck $(ours_in $LR) /dev/null 2>/dev/null | { t=0; while read -r k w; do [ "$w" = total ] && t=$k; done; echo $t; })
     case "$need$have$mine" in
-    *[!0-9]*|'') say "cannot tell the set's size or the system partition's room, nothing written"; exit 1;;
-    *) [ $need -lt $((have + mine - 512)) ] || { say "the system partition has room for $((have + mine - 512)) kB, the set is $need kB: nothing written"; exit 1; };;
+    *[!0-9]*|'') say "cannot tell the set's size or $ROOM_NAME room, nothing written"; exit 1;;
+    *) [ $need -lt $((have + mine - 512)) ] || { say "$ROOM_NAME has room for $((have + mine - 512)) kB, the set is $need kB: nothing written"; exit 1; };;
     esac
 elif [ "$MODE" != uninstall ]; then
     for f in boot.sh main.sh lockdown.sh device.conf hassmic runas otatool hassmic.rc; do
@@ -71,12 +88,11 @@ fi
 # The SELinux policy: /sepolicy in the system partition's root (the Dots), or the file device.conf's SEPOLICY_FILE names
 # (athena: /vendor/etc/selinux/precompiled_sepolicy, a partition of its own).  The installed device.conf serves where SRC
 # has none (uninstall); tested before it is sourced: a missing file ends the subshell with ".", the fallback never ran.
-conf_get() { c=$SRC/device.conf; [ -f "$c" ] || c=$H/device.conf; [ -f "$c" ] && (. "$c"; eval "echo \"\${$1}\""); }
 # Cannoli's root is immutable SquashFS and laser's is the ext4 image as flashed; only /system has a writable overlay.
 # Their init imports /init.hassmic.rc before that overlay exists. A factory update
 # must retain this boot contract, not install a second rc in the auto-scan path.
 KEEP_INIT=
-case "$(conf_get INSTALL)" in cannoli-ubi|laser-emmc)
+case "$INSTALL_METHOD" in cannoli-ubi|laser-emmc)
     reflash() { say "$1 (devices/$(conf_get PRODUCT)/README.md)"; }
     case "$MODE" in factory|leds) ;; *) reflash "Firmware changes on this model need a new firmware image"; exit 1;; esac
     [ "$MODE" = leds ] || cmp -s "$SRC/hassmic.rc" /init.hassmic.rc ||
@@ -91,10 +107,12 @@ PLABEL=$SYSLABEL; [ -z "$PVOL" ] || PLABEL=$(ls -dZ $POLICY 2>/dev/null | cut -d
 [ -n "$PLABEL" ] || PLABEL=$SYSLABEL
 
 # /system, not $H: otatool resolves the path it is given, and $H does not exist before the first install or after uninstall
-"$SRC/otatool" remount rw /system > /dev/null || exit 1
-[ -z "$PVOL" ] || "$SRC/otatool" remount rw $PVOL > /dev/null || { "$SRC/otatool" remount ro /system > /dev/null; exit 1; }
-trap '"$SRC/otatool" remount ro /system > /dev/null || say "partition still writable, the next boot mounts it read-only"
-      [ -z "$PVOL" ] || "$SRC/otatool" remount ro $PVOL > /dev/null || say "$PVOL still writable, the next boot mounts it read-only"' EXIT
+if [ "$INSTALL_METHOD" != cheesecake-ubi ]; then
+    "$SRC/otatool" remount rw /system > /dev/null || exit 1
+    [ -z "$PVOL" ] || "$SRC/otatool" remount rw $PVOL > /dev/null || { "$SRC/otatool" remount ro /system > /dev/null; exit 1; }
+    trap '"$SRC/otatool" remount ro /system > /dev/null || say "partition still writable, the next boot mounts it read-only"
+          [ -z "$PVOL" ] || "$SRC/otatool" remount ro $PVOL > /dev/null || say "$PVOL still writable, the next boot mounts it read-only"' EXIT
+fi
 
 # new DEST from FILE with MODE OWNER LABEL: written beside DEST as DEST.new; nothing if DEST already has that content.
 # One that fails takes the .new files staged before it along (a whole aligner set is 2.5 MB) and ends the run.
@@ -121,11 +139,11 @@ commit() {
 
 if [ "$MODE" = leds ]; then
     [ -f $LSTOCK ] || new $LSTOCK $LR/layer_config_common.json 644 0:0 $SYSLABEL       # stock's, before ours replaces it
-    for f in $ACSIDX; do [ -z "$ACS" ] || [ -f /system/etc/$f.pre-hassmic ] || new /system/etc/$f.pre-hassmic $LR/$f 644 0:0 $SYSLABEL; done
+    for f in $ACSIDX; do [ -z "$ACS" ] || [ -f "$ETC/$f.pre-hassmic" ] || new "$ETC/$f.pre-hassmic" "$LR/$f" 644 0:0 $SYSLABEL; done
     # Ours are files of their own, ~2400 of them (most are the LEDs' own, issue #57): in bulk, as one at a time takes
     # minutes, and over the old ones.  The digest goes first: a copy cut half way leaves old and new files mixed, and without a digest the next start
     # writes the whole set again (with the old one it would take the set for installed)
-    rm -f /system/etc/hassmic-leds.digest; sync
+    rm -f "$ETC/hassmic-leds.digest"; sync
     new_files=$(ours_in "$L")
     # mode and label in batches too (toybox's xargs, every model's): one chmod and one chcon a file were two processes
     # each, ~8400 for the Echo 4's 4221 files through its overlay, 228 s of a first boot (2026-11-26).  The names are
@@ -138,7 +156,7 @@ if [ "$MODE" = leds ]; then
     commit
     # files of an earlier set only once the config naming them is gone: a cut before this leaves a config whose files exist
     for f in $(ours_in $LR); do [ -e "$L/${f##*/}" ] || rm -f "$f"; done
-    staged=; new /system/etc/hassmic-leds.digest "$L/digest" 644 0:0 $SYSLABEL; commit
+    staged=; new "$ETC/hassmic-leds.digest" "$L/digest" 644 0:0 $SYSLABEL; commit
     say "light ring: $(ours_in $LR | wc -l) animations of ours"
     exit 0
 fi
@@ -181,9 +199,9 @@ if [ "$MODE" = uninstall ]; then
         staged=; new $LR/layer_config_common.json $LSTOCK 644 0:0 $SYSLABEL; commit; rm $LSTOCK
     fi
     for f in $ACSIDX; do
-        [ -f /system/etc/$f.pre-hassmic ] && { staged=; new $LR/$f /system/etc/$f.pre-hassmic 644 0:0 $SYSLABEL; commit; rm /system/etc/$f.pre-hassmic; }
+        [ -f "$ETC/$f.pre-hassmic" ] && { staged=; new "$LR/$f" "$ETC/$f.pre-hassmic" 644 0:0 $SYSLABEL; commit; rm "$ETC/$f.pre-hassmic"; }
     done
-    rm -f $LR/hassmic_*.animation $LR/*.hassmic_*.animation_bin /system/etc/hassmic-leds.digest
+    rm -f $LR/hassmic_*.animation $LR/*.hassmic_*.animation_bin "$ETC/hassmic-leds.digest"
     rm -rf $H $RC $HOMEDIR; sync
     say "hassmic removed from the system partition"
     exit 0

@@ -21,6 +21,7 @@
 // would make the exec secure and lose LD_PRELOAD, an ambient one does not.  Not with -r: a real group other than the
 // effective one makes the kernel take the exec for a set-id one, which clears the ambient set (measured on the Echo
 // Dot 4, 2026-12-08: CapAmb 0 after the exec; hassmic's PTP ports come from root's plugin launcher for that).
+// -Z! has the same context behavior but exits instead of running CMD if the context could not be set.
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -61,14 +62,14 @@ static int gid_of(const char *s, gid_t *out)
 int main(int argc, char **argv)
 {
     gid_t gids[32], real = (gid_t)-1;
-    int n = 0;
+    int n = 0, strict_ctx = 0;
     struct passwd *pw;
     char *tok;
     const char *ctx = NULL;
     uint64_t keep = 0, soft = 0;                /* -c and -C: bits of capabilities; soft: those of -C */
 
-    while (argc > 2 && (!strcmp(argv[1], "-r") || !strcmp(argv[1], "-Z") || !strcmp(argv[1], "-c") || !strcmp(argv[1], "-C"))) {
-        if (argv[1][1] == 'Z') ctx = argv[2];
+    while (argc > 2 && (!strcmp(argv[1], "-r") || !strcmp(argv[1], "-Z") || !strcmp(argv[1], "-Z!") || !strcmp(argv[1], "-c") || !strcmp(argv[1], "-C"))) {
+        if (argv[1][1] == 'Z') { ctx = argv[2]; strict_ctx = argv[1][2] == '!'; }
         else if (argv[1][1] == 'c' || argv[1][1] == 'C') {
             for (tok = strtok(argv[2], ","); tok; tok = strtok(NULL, ",")) {
                 int c = cap_of(tok);
@@ -81,7 +82,7 @@ int main(int argc, char **argv)
         argv += 2; argc -= 2;
     }
     if (argc < 4) {
-        fprintf(stderr, "usage: runas [-r GROUP] [-Z CONTEXT] [-c CAP[,CAP...]] [-C CAP[,CAP...]] USER GROUP[,GROUP...] CMD [ARGS...]\n");
+        fprintf(stderr, "usage: runas [-r GROUP] [-Z[!] CONTEXT] [-c CAP[,CAP...]] [-C CAP[,CAP...]] USER GROUP[,GROUP...] CMD [ARGS...]\n");
         return 2;
     }
     pw = getpwnam(argv[1]);
@@ -117,9 +118,16 @@ int main(int argc, char **argv)
     if (ctx) {                                  /* the process's own file: any user may write its own */
         int f = open("/proc/self/attr/current", O_WRONLY | O_CLOEXEC);
         size_t l = strlen(ctx);
-        if (f < 0 || write(f, ctx, l) != (ssize_t)l)
-            fprintf(stderr, "runas: no SELinux domain %s (%s): runs in the caller's\n", ctx, strerror(errno));
-        if (f >= 0) close(f);
+        int error = f < 0 ? errno : 0;
+        if (f >= 0) {
+            errno = 0;
+            if (write(f, ctx, l) != (ssize_t)l) error = errno ? errno : EIO;
+            close(f);
+        }
+        if (error) {
+            fprintf(stderr, "runas: no SELinux domain %s (%s): runs in the caller's\n", ctx, strerror(error));
+            if (strict_ctx) return 1;
+        }
     }
 
     execvp(argv[3], argv + 3);

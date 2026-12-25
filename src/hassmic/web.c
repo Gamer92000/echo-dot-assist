@@ -93,6 +93,8 @@
 #include <ctype.h>
 #include "mass.h"
 #include "screen.h"
+#include "displayd.h"
+#include "json.h"
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
@@ -2249,6 +2251,41 @@ static void screen_api(int fd, struct req *r)
     respond_s(fd, r, 200, "application/json", NULL, o, n); free(o);
 }
 
+/* A JSON string can encode an embedded NUL even though json_str's legacy display helper omits it. */
+static int json_has_nul(const struct json *j, int token)
+{
+    int start = j->t[token].start, end = j->t[token].end;
+    for (int i = start; i < end; i++) {
+        if (!j->s[i]) return 1;
+        if (j->s[i] != '\\') continue;
+        if (i + 1 >= end) return 1;
+        if (j->s[i + 1] == 'u' && i + 6 <= end && j->s[i + 2] == '0' && j->s[i + 3] == '0' &&
+            j->s[i + 4] == '0' && j->s[i + 5] == '0') return 1;
+        i += j->s[i + 1] == 'u' ? 5 : 1;
+    }
+    return 0;
+}
+
+/* /api/display/text POST {"text":"…"}; signed.  The configured timeout and byte bound match ESPHome's service. */
+static void display_text_api(int fd, struct req *r)
+{
+    char text[MAX_BODY + 1] = "", out[96]; struct json j = {0}; int timeout, token; size_t bytes;
+    if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    if (strcmp(r->method, "POST") || !displayd_present()) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    if (json_parse(&j, r->body ? r->body : "", r->blen) || json_type(&j, 0) != J_OBJ ||
+        (token = json_get(&j, 0, "text")) < 0 || json_type(&j, token) != J_STR || json_has_nul(&j, token) ||
+        !json_str(&j, token, text, sizeof text) || !displayd_text_valid(text, &bytes)) {
+        json_free(&j); respond_sjson(fd, r, 400, "{\"error\":\"text must be valid UTF-8 up to 255 bytes\"}"); return;
+    }
+    pthread_mutex_lock(&core_lock);
+    timeout = settings_get(settings_find("display_text_timeout"));
+    pthread_mutex_unlock(&core_lock);
+    json_free(&j);
+    if (displayd_render(text, timeout)) { respond_sjson(fd, r, 503, "{\"error\":\"DisplayD did not queue the text\"}"); return; }
+    snprintf(out, sizeof out, "{\"queued\":true,\"timeout\":%d}", timeout);
+    respond_sjson(fd, r, 200, out);
+}
+
 /* /api/mass  POST "<url hex | -> <token sealed, hex | - | =>": Music Assistant's API for the screen (mass.c): its
  * address ("-": none; without a token the Echo looks at the one Sendspin played from) and a long-lived token, sealed
  * as a Wi-Fi password ("-": forget it, "=": keep it); a token needs an address (409).  Signed.  The token is never
@@ -4118,6 +4155,11 @@ static void handle(int fd)
         core_identify();
         respond_sjson(fd, &r, 200, "{\"identify\":true}");
     }
+    else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/privacy/engage")) {
+        if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        int rc = core_privacy_engage();
+        respond_sjson(fd, &r, rc ? 503 : 200, rc ? "{\"error\":\"hardware privacy could not be engaged\"}" : "{\"engaged\":true}");
+    }
     else if (!strcmp(r.method, "POST") && !strcmp(r.path, "/api/note")) {         /* body: the note, empty clears it */
         char o[NOTE_MAX * 2 + 24], nt[NOTE_MAX * 2 + 8];
         if (!signed_ok(&r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
@@ -4218,6 +4260,7 @@ static void handle(int fd)
     else if (!strcmp(r.path, "/api/radio")) radio_api(fd, &r);
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);
+    else if (!strcmp(r.path, "/api/display/text")) display_text_api(fd, &r);
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound/", 11)) sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound-pack", 15)) sound_pack_api(fd, &r);

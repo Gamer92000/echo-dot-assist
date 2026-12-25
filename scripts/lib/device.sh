@@ -88,6 +88,7 @@ firmware_same() {
 firmware_ok() {
     local id=${1-$(adb shell getprop ro.build.display.id | tr -d '\r')}
     [ "$id" = "$FIRMWARE_ID" ] && return 0
+    [ "$INSTALL" != cheesecake-ubi ] || return 1
     [ "$INSTALL" != boot ] && firmware_same
 }
 

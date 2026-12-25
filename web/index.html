@@ -405,6 +405,9 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .sub-head.plg-installed { margin: 6px 2px 8px; }
 .card-foot .count { min-width: 90px; }
 .card-foot input[type=text] { flex: 1; min-width: 160px; max-width: 300px; }
+.display-text-input { display: block; width: 100%; margin-top: 6px; padding: 8px 10px; min-height: 64px; resize: vertical; font: inherit;
+                       color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px; }
+.display-text-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .empty { display: flex; gap: 14px; align-items: center; margin: 0 18px 18px; padding: 16px; border-radius: 12px; border: 1px dashed var(--line-2);
          color: var(--muted); font-size: 14px; }
 .empty .ic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); flex: none; }

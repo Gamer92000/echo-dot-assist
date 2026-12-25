@@ -305,7 +305,13 @@ def main():
                 p = k[len("dhcp.wlan0."):]
                 out = w["props"].get(p, "") or {"ipaddress": w["lease"]["ip"], "gateway": w["lease"]["gw"]}.get(p, "")
             elif k.startswith("init.svc."):          # "svc" in the world: as init, nothing for a service never started
-                out = "stopped" if "svc" not in w else w["svc"].get(k[len("init.svc."):], "")
+                service = k[len("init.svc."):]
+                if service == "wifisvc" and w.get("svc", {}).get(service) == "restarting":
+                    polls = w.get("wifisvc_stop_polls", 0) + 1
+                    w["wifisvc_stop_polls"] = polls
+                    if not w.get("wifisvc_stuck") and polls >= w.get("wifisvc_stop_delay", 1):
+                        w["svc"][service] = "stopped"
+                out = "stopped" if "svc" not in w else w["svc"].get(service, "")
         elif tool == "setprop":
             if args[0].startswith("dhcp.wlan0."): w["props"][args[0][len("dhcp.wlan0."):]] = args[1]
         elif tool == "stop" and args[:1] in (["dhcpcd-wlan0"], ["dhcpcd-static"]) and "svc" in w:
@@ -336,6 +342,15 @@ def main():
                     if tool == "dhcpcd" and w["lease"]["ip"] in addrs: addrs.remove(w["lease"]["ip"])
                     if air["ip"] not in addrs: addrs.append(air["ip"])
                 w["lease"] = {"ip": air["ip"], "gw": air["gw"]}
+        elif tool in ("stop", "start") and "svc" in w:
+            service = args[0]
+            if tool == "stop" and service == "wifisvc" and (w.get("wifisvc_stuck") or w.get("wifisvc_stop_delay")):
+                w["svc"][service] = "restarting"
+                w["wifisvc_stop_polls"] = 0
+            else:
+                w["svc"][service] = "stopped" if tool == "stop" else "running"
+        elif tool == "sleep":
+            pass
         elif tool == "ping":                        # the ARP cache: entries stay, the one asked for is filled in if there
             n, air = connected(w); rc = 1
             arp = {l.split()[0]: l for l in open(w["arp_file"]).read().splitlines()[1:] if l.strip()} if os.path.exists(w["arp_file"]) else {}

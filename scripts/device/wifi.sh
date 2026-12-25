@@ -53,8 +53,14 @@ SCAN_SECS=${WIFI_SCAN_SECS:-5} JOIN_SECS=${WIFI_JOIN_SECS:-30} ADDR_SECS=${WIFI_
 REACH_SECS=${WIFI_REACH_SECS:-120}             # a fixed address: how long it waits for a connection to it (looks, as above)
 STEP=${WIFI_STEP:-1}
 TCP=${WIFI_TCP:-/proc/net/tcp}
+WIFI_RESTART=
 
 say() { printf 'wifi: %s\n' "$*"; }        # printf, not echo: mksh's echo takes the backslashes of escaped SSIDs
+restore_wifi_service() {
+    [ "$WIFI_RESTART" = 1 ] || return 0
+    WIFI_RESTART=
+    start "$WIFI_SERVICE" || say "!! could not restart $WIFI_SERVICE after the network switch"
+}
 # wpa_supplicant's socket for the interface, else its global one with the interface named, as Android's framework talks
 # to it: a "reconfigure" takes the interface's socket away until wpa_supplicant restarts (Dot 2, 2026-10-07)
 W() { if [ -S $WPA_SOCKETS/$WLAN ]; then wpa_cli -i $WLAN -p $WPA_SOCKETS "$@"; else wpa_cli -g@android:wpa_$WLAN IFNAME=$WLAN "$@"; fi 2>/dev/null; }
@@ -88,7 +94,7 @@ alive() { [ -d $O/lock ] && [ "$(cat $O/lock/boot 2>/dev/null)" = "$(boot_id)" ]
 lock() {
     mkdir $O/lock 2>/dev/null || { alive && return 1; rm -rf $O/lock; mkdir $O/lock 2>/dev/null; } || return 1
     echo $$ > $O/lock/pid; boot_id > $O/lock/boot
-    trap 'rm -rf $O/lock' EXIT
+    trap 'rm -rf "$O/lock"; restore_wifi_service' EXIT
 }
 
 scan() {
@@ -395,7 +401,20 @@ join() {
     on= ids=$(W list_networks | sed -n 's/^\([0-9][0-9]*\)[[:space:]].*/\1/p')
     for i in $ids; do case "$(val get_network $i disabled)" in 1|2) ;; *) on="$on $i";; esac; done
     # Amazon's Wi-Fi manager would fight it (main.sh netwatch keeps it stopped while the link is up anyway)
-    [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" = running ] && stop $WIFI_SERVICE
+    if [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" = running ]; then
+        [ "$WIFI_RESTORE_SERVICE" = 1 ] && WIFI_RESTART=1
+        stop "$WIFI_SERVICE"
+        if [ "$WIFI_RESTORE_SERVICE" = 1 ]; then
+            i=0
+            while [ "$(getprop init.svc.$WIFI_SERVICE)" != stopped ] && [ "$i" -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
+            if [ "$(getprop init.svc.$WIFI_SERVICE)" != stopped ]; then
+                why=service
+                say "!! $WIFI_SERVICE did not stop; not switching networks"
+                printf '%s\n' "$id failed $ssid $why $(field "$cur" ssid)" | put result
+                return
+            fi
+        fi
+    fi
     n=$(val add_network); case $n in ''|*[!0-9]*) n=;; esac
     why=notfound
     if [ -z "$n" ]; then why=bad; say "!! wpa_supplicant did not add a network"; printf '%s\n' "$id failed $ssid $why $(field "$cur" ssid)" | put result; return; fi
@@ -417,8 +436,13 @@ join() {
     if [ $t -ge $ADDR_SECS ]; then say "on $name, but $([ $why = noaddress ] && echo "no address" || echo "the router at ${gw:-?} did not answer") after $ADDR_SECS s, going back"; back; return; fi
     # It works: every network saved before goes (the same name with an older password too), then it is saved.  Not
     # wpa_supplicant's P2P groups (disabled=2): Wi-Fi Direct's, not a network to join.
-    for i in $ids; do [ "$(val get_network $i disabled)" = 2 ] || W remove_network $i > /dev/null; done
-    unpin; saved=1; ok save_config || { saved=0; say "!! on $name, but wpa_supplicant.conf could not be written: a reboot goes back"; }
+    if [ "$WIFI_KEEP_NETWORKS" = 1 ]; then
+        for i in $on; do W enable_network "$i" > /dev/null; done
+    else
+        for i in $ids; do [ "$(val get_network $i disabled)" = 2 ] || W remove_network $i > /dev/null; done
+    fi
+    unpin
+    saved=1; ok save_config || { saved=0; say "!! on $name, but wpa_supplicant.conf could not be written: a reboot goes back"; }
     fixed_read && { rm -f $O/address; say "the fixed address $fip was the old network's: DHCP on this one"; }
     say "switched to $name, address $ip"
     status

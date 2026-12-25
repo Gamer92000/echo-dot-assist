@@ -3,7 +3,7 @@
 alexa-on.sh, on the PC with a stand-in for `settings`, including `settings get` failing (Java under load; issue #189's
 review: a failed read was noted as "null", which alexa-on.sh turns into deleting stock's value).  The block is cut out
 of the script and its paths under /data moved to a temporary folder, as backlight_test.py does."""
-import os, stat, subprocess, sys, tempfile
+import json, os, stat, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 fails = 0
@@ -129,4 +129,122 @@ for d in sorted(os.listdir(ROOT + "/devices")):
               env[1])
 
 print("alexa-off settings:", "all ok" if not fails else f"{fails} failed")
+
+
+# The init services and properties on a Dot are stand-ins too: an interrupted Hassmic run
+# must restore only the stock-only services that were running before it stopped them.
+MOCK_ANDROID = f'''#!{sys.executable}
+import json, os, pathlib, subprocess, sys
+name = pathlib.Path(sys.argv[0]).name
+root = pathlib.Path(os.environ["MOCK_ROOT"])
+props_file = root / "props.json"
+props = json.loads(props_file.read_text())
+args = sys.argv[1:]
+with (root / "calls").open("a") as log:
+    print(name, *args, file=log)
+if name == "getprop":
+    if args and args[0] == "init.svc.btmanagerd" and props.get(args[0]) != "stopped" and not os.getenv("BT_NEVER_STOP"):
+        count_file = root / "bt-polls"
+        count = int(count_file.read_text()) + 1 if count_file.exists() else 1
+        count_file.write_text(str(count))
+        if count >= 3:
+            props[args[0]] = "stopped"
+    print("\\n".join(f"[{{k}}]: [{{v}}]" for k, v in sorted(props.items())) if not args else props.get(args[0], ""))
+elif name == "setprop":
+    props[args[0]] = args[1]
+    if args[0] == "com.amazon.puffin.PUFFIN_START" and args[1] == "1":
+        props["init.svc.puffin"] = "running"
+elif name in ("stop", "start"):
+    props["init.svc." + args[0]] = ("restarting" if args[0] == "btmanagerd" else "stopped") if name == "stop" else "running"
+elif name == "rm":
+    if not any(arg.startswith(("/data/", "/dev/aipc/")) for arg in args):
+        subprocess.run(["/bin/rm", *args], check=True)
+elif name not in ("sleep", "pkill"):
+    raise SystemExit("unexpected Android command: " + name)
+props_file.write_text(json.dumps(props))
+'''
+
+with tempfile.TemporaryDirectory() as t:
+    root = os.path.abspath(t)
+    bindir = os.path.join(root, "bin")
+    hassmic = os.path.join(root, "hassmic")
+    os.makedirs(bindir)
+    os.makedirs(hassmic)
+    for name in ("getprop", "setprop", "stop", "start", "sleep", "pkill", "rm"):
+        script = os.path.join(bindir, name)
+        with open(script, "w") as f:
+            f.write(MOCK_ANDROID)
+        os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+    config = '''
+ALEXA_PROP=com.amazon.puffin.PUFFIN_START
+ALEXA_DISABLE_PROPS="com.amazon.cmbd.run com.amazon.assetmgrd.run"
+ALEXA_SERVICES="puffin"
+AHE_SERVICES="ahe"
+SETUP_SERVICES="oobed_on_boot"
+UX_SERVICE=uxeventd
+UPDATE_SERVICES=otad
+UPDATE_ONDEMAND=
+BT_SERVICE=btmanagerd
+WPA_SOCKETS=/data/misc/wifi/sockets
+WLAN=wlan0
+'''
+    initial = {
+        "com.amazon.puffin.PUFFIN_START": "1",
+        "com.amazon.cmbd.run": "1",
+        "com.amazon.assetmgrd.run": "0",
+        "init.svc.puffin": "running",
+        "init.svc.ahe": "running",
+        "init.svc.oobed_on_boot": "stopped",
+        "init.svc.uxeventd": "stopped",
+        "init.svc.otad": "running",
+        "init.svc.btmanagerd": "running",
+    }
+    props_file = os.path.join(root, "props.json")
+    with open(props_file, "w") as f:
+        json.dump(initial, f)
+    scripts = os.path.join(root, "scripts")
+    os.makedirs(scripts)
+    with open(os.path.join(scripts, "device.conf"), "w") as f:
+        f.write(config)
+    for name in ("alexa-off.sh", "alexa-on.sh"):
+        source = open(os.path.join(ROOT, "scripts/device", name)).read()
+        source = source.replace("/data/local/hassmic", hassmic)
+        with open(os.path.join(scripts, name), "w") as f:
+            f.write(source)
+    env = dict(os.environ, MOCK_ROOT=root, PATH=bindir + os.pathsep + os.environ["PATH"])
+    def run(name, *, never_stop=False):
+        selected = dict(env, BT_NEVER_STOP="1") if never_stop else env
+        return subprocess.run(["sh", os.path.join(scripts, name)], env=selected, capture_output=True, text=True)
+
+    first = run("alexa-off.sh")
+    check("stock services stop cleanly", first.returncode == 0, first.stderr)
+    stopped = json.load(open(props_file))
+    check("independent Alexa properties are disabled", stopped["com.amazon.cmbd.run"] == stopped["com.amazon.assetmgrd.run"] == "0", stopped)
+    check("Alexa, AHE, OOBE, UX, OTA, and Bluetooth services stop", all(stopped.get("init.svc." + s) == "stopped" for s in ("puffin", "ahe", "oobed_on_boot", "uxeventd", "otad", "btmanagerd")), stopped)
+    calls = open(os.path.join(root, "calls")).read().splitlines()
+    check("AIPC is removed only after Bluetooth reports stopped", calls.index("rm -rf /dev/aipc/0") > max(i for i, line in enumerate(calls) if line == "getprop init.svc.btmanagerd")
+          and sum(line == "getprop init.svc.btmanagerd" for line in calls) >= 4, calls)
+    second = run("alexa-off.sh")
+    check("repeated shutdown keeps the original restore snapshot", second.returncode == 0 and open(os.path.join(hassmic, "alexa-service-state")).read().splitlines() == [
+        "property com.amazon.cmbd.run 1", "property com.amazon.assetmgrd.run 0", "service ahe"
+    ], second.stderr)
+    restored = run("alexa-on.sh")
+    final = json.load(open(props_file))
+    check("stock-only properties and prior services restore", restored.returncode == 0
+          and final["com.amazon.cmbd.run"] == "1" and final["com.amazon.assetmgrd.run"] == "0"
+          and final["init.svc.ahe"] == "running" and final["init.svc.uxeventd"] == "stopped"
+          and final["init.svc.oobed_on_boot"] == "stopped",
+          f"status={restored.returncode}, stdout={restored.stdout}, stderr={restored.stderr}, state={final}")
+    check("restore snapshot is removed after success", not os.path.exists(os.path.join(hassmic, "alexa-service-state")))
+    with open(props_file, "w") as f:
+        json.dump(dict(final, **{"init.svc.btmanagerd": "running"}), f)
+    with open(os.path.join(root, "calls"), "w") as f:
+        f.write("")
+    timed_out = run("alexa-off.sh", never_stop=True)
+    calls = open(os.path.join(root, "calls")).read().splitlines()
+    check("Bluetooth timeout keeps the AIPC service directory", timed_out.returncode != 0
+          and not any(line == "rm -rf /dev/aipc/0" for line in calls)
+          and "did not stop" in timed_out.stderr, timed_out.stderr + str(calls))
+
+print("alexa-off service restore:", "all ok" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)

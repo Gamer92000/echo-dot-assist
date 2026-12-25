@@ -73,9 +73,13 @@ async def main():
               "a preset (setup.sh --preset): applied once at start, the unknown line reported, the file kept as preset.applied")
         st, h, body = rq("GET", "/")
         check(st == 200 and h.get("Content-Encoding") == "gzip" and b"<title>Echo settings</title>" in gzip.decompress(body), "the page, gzip'd")
+        app_source = ""
         for src in re.findall(r'<script src="([^"]+)"', gzip.decompress(body).decode()):     # one missing from the Makefile's WEB: a dead page
             st, h, b = rq("GET", src)
             check(st == 200 and h.get("Content-Encoding") == "gzip" and len(gzip.decompress(b)) > 1000, f"the page's script {src}")
+            if src.endswith("app.js"): app_source = gzip.decompress(b).decode()
+        check("Engage hardware privacy" in app_source and "Press the physical Mute button to release it" in app_source,
+              "the page explains the one-way hardware privacy button and physical release")
         st, h, body = rq("GET", "/crypto.js")
         check(st == 200 and b"blake2b" in gzip.decompress(body), "its scripts")
         b = Browser(WEB)
@@ -87,10 +91,13 @@ async def main():
         check(st == 204 and h.get("Access-Control-Allow-Origin") == "*" and "X-HM-Mac" in h.get("Access-Control-Allow-Headers", ""),
               "CORS preflight: another Echo's page may call this one (the signature is what counts)")
 
-        check(b.call("GET", "/api/state")[0] == 401, "not logged in: no state")
+        check(b.call("GET", "/api/state")[0] == 401 and b.call("POST", "/api/privacy/engage")[0] == 401,
+              "not logged in: state and hardware privacy action are refused")
         check(b.login() == "waiting" and b.login() == "waiting", "login waits for the button")
         proc.send_signal(signal.SIGUSR2); await until(lambda: "login approved" in open(log).read())    # the action button
         check(b.login() == "approved" and "login approved" in open(log).read(), "the action button approved it")
+        if b.hello.get("codename") != "cheesecake":
+            check(b.call("POST", "/api/privacy/engage")[0] == 503, "hardware privacy action refuses an unsupported board")
         # the log viewer: signed, the Sendspin pairing token blanked (the page is plain HTTP)
         with open(log + ".1", "w") as f: f.write("== log rotated\nsendspin: pairing token SP:0ABCDEF234567\n")
         st, _, l0 = b.call("GET", "/api/log/0"); st1, _, l1 = b.call("GET", "/api/log/1")
@@ -307,8 +314,8 @@ async def main():
         with open(sf("name"), "w") as f: f.write("Old Name\n")
         with open(sf("node"), "w") as f: f.write("old-node\n")
         m = mdns()
-        check("Old Name" not in m and "old-node" not in m and re.search(r"friendly_name=Echo Dot 3( [0-9a-f]{6})?<", m)
-              and re.search(r"<name>echo-dot-3(-[0-9a-f]{6})?</name>", m), "without -n: the model's name (and the MAC's end), not the old one")
+        check("Old Name" not in m and "old-node" not in m and re.search(r"friendly_name=Echo [^<]+<", m)
+              and re.search(r"<name>echo-[a-z0-9-]+</name>", m), "without -n: the model's name (and the MAC's end), not the old one")
         os.remove(sf("name")); os.remove(sf("node"))
 
         # the note (issue #153): one line under the name, in the unsigned hello (the login page shows it), set signed

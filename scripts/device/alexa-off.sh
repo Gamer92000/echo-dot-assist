@@ -1,10 +1,30 @@
 #!/system/bin/sh
-# Stop the Alexa client and OTA until next reboot.  Leaves mixer, shmd, ledcontroller, Wi-Fi untouched.
+# Stop Alexa, OTA, and OOBE/UX until next reboot, and stop btmanagerd. Leaves mixer, shmd, ledcontroller, and Wi-Fi untouched.
 # Which services that are: device.conf of this model, next to this script.
 . "${0%/*}/device.conf" || exit 1
+# Keep the stock-only services and independent start properties that were active before Hassmic took ownership.
+SERVICE_STATE=/data/local/hassmic/alexa-service-state
+if [ ! -f "$SERVICE_STATE" ]; then
+    mkdir -p /data/local/hassmic || exit 1
+    tmp=$SERVICE_STATE.$$
+    umask 077
+    if ! {
+        for p in $ALEXA_DISABLE_PROPS; do printf 'property %s %s\n' "$p" "$(getprop "$p")"; done
+        for s in $AHE_SERVICES $SETUP_SERVICES $UX_SERVICE; do
+            if [ -n "$s" ] && [ "$(getprop "init.svc.$s")" = running ]; then
+                printf 'service %s\n' "$s" || exit 1
+            fi
+        done
+    } > "$tmp" || ! chmod 600 "$tmp" || ! mv "$tmp" "$SERVICE_STATE"; then
+        rm -f "$tmp"
+        echo "alexa-off: could not save stock service state" >&2
+        exit 1
+    fi
+fi
 # ledcontroller sets ALEXA_PROP=1 after the boot animation, which starts the Alexa services.
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 0
-for s in $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND; do stop $s; done
+for p in $ALEXA_DISABLE_PROPS; do setprop "$p" 0; done
+for s in $ALEXA_SERVICES $AHE_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND; do stop $s; done
 # Where Alexa is Android apps (checkers): the framework starts them, and restarts a persistent one that is only stopped,
 # so they are disabled.  That outlives a reboot, so what was disabled here is written down (DISABLED): alexa-on.sh, and
 # boot.sh when hassmic.conf is gone, turn exactly those back on.  pm is slow (the Java runtime, ~1 s a call), and this
@@ -96,11 +116,12 @@ if [ -n "$BT_SERVICE" ]; then
     stop $BT_SERVICE
     # Its AIPC service directory outlives it and stays its own (0710): hassmic answers the mixer on that service in its
     # place when it plays to a Bluetooth speaker (btout.c) and could neither remove nor reuse it.
-    i=0; while [ "$(getprop init.svc.$BT_SERVICE)" = running ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
+    i=0; while [ "$(getprop init.svc.$BT_SERVICE)" != stopped ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
+    [ "$(getprop init.svc.$BT_SERVICE)" = stopped ] || { echo "alexa-off: $BT_SERVICE did not stop; keeping /dev/aipc/0" >&2; exit 1; }
     rm -rf /dev/aipc/0
 fi
 # Setup mode (unregistered device): oobed advertises for the Alexa app and keeps the orange setup animation on the ring.
-for s in $SETUP_SERVICES; do stop $s; done
+for s in $SETUP_SERVICES $UX_SERVICE; do stop $s; done
 # uxeventd starts the orange `setup-mode` spinner; `ledctrl -c` does not clear it and `-g` does not list it. Unset by name.
 # Bounded like the wpa_cli below: with ledcontroller not up yet (cannoli: the satellite starts before it), ledctrl waits
 # on its socket for good, and with it the satellite's start: hassmic never started.
@@ -114,4 +135,4 @@ command -v ledctrl > /dev/null && { timeout 5 ledctrl -c >/dev/null; timeout 5 l
 # (checkers, 2026-11-02), at every start.
 [ -d /sys/class/net/p2p-p2p0-0 ] && timeout 5 wpa_cli -p $WPA_SOCKETS -i p2p0 p2p_group_remove p2p-p2p0-0 >/dev/null 2>&1
 sleep 1
-getprop | grep -E "init.svc.($(echo $ALEXA_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND mixer shmd ledcontroller | tr ' ' '|'))\]"
+getprop | grep -E "init.svc.($(echo $ALEXA_SERVICES $AHE_SERVICES $UPDATE_SERVICES $UPDATE_ONDEMAND $SETUP_SERVICES $UX_SERVICE mixer shmd ledcontroller | tr ' ' '|'))\]"

@@ -131,11 +131,11 @@ void core_run_over(void);                        /* lock held: the run has ended
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
 int core_no_speech(void);               /* 1: it ended the run, as core_error */
-/* Mute.  The mute button drives a hardware latch that cuts the mics and lights the button red; software can set that latch
- * but never clear it (privacy guarantee of the gpio-privacy driver, verified on device).  So Home Assistant's switch is a
- * soft mute that can be undone remotely, its state shows latch OR soft mute, and unmuting with the button clears both. */
+/* Mute.  The software switch and the one-way Cheesecake hardware privacy action are independent; only the physical
+ * button is known to release the hardware latch. */
 int  core_soft_mute(int set);                    /* set: 0/1, or -1 to only read */
 int  core_muted(void);                           /* effective */
+int  core_privacy_engage(void);                  /* engage the hardware latch; no software release */
 int  core_wake_sound(int set);                   /* 0 off, 1 on, 2 after a pause only (wakeauto.h), -1 reads: the wake sound only, one's own or Alexa's stays chosen */
 int  core_sound_on(int s, int set);              /* sounds.h's sound has its switch on: set 0/1, or -1 to only read */
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */

@@ -179,6 +179,12 @@ lipc-send-event com.amazon.puffin set_animation -s active-talking
   ```
   Levels are whole dB, clamped to -6..+6; the mixer stores them in `/data/misc/audio/audioCtrl.cfg`. `lipc-probe -v
   com.doppler.lasp` lists the other `LASP_CMD_*` properties (ultrasound, crossover, volume curve, debug info).
+- Cheesecake's wake arbitration now uses the same service through liblipc: set the micAsr-derived metadata string, then
+  read the arbitration JSON once, and send stream-stopped through the integer setter when the command ends. These calls
+  share the LASP FIFO with listening-mode and EQ writes, preserving their order without blocking the core-lock caller.
+  The getter starts AFE diagnostics even on a failed or malformed reply, so Hassmic records an attempted call and still
+  sends cleanup; it never repeats that getter through a CLI fallback. See [FINDINGS.md](FINDINGS.md#listening-mode) for
+  the property details and failure behavior.
 - Properties and ranges, from the tools' help text:
 
 | Property | Values |
@@ -195,6 +201,10 @@ lipc-send-event com.amazon.puffin set_animation -s active-talking
 
 - Change events on the same source: `MainVolumeChanged`, `DebouncedMainVolumeChanged`, `TTSVolumeChanged`,
   `AlarmVolumeChanged`, `MuteChanged`, `muteStateChanged`.
+- LIPC's callback signature is `callback(handle, event_name, event, user_data)`; argument two is the event name, not the publisher.
+  `LipcGetEventSource(event)` returns the publisher, and `LipcSubscribe(handle, "com.doppler.audiod")` scopes the subscription to audiod.
+- Cheesecake 8349's direct LIPC subscriber confirmed `MainVolumeChanged`, `TTSVolumeChanged`, and `MuteChanged` on both property changes and restoration under enforcing Hassmic identity; `MusicAudibleChanged` also appeared beside playback-Mute transitions, though its meaning was not tested with active playback.
+- Cheesecake Hassmic now uses `LipcGetEventSource` for publisher filtering; the production daemon adopted an external MainVolume change and corrected TTSVolume and playback-Mute changes under enforcing Hassmic SELinux.
 - Volumes persist in `/data/mixer_meta/audiodVolumes` (`init.mt8516.rc:154`).
 - Which stream follows which volume (Echo Dot 2, 2026-10-17; a 1 kHz tone through `mixplay -t <type>` per stream,
   recorded in micRaw, each property in turn 70 -> 30 with the others at 70; hassmic stopped with SIGSTOP):
@@ -388,6 +398,16 @@ logcat -d | grep -iE "otad|update_engine" | tail -40
 
 ### Open questions
 
-- Update host names (not present as plain strings in `otad`; they come from the Arcus/remote config). Capture with
-  `tcpdump`/DNS log on the router while `otad` is running.
+- **Cheesecake 8349 static trace:** `otad` contains `getClientConfig` and `com.amazon.softwareupdate.service`; its OTA dependency chain reaches
+  `libace_ota_downloader.so` and `libnative_dev_ota.so`, which contains
+  `https://softwareupdates.amazon.com/software/inventory/companionBatch`. This is a confirmed companion-inventory endpoint, not the OS-payload host list.
+- `libArcusCppClient.so` and `libace_arcus_client_api.so` contain `arcus-uswest.amazon.com` and `authn.arcus-uswest.amazon.com`, as well as remote-configuration query symbols;
+  runtime `ACE_CONN_MGR` logs also show `arcus-uswest.amazon.com`. This is the strongest remote-configuration candidate, but direct attribution to `otad` and its request path are unproven.
+- Of the user-supplied hosts, `updates.amazon.com` was not found as a separate literal (the string matched only within `softwareupdates.amazon.com`), and no exact rootfs literal was found for
+  `amzdigital-a.akamaihd.net` or `a2ds1q2tpdj48u.us-east-1.prod.service.minerva.devices.a2z.com`.
+- `d3p8zr0ffa9t17.cloudfront.net/HTTPConnTest.txt` is used by connectivity checks, and the image contains `web.diagnostic.networking.aws.dev` checks;
+  the exact `cloudfront.web.us-east-1.prod.diagnostic.networking.aws.dev` hostname was not found. Do not block these connectivity-validation endpoints during an OOBE internet test.
+- These findings do not yield a safe, complete router blocklist: the OS-payload host may be supplied dynamically, and blocking Arcus without observing its service-specific requests could disrupt other device features.
+- Capture router DNS/firewall logs while `otad` is active to identify dynamic payload hosts, but do not treat a block on
+  `softwareupdates.amazon.com` alone as complete OTA protection.
 - Does stopping `ace_otad` upset `neo-service-coordinator` or `ace_eventmgr`? **UNVERIFIED**
