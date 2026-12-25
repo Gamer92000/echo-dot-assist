@@ -74,6 +74,28 @@ second model as large as the first, so the Echo works harder while it listens. N
 PC's emulator of the Echo, hassmic as a whole needed about two thirds more. Leave "Wake word 2" at "No wake word" if
 you need only one.
 
+### Using Gemini Live on one wake word
+
+You can keep Home Assistant on one wake word and send the other straight to Google's **Gemini Live API** for
+real-time voice conversation:
+
+1. Make sure the Echo has the right time (from Home Assistant or the **Time server** setting on **System**), since
+   the encrypted connection needs it.
+2. Enable two wake words (see above).
+3. On the settings page, open **Wake word → Gemini Live → Set up…**:
+   - Turn on **Enable Gemini Live**.
+   - Pick which **Wake word slot** goes to Gemini (**Wake word 2** by default, leaving **Wake word 1** for Home
+     Assistant).
+   - Paste your Google AI Studio **API key**. It is sent sealed to the Echo, saved with restricted permissions
+     (`0600`), sent only in the `x-goog-api-key` request header, and never shown again, logged, or included in
+     settings exports.
+   - Optionally change the **Model** (default `gemini-live-1`), **Voice** (`Puck`, `Charon`, `Kore`, `Fenrir`,
+     `Aoede`, `Zephyr`, `Leda`, `Orus`), or **System instructions**.
+   - Select **Save**.
+
+The Gemini wake word works even if Home Assistant is disconnected. To disable it or erase the stored key, use
+**Remove key** on the same card.
+
 ## Home Assistant listens for the wake word
 
 With **Home Assistant** as the engine, the Echo stops listening for the wake word itself. It streams its microphone

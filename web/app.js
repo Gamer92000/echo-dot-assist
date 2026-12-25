@@ -1407,7 +1407,9 @@ const PAGE_BUILD = {
   voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
   wake: (el, list) => {
     const clipSet = list.find((x) => x.name === 'wake_clips');
-    el.append(flow([...settingCards(list.filter((x) => x !== clipSet), 'wake'), clipSet ? clipsCard(clipSet) : null].filter(Boolean)));
+    el.append(flow([...settingCards(list.filter((x) => x !== clipSet), 'wake'),
+      state.gemini ? titled('Gemini Live', h('div', { id: 'gemini' }, geminiRow())) : null,
+      clipSet ? clipsCard(clipSet) : null].filter(Boolean)));
     buildWake(el);
   },
   sound: (el, list) => {
@@ -1627,6 +1629,7 @@ const FINDABLE = [
   ['Clock', 'system', 'clock', 'time date 1970 ntp set certificate'],
   ['Time server', 'system', 'time-server', 'ntp sntp clock time server pool.ntp.org router'],
   ['Music Assistant on the screen', 'media', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
+  ['Gemini Live', 'wake', 'gemini', 'gemini google ai live voice api key wake word dual slot', () => !!state.gemini],
   ['Home app', 'screen', 'home-app', 'kiosk satellite face launcher start screen'],
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
@@ -1768,7 +1771,7 @@ function render() {
   if (fresh) { built = sig; build(); }
   for (const s of state.settings) { const c = controls.get(s.name); if (c) c.update(s); }
   for (const q of quick) { const s = state.settings.find((x) => x.name === q.name); if (s) q.update(s); }
-  renderTop(); renderAttention(); renderNetwork(); renderDevices(); renderSystem(); renderWake(); renderSounds(); if (massCtl) massCtl.paint(); if (homeCtl) homeCtl.paint();
+  renderTop(); renderAttention(); renderNetwork(); renderDevices(); renderSystem(); renderWake(); renderSounds(); if (massCtl) massCtl.paint(); if (geminiCtl) geminiCtl.paint(); if (homeCtl) homeCtl.paint();
   if (fresh) route();                   // after the controls: cards are placed by their height, with what is hidden hidden
 }
 
@@ -3508,7 +3511,7 @@ function infoRow(title, sub, help, ctl, extra, val) {
 
 // ---------------------------------------------------------------- Music Assistant's API (mass.c: the screen's music pages)
 
-let massCtl = null, homeCtl = null;
+let massCtl = null, geminiCtl = null, homeCtl = null;
 
 // What the screen shows when nothing else does (screen.c): Kiosk Satellite until another is picked, the face, or any app
 // installed (Android's own are left out: the firmware's Music, Downloads and Settings were never meant for this)
@@ -3598,6 +3601,83 @@ function massDialog() {
       h('p', { class: 'help' }, 'The token goes only there. An IP address is surer than a name: a name (a .local one above all) goes to whoever answers to it on the network.')));
   m.foot.append(h('button', { onclick: () => m.dlg.close() }, 'Cancel'), go);
   m.show(); tok.focus();
+}
+
+// ---------------------------------------------------------------- Gemini Live API (gemini.c: hybrid dual wake word routing)
+
+const GEMINI_STATE = { off: 'Off', ready: 'Ready', connecting: 'Connecting…', listening: 'Listening', thinking: 'Thinking…', speaking: 'Speaking', error: 'Error' };
+const GEMINI_VOICES = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Zephyr', 'Leda', 'Orus'];
+
+function geminiRow() {
+  const now = h('div', { class: 'row-val' }), btns = h('span', { class: 'btns' });
+  geminiCtl = { paint: () => {
+    const g = state.gemini; if (!g) return;
+    const what = !g.enabled ? (g.key ? 'Disabled' : 'Not configured') : (GEMINI_STATE[g.state] || g.state);
+    const slotTxt = `Wake word ${g.slot + 1}`;
+    const sub = g.state === 'error' && g.text ? [g.text] : [g.enabled ? slotTxt : null, g.model || null, g.key ? g.voice : 'needs API key'];
+    now.replaceChildren(what, h('span', { class: 'row-val-sub' }, sub.filter(Boolean).join(' · ')));
+    btns.replaceChildren(...[
+      h('button', { onclick: geminiDialog }, icon('key'), g.key ? 'Configure…' : 'Set up…'),
+      g.key ? h('button', { onclick: () => geminiSend(0, g.slot, g.model, g.voice, g.prompt, '-') }, 'Remove key') : null,
+    ].filter(Boolean));
+  } };
+  geminiCtl.paint();
+  return infoRow('Gemini Live API', 'Second wake word routes straight to Gemini',
+    'Streams 16 kHz microphone audio directly over WSS to Gemini Live (BidiGenerateContent) and plays back Gemini\'s native 24 kHz voice reply, while the other wake word continues to talk to Home Assistant. Your API key is sent sealed for this Echo, saved with restricted permissions (0600), and never shown again or included in settings exports.',
+    btns, null, now);
+}
+
+async function geminiSend(enabled, slot, model, voice, prompt, key) {
+  try {
+    const r = (await echo.call('POST', '/api/gemini', (ctr) => {
+      const mh = hex(enc.encode(model));
+      const vh = hex(enc.encode(voice));
+      const ph = prompt ? hex(enc.encode(prompt)) : '-';
+      let kh = key;
+      if (key !== '-' && key !== '=') {
+        const t = enc.encode(key), b = new Uint8Array(Math.ceil((t.length + 1) / 64) * 64); b.set(t);
+        kh = hex(seal(echo.k, ctr, b));
+      }
+      return `${enabled ? 1 : 0} ${slot} ${mh} ${vh} ${ph} ${kh}`;
+    })).json();
+    state.gemini = r; if (geminiCtl) geminiCtl.paint();
+    toast(key === '-' ? 'Gemini API key removed' : 'Gemini Live settings saved');
+  } catch (e) { toast(errText(e)); }
+}
+
+function geminiDialog() {
+  const m = modal('Configure Gemini Live', 'gemini'), gst = state.gemini || {};
+  const enabled = h('input', { id: 'gem-en', type: 'checkbox', checked: !!gst.enabled });
+  const slot = h('select', { id: 'gem-slot' },
+    h('option', { value: '1', selected: gst.slot !== 0 }, 'Wake word 2 (keeps Wake word 1 for Home Assistant)'),
+    h('option', { value: '0', selected: gst.slot === 0 }, 'Wake word 1 (keeps Wake word 2 for Home Assistant)'));
+  const model = h('input', { id: 'gem-model', type: 'text', value: gst.model || 'gemini-live-1', autocomplete: 'off', spellcheck: 'false' });
+  const voiceList = GEMINI_VOICES.includes(gst.voice) ? GEMINI_VOICES : [...GEMINI_VOICES, gst.voice].filter(Boolean);
+  const voice = h('select', { id: 'gem-voice' }, voiceList.map((v) => h('option', { value: v, selected: (gst.voice || 'Puck') === v }, v)));
+  const prompt = h('textarea', { id: 'gem-prompt', rows: 3, placeholder: 'Optional system instructions (e.g., Answer concisely in Spanish.)', value: gst.prompt || '' });
+  const key = h('input', { id: 'gem-key', type: 'password', placeholder: gst.key ? 'Leave empty to keep the saved key' : 'Paste your Google AI Studio API key', autocomplete: 'off', spellcheck: 'false' });
+  const go = h('button', { class: 'primary', onclick: async () => {
+    const k = key.value.trim();
+    const md = model.value.trim() || 'gemini-live-1';
+    const vc = voice.value || 'Puck';
+    const pr = prompt.value.trim();
+    if (enabled.checked && !k && !gst.key) { toast('An API key is required to enable Gemini Live'); key.focus(); return; }
+    if (k && !/^[\x21-\x7e]+$/.test(k)) { toast('Invalid API key: no spaces or control characters'); key.focus(); return; }
+    if (!/^[\x21-\x7e]+$/.test(md)) { toast('Invalid model name'); model.focus(); return; }
+    go.disabled = true;
+    await geminiSend(enabled.checked ? 1 : 0, Number(slot.value), md, vc, pr, k || '=');
+    m.dlg.close();
+  } }, 'Save');
+  m.body.append(
+    h('div', { class: 'field' }, h('label', {}, enabled, ' Enable Gemini Live')),
+    h('div', { class: 'field' }, h('label', { for: 'gem-slot' }, 'Wake word slot'), slot),
+    h('div', { class: 'field' }, h('label', { for: 'gem-key' }, 'API key'), key,
+      h('p', { class: 'help' }, 'Sent sealed for this Echo and passed via the x-goog-api-key header (never in URL or logs).')),
+    h('div', { class: 'field' }, h('label', { for: 'gem-model' }, 'Model'), model),
+    h('div', { class: 'field' }, h('label', { for: 'gem-voice' }, 'Voice'), voice),
+    h('div', { class: 'field' }, h('label', { for: 'gem-prompt' }, 'System instructions'), prompt));
+  m.foot.append(h('button', { onclick: () => m.dlg.close() }, 'Cancel'), go);
+  m.show(); key.focus();
 }
 
 // ---------------------------------------------------------------- Wi-Fi (wifi.c; root's scripts/device/wifi.sh scans and switches)

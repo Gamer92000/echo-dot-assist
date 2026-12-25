@@ -92,6 +92,7 @@
 #include "../third_party/monocypher.h"
 #include <ctype.h>
 #include "mass.h"
+#include "gemini.h"
 #include "screen.h"
 #include <errno.h>
 #include <limits.h>
@@ -1541,6 +1542,7 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
         n = app(o, n, cap, ",\"screen\":"); n += screen_status_json(o + n, cap - n);
         n = app(o, n, cap, ",\"mass\":"); n += mass_status_json(o + n, cap - n);
     }
+    n = app(o, n, cap, ",\"gemini\":"); n += gemini_status_json(o + n, cap - n);
     /* plugins that came here from another Echo without this Echo's button, until dismissed (5.4: said where the
      * owner sees it without looking for it: the page shows them on every page) */
     n = app(o, n, cap, ",\"plugins_synced\":"); n += syn_json(o + n, cap - n, me);
@@ -2276,6 +2278,48 @@ static void mass_api(int fd, struct req *r)
     if (rc == -3) { respond_sjson(fd, r, 409, "{\"error\":\"A new address takes the token again: it only ever goes where it was given\"}"); return; }
     char o[4096]; size_t n = mass_status_json(o, sizeof o);
     respond_s(fd, r, rc ? 500 : 200, "application/json", NULL, o, n);
+}
+
+/* /api/gemini  POST "<enabled 0|1> <slot 0|1> <model hex> <voice hex> <prompt hex | -> <key sealed, hex | - | =>":
+ * Gemini Live API configuration (gemini.c).  API key travels sealed like a Wi-Fi password ("-": forget, "=": keep)
+ * and is never sent back: /api/state reports only whether one is stored.  Signed. */
+static void gemini_api(int fd, struct req *r)
+{
+    int en = 0, slot = 1;
+    char mh[GEMINI_MODEL_MAX * 2 + 4] = "", vh[GEMINI_VOICE_MAX * 2 + 4] = "";
+    char ph[GEMINI_PROMPT_MAX * 2 + 4] = "", kh[GEMINI_KEY_MAX * 2 + 256] = "";
+    char model[GEMINI_MODEL_MAX] = "", voice[GEMINI_VOICE_MAX] = "", prompt[GEMINI_PROMPT_MAX] = "";
+    uint8_t sealed[GEMINI_KEY_MAX + 128], key[GEMINI_KEY_MAX + 129];
+    int ml = 0, vl = 0, pl = 0, kl = 0;
+
+    if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    if (strcmp(r->method, "POST")) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    if (sscanf(r->body, "%d %d %259s %131s %2051s %767s", &en, &slot, mh, vh, ph, kh) != 6
+        || (en != 0 && en != 1) || (slot != 0 && slot != 1)
+        || (ml = unhex_any((uint8_t *)model, sizeof model - 1, mh)) < 0
+        || (vl = unhex_any((uint8_t *)voice, sizeof voice - 1, vh)) < 0
+        || (strcmp(ph, "-") && (pl = unhex_any((uint8_t *)prompt, sizeof prompt - 1, ph)) < 0)
+        || (strcmp(kh, "-") && strcmp(kh, "=") && ((kl = unhex_any(sealed, sizeof sealed, kh)) < 0 || unseal(r, sealed, (size_t)kl, key)))) {
+        crypto_wipe(key, sizeof key); crypto_wipe(sealed, sizeof sealed);
+        respond_sjson(fd, r, 400, "{\"error\":\"bad request\"}");
+        return;
+    }
+    model[ml] = 0; voice[vl] = 0; prompt[pl] = 0;
+    key[kl] = 0;                                        /* the page pads with zeros: a key has none */
+    char err[128] = "";
+    int rc = gemini_set(en, slot, model, voice, strcmp(ph, "-") ? prompt : "",
+                        !strcmp(kh, "-") ? "-" : !strcmp(kh, "=") ? "" : (const char *)key, err, sizeof err);
+    crypto_wipe(key, sizeof key); crypto_wipe(sealed, sizeof sealed);
+    if (rc) {
+        char eesc[256], eb[320];
+        jesc(eesc, sizeof eesc, err[0] ? err : "invalid settings");
+        snprintf(eb, sizeof eb, "{\"error\":\"%s\"}", eesc);
+        respond_sjson(fd, r, 400, eb);
+        return;
+    }
+    char o[GEMINI_PROMPT_MAX * 4 + 1024];
+    size_t n = gemini_status_json(o, sizeof o);
+    respond_s(fd, r, 200, "application/json", NULL, o, n);
 }
 
 /* /api/wifi        GET   the network now, the last scan, the last switch (wifi.c)
@@ -4217,6 +4261,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/wifi", 9)) wifi_api(fd, &r);
     else if (!strcmp(r.path, "/api/radio")) radio_api(fd, &r);
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
+    else if (!strcmp(r.path, "/api/gemini")) gemini_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound/", 11)) sound_api(fd, &r);

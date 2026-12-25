@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Hybrid Gemini Live API (dual wake word routing)
+
+- **New: Gemini Live API on one wake word while Home Assistant stays on the other.** On the settings page under
+  **Wake word → Gemini Live**, you can enable Gemini Live, pick which wake word slot triggers it (by default
+  **Wake word 2**), choose the model (default `gemini-live-1`), voice (`Puck`, `Charon`, `Kore`, `Fenrir`, `Aoede`,
+  `Zephyr`, `Leda`, `Orus`), optional system instructions, and paste a Google AI Studio API key.
+- **Audio goes straight to Gemini Live over WSS** (16 kHz mono PCM in, native 24 kHz PCM reply out), with the API key
+  sent sealed to the Echo, saved in `state/gemini` (`0600`), passed only in the `x-goog-api-key` header, and never
+  shown again, logged, or included in settings exports. Works even when Home Assistant is temporarily disconnected.
+- Tested on the PC against a mock WebSocket server (`tests/fake_gemini.py`) only; not yet tried on a real Echo or
+  against `generativelanguage.googleapis.com` over TLS 1.3.
 ## 2026-12-25 — The reset by the action button can be switched off
 
 - **New switch: "Factory reset by holding the action button"** (Voice › Action button, issue #429). It is on by default,

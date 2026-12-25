@@ -56,6 +56,7 @@
 #include "wifimotion.h"
 #include "ultrasound.h"
 #include "davs.h"
+#include "gemini.h"
 #include "dropin.h"
 #include "call.h"
 #include "duck.h"
@@ -1116,9 +1117,11 @@ static void req_end(void)
  * one heard before the replay starts (the other slot's word, a command that begins with one) moved the replay onto it
  * (a review of #323, 1) */
 static uint64_t run_kw_begin;
-static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
+static int run_gemini;                              /* lock held: current turn routes to Gemini Live instead of proto */
+static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant or Gemini gets it */
 {
-    proto->audio(pcm, len);
+    if (run_gemini) gemini_audio(pcm, len);
+    else proto->audio(pcm, len);
     if (req_open) plugin_request_audio(pcm, len);
 }
 
@@ -1169,7 +1172,8 @@ static void pipeline_start(uint64_t from, int source)
     /* the word too: the setting, or Home Assistant asked for it (ESPHome's WAKE_WORD_AUDIO: its wake word check).  Its
      * length goes in the start only when asked: aioesphomeapi hands it on only to a subscriber with that flag, and
      * the setting alone streams as it always did (the lead-in first, the word in the transcript) */
-    int wanted = proto->wake_audio_wanted && proto->wake_audio_wanted();
+    int want_gemini = (source == PLUGIN_REQ_WAKE_WORD && gemini_handles_slot(kw_slot));
+    int wanted = !want_gemini && proto->wake_audio_wanted && proto->wake_audio_wanted();
     replay_whole = (wake_in_request || wanted) && from && from == kw_end && kw_begin < kw_end;
     /* Home Assistant's wake word check (issue #393): it asks for the word only where its Voice Support app verifies
      * every active wake word (esphome/assist_satellite.py _wake_word_audio_wanted), and the app answers with where the
@@ -1192,8 +1196,12 @@ static void pipeline_start(uint64_t from, int source)
     run_wake = from != 0;
     run_end = from;
     run_source = source;
+    run_gemini = want_gemini;
     whisper_run();
-    if (told) {
+    if (run_gemini) {
+        LOGT(LOG_REQUESTS, "gemini: turn started (slot %d, %s)\n", kw_slot, core_wake_phrase());
+        gemini_turn_start();
+    } else if (told) {
         uint64_t lead = CAP_RATE / 10, at = kw_begin > lead ? kw_begin - lead : 0;
         size_t word = (size_t)(from - at);
         /* whole 10 ms: Home Assistant skips whole chunks only (bytes // 32 ms, then down to 10 ms, default_pipeline.py),
@@ -1207,7 +1215,7 @@ static void pipeline_start(uint64_t from, int source)
         proto->start_wake((unsigned)(word * 2), core_wake_phrase(), core_wake_id());
     } else proto->start();
     atomic_store(&streaming, 1);
-    int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
+    int listen_now = core_local_wake || follow_up || run_gemini;      /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
     else plugin_request_none();                          /* (its texts are no request's until its wake word) */
     if (listen_now && !told) lead_in();        /* ahead of the capture thread's first block: it needs the lock */
@@ -1769,7 +1777,8 @@ static void heard_end(void)
     if (lg && mic_end.vad_frames) fprintf(stderr, "Amazon's VAD heard no speech in %d of %d loud frames)\n", mic_end.vad_vetoed, mic_end.vad_frames);
     else if (lg) fprintf(stderr, "no VAD in the stream)\n");
     req_ending(PLUGIN_REQEND_HEARD_HERE);
-    proto->end();
+    if (run_gemini) gemini_end_input();
+    else proto->end();
     core_mic_off();
     if (state == LISTENING) core_set_state(THINKING);
 }
@@ -1787,21 +1796,26 @@ void core_pipeline_finish(void)
 {
     wake_ring_clear();
     wake_fails = 0;
-    if (atomic_exchange(&streaming, 0) && connected) {
-        /* a run that only listened for the wake word is aborted, not ended: a stale error from it must not reach the next */
-        if (wake_wait && proto->cancel) proto->cancel();
-        else if (proto->stop) proto->stop();
+    if (atomic_exchange(&streaming, 0)) {
+        if (run_gemini) gemini_cancel();
+        else if (connected) {
+            /* a run that only listened for the wake word is aborted, not ended: a stale error from it must not reach the next */
+            if (wake_wait && proto->cancel) proto->cancel();
+            else if (proto->stop) proto->stop();
+        }
     }
+    int barge_gemini = barge_in && barge_src == PLUGIN_REQ_WAKE_WORD && gemini_handles_slot(kw_slot);
+    run_gemini = 0;
     mic_stopped();
-    if (barge_in && core_muted()) { LOGT(LOG_REQUESTS, "muted: the run that was to follow does not start\n"); barge_in = 0; barge_from = 0; barge_src = 0; }
-    if (barge_in && connected && satellite_running) duck_follow();    /* the next run starts below: no "off" between */
+    if (barge_in && core_muted()) { LOGT(LOG_REQUESTS, "muted: the run that was to follow does not start\n"); barge_in = 0; barge_from = 0; barge_src = 0; barge_gemini = 0; }
+    if (barge_in && ((connected && satellite_running) || barge_gemini)) duck_follow();    /* the next run starts below: no "off" between */
     core_set_state(IDLE);
     /* Only microWakeWord and a wake word plugin (WAKE_RESET) have a reset now: wake_pryon.c has none.  The 3 s came
      * from Pryon's reset, which lost the "stop" of "<wake word>, stop": kept, so that those two behave as before */
     if (mono_ms() - last_wake_ms > 3000) wake_reset();
-    if (!connected) barge_in = 0;
+    if (!connected && !barge_gemini) barge_in = 0;
     /* (muted: -w remote's stream too waits for the microphones, mute_update's mics_on) */
-    if ((barge_in || !core_local_wake) && satellite_running && connected && !core_muted()) {
+    if ((barge_gemini || ((barge_in || !core_local_wake) && satellite_running && connected)) && !core_muted()) {
         /* a failed run's wait (core_error): no run now, volume_led_thread starts it when due.  What else ends during
          * the wait (an announcement's reply) leaves it to that too; a run asked for meanwhile ended it (pipeline_start) */
         if (!barge_in && atomic_load(&retry_at)) return;
@@ -1823,7 +1837,7 @@ void core_link(int up, int ready)
     int was = satellite_running;
     connected = up; satellite_running = up && ready; link_paused = 0;
     if (satellite_running) adopted();
-    if (!satellite_running) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
+    if (!satellite_running && !run_gemini) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
     else if (!was && !core_local_wake && state == IDLE && !core_muted()) pipeline_start(0, 0);
 }
 
@@ -1877,7 +1891,8 @@ static void quiet_cancel(void)
     req_ending(PLUGIN_REQEND_CANCELLED);
     barge_in = 0;
     atomic_store(&streaming, 0);
-    proto->cancel();
+    if (run_gemini) gemini_cancel();
+    else proto->cancel();
     core_pipeline_finish();
     quiet_abort = 1;
 }
@@ -1909,10 +1924,11 @@ static void trigger(int touch, uint64_t from)
     /* A ringing timer stops only when told to: the button, "<wake word>, stop" (stop_word, core_transcript), Home
      * Assistant's media stop or "Stop ringing", any request with timer_stop_any.  The wake word alone puts it in the background, as on a stock Echo: the ring pauses while
      * the pipeline runs ("Alexa, how long is left on the pasta timer" while another rings) and goes on after it */
+    int want_gemini = !touch && gemini_handles_slot(kw_slot);
     if (touch && atomic_load(&alarm_on)) {
         core_alarm_stop("button");
         wake_cut_ms = mono_ms();
-    } else if ((state == THINKING || (touch && state == LISTENING)) && connected && proto->cancel) {
+    } else if ((state == THINKING || (touch && state == LISTENING)) && (run_gemini || (connected && proto->cancel))) {
         /* As the center button of a Voice PE: a misheard command is stopped before its tool calls run, not only its
          * reply.  Same message as ESPHome's voice_assistant.stop; Home Assistant cancels the run's task (the LLM, and
          * the tool calls it has not made yet).  The wake word does the same and then listens again, as during a reply,
@@ -1920,12 +1936,12 @@ static void trigger(int touch, uint64_t from)
         LOGT(LOG_REQUESTS, "%s: pipeline cancelled\n", touch ? "button" : "wake word");
         quiet_cancel();
         if (!touch && stopped_now()) LOGT(LOG_REQUESTS, "stop: came during the round, nothing started\n");
-        else if (!touch && state == IDLE && satellite_running && !core_muted()) {
+        else if (!touch && state == IDLE && (want_gemini || satellite_running) && !core_muted()) {
             wake_cut_ms = mono_ms();
             wake_sound_word();
             pipeline_start(from, PLUGIN_REQ_WAKE_WORD);
         }
-    } else if (!connected || !satellite_running || core_muted()) {
+    } else if (core_muted() || (!want_gemini && (!connected || !satellite_running))) {
         /* Nothing to talk to, or privacy latch on.  Without Home Assistant the Echo used to do nothing at all here: no
          * sound, no ring, no log line, so "it does not listen" during an HA restart or a lost link looked like a deaf
          * Echo and left nothing to find afterwards.  Unlike nothing said (core_no_speech, issue #48) something did fail
@@ -2061,10 +2077,10 @@ static void stop_word(const unsigned *gen)
          * carried out too (a media player elsewhere paused): the end of audio reaches Home Assistant before the abort,
          * and its STT may finish on what it has.  Without the end of audio only the abort goes out.  Wyoming has
          * no cancel: ended there, as before */
-        if (connected && proto->cancel) quiet_cancel();
+        if (run_gemini || (connected && proto->cancel)) quiet_cancel();
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; core_pipeline_finish(); quiet_abort = 1; }
     } else {
-        int quiet = (state == LISTENING || own) && stop_ends && stop_heard() && connected && proto->cancel;
+        int quiet = (state == LISTENING || own) && stop_ends && stop_heard() && (run_gemini || (connected && proto->cancel));
         if (!ended && atomic_load(&music_on) && music_stop()) { paused = 1; LOGT(LOG_REQUESTS, "stop: music paused%s\n", quiet ? "" : ", the pipeline goes on"); }
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             LOGT(LOG_REQUESTS, "stop: listening ended\n");
@@ -2435,7 +2451,7 @@ static void mic_begin(uint64_t at)
     const int lg = log_on(LOG_REQUESTS);                /* one look for the line's pieces */
     if (lg) fprintf(stderr, "mic gain: talker %.1f dBFS, gain %+.1f dB", micgain_talker_db(&mic_gain), mic_gain.gain_db);
     if (lg && mic_denoise) fprintf(stderr, ", noise reduction %d dB", denoise_db[mic_denoise]);
-    micend_start(&mic_end, proto->end ? end_mode : MICEND_OFF, micgain_talker_db(&mic_gain), at, ring_speech);
+    micend_start(&mic_end, (proto->end || run_gemini) ? end_mode : MICEND_OFF, micgain_talker_db(&mic_gain), at, ring_speech);
     if (talker_from > at) mic_end.from = talker_from;   /* the wake word sent too: not the request's speech yet */
     mic_gain.talker_min_db = mic_end.mode ? mic_end.talker_db - micend_margin(mic_end.mode) : -1000;   /* nor the gain's */
     if (lg && mic_end.mode) fprintf(stderr, ", end heard here: %s", micend_names[mic_end.mode]);
@@ -2985,7 +3001,7 @@ static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
     atomic_store(&wake_slot_heard, slot);
     { float db = 10 * log10f((ring_power(begin, end) + 1) / (32768.0f * 32768.0f));     /* the talker's level, for the gain */
       pthread_mutex_lock(&core_lock); atomic_fetch_add(&stopchk_gen, 1); keyword_db = db; heard_ms = last_wake_ms; kw_begin = begin; kw_end = end; kw_slot = slot; snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[slot]); pthread_mutex_unlock(&core_lock); }
-    if (!arb_running()) { trigger(0, end); return; }
+    if (gemini_handles_slot(slot) || !arb_running()) { trigger(0, end); return; }
     pthread_mutex_lock(&core_lock); det_begin = begin; det_end = end; pthread_mutex_unlock(&core_lock);
     atomic_store(&det_pending, 1);                  /* the ring is the capture thread's */
 }
@@ -3147,7 +3163,8 @@ static void *playback_thread(void *arg)
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
-            if (proto->played) proto->played();      /* also without a client: modules reset their state here */
+            if (run_gemini) gemini_played();
+            else if (proto->played) proto->played();      /* also without a client: modules reset their state here */
             if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
             else core_pipeline_finish();
             pthread_mutex_unlock(&core_lock);
@@ -4805,7 +4822,9 @@ static void *capture_thread(void *arg)
           if (t == 2) trigger(1, 0);
           else if (t == 1) {
               uint64_t b = ring_n > CAP_RATE ? ring_n - CAP_RATE * 6 / 10 : 0, e = ring_n > CAP_RATE ? ring_n - lag : ring_n;
-              pthread_mutex_lock(&core_lock); kw_begin = b; kw_end = e; kw_slot = 0;
+              const char *ws_env = getenv("HASSMIC_FAKE_WAKE_SLOT");
+              int fslot = ws_env && atoi(ws_env) == 1 ? 1 : 0;
+              pthread_mutex_lock(&core_lock); kw_begin = b; kw_end = e; kw_slot = fslot;
               if (getenv("HASSMIC_FAKE_KEYWORD")) keyword_db = 10 * log10f((ring_power(b, e) + 1) / (32768.0f * 32768.0f));   /* as on_wake: the tail is looked for */
               pthread_mutex_unlock(&core_lock);
               wake_clip(WAKECLIP_DETECTED, 0, e);
@@ -4865,7 +4884,7 @@ static void *capture_thread(void *arg)
             align_ahead();                              /* outside the lock: it takes up to ~0.1 s on an Echo */
             pthread_mutex_lock(&core_lock);
             uint64_t at = cap_clock() - n / 2;
-            if (atomic_load(&streaming) && connected) {
+            if (atomic_load(&streaming) && (connected || run_gemini)) {
                 if (!replay_from) {
                     if (!core_local_wake) send_mic(pcm, n / 2, at);     /* -w remote: no ring */
                     else { if (!tx_on) { tx_on = 1; tx_pos = at; } tx_pump(n / 2); }
@@ -5195,6 +5214,7 @@ int main(int argc, char **argv)
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */
+    gemini_start();                                           /* Gemini Live API (hybrid dual wake word routing) */
     radio_start();                      /* Thread and Zigbee: what root runs forwarded to Home Assistant (radio.c) */
     static const struct web_hooks web_hooks = { web_attention, web_approved };
     if (core_web_port && web_start(core_web_port, &web_hooks)) { fprintf(stderr, "web: not available\n"); core_web_port = 0; }
