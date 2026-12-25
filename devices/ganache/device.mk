@@ -6,7 +6,8 @@ WAKE := src/hassmic/wake_pryon.c
 LIBS := libmixerAPI.so libpryon.so libopus.so libz.so
 # The ring is ledcontroller's, with text animations like laser's and brownie's (/system/etc/led-resources/*.animation,
 # 206 of them): ring.c makes ours in that format, so none of cannoli's binary ones and no libhmled.so shim.  The clock
-# display's chip (lp5036@30, displayd's) is not ledcontroller's and hassmic does not drive it (board.c).
+# display's chip (lp5036@30) is not ledcontroller's: hassmic drives it itself (segclock.c, board.c clock_frame), and
+# stock's displayd is stopped while hassmic runs (device.conf CLOCK_SERVICE).
 # Wi-Fi motion: the same wlan_mt76x3_sdio.ko (MT7663) as laser's and brownie's, read out of ganache's own firmware
 # (not run yet): it imports nicRxFillRFB and nicRxGetRcpiValueFromRxv like theirs, so src/kmod/hassmic_rcpi4m.c with
 # its 32-bit defaults.  Kernel 4.9.77+ (32-bit ARM), Amazon's MediaTek tree, the same as brownie's: ganache's own

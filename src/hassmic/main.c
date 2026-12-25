@@ -94,6 +94,7 @@
 #include "web.h"
 #include "board.h"
 #include "clock.h"
+#include "segclock.h"
 #include "sntp.h"
 #include "statefile.h"
 #include "radio.h"
@@ -2626,11 +2627,17 @@ static void speech_locale(const struct core_wake_word *w, int aligner, char *out
     if (dash && wake_is_vendor(w->manifest)) snprintf(out, cap, "%s", dash + 1);     /* a microWakeWord or a plugin's id is a name, no locale */
 }
 
+void core_speech_locale(char *out, size_t cap)
+{
+    struct core_wake_word none;
+    memset(&none, 0, sizeof none);                  /* no word: the setting or the zone only */
+    speech_locale(&none, 0, out, cap);
+}
+
 void core_speech_language(char *out, size_t cap)
 {
-    struct core_wake_word none; char loc[16];
-    memset(&none, 0, sizeof none);                  /* no word: the setting or the zone only */
-    speech_locale(&none, 0, loc, sizeof loc);
+    char loc[16];
+    core_speech_locale(loc, sizeof loc);
     snprintf(out, cap, "%.*s", (int)strcspn(loc, "-"), loc);
 }
 
@@ -4317,6 +4324,12 @@ static int live_hold(void) { return ring_busy() || core_muted(); }
 static int live_level(void) { return core_led_brightness(-1); }
 static void live_changed(void) { pthread_mutex_lock(&core_lock); core_settings_changed(); pthread_mutex_unlock(&core_lock); }
 
+/* The clock display (segclock.h): the ring's brightness, the UI's 12/24-hour rule (en-US, en-CA, en-AU), synced from
+ * clock.c; "--:--" until synced */
+static int clock_level(void) { return core_led_brightness(-1); }
+static int clock_h12(void) { char loc[16]; core_speech_locale(loc, sizeof loc); return segclock_h12(loc); }
+static int clock_synced_now(void) { return clock_synced(); }
+
 /* The design select lists the library's names as they were when Home Assistant listed it: a design saved or deleted on
  * the settings page has it list them again, but only when the names changed (each save would close the links) */
 static void live_names_check(void)
@@ -5068,7 +5081,9 @@ int main(int argc, char **argv)
       if (!settings_peek("light_band", rows, sizeof rows)) ring_band_rows(atoi(rows)); }
     ring_start(led_run, ring_reloaded);
     ringlive_start(live_hold, live_level, live_changed);     /* where root gave hassmic the ring's frame (main.sh) */
-    term_start();                       /* (after ringlive_start: its SIGTERM handler is the one before ours) */
+    { struct segclock_io io = { clock_level, clock_h12, clock_synced_now, NULL };
+      segclock_start(&io); }                                 /* where root gave hassmic the clock's frame (main.sh) */
+    term_start();                       /* (after ringlive_start and segclock_start: their SIGTERM handlers are the ones before ours) */
     rd_start();                         /* designs asked for before this start: still installing, or back */
     screen_start();                                 /* a model with a screen: its UI process (screen.h) */
     /* Wi-Fi motion for the screen ("Motion keeps the screen on", "... wakes"): its changes to the UI as they come, not at
@@ -5221,6 +5236,7 @@ int main(int argc, char **argv)
     plugin_shutdown(2000);              /* STOP, and their stop callbacks' writes waited for (as on SIGTERM) */
     cap_close();
     if (core_local_wake) wake_close(-1);
+    segclock_shutdown();                /* the clock dark, its module brightness back to full */
     ringlive_shutdown();                /* the live ring's frame dark, if it showed */
     ledq_wait(1000);                    /* the Echo Dot 5: that is an unset in ledq's queue, run before we end */
     return 1;

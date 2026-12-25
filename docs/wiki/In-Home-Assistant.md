@@ -217,7 +217,8 @@ time always wins: once it came, nothing else is asked.
   ([SECURITY.md](../SECURITY.md) has the detail).
 
 The **Clock** row in the same card says who set the time. While nobody has, two minutes after the Echo started,
-every page of the settings page shows a red warning with what does not work and a link to the switch.
+every page of the settings page shows a red warning with what does not work and a link to the switch. On the Echo
+Dot 4 with clock, its display shows `--:--` until then ([Clock](Clock.md)).
 
 ## Bluetooth proxy
 

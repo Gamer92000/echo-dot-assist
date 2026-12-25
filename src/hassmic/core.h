@@ -175,6 +175,7 @@ struct core_wake_word { char id[64], name[64], lang[16], manifest[256]; };
 void core_speech_language(char *out, size_t cap);   /* the language spoken here, "ro": the setting, else the time zone's;
                                                        "".  Not the lock: the setting and state/zone only (screen.c's
                                                        writer calls it with its own lock held) */
+void core_speech_locale(char *out, size_t cap);     /* the same as a locale ("en-US", "fr-FR"), "" when none; not the lock */
 int  core_wake_words(const struct core_wake_word **list);  /* count */
 int  core_wake_word(int set);                    /* index of the (first) active one; set >= 0 makes it the only one and
                                                     keeps it, -1 reads */

@@ -108,6 +108,15 @@ command -v ledctrl > /dev/null && { timeout 5 ledctrl -c >/dev/null; timeout 5 l
 # The boot swirl (anim_start_phase2) ends when Alexa says it has booted: the stock rc unsets it on this property
 # (device.conf BOOT_DONE_PROP: cannoli's).
 [ -n "$BOOT_DONE_PROP" ] && setprop $BOOT_DONE_PROP 1
+if [ -n "$CLOCK_SERVICE" ]; then
+    # The clock's own daemon (the Echo Dot 4 with clock): it writes the lp5036 frame driver's frame and brightness,
+    # which hassmic writes itself (segclock.c, device.conf CLOCK_FRAME/CLOCK_BRIGHTNESS).  init starts it at boot and
+    # on BOOT_DONE_PROP, so stop it after the property and again if init's trigger started it meanwhile.
+    stop $CLOCK_SERVICE
+    sleep 0.2
+    stop $CLOCK_SERVICE
+    i=0; while [ "$(getprop init.svc.$CLOCK_SERVICE)" = running ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
+fi
 # oobed leaves a Wi-Fi Direct group up for the Alexa app (p2p-p2p0-0 + dnsmasq).  wpa_supplicant itself must stay: it also runs wlan0.
 # Bounded: on an Echo Show with no group up, wpa_cli once waited on p2p0's socket for good (2026-10-13), and with it the
 # satellite's start, hassmic never started.  Only when the group is there: without one the call still took 7 s

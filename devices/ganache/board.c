@@ -3,8 +3,8 @@
  * trees, the kernel's IKCONFIG, init's files and the HALs).  Brownie's platform throughout (laser's MT8512 with
  * cannoli's storage; libmixerAPI.so, libpryon.so and libasp.so byte for byte brownie's, devices/ganache/probe.md5),
  * with the clock display's chip added: i2c 0's lp5036@30, "ti,lp5036-frame" (the MP tree's ringled0/display0 aliases),
- * which displayd drives and hassmic does not (devices/ganache/README.md, "The clock"); the clock display is lost for
- * now (it no longer shows the time after the install, why is not yet known).  One ganache has run the port (2026-12-22,
+ * which hassmic drives itself (segclock.c, clock_frame below; devices/ganache/README.md, "The clock"); stock's displayd,
+ * which drove it before, is stopped while hassmic runs (device.conf CLOCK_SERVICE).  One ganache has run the port (2026-12-22,
  * Fire OS 6.5.7.5/8349): the layer mounted, hassmic in u:r:hassmic:s0, Home Assistant connected, wake word and voice
  * turn working.  Paths still marked "not run" or "until measured" are the firmware's word or brownie's: brownie's
  * was read on one Dot 4, and ganache's device tree carries the same nodes (gpio-keys, gpio-privacy, tsl25723@39 on
@@ -100,4 +100,8 @@ const struct board board = {
      * -23.44 ms against 70 counted, so 47).  ganache's audio path is byte for byte brownie's; until measured on a
      * ganache unit this stands (PLAN.md "Ganache port") */
     .music_latency_ms = 47,
+    /* the clock's four-digit readout: lp5036@30 "ti,lp5036-frame" on i2c 0, whose frame and module brightness root's
+     * main.sh gives hassmic (device.conf CLOCK_FRAME/CLOCK_BRIGHTNESS); segclock.c shows the time there once synced */
+    .clock_frame = "/sys/bus/i2c/devices/0-0030/frame",
+    .clock_brightness = "/sys/bus/i2c/devices/0-0030/brightness",
 };

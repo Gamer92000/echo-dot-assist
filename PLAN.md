@@ -8029,9 +8029,10 @@ built the rooted image with `hassmic-ganache-overlay.zip` (`scripts/overlay.py`)
 `uboot_a`, and restarted into rooted Fire OS.  The overlay was mounted on `/system`, hassmic ran from
 `/system/hassmic/hassmic` in `u:r:hassmic:s0` with its ports listening, Home Assistant connected, and the wake word
 "Alexa" and a full voice turn (transcription, reply, TTS) worked; after a full reboot the overlay was still mounted,
-hassmic was running and Home Assistant reconnected.  **The clock display is lost for now**: it no longer shows the
-time after the install, and why is not yet known.  `stock` and the other five builds (6562, 8149, 8338, 8344, 8888)
-have not run.  TECHO5 Dot unlocks a B7W644 over the same test pads (its `access` loader verified on three units,
+hassmic was running and Home Assistant reconnected.  **The clock display** stopped showing the time after the
+install (stock's `displayd` was running, but `sntpd`, `puffin` and `time_update` were stopped); on 2026-12-25 a
+clock module was written for hassmic (`segclock.c`, a C port of TECHO5 Dot's `segclock.go`, MIT) and tested on the
+PC, not yet installed on the unit.  `stock` and the other five builds (6562, 8149, 8338, 8344, 8888) have not run.  TECHO5 Dot unlocks a B7W644 over the same test pads (its `access` loader verified on three units,
 techo5-dot#112) but installs its own Linux (Alpine plus `echod`), a different stack from this port's Fire OS one.
 
 What the firmware shows: brownie's platform with the clock display added.  MT8512, kernel 4.9.77+ (its own IKCONFIG:
@@ -8041,9 +8042,9 @@ UBIFS on, confirmed on ganache's own boot.img), the MT7663 behind btmtksdio v0.0
 (`devices/ganache/probe.md5`); the same NAND/UBI boot chain as brownie's (`INSTALL=cannoli-ubi`).  The clock is a
 second LED chip beside the ring's (the MP tree's lp5036@30 "ti,lp5036-frame", or is31fl3246@30 / aw21036@34 by
 board), which stock's `displayd` drives whole frames to (`led_display_config.json` gives each driver's frame and
-brightness paths): hassmic does not drive it and `LED_FRAME` does not match it.  On the unit that ran the port the
-clock display no longer shows the time (lost for now; whether `displayd` stopped or stopping `sntpd`/`time_update`
-left it without a time is not yet known).  Every service of device.conf is in ganache's init files.
+brightness paths).  On the unit that ran the port the clock display stopped showing the time after the install
+(`displayd` was running, `sntpd`, `puffin` and `time_update` were stopped).  Every service of device.conf is in
+ganache's init files.
 
 - [x] **Builds.**  `make DEVICE=ganache`, and with `STUBS=1` every binary again.  The Wi-Fi motion's module
       (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way) built against ganache's own kernel: the driver's three symbols
@@ -8063,9 +8064,15 @@ left it without a time is not yet known).  Every service of device.conf is in ga
 - [x] **The SELinux policy.**  `tools/sepolicy-check.sh ganache` against ganache's stock policy: every type
       `sepolicy.rules` and hassmic's own name is there, the plugins' domain its 18 rules and nothing else, only su
       enters it.
-- [x] **The clock, left to stock.**  No hassmic code: `displayd` keeps the chip (above).  board.c's `ring_led_chips`
-      and device.conf's `LED_FRAME` match the ring's chip only, whichever of the three it is; the clock's frame paths
-      (`lp5036`'s `0-0030/frame`, the others' `:frame_0`) are not matched.
+- [x] **The clock, driven by hassmic (tested on the PC, not yet on a unit).**  `segclock.c` (a C port of TECHO5
+      Dot's `segclock.go`, MIT, NOTICE) writes the LP5036 frame (`board.clock_frame`, `0-0030/frame`) and module
+      brightness (`board.clock_brightness`): `--:--` until Home Assistant has set the time, then the time in Home
+      Assistant's time zone, 12-hour where the speech language is US, Canadian or Australian (as the Echo Show's
+      clock), following LED brightness (0 dark), and dark on hassmic's exit.  `device.conf` `CLOCK_SERVICE=displayd`
+      stops stock's `displayd` while hassmic runs and `alexa-on.sh` starts it again; `main.sh` `clock_frame` gives
+      hassmic the brightness file's group (`chgrp`/`chmod 0664`).  board.c's `ring_led_chips` and device.conf's
+      `LED_FRAME` still match the ring's chip only.  Unit tests: `tests/unit/segclock_test.c`,
+      `tests/unit/segclock_conf.py`.
 - [x] **The route and the layer on a unit.**  gamer-firebreak's `ganache` device (brownie route; Brownie's TWRP as
       stand-in recovery with `recovery_product="brownie"`, `ganache-mt8512-nand-pvt-recovery`) ran `unlock --device
       ganache --overlay hassmic-ganache-overlay.zip` end to end on one ganache on 2026-12-22 (Fire OS 6.5.7.5/8349,
@@ -8075,6 +8082,6 @@ left it without a time is not yet known).  Every service of device.conf is in ga
 - [ ] **Measured on a ganache.**  The volume curve (`board_vol_brownie` stands in: the audio path is byte-identical;
       this section is the convention's entry until it is measured on one), the music latency (brownie's 47 stands
       in), the call channels and mSBC (cannoli's taken), Wi-Fi motion loaded, echo cancellation in a room, the
-      buttons and the mute switch in use, the live ring on the driver fitted, the clock display (lost for now: it
-      no longer shows the time after the install, why is not yet known), the speaker gain's ceiling, push updates,
+      buttons and the mute switch in use, the live ring on the driver fitted, the clock display on a unit (module
+      written and unit-tested, not yet installed), the speaker gain's ceiling, push updates,
       adb over Wi-Fi, the rollback, Amazon downloads, guided setup, `stock` and the other five builds.

@@ -152,6 +152,12 @@ struct board {
      * HDLC-lite on its standard input and output (the Echo 4: /system/bin/ot-rcp on Qorvo's GP712), which root runs for
      * our border router or a remote host (main.sh radio_watch, device.conf RADIO_RCP: the same path).  NULL: none */
     const char *radio_rcp;
+
+    /* the four-digit LED clock (segclock.c, the Echo Dot 4 with clock): the lp5036 frame driver's frame file, which
+     * root's main.sh gives hassmic (device.conf CLOCK_FRAME/CLOCK_BRIGHTNESS), and the module brightness beside it;
+     * NULL: none */
+    const char *clock_frame;
+    const char *clock_brightness;
 };
 
 enum { SCO_NONE, SCO_PCM, SCO_EBC, SCO_HCI };     /* board.sco; SCO_HCI: over HCI as the standard has it (the PC's tests) */

@@ -16,6 +16,7 @@
 - [Buttons](Buttons.md)
 - [Light ring](Light-ring.md)
   - [Your own designs](Light-ring-designs.md)
+- [Clock](Clock.md)
 - [Sounds](Sounds.md)
 - [Echo Show](Echo-Show.md)
   - [Music on the screen](Echo-Show-music.md)

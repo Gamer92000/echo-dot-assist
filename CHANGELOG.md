@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Echo Dot 4 with clock: hassmic drives the clock display
+
+- **The clock display of the Echo Dot 4 with clock (`ganache`) is driven by hassmic again** (`segclock.c`, ported
+  from TECHO5 Dot's `segclock.go`, MIT). It shows `--:--` until Home Assistant has set the time, then the time in
+  Home Assistant's time zone (12-hour where the language is US, Canadian or Australian, as the Echo Show's clock),
+  follows **LED brightness** (0 dark, auto included), and goes dark when hassmic stops. Stock's `displayd` is
+  stopped while hassmic runs and started again when Alexa is turned back on. Tested on the PC; not yet installed on
+  a unit.
+
 ## 2026-12-22 — Echo Dot 4 with clock: the port runs on a unit, the clock display is lost for now
 
 - **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port and it runs on one unit**: gamer-firebreak's
