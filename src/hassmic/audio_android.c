@@ -21,6 +21,8 @@
 #include "board.h"
 #include "btout.h"
 #include "statefile.h"
+#include "logread.h"
+#include "tsguard.h"
 #include <stdatomic.h>
 #include <sys/system_properties.h>
 #include <SLES/OpenSLES.h>
@@ -426,6 +428,15 @@ void audio_call_gain(float g) { atomic_store(&call_q16, q16(g)); }
 /* whole samples from every writer (audio_mixer.c says why), at a gain that glides (resample.c gain_glide) */
 static float gain_of(atomic_int *q) { return q ? (float)atomic_load(q) / 65536 : 1; }
 
+/* One reading of AudioTrack's, kept for the log (ts_note): its timestamp, getTimestamp's status, the slots' counts and
+ * AudioTrack's own (getPosition, underruns, output, device) */
+#define TSREC_N  64                             /* 5 s at one per TSREC_EVERY_US */
+struct tsrec {
+    long long at_ns, ts_ns, w, taken_us, slots_us;
+    uint32_t pos, gpos, under;
+    int st, gst, out, dev;
+};
+
 struct pstream {
     SLObjectItf obj; SLPlayItf play; SLAndroidSimpleBufferQueueItf q;
     atomic_int *gain;                           /* audio_*_gain's for this stream; NULL: none (earcons: main.c scales them) */
@@ -440,8 +451,15 @@ struct pstream {
     unsigned rate, fsz;
     long long opened;                           /* when (now_ms) */
     long long ts_pos, ts_ns;                    /* the last timestamp: frames presented, when (CLOCK_MONOTONIC ns); 0: none */
-    double d_sum; long d_n; long long d_from;   /* the timestamp's queue against the slots': behind_us */
-    long long d_first;                          /* the same at the first timestamp: waking_us */
+    struct tsguard tg;                          /* the timestamp's readings held to what the output can hold */
+    struct tsrec rec[TSREC_N];                  /* what AudioTrack said, for the log when the guard refuses (ts_note) */
+    int rec_h, rec_n;
+    long long rec_after, rec_mark;              /* the second half's due (now_ms, 0: none) and where it starts (ns) */
+    long long rec_done;                         /* the newest reading in the log already (ns) */
+    int rec_full;                               /* this stream's readings go into the log (ts_tell) */
+    int out, dev;                               /* AudioTrack's output and device at the last look (-2: none yet) */
+    long long prev_behind, prev_waking;         /* the guess before this stream set it: put back if it is refused */
+    int prev_known, set_guess;
 };
 static struct pstream voice = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &tts_q16 },
                       music = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16, .timed = 1 },
@@ -703,10 +721,21 @@ static void s_close(struct pstream *s, int drain);
  * its first reading then (`waking`: the output's wake from standby, ~110 ms), so the first chunks are timed as the
  * timestamp will time them (by the slots alone every stream resynced 57-75 ms as it took over).  Waiting for it with
  * the track fed (prime silence) was no better: what was fed meanwhile stayed buffered for the stream, 80 ms more, and
- * the first chunk still came too late for it.  No timestamp within TS_FIRST_MS: the slots plus `behind`. */
+ * the first chunk still came too late for it.  No timestamp within TS_FIRST_MS: the slots plus `behind`.
+ *
+ * Each new timestamp is checked against the slots (tsguard.h, issue #408: on a crown one stream's timestamp ran away
+ * by 36 s): what it says AudioTrack holds may not jump while the slots are taken, nor wander far from the stream's
+ * first; one that does is wrong for the rest of the stream (the slots plus the stream's own figure), and only a
+ * stream without one teaches the next stream's guess. */
 #define TS_FIRST_MS  1000
 struct ats { uint32_t pos; struct timespec time; char spare[32]; };    /* android::AudioTimestamp, room to spare */
 static int (*ts_get)(void *track, struct ats *ts);
+/* AudioTrack's own counts beside its timestamp, for the log only (ts_note; issue #408: why a crown's timestamp ran away
+ * is not known).  All five Android models export them (2026-12-21, from their firmware); one missing is left out */
+static int (*at_position)(void *track, uint32_t *pos);         /* status_t getPosition(uint32_t *) */
+static uint32_t (*at_underruns)(const void *track);             /* getUnderrunCount() const */
+static int (*at_output)(const void *track);                     /* audio_io_handle_t getOutput() const */
+static int (*at_device)(void *track);                           /* audio_port_handle_t getRoutedDeviceId() */
 static pthread_once_t ts_once = PTHREAD_ONCE_INIT;
 
 static void ts_load(void)                       /* Android 9 (athena) has AudioTrack in libaudioclient.so */
@@ -714,7 +743,13 @@ static void ts_load(void)                       /* Android 9 (athena) has AudioT
     static const char *const libs[] = { "libaudioclient.so", "libmedia.so" };
     for (unsigned i = 0; i < 2 && !ts_get; i++) {
         void *m = dlopen(libs[i], RTLD_NOW);
-        if (m) *(void **)&ts_get = dlsym(m, "_ZN7android10AudioTrack12getTimestampERNS_14AudioTimestampE");
+        if (!m) continue;
+        *(void **)&ts_get = dlsym(m, "_ZN7android10AudioTrack12getTimestampERNS_14AudioTimestampE");
+        if (!ts_get) continue;
+        *(void **)&at_position = dlsym(m, "_ZN7android10AudioTrack11getPositionEPj");
+        *(void **)&at_underruns = dlsym(m, "_ZNK7android10AudioTrack16getUnderrunCountEv");
+        *(void **)&at_output = dlsym(m, "_ZNK7android10AudioTrack9getOutputEv");
+        *(void **)&at_device = dlsym(m, "_ZN7android10AudioTrack17getRoutedDeviceIdEv");
     }
 }
 
@@ -777,6 +812,147 @@ static long long s_queued_us(struct pstream *s);
 
 static long long behind_us;                     /* the last stream's timestamp against its slots, mean (music) */
 static long long waking_us;                     /* how much later than behind_us said its first timestamp came */
+static int behind_known;                        /* the two learnt from a stream, not standing in */
+
+/* ---- What AudioTrack said, for the log when its timestamp is doubted (issue #408)
+ *
+ * Why one stream's timestamp ran away is not known: the position held while its time went on (Android 7's AudioTrack
+ * holds a position that went back, "retrograde timestamp position corrected" in logcat), the track made anew under
+ * the player ("dead IAudioTrack"), the HAL's position, underruns.  So every TSREC_EVERY_US one reading is kept, with
+ * getTimestamp's status and AudioTrack's own counts; when the guard refuses or doubts one (or no believable timestamp
+ * comes) the last 5 s go into the log, TSREC_AFTER_MS more after it, then the audio lines of logcat around it (hassmic
+ * is user system on the Android models: logd lets it read).  Readings and logcat once per TSREC_LOG_MS each. */
+#define TSREC_EVERY_US   80000
+#define TSREC_AFTER_MS   3000
+#define TSREC_LOG_MS     600000
+#define TSREC_LOGCAT_MAX 24576
+
+/* AudioTrack's output and device, looked at on every reading (a Bluetooth speaker moves the track: tsg_rebase before
+ * the reading is judged).  1: changed */
+static int ts_route(struct pstream *s)
+{
+    int out = at_output ? at_output(s->track) : -1, dev = at_device ? at_device(s->track) : -1;
+    int changed = s->out != -2 && (out != s->out || dev != s->dev);
+    if (changed)
+        LOGT(LOG_MUSIC, "audio: music stream: AudioTrack's output %d -> %d, device %d -> %d, %lld ms into the stream\n",
+                s->out, out, s->dev, dev, now_ms() - s->opened);
+    s->out = out; s->dev = dev;
+    return changed;
+}
+
+static void ts_note(struct pstream *s, long long now, int st, const struct ats *ts, long long slots)
+{
+    const struct tsrec *last = s->rec_n ? &s->rec[(s->rec_h + s->rec_n - 1) % TSREC_N] : NULL;
+    if (last && now - last->at_ns < TSREC_EVERY_US * 1000LL) return;
+    struct tsrec r = { .at_ns = now, .st = st, .pos = ts->pos, .slots_us = slots, .gst = 1, .out = s->out, .dev = s->dev };
+    r.ts_ns = ts->time.tv_sec * 1000000000LL + ts->time.tv_nsec;
+    pthread_mutex_lock(&s->lock);
+    r.w = s->written / s->fsz; r.taken_us = s->consumed * 1000000 / s->bps;
+    pthread_mutex_unlock(&s->lock);
+    if (at_position) r.gst = at_position(s->track, &r.gpos);
+    if (at_underruns) r.under = at_underruns(s->track);
+    if (s->rec_n == TSREC_N) { s->rec_h = (s->rec_h + 1) % TSREC_N; s->rec_n--; }
+    s->rec[(s->rec_h + s->rec_n) % TSREC_N] = r; s->rec_n++;
+}
+
+/* The kept readings from `from` (CLOCK_MONOTONIC ns) on, none twice, one line each: d is what the timestamp says
+ * AudioTrack holds behind the slots, as t_queued_us reckons it; pos and position are frames (getTimestamp's,
+ * getPosition's) */
+static void ts_dump(struct pstream *s, const char *what, long long from)
+{
+    if (from <= s->rec_done) from = s->rec_done + 1;
+    int n = 0;
+    for (int i = 0; i < s->rec_n; i++) n += s->rec[(s->rec_h + i) % TSREC_N].at_ns >= from;
+    if (!n) return;
+    long long end = s->rec[(s->rec_h + s->rec_n - 1) % TSREC_N].at_ns;
+    fprintf(stderr, "audio: music stream: AudioTrack's last %d readings %s (ms before the last, %u Hz; st: getTimestamp's "
+            "status; age: of its time; d: behind the slots by it)\n", n, what, s->rate);
+    for (int i = 0; i < s->rec_n; i++) {
+        const struct tsrec *r = &s->rec[(s->rec_h + i) % TSREC_N];
+        if (r->at_ns < from) continue;
+        char d[32] = "-";
+        if (!r->st && r->ts_ns && r->pos) {
+            double presented = (r->w - (int32_t)((uint32_t)r->w - r->pos)) + (r->at_ns - r->ts_ns) * 1e-9 * s->rate;
+            snprintf(d, sizeof d, "%.1f", ((r->w - presented) * 1e6 / s->rate - r->slots_us) / 1000.0);
+        }
+        fprintf(stderr, "audio: ts %+6lld ms: st %d pos %u age %lld ms d %s ms | written %lld taken %lld ms slots %lld ms | "
+                "position %u (%d) underruns %u output %d device %d\n", (r->at_ns - end) / 1000000, r->st, r->pos,
+                r->ts_ns ? (r->at_ns - r->ts_ns) / 1000000 : -1, d, r->w, r->taken_us / 1000, r->slots_us / 1000, r->gpos,
+                r->gst, r->under, r->out, r->dev);
+    }
+    s->rec_done = end;
+}
+
+/* Android's own lines of the audio path, by their tags (the framework's, the policy's, MediaTek's HAL's), kept from
+ * the plugins (private); the policy's as a person's words (log_private: without log_words only their lengths), since
+ * they may name a Bluetooth speaker as its owner named it, the rest whole (numbers, handles, addresses) */
+static void *logcat_thread(void *arg)
+{
+    (void)arg;
+    char *out = malloc(TSREC_LOGCAT_MAX);
+    if (!out) return NULL;
+    char *argv[] = { "/system/bin/sh", "-c", "logcat -d -v threadtime -t 20000 -s AudioTrack AudioTrackShared "
+            "AudioFlinger FastMixer AudioSystem AudioPolicyManager APM_AudioPolicyManager AudioPolicyService "
+            "AudioPolicyIntefaceImpl AudioALSAStreamOut AudioALSAStreamManager AudioALSAHardware "
+            "AudioALSAPlaybackHandlerBase AudioALSAPlaybackHandlerNormal AudioALSAPlaybackHandlerFast 2>&1 | tail -n 100", NULL };
+    core_run(argv, out, TSREC_LOGCAT_MAX);
+    int n = 0;
+    for (char *l = out, *e; *l; l = e) {
+        e = strchr(l, '\n');
+        if (e) *e++ = 0; else e = l + strlen(l);
+        if (!*l || !strncmp(l, "--------- beginning of", 22)) continue;
+        if (strstr(l, "AudioPolicy") || strstr(l, "APM_")) log_private("audio: logcat: %s\n", l);
+        else log_marked_whole(LOG_PRIVATE_MARK, "audio: logcat: %s\n", l);
+        n++;
+    }
+    fprintf(stderr, "audio: logcat: %d lines of the audio path (their times the Echo's local time)\n", n);
+    free(out);
+    return NULL;
+}
+
+static void ts_logcat(void)
+{
+    static long long last;
+    long long t = now_ms();
+    if (last && t - last < TSREC_LOG_MS) return;
+    last = t;
+    pthread_t th; pthread_attr_t a;
+    pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&th, &a, logcat_thread, NULL)) fprintf(stderr, "audio: logcat: no thread\n");
+    pthread_attr_destroy(&a);
+}
+
+/* the readings so far, and those of the next TSREC_AFTER_MS (ts_after); a stream's first doubt only, and the
+ * readings once per TSREC_LOG_MS: a model that doubts every stream fills no log */
+static void ts_tell(struct pstream *s, long long now, const char *why)
+{
+    static long long last;
+    if (s->rec_full) return;
+    long long t = now_ms();
+    if (last && t - last < TSREC_LOG_MS) {
+        fprintf(stderr, "audio: music stream: AudioTrack's readings not logged again within %d min\n", TSREC_LOG_MS / 60000);
+        s->rec_full = -1;
+        return;
+    }
+    last = t; s->rec_full = 1;
+    ts_dump(s, why, 0);
+    s->rec_after = t + TSREC_AFTER_MS; s->rec_mark = now + 1;
+}
+
+static void ts_after(struct pstream *s, int now_anyway)
+{
+    if (!s->rec_after || (!now_anyway && now_ms() < s->rec_after)) return;
+    s->rec_after = 0;
+    ts_dump(s, "after it", s->rec_mark);
+    ts_logcat();
+}
+
+/* where nothing believable came: what there is, once */
+static void ts_none(struct pstream *s, long long now)
+{
+    if (s->rec_after) { ts_after(s, 1); return; }
+    if (!s->rec_full) { ts_tell(s, now, "without one"); s->rec_after = 0; if (s->rec_full > 0) ts_logcat(); }
+}
 
 static long long t_queued_us(struct pstream *s)
 {
@@ -785,40 +961,83 @@ static long long t_queued_us(struct pstream *s)
     if (!s->track) return slots + behind_us;
     struct ats ts; memset(&ts, 0, sizeof ts);
     long long now = mono_ns();
-    if (!ts_get(s->track, &ts) && (ts.time.tv_sec || ts.time.tv_nsec) && ts.pos) {
+    struct tsguard *g = &s->tg;
+    int fresh = 0, st = ts_get(s->track, &ts);
+    /* after getTimestamp: a track made anew under the player is made in it */
+    if (ts_route(s) && tsg_rebase(g, now / 1000))
+        fprintf(stderr, "audio: music stream: its timestamp's mean not learnt for the next stream's start (the output changed)\n");
+    ts_note(s, now, st, &ts, slots);
+    ts_after(s, 0);
+    if (!st && (ts.time.tv_sec || ts.time.tv_nsec) && ts.pos) {
         pthread_mutex_lock(&s->lock);
         long long w = s->written / s->fsz;
         pthread_mutex_unlock(&s->lock);
+        long long t = ts.time.tv_sec * 1000000000LL + ts.time.tv_nsec;
+        fresh = t != s->ts_ns;
         s->ts_pos = w - (int32_t)((uint32_t)w - ts.pos);                   /* the 32-bit position unwrapped */
-        s->ts_ns = ts.time.tv_sec * 1000000000LL + ts.time.tv_nsec;
+        s->ts_ns = t;
     }
     if (!s->ts_ns) {
         if (now_ms() - s->opened >= TS_FIRST_MS) {
             fprintf(stderr, "audio: music stream: no timestamp from AudioTrack in %d ms: timed by the slots\n", TS_FIRST_MS);
+            ts_none(s, now);
             s->track = NULL;
             return slots + behind_us;
         }
         return slots + behind_us + waking_us;
     }
     pthread_mutex_lock(&s->lock);
-    long long w = s->written / s->fsz;
+    long long w = s->written / s->fsz, taken = s->consumed * 1000000 / s->bps;
     pthread_mutex_unlock(&s->lock);
     double presented = s->ts_pos + (now - s->ts_ns) * 1e-9 * s->rate;
-    long long q = llround((w - presented) * 1e6 / s->rate);
-    if (!s->d_from) {
-        s->d_from = now; s->d_first = q - slots;
-        fprintf(stderr, "audio: music stream: AudioTrack's first timestamp %+.1f ms against the guess\n",
-                (s->d_first - behind_us - waking_us) / 1000.0);
+    long long q = llround((w - presented) * 1e6 / s->rate), d = q - slots;
+    int ev;
+    tsg_reading(g, now / 1000, d, fresh, taken, &ev);
+    const char *still = g->watch ? ": still timed by it (trusted on this model)" : "";
+    if (ev & TSG_FIRST_REFUSED) {
+        fprintf(stderr, "audio: music stream: AudioTrack's %stimestamp %.1f ms behind the slots, not believable%s\n",
+                g->watch ? "first " : "", d / 1000.0, g->watch ? still : ": not believed");
+        ts_tell(s, now, "up to it");
     }
-    if (s->d_from > 0) {
-        s->d_sum += (double)(q - slots); s->d_n++;
-        if (now - s->d_from > 10000000000LL) {
-            behind_us = llround(s->d_sum / s->d_n);
-            waking_us = s->d_first > behind_us ? s->d_first - behind_us : 0;
-            fprintf(stderr, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots (mean of %ld; at its first "
-                    "%+.1f ms more), timed by it\n", behind_us / 1000.0, s->d_n, (s->d_first - behind_us) / 1000.0);
-            s->d_from = -1;
+    if (ev & TSG_ANCHOR)
+        LOGT(LOG_MUSIC, "audio: music stream: AudioTrack's first believable timestamp %+.1f ms against the guess\n",
+                (d - behind_us - waking_us) / 1000.0);
+    if (ev & TSG_REFUSED) {
+        if (g->watch)
+            fprintf(stderr, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots, %+.1f ms %s: looks "
+                    "wrong%s\n", d / 1000.0, g->by / 1000.0, g->why, still);
+        else
+            fprintf(stderr, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots, %+.1f ms %s: wrong, "
+                    "timed by the slots plus %.1f ms for the rest of the stream\n", d / 1000.0, g->by / 1000.0, g->why,
+                    g->ref / 1000.0);
+        ts_tell(s, now, "up to it");
+    }
+    if (ev & TSG_LEARNT) {
+        s->prev_behind = behind_us; s->prev_waking = waking_us; s->prev_known = behind_known; s->set_guess = 1;
+        behind_us = g->mean; behind_known = 1;
+        waking_us = g->anchor > behind_us ? g->anchor - behind_us : 0;
+        LOGT(LOG_MUSIC, "audio: music stream: AudioTrack's timestamp %.1f ms behind the slots (mean of %ld; at its first "
+                "%+.1f ms more), timed by it\n", behind_us / 1000.0, g->n, (g->anchor - behind_us) / 1000.0);
+    }
+    if (ev & TSG_NOT_LEARNT)
+        fprintf(stderr, "audio: music stream: its timestamp's mean not learnt for the next stream's start\n");
+    if ((ev & TSG_UNLEARNT) && s->set_guess) {     /* the mean it learnt had the drift in it */
+        behind_us = s->prev_behind; waking_us = s->prev_waking; behind_known = s->prev_known; s->set_guess = 0;
+        fprintf(stderr, "audio: music stream: its timestamp's mean taken back: the next stream's start as before it "
+                "(%.1f ms)\n", behind_us / 1000.0);
+    }
+    if (g->refused) return slots + g->ref;
+    if (!g->have) {
+        if (g->rebased) return slots + g->ref;      /* the output changed: as before it until a reading of the new one */
+        long long deadline = s->opened + TS_FIRST_MS;   /* none believable yet: as before the first */
+        if (g->refused_first && g->first_refused_at / 1000 + 500 > deadline) deadline = g->first_refused_at / 1000 + 500;
+        if (g->refused_first && now_ms() >= deadline) {
+            fprintf(stderr, "audio: music stream: no believable timestamp from AudioTrack: timed by the slots\n");
+            ts_none(s, now);
+            s->track = NULL;
+            return slots + behind_us;
         }
+        return slots + behind_us + waking_us;
     }
     return q > 0 ? q : 0;
 }
@@ -857,10 +1076,14 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
          * (athena, enforcing SELinux), AudioTrack asks system_server's SchedulingPolicyService to boost its callback
          * thread to SCHED_FIFO; without setsched on u:r:su:s0 that fails with SecurityException and AudioTrack blocks
          * ~633 ms waiting for the boost on every s_open() (cold or warm; 2026-11-29).  NONE takes the normal mixer
-         * path (4 ms to first callback) and fixes existing Echos over OTA without repatching /vendor's policy; older
-         * Android releases without this key ignore it. */
-        SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
-        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+         * path (4 ms to first callback) without a change of the policy.  Per model (board.sl_perf_none), not
+         * everywhere: Android 7.1 (API 25) knows the key too, and on the Show 5 the normal mixer put AudioTrack's
+         * timestamp 96 ms further behind the slots than the fast track its music_latency_ms was measured on: its
+         * Sendspin music played that much early in a group (issue #396). */
+        if (board.sl_perf_none) {
+            SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+            (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+        }
     }
     if ((*s->obj)->Realize(s->obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
         (*s->obj)->GetInterface(s->obj, SL_IID_PLAY, &s->play) != SL_RESULT_SUCCESS ||
@@ -875,7 +1098,8 @@ static int s_open(struct pstream *s, unsigned rate, unsigned channels, SLint32 s
     s->buf = malloc((size_t)s->slot * PLAY_NBUF);
     if (!s->buf) { (*s->obj)->Destroy(s->obj); s->obj = NULL; return -1; }
     s->busy = s->next = s->head = 0; s->written = s->consumed = 0; s->last_cb = now_ms(); s->g = gain_of(s->gain);
-    s->rate = rate; s->fsz = channels * 2; s->opened = now_ms(); s->ts_pos = s->ts_ns = 0; s->d_sum = 0; s->d_n = 0; s->d_from = 0;
+    s->rate = rate; s->fsz = channels * 2; s->opened = now_ms(); s->ts_pos = s->ts_ns = 0; tsg_reset(&s->tg, board.music_ts_trusted, behind_known, behind_us, waking_us);
+    s->rec_h = s->rec_n = 0; s->rec_after = 0; s->rec_done = 0; s->rec_full = 0; s->out = s->dev = -2; s->set_guess = 0;
     s->track = s->timed ? track_of(s->obj) : NULL;
     (*s->play)->SetPlayState(s->play, SL_PLAYSTATE_PLAYING);
     return 0;
@@ -943,6 +1167,7 @@ static void s_close(struct pstream *s, int drain)
         pthread_mutex_unlock(&s->lock);
         for (int i = 0; i < 50 && !s_drained(s); i++) usleep(10000);
     }
+    if (s->track) ts_after(s, 1);                   /* a refusal's second half, cut short by the end */
     (*s->play)->SetPlayState(s->play, SL_PLAYSTATE_STOPPED);
     (*s->q)->Clear(s->q);
     (*s->obj)->Destroy(s->obj);
@@ -953,17 +1178,18 @@ static void s_close(struct pstream *s, int drain)
 
 int  play_open(unsigned rate, unsigned channels) { return s_open(&voice, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int  play_write(const void *data, size_t len) { return s_write(&voice, data, len); }
-void play_close(int drain) { s_close(&voice, drain); }
+void play_close(enum play_end how) { s_close(&voice, how != PLAY_CUT); }     /* TAIL_MS is in every drain */
 
 int       music_open(unsigned rate, unsigned channels) { return s_open(&music, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int       music_write(const void *data, size_t len) { return s_write(&music, data, len); }
 long long music_queued_us(void) { return s_queued_us(&music); }
 long long music_ahead_us(void) { return t_queued_us(&music); }
 void      music_close(void) { s_close(&music, 0); }
-/* A fresh player, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5: ~137 ms, Sendspin's
- * second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from then on, as a
- * steady latency.  Timed before that, a stream's first chunk was off by it.  150 ms: more than that, and within the
- * slots (PLAY_NBUF x 20 ms), so writing it never waits. */
+/* A fresh player on the fast track, once it plays, takes AudioTrack's buffer's worth of slots at once (the Echo Show 5:
+ * ~137 ms, Sendspin's second chunk timed 135-139 ms early in every stream, 2026-11-04), which s_queued_us leaves out from
+ * then on, as a steady latency.  Timed before that, a stream's first chunk was off by it.  On the normal mixer
+ * (board.sl_perf_none) it takes little: the Show 5 0-7 ms (issue #396).  150 ms: more than the fast track's, and within
+ * the slots (PLAY_NBUF x 20 ms), so writing it never waits. */
 long long music_prime_us(void) { return 150000; }
 long long music_steered_us(void) { return MUSIC_UNSTEERED; }   /* the queue is the output's own: nothing to steer */
 

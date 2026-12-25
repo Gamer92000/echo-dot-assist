@@ -29,6 +29,7 @@
  * -26 when one is set, as libambientlight.so treats it), and its next call connects anew: we attach again.
  */
 #include "ultrasound.h"
+#include "logread.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
@@ -206,7 +207,7 @@ static int data_callback(uint32_t client_id, uint32_t data_bytes,
     int changed = live && !atomic_load(&muted) && atomic_exchange(&motion, last_state) != last_state;
     pthread_mutex_unlock(&cbmu);
     if (changed) {
-        fprintf(stderr, "ultrasound motion: %s (event=0x%x)\n", last_state ? "detected" : "clear", last_ev);
+        LOGT(LOG_LIGHTS, "ultrasound motion: %s (event=0x%x)\n", last_state ? "detected" : "clear", last_ev);
         if (changed_cb) changed_cb();
     }
     return 0;

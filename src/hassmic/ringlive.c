@@ -36,6 +36,7 @@
 #include "board.h"
 #include "json.h"
 #include "statefile.h"
+#include "logread.h"
 #include <ctype.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -657,7 +658,7 @@ static void *writer(void *arg)
         if (content || owned) {
             if (quit && held) owned = 0;    /* ending while the Echo's own shows: never written over */
             else if (hold_fn && hold_fn() && !quit) {    /* the Echo's own pattern, or muted: hands off, ledcontroller writes */
-                if (!held) fprintf(stderr, "light ring live: the Echo's own pattern shows, live waits\n");
+                if (!held) LOGT(LOG_LIGHTS, "light ring live: the Echo's own pattern shows, live waits\n");
                 held = 1; next = next < CHECK_MS ? next : CHECK_MS;
                 owned_now = 0;                  /* the ring is ledcontroller's meanwhile: SIGTERM leaves it alone */
             }
@@ -706,8 +707,19 @@ static void *writer(void *arg)
                  * next start write dark over a ring that is dark anyway (the Echo's own patterns are hold_fn's) */
                 if (need && content && !marked) { marker_write(); marked = 1; }     /* once a run (see marker_write) */
                 if (need && !owned) leds_forget();      /* ledcontroller's since our last frame */
+                /* SIGTERM's darkening armed before a frame of ours goes out, not after it: the bookkeeping after the
+                 * write (a read back, a line) left a window where ours was lit and the handler thought the ring not
+                 * ours (CI: "SIGTERM with an LED on: dark before it ended").  A dark frame over one that has not landed
+                 * yet is what we were about to show anyway; a write that fails disarms it again below */
+                int og_was = atomic_load(&owned_gen), armed = 0;
+                if (need && content) {
+                    atomic_store(&owned_gen, yg2); armed = 1;
+                    owned_now = !atomic_load(&yielding) && atomic_load(&yield_gen) == yg2;
+                    if (atomic_load(&yielding) || atomic_load(&yield_gen) != yg2) owned_now = 0;
+                }
                 if (need && (wrc = frame_write_guarded(want, content, yg2, &werr)) == -2) { need = 0; next = 5; }
                 if (need && !wrc) atomic_store(&owned_gen, yg2);
+                else if (armed) { owned_now = 0; atomic_store(&owned_gen, og_was); }    /* not written: as before it */
                 if (need) {
                     last_write = last_check = now;
                     if (wrc) {
@@ -722,9 +734,9 @@ static void *writer(void *arg)
                         failed = 0;
                         snprintf(text, sizeof text, "%s", want);
                         if (frame_read(seen_back, sizeof seen_back)) seen_back[0] = 0;
-                        if (content && !owned) fprintf(stderr, "light ring live: on the ring (level %d)\n", lvl);
+                        if (content && !owned) LOGT(LOG_LIGHTS, "light ring live: on the ring (level %d)\n", lvl);
                         if (!content) {
-                            fprintf(stderr, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
+                            LOGT(LOG_LIGHTS, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
                             if (quit) { unlink(marker_path); marked = 0; }      /* a clean end: nothing left */
                         }
                         owned = content;

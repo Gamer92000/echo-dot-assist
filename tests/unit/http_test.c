@@ -2,13 +2,17 @@
  * line "rc=<http_run's> status=<n> bytes=<n> err=<words>".
  *   http_test [-k] [-n redirects] [-S] [-P] [-L] [-H header]... [-d body] [-c connect_s] [-t total_s]
  *             [-l low_s:low_bytes] [-e end_after_bytes] [-x stop_after_ms] [-D body_file] [-w first_piece_ms] -o file URL
- * -k: no certificate check; -S: redirects to https:// only; -P: http:// only; -L: a plain socket */
+ * -k: no certificate check; -S: redirects to https:// only; -P: http:// only; -L: a plain socket
+ *   http_test kinds ADDRESS...: net_addr_kind of each literal address, one a line (issue #378) */
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "http.h"
+#include "net.h"
 
 struct out { FILE *f; long long n, end_after; long hold_ms; };
 
@@ -25,6 +29,15 @@ static void *stopper(void *arg) { usleep((useconds_t)(long)arg * 1000); stop = 1
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "kinds")) {
+        for (int i = 2; i < argc; i++) {
+            struct sockaddr_in a4 = { .sin_family = AF_INET }; struct sockaddr_in6 a6 = { .sin6_family = AF_INET6 };
+            if (inet_pton(AF_INET, argv[i], &a4.sin_addr) == 1) printf("%s\n", net_addr_kind((struct sockaddr *)&a4));
+            else if (inet_pton(AF_INET6, argv[i], &a6.sin6_addr) == 1) printf("%s\n", net_addr_kind((struct sockaddr *)&a6));
+            else printf("?\n");
+        }
+        return 0;
+    }
     struct http r = { .verify = 1, .connect_s = 10, .agent = "hassmic-test" };
     const char *hdrs[16]; int nh = 0, o; const char *path = NULL; struct out out = { .end_after = -1 }; long stop_ms = -1;
     while ((o = getopt(argc, argv, "kn:SPLH:d:c:t:l:e:x:o:D:w:")) != -1) switch (o) {

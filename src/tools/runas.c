@@ -1,4 +1,4 @@
-// runas [-r GROUP] [-Z CONTEXT] [-c CAP[,CAP...]] USER GROUP[,GROUP...] CMD [ARGS...]
+// runas [-r GROUP] [-Z CONTEXT] [-c CAP[,CAP...]] [-C CAP[,CAP...]] USER GROUP[,GROUP...] CMD [ARGS...]
 // Drop from the root adb shell to a service user.  The stock image has no su, and AIPC (used by
 // libmixerAPI) refuses uid 0: "Root user is not allowed to use AIPC".
 // -r: real group id.  The first GROUP stays the effective group (the mixer only records for a client
@@ -16,10 +16,16 @@
 // survive the exec of a program without file capabilities (Linux 4.3 and later; every Echo with a radio runs 4.9):
 // our Thread border router (main.sh thread_run) needs its tun, routes and ICMPv6 sockets, as stock's otservice had
 // them from init (init.openthread.rc: user openthread, capabilities NET_RAW NET_ADMIN), and nothing else of root's.
+// -C: the same, where CMD is to start without them when the kernel cannot give them (said on stderr): the copy of
+// ledcontroller (main.sh ledc_start) asks for WAKE_ALARM, which stock's has as a file capability; a file capability
+// would make the exec secure and lose LD_PRELOAD, an ambient one does not.  Not with -r: a real group other than the
+// effective one makes the kernel take the exec for a set-id one, which clears the ambient set (measured on the Echo
+// Dot 4, 2026-12-08: CapAmb 0 after the exec; hassmic's PTP ports come from root's plugin launcher for that).
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +43,7 @@ static int cap_of(const char *s)
 {
     static const struct { const char *name; int cap; } caps[] = {
         { "NET_BIND_SERVICE", CAP_NET_BIND_SERVICE }, { "NET_ADMIN", CAP_NET_ADMIN }, { "NET_RAW", CAP_NET_RAW },
+        { "WAKE_ALARM", 35 },                  /* CAP_WAKE_ALARM: by number, old headers end before it */
     };
     for (size_t i = 0; i < sizeof caps / sizeof *caps; i++) if (!strcmp(s, caps[i].name)) return caps[i].cap;
     return -1;
@@ -58,22 +65,23 @@ int main(int argc, char **argv)
     struct passwd *pw;
     char *tok;
     const char *ctx = NULL;
-    uint32_t keep = 0;                          /* -c: bits of capabilities below 32 */
+    uint64_t keep = 0, soft = 0;                /* -c and -C: bits of capabilities; soft: those of -C */
 
-    while (argc > 2 && (!strcmp(argv[1], "-r") || !strcmp(argv[1], "-Z") || !strcmp(argv[1], "-c"))) {
+    while (argc > 2 && (!strcmp(argv[1], "-r") || !strcmp(argv[1], "-Z") || !strcmp(argv[1], "-c") || !strcmp(argv[1], "-C"))) {
         if (argv[1][1] == 'Z') ctx = argv[2];
-        else if (argv[1][1] == 'c') {
+        else if (argv[1][1] == 'c' || argv[1][1] == 'C') {
             for (tok = strtok(argv[2], ","); tok; tok = strtok(NULL, ",")) {
                 int c = cap_of(tok);
                 if (c < 0) { fprintf(stderr, "runas: unknown capability %s\n", tok); return 1; }
-                keep |= 1u << c;
+                keep |= 1ull << c;
+                if (argv[1][1] == 'C') soft |= 1ull << c;
             }
         }
         else if (gid_of(argv[2], &real)) { fprintf(stderr, "runas: unknown group %s\n", argv[2]); return 1; }
         argv += 2; argc -= 2;
     }
     if (argc < 4) {
-        fprintf(stderr, "usage: runas [-r GROUP] [-Z CONTEXT] [-c CAP[,CAP...]] USER GROUP[,GROUP...] CMD [ARGS...]\n");
+        fprintf(stderr, "usage: runas [-r GROUP] [-Z CONTEXT] [-c CAP[,CAP...]] [-C CAP[,CAP...]] USER GROUP[,GROUP...] CMD [ARGS...]\n");
         return 2;
     }
     pw = getpwnam(argv[1]);
@@ -92,10 +100,19 @@ int main(int argc, char **argv)
          * ambient (it needs the bit permitted and inheritable).  Any failure ends here: a program that was meant to
          * have them must not start without them and fail in odd ways later */
         struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
-        struct __user_cap_data_struct d[2] = { { keep, keep, keep }, { 0, 0, 0 } };
+        for (int c = 0; c < 64; c++)            /* -C: one the bounding set lacks would fail the capset for all */
+            if (soft & (1ull << c) && prctl(PR_CAPBSET_READ, c, 0, 0, 0) != 1) {
+                fprintf(stderr, "runas: capability %d not in the bounding set: starts without it\n", c);
+                keep &= ~(1ull << c);
+            }
+        uint32_t lo = (uint32_t)keep, hi = (uint32_t)(keep >> 32);
+        struct __user_cap_data_struct d[2] = { { lo, lo, lo }, { hi, hi, hi } };
         if (syscall(SYS_capset, &h, d)) { perror("runas: capset"); return 1; }
-        for (int c = 0; c < 32; c++)
-            if (keep & (1u << c) && prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, c, 0, 0)) { perror("runas: ambient"); return 1; }
+        for (int c = 0; c < 64; c++)
+            if (keep & (1ull << c) && prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, c, 0, 0)) {
+                if (!(soft & (1ull << c))) { perror("runas: ambient"); return 1; }
+                fprintf(stderr, "runas: capability %d not given (%s): starts without it\n", c, strerror(errno));
+            }
     }
     if (ctx) {                                  /* the process's own file: any user may write its own */
         int f = open("/proc/self/attr/current", O_WRONLY | O_CLOEXEC);

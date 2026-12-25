@@ -228,3 +228,21 @@ wake 1 msg WAKE_OPEN 31 < u8:slot str:word:40
 wake 1 msg WAKE_READY 32 > u8:slot
 wake 1 msg WAKE_RESET 35 <
 wake 1 msg WAKE_WORDS 30 > str:list:32 list:words:16(str:id:40)
+net.listen 1 cap NET_LISTEN=19
+net.listen 1 msg ACCEPTED 132 < u8:entry u32:address u16:port
+net.listen 1 msg LISTEN 130 > u8:entry
+net.listen 1 msg LISTENING 131 < u8:entry u16:port
+net.listen 1 msg NET 67 < u32:address u32:mask u8:up
+net.announce 1 cap NET_ANNOUNCE=20
+net.announce 1 const ANNOUNCE_TXT_MAX 1300
+net.announce 1 key net.announce listen
+net.announce 1 key net.announce type
+net.announce 1 key net.announce udp
+net.announce 1 msg ANNOUNCE 140 > u8:entry str:name:63 list:txt:32(str:item:255)
+net.announce 1 msg WITHDRAW 141 > u8:entry
+net.ptp 1 cap NET_PTP=21
+net.ptp 1 const PTP_EVENT_PORT 319
+net.ptp 1 const PTP_GENERAL_PORT 320
+net.ptp 1 msg PTP_OPEN 150 > u16:port
+net.ptp 1 msg PTP_OPENED 151 < u16:port
+net.ptp 1 msg PTP_SEND 152 > u16:from u32:address u16:port bytes:data:1472

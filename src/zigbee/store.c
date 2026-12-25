@@ -39,7 +39,8 @@ void store_save(void)
         struct node *n = &zb.nodes[i];
         if (!n->used || !n->ieee || (n->join_at && !n->authed)) continue;     /* a joiner that never proved itself: not kept */
         fprintf(f, "node %016llx %04x %02x %02x ", (unsigned long long)n->ieee, n->nwk, n->cap,
-                n->child | n->neighbor << 1 | n->has_key << 2 | n->key_preconf << 3 | n->key_verified << 4);
+                n->child | n->neighbor << 1 | n->has_key << 2 | n->key_preconf << 3 | n->key_verified << 4 |
+                (n->key_preconf && !n->authed) << 5);     /* its key from the host, itself never heard */
         if (n->has_key) hexout(f, n->key, 16); else fputc('-', f);
         /* its frame counter as last heard: frames under it stay replays over a restart */
         fprintf(f, " %u %04x %u %u\n", n->timeout_s, n->parent, n->nwk_fc, n->fc_known);
@@ -124,7 +125,7 @@ int store_load(void)
             if (!n) continue;
             n->cap = (uint8_t)cap; n->child = fl & 1; n->neighbor = 0; n->has_key = fl >> 2 & 1; n->key_preconf = fl >> 3 & 1;
             n->key_verified = fl >> 4 & 1; n->timeout_s = to; n->parent = (uint16_t)par; n->seen = now_ms();
-            n->nwk_fc = fc; n->fc_known = fck ? 1 : 0; n->authed = 1;
+            n->nwk_fc = fc; n->fc_known = fck ? 1 : 0; n->authed = !(fl >> 5 & 1);
             if (n->has_key && hexin(key, n->key, 16)) n->has_key = 0;
         }
     }

@@ -93,6 +93,7 @@ static size_t secure(uint8_t *f, size_t hl, size_t pn, const uint8_t key[16], in
 
 /* an APS frame secured by a peer: undone in place.  The payload's offset and length; -1 */
 static uint8_t used_key[16];            /* the link key the last frame unsealed with */
+static int used_kid;                    /* and the key id it named: which key made of it */
 static int unsecure(uint8_t *f, size_t n, size_t hl, uint64_t from, size_t *po, size_t *pn, uint64_t *sender)
 {
     if (hl + 5 > n) return -1;
@@ -121,7 +122,7 @@ static int unsecure(uint8_t *f, size_t n, size_t hl, uint64_t from, size_t *po, 
         copy[hl] = (uint8_t)((sc & ~7) | 5);
         if (!ccm_decrypt(k, nonce, copy, al, copy + al, n - al)) {
             memcpy(f, copy, n);
-            memcpy(used_key, keys[t], 16);
+            memcpy(used_key, keys[t], 16); used_kid = kid;
             *po = al; *pn = n - al - 4; *sender = src;
             return 0;
         }
@@ -498,7 +499,9 @@ static void request_key(uint64_t from, uint16_t src, const uint8_t *c, size_t n)
     if (d && d->has_key && (d->key_verified || d->key_preconf) && !memcmp(used_key, zb.tclk, 16)) return;   /* unsecure() never lets this by */
     if (!d) d = node_add(from, src);
     if (!d) return;
-    /* the transport is sealed with what the device has now: the key its request was sealed with (the global one,
+    /* a link key travels under the key-load key (4.4.1.5; the network key under the key-transport key): it went
+     * under that one until 2026-12-24, which a joiner that holds to the spec need not take (perhaps issue #389; our
+     * own joiner takes either, so no test saw it).  It is made of what the device has now: the key its request was sealed with (the global one,
      * its install code's, or one we gave it before); a fresh key every time it asks: the one it verifies counts */
     uint8_t old[16], k[16];
     memcpy(old, used_key, 16);
@@ -507,7 +510,7 @@ static void request_key(uint64_t from, uint16_t src, const uint8_t *c, size_t n)
     uint8_t r[1 + 1 + 16 + 8 + 8], *p = r;
     *p++ = AC_TRANSPORT_KEY; *p++ = KT_TCLK;
     memcpy(p, k, 16); p += 16; p = wr64(p, from); p = wr64(p, zb.ieee);
-    send_cmd(src, from, r, (size_t)(p - r), KID_TRANSPORT, old, 1, 0xFFFF, 0);
+    send_cmd(src, from, r, (size_t)(p - r), KID_LOAD, old, 1, 0xFFFF, 0);
     d->has_key = 1; d->key_preconf = 0; d->key_verified = 0;
     LOG("aps: a link key of its own for %016llx", (unsigned long long)from);
     zb_save_soon();
@@ -647,6 +650,7 @@ static void transport_key(const uint8_t *c, size_t n, uint64_t sender)
         uint64_t dst = rd64(c + 19), src = rd64(c + 27);
         if (dst && dst != zb.ieee) return;
         if (zb.state == NS_JOINING) {
+            if (!nwk_awaits_key()) return;          /* a join given up: the key of a network we no longer ask */
             memcpy(zb.nwk_key, c + 2, 16); zb.key_seq = c[18];
             zb.tc_ieee = src ? src : sender;
             struct node *tc = node_add(zb.tc_ieee, 0x0000);
@@ -671,7 +675,7 @@ static void transport_key(const uint8_t *c, size_t n, uint64_t sender)
         uint8_t v[26] = { AC_VERIFY_KEY, KT_TCLK };
         wr64(v + 2, zb.ieee);
         keyed_hash(tc->key, 0x03, v + 10);
-        LOG("aps: a link key of our own from the trust center: verifying it");
+        LOG("aps: a link key of our own from the trust center (under the key-%s key): verifying it", used_kid == KID_LOAD ? "load" : "transport");
         send_cmd(0x0000, zb.tc_ieee, v, 26, -1, NULL, 1, 0xFFFF, 0);
         zb_save_soon();
     }

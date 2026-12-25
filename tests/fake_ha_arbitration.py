@@ -5,6 +5,7 @@ gets nothing, an Echo alone starts a network, without tags or permission no key 
 (SIGWINCH, no HA).  The other ways in: fake_ha_arbitration_join.py; who answers: _rounds.py, Kiosk Satellite mode:
 _kiosk.py, the learned window: _window.py."""
 import asyncio, os, socket, struct
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from aioesphomeapi import APIClient
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat

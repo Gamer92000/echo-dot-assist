@@ -3,6 +3,11 @@
 #ifndef WEB_H
 #define WEB_H
 
+#include <stddef.h>
+
+void web_note_load(void);                       /* at startup, before Bluetooth can advertise */
+void web_bluetooth_name(char *out, size_t cap); /* note if opted in and nonempty, otherwise the fixed name */
+
 struct web_hooks {
     void (*attention)(int what);        /* something waits for the action button: show it on the ring.  1 a login or
                                          * adb, 2 a plugin's install or a copied plugin's note (a pattern of its own);

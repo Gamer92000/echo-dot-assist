@@ -43,7 +43,7 @@ void wake_feed(const int16_t *samples, size_t count)
 }
 
 void wake_on_miss(wake_miss_cb cb) { miss_cb = cb; }
-void wake_near_miss(int slot, const char *keyword) { if (miss_cb) miss_cb(slot, keyword); }
+void wake_near_miss(int slot, const char *keyword, uint64_t end) { if (miss_cb) miss_cb(slot, keyword, end); }
 
 uint64_t wake_fed(void) { return fed; }
 void wake_reset(void) { for (int i = 0; i < WAKE_SLOTS; i++) { const struct wake_engine *e = cur[i]; if (e && e->reset) e->reset(i); } }
@@ -59,4 +59,10 @@ int wake_afe_times(long *start, long *end)
 {
     int s = atomic_load(&last_slot);
     return cur[s] ? cur[s]->afe_times(s, start, end) : 0;
+}
+
+int wake_kw_score(int slot, float *score)
+{
+    const struct wake_engine *e = slot >= 0 && slot < WAKE_SLOTS ? cur[slot] : NULL;
+    return e && e->score ? e->score(slot, score) : 0;
 }

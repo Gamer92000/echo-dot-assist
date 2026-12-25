@@ -30,6 +30,7 @@
  * The audio itself (codec, gate, echo suppressor, jitter buffer, playout, the call's microphone) is call.c's.
  */
 #include "dropin.h"
+#include "logread.h"
 #include "arb.h"
 #include "call.h"
 #include "core.h"
@@ -414,7 +415,7 @@ void dropin_message(const unsigned char from[8], const char *node, unsigned ip, 
         break;
     case M_RINGING:
         if (same && c.outgoing && c.state == DROPIN_CALLING) {
-            if (!c.rang) { fprintf(stderr, "drop in: %s rings\n", c.node); ev_push(-1, c.node, 1, DROPIN_R_RINGING, 0); }
+            if (!c.rang) { LOGT(LOG_ARBITRATION, "drop in: %s rings\n", c.node); ev_push(-1, c.node, 1, DROPIN_R_RINGING, 0); }
             c.rang = 1; c.sig_at = now; c.rx_at = now;
         }
         break;

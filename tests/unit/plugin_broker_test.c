@@ -201,6 +201,21 @@ static int plug_json_has(const char *id, const char *text)
     next = strstr(at + 1, "{\"id\":\"");
     return (w = strstr(at, text)) && (!next || w < next);
 }
+/* the stand-in launcher's next PLUGRUN_PTP for K on S, into M; other messages passed over */
+static int l_ask(int s, struct plugrun_msg *m, uint32_t k)
+{
+    while (recv(s, m, sizeof *m, MSG_DONTWAIT) == (ssize_t)sizeof *m) if (m->type == PLUGRUN_PTP) return !m->slot && m->a == k;
+    return 0;
+}
+
+static int bindable_udp(unsigned short port)             /* nothing holds UDP PORT */
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0), ok; struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port) };
+    ok = s >= 0 && !bind(s, (struct sockaddr *)&a, sizeof a);
+    if (s >= 0) close(s);
+    return ok;
+}
+
 static int said(const char *file, const char *text)     /* lines of FILE with TEXT in them */
 {
     FILE *f = fopen(file, "r"); char *l = NULL; size_t cap = 0; int n = 0;
@@ -1239,7 +1254,7 @@ int main(void)
         uint8_t b[PM_MAX_PACKET]; ssize_t r; struct pm_hdr h; const uint8_t *body; size_t bl; struct pm_err e = { 0 }; int fd;
         /* an answer, and the descriptor that came with it (-1 none) */
         #define ANSWER(fdp) do { struct iovec iov_ = { b, sizeof b }; union { struct cmsghdr c; char x[CMSG_SPACE(sizeof(int))]; } u_; struct msghdr m_ = { .msg_iov = &iov_, .msg_iovlen = 1, .msg_control = &u_, .msg_controllen = sizeof u_.x }; \
-            *(fdp) = -1; do r = recvmsg(h_peer, &m_, MSG_DONTWAIT); while (r >= 2 && (b[0] | b[1] << 8) != PM_OK && (b[0] | b[1] << 8) != PM_ERR && (b[0] | b[1] << 8) != PM_UDP_OPENED); \
+            *(fdp) = -1; do r = recvmsg(h_peer, &m_, MSG_DONTWAIT); while (r >= 2 && (b[0] | b[1] << 8) != PM_OK && (b[0] | b[1] << 8) != PM_ERR && (b[0] | b[1] << 8) != PM_UDP_OPENED && (b[0] | b[1] << 8) != PM_LISTENING && (b[0] | b[1] << 8) != PM_PTP_OPENED); \
             for (struct cmsghdr *c_ = CMSG_FIRSTHDR(&m_); r > 0 && c_; c_ = CMSG_NXTHDR(&m_, c_)) if (c_->cmsg_type == SCM_RIGHTS) memcpy(fdp, CMSG_DATA(c_), sizeof(int)); \
             if (r <= 0 || pm_head(b, (size_t)r, &h, &body, &bl)) h.type = 0; } while (0)
         #define CODE() (h.type == PM_ERR && !pm_get_err(body, bl, &e) ? (int)e.code : h.type == PM_OK ? 0 : -1)
@@ -2193,6 +2208,253 @@ int main(void)
           for (int i = 1; i < NPLUG; i++) if (plugs[i].state != P_FREE && (!strcmp(plugs[i].id, "btnplug") || !strcmp(plugs[i].id, "rowkeyless"))) { plugs[i].state = P_FREE; plugs[i].slot = -1; }
           #undef BUTTONS
         }
+        /* net.listen and net.announce (docs/plugins.md 4.6, issue #206: AirPlay as a plugin): TCP ports of its own that
+         * the broker listens on and accepts for it, and its services in avahi's folder */
+        { pm_caps_t ac = PM_CAPBIT(PM_CAP_NET_LISTEN) | PM_CAPBIT(PM_CAP_NET_ANNOUNCE) | PM_CAPBIT(PM_CAP_NET_UDP);
+          const struct ps_plugin *al; char mdir[300], mfile[400], mfile1[400], text[4000]; struct pm_listening lo; struct stat st;
+          struct pm_listen l0 = { 0 }, l1 = { 1 };
+          snprintf(mdir, sizeof mdir, "%s/avahi", h_dir); mkdir(mdir, 0755); { char mf[400]; snprintf(mf, sizeof mf, "%s/hassmic.service", mdir); setenv("HASSMIC_MDNS_FILE", mf, 1); }
+          snprintf(mfile, sizeof mfile, "%s/hassmic-plugin-airplug-0.service", mdir); snprintf(mfile1, sizeof mfile1, "%s/hassmic-plugin-airplug-1.service", mdir);
+          h_add_full("airplug", "\"net.listen\": 1, \"net.udp\": 1, \"net.announce\": [ { \"type\": \"_raop._tcp\", \"listen\": 0 }, { \"type\": \"_hmtest._udp\", \"udp\": 0 } ]",
+                     "", "the AirPlay receiver\n");
+          ps_lock(); ps_scan(&al); ps_unlock();
+          p = h_plug(P_CONFIG, ac); h_as(p, "airplug"); h_drain(NULL);
+          SEND(pm_put_listen, 1000, &l0); ANSWER(&fd); CHECK(CODE() == PM_ERR_BAD && !p->lis_open[0], "LISTEN before READY: BAD");
+          p->state = P_RUN;
+          /* ANSWER's helper: an announcement of entry E with name N and the items IT (NIT of them) */
+          #define ANNOUNCE(id_, e_, n_, it_, nit_) do { uint8_t ab_[PM_MAX_PACKET]; struct pm_w aw_; struct pm_announce am_ = { (e_), pm_s(n_), { .n = (nit_) } }; \
+              pm_winit(&aw_, ab_, sizeof ab_); pm_put_announce(&aw_, (id_), &am_); \
+              for (int k_ = 0; k_ < (nit_); k_++) { struct pm_announce_txt t_ = { pm_s((it_)[k_]) }; pm_add_announce_txt(&aw_, &t_); } \
+              message(0, ab_, (size_t)pm_wlen(&aw_)); ANSWER(&fd); } while (0)
+          { const char *none[1] = { "" }; ANNOUNCE(1001, 0, "Kitchen", none, 0); }
+          CHECK(CODE() == PM_ERR_BAD, "ANNOUNCE before its port is open: BAD");
+          SEND(pm_put_listen, 1002, &l1); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "LISTEN of an entry past net.listen's count: DENIED");
+          { struct pm_listen l9 = { 9 }; SEND(pm_put_listen, 1003, &l9); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "LISTEN of an entry past any count: DENIED"); }
+          SEND(pm_put_listen, 1004, &l0); ANSWER(&fd);
+          CHECK(h.type == PM_LISTENING && h.id == 1004 && fd < 0 && !pm_get_listening(body, bl, &lo) && lo.entry == 0 && lo.port >= PS_PORT_FIRST && lo.port <= PS_PORT_LAST
+                && p->lis_open[0] && p->lis_port[0] == lo.port, "LISTEN: LISTENING with a port of the plugins' range, no socket handed over (the broker keeps the listener)");
+          { struct sockaddr_in a; socklen_t al2 = sizeof a; int ty = 0; socklen_t tl = sizeof ty;
+            getsockname(p->lis[0], (struct sockaddr *)&a, &al2); getsockopt(p->lis[0], SOL_SOCKET, SO_TYPE, &ty, &tl);
+            CHECK(ntohs(a.sin_port) == lo.port && ty == SOCK_STREAM, "(a TCP socket bound to it)"); }
+          { char path[400]; FILE *f; unsigned p1 = 0; snprintf(path, sizeof path, "%s/plugins/airplug/tcp_ports", h_dir);
+            if ((f = fopen(path, "r"))) { if (fscanf(f, "%u", &p1) != 1) p1 = 0; fclose(f); }
+            CHECK(p1 == lo.port, "its TCP port kept in its folder (tcp_ports): the same at the next start"); }
+          SEND(pm_put_listen, 1005, &l0); ANSWER(&fd); CHECK(CODE() == PM_ERR_BUSY, "LISTEN again: BUSY");
+          CHECK(plug_json_has("airplug", "\"tcp_ports\":[") && plug_json_has("airplug", "\"connections\":0"), "the card: its TCP port, no connections yet");
+          /* a connection from loopback: no private sender, the socket's filter drops its SYN, the plugin hears nothing */
+          { int c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0); struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(lo.port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+            h_drain(NULL); connect(c, (struct sockaddr *)&a, sizeof a); usleep(200000);
+            accept_ready(0, 0, p->lis[0]);
+            /* (where the kernel took the filter its SYN was dropped; where not, the broker closed it) */
+            { char x; struct pollfd pc = { c, POLLOUT, 0 }; ssize_t got_; usleep(50000); errno = 0;
+              int up = poll(&pc, 1, 0) == 1 && !(pc.revents & (POLLERR | POLLHUP));
+              got_ = up ? recv(c, &x, 1, MSG_DONTWAIT) : -1;
+              CHECK(h_drain(NULL) == 0 && p->lis_conns == 0 && (!up || got_ == 0 || (got_ < 0 && errno == ECONNRESET)), "a connection from loopback: no ACCEPTED, never established or closed at once"); }
+            close(c); }
+          /* the announcement and its file */
+          { const char *it[2] = { "tp=UDP", "am=<Echo & \"Dot\">" };
+            h_skew_ms += 60000; ANNOUNCE(1010, 0, "Kitchen's <speaker> & co", it, 2); }
+          CHECK(CODE() == 0 && p->ann[0].gen && p->ann[0].port == lo.port, "ANNOUNCE: OK, on its TCP port");
+          mdns_flush();
+          { FILE *f = fopen(mfile, "r"); size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0; if (f) fclose(f); text[n] = 0; }
+          { char want[200]; snprintf(want, sizeof want, "<type>_raop._tcp</type>\n    <port>%u</port>", lo.port);
+            CHECK(strstr(text, "<name replace-wildcards=\"no\">Kitchen&apos;s &lt;speaker&gt; &amp; co</name>") && strstr(text, want)
+                  && strstr(text, "<txt-record>tp=UDP</txt-record>") && strstr(text, "<txt-record>am=&lt;Echo &amp; &quot;Dot&quot;&gt;</txt-record>")
+                  && !stat(mfile, &st) && (st.st_mode & 0777) == 0644, "the service file in avahi's folder: the name and TXT items as XML text, its type and port, readable by avahi"); }
+          CHECK(plug_json_has("airplug", "\"announced\":[{\"type\":\"_raop._tcp\""), "the card: what it announces");
+          { const char *bad1[1] = { "=x" }, *bad2[1] = { "k ey=1" }, *bad3[1] = { "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1" }, *bad4[1] = { "k=\x01" }, *none[1] = { "" };
+            static char big[6][251]; const char *bigs[6];
+            for (int k = 0; k < 6; k++) { memset(big[k], 'x', 250); big[k][0] = 'a' + (char)k; big[k][1] = '='; big[k][250] = 0; bigs[k] = big[k]; }
+            ANNOUNCE(1011, 0, "two\nlines", none, 0); CHECK(CODE() == PM_ERR_BAD, "a name with a control character: BAD");
+            ANNOUNCE(1011, 0, "Kitchen \xef\xbf\xbf", none, 0); CHECK(CODE() == PM_ERR_BAD, "a name with U+FFFF (UTF-8, but no XML character: avahi would refuse the file): BAD");
+            ANNOUNCE(1012, 0, "", none, 0); CHECK(CODE() == PM_ERR_BAD, "no name: BAD");
+            ANNOUNCE(1013, 0, "Kitchen", bad1, 1); CHECK(CODE() == PM_ERR_BAD, "an item without a key: BAD");
+            ANNOUNCE(1014, 0, "Kitchen", bad2, 1); CHECK(CODE() == PM_ERR_BAD, "a key with a space: BAD");
+            ANNOUNCE(1015, 0, "Kitchen", bad3, 1); CHECK(CODE() == PM_ERR_BAD, "a key of 33 characters: BAD");
+            ANNOUNCE(1016, 0, "Kitchen", bad4, 1); CHECK(CODE() == PM_ERR_BAD, "a value with a control character: BAD");
+            ANNOUNCE(1017, 0, "Kitchen", bigs, 6); CHECK(CODE() == PM_ERR_BAD, "more than ANNOUNCE_TXT_MAX in all: BAD");
+            ANNOUNCE(1018, 2, "Kitchen", none, 0); CHECK(CODE() == PM_ERR_DENIED, "an entry its manifest has not: DENIED");
+            ANNOUNCE(1019, 1, "Kitchen", none, 0); CHECK(CODE() == PM_ERR_BAD, "a UDP entry before its UDP port is open: BAD"); }
+          { struct pm_udp_open u = { PM_CAP_NET_UDP, 0 }; struct pm_udp_opened o; int ufd; const char *none[1] = { "" };
+            SEND(pm_put_udp_open, 1020, &u); ANSWER(&ufd);
+            CHECK(h.type == PM_UDP_OPENED && !pm_get_udp_opened(body, bl, &o), "(its UDP port open)");
+            ANNOUNCE(1021, 1, "Kitchen", none, 0); CHECK(CODE() == 0 && p->ann[1].port == o.port, "a UDP entry on its UDP port: OK");
+            mdns_flush(); CHECK(!access(mfile1, F_OK), "(a file of its own)");
+            if (ufd >= 0) close(ufd); }
+          { int ok = 0, busy = 0; const char *none[1] = { "" };
+            h_skew_ms += 60000;
+            for (int k = 0; k < 8; k++) { ANNOUNCE(1030 + (uint32_t)k, 0, "Kitchen", none, 0); ok += CODE() == 0; busy += CODE() == PM_ERR_BUSY; }
+            CHECK(ok == 5 && busy == 3, "announcements: five at once, then BUSY");
+            h_skew_ms += 10500; ANNOUNCE(1040, 0, "Hall", none, 0); CHECK(CODE() == 0, "... one again ten seconds later");
+            mdns_flush();
+            { FILE *f = fopen(mfile, "r"); size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0; if (f) fclose(f); text[n] = 0; }
+            CHECK(strstr(text, ">Hall</name>") && !strstr(text, "txt-record"), "an announcement again: the file as now said"); }
+          /* a write that fails (avahi's folder not writable): tried again after 10 s, not every round; a withdrawal
+           * meanwhile still takes the older file away */
+          { const char *none[1] = { "" }; struct pm_withdraw w0 = { 0 };
+            h_skew_ms += 60000; ANNOUNCE(1045, 0, "Porch", none, 0); CHECK(CODE() == 0, "(announced anew)");
+            chmod(mdir, 0555); mdns_flush();
+            { FILE *f = fopen(mfile, "r"); size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0; if (f) fclose(f); text[n] = 0; }
+            CHECK(strstr(text, ">Hall</name>") && mdns_retry[0][0].at > now_ms(), "a write that fails: the file as before, the next try held back");
+            chmod(mdir, 0755); mdns_flush();
+            { FILE *f = fopen(mfile, "r"); size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0; if (f) fclose(f); text[n] = 0; }
+            CHECK(strstr(text, ">Hall</name>"), "... not tried again at once");
+            h_skew_ms += 10500; mdns_flush();
+            { FILE *f = fopen(mfile, "r"); size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0; if (f) fclose(f); text[n] = 0; }
+            CHECK(strstr(text, ">Porch</name>") && !mdns_retry[0][0].ms, "... ten seconds later: written");
+            chmod(mdir, 0555); h_skew_ms += 60000; ANNOUNCE(1046, 0, "Gate", none, 0); mdns_flush(); chmod(mdir, 0755);
+            SEND(pm_put_withdraw, 1047, &w0); ANSWER(&fd); mdns_flush();
+            CHECK(CODE() == 0 && access(mfile, F_OK), "withdrawn after a write that failed: the older file gone all the same");
+            h_skew_ms += 60000; ANNOUNCE(1048, 0, "Hall", none, 0); mdns_flush(); CHECK(CODE() == 0 && !access(mfile, F_OK), "(announced again)"); }
+          { struct pm_withdraw w0 = { 0 }, w3 = { 3 };
+            SEND(pm_put_withdraw, 1050, &w0); ANSWER(&fd); CHECK(CODE() == 0 && !p->ann[0].gen, "WITHDRAW: OK");
+            mdns_flush(); CHECK(access(mfile, F_OK) && !access(mfile1, F_OK), "its file gone, the other entry's kept");
+            SEND(pm_put_withdraw, 1051, &w0); ANSWER(&fd); CHECK(CODE() == PM_ERR_NOT_FOUND, "WITHDRAW again: NOT_FOUND");
+            SEND(pm_put_withdraw, 1052, &w3); ANSWER(&fd); CHECK(CODE() == PM_ERR_NOT_FOUND || CODE() == PM_ERR_DENIED, "WITHDRAW of an entry never announced: refused");
+            p->caps &= ~PM_CAPBIT(PM_CAP_NET_ANNOUNCE);
+            SEND(pm_put_withdraw, 1053, &w0); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "WITHDRAW without net.announce: DENIED");
+            { const char *none[1] = { "" }; ANNOUNCE(1054, 0, "Kitchen", none, 0); CHECK(CODE() == PM_ERR_DENIED, "ANNOUNCE without net.announce: DENIED"); }
+            p->caps &= ~PM_CAPBIT(PM_CAP_NET_LISTEN);
+            SEND(pm_put_listen, 1055, &l0); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "LISTEN without net.listen: DENIED");
+            p->caps = ac; }
+          /* its end: the listener closed, every file of it gone */
+          { int lfd = p->lis[0];
+            h_exited(p); mdns_flush();
+            CHECK(!p->lis_open[0] && fcntl(lfd, F_GETFD) == -1 && access(mfile1, F_OK), "the plugin's end: its listener closed, its announcements' files gone"); }
+          /* the next start: the same port */
+          p = h_plug(P_RUN, ac); h_as(p, "airplug"); h_drain(NULL);
+          { struct pm_listening l2; SEND(pm_put_listen, 1060, &l0); ANSWER(&fd);
+            CHECK(h.type == PM_LISTENING && !pm_get_listening(body, bl, &l2) && l2.port == lo.port, "the next start: LISTENING on the same port"); }
+          /* files of a run before hassmic's (a crash): swept at the start, hassmic's own service file left alone */
+          { char other[400], own[400]; FILE *f;
+            snprintf(other, sizeof other, "%s/hassmic-plugin-gone-2.service", mdir); snprintf(own, sizeof own, "%s/hassmic.service", mdir);
+            if ((f = fopen(other, "w"))) fclose(f);
+            if ((f = fopen(own, "w"))) fclose(f);
+            mdns_sweep();
+            CHECK(access(other, F_OK) && !access(own, F_OK), "a plugin's service file of a run before: swept; hassmic's own kept"); unlink(own); }
+          h_exited(p);
+          #undef ANNOUNCE
+          unsetenv("HASSMIC_MDNS_FILE");
+          { char d[300]; snprintf(d, sizeof d, "%s/plugins/airplug", h_dir); nftw(d, h_rm, 16, FTW_DEPTH | FTW_PHYS); }
+          ps_lock(); ps_scan(&al); ps_unlock();
+        }
+        /* net.ptp (docs/plugins.md 4.6): PTP's own ports, UDP 319 and 320, as sockets hassmic binds and hands over; here
+         * two free ports in their place (HASSMIC_PTP_PORTS: a user without CAP_NET_BIND_SERVICE) */
+        { pm_caps_t pc = PM_CAPBIT(PM_CAP_NET_PTP); unsigned short tp[2]; int pfd[2] = { -1, -1 }, held;
+          struct pm_ptp_open o319 = { PM_PTP_EVENT_PORT }, o320 = { PM_PTP_GENERAL_PORT }, o400 = { 400 }; struct pm_ptp_opened po;
+          for (int k = 0; k < 2; k++) { int s_ = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in a = { .sin_family = AF_INET }; socklen_t al_ = sizeof a;
+            bind(s_, (struct sockaddr *)&a, sizeof a); getsockname(s_, (struct sockaddr *)&a, &al_); tp[k] = ntohs(a.sin_port); close(s_); }
+          { char e[40]; snprintf(e, sizeof e, "%u:%u", tp[0], tp[1]); setenv("HASSMIC_PTP_PORTS", e, 1); }
+          { const struct ps_plugin *tl_; h_add_full("ptpplug", "\"net.ptp\": true", "", "the clock\n"); ps_lock(); ps_scan(&tl_); ps_unlock(); }
+          p = h_plug(P_CONFIG, pc); h_as(p, "ptpplug"); h_drain(NULL);
+          SEND(pm_put_ptp_open, 1100, &o319); ANSWER(&fd); CHECK(CODE() == PM_ERR_BAD && !p->ptp_open[0], "PTP_OPEN before READY: BAD");
+          p->state = P_RUN;
+          SEND(pm_put_ptp_open, 1101, &o400); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_OPEN of a port that is not 319 or 320: DENIED");
+          p->caps = 0; SEND(pm_put_ptp_open, 1102, &o319); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_OPEN without net.ptp: DENIED"); p->caps = pc;
+          SEND(pm_put_ptp_open, 1103, &o319); ANSWER(&pfd[0]);
+          { struct sockaddr_in a; socklen_t al_ = sizeof a; int ty = 0; socklen_t tl = sizeof ty;
+            if (pfd[0] >= 0) { getsockname(pfd[0], (struct sockaddr *)&a, &al_); getsockopt(pfd[0], SOL_SOCKET, SO_TYPE, &ty, &tl); }
+            CHECK(h.type == PM_PTP_OPENED && h.id == 1103 && !pm_get_ptp_opened(body, bl, &po) && po.port == PM_PTP_EVENT_PORT && pfd[0] >= 0
+                  && ntohs(a.sin_port) == tp[0] && ty == SOCK_DGRAM && p->ptp_open[0], "PTP_OPEN 319: PTP_OPENED with a UDP socket bound to it"); }
+          SEND(pm_put_ptp_open, 1104, &o319); ANSWER(&fd); CHECK(CODE() == PM_ERR_BUSY, "PTP_OPEN 319 again: BUSY");
+          /* the port another's (a second plugin of net.ptp, AirPlay's own nqptp): BUSY, said */
+          { struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(tp[1]) };
+            held = socket(AF_INET, SOCK_DGRAM, 0); bind(held, (struct sockaddr *)&a, sizeof a);
+            SEND(pm_put_ptp_open, 1105, &o320); ANSWER(&fd); CHECK(CODE() == PM_ERR_BUSY && !p->ptp_open[1] && fd < 0, "PTP_OPEN 320 while another holds the port: BUSY");
+            close(held); }
+          SEND(pm_put_ptp_open, 1106, &o320); ANSWER(&pfd[1]); CHECK(h.type == PM_PTP_OPENED && pfd[1] >= 0 && p->ptp_open[1], "... once it is free: PTP_OPENED");
+          CHECK(plug_json_has("ptpplug", "\"ptp_ports\":[319,320]"), "the card: both of PTP's ports");
+          /* what comes in from loopback: no private sender, the socket's filter drops it (where the kernel took one) */
+          { int s_ = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(tp[0]), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) }; char x[8];
+            sendto(s_, "sync", 4, 0, (struct sockaddr *)&a, sizeof a); usleep(50000);
+            CHECK(recv(pfd[0], x, sizeof x, MSG_DONTWAIT) < 0, "a datagram from loopback: never the plugin's (the socket's filter)"); close(s_); }
+          /* PTP_SEND: out of its own socket, to a device on the network at 319 or 320 only */
+          { struct pm_ptp_send s9 = { 321, 0x0A000009u, PM_PTP_EVENT_PORT, pm_b("x", 1) }, sp = { PM_PTP_GENERAL_PORT, 0x0A000009u, 9, pm_b("x", 1) },
+                               sl = { PM_PTP_GENERAL_PORT, 0x7F000001u, PM_PTP_GENERAL_PORT, pm_b("x", 1) }, so = { PM_PTP_GENERAL_PORT, 0x08080808u, PM_PTP_GENERAL_PORT, pm_b("x", 1) },
+                               sb = { PM_PTP_GENERAL_PORT, 0xFFFFFFFFu, PM_PTP_GENERAL_PORT, pm_b("x", 1) };
+            SEND(pm_put_ptp_send, 1110, &s9); ANSWER(&fd); CHECK(CODE() == PM_ERR_BAD, "PTP_SEND from a port that is not 319 or 320: BAD");
+            SEND(pm_put_ptp_send, 1111, &sp); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_SEND to a port that is not 319 or 320: DENIED");
+            SEND(pm_put_ptp_send, 1112, &sl); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_SEND to loopback: DENIED");
+            SEND(pm_put_ptp_send, 1113, &so); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_SEND outside the local network: DENIED");
+            SEND(pm_put_ptp_send, 1114, &sb); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_SEND to the broadcast: DENIED");
+            p->caps = 0; SEND(pm_put_ptp_send, 1115, &so); ANSWER(&fd); CHECK(CODE() == PM_ERR_DENIED, "PTP_SEND without net.ptp: DENIED"); p->caps = pc;
+            { int busy = 0; p->msg_sec = 0; h_skew_ms += 1100; p->r_ptp.at = 0;
+              for (int i = 0; i < 2 * PTP_SEND_PER_SEC + 10; i++) { SEND(pm_put_ptp_send, 1116, &so); ANSWER(&fd); busy += CODE() == PM_ERR_BUSY; }
+              CHECK(busy > 0, "PTP_SEND: twenty a second (two seconds' worth at once), then BUSY");
+              p->msg_sec = 0; h_skew_ms += 1100; } }
+          /* its end: both sockets closed, the ports free for the next */
+          { int k0 = p->ptp[0], k1 = p->ptp[1];
+            h_exited(p);
+            CHECK(!p->ptp_open[0] && !p->ptp_open[1] && fcntl(k0, F_GETFD) == -1 && fcntl(k1, F_GETFD) == -1, "the plugin's end: hassmic's copies closed"); }
+          for (int k = 0; k < 2; k++) if (pfd[k] >= 0) close(pfd[k]);
+          p = h_plug(P_RUN, pc); h_as(p, "ptpplug"); h_drain(NULL);
+          SEND(pm_put_ptp_open, 1120, &o319); ANSWER(&fd); CHECK(h.type == PM_PTP_OPENED && fd >= 0, "the next start: PTP_OPENED again (the port free)");
+          if (fd >= 0) close(fd);
+          h_exited(p);
+          /* root's way (hassmic may not bind ports below 1024 on an Echo): the launcher binds and hands the socket over
+           * (PLUGRUN_PTP, version 4), answered by the broker's loop (launcher_read) or, after PTP_ASK_MS, by timers();
+           * here a stand-in launcher */
+          { int lsv[2], keep_l = launcher, keep_v = launcher_ver; struct plugrun_msg lm;
+            socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, lsv); fcntl(lsv[0], F_SETFL, O_NONBLOCK); fcntl(lsv[1], F_SETFL, O_NONBLOCK);
+            #define L_ANSWER(k_, e_, c_, fd_) do { struct plugrun_msg a_ = { PLUGRUN_PTP_SOCKET, 0, (k_), (uint32_t)(e_), (c_), 0 }; struct iovec i_ = { &a_, sizeof a_ }; \
+                union { struct cmsghdr c; char x[CMSG_SPACE(sizeof(int))]; } u_; struct msghdr m_ = { .msg_iov = &i_, .msg_iovlen = 1 }; int f_ = (fd_); \
+                if (f_ >= 0) { memset(&u_, 0, sizeof u_); m_.msg_control = u_.x; m_.msg_controllen = sizeof u_.x; u_.c.cmsg_level = SOL_SOCKET; u_.c.cmsg_type = SCM_RIGHTS; \
+                               u_.c.cmsg_len = CMSG_LEN(sizeof(int)); memcpy(CMSG_DATA(&u_.c), &f_, sizeof f_); } \
+                sendmsg(lsv[1], &m_, 0); } while (0)
+            #define L_ASK(k_) l_ask(lsv[1], &lm, (k_))                    /* (what else the broker asked of it meanwhile passed over: timers() starts plugins) */
+            #define L_READ() do { while (launcher_read() > 0) ; } while (0)
+            launcher = lsv[0];
+            setenv("HASSMIC_PTP_SELF", "0", 1);
+            p = h_plug(P_RUN, pc); h_as(p, "ptpplug"); h_drain(NULL);
+            launcher_ver = 3; p->ptp_said = 0;
+            { char logp[300]; snprintf(logp, sizeof logp, "%s/ptp.log", h_dir); freopen(logp, "w", stderr); setvbuf(stderr, NULL, _IONBF, 0);
+              SEND(pm_put_ptp_open, 1130, &o319); ANSWER(&fd);
+              CHECK(CODE() == PM_ERR_FAILED && recv(lsv[1], &lm, sizeof lm, MSG_DONTWAIT) < 0 && said(logp, "the plugins' launcher is an older one") == 1,
+                    "hassmic may not bind it, the launcher is an older one: FAILED, nothing asked of it, said");
+              freopen("/dev/null", "w", stderr); }
+            launcher_ver = 4;
+            SEND(pm_put_ptp_open, 1131, &o319); ANSWER(&fd);
+            CHECK(h.type == 0 && L_ASK(0) && ptp_ask[0].on, "root's way: PLUGRUN_PTP for 319, nothing answered yet (the broker waits for nothing)");
+            { uint32_t seq = lm.c; int rs = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(tp[0]) }; struct plugrun_msg other = { PLUGRUN_USED, 7, 0, 0, 0, 0 };
+              SEND(pm_put_ptp_open, 1132, &o319); ANSWER(&fd);
+              CHECK(CODE() == PM_ERR_BUSY && recv(lsv[1], &lm, sizeof lm, MSG_DONTWAIT) < 0, "319 again while its ask is with the launcher: BUSY, not asked twice");
+              bind(rs, (struct sockaddr *)&a, sizeof a);
+              send(lsv[1], &other, sizeof other, 0);                       /* (another message of the launcher's) */
+              L_ANSWER(0, 0, seq + 100, rs);                                /* (an answer to no ask of this number: dropped) */
+              L_ANSWER(0, 0, seq, rs); close(rs); }
+            L_READ(); ANSWER(&pfd[0]);
+            { struct sockaddr_in a; socklen_t al_ = sizeof a; int fl = pfd[0] >= 0 ? fcntl(pfd[0], F_GETFL) : 0;
+              if (pfd[0] >= 0) getsockname(pfd[0], (struct sockaddr *)&a, &al_);
+              CHECK(h.type == PM_PTP_OPENED && pfd[0] >= 0 && ntohs(a.sin_port) == tp[0] && (fl & O_NONBLOCK) && p->ptp_open[0] && !ptp_ask[0].on,
+                    "the launcher's socket handed to the plugin (non-blocking), once: its other message taken, an answer of another number dropped"); }
+            { int s_ = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(tp[0]), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) }; char x[8];
+              sendto(s_, "sync", 4, 0, (struct sockaddr *)&a, sizeof a); usleep(50000);
+              CHECK(pfd[0] >= 0 && recv(pfd[0], x, sizeof x, MSG_DONTWAIT) < 0, "root's socket: hassmic's filter on it (a datagram from loopback never the plugin's)"); close(s_); }
+            SEND(pm_put_ptp_open, 1133, &o320); (void)L_ASK(1); L_ANSWER(1, EADDRINUSE, lm.c, -1); L_READ(); ANSWER(&fd);
+            CHECK(CODE() == PM_ERR_BUSY && !p->ptp_open[1], "root's bind finds the port another's: BUSY");
+            SEND(pm_put_ptp_open, 1134, &o320); (void)L_ASK(1); L_ANSWER(1, 0, lm.c, -1); L_READ(); ANSWER(&fd);
+            CHECK(CODE() == PM_ERR_FAILED, "an answer of 0 without a socket: FAILED");
+            p->ptp_said = 0;
+            SEND(pm_put_ptp_open, 1135, &o320); (void)L_ASK(1); ANSWER(&fd);
+            ptp_ask[1].at -= 1900; timers(); ANSWER(&fd);
+            CHECK(h.type == 0 && ptp_ask[1].on, "the launcher's answer 1.9 s late: still waited for");
+            ptp_ask[1].at -= 200; timers(); ANSWER(&fd);
+            CHECK(CODE() == PM_ERR_FAILED && !ptp_ask[1].on, "the launcher does not answer: FAILED after 2 s");
+            { int rs = socket(AF_INET, SOCK_DGRAM, 0); L_ANSWER(1, 0, lm.c, rs); close(rs); L_READ(); ANSWER(&fd);
+              CHECK(h.type == 0 && !p->ptp_open[1], "... its answer after that: dropped (the socket closed)"); }
+            SEND(pm_put_ptp_open, 1136, &o320); (void)L_ASK(1); h_exited(p);
+            { int rs = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(tp[1]) }; bind(rs, (struct sockaddr *)&a, sizeof a);
+              L_ANSWER(1, 0, lm.c, rs); close(rs); L_READ();
+              CHECK(!ptp_ask[1].on && bindable_udp(tp[1]), "the plugin gone before the answer: the socket closed, the port free"); }
+            if (pfd[0] >= 0) close(pfd[0]);
+            #undef L_ANSWER
+            #undef L_ASK
+            #undef L_READ
+            unsetenv("HASSMIC_PTP_SELF");
+            launcher = keep_l; launcher_ver = keep_v;
+            close(lsv[0]); close(lsv[1]); }
+          unsetenv("HASSMIC_PTP_PORTS");
+          { const struct ps_plugin *tl_; char d[300]; snprintf(d, sizeof d, "%s/plugins/ptpplug", h_dir); nftw(d, h_rm, 16, FTW_DEPTH | FTW_PHYS); ps_lock(); ps_scan(&tl_); ps_unlock(); } }
         feature = 0;
         h_plug(P_DEAD, 0);
         #undef ANSWER

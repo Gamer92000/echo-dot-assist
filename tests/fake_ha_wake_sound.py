@@ -40,6 +40,11 @@ def talker_at(b):                                       # seconds into b of the 
     return None
 
 
+def wake_level(log):                                    # the last wake word's level and the room's, as hassmic logged them
+    m = re.findall(r"wake: level (-?[\d.]+) dBFS over noise (-?[\d.]+) dBFS", log)
+    return (float(m[-1][0]), float(m[-1][1])) if m else (None, None)
+
+
 async def main(e):
     ha = await home_assistant(e)
     c, va, by = ha.cli, ha.va, ha.by
@@ -77,6 +82,14 @@ async def main(e):
             if t is not None and t < 0.7: seen.add("speech")
         else:
             await until(lambda: e.log().count("earcon: ") > n_ear, 3)
+            lv, room = wake_level(e.log())
+            if t is not None and t < 0.7 and lv is not None and lv - room < 3:
+                # the word came after 2 s of the talker straight on, and the room's level had become the talker's: no
+                # speech over it, rightly (a TV that talks on does the same); not a case to judge, wake again (CI)
+                print(f"(run {attempt}: the word within the talker, the room's level its own ({lv} over {room}): not judged)")
+                c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+                c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(c); await asyncio.sleep(0.3 + random.random() * 2); continue
             check((t is None or t > 0.9) and e.log().count("earcon: ") == n_ear + 1,
                   f"run {attempt}: nothing said after the word (the talker at {t} s): the sound, once")
             n = len(va.mic); await asyncio.sleep(0.5)
@@ -94,11 +107,21 @@ async def main(e):
 
     # On: the sound at once, as before
     e.page.set(wake_sound="on"); await until(lambda: ha.last(ws.key, SelectState) == "On")
-    n_ear = e.log().count("earcon: ")
-    va.started.clear(); va.mic.clear(); va.stopped.clear()
-    e.wake()
-    await asyncio.wait_for(va.started.wait(), 5)
-    await until(lambda: e.log().count("earcon: ") > n_ear, 3)
+    # The PC's word wherever the loop is: one in the room's part has the room's level, and the sound's echo after it
+    # (HASSMIC_FAKE_ECHO, louder than such a "word") passes for the word's tail, which the replay then leaves out
+    # (wordtail.c: "400 ms ... (a pause)"; CI).  A real word is over the room: woken again until one is
+    for attempt in range(8):
+        n_ear = e.log().count("earcon: ")
+        va.started.clear(); va.mic.clear(); va.stopped.clear()
+        e.wake()
+        await asyncio.wait_for(va.started.wait(), 5)
+        await until(lambda: e.log().count("earcon: ") > n_ear, 3)
+        lv, room = wake_level(e.log())
+        if lv is not None and lv - room >= 3: break
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        await sync(c); await asyncio.sleep(0.3 + random.random() * 2)
+    check(lv is not None and lv - room >= 3, f"On: a word over the room ({lv} over {room} dBFS)")
     check(e.log().count("earcon: ") == n_ear + 1 and "wake sound: after" not in e.log()[-2000:], "On: the sound at once, no wait")
     await asyncio.sleep(1.5)
     check(blips(bytes(va.mic[LEAD_IN:])) > 0, f"On: its echo in Home Assistant's audio as before ({blips(bytes(va.mic[LEAD_IN:]))} frames; Home Assistant's VAD is blind to the run's start)")

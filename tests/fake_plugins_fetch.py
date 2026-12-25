@@ -127,7 +127,7 @@ def main():
         e = dict(os.environ, HASSMIC_LOGIN_MS="60000:300",     # (browsers log in one after the other here: web.c keeps others back 0.3 s after a press, not 30)
                  HASSMIC_STATE=state, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(state, "play.raw"),
                  HASSMIC_MDNS_FILE=os.path.join(state, "none"), HASSMIC_ARB_ADDR="127.255.255.255", HASSMIC_MODELS=os.path.join(state, "models"),
-                 HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=site.pub, HASSMIC_PLUGIN_INDEX=site.base,
+                 HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=site.pub, HASSMIC_PLUGIN_INDEX=site.base, HASSMIC_PLUGINS_LEAST="0:0",
                  HASSMIC_UPDATE_PUB=os.path.join(top, "update.pub"), HASSMIC_ADB_OPEN=os.path.join(state, "adb-open.root"),
                  # (online updates ask "GitHub" here, and are answered 404)
                  HASSMIC_UPDATE_API=f"{site.base}repos/o/r", HASSMIC_UPDATE_DOWNLOAD=f"{site.base}dl",

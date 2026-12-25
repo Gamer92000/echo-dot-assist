@@ -41,6 +41,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <netinet/in.h>
 #include <linux/seccomp.h>
 #include "plugrun.h"
 #include "plugfilter.h"
@@ -70,7 +71,9 @@ static int put(const char *path, const char *text)
 {
     int f = open(path, O_WRONLY | O_CLOEXEC), ok;
     if (f < 0) return -1;
+    errno = 0;
     ok = write(f, text, strlen(text)) == (ssize_t)strlen(text);
+    if (!ok && !errno) errno = EIO;                     /* (a short write sets none) */
     close(f);
     return ok ? 0 : -1;
 }
@@ -151,6 +154,38 @@ static void say(uint32_t type, uint32_t slot, uint32_t a, uint32_t b, uint32_t c
     struct plugrun_msg m = { type, slot, a, b, c, d };
     if (send(sock, &m, sizeof m, MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof m && type != PLUGRUN_READY)
         fprintf(stderr, "plugrun: hassmic does not take a message (%u for slot %u)\n", type, slot);
+}
+
+/* PLUGRUN_PTP: a UDP socket on PTP's port K (0: 319, 1: 320) on every address, made in hassmic's SELinux context
+ * (sockcreate, which su may set: the unlock makes it permissive; without SELinux, the PC, the write fails and nothing
+ * changes), handed over with its errno.  No SO_REUSEADDR: a port another socket holds is EADDRINUSE, as hassmic's own
+ * bind would say */
+static void ptp_socket(uint32_t k, uint32_t number)
+{
+    struct sockaddr_in a; int fd = -1, e = 0, labelled = 0;
+    struct plugrun_msg m = { PLUGRUN_PTP_SOCKET, 0, k, 0, number, 0 };
+    union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
+    struct iovec iov = { &m, sizeof m };
+    struct msghdr h = { .msg_iov = &iov, .msg_iovlen = 1 };
+#ifndef PLUGRUN_HOST
+    /* hassmic's label or none: a socket in the launcher's own (su) a plugin's domain may not use, and nothing would say
+     * why.  Where the policy has no domain of hassmic's everything runs in su, the socket too */
+    if (domain != PLUGRUN_DOMAIN_NONE) { if (put("/proc/self/attr/sockcreate", domain_name(PLUGRUN_DOMAIN_HASSMIC))) e = errno ? errno : EACCES; else labelled = 1; }
+#endif
+    memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(k ? PLUGRUN_PTP_GENERAL : PLUGRUN_PTP_EVENT);
+    if (!e && ((fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0)) < 0 || bind(fd, (struct sockaddr *)&a, sizeof a))) e = errno ? errno : EIO;
+#ifndef PLUGRUN_HOST
+    if (labelled) put("/proc/self/attr/sockcreate", "\n");    /* (back to the default: nothing else of the launcher's is hassmic's) */
+#endif
+    (void)labelled;
+    m.b = (uint32_t)e;
+    if (!e) {
+        memset(&c, 0, sizeof c); c.h.cmsg_level = SOL_SOCKET; c.h.cmsg_type = SCM_RIGHTS; c.h.cmsg_len = CMSG_LEN(sizeof(int)); memcpy(CMSG_DATA(&c.h), &fd, sizeof fd);
+        h.msg_control = c.b; h.msg_controllen = sizeof c.b;
+    }
+    if (sendmsg(sock, &h, MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof m) fprintf(stderr, "plugrun: hassmic does not take PTP's socket\n");
+    if (fd >= 0) close(fd);
 }
 
 /* The forked child that becomes a plugin: docs/plugins.md 2.3, step by step; a step that fails is told through rep
@@ -303,6 +338,7 @@ static int take(void)
         if (slots[m.slot].pid && !slots[m.slot].kill_at) { kill(slots[m.slot].pid, SIGTERM); slots[m.slot].kill_at = now_ms() + KILL_MS; }
         r = 0;
     }
+    else if (m.type == PLUGRUN_PTP && !nfd && !m.slot && m.a <= 1) { ptp_socket(m.a, m.c); r = 0; }
     else if (m.type == PLUGRUN_USAGE && !nfd) {
         /* reported, not judged (plugrun.h): the time and this clock in one go, so that the two belong together
          * however late hassmic reads them */

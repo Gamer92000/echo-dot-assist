@@ -261,6 +261,7 @@ async def main():
         # Sendspin, as Music Assistant streams to it
         from aiosendspin.noise import Identity, InMemoryServerPairingStore
         from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
+        import sendspin_compat  # noqa: F401  (set_multichannel_group before aiosendspin 14)
         from aiosendspin.models.types import MediaCommand
         import numpy as np
         loop = asyncio.get_running_loop()

@@ -37,8 +37,10 @@ def start(state, log, extra=(), env=None, launcher_fd=None):
     that says nothing, for one)"""
     e = dict(os.environ, HASSMIC_STATE=state, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(state, "play.raw"),
              HASSMIC_MDNS_FILE=os.path.join(state, "none"), HASSMIC_ARB_ADDR="127.255.255.255", HASSMIC_MODELS=os.path.join(state, "models"),
-             HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=os.path.join(state, "..", "index.pub"),
+             HASSMIC_FAKE_WHISPER="1", HASSMIC_LOG=log, HASSMIC_CLOCK_SYNCED="0", HASSMIC_PLUGINS_PUB=os.path.join(state, "..", "index.pub"), HASSMIC_PLUGINS_LEAST="0:0",
              HASSMIC_PLUGIN_HEARD="6", HASSMIC_PLUGIN_RETRY="3000",
+             # (HASSMIC_PLUGINS_LEAST: the tests' index is a key of their own, whose listings carry serial 0: the least
+             # serials of keys/plugins.conf, raised before each release, are the published index's, not theirs)
              # (browsers log in one after the other here: web.c keeps others back 0.3 s after a press, not 30)
              HASSMIC_LOGIN_MS="60000:300")
     e.update(env or {})                         # (what a caller sets wins over the defaults above)
@@ -438,8 +440,10 @@ async def main():
         again = [(path, st, req(WEB, "POST", path, b"remove", hd)[0]) for path, hd, st in caught]
         check(all(st != 401 and st2 == 401 for _, st, st2 in again),
               f"writes whose path has \"/chunk/\" or \"upload/\" in it and are no piece of an upload: taken once, and not again after a restart: {again}")
+        # the port opens before hassmic's "esphome on" line, which the log reader (clock.c) writes a while later (CI)
+        until(lambda: f"esphome on {PORT}" in open(log, errors="replace").read()[n0:], 5)
         text = open(log, errors="replace").read()[n0:]
-        check("\"burst\" listens" in text and text.index("\"burst\" listens") < text.index(f"esphome on {PORT}"), "at the next start the plugin listens before hassmic's ports open")
+        check("\"burst\" listens" in text and f"esphome on {PORT}" in text and text.index("\"burst\" listens") < text.index(f"esphome on {PORT}"), "at the next start the plugin listens before hassmic's ports open")
         check("Amazon's" not in text, "and Amazon's engine was not opened in between")
         b = Browser(WEB, b.sk)
         check(plugins(b).get("wake_problem") == 0, "no problem after the start")

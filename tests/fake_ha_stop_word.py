@@ -36,7 +36,10 @@ async def main():
         "stop" drops that run.  Returns what the log said after the stop"""
         await woke(e)
         e.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await asyncio.sleep(0.5)
-        await woke(e)
+        k = e.text().count("-> listening"); await woke(e)
+        # its "-> listening" in the log before what comes after is taken: the log reader (clock.c) writes it a while
+        # after Home Assistant saw the run start, and it counted as the late STT_START's (CI)
+        await until(lambda: e.text().count("-> listening") > k, 2)
         s, n = len(e.stops), len(e.text()); e.stop(); await until(lambda: len(e.stops) > s, 2)
         e.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None); await asyncio.sleep(0.5)    # as HA, late
         return s, e.text()[n:]

@@ -1,0 +1,20 @@
+# WITHDRAW: a sample and its packet, made by tools/mkplugmsg.py from sdk/messages.def (sdk/PROTOCOL.md, Test vectors)
+message WITHDRAW 141
+id 65677
+entry u8 204
+packet 8d0000008d000100cc
+case empty
+id 65677
+entry u8 0
+packet 8d0000008d00010000
+case long
+id 65677
+entry u8 255
+packet 8d0000008d000100ff
+case full
+id 65677
+entry u8 1
+packet 8d0000008d00010001
+refuse short 8d0000008d0001
+refuse truncated 8d0000008d000100
+refuse trailing 8d0000008d000100cc00

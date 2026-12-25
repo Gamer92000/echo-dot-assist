@@ -39,7 +39,7 @@ LOCAL6="fe80::/10 fc00::/7 ff02::/16"
 KSRC=; for d in $LOCAL4; do case $d in 224.*|255.*) ;; *) KSRC="$KSRC $d";; esac; done   # unicast: Kiosk Satellite's sources
 NET_GID=3990
 PLUGIN_UID=6900; PLUGIN_SLOTS=8         # plugins' users: src/include/plugrun.h PLUGRUN_UID, PLUGRUN_SLOTS
-PLUGIN_PORTS=28940:28999                # plugins' own UDP ports (net.udp, net.discover): plugin_store.h PS_PORT_FIRST/LAST
+PLUGIN_PORTS=28940:28999                # plugins' own UDP and TCP ports (net.udp, net.discover, net.listen): plugin_store.h PS_PORT_FIRST/LAST
 # Service names and the updaters' user: device.conf of this model, next to this script.  Without it the egress lock
 # still goes up (it needs none of that); only stopping services and the stock-online guard have nothing to work with.
 case $0 in */*) HERE=${0%/*};; *) HERE=.;; esac          # run by a bare name: this folder
@@ -227,12 +227,22 @@ rules() {
     echo "-A hassmic_out -j DROP"
 }
 
-# Plugins' own UDP ports (docs/plugins.md 4.6: net.udp "reachable from your network", net.discover's answers): every
-# port of ours is admitted from anywhere by stock's rule for 16384-32767 (keep), so a chain of ours ahead of it, jumped
-# to first in INPUT for that range, lets through what comes from a private or link-local source and drops the rest.
-# The socket hassmic hands a plugin drops such senders itself as well (plugin.c private_only, a socket filter); this
-# is the wall that holds before a packet reaches the Echo's stack.  IPv4 only: a plugin's sockets are (3.7)
+# Plugins' own ports (docs/plugins.md 4.6: net.udp "reachable from your network", net.discover's answers, net.listen's
+# TCP ports that devices connect to): every port of ours is admitted from anywhere by stock's rule for 16384-32767
+# (keep), so a chain of ours ahead of it, jumped to first in INPUT for that range, UDP and TCP, lets through what comes
+# from a private or link-local source and drops the rest.  The socket hassmic hands a plugin drops such senders itself
+# as well (plugin.c private_only, a socket filter), and the broker looks at each TCP connection's source before it
+# hands it on (accept_ready); this is the wall that holds before a packet reaches the Echo's stack: a SYN from
+# outside the network is never answered.  IPv4 only: a plugin's sockets are (3.7)
 IN_JUMP="INPUT -i $WLAN -p udp -m udp --dport $PLUGIN_PORTS -j hassmic_in"
+IN_TCP="INPUT -i $WLAN -p tcp -m tcp --dport $PLUGIN_PORTS -j hassmic_in"
+# net.ptp (4.6): the Precision Time Protocol's own ports, UDP 319 and 320, which AirPlay 2's clock cannot do without
+# (an iPhone sends its PTP there).  Below stock's range, so no stock rule admits them: the same chain drops what is not
+# from a private or link-local source, and the rule after it lets the rest in.  Always: while no plugin has them,
+# nothing listens and the kernel answers the network's devices "port unreachable"
+PTP_PORTS=319:320
+IN_PTP="INPUT -i $WLAN -p udp -m udp --dport $PTP_PORTS -j hassmic_in"
+PTP_OK="INPUT -i $WLAN -p udp -m udp --dport $PTP_PORTS -j ACCEPT"
 rules_in() {
     for d in $KSRC; do echo "-A hassmic_in -s $d -j RETURN"; done
     echo "-A hassmic_in -j DROP"
@@ -406,7 +416,11 @@ load_once() {
         echo "-I OUTPUT 1 -j hassmic_out"
         if [ $1 = iptables ]; then
             rules_in; rules_self
-            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"; done
+            echo "$all" | while read -r r; do [ "$r" = "-A $IN_JUMP" ] && echo "-D $IN_JUMP"; [ "$r" = "-A $IN_TCP" ] && echo "-D $IN_TCP"; [ "$r" = "-A $SELF_JUMP" ] && echo "-D $SELF_JUMP"
+                [ "$r" = "-A $IN_PTP" ] && echo "-D $IN_PTP"; [ "$r" = "-A $PTP_OK" ] && echo "-D $PTP_OK"; done
+            echo "-I INPUT 1 ${PTP_OK#INPUT }"
+            echo "-I INPUT 1 ${IN_PTP#INPUT }"
+            echo "-I INPUT 1 ${IN_TCP#INPUT }"
             echo "-I INPUT 1 ${IN_JUMP#INPUT }"
             echo "-I INPUT 1 ${SELF_JUMP#INPUT }"         # (first of all: then the plugins' ports' chain)
         fi
@@ -438,6 +452,13 @@ load_each() {
         $1 -w -N hassmic_in 2>/dev/null
         $1 -w -F hassmic_in
         rules_in | while read -r r; do $1 -w $r || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"; done
+        # (PTP's ACCEPT only behind its jump: without the jump, nothing of 319 and 320 is let in at all)
+        while $1 -w -D $PTP_OK 2>/dev/null; do :; done
+        while $1 -w -D $IN_PTP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_PTP#INPUT } && { $1 -w -I INPUT 2 ${PTP_OK#INPUT } || echo "!! PTP's ports not admitted ($1): net.ptp's plugin hears nothing"; } \
+            || echo "!! PTP's ports not admitted ($1): net.ptp's plugin hears nothing"
+        while $1 -w -D $IN_TCP 2>/dev/null; do :; done
+        $1 -w -I INPUT 1 ${IN_TCP#INPUT } || echo "!! plugins' TCP ports admitted from anywhere ($1): the socket's own filter and hassmic's look hold them"
         while $1 -w -D $IN_JUMP 2>/dev/null; do :; done
         $1 -w -I INPUT 1 ${IN_JUMP#INPUT } || echo "!! plugins' ports admitted from anywhere ($1): the socket's own filter alone holds them"
         $1 -w -N hassmic_self 2>/dev/null
@@ -480,7 +501,7 @@ wrong() {
             [ "$($t -w -S hassmic_in 2>/dev/null)" = "-N hassmic_in$NL$(rules_in)" ] || { echo "$t: hassmic_in is not as loaded"; return 1; }
             [ "$($t -w -S hassmic_self 2>/dev/null)" = "$(echo "-N hassmic_self"; rules_self)" ] || { echo "$t: hassmic_self is not as loaded (the Echo's address)"; return 1; }
             o=$($t -w -S INPUT 2>/dev/null)
-            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports)"; return 1;; esac
+            case "${o#*"$NL"}$NL" in "-A $SELF_JUMP$NL-A $IN_JUMP$NL-A $IN_TCP$NL-A $IN_PTP$NL-A $PTP_OK$NL"*) ;; *) echo "$t: hassmic_self and hassmic_in are not first in INPUT (plugins' ports, PTP's)"; return 1;; esac
         fi
         all=$($t -w -S 2>/dev/null)
         case "$NL$all" in *"$NL-P INPUT DROP$NL"*) ;; *) echo "$t: INPUT policy is not DROP"; return 1;; esac

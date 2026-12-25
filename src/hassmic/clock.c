@@ -142,7 +142,7 @@ void clock_from_ha(uint32_t epoch)
     if (!r) atomic_store(&ha_handed, mono_now());
     pthread_mutex_unlock(&hand_mu);
     if (r) return;
-    fprintf(stderr, "clock: Home Assistant's time handed to root, this Echo's clock is %lld s %s\n", off < 0 ? -off : off, off < 0 ? "ahead" : "behind");
+    LOGT(LOG_NETWORK, "clock: Home Assistant's time handed to root, this Echo's clock is %lld s %s\n", off < 0 ? -off : off, off < 0 ? "ahead" : "behind");
 }
 
 int clock_from_ntp(uint32_t epoch, long long boot_cs)

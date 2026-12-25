@@ -39,7 +39,7 @@ static struct pend {
     uint8_t used; uint16_t dst; uint64_t dst_ieee; uint8_t a[110]; uint8_t n; int secure; uint8_t radius;
     void (*done)(int, void *); void *arg; int64_t until;
 } pend[ZB_PENDING_MAX];
-static struct join_state { int phase, ch; int64_t at; struct beacon best; int tries; } js;
+static struct join_state { int phase, ch; int64_t at; struct beacon best; int tries; uint64_t failed[16]; int nfailed; } js;   /* failed: the networks tried in vain, until each open one was */
 
 /* ---------------------------------------------------------------- the address map */
 
@@ -858,15 +858,48 @@ void nwk_beacon_heard(uint16_t pan, uint64_t epan)
 
 /* ---------------------------------------------------------------- joining (router, end device) */
 
+static int has_failed(uint64_t epan)
+{
+    for (int i = 0; i < 16 && i < js.nfailed; i++) if (js.failed[i] == epan) return 1;
+    return 0;
+}
+
+/* this try got nowhere (no answer, refused, no key): the next scan looks at every network again, at those tried in
+ * vain after the others */
+static void join_failed(int wait_ms)
+{
+    if (!has_failed(js.best.epan)) js.failed[js.nfailed++ % 16] = js.best.epan;
+    zb.nwk = 0xFFFF;
+    js.phase = 0;
+    timer_at(now_ms() + wait_ms, nwk_join_found, NULL);
+}
+
 void nwk_assoc_result(uint16_t addr, uint8_t status)
 {
     if (js.phase != 2) return;
-    if (status) { LOG("nwk: association refused by %04x (status %u)", js.best.src, status); js.phase = 0; timer_at(now_ms() + 3000, nwk_join_found, NULL); return; }
+    if (status) { LOG("nwk: association refused by %04x (status %u)", js.best.src, status); join_failed(3000); return; }
     zb.nwk = addr; zb.parent = js.best.src;
     rcp_set_u16(SP_MAC_SADDR, addr);
     LOG("nwk: associated with %04x on channel %u, PAN %04x: address %04x; waiting for the network key", js.best.src, js.best.channel, js.best.pan, addr);
     js.phase = 3; js.at = now_ms();
     timer_at(now_ms() + 300, nwk_join_found, NULL);
+}
+
+int nwk_awaits_key(void)
+{
+#ifdef ZB_FUZZ
+    return zb.state == NS_JOINING;      /* the fuzzer's joiner never associated: the key's path open to it all the same */
+#else
+    return zb.state == NS_JOINING && js.phase == 3;
+#endif
+}
+
+/* the owner chose another network while we ask one for its address or key: scanned for at once (issue #426) */
+void nwk_join_choice(void)
+{
+    if (zb.state != NS_JOINING || js.phase < 2 || !zb.prefer_epan || js.best.epan == zb.prefer_epan) return;
+    LOG("nwk: joining %016llx given up for it", (unsigned long long)js.best.epan);
+    join_failed(0);
 }
 
 /* the key came (aps.c): the network is ours */
@@ -940,9 +973,12 @@ void nwk_join_found(void *unused)
             for (int i = 0; i < nb; i++) {
                 if (!b[i].permit || b[i].stack != 2) continue;
                 if (zb.role == R_ROUTER ? !b[i].router_cap : !b[i].ed_cap) continue;
-                if (zb.epan && zb.epan != b[i].epan) continue;
+                if (zb.only_epan && zb.only_epan != b[i].epan) continue;
                 if (zb.prefer_epan && zb.prefer_epan != b[i].epan) continue;     /* the owner's choice of network */
-                if (best < 0 || b[i].lqi > b[best].lqi) best = i;
+                /* the strongest, but one tried in vain only where no other is open: strong ones that never give
+                 * their key would keep us from every other */
+                int again = has_failed(b[i].epan), best_again = best >= 0 && has_failed(b[best].epan);
+                if (best < 0 || (again != best_again ? !again : b[i].lqi > b[best].lqi)) best = i;
             }
             if (best < 0) {
                 if (js.tries++ % 12 == 0) LOG("nwk: no network open for joining%s (%d beacons heard): looking again", zb.prefer_epan ? " of the chosen one" : "", nb);
@@ -950,6 +986,7 @@ void nwk_join_found(void *unused)
                 timer_at(now + 5000, nwk_join_found, NULL);
                 return;
             }
+            if (has_failed(b[best].epan)) js.nfailed = 0;       /* each open one was tried: from the strongest again */
             js.best = b[best];
             LOG("nwk: joining %016llx through %04x on channel %u (lqi %u)", (unsigned long long)b[best].epan, b[best].src, b[best].channel, b[best].lqi);
             zb.channel = b[best].channel; zb.pan = b[best].pan; zb.epan = b[best].epan; zb.update_id = b[best].update_id;
@@ -962,12 +999,12 @@ void nwk_join_found(void *unused)
             return;
         }
     case 2:                             /* the association response is kept for our poll */
-        if (now - js.at > 3000) { LOG("nwk: no association response"); js.phase = 0; timer_at(now + 2000, nwk_join_found, NULL); return; }
+        if (now - js.at > 3000) { LOG("nwk: no association response"); join_failed(2000); return; }
         mac_poll();
         timer_at(now + 400, nwk_join_found, NULL);
         return;
     case 3:                             /* the key: a router hears it straight, an end device polls for it */
-        if (now - js.at > 6000) { LOG("nwk: the network key never came"); zb.nwk = 0xFFFF; js.phase = 0; timer_at(now + 2000, nwk_join_found, NULL); return; }
+        if (now - js.at > 6000) { LOG("nwk: the network key never came"); join_failed(2000); return; }
         if (zb.role == R_ENDDEV) mac_poll();
         timer_at(now + 300, nwk_join_found, NULL);
         return;
@@ -1032,7 +1069,7 @@ static void ed_poll(void *unused)
 
 void nwk_begin_join(void)
 {
-    zb.state = NS_JOINING; js.phase = 0; js.tries = 0;
+    zb.state = NS_JOINING; js.phase = 0; js.tries = 0; js.nfailed = 0;
     timer_at(now_ms(), nwk_join_found, NULL);
     if (zb.role == R_ENDDEV) timer_at(now_ms() + 1000, ed_poll, NULL);
 }

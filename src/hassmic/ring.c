@@ -49,6 +49,7 @@
 #include "ringdesign.h"
 #include "board.h"
 #include "hash.h"
+#include "logread.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -1108,13 +1109,11 @@ static void quantize(const struct ring_light *l, struct colour *c)
 static pthread_mutex_t shim_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int shim_conns;               /* connections made and lost: a new one is a new ledcontroller, nothing of ours set */
 static int fd = -1;                         /* to the shim, kept; under shim_lock */
-static int shim_update(const char *slot, const char *text, int *conn)   /* *conn: the connection it went on */
+static int shim_ask(const void *msg, size_t n, int tries, int *conn)   /* *conn: the connection it went on */
 {
-    struct buf m = { 0 }; int ends, rc = -1;
-    bcat(&m, slot, strlen(slot) + 1);
-    if (acs_encode(&m, text, &ends)) { free(m.p); return -1003; }
+    int rc = -1;
     pthread_mutex_lock(&shim_lock);
-    for (int attempt = 0; attempt < 2 && rc == -1; attempt++) {
+    for (int attempt = 0; attempt < tries && rc == -1; attempt++) {
         if (fd < 0) {
             const char *e = getenv("HASSMIC_LED_SHIM"), *nm = e ? e : "hassmic-led";
             struct sockaddr_un u = { .sun_family = AF_UNIX }; struct timeval tv = { 1, 0 };
@@ -1127,13 +1126,39 @@ static int shim_update(const char *slot, const char *text, int *conn)   /* *conn
             shim_conns++;
         }
         char r[16]; ssize_t k;
-        if (send(fd, m.p, m.n, MSG_NOSIGNAL) == (ssize_t)m.n && (k = recv(fd, r, sizeof r - 1, 0)) > 0) { r[k] = 0; rc = atoi(r); if (!rc && r[0] != '0') rc = -1; }
+        if (send(fd, msg, n, MSG_NOSIGNAL) == (ssize_t)n && (k = recv(fd, r, sizeof r - 1, 0)) > 0) { r[k] = 0; rc = atoi(r); if (!rc && r[0] != '0') rc = -1; }
         else { close(fd); fd = -1; }
     }
     *conn = shim_conns;                     /* read here: another thread's reconnect after the unlock is not this one */
     pthread_mutex_unlock(&shim_lock);
+    return rc;
+}
+
+static int shim_update(const char *slot, const char *text, int *conn)
+{
+    struct buf m = { 0 }; int ends, rc = -1003;
+    bcat(&m, slot, strlen(slot) + 1);
+    if (!acs_encode(&m, text, &ends)) rc = shim_ask(m.p, m.n, 2, conn);
     free(m.p);
     return rc;
+}
+
+/* A ledcontroller started again has auto brightness on, whatever was set (main.c, "LED brightness"), and root starts one
+ * again whenever it ended (main.sh ledc_watch, issue #424).  So every new connection whose LED manager answers ("?up",
+ * ledshim.c; -25 while it is not initialised; -1001 from a shim of before "?up", which an update leaves running) has main.c set a fixed level again (reloaded_fn), and once more 10 s later:
+ * one sent while ledcontroller is not yet taking them is lost.  Asked for every 5 s until then also with nothing of ours
+ * drawn, which keeps a connection whose end says that ledcontroller went.  ring_tick's thread, no lock held */
+static void level_check(long long now)
+{
+    static int told = -1; static long long next, again;
+    int conn = 0;
+    if (again && now >= again) { again = 0; if (reloaded_fn) reloaded_fn(0); }
+    if (told == shim_conns || now < next) return;
+    next = now + 5000;
+    int rc = shim_ask("?up", 4, 1, &conn);
+    if (rc && rc != -1001) return;
+    told = conn; again = now + 10000;
+    if (reloaded_fn) reloaded_fn(0);
 }
 
 /* lock held: ledcontroller ended (root's watcher starts it again): its end of the connection hung up (the shim keeps a
@@ -1184,7 +1209,7 @@ static void light_apply_acs(long long now, const struct ring_light *l, int flash
     if (t.bad) { t.bad = 0; return; }
     if (t.n == acs_shown.n && (!t.n || !memcmp(t.p, acs_shown.p, t.n))) return;
     if (!t.n) {
-        fprintf(stderr, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
+        LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
         if (light_shown[0]) run("-u", light_shown);
         light_shown[0] = 0; acs_shown.n = 0; light_remember();
         return;
@@ -1193,11 +1218,13 @@ static void light_apply_acs(long long now, const struct ring_light *l, int flash
     snprintf(slot, sizeof slot, "hassmic_light_%c", strcmp(light_shown, "hassmic_light_a") ? 'a' : 'b');
     int conn, rc = shim_update(slot, t.p, &conn);
     if (rc) {
-        if (!said++) fprintf(stderr, "light ring: the LED manager took no animation (%d): ledcontroller without libhmled.so?\n", rc);
+        if (!said++) fprintf(stderr, "light ring: the LED manager took no animation (%d)%s\n", rc,
+                             rc == -1 ? ": no answer from ledcontroller with libhmled.so" :
+                             rc == -25 ? ": it did not start in ledcontroller" : "");
         return;
     }
     said = 0;
-    fprintf(stderr, "light ring: Home Assistant's light drawn into %s%s\n", slot, flashing ? " (flash)" : "");
+    LOGT(LOG_LIGHTS, "light ring: Home Assistant's light drawn into %s%s\n", slot, flashing ? " (flash)" : "");
     run("-s", slot);
     if (light_shown[0]) run("-u", light_shown);
     snprintf(light_shown, sizeof light_shown, "%s", slot);
@@ -1243,10 +1270,10 @@ static void light_apply(long long now)
     changed = strcmp(want, light_shown) != 0;
     for (int i = 0; i < leds; i++) { changed |= strcmp(wled[i], led_shown[i]) != 0; nled += wled[i][0] != 0; }
     if (!changed) return;
-    if (want[0]) fprintf(stderr, "light ring: Home Assistant's light %s%s\n", want, flashing ? " (flash)" : "");
-    else if (nled) fprintf(stderr, "light ring: Home Assistant's light on %d LED%s from %d%s\n", nled, nled == 1 ? "" : "s", start,
+    if (want[0]) LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s%s\n", want, flashing ? " (flash)" : "");
+    else if (nled) LOGT(LOG_LIGHTS, "light ring: Home Assistant's light on %d LED%s from %d%s\n", nled, nled == 1 ? "" : "s", start,
                            l->nleds > 0 && !flashing ? ", LED by LED" : "");
-    else fprintf(stderr, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
+    else LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s\n", !l->on && !flashing ? "off" : busy(now) ? "waits for the Echo's own" : "dark");
     /* Every new one on before an old one goes: the ring is never dark between two colours or two fills */
     if (want[0] && strcmp(want, light_shown)) run("-s", want);
     for (int i = 0; i < leds; i++) if (wled[i][0] && strcmp(wled[i], led_shown[i])) run("-s", wled[i]);
@@ -1330,7 +1357,34 @@ int ring_check(const char *applied, size_t n, char *err, size_t cap)
 }
 
 int ring_designs_live(void) { return 0; }                  /* root installs them, ledcontroller restarts */
-char *ring_stock(int i, size_t *n) { (void)i; (void)n; return NULL; }   /* stock's own files */
+/* Stock's pattern of a slot as text for the settings page.  Where stock's are text files, NULL: ringdesign.c reads
+ * them itself.  The Echo Dot 5 has binary ones only (ACS above), which it cannot read: every pattern the page offered
+ * to start a design from was dark there, and so was each slot's "Amazon's" (2026-11-25).  Decoded here as the turned
+ * listening ring is; a volume as every step there is, "step NN" before each (rd_stock's shape) */
+char *ring_stock(int i, size_t *n)
+{
+    if (i < 0 || i >= ring_nslots || !acs()) return NULL;
+    char *t = NULL;
+    if (ring_slots[i].kind == RING_VOLUME || ring_slots[i].kind == RING_ASSIST) {
+        struct buf b = { 0 };
+        for (int st = 1; st <= 99; st++) {
+            char name[40], head[16]; snprintf(name, sizeof name, "volume_step-%02d", st);
+            char *s = anim_text(name, 1);
+            if (!s) continue;
+            bcat(&b, head, (size_t)snprintf(head, sizeof head, "step %02d\n", st));
+            bcat(&b, s, strlen(s));
+            if (s[0] && s[strlen(s) - 1] != '\n') bcat(&b, "\n", 1);
+            free(s);
+        }
+        if (b.bad || !b.p) { free(b.p); return NULL; }
+        bcat(&b, "", 1);                    /* a string, as the single pattern is */
+        if (b.bad) { free(b.p); return NULL; }
+        t = b.p;
+    }
+    else t = anim_text(ring_slots[i].stock, 1);
+    if (t) *n = strlen(t);
+    return t;
+}
 
 int ring_slot_available(int i) { pthread_mutex_lock(&lock); int r = i >= 0 && i < ring_nslots && slot_avail[i]; pthread_mutex_unlock(&lock); return r; }
 int ring_slot_live(int i) { pthread_mutex_lock(&lock); int r = i >= 0 && i < ring_nslots && slot_on[i]; pthread_mutex_unlock(&lock); return r; }
@@ -1453,7 +1507,9 @@ void ring_tick(void)
         if (light_shown[0] && frames == 1) run("-s", light_shown);
         if (live_on) run("-s", LIVE_SLOT);
     }
+    int acs = acs_set;
     pthread_mutex_unlock(&lock);
+    if (acs) level_check(now);
 }
 
 void ring_reload(void)
@@ -1491,7 +1547,7 @@ void ring_reload(void)
 void ring_light_live(int on)
 {
     pthread_mutex_lock(&lock);
-    if (live_light != !!on) fprintf(stderr, "light ring: Home Assistant's light %s\n", on ? "drawn by the live ring, in its own colours" : "from the palette again");
+    if (live_light != !!on) LOGT(LOG_LIGHTS, "light ring: Home Assistant's light %s\n", on ? "drawn by the live ring, in its own colours" : "from the palette again");
     live_light = !!on;
     /* an effect only the live ring draws is gone with it: Home Assistant's state must name one of the list it gets */
     if (!live_light && (light.effect < 0 || light.effect >= E_COUNT)) light.effect = E_NONE;
@@ -1569,7 +1625,7 @@ void ring_light_set(const struct ring_light *l, unsigned flash_ms)
     if (custom && (light.on || flash_until) && !light_shown[0])
         for (int i = 0; i < nshown; i++)
             if (shown[i].ms < 0 || now < shown[i].at + shown[i].ms) {
-                fprintf(stderr, "light ring: Home Assistant's light waits for the Echo's own (%s)\n", shown[i].logical); break;
+                LOGT(LOG_LIGHTS, "light ring: Home Assistant's light waits for the Echo's own (%s)\n", shown[i].logical); break;
             }
     pthread_mutex_unlock(&lock);
 }

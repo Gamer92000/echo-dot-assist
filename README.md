@@ -32,7 +32,7 @@ as an ESPHome device, with no YAML and no add-on.
 | 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build — not yet run on a Dot in that shape |
 | 🚧 | Echo Dot 5th gen with clock (2022) | C4E8S3 | [`cheesecake`](devices/cheesecake/README.md) | as the Echo Dot 5: the same pads, `firebreak unlock --device cheesecake --overlay`; the port runs on one clock Dot, its LED time display mapped dot by dot and drawn by the daemon (the time, timers, weather answers, the `clock_show` action — Home Assistant entities and an action); no guided setup |
 | 🚧 | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | as the Echo Dot 5: test pads, `firebreak unlock --device brownie --overlay`; the port runs on one Echo Dot 4, put there by that command from stock and set up from a phone into Home Assistant; voice not tried there yet |
-| 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; manual install only, no guided setup yet; Thread and Zigbee radio |
+| 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; as the Echo Dot 5: `firebreak unlock --device laser --overlay`, nothing to build; the port runs on one Echo 4 — put there by the route gamer-firebreak had before, and rooted again by this route with the layer on 2026-12-17, from which the port ran and reached Home Assistant; voice not yet asked of the layer's copy, and there is no guided setup; Thread and Zigbee radio |
 
 Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 from 2019–2020 (C78MP8) or
 with a clock (36EBT3) is another model, and not supported. Every other Echo, and which are being worked on:
@@ -54,29 +54,29 @@ with a clock (36EBT3) is another model, and not supported. Every other Echo, and
 |-----------------------------------------|--------------------------------|-------------------------------------------------------|
 | Voice assistant                         | Alexa, in Amazon's cloud       | Home Assistant Assist                                 |
 | Hears you across the room, over music   | ✅                             | ✅ the same front end                                 |
-| Wake words                              | Alexa, Echo, Computer, …       | the same, or [any microWakeWord or openWakeWord model](docs/GUIDE.md#wake-word) |
+| Wake words                              | Alexa, Echo, Computer, …       | the same, or [any microWakeWord or openWakeWord model](https://github.com/Gamer92000/echo-dot-assist/wiki/Wake-words) |
 | Only the nearest Echo answers           | ✅ decided in the cloud        | ✅ decided on your network                            |
 | Timers, announcements, follow-ups       | ✅                             | ✅                                                    |
-| Drop In between Echos                   | ✅ through Amazon              | ✅ [on your network](docs/GUIDE.md#drop-in)           |
-| Hands-free for your phone's calls       | –                              | ✅ [over Bluetooth](docs/GUIDE.md#phone-calls-over-bluetooth) |
-| Multiroom music                         | Amazon speaker groups          | [Music Assistant](docs/GUIDE.md#music) (Sendspin)     |
+| Drop In between Echos                   | ✅ through Amazon              | ✅ [on your network](https://github.com/Gamer92000/echo-dot-assist/wiki/Drop-In)           |
+| Hands-free for your phone's calls       | –                              | ✅ [over Bluetooth](https://github.com/Gamer92000/echo-dot-assist/wiki/Phone-calls) |
+| Multiroom music                         | Amazon speaker groups          | [Music Assistant](https://github.com/Gamer92000/echo-dot-assist/wiki/Music-and-volume) (Sendspin)     |
 | Bluetooth speaker for your phone        | SBC                            | SBC, AAC, aptX, aptX HD                               |
 | Plays on a Bluetooth speaker            | ✅                             | ✅                                                    |
 | Bluetooth proxy for Home Assistant      | –                              | ✅                                                    |
-| Do not disturb, equalizer, ring brightness | Alexa app                   | [entities in Home Assistant](docs/GUIDE.md#in-home-assistant) |
-| Buttons and light ring in automations   | –                              | [an event and a light in Home Assistant](docs/GUIDE.md#buttons-and-light-ring) |
-| Light ring animations of your own       | –                              | [drawn on the settings page](docs/GUIDE.md#buttons-and-light-ring), for each of the Echo's |
-| Echo Show: your words, the reply and timers on screen | Alexa's screens | [large letters over the screen](docs/GUIDE.md#the-screen-echo-show), experimental |
-| Louder speaker (Echo Dot 2, Echo 2, Echo Dot 3) | –                      | [up to +12 dB](docs/GUIDE.md#settings-page) on the settings page (Echo Dot 3: +2 dB) |
-| Sound detection (smoke alarm, glass, …) | Alexa Guard, checked in the cloud | [on the Echo](docs/GUIDE.md#sound-detection), less reliable |
-| Whisper detection                       | answers in a whisper           | [a sensor](docs/GUIDE.md#whisper-detection) for your conversation agent |
-| Motion sensor                           | –                              | [from the Wi-Fi signal](docs/GUIDE.md#wi-fi-motion), experimental |
-| Wi-Fi setup from a phone                | Alexa app                      | [Home Assistant app](docs/GUIDE.md#setting-up-from-a-phone) |
+| Do not disturb, equalizer, ring brightness | Alexa app                   | [entities in Home Assistant](https://github.com/Gamer92000/echo-dot-assist/wiki/In-Home-Assistant) |
+| Buttons and light ring in automations   | –                              | [an event and a light in Home Assistant](https://github.com/Gamer92000/echo-dot-assist/wiki/Buttons) |
+| Light ring animations of your own       | –                              | [drawn on the settings page](https://github.com/Gamer92000/echo-dot-assist/wiki/Light-ring-designs), for each of the Echo's |
+| Echo Show: your words, the reply and timers on screen | Alexa's screens | [large letters over the screen](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Show), experimental |
+| Louder speaker (Echo Dot 2, Echo 2, Echo Dot 3) | –                      | [up to +12 dB](https://github.com/Gamer92000/echo-dot-assist/wiki/Music-and-volume#speaker-gain-louder-than-full-volume) on the settings page (Echo Dot 3: +2 dB) |
+| Sound detection (smoke alarm, glass, …) | Alexa Guard, checked in the cloud | [on the Echo](https://github.com/Gamer92000/echo-dot-assist/wiki/Sensors#sound-detection), less reliable |
+| Whisper detection                       | answers in a whisper           | [a sensor](https://github.com/Gamer92000/echo-dot-assist/wiki/Sensors#whisper-detection) for your conversation agent |
+| Motion sensor                           | –                              | [from the Wi-Fi signal](https://github.com/Gamer92000/echo-dot-assist/wiki/Sensors#wi-fi-motion), experimental |
+| Wi-Fi setup from a phone                | Alexa app                      | [Home Assistant app](https://github.com/Gamer92000/echo-dot-assist/wiki/Setting-up-from-a-phone) |
 | Talks to Amazon                         | always                         | **never** (firewalled)                                |
 | Updates                                 | from Amazon, automatic         | [signed](#updating): from your PC, or from Home Assistant |
 
 The table is for the ESPHome mode (the default). The Echo can be a Wyoming satellite instead: voice, wake word,
-buttons and Music Assistant work, most of the rest does not ([details](docs/GUIDE.md#esphome-or-wyoming)).
+buttons and Music Assistant work, most of the rest does not ([details](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#esphome-or-wyoming)).
 
 ## On the Echo
 
@@ -85,7 +85,7 @@ buttons and Music Assistant work, most of the rest does not ([details](docs/GUID
   <img alt="The buttons: action (talk, pause, stop an alarm, cancel; approve a login; hold 10 s for a factory reset), volume up and down (10 % steps; both held 2 s pairs Echos), microphone off (hardware mute), and your voice." src="docs/img/buttons-light.svg">
 </picture>
 
-The light ring speaks stock Alexa's language, unless you [draw your own](docs/GUIDE.md#buttons-and-light-ring):
+The light ring speaks stock Alexa's language, unless you [draw your own](https://github.com/Gamer92000/echo-dot-assist/wiki/Light-ring-designs):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/ring-dark.svg">
@@ -93,7 +93,7 @@ The light ring speaks stock Alexa's language, unless you [draw your own](docs/GU
 </picture>
 
 With several Echos, all of them hear you, but only one answers. They settle it among themselves, without Home
-Assistant and without a cloud; nothing to set up ([how](docs/GUIDE.md#several-echos)).
+Assistant and without a cloud; nothing to set up ([how](https://github.com/Gamer92000/echo-dot-assist/wiki/Several-Echos)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/arbitration-dark.svg">
@@ -102,7 +102,7 @@ Assistant and without a cloud; nothing to set up ([how](docs/GUIDE.md#several-ec
 
 Everything else is set on the Echo's own **settings page**, `http://<echo-ip>:28931/` ("Visit" on its device page in
 Home Assistant): every setting with what it does, the features to switch on and the entities each adds, your Echos side
-by side to copy settings and wake words between them, the log. A press of the action button lets your browser in. [More](docs/GUIDE.md#settings-page).
+by side to copy settings and wake words between them, the log. A press of the action button lets your browser in. [More](https://github.com/Gamer92000/echo-dot-assist/wiki/Settings-page).
 
 ## Requirements
 
@@ -114,15 +114,17 @@ by side to copy settings and wake words between them, the log. A press of the ac
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
   USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
   about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
-  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only firebreak's cache, under 1 GB
-  ([its page](devices/cannoli/README.md#what-you-need)), and an Echo 4 about 4 GB for laser-os-builder's inputs and
-  image ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
+  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only gamer-firebreak's cache, under 1 GB
+  ([its page](devices/cannoli/README.md#what-you-need)); an Echo 4 as much, and about 3 GB more for the gigabyte
+  images gamer-firebreak keeps in its cache and for its backup of the Echo's slot A
+  ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
   the session's own disk is RAM: keep the repository on a drive.
   The setup offers to install what is missing. An Echo that is **unlocked already** (by hand, as its XDA thread
   says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `unzip` and `curl`), `adb`
   (platform-tools) and `python3`.
-- **Home Assistant** with a working Assist pipeline (speech to text, conversation agent, text to speech). Try it in the
-  app first. Optional: Music Assistant (tested with 2.10.4).
+- **Home Assistant** 2026.8 or later with a working Assist pipeline (speech to text, conversation agent, text to
+  speech). Try it in the app first. Older versions cannot give the Echo its encryption key, and then do not set its clock
+  ([The encryption key](https://github.com/Gamer92000/echo-dot-assist/wiki/In-Home-Assistant#the-encryption-key)). Optional: Music Assistant (tested with 2.10.4).
 - **Wi-Fi** with a WPA2 password or none (no captive portal, no enterprise login) that reaches Home Assistant.
 
 ## Install
@@ -149,7 +151,8 @@ Echo, so it asks for a typed `yes` first.
 - **Windows**: run `scripts/setup.sh` in Git Bash, with GitHub's build of a published commit. It takes an Echo
   unlocked already (on adb, in Fire OS or TWRP) and does everything after the unlock. **New to command lines? [An Echo
   from Windows, step by step](docs/WINDOWS.md)**, every command to paste and what each step asks of you.
-- **More Echos**: `--restart` starts over for the next one, `--preset hassmic-settings.conf` gives it the settings
+- **More Echos**: run `scripts/setup.sh` again; after a finished setup it asks whether this is the next Echo and starts
+  over for it (`--restart` does the same without asking). `--preset hassmic-settings.conf` gives it the settings
   exported from another.
 - `--dry-run` shows every command without running one; `--from <step>` skips ahead.
 - **Back up `secrets/update.key`**, made by the setup: it signs your updates and opens adb over Wi-Fi without Home
@@ -171,7 +174,7 @@ names itself after its model and MAC address ("Echo Dot 3 5695c4"); give it your
   `release` branch), `beta` also every build of `main` that changes the Echo's software, `off` (the default) nothing.
   The Echo's firmware entity then shows new versions and installs them. ESPHome mode only. The Echo downloads them
   itself, so it needs internet access to GitHub; the page checks that before it takes a channel. A mirror on your
-  network, or a fork's releases on Forgejo or Gitea: [where software comes from](docs/GUIDE.md#where-software-comes-from).
+  network, or a fork's releases on Forgejo or Gitea: [where software comes from](https://github.com/Gamer92000/echo-dot-assist/wiki/Updates#where-software-comes-from).
 - **From your PC**: `git pull`, then `scripts/ota-push.sh <echo-ip>` (it remembers the address). It builds, or takes
   that commit's build from GitHub as the setup does, signs with your `secrets/update.key` and pushes over Wi-Fi
   (TCP 28929).
@@ -223,7 +226,9 @@ After a reset of the Echo, or when something else set a key first:
 device in Home Assistant and add it again.
 </details>
 
-Open issues and measurements: [PLAN.md](PLAN.md).
+More symptoms and their answers, and why some things cannot be fixed for good:
+[the wiki](https://github.com/Gamer92000/echo-dot-assist/wiki/Troubleshooting). Open issues and measurements:
+[PLAN.md](PLAN.md).
 
 ## Undo it
 
@@ -233,7 +238,7 @@ Open issues and measurements: [PLAN.md](PLAN.md).
   Amazon's apps need to start again: it starts at Amazon's setup.
 - **All of it**: reflash the stock firmware from TWRP, step 1 of the model's page (cannoli: its
   page's [Going back to stock](devices/cannoli/README.md#going-back-to-stock)).
-- **Start over** but keep the install: [factory reset](docs/GUIDE.md#factory-reset) (hold the action button 10 s).
+- **Start over** but keep the install: [factory reset](https://github.com/Gamer92000/echo-dot-assist/wiki/Reset-and-undo#factory-reset) (hold the action button 10 s).
 
 ## Security
 
@@ -245,7 +250,8 @@ install only with a valid signature. The whole model, including what it does not
 
 ## More
 
-- [User guide](docs/GUIDE.md): every feature and setting in detail.
+- [The wiki](https://github.com/Gamer92000/echo-dot-assist/wiki): the user guide. Every feature and setting,
+  troubleshooting by symptom, and why things work as they do (made from [docs/wiki/](docs/wiki/)).
 - [DEVELOPMENT.md](DEVELOPMENT.md): how it works, building, tests, contributing.
 - [docs/](docs/): what was found taking the Echo apart.
 

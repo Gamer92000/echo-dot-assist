@@ -35,9 +35,10 @@
 #include "tls.h"
 
 #define SLICE_MS   250                  /* the longest wait between looks at STOP and the clocks */
-#define LINE_MAX_  8192                 /* a header line kept (longer ones are read and dropped: we need none of them) */
+#define LINE_MAX_  (HTTP_URL_MAX + 64)   /* a header line kept (longer ones are read and dropped: we need none of them but
+                                         * a Location, which may be as long as any address taken) */
 #define HEAD_MAX   (64 << 10)           /* all of a response's header lines */
-#define URL_MAX    2048
+#define URL_MAX    HTTP_URL_MAX
 
 /* ---------------------------------------------------------------- addresses */
 
@@ -96,7 +97,7 @@ static int url_parse(const char *s, struct url *u, char *err, size_t cap)
 /* RFC 3986 5.2.4: "." and ".." segments of a path taken out, in place (the path up to its query; the rest kept) */
 static void dot_segments(char *p)
 {
-    size_t end = strcspn(p, "?#"); char tail[2048], *o = p; const char *i = p;
+    size_t end = strcspn(p, "?#"); char tail[URL_MAX], *o = p; const char *i = p;
     if (end >= sizeof tail || strlen(p + end) >= sizeof tail) return;      /* (url_parse refuses such lengths anyway) */
     snprintf(tail, sizeof tail, "%s", p + end);
     p[end] = 0;
@@ -120,7 +121,7 @@ static void dot_segments(char *p)
 static int url_join(const struct url *base, const char *loc, char *out, size_t cap)
 {
     const char *scheme = base->https ? "https" : "http";
-    char path[2048]; int n;
+    char path[URL_MAX]; int n;
     /* another scheme (ftp:, data:, mailto:): no redirect of ours; read as a path it would go to this server with its
      * headers.  RFC 3986 3.1: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":" before any "/", "?" or "#" */
     {   size_t k = 0;
@@ -233,26 +234,37 @@ static int connect_one(struct run *x, const struct sockaddr *a, socklen_t al, in
 
 static int conn_open(struct run *x, const struct url *u, struct conn *c)
 {
-    struct addrinfo hints = { 0 }, *ai = NULL, *p; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1;
+    struct addrinfo hints = { 0 }, *ai = NULL, *p; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1; char tried[400] = "";
     size_t hl = strlen(u->host);
     c->fd = -1; c->t = NULL; c->off = c->have = 0; c->eof = 0;
     if (hl > 6 && !strcasecmp(u->host + hl - 6, ".local")) {    /* homeassistant.local: mDNS first */
         unsigned a = mdns_resolve4(u->host);
         if (a) { sin.sin_family = AF_INET; sin.sin_port = htons((unsigned short)atoi(u->port)); sin.sin_addr.s_addr = a;
-                 fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET); }
+                 fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET);
+                 if (fd < 0 && x->why != HTTP_CANCELLED) net_why_add(tried, sizeof tried, (struct sockaddr *)&sin, x->err); }
         if (fd < 0 && x->why == HTTP_CANCELLED) return -1;
     }
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
         hints.ai_socktype = SOCK_STREAM;
         int g = getaddrinfo(u->host, u->port, &hints, &ai);
-        if (g) { snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g)); return -1; }
-        /* every address in turn: an unreachable one (a global IPv6 behind the egress lock) must not hide one that works */
+        if (g) {                        /* a ".local" mDNS found and that refused: its failure first (DNS rarely knows one) */
+            if (tried[0]) snprintf(x->err, x->cap, "%s:%s: %s; DNS: %s", u->host, u->port, tried, gai_strerror(g));
+            else snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g));
+            return -1;
+        }
+        /* every address in turn: an unreachable one (a global IPv6 address without a route) must not hide one that
+         * works; each one's failure said, by its kind (net_addr_kind), not only the last's (issue #378: "connect: No
+         * route to host" alone said neither which address failed so nor what the others answered) */
         for (p = ai; p && fd < 0; p = p->ai_next) {
             fd = connect_one(x, p->ai_addr, p->ai_addrlen, p->ai_family);
+            if (fd < 0 && x->why != HTTP_CANCELLED) net_why_add(tried, sizeof tried, p->ai_addr, x->err);
             if (fd < 0 && (x->why == HTTP_CANCELLED || (x->deadline && tls_now_ms() >= x->deadline))) break;
         }
         freeaddrinfo(ai);
-        if (fd < 0) { char e[200]; snprintf(e, sizeof e, "%s", x->err); snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, e); return -1; }
+        if (fd < 0) {
+            if (x->why == HTTP_CANCELLED || !tried[0]) snprintf(tried, sizeof tried, "%s", x->err);   /* (x->err is the target) */
+            snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, tried); return -1;
+        }
     }
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     c->fd = fd;
@@ -376,8 +388,12 @@ static int read_head(struct run *x, struct conn *c, struct answer *a)
                 size_t k = strlen(v);
                 if (k >= 7 && !strcasecmp(v + k - 7, "chunked")) a->chunked = 1;
                 else { snprintf(x->err, x->cap, "a transfer coding this client does not read: %.40s", v); return -1; }
-            } else if (!strcasecmp(line, "location"))
-                a->location_cut = cut || snprintf(a->location, sizeof a->location, "%s", v) >= (int)sizeof a->location;
+            } else if (!strcasecmp(line, "location")) {
+                /* kept even when the line was cut, which is then the refusal: "cut || snprintf" left it empty, and a
+                 * 3xx with no Location is the final answer (a redirect too long passed for a body of none) */
+                int over = snprintf(a->location, sizeof a->location, "%s", v) >= (int)sizeof a->location;
+                a->location_cut = cut || over;
+            }
         }
         if (a->status >= 200 || a->status == 101) return 0;
     }

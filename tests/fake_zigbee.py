@@ -196,6 +196,8 @@ async def main():
         await until(lambda: "confirmed our link key" in R.text(), 15)
         check("confirmed our link key" in R.text(), "R asked for a link key of its own and the trust center confirmed it")
 
+        check("trust center (under the key-load key)" in R.text(), "that key came under the key-load key, as the spec has link keys (devices that hold to it take no other)")
+
         # APS fragmentation: an answer and a request longer than a frame holds (82 bytes of data)
         if r:
             # one request for every attribute (zigpy's read_attributes asks a few at a time)

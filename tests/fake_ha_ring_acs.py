@@ -7,10 +7,12 @@ HASSMIC_LED_SHIM): each change into the slot not shown, then shown, then the old
 as one animation; the light off the ring while the Echo's own listening ring shows; without the shim nothing shown."""
 import asyncio, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading
 from aioesphomeapi import APIClient, LightInfo, NumberInfo, VoiceAssistantEventType as Ev
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from webclient import wait_port, Browser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = f"{ROOT}/build/hassmic-host"
-PORT = 16983
+PORT, WEB = 16983, 16984
 
 
 def check(cond, what):
@@ -80,11 +82,11 @@ def flat(layers, n):
 
 
 class Shim:
-    """libhmled.so's side: "<name>\\0<animation_bin>" in, the result as text out; every update kept as text.  One client
+    """libhmled.so's side: "<name>\\0<animation_bin>" in, the result as text out; every update kept as text, "?up" counted.  One client
     at a time (the real one takes 4): a second connection of hassmic's would wait here until the first is closed.  drop(): ledcontroller started
     again (the connection gone, nothing of ours set in it)"""
     def __init__(self, name):
-        self.updates, self.answer, self.conns, self.c = [], "0", 0, None
+        self.updates, self.answer, self.conns, self.c, self.asked = [], "0", 0, None, 0
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET); self.s.bind("\0" + name); self.s.listen(4)
         threading.Thread(target=self.serve, daemon=True).start()
 
@@ -99,7 +101,8 @@ class Shim:
             except OSError: m = b""
             if not m: break
             name, data = m.split(b"\0", 1)
-            self.updates.append((name.decode(), decode(data)))
+            if name == b"?up": self.asked += 1
+            else: self.updates.append((name.decode(), decode(data)))
             try: c.send(self.answer.encode())
             except OSError: break
         c.close()
@@ -241,15 +244,35 @@ async def main():
         await until(lambda: slots(), 5)
         check(slots() and slots()[0][0] == "-s" and shim.updates, f"run over: the light drawn and shown again ({slots()})")
         # ledcontroller started again (root's watcher): the connection hangs up, the light drawn into the new one unasked
+        # and, auto brightness being on in the new one (issue #424), the fixed level set again, once it answers
+        fixed = lambda: [x for x in log() if x == ["-a", "off", "-b", "50"]]
+        c.number_command(nums["led_brightness"].key, 50)
+        await until(fixed)
+        check(fixed(), f"a fixed LED level set ({log()})")
         await asyncio.sleep(0.3); open(leds, "w").close(); shim.updates.clear(); conns = shim.conns
         shim.drop()
         await until(lambda: slots() and shim.updates and shim.conns > conns, 3)
         check(slots() and slots()[0][0] == "-s" and shim.updates and shim.conns == conns + 1,
               f"ledcontroller started again: the light drawn and shown again on a new connection ({slots()})")
+        await until(fixed, 7)
+        check(fixed(), f"and the fixed level set again ({log()})")
+        await until(lambda: len(fixed()) == 2, 12)
+        check(len(fixed()) == 2 and shim.conns == conns + 1, f"once more 10 s later, on the same connection ({log()}, {shim.conns - conns})")
+        await asyncio.sleep(6)
+        check(len(fixed()) == 2, f"and then no more ({log()})")
         open(leds, "w").close()
         c.light_command(li.key, state=False)
         await until(lambda: slots())
         check(len(slots()) == 1 and slots()[0][0] == "-u", f"off: the slot shown taken off ({slots()})")
+        # The same with nothing of ours drawn, and an LED manager that is not initialised at first
+        open(leds, "w").close(); shim.updates.clear(); conns = shim.conns; asked = shim.asked; shim.answer = "-25"
+        shim.drop()
+        await until(lambda: shim.asked > asked, 7)
+        await asyncio.sleep(0.5)
+        check(shim.asked > asked and not fixed() and not shim.updates, f"started again, not initialised: asked, no level sent ({log()})")
+        shim.answer = "0"
+        await until(fixed, 7)
+        check(fixed() and not shim.updates and shim.conns == conns + 1, f"it answers: the fixed level, the light still off ({log()})")
         # The LED manager refuses (a shim's answer other than 0): nothing switched
         open(leds, "w").close(); shim.answer = "-5"
         c.light_command(li.key, state=True, rgb=(0.0, 1.0, 0.0))
@@ -258,6 +281,22 @@ async def main():
         await c.disconnect()
     finally:
         proc.terminate(); proc.wait()
+
+    # The settings page: stock's patterns, which are binary only here, as text to start a design from
+    web = subprocess.Popen([HOST, "-P", "esphome", "-p", str(PORT), "-n", "Echo Dot", "-W", str(WEB), "-a", "0", "-z", "0", "-o", "0"], env=env)
+    try:
+        wait_port(PORT, WEB)
+        b = Browser(WEB)
+        check(b.login_with_button(web), "the settings page: logged in with the button")
+        st, _, body = b.call("GET", "/api/ring/stock/listen")
+        check(st == 200 and decode(encode(body.decode())) == decode(open(os.path.join(etc, "led-resources", "0.active-start.animation_bin"), "rb").read())
+              and "0FF" in body.decode().upper().replace("00FFFF", "0FF"),
+              f"stock's listening ring for the designer, read from its binary ({st}: {body[:60]!r})")
+        st, _, body = b.call("GET", "/api/ring/stock/volume")
+        check(st == 200 and body.decode().startswith("step 05\n2000:"), f"volume: stock's steps from their binaries, each named ({st}: {body[:40]!r})")
+        check(b.call("GET", "/api/ring/stock/think")[0] == 404, "a pattern stock does not have: not found")
+    finally:
+        web.terminate(); web.wait()
     shutil.rmtree(tmp)
     print("FAILED" if check.failed else "all good")
     sys.exit(1 if check.failed else 0)
