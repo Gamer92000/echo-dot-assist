@@ -13,6 +13,15 @@ What changed for people using the Echo, newest first. Details and measurements a
   shown again, logged, or included in settings exports. Works even when Home Assistant is temporarily disconnected.
 - Tested on the PC against a mock WebSocket server (`tests/fake_gemini.py`) only; not yet tried on a real Echo or
   against `generativelanguage.googleapis.com` over TLS 1.3.
+## 2026-12-25 — The reset by the action button can be switched off
+
+- **New switch: "Factory reset by holding the action button"** (Voice › Action button, issue #429). It is on by default,
+  so nothing changes by itself. Off, holding the button shows no warning and resets nothing: for Echos that children or
+  guests can reach. Short presses and Home Assistant's "Button" event stay as they are, and you can still reset the
+  Echo from Home Assistant or the settings page. The Echo Shows have no action button, so not there.
+- **Amazon's own reset at 21 seconds is stopped with it.** Otherwise a longer hold would have wiped the whole Echo. We
+  tried it on an Echo Dot 2: held for about 30 seconds, nothing happened, also right after a restart. After you switch
+  the reset on again, Amazon's comes back with the next restart of the Echo.
 
 ## 2026-12-25 — Echo 4: Zigbee devices that stay at "still joining"
 
