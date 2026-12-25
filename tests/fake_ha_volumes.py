@@ -4,7 +4,7 @@
 Home Assistant's media at the music volume although it plays on the same stream, the volume keys on what plays, the
 numbers in Home Assistant, the quieter ones turned down in their PCM, kinds that follow the music some points above or
 below it, a restart, a Bluetooth speaker (HASSMIC_FAKE_SPEAKER), the page and exports, and everything as before with the
-feature off.  Even volume steps (on by default; every other part runs with them off, on the Echo's own curve): the same
+feature off.  The volume buttons' step.  Even volume steps (on by default; every other part runs with them off, on the Echo's own curve): the same
 dB per point, the mixer at the curve's point just above, the rest in our PCM, the volume kept beside it."""
 import asyncio, contextvars, io, json, math, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, traceback, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -530,6 +530,54 @@ async def part_even(url, full):
         echo.stop()
 
 
+async def part_step(url, full):
+    # The volume buttons' step (issue #425): 10 unless set, from the nearest multiple; a kind's own volume steps alike
+    echo = Echo(7, "separate_volumes=on\nassistant_volume=60\n")
+    async def press(code, want):
+        echo.key(code)
+        await until(lambda: echo.music_file() == str(want), 3)
+        return echo.music_file()
+    try:
+        c = await echo.connect(); b = echo.page()
+        mp = next(e for e in echo.ents if isinstance(e, MediaPlayerInfo))
+        async def at(v):
+            c.media_player_command(mp.key, volume=v / 100)
+            await until(lambda: echo.music_file() == str(v))
+        await at(43)
+        got = [await press(KEY_VOLUMEUP, 50), await press(KEY_VOLUMEDOWN, 40)]
+        check(got == ["50", "40"], f"step: 10 by default, from the nearest ten (43 up, down: {got})")
+        r = b.set(volume_button_step=5)
+        check(r.get("applied") == 1 and echo.config().get("volume_button_step") == "5", "step: 5 set on the page, saved")
+        await at(43)
+        got = [await press(KEY_VOLUMEUP, 50), await press(KEY_VOLUMEDOWN, 45)]
+        check(got == ["50", "45"], f"step: 5, from the nearest five ({got})")
+        b.set(volume_button_step=7); await at(97)
+        got = [await press(KEY_VOLUMEUP, 100), await press(KEY_VOLUMEDOWN, 91)]
+        check(got == ["100", "91"], f"step: 7 stops at 100 and comes back down ({got})")
+        await at(3)
+        check(await press(KEY_VOLUMEDOWN, 0) == "0", "step: 7 down from 3 stops at 0")
+        bad = [b.set(volume_button_step=v).get("applied") for v in (0, 21)]
+        check(bad == [0, 0] and echo.config().get("volume_button_step") == "7", f"step: 0 and 21 refused ({bad})")
+        await at(40); b.set(volume_button_step=5)
+        ann = asyncio.ensure_future(c.send_voice_assistant_announcement_await_response(url, 15, "x"))
+        await until(lambda: "media: announce" in echo.text())
+        await asyncio.sleep(0.8)
+        echo.key(KEY_VOLUMEUP)                         # during a reply: the replies' own volume, by the same step
+        await until(lambda: "volume: assistant 65" in echo.text())
+        check("volume: assistant 65" in echo.text() and echo.music_file() == "40", f"step: 5 for the replies' volume too, the music left at 40 ({echo.music_file()})")
+        await ann
+        await c.disconnect()
+    finally:
+        echo.stop()
+    echo = Echo(7, None, again=echo)
+    try:
+        c = await echo.connect()
+        check(await press(KEY_VOLUMEUP, 45) == "45", f"step: 5 after a restart ({echo.music_file()})")
+        await c.disconnect()
+    finally:
+        echo.stop()
+
+
 async def main():
     httpd = ThreadingHTTPServer(("127.0.0.1", HTTP_PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -544,7 +592,7 @@ async def main():
         finally:
             if f is part_off and not full.done(): full.set_result(None)       # failed before: the others fail, not wait
         return lines
-    for lines in await asyncio.gather(*(part(f) for f in (part_off, part_separate, part_linked, part_imported, part_restart, part_speaker, part_even))):
+    for lines in await asyncio.gather(*(part(f) for f in (part_off, part_separate, part_linked, part_imported, part_restart, part_speaker, part_even, part_step))):
         print("\n".join(lines))
 
     httpd.shutdown()

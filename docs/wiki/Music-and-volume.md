@@ -122,7 +122,8 @@ player, Music Assistant, or **Sound › Volume** on the [settings page](Settings
 
 **Sound › Speaker › Even volume steps**, on by default. Every point of the volume is the same step:
 
-- each point is 0.5 dB, each press of a volume button 5 dB;
+- each point is 0.5 dB, each press of a volume button 5 dB (with the usual
+  [step of 10 points](Buttons.md#the-volume-buttons));
 - 1 is about 50 dB under full: quiet, but you hear it;
 - 100 is full, as loud as a stock Echo;
 - 0 is silent.

@@ -57,7 +57,8 @@ action button, so not there.
 ## The volume buttons
 
 - **A press** turns the volume up or down by 10 points, from the nearest ten (at 43, a press up goes to 50), and the
-  ring shows the level. While the Echo plays on a
+  ring shows the level. Another step, from 1 to 20 points: **Sound › Speaker › Volume button step** on the
+  [settings page](Settings-page.md). While the Echo plays on a
   [Bluetooth speaker](Bluetooth-speaker.md), they set the speaker's volume. More on volumes:
   [Music and volume](Music-and-volume.md).
 - **Both held together for 2 seconds** pair two Echos, so they can share wake words without Home Assistant's help:
