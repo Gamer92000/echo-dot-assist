@@ -114,6 +114,7 @@
 #include "plugin.h"
 #include "plugin_store.h"
 #include "plugmsg.h"
+#include "luxfilt.h"
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD                 /* plain C: same code on the PC and on the armv7 build */
 #include "../third_party/minimp3.h"
@@ -727,29 +728,34 @@ static void send_sensor(int key, float v)   /* lock held */
 
 /* ---------------------------------------------------------------- light sensor and LED brightness
  * Illuminance as stock reads it (core_lux) and the level the LED ring shows, which follows it while auto brightness is on
- * (core_led_brightness).  Polled every second, stock's rate once its engine has settled.  The sensor's integer lux flicker
- * by one or two, so a reading goes out when it is 10 % (at least 1 lx) off the last one sent, or after a minute for any
- * change.  A fixed LED level whenever it changes; an auto one at 2 steps off the last one sent, or after 5 minutes for
+ * (core_led_brightness).  Polled every second, stock's rate once its engine has settled, and only while the
+ * "Light sensor" feature is on: nothing else here uses the reading, and on the Show 8 each one is nine reads of the
+ * driver.  What goes out is luxfilt.h's: the median of 5 s, then a change of 20 % (at least 2 lx), or any change after
+ * 10 minutes.  A fixed LED level whenever it changes; an auto one at 2 steps off the last one sent, or after 5 minutes for
  * any change: the engine moves the ring once its average is half a step off, so in light near a step's edge (dusk) the
  * sensor's flicker took it 11, 12, 11, 12 every few seconds, all of it in HA's history (2026-10-11).  The ring does
  * the same under stock.  Both only with the "Light sensor" feature on (off by default): even damped, an auto level that
  * follows the room is an entry in HA's logbook every few minutes (forum, 2026-10-15).  Off, the level goes out when HA
  * subscribes and when it is set; auto brightness itself works the same. */
 static float sent_lux = NAN; static int sent_level = -1; static time_t sent_at, level_at;     /* lock held */
+static float filtered_lux = NAN;        /* luxfilt.h's latest, for a new subscriber (lock held) */
 
 static void *light_thread(void *arg)
 {
     (void)arg;
+    struct lux_filter filt = { .n = 0 };
     for (;;) {
         sleep(1);
-        float lux = core_lux(); time_t now = time(NULL);
+        int report = settings_on("light_sensor");
+        float lux = NAN; time_t now = time(NULL);
+        if (report) lux = lux_filter_put(&filt, core_lux());
+        else filt.n = filt.at = 0;                      /* switched on again: no reading of before in the window */
         pthread_mutex_lock(&core_lock);
+        filtered_lux = lux;
         int any = 0, level = core_led_brightness(-1);
         for (int i = 0; i < MAX_CLIENTS; i++) any |= clients[i].fd >= 0 && clients[i].states;
         if (any) {                                              /* a new subscriber gets them from send_light_states */
-            float d = fabsf(lux - sent_lux);
-            int report = settings_on("light_sensor");
-            if (report && !isnan(lux) && (isnan(sent_lux) || d >= fmaxf(1, sent_lux / 10) || (d > 0 && now - sent_at >= 60))) {
+            if (report && lux_send(lux, sent_lux, (long)(now - sent_at))) {
                 send_sensor(KEY_LUX, lux); sent_lux = lux; sent_at = now;
             }
             if (level >= 0 && level != sent_level
@@ -764,7 +770,10 @@ static void *light_thread(void *arg)
 
 static void send_light_states(void)     /* lock held */
 {
-    if (listed(KEY_LUX)) { sent_lux = core_lux(); sent_at = time(NULL); send_sensor(KEY_LUX, sent_lux); }
+    if (listed(KEY_LUX)) {                  /* the filtered value once there is one, else a reading (just switched on) */
+        sent_lux = isnan(filtered_lux) ? core_lux() : filtered_lux; sent_at = time(NULL);
+        send_sensor(KEY_LUX, sent_lux);
+    }
     sent_level = core_led_brightness(-1); level_at = time(NULL);
     send_setting(KEY_LED_AUTO); send_setting(KEY_LED_BRIGHTNESS); send_setting(KEY_LIGHT);
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);

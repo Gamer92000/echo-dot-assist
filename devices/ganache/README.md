@@ -6,7 +6,7 @@ Model B7W644, MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349), `ro.product.devi
 `unlock --device ganache --overlay hassmic-ganache-overlay.zip`, and the port came up from the layer, reached Home
 Assistant, and answered "Alexa" by voice. **The clock display** stopped showing the time after that install (stock's
 `displayd` was running, `sntpd`, `puffin` and `time_update` were stopped); hassmic now drives it itself
-([The clock](#the-clock)), tested on the PC, not yet installed on the unit. The rest of this page is what was read
+([The clock](#the-clock)), installed on one unit on 2026-12-25. The rest of this page is what was read
 from the 8349 firmware
 (`update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin`, sha256 `c8530e57…4683d`, `device.conf`),
 with brownie's runs behind it: ganache is the Echo Dot 4's platform with the clock display added, and the audio
@@ -46,7 +46,7 @@ loaders and installs its own Linux (Alpine plus `echod`) — a different stack f
   gamer-firebreak's `unlock --device ganache --overlay hassmic-ganache-overlay.zip`; the overlay is mounted on
   `/system`, hassmic runs from `/system/hassmic` in SELinux domain `u:r:hassmic:s0`, Home Assistant is connected, and
   the wake word "Alexa" and a full voice turn (transcription, reply, TTS) worked. The clock display stopped showing
-  the time after that install; hassmic's clock module is tested on the PC, not yet installed (below). `stock` has
+  the time after that install; hassmic's clock module shows it again since 2026-12-25 (below). `stock` has
   not run on a ganache, and the other five builds (6562, 8149, 8338, 8344, 8888) have not
   either; the volume curve and the music latency are still brownie's, on a byte-identical audio path, until measured
   on a ganache (`board.c`, PLAN.md "Ganache port").
@@ -116,8 +116,9 @@ it itself:
   runs; `alexa-on.sh` starts it again.
 - **Tests**: `tests/unit/segclock_test.c` (frames, font, alignment, 12/24-hour, midnight, unsynchronised, brightness,
   anti-flash, the display thread over a stand-in frame file) and `tests/unit/segclock_conf.py` (board.c and
-  device.conf agree, the paths are under `/sys/`, `displayd` is stopped and started). Tested on the PC; not yet
-  installed on a unit. The other clock chips (`is31fl3246@30`, `aw21036@34`) are not driven yet.
+  device.conf agree, the paths are under `/sys/`, `displayd` is stopped and started). On one unit (2026-12-25) the
+  time, the brightness and a restart were checked. The other clock chips (`is31fl3246@30`, `aw21036@34`) are not
+  driven yet.
 
 ## What has run on a unit
 
@@ -128,8 +129,8 @@ and `uboot_a`, and restarted into rooted Fire OS. The overlay was mounted on `/s
 `/init.hassmic.rc` were in place, and hassmic ran from `/system/hassmic/hassmic` in SELinux domain
 `u:r:hassmic:s0` with its ports listening and Home Assistant connected. The wake word "Alexa" and a full voice turn
 (transcription, reply, TTS) worked. After a full reboot the overlay was still mounted, hassmic was running and Home
-Assistant reconnected. The clock display stopped showing the time after the install; hassmic's clock module is
-tested on the PC, not yet installed (above).
+Assistant reconnected. The clock display stopped showing the time after the install; hassmic's clock
+module, installed as an update on 2026-12-25, shows it again (above).
 
 ## What was checked from the firmware
 

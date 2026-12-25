@@ -85,6 +85,8 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_ha_esphome_buttons.py   # runs cancelled while HA thinks or streams; the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py   # a new address: links closed, mDNS announced again (netaddr.c)
 .venv/bin/python tests/fake_zigbee.py             # zigbeed (src/zigbee/) on simulated RCPs (tests/zbair.py) with zigpy-deconz
+.venv/bin/python tests/fake_zigbee_choice.py      # which network zigbeed's router joins, after a failed try too
+.venv/bin/python tests/fake_zigbee_rejoin.py      # sleepy devices that rejoin without the network key, scripted frame by frame
 .venv/bin/python tests/fake_zigbee_z2m.py         # zigbeed with Zigbee2MQTT's library (npm ci --prefix tests/zigbee-js first)
 .venv/bin/python tests/fake_radio.py              # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge in
                                                  # front of a stand-in RCP (tests/fake_rcp.py), a stand-in of the border

@@ -104,6 +104,7 @@ async def zoh(tmp, logs):
     rt = open(os.path.join(logs, "zigbee-z2m-zoh-R.log")).read()
     check("the network key from" in rt, "zigbeed took the network key from zigbee-on-host's trust center")
     check("confirmed our link key" in rt, "asked it for a link key of its own, verified it, and the trust center confirmed it")
+    check("trust center (under the key-load key)" in rt, "it came under the key-load key: what zigbeed's own trust center has to do too (tests/fake_zigbee.py)")
     iv = [e for e in ev if e["event"] == "interview" and e["status"] == "successful"]
     check(any(e["model"] == "Echo 4 Zigbee router" and e["manufacturer"] == "hassmic" for e in iv), f"zigbee-on-host interviewed zigbeed ({iv})")
     check(any(e["event"] == "announce" for e in ev), "zigbeed's device announce reached it")

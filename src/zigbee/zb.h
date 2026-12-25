@@ -108,6 +108,8 @@ struct zb {
     int joined;                          /* the network key arrived */
     int64_t poll_at;
     uint64_t prefer_epan;               /* a router's choice of network (the page's): 0 the first open one */
+    uint64_t only_epan;                 /* the command line's (-e), until it leaves: 0 none.  Never zb.epan: that is
+                                         * the network it is on or tried last, joined or not */
     struct seen_net { uint64_t epan; uint16_t pan; uint8_t channel, lqi, permit, room; int64_t at; } nets[16];   /* the last scans' */
     /* diagnostics */
     unsigned tx_ok, tx_fail, rx_frames, rx_bad;
@@ -184,7 +186,7 @@ void mac_indirect_expire(void *unused);
 void mac_drop_indirect(uint64_t ieee);
 int  mac_indirect_pending(uint64_t ieee);
 int  mac_indirect_free(void);           /* slots of the indirect queue free */
-int  mac_indirect_as(uint64_t ieee, uint16_t poll_nwk, const uint8_t *f, size_t n, int unproven);   /* held under the address it polls by */
+int  mac_indirect_as(uint64_t ieee, uint16_t poll_nwk, uint16_t dst, const uint8_t *f, size_t n, int joiner, void (*done)(int, void *), void *arg);   /* held under the address it polls by */
 void mac_scan_begin(void);
 struct beacon { uint16_t pan, src; uint64_t epan; uint8_t channel, lqi, permit, router_cap, ed_cap, depth, update_id, stack; };
 int  mac_scan_results(struct beacon *out, int max);
@@ -204,13 +206,16 @@ int  nwk_send_cmd(uint16_t dst, const uint8_t *c, size_t n, int secure, uint8_t 
 void nwk_start(void);                   /* the network runs: link status, many-to-one routes */
 void nwk_stop(void);
 void nwk_leave(uint16_t nwk, uint64_t ieee, int rejoin, int remove_children);
-void nwk_device_announced(uint16_t nwk, uint64_t ieee, uint8_t cap);
+extern uint64_t nwk_rx_hop;             /* of the frame being handled: who secured it, the last hop (0: nobody) */
+void nwk_device_announced(uint16_t nwk, uint64_t ieee, uint8_t cap, int to_us);
 void nwk_join_found(void *unused);      /* router / end device: scan, associate */
 void nwk_assoc_result(uint16_t addr, uint8_t status);
 void nwk_joined(void);
 void nwk_begin_join(void);
+void nwk_join_choice(void);             /* prefer_epan changed: a join under way with another network ends */
+int  nwk_awaits_key(void);              /* associated, the network key not here yet */
 void nwk_resume_enddev(void);
-int  nwk_deliver_unsecured(uint64_t ieee, uint16_t nwk, const uint8_t *f, size_t n);   /* a joiner's or rejoiner's key */
+int  nwk_deliver_key(uint64_t ieee, uint16_t nwk, const uint8_t *aps, size_t n);   /* a joiner's or rejoiner's network key */
 int  nwk_joiners(void);                 /* entries of joiners that have not proven the network key */
 void nwk_address_seen(uint16_t nwk, uint64_t ieee);   /* the map, and address conflicts */
 void nwk_beacon_heard(uint16_t pan, uint64_t epan);   /* in the network: a beacon of our PAN ID */
@@ -274,7 +279,7 @@ void gp_load(uint32_t src_id, unsigned sec, unsigned key_type, unsigned has_key,
 void gp_reset(void);
 int  gp_entries(void);
 int  gp_commissioning(void);
-extern uint8_t mac_rx_seq;             /* the MAC sequence number of the frame being handled */
+extern uint8_t mac_rx_seq, mac_rx_unicast;   /* of the frame being handled: its MAC sequence number; sent to us alone */
 void dz_mac_poll(struct node *c, const struct rxinfo *ri);   /* a child polled (deCONZ MAC poll indication) */
 void dz_state_changed(void);
 extern int dz_client;
