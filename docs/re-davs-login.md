@@ -38,8 +38,18 @@ run showed:
 - **app**: the Alexa app's login (as alexapy / audible do): PKCE login on Amazon's page, which lands on
   `https://www.amazon.<domain>/ap/maplanding?...openid.oa2.authorization_code=...`. That page shows "not a functioning
   page"; that is expected, and the code is in the address. Then `/auth/register` as device type `A2IVLV5VM2W81`. Login
-  tried once, never registered: the user turned the route down (pasting the address back). Whether DAVS hands
-  artifacts to a token of an app device type is **not known**. Not built.
+  tried once, never registered here: the user turned the route down (pasting the address back). Not built.
+  Tried by a user (issue #238, 2026-11-25, for whisper on an Echo Show 5 2nd gen): the iOS app's type
+  `A2IVLV5VM2W81` registers on `api.amazon.com` with alexapy's body (`cookies`, `device_name`,
+  `requested_token_type` `["bearer", "mac_dms", "website_cookies"]`, no `use_global_authentication`; with
+  `tools/davs-login.py`'s body `api.amazon.it` answered 400 `InvalidDevice`), and DAVS refuses that token whisper as
+  it refuses the Shows: HTTP 403 "Request not allowlisted for device Type A2IVLV5VM2W81 for artifact type
+  alexa-hybrid, artifact key whisper-static". Wake words and the sound detection model not tried with it. The same
+  app token registering an Echo's device type (20 tried, Dots 2 to 5, Echos 1 to 4, Plus, Spot, Show, Input, Flex,
+  Fire TV Cube 2, a Fire tablet; random serial, `auth_data` `{"access_token": ...}`): 400 `InvalidDevice` each, as
+  expected without that type's device secret; the Android app's type `A2TF17PFR55MTB`: `InvalidToken`. Every
+  registration was deregistered after. So the app route gives no whisper model; for a Show, "Copy models" from an
+  Echo Dot that has it stays the way.
 
 ## What was found (cbl)
 
