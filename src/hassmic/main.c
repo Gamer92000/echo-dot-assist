@@ -3915,7 +3915,9 @@ static int on_held(long long down_ms) { return web_hold(down_ms); }
 
 /* Action button held: at 5 s the ring warns, at 10 s everything is forgotten (core_reset).  acebuttond still sees the
  * button: its 5 s hold starts Amazon's setup, whose services are stopped (nothing happens, checked: PLAN.md), and its
- * 21 s hold is Amazon's factory reset, which the reset here comes long before. */
+ * 21 s hold is Amazon's factory reset, which the reset here comes long before.  With the setting button_reset off
+ * (issue #429) none of this comes (buttons.c), and nothing would come before Amazon's: root stops what carries that
+ * one out (main.sh stock_reset). */
 static void on_hold(int stage)
 {
     if (stage == 1) { led("-s", "factory-reset"); fprintf(stderr, "action button held 5 s: reset at 10 s\n"); }

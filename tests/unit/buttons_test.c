@@ -9,6 +9,7 @@
 #include <linux/input.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -26,6 +27,9 @@ static atomic_int helds, take; static atomic_llong held_down;
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static int on_held(long long down) { helds++; held_down = down; return take; }
 
+static atomic_int stages, last_stage;
+static void on_hold(int stage) { last_stage = stage; stages++; }
+
 static int fd, fails;
 static void key(int code, int value)
 {
@@ -40,7 +44,8 @@ static void tap(void) { key(KEY_HELP, 1); usleep(40000); key(KEY_HELP, 0); }
 int main(int argc, char **argv)
 {
     struct button_handler h = { .action = on_action, .pair = on_pair, .volume = on_volume, .mute_changed = on_mute,
-                               .event = on_event, .multi = on_multi, .held = on_held };
+                               .event = on_event, .multi = on_multi, .held = on_held, .hold = on_hold };
+    setenv("HASSMIC_HOLD_TIMES", "1400 1900", 1);
     if (argc != 2) return 2;
     unlink(argv[1]);
     if (mkfifo(argv[1], 0600)) { perror("mkfifo"); return 2; }
@@ -111,6 +116,28 @@ int main(int argc, char **argv)
       key(KEY_HELP, 1); usleep(1200000); key(KEY_HELP, 0); settle();
       check(helds == h0 + 2 && events == e0, "...taken (a note's wait): no event for Home Assistant");
       take = 0; }
+    /* the hold's stages (the reset): warned, let go; both; none with the setting off, the 1 s hold as ever */
+    key(KEY_HELP, 1); usleep(1500000); check(stages == 1 && last_stage == 1, "held past the warning: stage 1");
+    key(KEY_HELP, 0); settle(); check(stages == 2 && last_stage == 0, "... let go: stage 0, no reset");
+    key(KEY_HELP, 1); usleep(2100000); key(KEY_HELP, 0); settle();
+    check(stages == 4 && last_stage == 2, "held on: stage 2, the reset, and nothing as it is let go");
+    { int s0 = stages, e0 = events;
+      buttons_hold_reset(0);
+      key(KEY_HELP, 1); usleep(2300000); key(KEY_HELP, 0); settle();
+      check(stages == s0 && events == e0 + 1, "button_reset off: no stage however long, Home Assistant's hold event still");
+      a0 = actions; buttons_multi_press(0); tap(); settle();
+      check(actions == a0 + 1, "... and a press is a press");
+      buttons_hold_reset(1);
+      key(KEY_HELP, 1); usleep(1500000); buttons_hold_reset(0); usleep(800000);
+      check(stages == s0 + 1 && last_stage == 1, "switched off after the warning: no reset");
+      key(KEY_HELP, 0); settle();
+      check(stages == s0 + 2 && last_stage == 0, "... and the warning goes as it is let go");
+      s0 = stages;
+      key(KEY_HELP, 1); usleep(2300000); buttons_hold_reset(1); key(KEY_HELP, 2); usleep(300000); key(KEY_HELP, 2);
+      usleep(100000); key(KEY_HELP, 0); settle();
+      check(stages == s0, "switched on during a hold past both times: no warning and reset at once");
+      key(KEY_HELP, 1); usleep(1500000); key(KEY_HELP, 0); settle();
+      check(stages == s0 + 2, "... the next hold warns again"); }
     buttons_multi_press(0);
     unlink(argv[1]);
     return fails ? 1 : 0;
