@@ -7647,8 +7647,33 @@ as border router/coordinator and as a plain router extending a network.
       devices the host only gave an install code's key for.
       tests/fake_zigbee_choice.py (the binary before fails it), the key checks in fake_zigbee.py and _z2m.py.
 - [ ] **#389's devices that pair but stay unknown to ZHA:** whether the key-load key was it; needs a log of a real
-      device's join on this build.  The network key goes to a joiner that does not sleep once, with the MAC's
-      retries only: the next suspect.
+      device's join on this build.  The network key's frame differed from other coordinators', and went once
+      only: changed for #427, below.
+- [ ] **#427: Sonoff ZBMINIR2, on the build with the key-load key: associates every ~10 s (LQI 221-255, the association
+      response acked), never a frame under the network key** (2026-12-25).  Our network key's frame differed from a
+      real coordinator's (a Silicon Labs EUI-64; zigbee-on-host's test vector NET2_TRANSPORT_KEY_NWK_FROM_COORD) in the
+      MAC's destination (EUI-64, there the short address), the NWK header (both EUI-64s, there none) and radius (1,
+      there 30); now the same, from the router's tunnel too (`nwk_deliver_key`), and its ack is logged.
+      fake_zigbee.py holds the shape.  Whether that was the cause: not tried with a device.  "acknowledged" and still
+      joining anew: the device refuses the frame; "not acknowledged" (three tries): the radio, its timing or its
+      address; "never sent": it did not poll.
+- [x] **Zigbee: a sleepy device's unsecured rejoin never got its response** (2026-12-25, found reading #427's path).
+      `queue_indirect` kept one frame per joiner, and the network key, queued right behind the rejoin response, took
+      its place (coordinator; a router unless the device polled before the tunnelled key came; since the stack's first
+      version).  Now one response and one key each, in that order, ahead of older frames, the key held for the poll by the address the device was told.  Second: a rejoiner whose old address is
+      another device's by now polled in vain (its poll was looked up as that device's; still so while that one has
+      frames waiting).  An independent review found two regressions in the first try (a stranger's rejoins from a sleepy
+      child's address got that child dropped; an awake device slow to set its new address missed the key, now sent up
+      to three times, the last by EUI-64), a key without its response where the places were full, refusals taking the
+      places, and the response's NWK destination (now the address the device has).  Its second round: forged rejoins
+      starving a child of its own frames (new), and, from before, changing a member's capability and child state.  Its third: a
+      member known as a router that comes back as a sleepy device was never our child (now by its announce), and a child
+      that polls every 3 s and more still starved (its own frames are passed over a second time only with half their time left).  Its fourth: that rule put frames
+      over 3.84 s old before the response (fixed), and an announce sent to us alone makes a child although the MAC
+      header is nobody's word (docs/zigbee.md "Security"; one a router secured no longer does).
+      tests/fake_zigbee_rejoin.py: scripted devices, frame by frame; the build before fails it.  Not tried with a real
+      sensor.  Known limit: while a key rotation's frames for many sleepy children that do not poll fill the 32 places
+      (7.68 s at most), a rejoin finds none and is not answered ("no room for the rejoin response"); the device tries again.
 - [ ] **Zigbee: routes by cost.**  A route request now carries its path's cost, but every later copy of it is
       dropped by the broadcast table (`btt_seen` in `nwk_rx`) before command()'s discovery table could compare
       costs, so the first copy to arrive wins, not the cheapest.  Let route requests past the broadcast table to the
