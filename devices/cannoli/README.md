@@ -223,8 +223,10 @@ script on the computer it runs on. Take a layer from a release you trust, as you
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over
-USB, no updates, and `/system/hassmic` holding the port. The guided setup does not cover cannoli —
-`scripts/setup.sh` stops with a pointer to this README. Set the Dot up from your phone as the other
+USB, no updates, and `/system/hassmic` holding the port. `scripts/setup.sh cannoli` wraps the steps
+above (gamer-firebreak, the layer, the soldering, this install) with the same screen every other
+model's guided setup has; it has not run on a real Dot yet (`UNTESTED=1` in `setup.sh`), so read
+through this page first and try it with `--dry-run`. Set the Dot up from your phone as the other
 models' pages say.
 
 [Updates](../../README.md#updating) arrive over Wi-Fi: pick a channel on the settings page and
