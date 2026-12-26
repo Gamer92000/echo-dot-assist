@@ -43,27 +43,32 @@ def encode(text):
 
 
 def decode(b):
+    """the binary form's text, the number of pixels a frame holds inferred as ring.c acs_text does (1..24, the whole
+    file one shape: 12 on the Echo Dot 5, 5 on the Echo Pop)"""
     assert b[:12] == b"animagictotl"
-    n, p, lines = struct.unpack(">I", b[12:16])[0], 16, []
-    while p < len(b):
-        if b[p:p + 4] == b"loop": lines.append("loop"); p += 4; continue
-        assert b[p:p + 4] == b"fram"
-        ms = struct.unpack(">I", b[p + 4:p + 8])[0]
-        lines.append(f"{ms}:" + ",".join(b[p + 8 + 3 * i:p + 11 + 3 * i].hex().upper() for i in range(12))); p += 44
-    assert len([l for l in lines if l != "loop"]) == n
-    return "\n".join(lines) + "\n"
+    n = struct.unpack(">I", b[12:16])[0]
+    for px in range(1, 25):
+        p, lines, frames = 16, [], 0
+        while p < len(b):
+            if b[p:p + 4] == b"loop": lines.append("loop"); p += 4; continue
+            if b[p:p + 4] != b"fram" or p + 8 + 3 * px > len(b): break
+            ms = struct.unpack(">I", b[p + 4:p + 8])[0]
+            lines.append(f"{ms}:" + ",".join(b[p + 8 + 3 * i:p + 11 + 3 * i].hex().upper() for i in range(px)))
+            p += 8 + 3 * px; frames += 1
+        if p == len(b) and frames == n: return "\n".join(lines) + "\n"
+    raise AssertionError("animation of no pixel count")
 
 
-def stock(etc):
-    """Stand-ins for stock's files in the Echo Dot 5's shape: numbered binaries, the index files, the layer config as
-    JSON and flattened"""
+def stock(etc, leds=12):
+    """Stand-ins for stock's files in the Echo Dot 5's (12 LEDs) or Echo Pop's (5) shape: numbered binaries, the
+    index files, the layer config as JSON and flattened"""
     d = os.path.join(etc, "led-resources"); os.makedirs(d)
-    px = lambda lit: ",".join("00F" if i in lit else "000000" for i in range(12))
+    px = lambda lit: ",".join("00F" if i in lit else "000000" for i in range(leds))
     anims = {
-        "active-start": f"20:{px({10, 11})}\n20:{px({9, 10, 11, 0})}\nloop\n1000:" + ",".join(["00F"] * 10 + ["0FF", "0FF"]) + "\n",
-        "active-end": f"100:{px(set(range(10)))}\n100:{px({4, 5})}\nloop\n1000:{px(set())}\n",
-        "volume_step-05": f"2000:{px({0, 1, 2})}\nloop\n1000:{px(set())}\n",
-        "zzz_rainbow": "loop\n100:" + ",".join(["F00"] * 12) + "\n",
+        "active-start": f"20:{px({leds - 2, leds - 1})}\n20:{px({leds - 3, leds - 2, leds - 1, 0})}\nloop\n1000:" + ",".join(["00F"] * (leds - 2) + ["0FF", "0FF"]) + "\n",
+        "active-end": f"100:{px(set(range(leds - 2)))}\n100:{px({leds // 2 - 2, leds // 2 - 1})}\nloop\n1000:{px(set())}\n",
+        "volume_step-05": f"2000:{px(set(range(min(3, leds))))}\nloop\n1000:{px(set())}\n",
+        "zzz_rainbow": "loop\n100:" + ",".join(["F00"] * leds) + "\n",
     }
     names = list(anims)
     for i, n in enumerate(names):
@@ -111,10 +116,10 @@ class Shim:
         if self.c: self.c.shutdown(socket.SHUT_RDWR)
 
 
-async def main():
+async def main(nleds=12):
     tmp = tempfile.mkdtemp(); etc = os.path.join(tmp, "etc"); state = os.path.join(tmp, "state"); os.makedirs(state)
-    stock(etc)
-    leds, beam, shimname = os.path.join(tmp, "ledctrl.log"), os.path.join(tmp, "beam"), f"hassmic-led-test-{os.getpid()}"
+    stock(etc, nleds)
+    leds, beam, shimname = os.path.join(tmp, "ledctrl.log"), os.path.join(tmp, "beam"), f"hassmic-led-test-{os.getpid()}-{nleds}"
     env = dict(os.environ, HASSMIC_LED_ROOT=etc, HASSMIC_FAKE_LED=leds, HASSMIC_FAKE_BEAM=beam, HASSMIC_STATE=state,
                HASSMIC_LED_SHIM=shimname, HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(tmp, "play.raw"),
                HASSMIC_MDNS_FILE=os.path.join(tmp, "mdns"), HASSMIC_FAKE_ADDRS=os.path.join(tmp, "addrs"),
@@ -133,8 +138,8 @@ async def main():
     auto = dict(l.split() for l in open(os.path.join(out, "acs_auto_stop_conf.txt")).read().splitlines())
     whole = json.load(open(os.path.join(out, "layer_config_common.json")))
     ours = [n for n in names if n.startswith("hassmic_")]
-    check(r.returncode == 0 and len(ours) == 36 + 4 + 1 and not [n for n in ours if re.match(r"hassmic_(solid|pulse|spin|blink|rainbow|led)_", n)],
-          f"-G: the listening ring's turns, the light's two slots and the live ring's two, the Assistant's volume step; no palette, no LEDs' own ({len(ours)}: {r.stderr.strip()})")
+    check(r.returncode == 0 and len(ours) == 3 * nleds + 4 + 1 and not [n for n in ours if re.match(r"hassmic_(solid|pulse|spin|blink|rainbow|led)_", n)],
+          f"-G ({nleds} LEDs): the listening ring's turns, the light's two slots and the live ring's two, the Assistant's volume step; no palette, no LEDs' own ({len(ours)}: {r.stderr.strip()})")
     check(names[-1] == "" and len(lst) == len(names) - 1 == int(open(os.path.join(out, "acs_animation_count.txt")).read())
           and lst[:4] == ["0.active-start.animation_bin", "1.active-end.animation_bin", "2.volume_step-05.animation_bin", "3.zzz_rainbow.animation_bin"]
           and all(l == f"{i}.{n}.animation_bin" for i, (l, n) in enumerate(zip(lst, names))),
@@ -148,7 +153,7 @@ async def main():
     check(auto["hassmic_light_a"] == auto["hassmic_light_b"] == auto["hassmic_live"] == auto["hassmic_live_b"] == "0" and auto["hassmic_end_3"] == "1" and auto["hassmic_hold_3"] == "0"
           and auto["active-end"] == "1", "auto-stop: stock's kept, ours by the rule (a black loop ends), the slots never")
     held = decode(open(os.path.join(out, next(l for l in lst if ".hassmic_hold_3." in l)), "rb").read())
-    check(held == "loop\n1000:" + ",".join(["0000FF", "00FFFF", "00FFFF"] + ["0000FF"] * 9) + "\n",
+    check(held == "loop\n1000:" + ",".join(["0000FF", "00FFFF", "00FFFF"] + ["0000FF"] * (nleds - 3)) + "\n",
           f"stock's binary read as text and turned by 3, encoded again ({held.strip()})")
 
     def install():                          # as root's sysinstall.sh leds: stock's index kept beside, ours in place
@@ -177,7 +182,7 @@ async def main():
             except Exception: await asyncio.sleep(0.1)
         raise RuntimeError("no connection")
 
-    red = "loop\n1000:" + ",".join(["FF0000"] * 12) + "\n"
+    red = "loop\n1000:" + ",".join(["FF0000"] * nleds) + "\n"
     # No shim (ledcontroller without libhmled.so): the light is offered, nothing shows, said once
     proc = start()
     try:
@@ -215,8 +220,10 @@ async def main():
         await until(lambda: len(slots()) == 2)
         up = shim.updates[-1] if shim.updates else ("", "")
         lit = up[1].splitlines()[-1].split(":")[1].split(",") if up[1] else []
-        check(up[0] == "hassmic_light_a" and [i for i, p in enumerate(lit) if p != "000000"] == [0, 1, 2, 3, 4, 11],
-              f"50 %: one animation, six LEDs from 11 lit, the rest black ({up})")
+        nlit = (50 * nleds + 99) // 100
+        want = sorted((nleds - 1 + j) % nleds for j in range(nlit))
+        check(up[0] == "hassmic_light_a" and [i for i, p in enumerate(lit) if p != "000000"] == want,
+              f"50 %: one animation, {nlit} LEDs from {nleds - 1} lit, the rest black ({up})")
         open(leds, "w").close(); shim.updates.clear()
         svc = next(v for v in services if v.name == "light_ring_leds")
         await c.execute_service(svc, {"colors": ["#ff0000", "", "0000FF"]})
@@ -224,8 +231,8 @@ async def main():
         up = shim.updates[-1] if shim.updates else ("", "")
         lit = up[1].splitlines()[-1].split(":")[1].split(",") if up[1] else []
         hue = lambda p: [int(p[k:k + 2], 16) for k in (0, 2, 4)]
-        check(up[0] == "hassmic_light_b" and len(lit) == 12 and hue(lit[11])[0] > 0 and hue(lit[11])[1:] == [0, 0] and lit[0] == "000000"
-              and hue(lit[1])[2] > 0 and hue(lit[1])[:2] == [0, 0], f"LED by LED at the light's level: red on 11, 0 dark, blue on 1, one animation ({lit})")
+        check(up[0] == "hassmic_light_b" and len(lit) == nleds and hue(lit[nleds - 1])[0] > 0 and hue(lit[nleds - 1])[1:] == [0, 0] and lit[0] == "000000"
+              and hue(lit[1])[2] > 0 and hue(lit[1])[:2] == [0, 0], f"LED by LED at the light's level: red on {nleds - 1}, 0 dark, blue on 1, one animation ({lit})")
         # The Echo's own: the light off the ring before the listening ring comes, turned by the beam; back after
         async def nothing(*a): pass
         started = asyncio.Event()
@@ -298,8 +305,10 @@ async def main():
     finally:
         web.terminate(); web.wait()
     shutil.rmtree(tmp)
-    print("FAILED" if check.failed else "all good")
-    sys.exit(1 if check.failed else 0)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    for nleds in (12, 5):
+        print(f"--- {nleds} LEDs")
+        asyncio.run(main(nleds))
+    print("FAILED" if check.failed else "all good")
+    sys.exit(1 if check.failed else 0)

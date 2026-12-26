@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""scripts/overlay.py: the layer firebreak bakes into an Echo Dot 5's or 4's rooted image, or an Echo 4's
-(devices/cannoli/README.md, devices/brownie/README.md, devices/laser/README.md), packed
+"""scripts/overlay.py: the layer firebreak bakes into an Echo Dot 5's or 4's rooted image, an Echo 4's or an Echo Pop's
+(devices/cannoli/README.md, devices/brownie/README.md, devices/laser/README.md, devices/churro/README.md), packed
 from a bundle as scripts/otatool.py makes one and read back as firebreak reads it (its firebreak/overlay.py, which is
 not here: what it takes is spelled out in full).  The chain the manifest names is install-system.sh's for the Dot, and
 the files it reads are in this tree.  The manifest names the Fire OS build the layer is made for, as firebreak asks:
@@ -144,6 +144,20 @@ with tempfile.TemporaryDirectory() as t:
               z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])),
               "a brownie bundle: brownie's rules as brownie.rules, first in the chain, cannoli's not there")
         check(bm["build"] == "8349", "a brownie bundle: the build of brownie's own FIRMWARE_FILE")
+    d, done = conf_case("ganache", b'PRODUCT=ganache\nLAYER=1\nFIRMWARE_FILE=update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin\n')
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        gm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and gm["policy"][0] == {"rules": "ganache.rules"} and "cannoli.rules" not in z.namelist() and
+              z.read("ganache.rules") == read(os.path.join(ROOT, "devices/ganache/sepolicy.rules")) and
+              z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])) and gm["build"] == "8349",
+              "a ganache bundle: ganache's rules as ganache.rules, first in the chain, cannoli's not there, and the build of ganache's own FIRMWARE_FILE")
+    d, done = conf_case("churro", b'PRODUCT=churro\nLAYER=1\nFIRMWARE_FILE=update-kindle-churro-NS6575_user_8349_0013323246980.bin\n')
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        cm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and cm["policy"][0] == {"rules": "churro.rules"} and "cannoli.rules" not in z.namelist() and
+              z.read("churro.rules") == read(os.path.join(ROOT, "devices/churro/sepolicy.rules")) and
+              z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])) and cm["build"] == "8349",
+              "a churro bundle: churro's rules as churro.rules, first in the chain, cannoli's not there, and the build of churro's own FIRMWARE_FILE")
     d, done = conf_case("laser", b'PRODUCT=laser\nLAYER=1\nFIRMWARE_FILE=update-kindle-laser_mt8512-NS6575_user_8349_0013323246980.bin\n')
     with zipfile.ZipFile(f"{d}/x.zip") as z:
         lm = json.loads(z.read("overlay.json"))

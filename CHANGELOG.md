@@ -2,6 +2,27 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Echo Pop: the port runs on one unit
+
+- **The Echo Pop (2023, `churro`, AEOCO/C2H4R9) has a port and it runs on one unit**: gamer-firebreak's
+  `unlock --device churro --overlay hassmic-churro-overlay.zip` rooted one churro on Fire OS 6.5.7.5 (8349, slot
+  A), with a Dot 5 TWRP repacked for churro in slot B, the layer mounted on `/system`, hassmic starting at boot from
+  `/system/hassmic` in `u:r:hassmic:s0` with SELinux Enforcing, its self test passing, and a real capture dump
+  working (16 kHz mono s16le) ([its page](devices/churro/README.md)). The port is the Echo Dot 5's platform with a
+  5-LED ring and TAS5805m as the primary amplifier (MAX98396 alternate), and the layer
+  `hassmic-churro-overlay.zip` is published in every release. Home Assistant is
+  connected and voice works; `stock` and the other five builds have not run yet, and there is no guided setup. The
+  volume curve and the music delay are the Dot 5's, on the same audio path, until measured on a churro; the light
+  sensor, speaker gain and calls are unconfirmed.
+
+## 2026-12-25 — Echo Dot 4 with clock: hassmic drives the clock display
+
+- **The clock display of the Echo Dot 4 with clock (`ganache`) is driven by hassmic again** (`segclock.c`, ported
+  from TECHO5 Dot's `segclock.go`, MIT). It shows `--:--` until Home Assistant has set the time, then the time in
+  Home Assistant's time zone (12-hour where the language is US, Canadian or Australian, as the Echo Show's clock),
+  follows **LED brightness** (0 dark, auto included), and goes dark when hassmic stops. Stock's `displayd` is
+  stopped while hassmic runs and started again when Alexa is turned back on. It runs on one unit.
+
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
 - **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the
@@ -33,6 +54,17 @@ What changed for people using the Echo, newest first. Details and measurements a
   simulation; we have not tried it with a real sensor.
 - **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
   took a forged request in the device's name, and the device then missed its messages. An independent review found it.
+
+## 2026-12-24 — Echo Pop: a profile that builds, worked out from its firmware
+
+- **The Echo Pop (2023, `churro`, AEOCO/C2H4R9) has a profile and it builds** (`STUBS=1`), worked out from its
+  firmware (Fire OS 6.5.7.5/8349): the Echo Dot 5's platform (MT8519, kernel 5.4.86, NAND, UBI, `INSTALL=cannoli-ubi`)
+  with a 5-LED ring and TAS5805m as the primary amplifier (MAX98396 alternate). The light ring's ACS animations and
+  the LED shim now take their pixel count from the installed set (12 on the Dot 5, 5 on the Pop) instead of assuming
+  12 ([its page](devices/churro/README.md)). **Not run on hardware yet**: the BL2 serial upload of the access loader
+  and its RAM fastboot answer (`product: churro`, locked), but the newer boot chain does not set `bootimage_size`, so
+  the TECHO5 install stops before writing; there is no root yet. The layer `hassmic-churro-overlay.zip` is published
+  in every release, for a route that does not exist yet.
 
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 
@@ -70,6 +102,19 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **On the Echo Show 8 (2nd gen), readings taken while the sensor changed its range are thrown away.** These gave
   values that were far off, or 0 lx.
 - **The light sensor is only read while the "Light sensor" feature is on.**
+
+## 2026-12-22 — Echo Dot 4 with clock: the port runs on a unit, the clock display is lost for now
+
+- **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port and it runs on one unit**: gamer-firebreak's
+  `unlock --device ganache --overlay hassmic-ganache-overlay.zip` rooted one ganache on Fire OS 6.5.7.5 (8349, slot
+  A), the layer mounted on `/system`, hassmic ran from `/system/hassmic` in `u:r:hassmic:s0`, Home Assistant
+  connected, and the wake word "Alexa" and a full voice turn (transcription, reply, TTS) worked; the same after a
+  full reboot ([its page](devices/ganache/README.md)). The port is the Echo Dot 4's insides plus the Echo Dot 5's
+  storage and boot chain, and the layer `hassmic-ganache-overlay.zip` is published in every release. **The clock
+  display is lost for now**: it no longer shows the time after the install, and why is not yet known; hassmic does
+  not drive it, stock's `displayd` kept it. `stock` and the other five builds have not run yet, and there is no
+  guided setup. The volume curve and the music delay are the Dot 4's, on the same audio path, until measured on a
+  ganache.
 
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 

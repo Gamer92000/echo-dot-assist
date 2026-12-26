@@ -1392,6 +1392,24 @@ led_frame() {
     else echo "light ring live: hassmic may write $n of the ring's files, $bad not"; fi
 }
 
+# The clock display (segclock.c, the Echo Dot 4 with clock): hassmic writes the lp5036 frame driver's frame and its
+# module brightness, which root's main.sh gives it (device.conf CLOCK_FRAME, CLOCK_BRIGHTNESS); the same group LED_GID
+# as the ring's frame (runas below), and only files in sysfs.  init chowns them to display_controller at every boot
+# (/init.displayd.rc: frame 0664, brightness 0644), so brightness needs the group and the group write bit too.
+clock_frame() {
+    local f n=0 bad=0
+    for f in $CLOCK_FRAME $CLOCK_BRIGHTNESS; do
+        [ -n "$f" ] || continue
+        [ -f "$f" ] || { echo "clock: $f is not there, left alone"; bad=$((bad + 1)); continue; }
+        case $(readlink -f "$f") in /sys/*) ;; *) echo "clock: $f is not in sysfs, left alone"; bad=$((bad + 1)); continue;; esac
+        if $D/otatool chgrp $LED_GID "$f" && chmod 0664 "$f"; then n=$((n + 1))
+        else echo "clock: $f could not be given to hassmic"; bad=$((bad + 1)); fi
+    done
+    [ $n -gt 0 ] || return 0
+    if [ $bad = 0 ]; then echo "clock: hassmic may write $n of the clock's files"
+    else echo "clock: hassmic may write $n of the clock's files, $bad not"; fi
+}
+
 # The 802.15.4 radio (device.conf RADIO_RCP: the Echo 4's GP712 behind Amazon's ot-rcp; hassmic's radio.c,
 # docs/re-thread.md).  Stock's Thread border router (otservice), its Thread service (connthreadsvc) and its Zigbee hub
 # (zigbeeservice) are Amazon's: init starts them again at every wlan.driver.status=ok, so they are stopped again at
@@ -1708,6 +1726,7 @@ satellite)
         [ -f $D/artifact-install.sh ] && READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" sh $D/artifact-install.sh migrate /data/local/hassmic/state /data/local/hassmic
         leds                              # before alexa-off.sh: a ledcontroller that started again may want Alexa back
         led_frame
+        clock_frame
         ledc_ours && [ -z "$(pidof ledcontroller-hm)" ] && { echo "light ring: ledcontroller with libhmled.so"; ledc_start missing; }
         sh $D/alexa-off.sh; quiet
         # Android models: with the screen off Android lets the SoC suspend once no wake lock is held (autosleep), and the
@@ -1750,14 +1769,16 @@ satellite)
         # play from wherever Home Assistant points.  Not the effective group: the mixer only records for group aipc.
         # in its own SELinux domain (scripts/system/sepolicy-hassmic.rules: su, which the unlock makes permissive, lets
         # any process set any property, adb's port and ctl.start included); runas says when the policy has none yet
-        # LED_GID: the ring's frame (led_frame above), only where there is one
+        # LED_GID: the ring's frame (led_frame above) and the clock's (clock_frame), only where there is one
         # The plugins' launcher in front (plugrun, docs/plugins.md 2.1): it makes a socketpair, leaves a root process
         # behind that starts plugins in their sandbox, and becomes runas: hassmic's pid and exit code stay what they
         # are.  Root opens no file of hassmic's for it: programs and sockets arrive as descriptors.  Without it (a
         # bundle from before plugins, PLUGINS=0) the line as it always was, and hassmic has no plugins
         [ "$BIN" = $TRIAL ] && [ ! -x $TRIAL ] && BIN=$D/hassmic      # an update's install took it away (ota_watch)
         PLUG=; [ "${PLUGINS:-1}" = 0 ] || [ ! -x $D/plugrun ] || PLUG="$D/plugrun -L --"
-        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID} \
+        GROUPS=$DAEMON_GROUPS
+        [ -n "$LED_FRAME$CLOCK_FRAME$CLOCK_BRIGHTNESS" ] && GROUPS="$GROUPS,$LED_GID"
+        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $GROUPS \
             $BIN -P ${PROTO:-esphome} $ARGS >> $LOG 2>&1
         say "hassmic exited rc=$?, restart in 3 s" >> $LOG
         # An update whose daemon does not stay up is worse than no update: with hassmic down there is no push port either.

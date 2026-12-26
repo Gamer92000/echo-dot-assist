@@ -17,7 +17,8 @@
  *
  * Guarded: a peer of uid HASSMIC_LED_UID only (root's main.sh gives the daemon's; SO_PEERCRED), names "hassmic_..." only
  * (stock's are never changed), and the data checked as the HAL and the SCP will walk it (ring.c acs_encode makes it:
- * "animagic" "totl" <frames>, each optionally after "loop", "fram" <ms> and 12 pixels; the call takes no length).
+ * "animagic" "totl" <frames>, each optionally after "loop", "fram" <ms> and the ring's pixels (12 or 5, inferred);
+ * the call takes no length).
  */
 #define _GNU_SOURCE
 #include <android/log.h>
@@ -35,27 +36,31 @@
 #include <unistd.h>
 
 #define TAG "hassmic-led"
-#define FRAME (8 + 3 * 12)
+#define LEDS_MAX 24
 
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 /* an animation the HAL and the SCP will walk to its end: exactly its frames, nothing after them */
 static int valid(const unsigned char *b, size_t n)
 {
-    size_t p = 16; uint32_t k = 0, fr;
     if (n < 16 || memcmp(b, "animagic", 8) || memcmp(b + 8, "totl", 4)) return 0;
-    fr = be32(b + 12);
+    uint32_t fr = be32(b + 12);
     if (!fr || fr > 1000) return 0;
-    while (p < n && k < fr) {
-        if (n - p >= 4 && !memcmp(b + p, "loop", 4)) { p += 4; continue; }
-        if (n - p < FRAME || memcmp(b + p, "fram", 4)) return 0;
-        p += FRAME; k++;
+    for (int px = 1; px <= LEDS_MAX; px++) {
+        size_t p = 16, frame = 8 + 3 * (size_t)px; uint32_t k = 0;
+        while (p < n && k < fr) {
+            if (n - p >= 4 && !memcmp(b + p, "loop", 4)) { p += 4; continue; }
+            if (n - p < frame || memcmp(b + p, "fram", 4)) break;
+            p += frame; k++;
+        }
+        if (k == fr && p == n) return 1;
     }
-    return k == fr && p == n;
+    return 0;
 }
 
 static int (*update)(const char *, const void *);
 static int (*get_state)(uint8_t, void *);
+static int (*get_num_leds)(uint8_t *);
 static _Atomic int clients;
 #define CLIENTS_MAX 4                           /* hassmic's own, and room for a tool (src/tools/ledstate.c) */
 
@@ -160,8 +165,10 @@ static int update_live(const char *name, const void *data)
 static int leds_reply(char *r, size_t cap)
 {
     if (!get_state) return snprintf(r, cap, "-1003");
+    unsigned nleds = 12;
+    if (get_num_leds) { uint8_t v = 0; if (!get_num_leds(&v) && v > 0 && v <= 64) nleds = v; }
     int w = snprintf(r, cap, "0");
-    for (int i = 0; i < 12 && (size_t)w + 12 < cap; i++) {
+    for (unsigned i = 0; i < nleds && (size_t)w + 12 < cap; i++) {
         unsigned char st[8] = { 0 };
         int rc = get_state((uint8_t)i, st);
         if (rc) return snprintf(r, cap, "%d", rc);
@@ -177,7 +184,7 @@ static void *client(void *arg)
     ssize_t k;
     while (m && (k = recv(c, m, 65536 - 1, 0)) > 0) {
         size_t nl = strnlen((char *)m, (size_t)k);
-        int rc, w; char r[160];
+        int rc, w; char r[512];
         if (nl < (size_t)k && !strcmp((char *)m, "?leds")) w = leds_reply(r, sizeof r);
         else if (nl < (size_t)k && !strcmp((char *)m, "?up")) {
             unsigned char st[8] = { 0 };
@@ -207,6 +214,7 @@ static void *serve(void *arg)
     uid_t allowed = end && !*end ? (uid_t)v : (uid_t)-1;   /* unset or not a number: nobody, never root by default */
     update = (int (*)(const char *, const void *))dlsym(RTLD_DEFAULT, "aceLedMgr_updateAnimationData");
     get_state = (int (*)(uint8_t, void *))dlsym(RTLD_DEFAULT, "aceLedMgr_getLedState");
+    get_num_leds = (int (*)(uint8_t *))dlsym(RTLD_DEFAULT, "aceLedMgr_getNumLeds");
     struct sockaddr_un u = { .sun_family = AF_UNIX };
     int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     memcpy(u.sun_path + 1, name, strlen(name));

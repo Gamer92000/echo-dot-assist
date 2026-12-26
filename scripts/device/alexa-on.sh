@@ -4,7 +4,7 @@
 pkill hassmic; pkill mixcap; pkill mixplay
 rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service
 command -v ledctrl > /dev/null && ledctrl -c
-for s in $UPDATE_SERVICES $BT_SERVICE; do start $s; done
+for s in $UPDATE_SERVICES $BT_SERVICE $CLOCK_SERVICE; do start $s; done
 [ -n "$ALEXA_PROP" ] && setprop $ALEXA_PROP 1     # init trigger starts the Alexa services ($ALEXA_SERVICES)
 # Alexa's apps that alexa-off.sh disabled (checkers).  "keep-updates": all but the updater (MODE=stock-online)
 DISABLED=/data/local/hassmic/alexa-disabled

@@ -17,8 +17,8 @@ page ([supported Echos](../../README.md#supported-echos)).
 - [When something goes wrong](#when-something-goes-wrong)
 
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
-README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4 and Echo 4 are installed by hand from
-their pages.
+README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4, Dot 4 with clock and Echo 4 are
+installed by hand from their pages.
 
 ## Before you start
 
@@ -45,9 +45,9 @@ Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this 
 and boot-root are only ever run by hand, as his XDA thread for the model says, never from an installer or a script.
 So the setup shows you the thread, waits, and checks the Echo afterwards.
 
-The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
+The Echo Dot 5, Dot 4, Dot 4 with clock and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
 ([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 4](../../devices/brownie/README.md),
-[Echo 4](../../devices/laser/README.md)): ask about it there.
+[Echo Dot 4 with clock](../../devices/ganache/README.md), [Echo 4](../../devices/laser/README.md)): ask about it there.
 
 If the unlock gets stuck, or the setup does not see that it went through: see
 [When something goes wrong](#when-something-goes-wrong).

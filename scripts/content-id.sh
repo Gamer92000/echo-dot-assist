@@ -7,8 +7,8 @@
 # with version 0.  Packing is deterministic (version line, then each file's name, mode, size and bytes) and builds repeat
 # byte for byte (Wi-Fi motion's module at the same path only, as in CI: its debug info names the build folder); the key
 # is a throwaway, since only the bundle is hashed, not its signature.
-# On the models firebreak roots (device.conf LAYER=1: the Echo Dot 5, cannoli, the Dot 4, brownie, and the Echo 4,
-# laser) what CI publishes besides the bundle is firebreak's layer (scripts/overlay.py): the bundle's files, the release
+# On the models firebreak roots (device.conf LAYER=1: the Echo Dot 5, cannoli, the Dot 4, brownie, the Echo 4,
+# laser, and the Dot 4 with clock, ganache) what CI publishes besides the bundle is firebreak's layer (scripts/overlay.py): the bundle's files, the release
 # key and the policy files, so the layer is hashed there, and a change to a rule or to the mirror script publishes too.
 set -e
 cd "$(dirname "$0")/.."
