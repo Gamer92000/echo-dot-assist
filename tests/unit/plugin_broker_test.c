@@ -1215,12 +1215,12 @@ int main(void)
         CHECK(!wrong, "net.lan, net.internet: the broker refuses before any lookup or socket what the entry does not allow (no address, a name for net.lan, outside the network, loopback, multicast, a port not listed, port 0 of two, 5555 under \"any\", DNS's ports for net.lan, the network for net.internet, an entry or a kind it has not)");
         /* what passes the broker goes to a worker, which holds every address to pnet_address_ok: loopback by name for
          * net.internet (the lookup is its), refused there; and a plugin that hears requests has the worker's lines
-         * private (where it connects is its own choice) */
+         * private (where it connects is its own choice).  It may have answered before this looks */
         snprintf(logq, sizeof logq, "%s/lan.log", h_dir); freopen(logq, "w", stderr); setvbuf(stderr, NULL, _IONBF, 0);
         p->caps |= PM_CAPBIT(PM_CAP_REQUEST_AUDIO);
         { struct pm_connect c = { PM_CAP_NET_INTERNET, 0, pm_s("127.0.0.1"), 443 };
           SEND(pm_put_connect, 230, &c);
-          CHECK(p->net_pending == 1, "net.internet to a name or address: asked of a worker");
+          CHECK(p->net_pending == 1 || recv(h_peer, b, sizeof b, MSG_DONTWAIT | MSG_PEEK) > 0, "net.internet to a name or address: asked of a worker");
           for (int i = 0; i < 100 && (r = recv(h_peer, b, sizeof b, MSG_DONTWAIT)) <= 0; i++) usleep(20000);
           CHECK(r > 0 && !pm_head(b, (size_t)r, &h, &body, &bl) && h.type == PM_ERR && h.id == 230 && !pm_get_err(body, bl, &e) && e.code == PM_ERR_DENIED && !p->net_pending,
                 "... loopback: refused by the worker (DENIED)");
@@ -1229,7 +1229,7 @@ int main(void)
         p->caps &= ~(PM_CAPBIT(PM_CAP_REQUEST_AUDIO));
         { struct pm_connect c = { PM_CAP_NET_LAN, 1, pm_s("169.254.0.1"), 5353 };
           SEND(pm_put_connect, 231, &c);
-          CHECK(p->net_pending == 1, "net.lan to a link-local address at any port of an \"any\" entry: asked of a worker");
+          CHECK(p->net_pending == 1 || recv(h_peer, b, sizeof b, MSG_DONTWAIT | MSG_PEEK) > 0, "net.lan to a link-local address at any port of an \"any\" entry: asked of a worker");
           for (int i = 0; i < 600 && (r = recv(h_peer, b, sizeof b, MSG_DONTWAIT)) <= 0; i++) usleep(20000);
           CHECK(r > 0 && !pm_head(b, (size_t)r, &h, &body, &bl) && h.id == 231 && !p->net_pending, "... answered (a socket, or why not), nothing left pending"); }
         freopen("/dev/null", "w", stderr);
