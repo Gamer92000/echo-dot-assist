@@ -241,7 +241,7 @@ enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, 
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
-          VOL_EVEN, BT_NOTE_NAME,
+          VOL_EVEN, VOL_STEP, BT_NOTE_NAME,
           LOG_WORDS, LOG_REQ, LOG_ARB, LOG_MUS, LOG_BT, LOG_NET, LOG_PLUG, LOG_LIGHT, NSET };
 
 /* Features ("Features" group, feature = 1): Home Assistant lists their entities only while they are on (proto_esphome.c
@@ -450,6 +450,8 @@ static const struct setting table[NSET] = {
     [VOL_SPLIT]   = { "separate_volumes", "Separate volumes", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     /* main.c vol_even: what each volume sounds like, so exported (two Echos of a room at one number sound alike) */
     [VOL_EVEN]    = { "even_volume", "Even volume steps", "Sound", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c vol_step: a press of a volume button, for the main volume and a kind's own alike (issue #425) */
+    [VOL_STEP]    = { "volume_button_step", "Volume button step", "Sound", "%", S_INT, 1, VOL_STEP_MAX, 1, 0 },
     [ASSIST_LINK] = { "assistant_volume_linked", "Voice replies follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [ASSIST_LEVEL] = { "assistant_volume", "Voice replies volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [ASSIST_OFFSET] = { "assistant_volume_offset", "Voice replies above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
@@ -671,6 +673,7 @@ int settings_get(const struct setting *s)
     case VOLUME: return core_volume();
     case VOL_SPLIT: return core_separate_volumes(-1);
     case VOL_EVEN: return core_even_volume(-1);
+    case VOL_STEP: return core_volume_step(-1);
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: return core_kind_linked((int)(s - table - ASSIST_LINK) / 3, -1);
     case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: return core_kind_volume((int)(s - table - ASSIST_LINK) / 3, -1);
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: return core_kind_offset((int)(s - table - ASSIST_LINK) / 3);
@@ -786,6 +789,7 @@ static void put(enum id i, int v)
     case VOLUME: core_set_volume(v); break;
     case VOL_SPLIT: core_separate_volumes(v); break;
     case VOL_EVEN: core_even_volume(v); break;
+    case VOL_STEP: core_volume_step(v); break;
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: core_kind_linked((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: core_kind_volume((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: core_set_kind_offset((i - ASSIST_LINK) / 3, v); break;

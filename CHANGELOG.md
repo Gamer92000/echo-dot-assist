@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Choose how far a volume button turns the volume
+
+- **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the
+  volume, from 1 to 20 points. The default is 10, as before. It also counts for calls, voice replies and timers that
+  have a volume of their own.
+
 ## 2026-12-25 — The reset by the action button can be switched off
 
 - **New switch: "Factory reset by holding the action button"** (Voice › Action button, issue #429). It is on by default,

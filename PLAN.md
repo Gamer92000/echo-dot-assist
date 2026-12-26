@@ -4415,6 +4415,10 @@ Run in this order. Each step says what it proves.
       `run-satellite`, so `core_link_pause` marks it and no ring shows (`fake_ha.py`).  HA started with the switch on
       does not connect at all, which here reads as no link: the ring shows.
       Open: a sound as well; left out until someone asks.
+- [x] Volume button step (2026-12-25, issue #425; setting `volume_button_step`, 1 to 20, default 10, exported).
+      `stepped_volume` (main.c) takes the volume to the nearest multiple of the step, then one step on: with 10 what
+      it did before.  For `core_volume` and, with separate volumes, a kind's own level.  Test: `part_step` in
+      fake_ha_volumes.py.  Open (device): how a step under 3 points looks on a ring of 30 steps.
 - [x] Even volume steps (2026-11-02, asked on an Echo Show 5: "why does the volume sound so non linear"; setting
       `even_volume`, on by default, exported).  The Show's music stream index is Android's DEFAULT_MEDIA_VOLUME_CURVE
       (dumpsys media.audio_policy: (1,-58 dB) (20,-40) (60,-17) (100,0), applied in AudioFlinger in float) over 31
