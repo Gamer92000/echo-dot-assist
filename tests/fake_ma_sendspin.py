@@ -55,7 +55,7 @@ from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev, VoiceAssista
 
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import sendspin_compat                           # set_multichannel_group before aiosendspin 14
-from webclient import wait_port, Browser
+from webclient import wait_port, Browser, cap_pos
 from esphome_common import assistant, sync
 
 # What changed in the library's API between the two versions
@@ -376,16 +376,6 @@ def voice_capture(path):
     (x + rnd.uniform(-8, 8, len(x))).round().clip(-32768, 32767).astype("<i2").tofile(path)
 
 
-def cap_pos(pid, path):
-    """where hassmic-host's capture is in the file it loops (bytes), from its descriptor's offset"""
-    for fd in os.listdir(f"/proc/{pid}/fd"):
-        try:
-            if os.readlink(f"/proc/{pid}/fd/{fd}") == path:
-                return int(next(l for l in open(f"/proc/{pid}/fdinfo/{fd}") if l.startswith("pos:")).split()[1])
-        except OSError: pass
-    return None
-
-
 async def stop_checked(env, state, mode="checked"):
     """"<wake word>, stop" is checked before it is acted on (issue #395, main.c stop_keyword, stopcheck.h): the talker
     going on after it is a request ("Alexa, lauter" was taken for "Alexa, stop" and paused the music), so the music
@@ -524,7 +514,7 @@ async def stop_music(env, state, quiet=False):
             cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
             cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await sync(cli); await asyncio.sleep(0.3)
             proc.send_signal(signal.SIGHUP)
-            await until(lambda: log().count("stop: listening ended") > n)
+            await until(lambda: log().count("stop: listening ended") > n and va.stopped)     # (the log has it before the client)
             check(log().count("stop: listening ended") > n and va.stopped == [True],
                   f'its run already thinking when the "stop" is judged: ended quietly all the same: stops {va.stopped}')
             return
@@ -758,7 +748,9 @@ async def multichannel(env, state):
               and role(other, cid).multichannel_group == group and not (os.path.exists(delay) and "777" in open(delay).read())
               and delay_of(role(other, cid)) != 777 and other.get_client(cid).is_connected,
               "an unpaired server beside a record sends them all the same: both refused, the group and the delay kept")
+        closed = log().count("sendspin: session closed")
         await other.close(); other = None
+        await until(lambda: log().count("sendspin: session closed") > closed, 10)   # else it turns the paired one away
         # the paired one back: the group taken away
         server = server_of(loop, ident, "fake-ma", store); added = asyncio.Queue(); server.add_event_listener(on_event)
         await server.start_server(port=16973, discover_clients=False)
