@@ -508,7 +508,7 @@ function plgUses(p) {
 function plgDevelop(p) {
   // an older launcher (plugrun before version 3) starts every plugin without the flag: shown as not available there
   if (plg && plg.develop_flag === false) return infoRow('Development flag', 'Not available: this Echo\'s plugin launcher is an older one, which starts plugins without it', null);
-  const i = h('input', { type: 'checkbox', role: 'switch', checked: !!p.develop, onchange: () => plgDo(i.checked ? 'Starting again with the flag…' : 'Starting again without it…', () => echo.call('POST', `/api/plugins/${p.id}/develop`, i.checked ? 'on' : 'off')) });
+  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Development flag', checked: !!p.develop, onchange: () => plgDo(i.checked ? 'Starting again with the flag…' : 'Starting again without it…', () => echo.call('POST', `/api/plugins/${p.id}/develop`, i.checked ? 'on' : 'off')) });
   return infoRow('Development flag', p.develop ? 'On: a system call the sandbox refuses stops the plugin' : 'Off',
     'For whoever writes plugins. With it on, a system call the sandbox does not allow stops the plugin at once (SIGSYS), and the log names the call (the SDK\'s client writes it), instead of answering "not permitted" and leaving the plugin to cope. It allows nothing more. The plugin starts again for it.',
     h('label', { class: 'switch' }, i, h('span')));
@@ -719,7 +719,7 @@ const plgMins = (o) => { const m = o.age >= 0 ? Math.round(o.age / 60) : -1; ret
 
 function buildBrowse(el) {
   const q = h('input', { type: 'search', id: 'plugins-q', placeholder: 'Name, author, what it does', 'aria-label': 'Search plugins', oninput: () => { plgFind.q = q.value; renderBrowse(true); } });
-  const runs = h('input', { type: 'checkbox', role: 'switch', checked: plgFind.runs, onchange: () => { plgFind.runs = runs.checked; renderBrowse(true); } });
+  const runs = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Only what runs on this Echo', checked: plgFind.runs, onchange: () => { plgFind.runs = runs.checked; renderBrowse(true); } });
   const tier = h('select', { 'aria-label': 'Tier', onchange: () => { plgFind.tier = tier.value; renderBrowse(true); } },
     h('option', { value: '' }, 'All'), h('option', { value: 'official' }, 'Official'), h('option', { value: 'community' }, 'Community'));
   plgFind.foot = h('div', { class: 'card-foot' });

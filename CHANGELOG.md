@@ -35,6 +35,12 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
   before.
 
+## 2026-12-25 — Settings page: names for screen readers, and past the menu by key
+
+- **A screen reader now says which sound a switch is for** (Voice › Sounds). It said only "switch" for six of them, and
+  for two on the Plugins pages.
+- **The first press of Tab offers "Skip to content"**, which goes past the menu.
+
 ## 2026-12-25 — Disconnect phones from Home Assistant
 
 - **New button in Home Assistant: "Disconnect phones".** It disconnects every phone, tablet or TV box connected to the

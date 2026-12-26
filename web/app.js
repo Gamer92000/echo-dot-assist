@@ -1052,7 +1052,7 @@ const SOUND_GROUPS = [['Voice', 'wake', 'touch'], ['Microphone', 'mics_off', 'mi
 // Wake sound card above (Off / On / Automatic); off and on again here comes back to the one it was
 let wakeOnMode = 'on';
 function wakeSwitch() {
-  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Wake sound', onchange: () => set('wake_sound', i.checked ? wakeOnMode : 'off') });
+  const i = h('input', { type: 'checkbox', role: 'switch', onchange: () => set('wake_sound', i.checked ? wakeOnMode : 'off') });
   return { el: h('label', { class: 'switch' }, i, h('span')), update: (x) => {
     const v = x.choices[x.value]; if (v !== 'off') wakeOnMode = v; i.checked = v !== 'off'; } };
 }
@@ -1062,6 +1062,7 @@ function soundTile(snd) {
   const [name, when] = SOUNDS[snd.id] || [snd.id, ''];
   const st = state.settings.find((x) => x.name === SOUND_SWITCH[snd.id]);
   const sw = !st ? null : st.name === 'wake_sound' ? wakeSwitch() : control(st);
+  if (sw) sw.el.querySelector('input').setAttribute('aria-label', name);       // the name is on the tile's face, no label of the switch's
   const info = (st && HELP[st.name]) || {}, saved = h('span', { class: 'saved' }, 'Saved');
   const help = st && st.name === 'wake_sound' ? WAKE_TILE_HELP : info.help || when, more = moreOf('snd ' + snd.id, h('p', {}, act(help)));         // no hover on a phone: not a tooltip
   const file = h('input', { type: 'file', accept: 'audio/*', class: 'hidden', onchange: () => {
@@ -1513,6 +1514,7 @@ function route() {
   renderAttention();
 }
 window.addEventListener('hashchange', route);
+$('skip').onclick = (e) => { e.preventDefault(); $('main').focus(); };        // no #main in the address: that is the page's
 
 // To a setting, or to what holds it while it is hidden (a feature's child with the feature off), and mark it a moment
 function reveal(key) {

@@ -1362,6 +1362,10 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] Settings page: names and a way past the menu (2026-12-25). axe found seven switches without a name: six sounds, "Only what
+      runs on this Echo"; the development flag's had none either. "Skip to content" (index.html `#skip`) moves the focus to
+      `<main>` and leaves the address alone, which `route()` reads. Checked with axe and by keyboard in Chrome, not with
+      a screen reader.
 - [x] The pairing hold by the clock (2026-12-25). Both volume keys held 2 s did nothing on an Echo Show 8 1st gen (crown).
       buttons.c looked at the time only when a key event came, so without repeats never during the hold; the reader's
       other holds go by the clock already, and this one does now. With it the Show 8 paired with an Echo 2. That its keys
