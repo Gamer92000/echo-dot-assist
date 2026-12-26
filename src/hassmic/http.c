@@ -209,39 +209,24 @@ static int slice(struct run *x)                         /* the next wait's lengt
 
 struct conn { int fd; struct tls *t; unsigned char buf[16384]; size_t off, have; int eof; char line[LINE_MAX_]; };
 
-static int connect_one(struct run *x, const struct sockaddr *a, socklen_t al, int family)
+static const char *run_over(void *arg) { struct run *x = arg; return clocks(x) ? x->err : NULL; }
+
+/* the first of LIST to connect, or -1 and each one's failure in TRIED */
+static int connect_first(struct run *x, const struct addrinfo *list, char *tried, size_t cap)
 {
-    int fd = x->r->lan ? socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0) : net_socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) { snprintf(x->err, x->cap, "socket: %s", strerror(errno)); return -1; }
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-    if (!connect(fd, a, al)) return fd;
-    if (errno != EINPROGRESS) { snprintf(x->err, x->cap, "connect: %s", strerror(errno)); close(fd); return -1; }
-    long long until = tls_now_ms() + (x->r->connect_s > 0 ? x->r->connect_s : 30) * 1000LL;
-    for (;;) {
-        if (clocks(x)) { close(fd); return -1; }
-        long long left = until - tls_now_ms();
-        if (left <= 0) { snprintf(x->err, x->cap, "connect: no answer within %d s", x->r->connect_s > 0 ? x->r->connect_s : 30); close(fd); return -1; }
-        struct pollfd p = { .fd = fd, .events = POLLOUT }; int s = slice(x);
-        int r = poll(&p, 1, left < s ? (int)left : s);
-        if (r < 0 && errno != EINTR) { snprintf(x->err, x->cap, "connect: %s", strerror(errno)); close(fd); return -1; }
-        if (r > 0) {
-            int e = 0; socklen_t el = sizeof e;
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &el) || e) { snprintf(x->err, x->cap, "connect: %s", strerror(e ? e : errno)); close(fd); return -1; }
-            return fd;
-        }
-    }
+    return net_first(list, &(struct net_try){ .timeout_s = x->r->connect_s > 0 ? x->r->connect_s : 30, .lan = x->r->lan,
+                                              .over = run_over, .arg = x }, tried, cap);
 }
 
 static int conn_open(struct run *x, const struct url *u, struct conn *c)
 {
-    struct addrinfo hints = { 0 }, *ai = NULL, *p; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1; char tried[400] = "";
+    struct addrinfo hints = { 0 }, *ai = NULL; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1; char tried[400] = "";
     size_t hl = strlen(u->host);
     c->fd = -1; c->t = NULL; c->off = c->have = 0; c->eof = 0;
     if (hl > 6 && !strcasecmp(u->host + hl - 6, ".local")) {    /* homeassistant.local: mDNS first */
         unsigned a = mdns_resolve4(u->host);
         if (a) { sin.sin_family = AF_INET; sin.sin_port = htons((unsigned short)atoi(u->port)); sin.sin_addr.s_addr = a;
-                 fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET);
-                 if (fd < 0 && x->why != HTTP_CANCELLED) net_why_add(tried, sizeof tried, (struct sockaddr *)&sin, x->err); }
+                 fd = connect_first(x, &(struct addrinfo){ .ai_family = AF_INET, .ai_addr = (struct sockaddr *)&sin, .ai_addrlen = sizeof sin }, tried, sizeof tried); }
         if (fd < 0 && x->why == HTTP_CANCELLED) return -1;
     }
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
@@ -252,17 +237,12 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
             else snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g));
             return -1;
         }
-        /* every address in turn: an unreachable one (a global IPv6 address without a route) must not hide one that
-         * works; each one's failure said, by its kind (net_addr_kind), not only the last's (issue #378: "connect: No
+        /* each address's failure is said, by its kind (net_addr_kind), not only the last's (issue #378: "connect: No
          * route to host" alone said neither which address failed so nor what the others answered) */
-        for (p = ai; p && fd < 0; p = p->ai_next) {
-            fd = connect_one(x, p->ai_addr, p->ai_addrlen, p->ai_family);
-            if (fd < 0 && x->why != HTTP_CANCELLED) net_why_add(tried, sizeof tried, p->ai_addr, x->err);
-            if (fd < 0 && (x->why == HTTP_CANCELLED || (x->deadline && tls_now_ms() >= x->deadline))) break;
-        }
+        fd = connect_first(x, ai, tried, sizeof tried);
         freeaddrinfo(ai);
         if (fd < 0) {
-            if (x->why == HTTP_CANCELLED || !tried[0]) snprintf(tried, sizeof tried, "%s", x->err);   /* (x->err is the target) */
+            if (x->why == HTTP_CANCELLED) snprintf(tried, sizeof tried, "%s", x->err);   /* (x->err is the target) */
             snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, tried); return -1;
         }
     }

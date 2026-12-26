@@ -320,6 +320,34 @@ if names >= {"127.0.0.1", "::1"}:
           f"a name of two addresses, both failing: each one's failure, no address ({r['err']})")
 else: check(True, f"(localhost is {sorted(names)} here: the two-address case left out)")
 
+# several addresses: one that says nothing holds the next up for a quarter second, not for its whole time (RFC 8305).
+# A listener whose queue is full drops what comes, as a network does that leads nowhere
+v6 = socket.has_ipv6 and os.path.exists("/proc/net/if_inet6") and "::1" in {i[4][0] for i in socket.getaddrinfo("::1", 1)}
+mute, held = [], []
+one = socket.socket(); one.bind(("127.0.0.9", 0)); one.listen(5); rport = one.getsockname()[1]
+def deaf(a):
+    s = socket.socket(socket.AF_INET6 if ":" in a else socket.AF_INET); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((a, rport)); s.listen(0); mute.append(s)
+    for _ in range(4): c = socket.socket(s.family); c.setblocking(False); c.connect_ex((a, rport)); held.append(c)
+for a in ("127.0.0.2", "127.0.0.3"): deaf(a)
+time.sleep(0.1)
+def first(*addrs, over=0):
+    t = time.time(); o = subprocess.run([BIN, "first", str(rport), str(over), *addrs], capture_output=True, text=True, timeout=30)
+    got, _, why = o.stdout.strip().partition("|"); return got, why, time.time() - t
+got, why, dt = first("127.0.0.9", "127.0.0.2"); check(got == "127.0.0.9" and not why and dt < 0.2, f"the first address answers: it is taken at once ({got}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.9"); check(got == "127.0.0.9" and 0.2 < dt < 0.6, f"the first says nothing: the second after a quarter second ({got}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.3", "127.0.0.9"); check(got == "127.0.0.9" and 0.4 < dt < 0.9, f"two say nothing: the third after half a second ({got}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.8", "127.0.0.9"); check(got == "127.0.0.9" and "refused" in why and dt < 0.2, f"the first refuses: the second at once ({got}, {why}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.8", "127.0.0.3"); check(got == "none" and why.count("no answer within 2 s") == 2 and why.count("refused") == 1 and 2 <= dt < 3, f"none answers: each one's failure, side by side in time ({why}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.3", over=600); check(got == "none" and why.count("given up") == 2 and dt < 1.2, f"given up while both are waited for ({why}, {dt:.2f} s)")
+if v6:
+    try: deaf("::1"); time.sleep(0.1)
+    except OSError as e: check(True, f"(no ::1 here: {e})")
+    else:
+        got, why, dt = first("::1", "::1", "::1", "::1", "127.0.0.9")
+        check(got == "127.0.0.9" and 0.2 < dt < 0.6, f"four dead IPv6 addresses: the IPv4 one is second, not fifth ({got}, {dt:.2f} s)")
+for s in mute + held + [one]: s.close()
+
 # a server that never answers the handshake: the connection's time
 silent = socket.socket(); silent.bind(("127.0.0.1", 0)); silent.listen(5)
 t = time.time(); r = run("-c", "2", f"https://127.0.0.1:{silent.getsockname()[1]}/"); dt = time.time() - t
