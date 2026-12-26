@@ -499,7 +499,7 @@ static int present(enum id i)
     case LED_AUTO: return core_led_has_auto();
     case CLOCK_ON: case CLOCK_LEVEL: return display_present();
     case CLOCK_MODE: case CLOCK_TIMERS: case CLOCK_12H: return display_present();
-    case CLOCK_AUTO: return display_present() && core_lux() == core_lux();       /* the room's light, as the ring's auto */
+    case CLOCK_AUTO: return display_present();         /* (never by a reading: one that failed would lose the setting) */
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
     case WIFI_SIGNAL: return wifirssi_present();
     case ULTRASOUND_MOTION: case ULTRASOUND_RANGE: case ULTRASOUND_SENS: return ultrasound_present();
@@ -893,8 +893,9 @@ static size_t format(const struct setting *s, char *out, size_t cap)
  * wake_engine=plugin:<id> in one request ends as one that took them one by one in that order.  An export lists the two
  * plugin switches first as well (settings_text), so the file reads in the order it is applied */
 static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK || i == COMMUNITY; }
-#define RANKS 3
-static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
+/* The clock display's auto last: its level switches auto off, so "auto on" beside a level must come after it */
+#define RANKS 4
+static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : i == CLOCK_AUTO ? 3 : 2; }
 
 /* What state/config holds: the settings no other module keeps */
 static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
@@ -917,6 +918,12 @@ static int settings_write(void)
             /* -w remote in hassmic.conf's ARGS: the engine reads "homeassistant" while it is there, and written so, the
              * owner's own choice was gone once ARGS lost it (any setting saved meanwhile wrote it: the mute switch,
              * the volume).  What the file says stays, or nothing (found by a review of b294fa0's tests) */
+            char own[64];
+            if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
+            continue;
+        } else if (i >= CLOCK_ON && i <= CLOCK_12H && board.display_chips && !display_present()) {
+            /* The clock's display is the model's but not hassmic's in this run (root could not give its files): what the
+             * file says stays, or one start like that and any setting saved in it would switch the display back on */
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
@@ -1136,6 +1143,7 @@ size_t settings_text(char *out, size_t cap, int export_only)
         if (export_only && !s->export_) continue;
         /* a level fixes it (auto off): with auto on, the level is only what the room made it */
         if (export_only && ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
+        if (export_only && ids[i] == CLOCK_LEVEL && display_auto(-1)) continue;       /* setting it would end the auto there */
         if (export_only && ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         else format(s, v, sizeof v);
         n += (size_t)snprintf(out + n, cap - n, "%s=%s\n", s->name, v);

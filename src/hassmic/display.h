@@ -14,8 +14,8 @@
 enum { DISPLAY_CLOCK = 0, DISPLAY_TEMPERATURE };   /* what the face shows when nothing else does */
 
 int  display_present(void);               /* this Echo has the display, and root gave us its files */
-void display_start(void);                /* after settings can change it (main.c); writes nothing before */
-void display_shutdown(void);             /* the last minute's dots off (main.c's exit path, as ringlive's) */
+void display_start(void);                /* after the settings are loaded (main.c): it draws at once */
+void display_shutdown(void);             /* the dots off, for good (main.c's exit and SIGTERM) */
 int  display_on(int set);                /* "clock_display", on by default; -1 reads */
 int  display_level(int set);              /* "clock_brightness" 0..100, the owner's; setting it turns auto off; -1 reads */
 int  display_mode(int set);              /* "clock_face": DISPLAY_*; -1 reads */

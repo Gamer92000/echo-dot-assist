@@ -742,7 +742,7 @@ unit-stockreset:
 # the clock display (cheesecake): display.c on stand-ins of its LED drivers' files, and root's side of them
 unit-display:
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/display_test.c src/hassmic/display.c src/hassmic/json.c src/hassmic/logread.c -lm -lpthread -o build/display_test && build/display_test
+	cc -O2 -Wall -Wextra -Isrc/hassmic -DCHECK_S=1 tests/unit/display_test.c src/hassmic/display.c src/hassmic/json.c src/hassmic/logread.c -lm -lpthread -o build/display_test && build/display_test
 	python3 tests/unit/display_root_test.py
 # ledcontroller started one at a time and again when it ended (issue #424): main.sh ledc_*, libhmled.so's aceLedMgr_init
 unit-ledc:

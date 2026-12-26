@@ -1,15 +1,15 @@
 /* Echo Dot 5th gen with clock (cheesecake), Fire OS NS65751 / 8888: cannoli's values.  The two differ in the clock display and
- * the product; the SoC (MT8519), the kernel (5.4.86, its configuration cannoli's but for the version string) and the storage are
+ * the product; the SoC (MT8519), the kernel (5.4.86, its configuration cannoli's but for four options, kconfig) and the storage are
  * the same, and this firmware's device trees name what cannoli's do (gpio-keys, gpio-privacy, max98396, tsl2540, the three LED
- * drivers, ledmod_0..11).  Not one of the values below was measured on a clock Dot: the volume curve is the stand-in; the
+ * drivers, ledmod_0..11).  The measurements told of below are cannoli's; none was made on a clock Dot: the volume curve is the stand-in; the
  * clock display is driven through its LED drivers' sysfs files (display.c, measured dot by dot 2026-12-08). */
 #include "board.h"
 #include <stddef.h>
 const struct board board = {
     .model = "Echo Dot 5 with clock (cheesecake)",
-    .project = "hassmic.echo-dot-5",
-    .product = "Echo Dot 5 (hassmic)",
-    .default_name = "Echo Dot 5",
+    .project = "hassmic.echo-dot-5-with-clock",
+    .product = "Echo Dot 5 with clock (hassmic)",
+    .default_name = "Echo Dot 5 with clock",
     .codename = "cheesecake",
     /* DTB gpio-keys: KEY_HELP=138, VOLUMEUP=115, VOLUMEDOWN=114.
      * Resolve names, not event numbers: runtime probe order is unknown. */

@@ -5,10 +5,11 @@ auto brightness, a running and a ringing timer, a restart keeping it all, and no
 dot shows is tests/unit/display_test.c's."""
 import asyncio, os, re, subprocess, sys, tempfile
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
+from webclient import Browser, wait_port
 from aioesphomeapi import APIClient, VoiceAssistantTimerEventType as Tm
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 16994
+PORT, WEB = 16994, 28931
 NAMES = {"clock_display", "clock_brightness", "clock_face", "clock_timers", "clock_12h", "clock_auto_brightness"}
 
 
@@ -45,7 +46,7 @@ async def main():
 
     def start(**more):
         logs.append(os.path.join(tmp, f"log{len(logs)}"))
-        return subprocess.Popen([f"{ROOT}/build/hassmic-host-clock", "-P", "esphome", "-p", str(PORT), "-n", "Echo Dot", "-W", "0", "-a", "0", "-z", "0", "-o", "0"],
+        return subprocess.Popen([f"{ROOT}/build/hassmic-host-clock", "-P", "esphome", "-p", str(PORT), "-n", "Echo Dot", "-W", str(WEB), "-a", "0", "-z", "0", "-o", "0"],
                                 env=dict(env, **more), stderr=open(logs[-1], "w"))
 
     async def connect():
@@ -82,8 +83,8 @@ async def main():
         await c.execute_service(c.svc["clock_show"], {"text": "8", "hold": 2})
         check(await until(lambda: lit() == 13), f"clock_show: an 8, 13 dots ({lit()})")
         check(await until(lambda: lit() not in (0, 13), 4), "gone after its 2 s")
-        await c.execute_service(c.svc["clock_show"], {"text": "bogus", "hold": 2})
-        check(await until(lambda: "unknown text" in open(logs[-1]).read()), "a text it cannot show: said")
+        await c.execute_service(c.svc["clock_show"], {"text": "21 bogus", "hold": 2})
+        check(await until(lambda: "nothing it can show from character 4 of the text on" in open(logs[-1]).read()) and "bogus" not in open(logs[-1]).read(), "a text it cannot show: said where, without the text")
         await c.execute_service(c.svc["clock_show"], {"text": "8", "hold": 0})
         c.select_command(c.key["clock_face"], "Time and temperature")
         check(await until(lambda: lit() == 13, 11) and await until(lambda: lit() not in (0, 13), 11), "the face Time and temperature: the text kept and the time in turns")
@@ -100,8 +101,12 @@ async def main():
         for _ in range(25): seen.append(dark()); await asyncio.sleep(0.1)
         check(not any(seen), "Timers on the clock off: the time while it rings, no blink")
         c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_CANCELLED, "t1", "tea", 3, 0, False)
+        os.rename(lux, lux + ".gone")                       # a sensor that does not answer as a setting is saved
         c.switch_command(c.key["clock_12h"], True); await until(lambda: conf().get("clock_12h") == "on")
+        check(conf().get("clock_auto_brightness") == "off", "the light sensor's file gone: auto's setting kept all the same")
+        os.rename(lux + ".gone", lux)
         await c.disconnect(); proc.terminate(); proc.wait()
+        check(dark(), "ended by SIGTERM: dark, no time that stands still")
 
         proc = start()
         c = await connect()
@@ -110,9 +115,33 @@ async def main():
         check(await until(lambda: bright() == ["102"] * 3), "and its level")
         await c.disconnect(); proc.terminate(); proc.wait()
 
+        # switched off: not a dot from the start on
+        cfg = open(os.path.join(state, "config")).read().replace("clock_display=on", "clock_display=off"); open(os.path.join(state, "config"), "w").write(cfg)
+        for n in range(3): open(f"{leds}/aw21036:frame_{n}/frame", "w").write("0" * 72 + "\n")
+        proc = start(); lights = 0
+        for _ in range(300): lights += not dark(); await asyncio.sleep(0.005)
+        check(lights == 0 and "clock display: the time is" in open(logs[-1]).read(), "switched off before the start: never lit")
+        proc.terminate(); proc.wait()
+
+        # an import with auto before the level: auto all the same
+        open(os.path.join(state, "preset"), "w").write("clock_display=on\nclock_auto_brightness=on\nclock_brightness=20\n")
+        proc = start()
+        check(await until(lambda: conf().get("clock_brightness") == "20") and conf().get("clock_auto_brightness") == "on", "a preset naming auto before the level: auto on, the level kept")
+        # an export names the level only where it is what shows: setting it on another Echo would end the auto there
+        wait_port(WEB); b = Browser(WEB); check(b.login_with_button(proc), "the page: logged in")
+        exported = lambda: {l.split("=")[0]: l.split("=")[1] for l in b.call("GET", "/api/export")[2].decode().splitlines() if l.startswith("clock_")}
+        got = exported(); check(got.get("clock_auto_brightness") == "on" and "clock_brightness" not in got, f"an export with auto on: without the level ({got})")
+        b.set(clock_auto_brightness="off"); got = exported()
+        check(got.get("clock_auto_brightness") == "off" and got.get("clock_brightness") == "20", "with auto off: with it")
+        proc.terminate(); proc.wait()
+
         proc = start(HASSMIC_FAKE_DISPLAY=os.path.join(tmp, "nowhere"))
         c = await connect()
         check(not any(n.startswith("clock_") for n in c.key) and "clock_show" not in c.svc, "no driver's files: no clock settings, no action")
+        was = {k: v for k, v in conf().items() if k.startswith("clock_")}; mute = "mute"
+        before = os.stat(os.path.join(state, "config")).st_mtime_ns; c.switch_command(c.key[mute], True)
+        check(await until(lambda: os.stat(os.path.join(state, "config")).st_mtime_ns != before) and len(was) == 6 and {k: v for k, v in conf().items() if k.startswith("clock_")} == was,
+              "another setting saved meanwhile: the clock's stay in the file")
         await c.disconnect()
         for l in logs:
             check(not re.search(r"Sanitizer|runtime error", open(l).read()), "no complaint in the log")

@@ -5019,6 +5019,7 @@ static void *term_thread(void *arg)
     while ((r = read(term_pipe[0], &c, 1)) < 0 && errno == EINTR) ;
     pf_shutdown();                      /* (the plugin index's thread asks nothing more; a look of its own cancelled) */
     plugin_shutdown(2000);
+    display_shutdown();                 /* the clock display dark, not a time that stands still */
     term_old(SIGTERM);
     _exit(143);                         /* (a handler before that returned instead of ending: ended all the same) */
 }
@@ -5094,7 +5095,6 @@ int main(int argc, char **argv)
     term_start();                       /* (after ringlive_start: its SIGTERM handler is the one before ours) */
     rd_start();                         /* designs asked for before this start: still installing, or back */
     screen_start();                                 /* a model with a screen: its UI process (screen.h) */
-    display_start();                              /* the clock display's dots (display.h), the settings' after */
     /* Wi-Fi motion for the screen ("Motion keeps the screen on", "... wakes"): its changes to the UI as they come, not at
        the band's next look; the poller from here, whatever the protocol (proto_esphome.c starts it only with Home
        Assistant's first link, and Wyoming never did) */
@@ -5208,6 +5208,7 @@ int main(int argc, char **argv)
     { char p[512]; state_file(p, sizeof p, "score_quiet"); scorebias_load(p); }    /* the quiet rooms (scorebias.h) */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
+    display_start();                    /* the clock display, by its settings from the first dot on (display.h) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */
     radio_start();                      /* Thread and Zigbee: what root runs forwarded to Home Assistant (radio.c) */

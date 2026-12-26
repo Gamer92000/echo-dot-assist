@@ -73,8 +73,8 @@ A feature only shows on Echos that can do it: the table says which.
 | **Light sensor** | off | "Illuminance". See [Sensors](Sensors.md#light-sensor). |
 | **Wi-Fi signal** | off | "Wi-Fi signal", a diagnostic entity. See [Sensors](Sensors.md#wi-fi-signal). |
 | **Ultrasound motion** (Echo 4, Echo Dot 4 and 5) | off | A motion sensor, its range and sensitivity. See [Sensors](Sensors.md#ultrasound-motion). |
-| **Ambient temperature** (Echo 4, Echo Dot 5) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
-| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
+| **Ambient temperature** (Echo 4, Echo Dot 5 with or without clock) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
+| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5, with or without clock) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
 | **Bluetooth proxy** | on | No entities: Home Assistant's Bluetooth scanner for this Echo. See [below](#bluetooth-proxy). |
 | **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing". See [Music from a phone](Music-from-a-phone.md). |
 | **Play on a Bluetooth speaker** (Music & Bluetooth page) | off | "Bluetooth speaker search", "Play on Bluetooth speaker", "Bluetooth speaker", "Bluetooth speaker delay". See [Bluetooth speaker](Bluetooth-speaker.md). |

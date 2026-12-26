@@ -8110,7 +8110,8 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
 - [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
       tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; on the AW21036 again how the levels look
       since they go by stock's table, and whether the look every 5 s for another's writing ever finds one while displayd is
-      down ("something else wrote it" in the log once after the start is displayd's own).
+      down ("something else wrote it" in the log once after the start is
+      displayd's own; "still written over" is not).
 - [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)

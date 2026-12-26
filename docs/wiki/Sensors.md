@@ -14,9 +14,9 @@ it. Everything happens on the Echo itself: nothing goes to Amazon.
 | [Sound detection](#sound-detection) | every model so far (Amazon's model is in the firmware) | "Sound", an event | off |
 | [Whisper detection](#whisper-detection) | every Echo that has Amazon's whisper model, which you download | "Last request whispered" | on, once the model is there |
 | [Wi-Fi motion](#wi-fi-motion) | every model (experimental) | "Wi-Fi motion (experimental)", "Wi-Fi motion sensitivity (experimental)" | off |
-| [Ultrasound motion](#ultrasound-motion) | Echo 4, Echo Dot 4, Echo Dot 5 | "Ultrasound motion", "Ultrasound detection range", "Ultrasound detection sensitivity" | off |
-| [Ambient temperature](#ambient-temperature) | Echo 4, Echo Dot 5 | "Ambient temperature" | off |
-| [Audio jack](#audio-jack) | every Echo with a 3.5 mm jack: all but the Echo Dot 5 | "Audio jack" | off |
+| [Ultrasound motion](#ultrasound-motion) | Echo 4, Echo Dot 4, Echo Dot 5 (with or without clock) | "Ultrasound motion", "Ultrasound detection range", "Ultrasound detection sensitivity" | off |
+| [Ambient temperature](#ambient-temperature) | Echo 4, Echo Dot 5 (with or without clock) | "Ambient temperature" | off |
+| [Audio jack](#audio-jack) | every Echo with a 3.5 mm jack: all but the Echo Dot 5 (with or without clock) | "Audio jack" | off |
 | [Light sensor](#light-sensor) | Echos with a light sensor | "Illuminance" | off |
 | [Wi-Fi signal](#wi-fi-signal) | every model | "Wi-Fi signal" (diagnostic) | off |
 
@@ -145,7 +145,7 @@ Echo restarts.
 
 ## Ultrasound motion
 
-**Echo 4, Echo Dot 4 and Echo Dot 5 only**: the Echos whose firmware has it. **Features › Ultrasound motion**, off
+**Echo 4, Echo Dot 4 and Echo Dot 5 (with or without clock) only**: the Echos whose firmware has it. **Features › Ultrasound motion**, off
 by default.
 
 This is Amazon's own motion detection. The speaker plays a tone too high to hear, the microphones listen for its
@@ -162,11 +162,11 @@ echo, and Amazon's audio processing tells the Echo when something in the room mo
 - **Unknown** while the feature is off, while the microphones are off (it listens with them; on the Echo Dot 5
   nothing comes then anyway), or while the Echo's sensor service is not there.
 - Should Amazon's sensor service restart, the sensor shows unknown for up to half a minute, then carries on.
-- Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5. ESPHome only.
+- Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5, not yet on the one with clock. ESPHome only.
 
 ## Ambient temperature
 
-**Echo 4 and Echo Dot 5 only**: the Echos whose firmware has Amazon's temperature service. **Features › Ambient
+**Echo 4 and Echo Dot 5 (with or without clock) only**: the Echos whose firmware has Amazon's temperature service. **Features › Ambient
 temperature**, off by default.
 
 Amazon's service reads the sensor on the Echo's top board every 15 seconds and takes out what the Echo adds itself:
@@ -182,7 +182,7 @@ temperature sensor in °C with one decimal.
 
 ## Audio jack
 
-**Every Echo with a 3.5 mm jack**: every model this project runs on but the Echo Dot 5. **Features › Audio jack**, off
+**Every Echo with a 3.5 mm jack**: every model this project runs on but the Echo Dot 5 (with or without clock). **Features › Audio jack**, off
 by default.
 
 Switched on, Home Assistant has **Audio jack**, a binary sensor of device class "plug": on while a plug is in, off

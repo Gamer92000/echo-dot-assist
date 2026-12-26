@@ -43,7 +43,11 @@ def identity(root, device):
         data = path.read_bytes()
         digest.update(str(path.relative_to(root)).encode() + b'\0')
         digest.update(len(data).to_bytes(8, 'big') + data)
-    return device + '8349-' + digest.hexdigest()[:24]
+    # the Fire OS build the port is made for, as scripts/overlay.py reads it
+    build = re.search(r'^FIRMWARE_FILE=\S*_user_(\d+)_', (root / 'devices' / device / 'device.conf').read_text(), re.M)
+    if not build:
+        raise ValueError('device.conf: no Fire OS build in FIRMWARE_FILE')
+    return device + build[1] + '-' + digest.hexdigest()[:24]
 
 
 if __name__ == '__main__':

@@ -944,7 +944,7 @@ static int listed(int key)
     case KEY_LED_AUTO: return have_auto;
     case KEY_CLOCK_ON: case KEY_CLOCK_LEVEL: return display_present();
     case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
-    case KEY_CLOCK_AUTO: return display_present() && !isnan(core_lux());
+    case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
@@ -1352,7 +1352,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     else if (type == SELECT_COMMAND && key == KEY_CLOCK_MODE && listed(key)) {
         int m = 0; while (m < 2 && strcmp(clock_face_names[m], opt)) m++;
         if (m < 2) { display_mode(m); settings_save(); }
-        else fprintf(stderr, "clock display: Home Assistant picked an unknown face \"%s\", ignored\n", opt);
+        else log_private("clock display: Home Assistant picked an unknown face \"%s\", ignored", opt);
         send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_SCR_AUTO && listed(key)) {                  /* saved, shown: settings.c */
@@ -2494,7 +2494,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         free(lines);
         if (key == KEY_CLOCK_SHOW && listed(KEY_CLOCK_SHOW)) {           /* text for a moment or for good (display.c) */
             char e[120];
-            if (display_show(args[0], ints[1], e, sizeof e)) log_private("clock display: %s", e);
+            if (display_show(args[0], ints[1], e, sizeof e)) fprintf(stderr, "clock display: %s\n", e);     /* (says where, not the text) */
             break;
         }
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }

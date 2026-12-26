@@ -1,4 +1,4 @@
-# Echo Dot 5th gen with clock (cheesecake), Fire OS NS6575 / 8888: Android 7.1.2, ARM32 bionic; stock mixer and Pryon, as cannoli's
+# Echo Dot 5th gen with clock (cheesecake), Fire OS NS65751 / 8888: Android 7.1.2, ARM32 bionic; stock mixer and Pryon, as cannoli's
 # (libmixerAPI.so, libpryon.so, libasp.so and the mixer daemon byte for byte cannoli's; devices/cheesecake/probe.md5).
 TARGET := armv7a-linux-androideabi24
 AUDIO := src/hassmic/audio_mixer.c
@@ -16,7 +16,7 @@ CLOCK_DISPLAY := src/hassmic/display.c
 # extract-cert does not build against OpenSSL without ENGINE; nothing of it is in a module) and LOCALVERSION for the
 # vermagic.  No kallsyms_lookup_name export, no patch_text, read-only module text: HM_DRIVER_SYMS (the driver's own
 # symbol table, a vmap'd alias for the write).  Its struct module has init at 0xfc, kernel.org's at 0xd8: KMOD_INIT.
-# CONFIG_MODVERSIONS is on, so devices/cannoli/Module.symvers carries the kernel's own CRCs (tools/kcrc.py, out of
+# CONFIG_MODVERSIONS is on, so devices/cheesecake/Module.symvers carries the kernel's own CRCs (tools/kcrc.py, out of
 # boot.img, checked against the stock modules' __versions).
 KMOD    := hassmic_rcpi4m
 KCFLAGS := -DHM_DRIVER_SYMS

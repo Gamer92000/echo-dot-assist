@@ -333,7 +333,7 @@ jobs:
   # tests/run.py --shard: the tests packed by how long each takes alone (tests/run.py DURATIONS), longest first, two
   # at once on each runner's four cores (mostly waiting: audio at real time, hassmic's timers), so a shard ends with
   # its longest test (plugins-request, 216 s).  Eight: more end no sooner, and the account's 20 jobs at once also
-  # hold the eleven builds.  More shards: SHARDS and the list together
+  # hold the twelve builds.  More shards: SHARDS and the list together
   test:
     needs: prepare
     runs-on: ubuntu-latest

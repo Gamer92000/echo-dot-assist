@@ -6,7 +6,7 @@ unlocked from stock by the bundle route, set up from a phone, adopted by Home As
 (2026-11-14/15;
 [PLAN.md](../../PLAN.md)).
 
-This is the one model with no guided setup yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
+There is no guided setup for this model yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
 builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a
 file of about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS
 with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from
@@ -113,6 +113,10 @@ large gold screw holes, its centre pad and the one right of it cross-hatched —
 | GND | centre pad of the nine, or the metal shield (below) | black (or shield) |
 | D− | straight below GND | white |
 | D+ | corner pad left of D− | green |
+
+**Tape over the pad right of the centre before you solder.** On the Echo Dot 5 with clock, whose pads are laid out the
+same, that pad carries 12 V. Nobody has measured it on this model, so treat it as if it did, and solder with the Dot's
+power cable out.
 
 Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto the Dot's
 metal shield instead.

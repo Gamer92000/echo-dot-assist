@@ -24,10 +24,13 @@ static void check(int ok, const char *fmt, ...)
 
 /* ---- the core's side */
 pthread_mutex_t core_lock = PTHREAD_MUTEX_INITIALIZER;
-static int ringing, running, unlocked; static long long left; static volatile float lux = NAN; static int cap = 1;
+static int ringing, running, unlocked; static long long left; static _Atomic float lux = NAN; static int cap = 1;
+#define LOOK (CHECK_S * 1000)                      /* the Makefile's, for display.c too */
+static long long ends;                             /* the timer runs: when it ends */
+static long long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static void held(void) { if (!pthread_mutex_trylock(&core_lock)) { unlocked = 1; pthread_mutex_unlock(&core_lock); } }
 int core_timers_ringing(char *n, size_t c) { (void)n; (void)c; held(); return ringing; }
-int core_timer_next(char *n, size_t c, unsigned *t, long long *l) { (void)n; (void)c; (void)t; held(); *l = left; return running; }
+int core_timer_next(char *n, size_t c, unsigned *t, long long *l) { (void)n; (void)c; (void)t; held(); *l = ends ? ends - ms() : left; return running; }
 float core_lux(void) { return lux; }
 int ringlive_capcolor(void) { return cap; }
 const struct board board = { .display_chips = (const struct display_chip[]){ { "lp5036", "lp5036_led_class_frame", NULL },
@@ -147,6 +150,16 @@ static void aw(void)
     put(file(led, 1, "frame"), "000000000000000000000000000000000000000000000000000000000000000000000000\n"); put(file(led, 1, "device/whitebalance"), "1 1 1\n");
     check(until(pic, 7000) && !strcmp(get(file(led, 1, "device/whitebalance")), "232 232 232"), "another's writing over ours: written again");
 
+    /* and what is written while the dots dissolve after a new level: not taken for ours */
+    display_level(70); usleep(150000); put(file(led, 0, "brightness"), "3\n"); bright_want = 1 + (70 * 132 + 50) / 100;
+    check(until(bright, 7500), "a level written over in the middle of a fade: found");
+    /* and one who keeps at it: not fought at every look, but ours again once they are done */
+    display_level(50); bright_want = 1 + (50 * 132 + 50) / 100; check(until(bright, 3000), "level 50");
+    int fights = 0; for (long long to = ms() + 9 * LOOK; ms() < to; usleep(10000)) if (atoi(get(file(led, 1, "brightness")))) { put(file(led, 1, "brightness"), "0\n"); fights++; }
+    check(fights >= 4 && fights <= 7, "another who keeps writing: ours a few times, then a rest (%d)", fights);
+    check(until(bright, 14 * LOOK), "and ours again after it, with no new level");
+    display_level(100);
+
     /* a display off and on */
     display_on(0); check(until(dark, 1500), "off: dark");
     display_on(1); check(until(pic, 3000), "on again");
@@ -164,6 +177,22 @@ static void aw(void)
     display_timers(1);
     want("     #    ### ###", "     #  # # # #", "     #    # # ###", "     #  # # #   #", "     #    ### ###");
     check(until(pic, 1500), "a running timer counts: 1:05");
+    /* counted off by the timer's own seconds: 1:04, 1:03 each a second long, whatever the wall clock's */
+    pthread_mutex_lock(&core_lock); ends = ms() + 64500; pthread_mutex_unlock(&core_lock);
+    want("     #    ### # #", "     #  # # # # #", "     #    # # ###", "     #  # # #   #", "     #    ###   #");
+    long long from = until(pic, 2500) ? ms() : 0; want("     #    ### ###", "     #  # # #   #", "     #    # # ###", "     #  # # #   #", "     #    ### ###");
+    int ok = from && until(pic, 1500); long long took = ms() - from;
+    check(ok && llabs(ends - ms() - 63000) < 300 && took > 700 && took < 1300, "each second when the timer's own begins (%lld ms)", took);
+    pthread_mutex_lock(&core_lock); ends = 0; left = 5025000; pthread_mutex_unlock(&core_lock);       /* 1:23:45 */
+    want("    #  #   ### ###", "    #  #     #   #", "    #  ### ### ###", "    #  # # #     #", "    #  # # ### ###");
+    check(until(pic, 2500), "an hour and more: 1h23");
+    pthread_mutex_lock(&core_lock); left = 45296000; pthread_mutex_unlock(&core_lock);                 /* 12:34:56 */
+    want("  #  ### #   ### # #", "  #    # #     # # #", "  #  ### ### ### ###", "  #  #   # #   #   #", "  #  ### # # ###   #");
+    check(until(pic, 2500), "ten hours and more: 12h34, whole");
+    pthread_mutex_lock(&core_lock); left = 360300000; pthread_mutex_unlock(&core_lock);                /* 100:05:00 */
+    want("### ### #   ### ###", "# # # # #   #   # #", "### ### ### ### ###", "  #   # # #   #   #", "### ### # # ### ###");
+    for (int r = 0; r < 5; r++) { char l[23]; snprintf(l, sizeof l, " %.21s", want_pic[r]); memcpy(want_pic[r], l, 21); }
+    check(until(pic, 2500), "past what fits: 99h59");
     pthread_mutex_lock(&core_lock); running = 0; ringing = 1; pthread_mutex_unlock(&core_lock);
     want("    ###   ### ###", "    # # # # # # #", "    # #   # # # #", "    # # # # # # #", "    ###   ### ###");
     check(until(pic, 2500) && until(dark, 2500) && until(pic, 2500), "a ringing one blinks 0:00");
@@ -239,7 +268,7 @@ int main(void)
             check(!rc && d[132].bright == 255 && d[132].global == 255 && d[132].frame >= 111 && d[132].frame < 255 && d[1].bright < d[132].bright, "stock's own table: %s", board.display_chips[i].led);
         }
     } else printf("skip stock's own table: no unpacked firmware here\n");
-    check(display_auto_level(0, -1) == 61 && display_auto_level(300, -1) == 100 && display_auto_level(90000, 50) == 100, "auto: 61 in the dark, 100 from 300 lux");
+    check(display_auto_level(0, -1) == 61 && display_auto_level(300, -1) == 100 && display_auto_level(90000, 50) == 100 && display_auto_level(0, 63) == 61, "auto: 61 in the dark, 100 from 300 lux");
     int l = display_auto_level(20, -1); check(display_auto_level(21, l) == l && display_auto_level(60, l) > l + 2 && display_auto_level(300, 99) == 100, "auto: moved by 3 points or more");
     int bad = 0; for (float x = 0; x < 400; x++) if (display_auto_level(x + 1, -1) < display_auto_level(x, -1)) bad = 1;
     check(!bad, "auto: never dimmer in more light");

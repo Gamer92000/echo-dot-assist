@@ -7,7 +7,9 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **The Echo Dot 5th gen with clock (2022, `cheesecake`) has a port.** It is the Echo Dot 5's hardware with a clock
   display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
   published in every release from now on ([its page](devices/cheesecake/README.md)). The port runs on three of them, by
-  their owners' reports. The released layer has not been tried on one yet, and the volume curve is not measured.
+  their owners' reports, and calls itself "Echo Dot 5 with clock" and the end of its Wi-Fi address in Home Assistant
+  (their own builds said "Echo Dot 5": the action's name changes with it).
+  The released layer has not been tried on one yet, and the volume curve is not measured.
 - **The clock display shows the time and running timers.** Home Assistant and the settings page (Lights) get its
   settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
   short text on it, such as an outdoor temperature from an automation.

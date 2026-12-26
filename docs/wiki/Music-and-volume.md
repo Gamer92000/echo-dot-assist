@@ -202,7 +202,7 @@ Echo allows:
 | Echo Dot 2, Echo 2 | +0 to +12 dB | the sound chip's headphone driver gain |
 | Echo Dot 3 | +0 to +2 dB | the amplifier's output level: all it has above Amazon's setting |
 | Echo Dot 4 | +0 to +6 dB with a Maxim amplifier, +0 to +4 dB with a TI one | the amplifier |
-| Echo Dot 5 | +0 to +6 dB | its Maxim amplifier |
+| Echo Dot 5, with or without clock | +0 to +6 dB | its Maxim amplifier |
 | Echo Show 5 | +0 to +12 dB, in steps of 1.5 dB (each dB you set goes to the nearest step) | the sound chip's line out |
 | Echo Show 5 2nd gen | depends on the parts in your unit: as the Show 5 with a Realtek sound chip, +0 to +4 dB with a TI amplifier, +0 to +6 dB with a Maxim one | the sound chip or amplifier |
 | Echo Show 8 1st gen | as the Show 5, and down to −6 dB, since it is loud at full volume already | the sound chip's line out |

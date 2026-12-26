@@ -27,7 +27,7 @@
  * Stock also lowers the top step while the Echo is hot (its thermal states: 119, 110 of 132); that is not done here.
  *
  * What the display shows, in order of precedence: a ringing timer's blinking 0:00 (by the second's parity), a running
- * timer's countdown (both the "clock_timers" setting's, on by default: "5:23" under an hour, "1:23:45" above), the
+ * timer's countdown (both the "clock_timers" setting's, on by default: "5:23" under an hour, "1h23" from one on), the
  * text of a "clock_show" while its hold lasts, and the face:
  * the time, or -- the "clock_face" setting's temperature mode -- the time and the last text shown taking turns, five
  * seconds each (ROTATE_S), so the clock and the weather alternate; the time alone until one arrives (an automation
@@ -72,7 +72,11 @@
 #define ROTATE_S 5                                 /* the temperature face's turns: s the time, s the shown */
 #define FADE_MS 350                                /* a frame change dissolves over this, unless it ticks (below) */
 #define FADE_STEPS 7                               /* the fade's writes: I2C takes one in a few ms */
+#ifndef CHECK_S                                    /* the unit test's own, shorter */
 #define CHECK_S 5                                  /* how often to look whether somebody else wrote the chips */
+#endif
+#define CHECK_TRIES 5                              /* so many looks in a row that found it: */
+#define CHECK_REST 12                              /* then only every so many looks' time (a minute) */
 
 /* ---------------------------------------------------------------- the map */
 
@@ -126,8 +130,9 @@ static const char *const F[] = {
     "#"   "."   "."   "."   ".",                                      /* °: a raised dot, one column (UTF-8 c2 b0) */
     "###" "#.." "#.." "#.." "###",                                    /* C */
     "###" "#.." "##." "#.." "#..",                                    /* F */
+    "#.." "#.." "###" "#.#" "#.#",                                    /* h: the countdown's hours */
 };
-enum { F_ONES = 1, F_COLON = 10, F_MINUS, F_DOT, F_DEG, F_C, F_F };
+enum { F_ONES = 1, F_COLON = 10, F_MINUS, F_DOT, F_DEG, F_C, F_F, F_H };
 
 /* The weather icons, the same flat five rows (a '#' a lit dot), one line of text apiece: a disc-and-rays sun, a
  * two-bump cloud, and the cloud with what falls or lies under it -- dashes slanting for rain, a zigzag for a storm,
@@ -221,7 +226,7 @@ static int parse_text(const char *text, struct tok *out, int max, char *err, siz
             if (m >= 0) { t.is_icon = 1; t.idx = (unsigned char)m; p += strlen(icons[m].name); }
             else if ((*p | 32) == 'c') { t.is_icon = 0; t.idx = F_C; p++; }
             else if ((*p | 32) == 'f') { t.is_icon = 0; t.idx = F_F; p++; }
-            else { snprintf(err, cap, "unknown text at \"%s\"", p); return -1; }
+            else { snprintf(err, cap, "nothing it can show from character %d of the text on", (int)(p - text) + 1); return -1; }
         }
         if (n >= max) { snprintf(err, cap, "too many tokens"); return -1; }
         out[n++] = t;
@@ -234,7 +239,7 @@ static int parse_text(const char *text, struct tok *out, int max, char *err, siz
 }
 
 /* The 21 columns of the three blocks as one canvas, row 0..4 top->bottom, column block * 7 + col - 1.  What is drawn
- * here walks into the dots at the end (canvas_flush): the blocks' own columns, never the far-left pair. */
+ * here walks into the dots at the end of compose_tokens(): the blocks' own columns, never the pair at the far right. */
 static unsigned char canvas[5][21];
 
 static void compose_tokens(const struct tok *t, int n, unsigned char dots[3][36])
@@ -243,7 +248,7 @@ static void compose_tokens(const struct tok *t, int n, unsigned char dots[3][36]
     memset(canvas, 0, sizeof canvas);
     for (int i = 0; i < n; i++) w += tok_slot(&t[i]) + (i ? 1 : 0);
     x = (21 - w) / 2;
-    if (x < 0) x = 0;                                   /* parse_text keeps this away; the guard is for the clock's own */
+    if (x < 0) x = 0;                                   /* parse_text keeps this away, the countdown is 19 at most */
     for (int i = 0; i < n; i++) {
         const char *pat = t[i].is_icon ? icons[t[i].idx].pat : F[t[i].idx];
         int tw = tok_width(&t[i]);
@@ -262,32 +267,21 @@ static void compose_tokens(const struct tok *t, int n, unsigned char dots[3][36]
         }
 }
 
-/* A countdown: "5:23" under an hour (the minutes unpadded, the seconds two), "1:23:45" above (the hour one or two,
- * the rest two).  Left rounded up: what is left reads as a whole second until it is gone.  Every number is split into
- * digits of the font: a token is a glyph's index, never a number of its own. */
+/* A countdown: "5:23" under an hour (the minutes unpadded, the seconds two), "1h23" from an hour on (the minutes two):
+ * "1:23:45" needs 23 columns of the 21, and "1:23" would read as a minute.  Left rounded up to the second: what is left
+ * reads as a whole one until it is gone.  Every number is split into digits of the font: a token is a glyph's index,
+ * never a number of its own.  Two digits of hours are the room there is: 100 and more stand at 99h59. */
 static int countdown_tokens(long long left_ms, struct tok *t)
 {
     long long s = (left_ms + 999) / 1000;
-    int n = 0;
-    if (s >= 3600) {
-        int h = (int)(s / 3600), m = (int)(s / 60 % 60), sec = (int)(s % 60);
-        if (h >= 100) h = 99;                             /* no timer outlives the display's two hour digits */
-        if (h >= 10) { t[n].is_icon = 0; t[n++].idx = (unsigned char)(h / 10); }
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(h % 10);
-        t[n].is_icon = 0; t[n++].idx = F_COLON;
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(m / 10);
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(m % 10);
-        t[n].is_icon = 0; t[n++].idx = F_COLON;
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(sec / 10);
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(sec % 10);
-    } else {
-        int m = (int)(s / 60), sec = (int)(s % 60);
-        if (m >= 10) { t[n].is_icon = 0; t[n++].idx = (unsigned char)(m / 10); }
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(m % 10);
-        t[n].is_icon = 0; t[n++].idx = F_COLON;
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(sec / 10);
-        t[n].is_icon = 0; t[n++].idx = (unsigned char)(sec % 10);
-    }
+    int n = 0, hours = s >= 3600;
+    long long big = hours ? s / 3600 : s / 60; int small = (int)(hours ? s / 60 % 60 : s % 60);
+    if (big > 99) { big = 99; small = 59; }
+    if (big >= 10) t[n++] = (struct tok){ 0, (unsigned char)(big / 10) };
+    t[n++] = (struct tok){ 0, (unsigned char)(big % 10) };
+    t[n++] = (struct tok){ 0, hours ? F_H : F_COLON };
+    t[n++] = (struct tok){ 0, (unsigned char)(small / 10) };
+    t[n++] = (struct tok){ 0, (unsigned char)(small % 10) };
     return n;
 }
 
@@ -400,6 +394,14 @@ static struct display_duty shown_duty[3];          /* and its level */
 static int failing;                                /* a write failed: said once, until everything is written again */
 static int steals;                                 /* looks in a row that found another's writing */
 
+static int read_back(struct wfile *w, char out[80])
+{
+    ssize_t n = w->fd < 0 || w->wronly ? -1 : pread(w->fd, out, 79, 0);
+    if (n <= 0) return -1;
+    out[n] = 0; out[strcspn(out, "\r\n")] = 0;
+    return 0;
+}
+
 static int put(int chip, int what, const char *text, size_t n)
 {
     struct wfile *w = &wf[chip][what];
@@ -411,7 +413,13 @@ static int put(int chip, int what, const char *text, size_t n)
         w->wronly = 0;
         if ((w->fd = open(path, O_RDWR | O_CLOEXEC)) < 0) { w->wronly = 1; w->fd = open(path, O_WRONLY | O_CLOEXEC); }
     }
-    if (w->fd >= 0 && pwrite(w->fd, text, n, 0) == (ssize_t)n) { w->known = 1; return 0; }
+    if (w->fd >= 0 && pwrite(w->fd, text, n, 0) == (ssize_t)n) {
+        w->known = 1;
+        /* read back at once: after the fade that follows, another's writing would pass for ours.  A frame's in paint(),
+         * once, right behind the last of its fade's writes */
+        if (what != W_FRAME && read_back(w, w->back)) w->back[0] = 0;
+        return 0;
+    }
     e = errno;
     if (w->fd >= 0) { close(w->fd); w->fd = -1; }
     if (!failing) { failing = 1; fprintf(stderr, "clock display: cannot write %s: %s; tried again every second\n", path, strerror(e)); }
@@ -444,25 +452,21 @@ static void write_duty(int chip, const struct display_duty *d)
     }
 }
 
-static int read_back(struct wfile *w, char out[80])
-{
-    ssize_t n = w->fd < 0 || w->wronly ? -1 : pread(w->fd, out, 79, 0);
-    if (n <= 0) return -1;
-    out[n] = 0; out[strcspn(out, "\r\n")] = 0;
-    return 0;
-}
-
 /* Whether a file no longer reads as it did after our write: displayd drew between its start and root's stop of it (init
  * starts it as the boot is done, the UX layer later).  Everything is then written again.  A file that never reads the
- * same twice must not have us rewrite it all day: after a few in a row the looks stop until a chip is written anew */
+ * same twice must not have us rewrite it every look all day: after a few in a row the looks are a minute apart.  They
+ * never stop: a brightness somebody else left at 0 stayed so for good, since a new minute writes the frame alone */
 static int stolen(void)
 {
     char now[80]; int other = 0;
     for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++)
         if (wf[c][i].known && wf[c][i].back[0] && !read_back(&wf[c][i], now) && strcmp(now, wf[c][i].back)) other = 1;
     if (!other) { steals = 0; return 0; }
-    if (++steals > 5) return 0;
-    if (steals == 1) fprintf(stderr, "clock display: something else wrote it, ours again\n");
+    if (steals <= CHECK_TRIES) steals++;
+    static int said;                                /* once a run: one that writes now and then would fill the log */
+    if (!said++) fprintf(stderr, "clock display: something else wrote it, ours again\n");
+    static int rests;                               /* and what the first line does not tell: it goes on */
+    if (steals > CHECK_TRIES && !rests++) fprintf(stderr, "clock display: still written over, or a chip's file does not read back what was written: looked at once a minute while it goes on\n");
     for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++) wf[c][i].known = 0;
     return 1;
 }
@@ -610,22 +614,24 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
  * the logarithm of the lux, from 15 % of the most in the dark to all of it at 300 lux, as it was tried on a clock Dot
  * with the brightness file as a plain scale (2026-12-08).  The table's steps are not light but look even: on that Dot's
  * AW21036 the light goes with their 3.8th power (step 66 of 132: 7.6 %, 100: 33 %), so 15 % of the light is level 61.
- * Moved only by 3 points or more, so dusk does not flicker it per reading; the ends are always reached */
+ * Moved only by 3 points or more, so dusk does not flicker it per reading; the ends are always reached
+ * (the lower: lux 0) */
 int display_auto_level(float lux, int was)
 {
     float light = 0.15f + 0.85f * log10f(1.0f + (lux > 0 ? lux : 0)) / log10f(301.0f);
     int l = (int)lroundf(100.0f * powf(light > 1 ? 1 : light, 1 / 3.8f));
-    return was >= 0 && abs(l - was) < 3 && l != 100 ? was : l;
+    return was >= 0 && abs(l - was) < 3 && l != 100 && lux > 0 ? was : l;
 }
 
 /* the timers as the core has them (core_lock) */
-struct timers { int ringing, running; long long left; };
+struct timers { int ringing, running; long long left, at; };    /* left: at the monotonic time at (ms) */
 static struct timers timers_now(void)
 {
-    struct timers t = { 0, 0, 0 };
+    struct timers t = { 0, 0, 0, 0 };
     pthread_mutex_lock(&core_lock);
     t.ringing = core_timers_ringing(NULL, 0) > 0;
     t.running = core_timer_next(NULL, 0, NULL, &t.left) == 1;
+    t.at = mono_ms();
     pthread_mutex_unlock(&core_lock);
     return t;
 }
@@ -659,8 +665,10 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
 }
 
 /* The whole picture once: what compose says and the level, onto the chips.  A run of frames that tick lands at once; a
- * change into or out of one, and every change of the face and of the shown text, dissolves */
-static void redraw(struct tm *tm, time_t now)
+ * change into or out of one, and every change of the face and of the shown text, dissolves.  Returns when a countdown's
+ * next second begins (monotonic ms; at the wall clock's, one that changes beside it showed a second twice or skipped
+ * one), 0: no countdown shows */
+static long long redraw(struct tm *tm, time_t now)
 {
     static int last_kind;                          /* the picture before this one ticked too: snap the ticks */
     unsigned char dots[3][36];
@@ -680,11 +688,12 @@ static void redraw(struct tm *tm, time_t now)
         static long long looked;
         long long t = mono_ms();
         int again = 0;
-        if (t - looked >= CHECK_S * 1000) { looked = t; again = stolen(); }
+        if (t - looked >= (steals > CHECK_TRIES ? CHECK_REST : 1) * CHECK_S * 1000) { looked = t; again = stolen(); }
         paint(dots, level, again || (kind && last_kind));
     }
     pthread_mutex_unlock(&paint_lock);
     last_kind = kind;
+    return kind && !tr.ringing && tr.left > 0 ? tr.at + (tr.left - 1) % 1000 + 5 : 0;      /* (the second is rounded up) */
 }
 
 static void *display_thread(void *arg)
@@ -700,13 +709,14 @@ static void *display_thread(void *arg)
          * the programs hassmic starts would keep a zone since changed */
         tzset();
         localtime_r(&now, &tm);
-        redraw(&tm, now);
+        long long next = redraw(&tm, now);
         if (!up) { up = 1; fprintf(stderr, "clock display: the time is %02d:%02d\n", tm.tm_hour, tm.tm_min); }
         struct timespec wall, ts;
         clock_gettime(CLOCK_REALTIME, &wall);      /* the wait ends as the wall clock's next second begins, but is the */
         clock_gettime(CLOCK_MONOTONIC, &ts);       /* monotonic clock's (display_start) */
         ts.tv_nsec += 1000000000L - wall.tv_nsec;
         if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
+        if (next) { ts.tv_sec = (time_t)(next / 1000); ts.tv_nsec = (long)(next % 1000) * 1000000L; }
         pthread_mutex_lock(&lock);
         while (!poked && pthread_cond_timedwait(&tick, &lock, &ts) == 0) ;     /* a setting's signal before it */
         pthread_mutex_unlock(&lock);
