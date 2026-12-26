@@ -2,7 +2,7 @@
  * the product; the SoC (MT8519), the kernel (5.4.86, its configuration cannoli's but for the version string) and the storage are
  * the same, and this firmware's device trees name what cannoli's do (gpio-keys, gpio-privacy, max98396, tsl2540, the three LED
  * drivers, ledmod_0..11).  Not one of the values below was measured on a clock Dot: the volume curve is the stand-in; the
- * clock display is driven through the AW21036 sysfs itself (display.c, measured dot by dot 2026-12-07). */
+ * clock display is driven through its LED drivers' sysfs files (display.c, measured dot by dot 2026-12-08). */
 #include "board.h"
 #include <stddef.h>
 const struct board board = {
@@ -32,14 +32,13 @@ const struct board board = {
     .light_sensor = { "tsl2540:/sys/bus/i2c/devices/4-0039" },
     .thermal_type = "soc_max",                      /* no mtktscpu on the 5.4 kernel: soc_max, cpu_little0, ap_ntc0..4, ... */
     .volume_steps = 30,
-    /* The clock display: three AW21036 chips behind the LED class "aw21036" (frame_2 = the left block, frame_1 = the
-     * middle, frame_0 = the right), mapped dot by dot on a clock Dot (2026-12-07; display.c has what was measured:
-     * the channel walks, the seam cell the middle chip drives, the dead channel 0, the write scale, the re-latch).
-     * Root's main.sh display_frame() gives the daemon the files (device.conf DISPLAY_FRAME); stock's displayd stays. */
-    .display_frame = (const char *const[]){ "/sys/class/leds/aw21036:frame_2/frame", "/sys/class/leds/aw21036:frame_1/frame",
-                                             "/sys/class/leds/aw21036:frame_0/frame", NULL },
-    .display_bright = (const char *const[]){ "/sys/class/leds/aw21036:frame_2/brightness", "/sys/class/leds/aw21036:frame_1/brightness",
-                                             "/sys/class/leds/aw21036:frame_0/brightness", NULL },
+    /* The clock display: three chips of one of these drivers behind the LED class (frame_0 = the left block, frame_1 = the
+     * middle, frame_2 = the right), from stock's led_display_config.json and init.displayd.rc.  Mapped dot by dot on a
+     * clock Dot with AW21036s (2026-12-08, display.c); the device trees map the other two's channels to the dots the
+     * same (frame-channel-map), but neither was tried on an Echo yet.  device.conf DISPLAY_LEDS names the same */
+    .display_chips = (const struct display_chip[]){ { "lp5036", "lp5036_led_class_frame", NULL },
+                                                    { "is31fl3246", "is31fl3246", "device/global_current" },
+                                                    { "aw21036", "aw21036", "device/whitebalance" }, { 0 } },
     /* Placeholder curve, as on other unmeasured upstream models. */
     .volume_curve = board_vol_dot2,
     /* The speaker amplifier is a Maxim MAX98396 (i2c 3-0038), as on some Echo Show 5 2nd gen boards (cronos): its speaker

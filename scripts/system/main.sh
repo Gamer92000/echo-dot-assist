@@ -1392,35 +1392,42 @@ led_frame() {
     else echo "light ring live: hassmic may write $n of the ring's files, $bad not"; fi
 }
 
-# The clock display's (the Dot 5 with clock, display.c): the same grant as the ring's, DISPLAY_FRAME its files (device.conf:
-# the three AW21036 chips' frame and brightness files).  Stock's displayd owns them and writes nothing while Alexa is off --
-# what hassmic draws held for hours beside it (2026-12-07) -- so it is left running; the files are the daemon's to write
-# Stock's displayd draws its own clock and, on the room going dark, blanks the display over ours
-# (BrightnessManager in its logcat, 2026-12-08).  Whatever starts it again -- the UX layer does -- it goes down
-# again while ours is the display's writer.  Only where ours is: device.conf DISPLAY_FRAME (display.c).
-displayd_watch() {
-    [ -n "$DISPLAY_FRAME" ] && [ -n "$DISPLAY_SERVICE" ] || return 0
-    while :; do
-        [ "$(getprop init.svc.$DISPLAY_SERVICE)" = running ] && stop $DISPLAY_SERVICE
-        sleep 20
-    done
-}
-
+# >>> display
+# The clock display's (the Dot 5 with clock, display.c): the same grant as the ring's, for the three chips of the LED
+# driver the Echo was built with, the first of device.conf's DISPLAY_LEDS ("<LED class name>[:<global file>] ...") that
+# is there.  Stock's displayd draws the clock too, and it blanks the display in a dark room, over whatever ours drew
+# (BrightnessManager in its logcat, 2026-12-08): it is stopped, but only once hassmic has the files it cannot do
+# without (else stock's clock stays, and hassmic says it has no display).  init starts it as the boot is done
+# (alexa-off.sh sets that), the UX layer later: displayd_watch stops it again
+# (the mark is a file: display_frame runs in the start's pipeline, a shell of its own)
+DISPLAY_OURS=/data/local/hassmic/display-ours
 display_frame() {
-    [ -n "$DISPLAY_FRAME" ] || return 0
-    local f n=0 bad=0
-    for f in $DISPLAY_FRAME; do
-        [ -f "$f" ] || { echo "clock display: $f is not there, left alone"; bad=$((bad + 1)); continue; }
-        case $(readlink -f "$f") in /sys/*) ;; *) echo "clock display: $f is not in sysfs, left alone"; bad=$((bad + 1)); continue;; esac
-        if $D/otatool chgrp $LED_GID "$f" && chmod 0664 "$f"; then n=$((n + 1))
-        else echo "clock display: $f could not be given to hassmic"; bad=$((bad + 1)); fi
+    rm -f $DISPLAY_OURS
+    [ -n "$DISPLAY_LEDS" ] || return 0
+    local l led glob f c d=${LEDS_CLASS:-/sys/class/leds} bad=0
+    for l in $DISPLAY_LEDS; do
+        led=${l%%:*} glob=; case $l in *:*) glob=${l#*:};; esac
+        [ -e "$d/$led:frame_0/frame" ] || continue
+        for c in 0 1 2; do for f in frame brightness $glob; do
+            f=$d/$led:frame_$c/$f
+            [ -f "$f" ] && $D/otatool chgrp $LED_GID "$f" && chmod 0664 "$f" && continue
+            echo "clock display: $f could not be given to hassmic"
+            case $f in */frame|*/brightness) bad=1;; esac
+        done; done
+        [ $bad = 0 ] || { echo "clock display: stock's stays"; return 0; }
+        : > $DISPLAY_OURS
+        echo "clock display: hassmic may write $led's"
+        [ -n "$DISPLAY_SERVICE" ] && svc_stop $DISPLAY_SERVICE && echo "clock display: stock's $DISPLAY_SERVICE stopped"
+        return 0
     done
-    [ $n -gt 0 ] && echo "clock display: hassmic may write the display's $n files$([ $bad -gt 0 ] && echo ", $bad not")"
-    # Stock's displayd also draws the clock, and it blanks the display in a dark room (the trap of the first port's
-    # night, 2026-12-08): whatever ours drew, it wrote a blank over.  Ours (display.c) is the only writer; stopped
-    # here at once and kept down by displayd_watch -- a boot of stock may show its own clock until ours starts.
-    [ -n "$DISPLAY_SERVICE" ] && svc_stop $DISPLAY_SERVICE && echo "clock display: stock's $DISPLAY_SERVICE stopped, ours the only writer"
+    echo "clock display: none of the LED drivers ($DISPLAY_LEDS) is there, stock's stays"
 }
+displayd_look() { [ "$(getprop init.svc.$DISPLAY_SERVICE)" = running ] && stop $DISPLAY_SERVICE; }
+displayd_watch() {
+    [ -n "$DISPLAY_SERVICE" ] && [ -f $DISPLAY_OURS ] || return 0
+    while :; do displayd_look; sleep 5; done
+}
+# <<< display
 
 # The 802.15.4 radio (device.conf RADIO_RCP: the Echo 4's GP712 behind Amazon's ot-rcp; hassmic's radio.c,
 # docs/re-thread.md).  Stock's Thread border router (otservice), its Thread service (connthreadsvc) and its Zigbee hub
@@ -1789,7 +1796,7 @@ satellite)
         # bundle from before plugins, PLUGINS=0) the line as it always was, and hassmic has no plugins
         [ "$BIN" = $TRIAL ] && [ ! -x $TRIAL ] && BIN=$D/hassmic      # an update's install took it away (ota_watch)
         PLUG=; [ "${PLUGINS:-1}" = 0 ] || [ ! -x $D/plugrun ] || PLUG="$D/plugrun -L --"
-        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID}${DISPLAY_FRAME:+,$LED_GID} \
+        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID}${DISPLAY_LEDS:+,$LED_GID} \
             $BIN -P ${PROTO:-esphome} $ARGS >> $LOG 2>&1
         say "hassmic exited rc=$?, restart in 3 s" >> $LOG
         # An update whose daemon does not stay up is worse than no update: with hassmic down there is no push port either.

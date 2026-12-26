@@ -88,8 +88,8 @@ below). These were checked against this firmware:
 - **The ring**: cannoli's binary animations. This firmware has 115 `.animation_bin` files in
   `/system/etc/led-resources` and 30 volume steps, as cannoli's does; the ring plays them on the unit
   (Home Assistant's light through `libhmled.so`), `ledcontroller`'s own use of them not watched.
-- **The clock display**: driven (display.c, added 2026-12-07).  Three AW21036 chips behind the LED class
-  `aw21036` (`frame_0` left, `frame_1` middle, `frame_2` right, as the clock stands upright), mapped dot by dot
+- **The clock display**: driven (display.c, added 2026-12-07).  Three LED driver chips behind the LED class,
+  AW21036 on the Dot it was mapped on (`frame_0` left, `frame_1` middle, `frame_2` right, as the clock stands upright), mapped dot by dot
   on a clock Dot and remeasured upright from the top left 2026-12-08 (the wiring was first read half a turn
   around, the font's half-turn symmetric 0, 1, 2, 5 and 8 hiding that an evening): the dots are one chain
   the three chips carry in turn, column by column, top to bottom within a column, left to right across; the
@@ -97,17 +97,25 @@ below). These were checked against this firmware:
   mid-column at the seam), the two dots far right of the minutes are the right chip's channels 34/35, the
   left chip's channel 0 is wired to nothing, a write comes back 0.9 of itself, and writing brightness
   re-latches a chip (so the level is written when it changes, a frame when its 72 digits do).  Root's
-  main.sh display_frame() gives the daemon the files (device.conf DISPLAY_FRAME, group 3991) and stops stock's
+  main.sh display_frame() gives the daemon the files (device.conf DISPLAY_LEDS, group 3991) and then stops stock's
   displayd, which draws its own clock over ours and blanks the display in a dark room; displayd_watch keeps
   it down, for the UX layer starts it again on its own.  Home Assistant reaches the
   display as the settings `clock_display` (a switch), `clock_brightness` (a number, %), `clock_face` (a select:
   the time, or the last thing shown), `clock_timers` (a switch: a running timer counts on the display, a ringing one
-  blinks 0:00), `clock_auto_brightness` (a switch: the TSL2540's lux sets the level, 15% in the dark to 100% at
-  300 lux), `clock_12h` (a switch: the twelve-hour clock, the two dots far right of the minutes its PM and AM) and
+  blinks 0:00), `clock_auto_brightness` (a switch: the TSL2540's lux sets the level, 15% of the light in the dark to all
+  of it at 300 lux; setting the brightness switches it off), `clock_12h` (a switch: the twelve-hour clock, the two dots far right of the minutes its PM and AM) and
   `clock_weather_replies` (a switch: what a spoken weather answer says about the temperature or the condition goes
   on the display while it speaks).  The `clock_show` action puts text on it -- a temperature ("21\u00b0C"), a weather icon's name (sun,
-  cloud, partly, rain, storm, snow, fog), or both -- for `hold` seconds or until another show.  Stock's
-  `led_display_config.json` and `LEDSegmentConfig.json` in `/system/etc` are not used.
+  cloud, partly, rain, storm, snow, fog), or both -- for `hold` seconds; with 0 it is kept for the clock face "temperature",
+  which shows it in turns with the time.
+- The clock Dot is built with one of three LED drivers: TI LP5036, ISSI IS31FL3246 or Awinic AW21036, as the Echo Dot
+  4's ring.  The bootloader enables the one it finds; the LED class's name (`/sys/class/leds/aw21036:frame_0`) tells
+  which.  The map above was measured on an AW21036 Dot; the other two are from the
+  firmware (`led_display_config.json`, `libdisplay_hal.so`, the device trees, whose `frame-channel-map` is the same for
+  all three) and **were not tried on an Echo yet**.  How bright a dot is comes from the table stock uses,
+  `/system/etc/led_display_config.json`: per driver and colour of the cover (idme `alsparams` capcolor) 133 steps of the
+  frame's value, the `brightness` file and a global one (`whitebalance`, `global_current`).  Stock lowers the top step
+  while the Echo is hot (119, 110 of 132); hassmic does not.
 
 `INSTALL=cannoli-ubi` and `LAYER=1` are cannoli's, since the storage and boot chain are cannoli's:
 the image is rooted and built by firebreak with this port's layer (`scripts/overlay.py` finds this

@@ -8091,7 +8091,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 ## Cheesecake port — 2026-12-07
 
 See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli's platform, storage and boot chain
-(`INSTALL=cannoli-ubi`, the layer) on Fire OS 8888, with a display of 107 dots on three AW21036 chips.
+(`INSTALL=cannoli-ubi`, the layer) on Fire OS 8888, with a display of 107 dots on three LED driver chips.
 
 - [x] **On a clock Dot** (2026-12-07): voice, Home Assistant, the settings page, push updates, adb over Wi-Fi, the
       display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
@@ -8099,6 +8099,18 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       --overlay`.
 - [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
       module loaded on the Echo.
+- [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and
+      AW21036 as stock's `led_display_config.json` does, display.c takes the one that is there, main.sh `display_frame`
+      gives its files.  The device trees' `frame-channel-map` of frame_0..2 is the same for all three, so one map does.
+      The level goes by stock's table (133 steps per driver and cover colour: frame value, brightness, global), where
+      display.c wrote 255 into the frame, a linear brightness and no global value before: at the top a Glacier
+      AW21036 now gets 175 of 255 a dot, stock's most.  Auto keeps the light it had (15 % in the dark = level 61).
+      Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
+      again, displayd stopped only once hassmic has the files.  `make unit-display`.
+- [ ] **On clock Dots:** the display on an LP5036 and on an IS31FL3246; on the AW21036 again how the levels look
+      since they go by stock's table, and whether the look every 5 s for another's writing ever finds one while displayd is
+      down ("something else wrote it" in the log once after the start is displayd's own).
+- [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 

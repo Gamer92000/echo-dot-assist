@@ -176,6 +176,7 @@ tests/otatool_test.sh                             # the PC's otatool (Python) ag
                                                  # stand-in, the Echo's own first, ledcontroller started again
 .venv/bin/python tests/fake_improv.py             # setup from a phone (Improv over BLE) on a fake Bluetooth controller,
                                                  # Wi-Fi through root's wifi.sh, adoption, factory reset
+.venv/bin/python tests/fake_ha_clock.py           # the clock display (the Echo Dot 5 with clock) against build/hassmic-host-clock
 .venv/bin/python tests/fake_ha_bt_proxy.py        # the Bluetooth proxy switched off and on (issue #152) on that controller
 ```
 

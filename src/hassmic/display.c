@@ -1,12 +1,12 @@
-/* The clock display of the Echo Dot 5 with clock (cheesecake): a matrix of 107 dots in 5 rows behind three AW21036 LED
- * drivers, the LED class "aw21036" (frame_0 = the left block, frame_1 = the middle, frame_2 = the right, as the clock
- * stands upright).  Root's
- * main.sh display_frame() gives the daemon the chips' frame and brightness files (device.conf DISPLAY_FRAME) and
- * stops stock's displayd (init.displayd.rc), kept down by its displayd_watch: it draws its own clock and -- the
- * trap of the first port's night (2026-12-08) -- blanks the display when the room goes dark, whatever ours drew,
- * and the UX layer starts it again on its own.  Until it is stopped it owns them; a boot of stock may show its
- * own clock until ours writes.  What the writes mean was
- * measured dot by dot on a clock Dot that day, as scripts/led-probe.sh measures the ring:
+/* The clock display of the Echo Dot 5 with clock (cheesecake): a matrix of 107 dots in 5 rows behind three LED driver
+ * chips of 36 channels, frame_0 = the left block, frame_1 = the middle, frame_2 = the right, as the clock stands
+ * upright.  The model is built with one of three drivers (LP5036, IS31FL3246, AW21036: board.display_chips), which the
+ * bootloader enables by what it finds; the device tree maps their channels to the dots alike, so one map does for all.
+ * Root's main.sh display_frame() gives the daemon the chips' files (device.conf DISPLAY_LEDS) and stops stock's displayd
+ * (init.displayd.rc), kept down by its displayd_watch: it draws its own clock and -- the trap of the first port's night
+ * (2026-12-08) -- blanks the display when the room goes dark, whatever ours drew, and the UX layer starts it again on
+ * its own.  What the writes mean was measured dot by dot on a clock Dot with AW21036s that day, as scripts/led-probe.sh
+ * measures the ring:
  *
  *   the walk   the display is one chain of dots the three chips carry in turn, column by column: top to bottom
  *              within a column, left to right across columns.  The chips hand it over mid-column at the seam: the
@@ -20,32 +20,46 @@
  *   the latch  writing brightness re-latches a chip: the level is written only when it changes, a frame only when its
  *              72 digits do.
  *
+ * How bright: stock's own table (/system/etc/led_display_config.json), per driver and colour of the cover 133 steps of
+ * the frame's value, the brightness file and a global one (AW21036: whitebalance, IS31FL3246: global_current).  The
+ * drivers' brightness files are not one scale (half way up the LP5036's stands at 136, the AW21036's at 20), the
+ * table's steps are; and no cover gets the full 255 in a frame (111 to 200 at the top step), so neither does it here.
+ * Stock also lowers the top step while the Echo is hot (its thermal states: 119, 110 of 132); that is not done here.
+ *
  * What the display shows, in order of precedence: a ringing timer's blinking 0:00 (by the second's parity), a running
  * timer's countdown (both the "clock_timers" setting's, on by default: "5:23" under an hour, "1:23:45" above), the
  * text of a "clock_show" while its hold lasts, and the face:
  * the time, or -- the "clock_face" setting's temperature mode -- the time and the last text shown taking turns, five
  * seconds each (ROTATE_S), so the clock and the weather alternate; the time alone until one arrives (an automation
- * sends the temperature as it changes; the action's hold 0 is "until another show or a setting's change").
+ * sends the temperature as it changes; the action's hold 0: kept for this face until another show, not shown with the other).
  * The time, as stock draws it: the hour's tens and ones in the left block (a "1" a single column mid-slot: four digits
  * fit), the colon alone in the middle block's second column, the minute's tens beside it and its ones in the right
  * block, the minute's ones centered in its slot like the hour's.  Shown text -- a temperature with its unit, a
  * weather icon's name, both -- is one line of tokens drawn across all 21 columns of the three blocks, centered, a
  * digit's slot three columns wide whatever its glyph.
  *
- * The level is the room's when the "clock_auto_brightness" setting is on (on by default): the light sensor's lux
- * (core_lux, lock-free) mapped logarithmically, 15% in the dark to 100% at 300 lux, in steps of five so dusk does not
- * flicker it per reading; the setting's own number is what shows then.  Off, the "clock_brightness" setting stands.
+ * The level is the room's when the "clock_auto_brightness" setting is on (on by default; auto_level below), else the
+ * "clock_brightness" setting's, which going to a level of its own switches auto off, as the ring's.
  * The thread works out the whole picture once a second and writes only what changed from what the chips were last
  * written: a minute's turn, a countdown's second, the hold's end, the blink and a setting's change (signalled, so each
- * lands at once) all fall out of that one compare.  The settings persist in state/config (settings.c); the time itself
- * is root's to set (clock.c, Home Assistant's): what is rendered is the system clock's localtime. */
+ * lands at once) all fall out of that one compare.  A write that failed, and what somebody else wrote over ours
+ * (stolen()), is written again.  The settings persist in state/config (settings.c); the time itself is root's to set
+ * (clock.c, Home Assistant's): what is rendered is the system clock's localtime.
+ *
+ * Locks: core_lock (the timers: read first, let go) and `lock` (the settings, the text) are never held over a write or
+ * a fade, which take their time; the settings' functions are called with core_lock held, so the thread never takes it
+ * inside `lock`.  `paint_lock` is the writer's: the thread's, and display_shutdown's. */
 #include "display.h"
 #include "board.h"
 #include "core.h"
+#include "json.h"
+#include "logread.h"
+#include "ringlive.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -53,11 +67,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#define LIT 0xff                                    /* what a lit dot's channel is written (the driver scales it) */
+#define LIT 1                                       /* a dot that is on, in the picture; the frame has the table's value */
 #define MAXTOK 16                                   /* the widest line: 21 columns, a token at least a dot wide */
 #define ROTATE_S 5                                 /* the temperature face's turns: s the time, s the shown */
 #define FADE_MS 350                                /* a frame change dissolves over this, unless it ticks (below) */
 #define FADE_STEPS 7                               /* the fade's writes: I2C takes one in a few ms */
+#define CHECK_S 5                                  /* how often to look whether somebody else wrote the chips */
 
 /* ---------------------------------------------------------------- the map */
 
@@ -278,18 +293,131 @@ static int countdown_tokens(long long left_ms, struct tok *t)
     return n;
 }
 
-/* ---------------------------------------------------------------- the writer */
+/* ---------------------------------------------------------------- the chips */
 
-static int frame_fd[3] = { -1, -1, -1 }, bright_fd[3] = { -1, -1, -1 };
-static unsigned char shown[3][36];                 /* the 72 digits each chip was last written */
-static int shown_level = -1;                       /* the brightness each chip was last written at, 0..255 */
-static int fail_errno;                             /* the last write error, logged once until it changes */
+static const struct display_chip *chip_is;         /* the driver this Echo was built with; NULL: none, or not ours */
+static char chip_dir[200];                         /* where its LED class devices are */
 
-static void fail_log(const char *what, int chip)
+/* A chip's file.  chip 0..2 as the map counts them: right, middle, left = the class's frame_2, frame_1, frame_0 */
+static void chip_path(char *out, size_t cap, const char *led, int chip, const char *file)
 {
-    if (errno == fail_errno) return;
-    fail_errno = errno;
-    fprintf(stderr, "clock display: writing chip %d's %s: %s\n", chip, what, strerror(errno));
+    snprintf(out, cap, "%s/%s:frame_%d/%s", chip_dir, led, 2 - chip, file);
+}
+
+/* The first driver of the board's list whose six files hassmic may write (root's main.sh display_frame() gave them; an
+ * older one, or one that could not, leaves stock's clock on: then this Echo has no display of ours, no settings) */
+static void find(void)
+{
+    const char *fake = getenv("HASSMIC_FAKE_DISPLAY");          /* tests: a folder in place of /sys/class/leds */
+    snprintf(chip_dir, sizeof chip_dir, "%s", fake ? fake : "/sys/class/leds");
+    for (const struct display_chip *d = board.display_chips; d && d->led; d++) {
+        char f[300]; int ok = 1;
+        chip_path(f, sizeof f, d->led, 2, "frame");
+        if (access(f, F_OK)) continue;
+        for (int c = 0; c < 3 && ok; c++) {
+            chip_path(f, sizeof f, d->led, c, "frame"); ok = !access(f, W_OK);
+            if (ok) { chip_path(f, sizeof f, d->led, c, "brightness"); ok = !access(f, W_OK); }
+        }
+        if (ok) chip_is = d;
+        else fprintf(stderr, "clock display: not here: hassmic may not write %s (root's main.sh gives it at the satellite's start)\n", f);
+        return;
+    }
+    if (board.display_chips) fprintf(stderr, "clock display: not here: none of the board's LED drivers is there\n");
+}
+
+int display_present(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, find);
+    return chip_is != NULL;
+}
+
+/* ---------------------------------------------------------------- the brightness table */
+
+static struct display_duty duty[DISPLAY_STEPS];
+
+int display_table(const char *s, size_t n, const char *driver, int capcolor, struct display_duty out[DISPLAY_STEPS])
+{
+    struct json j = { 0 }; char want[24] = ""; int tabs = -1, ntab = 0;
+    if (json_parse(&j, s, n)) { json_free(&j); return -1; }
+    int caps = json_get(&j, 0, "cap_color"), list = json_get(&j, 0, "led_driver");
+    if (capcolor >= 0 && json_type(&j, caps) == J_ARR)
+        JSON_EACH(&j, caps, k) if (json_int(&j, json_get(&j, k, "cap_color_number"), -1) == capcolor) json_str(&j, json_get(&j, k, "color"), want, sizeof want);
+    if (json_type(&j, list) == J_ARR)
+        JSON_EACH(&j, list, k) if (tabs < 0 && json_streq(&j, json_get(&j, k, "driver_name"), driver)) tabs = json_get(&j, k, "brightness_table");
+    if (json_type(&j, tabs) == J_OBJ) {
+        for (int i = 0; i < DISPLAY_STEPS; i++) out[i] = (struct display_duty){ 255, 255, 255 };
+        for (int t = json_first(&j, tabs); t >= 0 && ntab >= 0; t = json_next(&j, tabs, t)) {
+            char key[24] = ""; json_str(&j, t, key, sizeof key);
+            t = json_next(&j, tabs, t);             /* an object's key, then its value */
+            if (t < 0) break;
+            if (want[0] && strcmp(key, want)) continue;
+            if (json_type(&j, t) != J_ARR || json_len(&j, t) != DISPLAY_STEPS) { ntab = -1; break; }
+            int i = 0;
+            JSON_EACH(&j, t, e) {
+                /* (the LP5036's rows have no global_br: 255 stands, never written) */
+                long long f = json_int(&j, json_get(&j, e, "intensity"), -1), b = json_int(&j, json_get(&j, e, "brightness"), -1),
+                          g = json_int(&j, json_get(&j, e, "global_br"), 255);
+                if (f < 1 || f > 255 || b < 1 || b > 255 || g < 1 || g > 255) { ntab = -1; break; }
+                if (f < out[i].frame) out[i].frame = (unsigned char)f;      /* the cap colour unknown: the dimmer */
+                if (b < out[i].bright) out[i].bright = (unsigned char)b;    /* of the tables */
+                if (g < out[i].global) out[i].global = (unsigned char)g;
+                i++;
+            }
+            if (ntab >= 0) ntab++;
+        }
+    }
+    json_free(&j);
+    return ntab > 0 ? 0 : -1;
+}
+
+/* The table of this Echo's driver and cover.  Without one (a file that is not stock's): the lowest frame value any
+ * cover has, the brightness files taken as a plain scale */
+static void table_load(void)
+{
+    char path[300], *js = NULL; size_t n = 0; int rc = -1, cc = ringlive_capcolor();
+    const char *root = getenv("HASSMIC_LED_ROOT");
+    snprintf(path, sizeof path, "%s/led_display_config.json", root ? root : "/system/etc");
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if ((js = malloc(1 << 18))) { n = fread(js, 1, 1 << 18, f); if (n < 1 << 18) rc = display_table(js, n, chip_is->table, cc, duty); }
+        free(js); fclose(f);
+    }
+    if (rc) for (int i = 0; i < DISPLAY_STEPS; i++)
+        duty[i] = (struct display_duty){ 111, (unsigned char)(1 + 254 * i / (DISPLAY_STEPS - 1)), 255 };
+    fprintf(stderr, "clock display: %s, cap colour %d%s\n", chip_is->led, cc, rc ? ", no brightness table (led_display_config.json)" : "");
+}
+
+/* ---------------------------------------------------------------- the writer (all of it: paint_lock held) */
+
+static pthread_mutex_t paint_lock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int stopping;                        /* display_shutdown: nothing is drawn any more, a fade ends */
+
+/* Each chip's three files: open, whether what we last wrote stands (known), and what the file read right after that:
+ * a write comes back scaled, so ours is only told from another's by what ours read as */
+enum { W_FRAME, W_BRIGHT, W_GLOBAL, W_FILES };
+static struct wfile { int fd, known, wronly; char back[80]; } wf[3][W_FILES];
+static unsigned char shown[3][36];                 /* what each chip's frame was last written */
+static struct display_duty shown_duty[3];          /* and its level */
+static int failing;                                /* a write failed: said once, until everything is written again */
+static int steals;                                 /* looks in a row that found another's writing */
+
+static int put(int chip, int what, const char *text, size_t n)
+{
+    struct wfile *w = &wf[chip][what];
+    const char *file = what == W_FRAME ? "frame" : what == W_BRIGHT ? "brightness" : chip_is->global;
+    char path[300]; int e;
+    w->known = 0; w->back[0] = 0;
+    chip_path(path, sizeof path, chip_is->led, chip, file);
+    if (w->fd < 0) {
+        w->wronly = 0;
+        if ((w->fd = open(path, O_RDWR | O_CLOEXEC)) < 0) { w->wronly = 1; w->fd = open(path, O_WRONLY | O_CLOEXEC); }
+    }
+    if (w->fd >= 0 && pwrite(w->fd, text, n, 0) == (ssize_t)n) { w->known = 1; return 0; }
+    e = errno;
+    if (w->fd >= 0) { close(w->fd); w->fd = -1; }
+    if (!failing) { failing = 1; fprintf(stderr, "clock display: cannot write %s: %s; tried again every second\n", path, strerror(e)); }
+    return -1;
 }
 
 static int write_frame(int chip, const unsigned char dots[36])
@@ -298,81 +426,127 @@ static int write_frame(int chip, const unsigned char dots[36])
     char out[73];
     for (int s = 0; s < 36; s++) { out[s * 2] = hex[dots[s] >> 4]; out[s * 2 + 1] = hex[dots[s] & 15]; }
     out[72] = '\n';
-    if (frame_fd[chip] < 0) {
-        frame_fd[chip] = open(board.display_frame[chip], O_WRONLY);
-        if (frame_fd[chip] < 0) { fail_log("frame", chip); return -1; }
-    }
-    if (write(frame_fd[chip], out, sizeof out) != sizeof out) {
-        int e = errno; close(frame_fd[chip]); frame_fd[chip] = -1; errno = e; fail_log("frame", chip); return -1;
-    }
+    if (put(chip, W_FRAME, out, sizeof out)) return -1;
     memcpy(shown[chip], dots, 36);
     return 0;
 }
 
+/* a chip's level: the global value as stock's HAL writes it, once per colour, then the brightness.  Bright 0: dark, the
+ * global value left as it is */
+static void write_duty(int chip, const struct display_duty *d)
+{
+    char out[24]; int n;
+    if (chip_is->global && d->bright && (!wf[chip][W_GLOBAL].known || shown_duty[chip].global != d->global)) {
+        n = snprintf(out, sizeof out, "%d %d %d\n", d->global, d->global, d->global);
+        if (!put(chip, W_GLOBAL, out, (size_t)n)) shown_duty[chip].global = d->global;
+    }
+    if (!wf[chip][W_BRIGHT].known || shown_duty[chip].bright != d->bright) {
+        n = snprintf(out, sizeof out, "%d\n", d->bright);
+        if (!put(chip, W_BRIGHT, out, (size_t)n)) shown_duty[chip].bright = d->bright;
+    }
+}
+
+static int read_back(struct wfile *w, char out[80])
+{
+    ssize_t n = w->fd < 0 || w->wronly ? -1 : pread(w->fd, out, 79, 0);
+    if (n <= 0) return -1;
+    out[n] = 0; out[strcspn(out, "\r\n")] = 0;
+    return 0;
+}
+
+/* Whether a file no longer reads as it did after our write: displayd drew between its start and root's stop of it (init
+ * starts it as the boot is done, the UX layer later).  Everything is then written again.  A file that never reads the
+ * same twice must not have us rewrite it all day: after a few in a row the looks stop until a chip is written anew */
+static int stolen(void)
+{
+    char now[80]; int other = 0;
+    for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++)
+        if (wf[c][i].known && wf[c][i].back[0] && !read_back(&wf[c][i], now) && strcmp(now, wf[c][i].back)) other = 1;
+    if (!other) { steals = 0; return 0; }
+    if (++steals > 5) return 0;
+    if (steals == 1) fprintf(stderr, "clock display: something else wrote it, ours again\n");
+    for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++) wf[c][i].known = 0;
+    return 1;
+}
+
 /* A frame change that dissolves: FADE_STEPS writes from what the chips were last written to TO over FADE_MS, the
  * three chips stepping together (chips one after another swept the display, the right block a fade ahead of the
- * left, 2026-12-08; a run of frames that tick skips this).  write_frame keeps shown up to date, so the last write
- * is TO itself; a write that fails leaves the caller's next second to take it again */
+ * left, 2026-12-08; a run of frames that tick skips this).  A chip whose frame is not known (the first, one that
+ * failed) gets its frame at once; one that fails here is left to the next second */
 static void fade_all(unsigned char to[3][36])
 {
-    unsigned char from[3][36];
+    unsigned char from[3][36]; int go[3], any = 0;
     memcpy(from, shown, sizeof from);
-    for (int step = 1; step <= FADE_STEPS; step++) {
+    for (int c = 0; c < 3; c++) {
+        go[c] = wf[c][W_FRAME].known && memcmp(from[c], to[c], 36);
+        if (!wf[c][W_FRAME].known) write_frame(c, to[c]);
+        any |= go[c];
+    }
+    for (int step = 1; any && step <= FADE_STEPS; step++) {
         for (int c = 0; c < 3; c++) {
             unsigned char mix[36];
-            if (!memcmp(from[c], to[c], 36)) continue;   /* this chip has nothing to dissolve */
+            if (!go[c]) continue;                       /* this chip has nothing to dissolve */
             for (int s = 0; s < 36; s++)
                 mix[s] = (unsigned char)((int)from[c][s] + ((int)to[c][s] - (int)from[c][s]) * step / FADE_STEPS);
-            write_frame(c, mix);
+            if (write_frame(c, mix)) go[c] = 0;
         }
+        if (atomic_load(&stopping)) return;
         if (step < FADE_STEPS) usleep(FADE_MS * 1000 / FADE_STEPS);
     }
 }
 
-static int write_level(int chip, int level)        /* 0..255 */
+/* The picture (LIT or 0 a dot) at level 0..100 onto the chips, where it differs from what they show.  On the way up the
+ * level goes first, on the way to dark the dots do: neither shows a flash of the other's */
+static void paint(unsigned char dots[3][36], int level, int snap)
 {
-    char out[5];
-    int n = snprintf(out, sizeof out, "%d\n", level);
-    if (bright_fd[chip] < 0) {
-        bright_fd[chip] = open(board.display_bright[chip], O_WRONLY);
-        if (bright_fd[chip] < 0) { fail_log("brightness", chip); return -1; }
+    static const struct display_duty dark = { 0, 0, 0 };
+    const struct display_duty *d = level > 0 ? &duty[(level * (DISPLAY_STEPS - 1) + 50) / 100] : &dark;
+    unsigned char to[3][36];
+    for (int c = 0; c < 3; c++) for (int s = 0; s < 36; s++) to[c][s] = dots[c][s] ? d->frame : 0;
+    if (d->bright) for (int c = 0; c < 3; c++) write_duty(c, d);
+    if (!snap) fade_all(to);
+    else for (int c = 0; c < 3; c++)
+        if (!wf[c][W_FRAME].known || memcmp(to[c], shown[c], 36)) write_frame(c, to[c]);
+    if (!d->bright) for (int c = 0; c < 3; c++) write_duty(c, d);
+    int bad = 0;
+    for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++) {
+        struct wfile *w = &wf[c][i];
+        if (w->known && !w->back[0] && read_back(w, w->back)) w->back[0] = 0;
+        if (!w->known && (i != W_GLOBAL || (chip_is->global && d->bright))) bad = 1;
     }
-    if (write(bright_fd[chip], out, n) != n) {
-        int e = errno; close(bright_fd[chip]); bright_fd[chip] = -1; errno = e; fail_log("brightness", chip); return -1;
-    }
-    return 0;
+    if (failing && !bad) { failing = 0; fprintf(stderr, "clock display: written again\n"); }
 }
 
 /* ---------------------------------------------------------------- the state and the thread */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t tick = PTHREAD_COND_INITIALIZER;
-static int on_state = 1, level_state = 100;        /* "clock_display", "clock_brightness": on and full, as measured */
+static int on_state = 1, level_state = 100;        /* "clock_display", "clock_brightness": on and full */
 static int mode_state = DISPLAY_CLOCK, timers_state = 1, auto_state = 1;
-static int level_shown = 100;                      /* the level the display shows now (auto's, when auto is on) */
+static int auto_now = -1;                          /* the level auto shows, -1 none yet */
+static int poked;                                  /* a setting or a text changed: the thread draws now */
 static struct tok kept[MAXTOK]; static int kept_n;   /* "clock_show" hold 0: the temperature face's line */
 static struct tok held[MAXTOK]; static int held_n;   /* a hold's line, while it lasts */
-static time_t hold_until;                          /* when the hold ends, 0 none */
+static long long hold_until;                       /* when the hold ends, on the monotonic clock (ms) */
 static int started, warned_empty;
 
-int display_present(void) { return board.display_frame != NULL; }
+static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static void poke(void) { poked = 1; pthread_cond_signal(&tick); }      /* lock held */
 
 int display_on(int set)                            /* -1 reads */
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) { on_state = set; pthread_cond_signal(&tick); set = 0; }
+    if (set >= 0) { on_state = set; poke(); set = 0; }
     else set = on_state;
     pthread_mutex_unlock(&lock);
     return set;
 }
 
-int display_level(int set)                         /* -1 reads the level shown, auto included */
+int display_level(int set)                         /* -1 reads: the owner's level, whatever auto shows */
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) {                                /* remembered, applied once auto goes off */
-        level_state = set > 100 ? 100 : set < 0 ? 0 : set;
-        pthread_cond_signal(&tick); set = 0;
-    } else set = started ? level_shown : level_state;
+    if (set >= 0) { level_state = set > 100 ? 100 : set; auto_state = 0; poke(); set = 0; }      /* auto off, or it moves */
+    else set = level_state;
     pthread_mutex_unlock(&lock);
     return set;
 }
@@ -380,7 +554,7 @@ int display_level(int set)                         /* -1 reads the level shown, 
 int display_mode(int set)                          /* -1 reads */
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) { mode_state = set ? DISPLAY_TEMPERATURE : DISPLAY_CLOCK; pthread_cond_signal(&tick); set = 0; }
+    if (set >= 0) { mode_state = set ? DISPLAY_TEMPERATURE : DISPLAY_CLOCK; poke(); set = 0; }
     else set = mode_state;
     pthread_mutex_unlock(&lock);
     return set;
@@ -389,7 +563,7 @@ int display_mode(int set)                          /* -1 reads */
 int display_timers(int set)                        /* -1 reads */
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) { timers_state = !!set; pthread_cond_signal(&tick); set = 0; }
+    if (set >= 0) { timers_state = !!set; poke(); set = 0; }
     else set = timers_state;
     pthread_mutex_unlock(&lock);
     return set;
@@ -398,7 +572,7 @@ int display_timers(int set)                        /* -1 reads */
 int display_auto(int set)                          /* -1 reads */
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) { auto_state = !!set; pthread_cond_signal(&tick); set = 0; }
+    if (set >= 0) { auto_state = !!set; poke(); set = 0; }
     else set = auto_state;
     pthread_mutex_unlock(&lock);
     return set;
@@ -407,7 +581,7 @@ int display_auto(int set)                          /* -1 reads */
 int display_12h(int set)                            /* -1 reads */
 {
     pthread_mutex_lock(&lock);
-    if (set >= 0) { twelve_state = !!set; pthread_cond_signal(&tick); set = 0; }
+    if (set >= 0) { twelve_state = !!set; poke(); set = 0; }
     else set = twelve_state;
     pthread_mutex_unlock(&lock);
     return set;
@@ -430,16 +604,16 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
     int n = parse_text(text, t, MAXTOK, err, cap);
     if (n < 0) return -1;
     pthread_mutex_lock(&lock);
-    held_n = 0; hold_until = 0;                    /* any show ends the one before, hold or face */
+    held_n = 0;                                    /* any show ends the one before, hold or face */
     if (hold_s > 0) {
         memcpy(held, t, (size_t)n * sizeof *t); held_n = n;
-        hold_until = time(NULL) + hold_s;
+        hold_until = mono_ms() + hold_s * 1000LL;
     } else {
         memcpy(kept, t, (size_t)n * sizeof *t); kept_n = n;
     }
-    pthread_cond_signal(&tick);
+    poke();
     pthread_mutex_unlock(&lock);
-    fprintf(stderr, "clock display: shown \"%s\", hold %d s\n", text, hold_s);
+    LOGT_PRIVATE(LOG_LIGHTS, "clock display: shown \"%s\", hold %d s", text, hold_s);
     return 0;
 }
 
@@ -582,38 +756,47 @@ void display_reply(const char *text)
         display_show(icon, REPLY_HOLD_S, e, sizeof e);          /* the condition alone: rain without numbers */
 }
 
-/* The room's level for the sensor's lux (NAN: the sensor is not there, the setting's own stands): logarithmic
- * from 15% in the dark to 100% at 300 lux, in steps of five, so a reading near a step's edge does not flicker it. */
-static int auto_level(float lux)
+/* The room's level for the sensor's lux (NAN: the sensor gives none, the setting's own stands).  The light goes with
+ * the logarithm of the lux, from 15 % of the most in the dark to all of it at 300 lux, as it was tried on a clock Dot
+ * with the brightness file as a plain scale (2026-12-08).  The table's steps are not light but look even: on that Dot's
+ * AW21036 the light goes with their 3.8th power (step 66 of 132: 7.6 %, 100: 33 %), so 15 % of the light is level 61.
+ * Moved only by 3 points or more, so dusk does not flicker it per reading; the ends are always reached */
+int display_auto_level(float lux, int was)
 {
-    if (isnan(lux)) return level_state;
-    float l = 15.0f + 85.0f * log10f(1.0f + lux) / log10f(301.0f);
-    if (l < 15.0f) l = 15.0f;
-    if (l > 100.0f) l = 100.0f;
-    return (int)l / 5 * 5;
+    float light = 0.15f + 0.85f * log10f(1.0f + (lux > 0 ? lux : 0)) / log10f(301.0f);
+    int l = (int)lroundf(100.0f * powf(light > 1 ? 1 : light, 1 / 3.8f));
+    return was >= 0 && abs(l - was) < 3 && l != 100 ? was : l;
+}
+
+/* the timers as the core has them (core_lock) */
+struct timers { int ringing, running; long long left; };
+static struct timers timers_now(void)
+{
+    struct timers t = { 0, 0, 0 };
+    pthread_mutex_lock(&core_lock);
+    t.ringing = core_timers_ringing(NULL, 0) > 0;
+    t.running = core_timer_next(NULL, 0, NULL, &t.left) == 1;
+    pthread_mutex_unlock(&core_lock);
+    return t;
 }
 
 /* What the dots should be now, by precedence; under the lock.  The "clock_timers" setting holds off the ringing
  * blink too, as the Shows' "Timers on screen" does (screen.h): one setting for every timer on the display.
  * Returns the picture's kind: 1 the countdown or the blink -- frames that change every second and land at once,
- * so a run of them never fades; 0 the face and the shown text, whose changes dissolve (fade_frame). */
-static int compose(struct tm *tm, time_t now, unsigned char dots[3][36])
+ * so a run of them never fades; 0 the face and the shown text, whose changes dissolve (fade_all). */
+static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned char dots[3][36])
 {
     struct tok t[MAXTOK];
-    long long left = 0;
     int n;
-    int kind = 0;
-    if (timers_state && core_timers_ringing(NULL, 0) > 0) {
+    if (timers_state && tr->ringing) {
         if (now & 1) { memset(dots, 0, 3 * 36); return 1; }  /* the blink's dark half */
         n = countdown_tokens(0, t);                          /* "0:00" */
-        kind = 1;
-    } else if (timers_state && core_timer_next(NULL, 0, NULL, &left) == 1) {
-        n = countdown_tokens(left, t);
-        kind = 1;
-    } else if (held_n && now < hold_until) {
+    } else if (timers_state && tr->running) {
+        n = countdown_tokens(tr->left > 0 ? tr->left : 0, t);
+    } else if (held_n && mono_ms() < hold_until) {
         compose_tokens(held, held_n, dots); return 0;
     } else {
-        if (held_n) { held_n = 0; hold_until = 0; }          /* the hold is over */
+        held_n = 0;                                          /* the hold is over */
         if (mode_state == DISPLAY_TEMPERATURE && kept_n && (now / ROTATE_S) & 1) {
             compose_tokens(kept, kept_n, dots); return 0;      /* the face takes turns: five seconds the time */
         }                                                   /* (ROTATE_S), five the last thing shown */
@@ -622,56 +805,58 @@ static int compose(struct tm *tm, time_t now, unsigned char dots[3][36])
         face(tm, dots); return 0;
     }
     compose_tokens(t, n, dots);
-    return kind;
+    return 1;
 }
 
-/* The whole picture once: what compose says and the level, written where they differ from what was; under the lock.
- * A run of frames that tick lands at once; a change into or out of one, and every change of the face and of the
- * shown text, dissolves (fade_frame). */
-static int last_kind;                                /* the picture before this one ticked too: snap the ticks */
-
+/* The whole picture once: what compose says and the level, onto the chips.  A run of frames that tick lands at once; a
+ * change into or out of one, and every change of the face and of the shown text, dissolves */
 static void redraw(struct tm *tm, time_t now)
 {
+    static int last_kind;                          /* the picture before this one ticked too: snap the ticks */
     unsigned char dots[3][36];
-    int level = !on_state ? 0 : auto_state ? auto_level(core_lux()) : level_state;
-    int l255 = level * 255 / 100;
-    int kind = 0;
-
+    struct timers tr = timers_now();
+    float lux = core_lux();                        /* (no lock: a sysfs read) */
+    int level, kind = 0;
+    pthread_mutex_lock(&lock);
+    poked = 0;
+    auto_now = isnan(lux) ? -1 : display_auto_level(lux, auto_now);
+    level = !on_state ? 0 : auto_state && auto_now >= 0 ? auto_now : level_state;
     if (!on_state) memset(dots, 0, sizeof dots);
-    else kind = compose(tm, now, dots);
-    int snap = kind && last_kind;
-    last_kind = kind;
+    else kind = compose(tm, now, &tr, dots);
+    pthread_mutex_unlock(&lock);
 
-    if (snap) {
-        for (int c = 0; c < 3; c++)
-            if (memcmp(dots[c], shown[c], 36)) write_frame(c, dots[c]);
-    } else {
-        int changed = 0;
-        for (int c = 0; c < 3; c++) if (memcmp(dots[c], shown[c], 36)) changed = 1;
-        if (changed) fade_all(dots);
+    pthread_mutex_lock(&paint_lock);
+    if (!atomic_load(&stopping)) {
+        static long long looked;
+        long long t = mono_ms();
+        int again = 0;
+        if (t - looked >= CHECK_S * 1000) { looked = t; again = stolen(); }
+        paint(dots, level, again || (kind && last_kind));
     }
-    for (int c = 0; c < 3; c++)
-        if (l255 != shown_level) write_level(c, l255);
-    if (l255 != shown_level) shown_level = l255;
-    level_shown = level;
+    pthread_mutex_unlock(&paint_lock);
+    last_kind = kind;
 }
 
 static void *display_thread(void *arg)
 {
     (void)arg;
     int up = 0;                                    /* the first render's word */
-    pthread_mutex_lock(&lock);
     for (;;) {
         time_t now = time(NULL);
         struct tm tm;
         localtime_r(&now, &tm);
         redraw(&tm, now);
         if (!up) { up = 1; fprintf(stderr, "clock display: the time is %02d:%02d\n", tm.tm_hour, tm.tm_min); }
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);       /* the monotonic pair of the wait, see display_start */
-        ts.tv_sec++;                               /* the next second's picture, or a setting's signal before it */
-        pthread_cond_timedwait(&tick, &lock, &ts);
+        struct timespec wall, ts;
+        clock_gettime(CLOCK_REALTIME, &wall);      /* the wait ends as the wall clock's next second begins, but is the */
+        clock_gettime(CLOCK_MONOTONIC, &ts);       /* monotonic clock's (display_start) */
+        ts.tv_nsec += 1000000000L - wall.tv_nsec;
+        if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
+        pthread_mutex_lock(&lock);
+        while (!poked && pthread_cond_timedwait(&tick, &lock, &ts) == 0) ;     /* a setting's signal before it */
+        pthread_mutex_unlock(&lock);
     }
+    return NULL;
 }
 
 void display_start(void)
@@ -684,18 +869,20 @@ void display_start(void)
     pthread_cond_destroy(&tick);                       /* not the step's own length away -- a backward step froze the */
     pthread_cond_init(&tick, &ca);                     /* display for as long as the clock was moved back (2026-12-08) */
     pthread_condattr_destroy(&ca);
-    started = 1;
+    for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++) wf[c][i].fd = -1;
     map_build();
-    if (pthread_create(&th, NULL, display_thread, NULL)) fprintf(stderr, "clock display: the thread did not start\n");
+    table_load();
+    if (pthread_create(&th, NULL, display_thread, NULL)) { fprintf(stderr, "clock display: the thread did not start\n"); return; }
+    pthread_detach(th);
+    started = 1;
 }
 
 void display_shutdown(void)                        /* the last minute's dots off; the level stands for what wrote it */
 {
-    unsigned char dark[3][36];
+    static const unsigned char dark[36];
     if (!started) return;
-    pthread_mutex_lock(&lock);
-    memset(dark, 0, sizeof dark);
-    for (int c = 0; c < 3; c++)
-        if (memcmp(dark[c], shown[c], 36)) write_frame(c, dark[c]);
-    pthread_mutex_unlock(&lock);
+    atomic_store(&stopping, 1);
+    pthread_mutex_lock(&paint_lock);
+    for (int c = 0; c < 3; c++) write_frame(c, dark);
+    pthread_mutex_unlock(&paint_lock);
 }

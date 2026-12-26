@@ -892,7 +892,7 @@ static void send_light_entities(void)
         pb_str(&arg, 1, "text"); pb_uint(&arg, 2, 3); pb_msg(&b, 3, &arg);
         arg.n = 0; arg.over = 0; pb_str(&arg, 1, "hold"); pb_uint(&arg, 2, 1); pb_msg(&b, 3, &arg);
         pb_str(&b, 5, "Text on the clock display: a temperature (\"21\u00b0C\"), an icon's name (sun, cloud, partly, rain, "
-                        "storm, snow, fog), or both space apart; hold s, 0 until another show");
+                        "storm, snow, fog), or both; hold: seconds, 0 keeps it for the clock face \"temperature\"");
         send_msg(LIST_SERVICE, &b); }
     /* the Echo Show's backlight as stock's Display settings: adaptive (Amazon's lux curve, shifted by the adjustment) or
      * a level of its own (settings.c backlight_auto; root's main.sh sets Android's settings from state/config) */
@@ -1340,10 +1340,8 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         display_on(on); settings_save(); send_setting(key); return;
     }
     else if (type == NUMBER_COMMAND && key == KEY_CLOCK_LEVEL && listed(key)) {   /* a level of its own: auto off, or it moves */
-        int was = display_auto(-1);
-        display_auto(0);
-        display_level(num < 0 ? 0 : num > 100 ? 100 : (int)lroundf(num));
-        settings_save(); if (was) send_setting(KEY_CLOCK_AUTO); send_setting(key); return;
+        display_level(num > 0 ? (int)lroundf(num > 100 ? 100 : num) : 0);
+        settings_save(); send_setting(KEY_CLOCK_AUTO); send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_CLOCK_TIMERS && listed(key)) {
         display_timers(on); settings_save(); send_setting(key); return;

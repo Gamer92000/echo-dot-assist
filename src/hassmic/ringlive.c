@@ -799,7 +799,7 @@ static void on_term(int sig)
     raise(sig);
 }
 
-static int capcolor(void)               /* idme alsparams "... capcolor=0": the table's colour; -1 unknown */
+int ringlive_capcolor(void)               /* idme alsparams "... capcolor=0": the table's colour; -1 unknown */
 {
     const char *f = getenv("HASSMIC_FAKE_ALSPARAMS");
     char *t = slurp(f ? f : "/proc/idme/alsparams", 512, NULL), *c = t ? strstr(t, "capcolor=") : NULL;
@@ -872,11 +872,11 @@ int ringlive_start(int (*hold)(void), int (*level)(void), void (*changed)(void))
             why = "the ring's frame is not 12 x RRGGBB as measured";
     }
     /* 256 kB: the Echo Dot 4's holds a set of tables per LED driver, 119 kB (laser's 22) */
-    if (!why && (!((js = slurp(table, 1 << 18, &n)) || (js = slurp(copy, 1 << 18, &n))) || ringlive_table(js, n, led_chip[0] ? led_chip : NULL, capcolor(), pwm)))
+    if (!why && (!((js = slurp(table, 1 << 18, &n)) || (js = slurp(copy, 1 << 18, &n))) || ringlive_table(js, n, led_chip[0] ? led_chip : NULL, ringlive_capcolor(), pwm)))
         why = "no brightness table (led_mute_ring_config.json, or root's copy of it)";
     free(js);
     if (why) { fprintf(stderr, "light ring live: not here: %s\n", why); return -1; }
-    int cc = capcolor();
+    int cc = ringlive_capcolor();
     fprintf(stderr, "light ring live: %s, %d LEDs%s, at most %02X at level 100 (cap colour %d)\n", frame_path, leds,
             per_led ? (npwr ? " a file each, their supply switched" : " a file each") : "", (int)(255 * pwm[100]), cc);
     {   /* the marker of the last run: lit in this boot, darkened once ringlive_begin came (the writer) */
