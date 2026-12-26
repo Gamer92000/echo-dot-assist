@@ -55,6 +55,8 @@ static void changed_fn(void) { changes++; }
 
 static char dir[256], frame[300];
 static void msleep(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000L }; nanosleep(&t, NULL); }
+/* 1: three frames since W0; waited for, as a busy computer only makes it slower */
+static int moves(int w0) { int i = 0; while (ringlive_writes() - w0 < 3 && i++ < 500) msleep(10); return i < 500; }
 static void put(const char *file, const char *text) { FILE *f = fopen(file, "w"); fputs(text, f); fclose(f); }
 static void get(char *out, size_t cap) { FILE *f = fopen(frame, "r"); size_t k = f ? fread(out, 1, cap - 1, f) : 0; if (f) fclose(f); out[k] = 0; }
 /* 1: the frame ends in LED (six digits and the newline), as soon as it does: waited for, not slept, as the writer runs late under load */
@@ -382,8 +384,7 @@ int main(void)
                                                                          : "1:00FF00,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n");
     check(ringlive_animate(lines, strlen(lines), 0, 1, e, sizeof e) == 0, "an animation");
     msleep(100); w0 = ringlive_writes(); msleep(2000); int rate = (ringlive_writes() - w0) / 2;
-    /* the bound is the point; the floor only says it moves (make -j unit beside ASan compiles saw 12, CI) */
-    char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && rate >= 3, w);
+    char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && moves(w0), w);
     check(ringlive_animate("1:FF0000\n", 9, 0, 1, e, sizeof e) == -1, "a frame for one LED refused");
     char nm[RD_NAME]; ringlive_playing(nm, sizeof nm); check(!strcmp(nm, "animation"), "  the one before plays on");
     ringlive_stop();
@@ -462,7 +463,7 @@ int main(void)
     snprintf(fw, sizeof fw, "  then dark, after %d ms (the fade is 1000)", dark_ms); check(dark_ms >= 750, fw);
     light.on = 1; light.effect = RING_E_RAINBOW; light.fill = 100;
     msleep(200); w0 = ringlive_writes(); msleep(1000); rate = ringlive_writes() - w0;
-    snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate >= 3 && rate <= RINGLIVE_FPS + 1, w);
+    snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && moves(w0), w);
     flashing = 1; light.r = 1; light.g = 0; light.b = 0; msleep(1100);
     flashing = 0; light.effect = RING_E_NONE;
     /* off: everything off, ring.c's palette back */
