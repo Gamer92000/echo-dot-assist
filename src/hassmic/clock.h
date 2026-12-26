@@ -15,6 +15,8 @@ void clock_from_ha(uint32_t epoch);
  * 0: the string is tz_posix's of field 3 (ParsedTimezone, numbers only), matched by its numbers (tz_lookup).  Any
  * lock may be held: the work is done in a thread of its own, after this returns. */
 void clock_zone_from_ha(const char *posix, int names);
+int  clock_zone_set(void);                       /* a time zone is set (persist.sys.timezone) */
+void clock_zone_restore(void);                  /* at start: none set, the last known one to root */
 int  clock_zone(char *out, size_t cap);         /* the zone known here (the country's of Home Assistant's home or of
                                                    the Wi-Fi, or one set and kept; never a guess), "" and 0 none.  Any
                                                    thread: reads state/zone */

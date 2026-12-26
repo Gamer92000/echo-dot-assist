@@ -5203,6 +5203,7 @@ int main(int argc, char **argv)
     static const struct improv_hooks improv_hooks = { improv_attention, improv_authorized };
     if (use_bt) improv_start(&improv_hooks);                 /* setup over Bluetooth, when there is no network (improv.c) */
     if (ota_port) ota_start(ota_port);
+    clock_zone_restore();               /* the firmware emptied it at the boot */
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     wakeclip_start();                                   /* its folder tidied before its setting can switch it on */
     { char p[512]; state_file(p, sizeof p, "score_quiet"); scorebias_load(p); }    /* the quiet rooms (scorebias.h) */

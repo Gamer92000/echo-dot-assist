@@ -13,6 +13,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **The clock display shows the time and running timers.** Home Assistant and the settings page (Lights) get its
   settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
   short text on it, such as an outdoor temperature from an automation.
+- **Echos without a screen keep their time zone over a restart.** Amazon's software forgets it at each start; the Echo now takes
+  the last one until Home Assistant gives it again.
 - **Amazon builds this Echo with one of three LED drivers.** All three are supported, but only one (AW21036) has been
   tried. If your clock stays dark or shows Amazon's own clock, please open an issue with the log.
 
