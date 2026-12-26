@@ -349,8 +349,9 @@ Run in this order. Each step says what it proves.
       with "Bluetooth pairing").  a2dp.c `a2dp_leave` -> `src_leave` on the controller's thread: every source `src_left`
       (want 0: not called back, `state/bt_keys` untouched), every link but the speaker's ended with 0x13.  A source whose
       page is out is disconnected when its Connection Complete comes; the page itself is not cancelled.
-      `tests/fake_bt_reconnect.py`: a phone and a box connected, a box being paged.  **Open:** not tried on an Echo with
-      a real phone (whether one comes back by itself after 0x13); a stream or a call running is not in the test.
+      `tests/fake_bt_reconnect.py`: a phone and a box connected, a box being paged.  On an Echo 2 the same disconnect,
+      started by voice in Echo Direct (built on this project), let one phone go within a second and it did not come back by itself
+      (2026-12-26).  **Open:** this button itself on an Echo, other phones; a stream or a call running is not in the test.
 - [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
       <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
       slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list
