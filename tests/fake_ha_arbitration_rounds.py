@@ -115,4 +115,12 @@ async def main():
     ok = await until(lambda: b.st("arbitration_peers") == 1, 5)
     check(ok and "takes part in rounds again" in a.text(), "arbitration on again: counted at once")
 
+    # muted: it hears nothing and claims nothing, so nobody waits for it
+    a.page.set(mute="on"); ok = await until(lambda: b.st("arbitration_peers") == 0, 5)
+    nb, asked = len(b.starts), b.text().count("no other Echo to ask")
+    b.wake(); await asyncio.sleep(1)
+    check(ok and len(b.starts) == nb + 1 and b.text().count("no other Echo to ask") > asked, "the other Echo muted: known at once, not waited for")
+    b.end_pipeline(); a.page.set(mute="off")
+    check(await until(lambda: b.st("arbitration_peers") == 1, 5), "its microphones on again: counted at once")
+
 run(main, (a, b))

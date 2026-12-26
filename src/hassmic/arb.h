@@ -26,6 +26,8 @@ int  arb_start(int port, const char *node, const struct arb_hooks *h);          
 int  arb_running(void);
 int  arb_arbitrate(int set);                    /* take part in rounds (the "arbitration" setting): 0/1, -1 only reads.  The
                                                  * network (keys, beacons: the settings pages' list of Echos) runs either way */
+/* Our microphones went off or on again: a muted Echo claims nothing, and says so, for the others not to wait for it. */
+void arb_muted(int now);
 int  arb_peers(void);                           /* other members heard from lately that take part in rounds */
 /* A wake word now would go to a round of ours (arb_claim sends a claim with its score): on, in a network, a member
  * to settle with, not Kiosk Satellite mode.  Without one the score goes nowhere and is not worth the front end's time */

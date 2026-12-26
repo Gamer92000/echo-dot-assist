@@ -1711,6 +1711,7 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
     if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
     else { led("-u", "mics-off_on"); led("-s", "mics-off_end"); mics_on(); }
     if (connected && proto->mute_changed) proto->mute_changed(now);
+    arb_muted(now);
     ultrasound_mute(now);                               /* its motion comes from the microphones too */
     tell_plugins();
 }

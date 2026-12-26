@@ -230,7 +230,7 @@ enum { F_QUIET = 1, F_KIOSK = 2, F_HELLO = 4 };
 #define KIOSK_PHRASE  64
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER; /* everything below; taken after core_lock, never before it */
-static int sock = -1, running, arbitrate = 1;    /* arbitrate: take part in rounds (the network runs regardless) */
+static int sock = -1, running, arbitrate = 1, muted;     /* arbitrate: take part in rounds (the network runs regardless); muted: none now */
 static struct sockaddr_in dest;
 static const struct arb_hooks *hooks;
 static char node[NLEN];
@@ -661,8 +661,8 @@ static void beacon(int answer)                          /* answer: to another's 
     struct pkt b; uint8_t l = (uint8_t)strlen(node);
     head(&b, T_BEACON); put(&b, pk, 32); put64(&b, in_net ? net_id : 0); put(&b, &l, 1); put(&b, node, l);
     if (in_net) {
-        /* kiosk: takes part, the other way (an Echo with arbitration off is just quiet, whatever its mode) */
-        uint8_t f = (uint8_t)((!arbitrate || mode == ARB_KIOSK ? F_QUIET : 0) | (arbitrate && mode == ARB_KIOSK ? F_KIOSK : 0)
+        /* kiosk: takes part, the other way (an Echo with arbitration off or muted is just quiet, whatever its mode) */
+        uint8_t f = (uint8_t)((!arbitrate || muted || mode == ARB_KIOSK ? F_QUIET : 0) | (arbitrate && !muted && mode == ARB_KIOSK ? F_KIOSK : 0)
                               | (!answer && now_ms() < hello_until ? F_HELLO : 0));
         put64(&b, next_ctr()); if (f) put(&b, &f, 1);
         tag(&b);
@@ -1319,6 +1319,13 @@ int arb_decide(void)
     pthread_mutex_unlock(&lk);
     LOGT(LOG_ARBITRATION, "arbitration: %s (after %lld ms: %s)\n", win ? "this Echo answers" : "another Echo answers", after, why);
     return win;
+}
+
+void arb_muted(int now)
+{
+    pthread_mutex_lock(&lk);
+    if (now != muted) { muted = now; beacon_at = 0; }  /* the members learn it now, as below */
+    pthread_mutex_unlock(&lk);
 }
 
 int arb_arbitrate(int set)
