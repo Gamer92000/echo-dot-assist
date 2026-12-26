@@ -30,6 +30,12 @@ What changed for people using the Echo, newest first. Details and measurements a
   each its whole time, so in a home whose router announces IPv6 without a way out, every update check, plugin and TTS file
   waited up to 30 seconds first. Now the first address to answer is taken.
 
+## 2026-12-26 — Echo Dot 3: no more restart after a day and a half
+
+- **An Echo Dot 3 no longer runs out of memory after about 35 hours.** Amazon's app starter kept trying to start a
+  metrics app that cannot reach the cloud and lost a little memory each time, about 30 MB an hour, until the Dot restarted
+  by itself. It is stopped now, as on the newer models. Found and measured by the owner of six Dot 3s (#454).
+
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
