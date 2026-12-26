@@ -17,15 +17,18 @@ The times are the Echo's divided by HASSMIC_RECONNECT_SCALE.
   - a restart: both paged again (state/bt_sources);
   - the phone's user disconnects (0x13), the box closes its profiles and then goes out of range: neither paged again,
     state/bt_sources says so;
+  - Home Assistant's "Disconnect phones" (a2dp_leave): phone and box disconnected, still paired, neither paged again,
+    also a box whose page is out just then;
   - the box alone: it configures its stream itself and the Echo leaves that to it; lost again and again within a
     second, each call back later (no tight loop), lost after holding: called back at once;
   - the phone opens AVDTP while the Echo's request waits (the phone's channel wins, the Echo closes its own once
     answered); its gateway refuses the hands-free DLC (DM): said, RFCOMM's channel closed;
   - the setting off: nothing paged; a device that forgot its key (0x06): forgotten here too."""
-import os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time
+import asyncio, os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from aioesphomeapi import APIClient
 from fake_hfp import Phone, check, wait, fcs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,6 +50,7 @@ class Chip(Phone):
         self.devlist = []
         super().__init__(addr=bytes(6), handle=0x0fff, name="chip")
         self.pages = []                                                          # (address, time)
+        self.page_s = 0.05                                                       # what a page takes
 
     def command(self, op, par):
         if op == 0x0411 or op == 0x0413:                                         # (status first, as Phone does it)
@@ -61,7 +65,7 @@ class Chip(Phone):
             d = next((x for x in self.devlist if x.addr == par[:6]), None)
             self.pages.append((par[:6], time.time()))
             def complete():
-                time.sleep(0.05)
+                time.sleep(self.page_s)
                 if d and d.present and not d.linked:
                     d.linked = True
                     self.event(0x03, bytes([0]) + struct.pack("<H", d.handle) + d.addr + bytes([1, 0]))
@@ -275,6 +279,15 @@ def pages_of(chip, dev, since=0): return [t for a, t in list(chip.pages) if a ==
 def text(log): return open(log, errors="replace").read()
 
 
+def press(oid):
+    """Home Assistant presses one of the Echo's buttons"""
+    async def go():
+        cli = APIClient("127.0.0.1", PORT, None); await asyncio.wait_for(cli.connect(login=True), 5)
+        key = next(e.key for e in (await cli.list_entities_services())[0] if e.object_id == oid)
+        cli.button_command(key); await cli.device_info(); await cli.disconnect()
+    asyncio.run(go())
+
+
 def ev_wait(dev, kind, what=None, secs=5):
     end = time.time() + secs
     while time.time() < end:
@@ -361,6 +374,36 @@ def main():
         t0 = time.time(); box.drop(0x08)
         time.sleep(1.5)
         check(not pages_of(chip, box, t0), "then out of range: not called back")
+    finally:
+        stop(proc)
+
+    # Home Assistant's "Disconnect phones": both let go as if their users had
+    both = f"{PHONE[::-1].hex()} 5a020c 1 1 1\n{BOX[::-1].hex()} 240424 1 1 0\n"
+    with open(os.path.join(state, "bt_sources"), "w") as f: f.write(both)
+    proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n")
+    phone.present = box.present = True
+    try:
+        check(wait(lambda: phone.linked and box.linked, 5), "both called back")
+        t0 = time.time(); press("disconnect_phones")
+        check(wait(lambda: not phone.linked and not box.linked, 3), "Disconnect phones: both disconnected")
+        time.sleep(1.5)
+        check(not pages_of(chip, phone, t0) and not pages_of(chip, box, t0), "neither called back")
+        check([v[1] for v in sources(state).values()] == ["0", "0"], f"state/bt_sources: neither wanted ({sources(state)})")
+        check(all(a[::-1].hex() in open(os.path.join(state, "bt_keys")).read() for a in (PHONE, BOX)), "both still paired")
+    finally:
+        stop(proc)
+
+    # pressed while the box's page is out
+    with open(os.path.join(state, "bt_sources"), "w") as f: f.write(f"{BOX[::-1].hex()} 240424 1 1 0\n")
+    proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n")
+    box.present = True; chip.page_s = 1.5
+    try:
+        check(wait(lambda: pages_of(chip, box), 5) and not box.linked, "the box being called")
+        press("disconnect_phones")
+        check(not box.linked, "(pressed before it answered)")
+        check(wait(lambda: "0a0b0c0d0e0f disconnected" in text(log), 4) and not box.linked, "it answers: disconnected again")
+        time.sleep(1)
+        check(len(pages_of(chip, box)) == 1, "and not called back")
     finally:
         stop(proc)
 
