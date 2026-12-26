@@ -4,8 +4,8 @@
  *   runas puffin aipc /data/local/hassmic/ledstate [-n N] [-i MS]
  * Once by default; -n: N reads MS apart (default 10), a line each time it changed ("<ms> <reply>"), then how often it
  * changed a second and what a read took.  A reply: "0" and 10 hex digits a LED (aceLedMgr_getLedState's 5 bytes).
- * -p RRGGBB x 12: that picture first into slot -s NAME (default hassmic_live), one frame of -m MS (1000) looped, as
- * ring.c's live frames; the answer printed.  Then the reads, if -n.
+ * -p RRGGBB...: that picture (one RRGGBB per LED, 12 on the Dot 5, 5 on the Echo Pop) first into slot -s NAME (default
+ * hassmic_live), one frame of -m MS (1000) looped, as ring.c's live frames; the answer printed.  Then the reads, if -n.
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -31,7 +31,7 @@ int main(int argc, char **argv)
         case 'p': put = optarg; break;
         case 'm': ms = atoi(optarg); break;
         case 's': slot = optarg; break;
-        default: fprintf(stderr, "usage: ledstate [-p RRGGBBx12 [-m ms] [-s slot]] [-n reads] [-i ms]\n"); return 2;
+        default: fprintf(stderr, "usage: ledstate [-p RRGGBB... [-m ms] [-s slot]] [-n reads] [-i ms]\n"); return 2;
     }
     const char *nm = "hassmic-led";
     struct sockaddr_un u = { .sun_family = AF_UNIX };
@@ -40,14 +40,14 @@ int main(int argc, char **argv)
     if (fd < 0 || connect(fd, (struct sockaddr *)&u, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + strlen(nm)))) {
         perror("ledstate: @hassmic-led"); return 1;
     }
-    char last[256] = "", r[256];
+    char last[512] = "", r[512];
     if (put) {
-        unsigned char m[128]; size_t k = strlen(slot) + 1;
-        if (strlen(put) != 72 || k > 31) { fprintf(stderr, "ledstate: -p takes 12 x RRGGBB\n"); return 2; }
+        unsigned char m[256]; size_t k = strlen(slot) + 1, pl = strlen(put);
+        if (!pl || pl % 6 || pl > 24 * 6 || k > 31) { fprintf(stderr, "ledstate: -p takes 1 to 24 x RRGGBB\n"); return 2; }
         memcpy(m, slot, k);
         memcpy(m + k, "animagictotl\0\0\0\1loopfram", 24); k += 24;
         m[k++] = (unsigned char)(ms >> 24); m[k++] = (unsigned char)(ms >> 16); m[k++] = (unsigned char)(ms >> 8); m[k++] = (unsigned char)ms;
-        for (int i = 0; i < 36; i++) { unsigned v; sscanf(put + 2 * i, "%2x", &v); m[k++] = (unsigned char)v; }
+        for (size_t i = 0; i < pl / 2; i++) { unsigned v; sscanf(put + 2 * i, "%2x", &v); m[k++] = (unsigned char)v; }
         double a = now_ms(); ssize_t g;
         if (send(fd, m, k, MSG_NOSIGNAL) != (ssize_t)k || (g = recv(fd, r, sizeof r - 1, 0)) <= 0) { fprintf(stderr, "ledstate: no answer\n"); return 1; }
         r[g] = 0; printf("put %s: %s (%.1f ms)\n", slot, r, now_ms() - a);

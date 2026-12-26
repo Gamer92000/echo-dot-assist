@@ -34,7 +34,7 @@ ones with the way into each; [`README.md`](README.md) here says how to add a mod
 | ❌ | Echo Dot 5th gen with clock | C4E8S3 | `cheesecake` | 2022-10-20 | *no known exploit yet* |
 | ❌ | Echo Studio (rev2) | O2T2V3 | `octave` | 2022-10-20 | *no known exploit yet* |
 | 🚧 | Fire TV Cube 3rd gen | GA5Z9L | `gazelle` | 2022-10-25 | tracked in [#68](https://github.com/Gamer92000/echo-dot-assist/issues/68) |
-| ❌ | Echo Pop | C2H4R9 | `churro` | 2023-05-31 | *no known exploit yet* |
+| 🚧 | Echo Pop | C2H4R9 | [`churro`](churro/README.md) | 2023-05-31 | runs on one churro (Fire OS 6.5.7.5/8349, 2026-12-25): cannoli's platform (MT8519, kernel 5.4.86, NAND, UBI, `INSTALL=cannoli-ubi`), a 5-LED ACS ring, TAS5805m amplifier primary with MAX98396 alternate; unlocked and rooted by gamer-firebreak's `unlock --device churro --overlay hassmic-churro-overlay.zip` (repacked Dot 5 TWRP in slot B); the layer mounted, hassmic running in `u:r:hassmic:s0` under Enforcing, self test passed and audio capture working; Home Assistant connected and voice working (2026-12-26); `stock` and the other five builds not run yet; the light sensor, speaker gain and calls unconfirmed; the volume curve and music latency are cannoli's until measured on a churro |
 | ❌ | Echo Show 5 3rd gen | H97N6S | `hypnos` | 2023-05-31 | *no known exploit yet* |
 | ❌ | Echo Show 8 3rd gen | R85SD6 | `rhodes` | 2023-10-25 | *no known exploit yet* |
 | ❌ | Echo Hub | G6A87E | `galileo` | 2024-02-21 | *no known exploit yet* |

@@ -40,6 +40,7 @@ body:
         - Echo Dot 5 (cannoli)
         - Echo Dot 4 (brownie)
         - Echo Dot 4 with clock (ganache)
+        - Echo Pop (churro)
   - type: dropdown
     id: area
     attributes:

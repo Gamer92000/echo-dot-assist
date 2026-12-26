@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, brownie, laser, ganache]
+        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, brownie, laser, ganache, churro]
         include:
           # where Wi-Fi motion's kernel module is built from, for the cache; what is downloaded is pinned in device.mk or
           # the Makefile (make kernel-tools)
@@ -106,6 +106,9 @@ jobs:
             kcc: arm-eabi-4.8
           - device: ganache
             ksrc: linux-4.9.77
+            kcc: arm-eabi-4.8
+          - device: churro
+            ksrc: linux-5.4.86
             kcc: arm-eabi-4.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -531,8 +534,8 @@ jobs:
               fi
           done
           rm -f secrets/release.key
-          # three files per model, and the firebreak layer of each model that has one (cannoli, brownie, laser and
-          # ganache: four)
+          # three files per model, and the firebreak layer of each model that has one (cannoli, brownie, laser,
+          # ganache and churro: five)
           [ "$layers" -ge 3 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
               { echo "::error::a bundle, or a firebreak layer, is missing"; ls -l dist; exit 1; }
           ls -l dist
@@ -574,6 +577,7 @@ jobs:
               echo "Echo Dot 4th gen rooted with gamer-firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
               echo "Echo 4th gen rooted with gamer-firebreak (the port runs on one Echo 4: installed from a baked image, and on 2026-12-17 rooted again with this layer, from which the port ran and reached Home Assistant; voice not yet tried from the layer): hassmic-laser-overlay.zip, for \`firebreak unlock --device laser --overlay\` (devices/laser/README.md)."
               echo "Echo Dot 4th gen with clock (ganache): the port builds, worked out from its firmware; not run on hardware yet, and gamer-firebreak has no route for it yet — hassmic-ganache-overlay.zip is the layer that route will bake in (devices/ganache/README.md)."
+              echo "Echo Pop (churro): the port builds, worked out from its firmware; not run on hardware yet, and gamer-firebreak has no route for it yet — hassmic-churro-overlay.zip is the layer that route will bake in (devices/churro/README.md)."
           } > notes.md
           cat notes.md; ls -l dist
       - name: Publish
