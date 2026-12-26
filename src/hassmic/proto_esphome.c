@@ -79,6 +79,7 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include "a2dp.h"
+#include "display.h"
 #include "logread.h"
 #include "adbwifi.h"
 #include "arb.h"
@@ -182,7 +183,10 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK };
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
+       /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
+       KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
+       KEY_CLOCK_SHOW };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -576,6 +580,9 @@ static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock 
 /* Home Assistant's select "Wake sound", by core_wake_sound's value (settings.c's are off, on, auto) */
 static const char *const wake_sound_names[3] = { "Off", "On", "Automatic" };
 static int listed(int key);
+/* what the clock face shows, in settings.c clock_face_values' order, named as the settings page does (web/app.js) */
+static const char *const clock_face_names[] = { "Time", "Time and temperature" };
+
 static void send_setting(int key)       /* lock held */
 {
     if (!listed(key)) return;
@@ -669,6 +676,12 @@ static void send_setting(int key)       /* lock held */
     case KEY_ASSIST_VOLUME: case KEY_SOUNDS_VOLUME: case KEY_TIMER_VOLUME: case KEY_CALL_VOLUME:     /* VOL_* order */
         pb_float(&b, 2, core_kind_volume(key - KEY_ASSIST_VOLUME, -1)); send_state(NUMBER_STATE, &b); break;
     case KEY_LED_BRIGHTNESS: { int v = core_led_brightness(-1); if (v >= 0) { pb_float(&b, 2, v); send_state(NUMBER_STATE, &b); } } break;
+    case KEY_CLOCK_ON: pb_uint(&b, 2, display_on(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_CLOCK_LEVEL: pb_float(&b, 2, display_level(-1)); send_state(NUMBER_STATE, &b); break;
+    case KEY_CLOCK_MODE: pb_str(&b, 2, clock_face_names[display_mode(-1)]); send_state(SELECT_STATE, &b); break;
+    case KEY_CLOCK_TIMERS: pb_uint(&b, 2, display_timers(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_CLOCK_AUTO: pb_uint(&b, 2, display_auto(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_CLOCK_12H: pb_uint(&b, 2, display_12h(-1)); send_state(SWITCH_STATE, &b); break;
     case KEY_SCR_AUTO: pb_uint(&b, 2, settings_on("screen_brightness_auto")); send_state(SWITCH_STATE, &b); break;
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
@@ -846,6 +859,38 @@ static void send_light_entities(void)
     { PB(b, 160); pb_str(&b, 1, "led_brightness"); pb_fixed32(&b, 2, KEY_LED_BRIGHTNESS); pb_str(&b, 3, "LED brightness");
       pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 0); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
       pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    /* the clock display's two (display.h): a switch and a number, always where the model has the matrix */
+    if (listed(KEY_CLOCK_ON)) {
+        { PB(b, 160); pb_str(&b, 1, "clock_display"); pb_fixed32(&b, 2, KEY_CLOCK_ON); pb_str(&b, 3, "Clock display");
+          pb_str(&b, 5, "mdi:clock-outline"); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "clock_brightness"); pb_fixed32(&b, 2, KEY_CLOCK_LEVEL); pb_str(&b, 3, "Clock brightness");
+          pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 0); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
+          pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    }
+    /* the rest of the clock display's: the face, the timers over it, the level's auto, and the action */
+    if (listed(KEY_CLOCK_MODE)) {
+        { PB(b, 160); pb_str(&b, 1, "clock_face"); pb_fixed32(&b, 2, KEY_CLOCK_MODE); pb_str(&b, 3, "Clock face");
+          pb_str(&b, 5, "mdi:clock-outline");
+          for (int i = 0; i < 2; i++) pb_str(&b, 6, clock_face_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 160); pb_str(&b, 1, "clock_timers"); pb_fixed32(&b, 2, KEY_CLOCK_TIMERS); pb_str(&b, 3, "Timers on the clock");
+          pb_str(&b, 5, "mdi:timer-outline"); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "clock_12h"); pb_fixed32(&b, 2, KEY_CLOCK_12H); pb_str(&b, 3, "12-hour clock");
+          pb_str(&b, 5, "mdi:clock-digital"); send_msg(LIST_SWITCH, &b); }
+    }
+    if (listed(KEY_CLOCK_AUTO)) {
+        { PB(b, 160); pb_str(&b, 1, "clock_auto_brightness"); pb_fixed32(&b, 2, KEY_CLOCK_AUTO); pb_str(&b, 3, "Clock auto brightness");
+          pb_str(&b, 5, "mdi:brightness-auto"); send_msg(LIST_SWITCH, &b); }
+    }
+    /* a service's listing has no name of its own: field 1 is it, Home Assistant makes the action's id of it
+     * (esphome.<node>_clock_show); the args are field 3, their types api.proto's ServiceArgType (3 string, 1 int) */
+    if (listed(KEY_CLOCK_SHOW)) { PB(b, 256); PB(arg, 64);
+        pb_str(&b, 1, "clock_show"); pb_fixed32(&b, 2, KEY_CLOCK_SHOW);
+        pb_str(&arg, 1, "text"); pb_uint(&arg, 2, 3); pb_msg(&b, 3, &arg);
+        arg.n = 0; arg.over = 0; pb_str(&arg, 1, "hold"); pb_uint(&arg, 2, 1); pb_msg(&b, 3, &arg);
+        pb_str(&b, 5, "Text on the clock display: a temperature (\"21\u00b0C\"), an icon's name (sun, cloud, partly, rain, "
+                        "storm, snow, fog), or both; hold: seconds, 0 keeps it for the clock face \"Time and temperature\"");
+        send_msg(LIST_SERVICE, &b); }
     /* the Echo Show's backlight as stock's Display settings: adaptive (Amazon's lux curve, shifted by the adjustment) or
      * a level of its own (settings.c backlight_auto; root's main.sh sets Android's settings from state/config) */
     if (listed(KEY_SCR_AUTO)) {
@@ -897,6 +942,9 @@ static int listed(int key)
     case KEY_AMBIENT_TEMP: return ambtemp_present() && settings_on("ambient_temperature");
     case KEY_AUDIO_JACK: return jack_present() && settings_on("audio_jack");
     case KEY_LED_AUTO: return have_auto;
+    case KEY_CLOCK_ON: case KEY_CLOCK_LEVEL: return display_present();
+    case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
+    case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
@@ -1284,6 +1332,28 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_LED_BRIGHTNESS) {                  /* a level of its own: auto off, or it moves */
         core_led_brightness(num < 0 ? 0 : (int)lroundf(num)); settings_save(); send_setting(KEY_LED_AUTO); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_ON && listed(key)) {         /* the display's own: settings.c saves it */
+        display_on(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == NUMBER_COMMAND && key == KEY_CLOCK_LEVEL && listed(key)) {   /* a level of its own: auto off, or it moves */
+        display_level(num > 0 ? (int)lroundf(num > 100 ? 100 : num) : 0);
+        settings_save(); send_setting(KEY_CLOCK_AUTO); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_TIMERS && listed(key)) {
+        display_timers(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_AUTO && listed(key)) {
+        display_auto(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_12H && listed(key)) {
+        display_12h(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_CLOCK_MODE && listed(key)) {
+        int m = 0; while (m < 2 && strcmp(clock_face_names[m], opt)) m++;
+        if (m < 2) { display_mode(m); settings_save(); }
+        else log_private("clock display: Home Assistant picked an unknown face \"%s\", ignored", opt);
+        send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_SCR_AUTO && listed(key)) {                  /* saved, shown: settings.c */
         char e[80]; settings_set("screen_brightness_auto", on ? "on" : "off", e, sizeof e); return;
@@ -2253,6 +2323,9 @@ static void send_all_settings(void)
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);
+        send_setting(KEY_CLOCK_ON); send_setting(KEY_CLOCK_LEVEL);
+        send_setting(KEY_CLOCK_MODE); send_setting(KEY_CLOCK_TIMERS); send_setting(KEY_CLOCK_AUTO);
+        send_setting(KEY_CLOCK_12H);
         for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
         send_setting(KEY_AMBIENT_TEMP); send_setting(KEY_AUDIO_JACK);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
@@ -2419,6 +2492,11 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             break;
         }
         free(lines);
+        if (key == KEY_CLOCK_SHOW && listed(KEY_CLOCK_SHOW)) {           /* text for a moment or for good (display.c) */
+            char e[120];
+            if (display_show(args[0], ints[1], e, sizeof e)) fprintf(stderr, "clock display: %s\n", e);     /* (says where, not the text) */
+            break;
+        }
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }
         /* a plugin's action (4.10): from Home Assistant itself, the keyed link, as Drop In's */
         if (PLUGIN_KEY(key)) {

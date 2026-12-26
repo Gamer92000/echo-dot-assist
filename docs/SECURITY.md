@@ -199,6 +199,12 @@ On an Echo Dot 5 "Light ring live" needs nothing new from root: its frames go th
 ring program as Home Assistant's light already does (only animations of hassmic's own, checked there), at the
 brightness Amazon's program sets. Through it hassmic can also read what the LEDs show, nothing more.
 
+On an Echo Dot 5 with clock hassmic draws the clock display itself: at each start root gives it the files of the
+display's three LED chips that hold the picture and the brightness, through a group only hassmic has, and stops Amazon's
+display program. The ring, mute's red included, is not on these chips. A hassmic taken over could
+show anything on the clock, at up to the chips' full brightness, where Amazon's program stays below it and dims a
+hot Echo.
+
 On an Echo Dot 3, an Echo Dot 2 and an Echo 2 root also gives hassmic one file of the LED driver at each start, the ring's frame
 (the colours of its 12 LEDs, for "Light ring live"), through a group only hassmic has. Nothing else of the driver: the
 LEDs' current, their calibration, the start-up ring and the Dot 3's mute button light stay Amazon's ring program's

@@ -31,6 +31,7 @@ part they need, as the table says).
 | **Wake sound** | A select: Off, On or Automatic (no tone when you go straight on after the wake word). Off keeps the sound you chose. See [The wake sound](Talking-to-your-Echo.md#the-wake-sound). It was a switch until 2026-12-07. |
 | **Equalizer** (bass, mid, treble) | −6 to +6 dB each. Amazon's own equalizer, on everything the Echo plays. |
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |
+| **Clock display**, **Clock brightness**, **Clock auto brightness**, **Clock face**, **12-hour clock**, **Timers on the clock**, the action `clock_show` | Echo Dot with clock only: what its display shows and how bright it is. See [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). |
 | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment** | Echo Show only: the screen's backlight. See [Echo Show](Echo-Show.md#brightness). |
 | **Timer ringing**, **Ringing timers** | On while a finished timer rings; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
 | **Stop ringing** | A button: ends a ringing timer and nothing else. |
@@ -72,8 +73,8 @@ A feature only shows on Echos that can do it: the table says which.
 | **Light sensor** | off | "Illuminance". See [Sensors](Sensors.md#light-sensor). |
 | **Wi-Fi signal** | off | "Wi-Fi signal", a diagnostic entity. See [Sensors](Sensors.md#wi-fi-signal). |
 | **Ultrasound motion** (Echo 4, Echo Dot 4 and 5) | off | A motion sensor, its range and sensitivity. See [Sensors](Sensors.md#ultrasound-motion). |
-| **Ambient temperature** (Echo 4, Echo Dot 5) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
-| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
+| **Ambient temperature** (Echo 4, Echo Dot 5 with or without clock) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
+| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5, with or without clock) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
 | **Bluetooth proxy** | on | No entities: Home Assistant's Bluetooth scanner for this Echo. See [below](#bluetooth-proxy). |
 | **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing". See [Music from a phone](Music-from-a-phone.md). |
 | **Play on a Bluetooth speaker** (Music & Bluetooth page) | off | "Bluetooth speaker search", "Play on Bluetooth speaker", "Bluetooth speaker", "Bluetooth speaker delay". See [Bluetooth speaker](Bluetooth-speaker.md). |

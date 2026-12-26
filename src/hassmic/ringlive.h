@@ -72,6 +72,7 @@ void ringlive_duty(const float seen[3], float pwm, unsigned char out[3]);
 /* The brightness table: pwm per level 0..100 of led_mute_ring_config.json's rgbTable for the cap colour (idme alsparams
  * capcolor; -1: unknown, the lower of each level).  chip: where rgbTable holds a table set per LED driver (the Echo Dot
  * 4's: lp5036, is31fl3246, aw21036, each with its cap colours), that driver's; NULL: none.  0, or -1 */
+int  ringlive_capcolor(void);           /* the Echo's own, -1 unknown */
 int  ringlive_table(const char *json, size_t n, const char *chip, int capcolor, float pwm[101]);
 /* The LED driver of board.ring_led_chips that is there: the first whose LED 0 exists, as libacehal_led.so's
  * findLedDrvName takes the first of led_mute_ring_config.json's led_driver list whose sysfs_node does.  color: a pattern

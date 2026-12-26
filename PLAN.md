@@ -4442,7 +4442,7 @@ Run in this order. Each step says what it proves.
       first, 2026-12-06 in its own micRaw, flattened above 50 and put even steps' 90 at mixer 50, 20 dB down, issue
       #388).
       Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, cheesecake.
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -7994,7 +7994,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie, laser); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, cheesecake, brownie, laser); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
@@ -8087,6 +8087,32 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## Cheesecake port — 2026-12-07
+
+See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli's platform, storage and boot chain
+(`INSTALL=cannoli-ubi`, the layer) on Fire OS 8888, with a display of 107 dots on three LED driver chips.
+
+- [x] **On a clock Dot** (2026-12-07): voice, Home Assistant, the settings page, push updates, adb over Wi-Fi, the
+      display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
+- [ ] **The released layer** (`hassmic-cheesecake-overlay.zip`) put on a clock Dot by `firebreak unlock --device cheesecake
+      --overlay`.
+- [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
+      module loaded on the Echo.
+- [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and
+      AW21036 as stock's `led_display_config.json` does, display.c takes the one that is there, main.sh `display_frame`
+      gives its files.  The device trees' `frame-channel-map` of frame_0..2 is the same for all three, so one map does.
+      The level goes by stock's table (133 steps per driver and cover colour: frame value, brightness, global), where
+      display.c wrote 255 into the frame, a linear brightness and no global value before: at the top a Glacier
+      AW21036 now gets 175 of 255 a dot, stock's most.  Auto keeps the light it had (15 % in the dark = level 61).
+      Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
+      again, displayd stopped only once hassmic has the files.  `make unit-display`.
+- [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
+      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; on the AW21036 again how the levels look
+      since they go by stock's table, and whether the look every 5 s for another's writing ever finds one while displayd is
+      down ("something else wrote it" in the log once after the start is
+      displayd's own; "still written over" is not).
+- [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 

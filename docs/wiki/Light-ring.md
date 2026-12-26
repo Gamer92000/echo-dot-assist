@@ -20,6 +20,7 @@ ring, each LED on its own, or (with Light ring live) anything at all. Your own a
 - [The light in Home Assistant](#the-light-in-home-assistant)
 - [Light ring live](#light-ring-live)
 - [Echo Show: the light band](#echo-show-the-light-band)
+- [Echo Dot with clock: the clock display](#echo-dot-with-clock-the-clock-display)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## What the ring shows
@@ -113,7 +114,7 @@ address. It stays the same whatever you call the Echo in Home Assistant; the set
 for them, the Echo installs the ring without them: the light works, but Home Assistant has no fill, no rotation and no
 action.
 
-**On the Echo Dot 5** the ring keeps its animations in a small co-processor that takes only a few hundred, too few
+**On the Echo Dot 5** (with or without clock) the ring keeps its animations in a small co-processor that takes only a few hundred, too few
 for the set above. There the Echo draws the light when it changes, into an animation the ring already holds, so it
 needs no set made beforehand. The colours, effects, fill and LED by LED are the same as on the other Dots.
 
@@ -124,7 +125,7 @@ needs no set made beforehand. The colours, effects, fill and LED by LED are the 
 | Echo | Light ring live |
 |---|---|
 | Echo Dot 3, Echo Dot 2, Echo 4 | yes |
-| Echo Dot 5 | yes, at about 20 pictures a second instead of 30 (its ring is driven by a small co-processor) |
+| Echo Dot 5, with or without clock | yes, at about 20 pictures a second instead of 30 (its ring is driven by a small co-processor) |
 | Echo 2, Echo Dot 4 | set up from their firmware, the same as the Echo Dot 2's and the Echo 4's; not tried on one yet |
 | Echo Shows, Echo Input | no (the Shows' band shows your designs at once anyway) |
 
@@ -230,6 +231,46 @@ screen instead: the ring laid out in a line.
   **Clock when idle** shows the time instead of going dark.
 - Your words, the reply and timers can show on the screen too. The screen itself: [Echo Show](Echo-Show.md).
 
+## Echo Dot with clock: the clock display
+
+The Echo Dot 5 with clock shows the time on its front. Its settings are on the settings page under
+**Lights › Clock display**, and in Home Assistant.
+
+| Setting | What it does |
+|---|---|
+| **Clock display** | On by default. Off leaves the front dark. |
+| **Clock auto brightness** | On by default: the clock dims and brightens with the room's light. |
+| **Clock brightness** | A fixed level. Setting one switches auto brightness off. |
+| **Clock face** | **Time** (default), or **Time and temperature**: the time and a text from Home Assistant in turns, five seconds each. |
+| **12-hour clock** | Off by default. One of the two dots at the far right is lit: the upper one from noon on, the lower one before it. |
+| **Timers on the clock** | On by default: a running timer counts down in place of the time (`5:23`; from an hour on in hours and minutes, `1h23`), and 0:00 blinks while it rings. |
+
+The time and the time zone come from Home Assistant: [Time and time zone](In-Home-Assistant.md#time-and-time-zone).
+
+### Put a temperature or a weather icon on the clock
+
+Home Assistant gets an action for it, `esphome.<your Echo>_clock_show`. It takes two things:
+
+- `text`: digits, `-`, `.`, `°`, `C` and `F`, and the icons `sun`, `cloud`, `partly`, `rain`, `storm`, `snow` and
+  `fog`. For example `21°C` or `-3° snow`. It has to fit on the display; the Echo's log says so when it does not.
+- `hold`: for how many seconds it shows. With 0 it is kept for the clock face **Time and temperature**, which shows it
+  in turns with the time.
+
+This automation keeps the temperature outside on the clock. Set **Clock face** to **Time and temperature** first:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: sensor.outdoor_temperature
+actions:
+  - action: esphome.echo_dot_5_with_clock_5695c4_clock_show
+    data:
+      text: "{{ states('sensor.outdoor_temperature') | round(0) }}°C"
+      hold: 0
+```
+
+The Echo forgets the text when it restarts, until the automation sends the next one.
+
 ## When something goes wrong
 
 ### There is no "Light ring" in Home Assistant
@@ -258,7 +299,7 @@ off, your colour waits, and comes back afterwards.
 
 ### Echo Dot 5: the ring stays dark, for the Echo's own lights too
 
-Rarely, the ring does not start after a power-up. The Echo notices and starts it again by itself, within about a
+This is about both Echo Dot 5 models, with and without clock. Rarely, the ring does not start after a power-up. The Echo notices and starts it again by itself, within about a
 minute. If the ring is still dark after that, restart the Echo. The log says what happened: look for `light ring`
 ([Reading the log](Reading-the-log.md)).
 
@@ -270,3 +311,17 @@ Without Light ring live, the ring shows the nearest of a fixed set of colours. L
 
 It needs an update of the Echo's software first, on an Echo installed before it existed, and one of the models in
 the table in [Light ring live](#light-ring-live).
+
+### Echo Dot with clock: the clock stays dark, or shows Amazon's clock
+
+Is **Clock display** on the settings page, under **Lights**?
+
+- **It is there**: check that it is on, and that **Clock brightness** is not 0 with auto brightness off.
+- **It is not there**: the Echo's software could not take over the display, and Amazon's own clock is left on it. Amazon
+  builds this Echo with one of three display drivers, and only one of them has been tried so far. Please
+  [open an issue](Getting-help.md) with the Echo's log; the lines that begin with `clock display:` say what it found.
+
+### Echo Dot with clock: the time is wrong
+
+The time comes from Home Assistant, or from the internet if you switched that on. An Echo that has neither shows a
+wrong time: see [Time and time zone](In-Home-Assistant.md#time-and-time-zone).

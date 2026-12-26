@@ -313,6 +313,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # (one client at a time: hassmic keeps one connection), drawn again after ledcontroller
 .venv/bin/python tests/fake_ha_ring_live_acs.py # the light ring live there: frames into hassmic_live through the shim,
                                              # set once, unset for the Echo's own and mute, set again after ledcontroller
+.venv/bin/python tests/fake_ha_clock.py       # the clock display (the Echo Dot 5 with clock) against build/hassmic-host-clock:
+                                             # entities, clock_show, levels, timers, a restart, none without root's files
 .venv/bin/python tests/fake_ha_bt_proxy.py     # the Bluetooth proxy switched off and on (issue #152): device info, scan,
                                              # subscriptions, slots and connections refused (fake_improv.py's controller)
 .venv/bin/python tests/fake_improv.py         # setup from a phone: Improv over BLE against a fake controller on a pty
@@ -334,13 +336,13 @@ build jobs sign with a throwaway key) with the release key (base64 of `secrets/r
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
 own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models gamer-firebreak roots
-(device.conf `LAYER=1`: cannoli, brownie, laser) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
+(device.conf `LAYER=1`: cannoli, cheesecake, brownie, laser) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
 for gamer-firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
 the model from its device.conf's PRODUCT and LAYER=1, the Fire OS build the layer is made for from its FIRMWARE_FILE
 (`_user_<build>_`: gamer-firebreak refuses a layer that names none, and puts the build a layer names on the Echo), the bundle's files, the release key's public half as
 `update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
 script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
-`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/brownie/README.md`, `devices/laser/README.md`).  No key may be of small order
+`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/cheesecake/README.md`, `devices/brownie/README.md`, `devices/laser/README.md`).  No key may be of small order
 (`src/include/edkey.h` `ed_key_weak`: the null signature verifies under it for every text; Monocypher's check is
 cofactored): the Makefile refuses one (`key_bad`, through `scripts/otatool.py` `weak()`, which also refuses every
 encoding `decode()` does not read: six Monocypher reads as small order; no python3: no key passes), and every place
@@ -1990,6 +1992,14 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   PC: `HASSMIC_FAKE_BAND` (a program speaking ringbar's protocol), `tests/unit/ring_band_test.c` (designs too, a restart
   on the same state included); `tests/unit/band_map_test.py` holds web/ring.js's band drawing to ring_band.c's, pixel
   for pixel (node).  The band's height comes from `state/config` before `ring_start` (`settings_peek`).
+- **Clock display** (`display.c`, `display.h`, device.mk `CLOCK_DISPLAY`, else `display_none.c`; the Echo Dot 5 with
+  clock, cheesecake): 107 dots on three LED driver chips, written through their LED class files (`frame`, `brightness`,
+  a global one).  `board.display_chips` = the drivers the model is built with (one of three; the first that is there),
+  device.conf `DISPLAY_LEDS` the same for root (`main.sh` `display_frame` gives them to group `LED_GID` and only then
+  stops stock's `displayd`; `displayd_watch`, block `display`); not writable = `display_present()` 0, no settings.  Levels
+  by stock's `led_display_config.json` (`display_table`).  One thread, once a second and when poked; `core_lock` never
+  inside `lock`, neither held over a write or fade.  `HASSMIC_FAKE_DISPLAY=<dir>` (as /sys/class/leds),
+  `build/hassmic-host-clock`, `make unit-display`, `tests/fake_ha_clock.py`.
 - `src/include/`: headers for the reversed Amazon libraries (`mixer_api.h`, `pryon_api.h`, `aipc_api.h`) and `netio.h`.
 - `src/tools/`: standalone device tools (`rcpbridge`: the radio for one client, root's; `mixcap`, `mixplay`, `slplay` (the Android models' mixplay: OpenSL ES on the music stream), `pryon_test`, `aed_test`, `latency`, `runas` — AIPC refuses uid 0 and
   the image has no `su`; `curlspy`, `hciscan`, `a2dpprobe`, `scoprobe`, `ebcprobe`, `dha_test` not in `all`).

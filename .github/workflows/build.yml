@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, brownie, laser]
+        device: [donut, biscuit, radar, checkers, crown, cronos, athena, cupcake, cannoli, cheesecake, brownie, laser]
         include:
           # where Wi-Fi motion's kernel module is built from, for the cache; what is downloaded is pinned in device.mk or
           # the Makefile (make kernel-tools)
@@ -96,6 +96,9 @@ jobs:
             ksrc: linux-4.4.22
             kcc: aarch64-linux-android-4.9
           - device: cannoli
+            ksrc: linux-5.4.86
+            kcc: arm-eabi-4.8
+          - device: cheesecake
             ksrc: linux-5.4.86
             kcc: arm-eabi-4.8
           - device: brownie
@@ -330,7 +333,7 @@ jobs:
   # tests/run.py --shard: the tests packed by how long each takes alone (tests/run.py DURATIONS), longest first, two
   # at once on each runner's four cores (mostly waiting: audio at real time, hassmic's timers), so a shard ends with
   # its longest test (plugins-request, 216 s).  Eight: more end no sooner, and the account's 20 jobs at once also
-  # hold the eleven builds.  More shards: SHARDS and the list together
+  # hold the twelve builds.  More shards: SHARDS and the list together
   test:
     needs: prepare
     runs-on: ubuntu-latest
@@ -527,8 +530,8 @@ jobs:
               fi
           done
           rm -f secrets/release.key
-          # three files per model, and the firebreak layer of each model that has one (cannoli, brownie and laser: three)
-          [ "$layers" -ge 3 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
+          # three files per model, and the firebreak layer of each model that has one (cannoli, cheesecake, brownie and laser: four)
+          [ "$layers" -ge 4 ] && [ "$(ls dist | wc -l)" = $(( 3 * $(ls build/*.content-id | wc -l) + layers )) ] ||
               { echo "::error::a bundle, or a firebreak layer, is missing"; ls -l dist; exit 1; }
           ls -l dist
       # A beta only when the Echos get something new: a commit that changes only CI, tests or the docs builds bundles
@@ -566,6 +569,7 @@ jobs:
               echo
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
               echo "Echo Dot 5th gen rooted with gamer-firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
+              echo "Echo Dot 5th gen with clock rooted with gamer-firebreak (the port runs on three of them, by their owners' reports; this release's layer not yet tried on one): hassmic-cheesecake-overlay.zip, for \`firebreak unlock --device cheesecake --overlay\` (devices/cheesecake/README.md)."
               echo "Echo Dot 4th gen rooted with gamer-firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
               echo "Echo 4th gen rooted with gamer-firebreak (the port runs on one Echo 4: installed from a baked image, and on 2026-12-17 rooted again with this layer, from which the port ran and reached Home Assistant; voice not yet tried from the layer): hassmic-laser-overlay.zip, for \`firebreak unlock --device laser --overlay\` (devices/laser/README.md)."
           } > notes.md

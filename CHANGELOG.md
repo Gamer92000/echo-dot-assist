@@ -2,6 +2,20 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-26 — Echo Dot 5 with clock: a port, with its clock display
+
+- **The Echo Dot 5th gen with clock (2022, `cheesecake`) has a port.** It is the Echo Dot 5's hardware with a clock
+  display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
+  published in every release from now on ([its page](devices/cheesecake/README.md)). The port runs on three of them, by
+  their owners' reports, and calls itself "Echo Dot 5 with clock" and the end of its Wi-Fi address in Home Assistant
+  (their own builds said "Echo Dot 5": the action's name changes with it).
+  The released layer has not been tried on one yet, and the volume curve is not measured.
+- **The clock display shows the time and running timers.** Home Assistant and the settings page (Lights) get its
+  settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
+  short text on it, such as an outdoor temperature from an automation.
+- **Amazon builds this Echo with one of three LED drivers.** All three are supported, but only one (AW21036) has been
+  tried. If your clock stays dark or shows Amazon's own clock, please open an issue with the log.
+
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
 - **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the

@@ -521,7 +521,7 @@ The last paragraph is worded per model, from `device.conf`'s `INSTALL` (*checked
 | `twrp-ab` | donut, biscuit, radar, cupcake | `scripts/install-system.sh` from the running OS (`/sepolicy`, the old one kept as `/sepolicy.pre-hassmic`) | "run `scripts/install-system.sh`" (or `scripts/setup.sh <model> --from install`) |
 | `running` | athena | the same script; the policy is `/vendor/etc/selinux/precompiled_sepolicy` (`SEPOLICY_FILE`) | the same |
 | `boot` | checkers, cronos, crown | `scripts/install-system.sh` hands over to `scripts/install-boot.sh`: the policy is inside `boot.img`, rebuilt by `scripts/mkbootroot.py` and flashed in amonet's fastboot | "run `scripts/install-system.sh`; it flashes the boot image again, which needs the Echo in fastboot as at the first install (`devices/<model>/README.md`)" |
-| `cannoli-ubi` | cannoli | not this script (it refuses): the firmware ZIP's offline builder patches the policy | "build and flash the firmware ZIP again (`devices/cannoli/README.md`)" |
+| `cannoli-ubi` | cannoli, cheesecake | not this script (it refuses): the firmware ZIP's offline builder patches the policy | "build and flash the firmware ZIP again (`devices/<model>/README.md`)" |
 | `laser-emmc` | laser | not this script (it refuses): gamer-firebreak patches the policy in the ext4 image as it makes the rooted one, by the layer's chain | "run `firebreak unlock --device laser --overlay` again with this port's layer, which patches the policy as it makes the rooted system image again (`devices/laser/README.md`)" |
 
 That `install-system.sh` run again leaves an installed Echo's settings alone is its documented use ("again if ...
