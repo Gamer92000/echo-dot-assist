@@ -57,6 +57,13 @@ static char dir[256], frame[300];
 static void msleep(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000L }; nanosleep(&t, NULL); }
 static void put(const char *file, const char *text) { FILE *f = fopen(file, "w"); fputs(text, f); fclose(f); }
 static void get(char *out, size_t cap) { FILE *f = fopen(frame, "r"); size_t k = f ? fread(out, 1, cap - 1, f) : 0; if (f) fclose(f); out[k] = 0; }
+/* 1: the frame ends in LED (six digits and the newline), as soon as it does: waited for, not slept, as the writer runs late under load */
+static int shows(const char *led)
+{
+    char t[300];
+    for (int i = 0; i < 200; i++) { get(t, sizeof t); if (strlen(t) == 73 && !strcmp(t + 66, led)) { msleep(20); return 1; } msleep(10); }
+    return 0;
+}
 static const char *dark = "000000000000000000000000000000000000000000000000000000000000000000000000\n";
 
 /* led_mute_ring_config.json's shape: black's pwm as donut's at the measured levels, white's lower */
@@ -334,9 +341,8 @@ int main(void)
           "written: LED 1 (blue) on the driver's 11, LED 3 (red) on its 1, at level 100's most");
     struct stat ms0; check(!stat(marker, &ms0), "  the marker says this run lit the ring");
 
-    level = 50; msleep(300); get(t, sizeof t);
-    check(!strcmp(t + 66, "0000B1\n"), "level 50: B1, stock's solid_blue there");
-    level = 100; msleep(300);
+    level = 50; check(shows("0000B1\n"), "level 50: B1, stock's solid_blue there");
+    level = 100; shows("0000FD\n");
 
     /* the Echo's own pattern: hands off, then ours again */
     hold = 1; msleep(100); int w0 = ringlive_writes();
@@ -344,8 +350,7 @@ int main(void)
     msleep(500); get(t, sizeof t);
     check(ringlive_writes() == w0 && !strncmp(t, "00FFFF", 6), "while the Echo's own shows: not one write");
     hold = 0; put(frame, dark);                                         /* its unset: dark */
-    msleep(400); get(t, sizeof t);
-    check(!strcmp(t + 66, "0000FD\n"), "after it: ours back");
+    check(shows("0000FD\n"), "after it: ours back");
 
     /* main.c led(): yield before ring_set, its end after.  In between, with hold not yet set (ring_set's busy comes
      * later), not one frame of ours: else one in flight could land after ledcontroller's static pattern and stay */
@@ -355,19 +360,16 @@ int main(void)
     check(ringlive_writes() == w0, "between ringlive_yield and its end: not one write");
     hold = 1; ringlive_yield_end(); msleep(300);
     check(ringlive_writes() == w0, "  its end with the pattern shown: still none");
-    hold = 0; msleep(400); get(t, sizeof t);
-    check(ringlive_writes() > w0 && !strcmp(t + 66, "00FD00\n"), "  the pattern gone: ours back");
+    hold = 0; check(shows("00FD00\n") && ringlive_writes() > w0, "  the pattern gone: ours back");
     /* nested (the mute's yield around led()'s own): only the outer end lets ours back, and the count comes back to 0 */
     ringlive_yield(); ringlive_yield(); w0 = ringlive_writes();
     put(frame, dark); ringlive_frame(c, 3, 1, 0, e, sizeof e); ringlive_yield_end(); msleep(400);
     check(ringlive_writes() == w0, "nested yields: the inner end lets nothing through");
-    ringlive_yield_end(); msleep(400); get(t, sizeof t);
-    check(ringlive_writes() > w0 && !strcmp(t + 66, "0000FD\n"), "  the outer end: ours back");
+    ringlive_yield_end(); check(shows("0000FD\n") && ringlive_writes() > w0, "  the outer end: ours back");
     ringlive_frame(c, 3, 1, 0, e, sizeof e); msleep(300);
 
     /* ledcontroller writes over ours without hassmic knowing: put back within a check */
-    put(frame, dark); msleep(350); get(t, sizeof t);
-    check(!strcmp(t + 66, "0000FD\n"), "written over: put back");
+    put(frame, dark); check(shows("0000FD\n"), "written over: put back");
     w0 = ringlive_writes();
     for (int k = 0; k < 12; k++) { put(frame, dark); msleep(60); }      /* something animates: no fight for ever */
     msleep(300); int w1 = ringlive_writes();
@@ -384,16 +386,16 @@ int main(void)
     char w[80]; snprintf(w, sizeof w, "  %d frames a second (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && rate >= 3, w);
     check(ringlive_animate("1:FF0000\n", 9, 0, 1, e, sizeof e) == -1, "a frame for one LED refused");
     char nm[RD_NAME]; ringlive_playing(nm, sizeof nm); check(!strcmp(nm, "animation"), "  the one before plays on");
-    ringlive_stop();                    /* waited for, not a fixed 200 ms: the writer runs late under load (CI) */
-    for (int i = 0; i < 100; i++) { msleep(20); get(t, sizeof t); if (!strcmp(t + 66, "0000FD\n")) break; }
-    check(!strcmp(t + 66, "0000FD\n"), "stopped: the LEDs' own frame again");
+    ringlive_stop();
+    check(shows("0000FD\n"), "stopped: the LEDs' own frame again");
 
     /* twice, three frames 100 ms each: the animation's end said */
     changes = 0;
     const char *two = "100:FFFFFF,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n"
                       "100:000000,FFFFFF,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n";
     check(ringlive_animate(two, strlen(two), 2, 0.5f, e, sizeof e) == 0, "an animation twice");
-    msleep(600); ringlive_playing(nm, sizeof nm); check(!nm[0] && changes > 0, "  over after twice, said");
+    for (int i = 0; i < 100; i++) { msleep(20); ringlive_playing(nm, sizeof nm); if (!nm[0] && changes > 0) break; }     /* 400 ms, later under load */
+    check(!nm[0] && changes > 0, "  over after twice, said");
 
     /* a design of the library, as drawn (LED k = the driver's k), by name */
     snprintf(p, sizeof p, "%s/state/ring/1", dir);
