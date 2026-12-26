@@ -1354,6 +1354,11 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] Settings page: text contrast (2026-12-25). axe over the twelve pages, 1200 and 390 px: `--faint` had 2.7 to 3.1:1
+      in the light theme and 3.5 to 4.4:1 in the dark one, `--accent` on `--accent-soft` 4.49:1; WCAG AA asks for 4.5:1.
+      Both take the nearest tone that has it on every background text sits on; `unit-web_contrast` holds the colours to
+      it. The light theme's `--muted` went from #5b6876 to #4d5966 with it: `--faint` had come within 1.08:1 of it, now
+      1.35:1 (dark: 1.31:1). Not covered: text dimmed by opacity (an Echo that does not answer, in the list under the name).
 - [~] Wake word arbitration between Echos (2026-09-25), stock's ESP ("Echo Spatial Perception", decided in Amazon's cloud)
       on the LAN, `arb.c`. Home Assistant alone only has first-come: `assist_pipeline/run.py` `accept_wake_word` drops a
       second wake-up with the same phrase within `WAKE_WORD_COOLDOWN` = 2 s (we send `wake_word_phrase` "Alexa") with error
@@ -7917,6 +7922,12 @@ import, the rest by kallsyms_lookup_name; main.sh kmod()'s KMOD_TRY guard agains
 - [-] 2b.4 Link metrics (enhanced-ack probing: the chip writing a Link Metrics IE into its acks within 192 us): only
       if the chip's ack path can carry header IEs (DWARF of gpHal's ack templates); likely not on this older chip.
       Not possible: no enhanced ACK at all (2.1).
+- [~] gprcp never slept (2026-12-26, found on an Echo 4 as Zigbee router while looking at issue #447): 72 to 88 % of
+      a core, its main loop ~20,000 times a second (ftrace's raw_syscalls: select, poll and the driver's ioctl, none
+      waiting).  Qorvo's gpBaseComps_StackInit calls hal_SleepSetGotoSleepEnable(0) and nothing in the library calls it
+      with 1; the count read as 1 in the running program.  system.c calls it with 1 once everything is up.
+      [ ] built and tried on an Echo 4: CPU, Zigbee (devices answer, rejoin), Thread (sleepy children, timed frames in
+      software, where a late wake-up from select() would show)
 - 2b's outcome: gprcp times frames on the chip where hassmic_gptime is loaded, and nothing in Thread needs that
   without CSL, so main.sh does not load the module; both stay for a radio that may need them.
 
