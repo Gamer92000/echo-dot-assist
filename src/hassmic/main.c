@@ -3916,7 +3916,9 @@ static int on_held(long long down_ms) { return web_hold(down_ms); }
 
 /* Action button held: at 5 s the ring warns, at 10 s everything is forgotten (core_reset).  acebuttond still sees the
  * button: its 5 s hold starts Amazon's setup, whose services are stopped (nothing happens, checked: PLAN.md), and its
- * 21 s hold is Amazon's factory reset, which the reset here comes long before. */
+ * 21 s hold is Amazon's factory reset, which the reset here comes long before.  With the setting button_reset off
+ * (issue #429) none of this comes (buttons.c), and nothing would come before Amazon's: root stops what carries that
+ * one out (main.sh stock_reset). */
 static void on_hold(int stage)
 {
     if (stage == 1) { led("-s", "factory-reset"); fprintf(stderr, "action button held 5 s: reset at 10 s\n"); }
@@ -3984,13 +3986,14 @@ static int vol_split;                        /* under lock */
  * bottom half and 20 in the top, and its 31 indices take 3 or 4 of our points each, so a slider moved by a point
  * often does nothing (45, 46 and 47 all play index 14); the Dot 2's gains 1 dB from 60 to 70 and 10 from 90 to 100
  * (volcurve.c).  On, each point is the same number of dB (EVEN_FLOOR_DB at 1 up to 0 dB at 100: 5 dB a press of the
- * keys; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve at least that loud
- * (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at most the gap
- * between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these Echos: their
- * outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning 16-bit audio down
- * before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So MainVolume is not the
- * volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker with absolute volume sets
- * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
+ * keys at their default step; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve
+ * at least that loud (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at
+ * most the gap between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these
+ * Echos: their outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning
+ * 16-bit audio down before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So
+ * MainVolume is not the volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker
+ * with absolute volume sets its own loudness from the number, as before.  On by default; off gives stock's curve
+ * back. */
 static int vol_even = 1;                     /* under lock; on by default */
 #define EVEN_FLOOR_DB (-50.0f)
 static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 } };   /* under lock */
@@ -4175,11 +4178,23 @@ void core_speaker_volume(int pct)
     if (vol_split && loudest() != pct) LOGT(LOG_MUSIC, "volume: the speaker back at %d, the loudest\n", loudest());
 }
 
+/* What a press of a volume button moves (setting volume_button_step): 10 points by default, from the nearest multiple of
+ * the step, so that a volume set elsewhere is back on the round numbers after one press.  core_lock held */
+static int vol_step = 10;
+
+int core_volume_step(int set)
+{
+    if (set >= 1 && set <= VOL_STEP_MAX) vol_step = set;
+    return vol_step;
+}
+
+static int stepped_volume(int v, int dir) { return clamp100((v + vol_step / 2) / vol_step * vol_step + dir * vol_step); }
+
 /* lock held: a kind's own volume from the keys, a step as the main one's; the ring shows it (replies in cyan) */
 static void level_step(int k, int dir)
 {
     static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
-    int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
+    int v = kinds[k].level = stepped_volume(kinds[k].level, dir);
     mix_apply();
     volume_led(v, k == VOL_ASSISTANT);
     LOGT(LOG_MUSIC, "volume: %s %d\n", what[k], v);
@@ -4550,9 +4565,9 @@ static void on_volume(int dir)
     int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
-    else core_set_volume((core_volume() + 5) / 10 * 10 + dir * 10);
+    else core_set_volume(stepped_volume(core_volume(), dir));
     int now = k >= 0 ? kind_volume(k) : core_volume();         /* linked: the music moved, the kind with it */
-    /* at 0 the lowest step's, so a press is still heard where another kind keeps the speaker up (separate volumes;
+    /* at 0 as at 10, so a press is still heard where another kind keeps the speaker up (separate volumes;
      * above the loudest, scaled() leaves it at full) */
     atomic_store(&click_q16, (int)lroundf(mix_gain(now > 0 ? now : 10) * 65536));
     sound_request(SND_VOLUME);

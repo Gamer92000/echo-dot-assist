@@ -2,7 +2,7 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-24 — Echo Dot 5 with clock: a port, with its clock display
+## 2026-12-26 — Echo Dot 5 with clock: a port, with its clock display
 
 - **The Echo Dot 5th gen with clock (2022, `cheesecake`) has a port.** It is the Echo Dot 5's hardware with a clock
   display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
@@ -11,6 +11,38 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **The clock display shows the time, running timers and what a spoken weather answer says.** Home Assistant gets its
   settings (on or off, brightness, automatic brightness, 12-hour clock, what it shows) and an action, `clock_show`, that
   puts a short text on it.
+
+## 2026-12-25 — Choose how far a volume button turns the volume
+
+- **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the
+  volume, from 1 to 20 points. The default is 10, as before. It also counts for calls, voice replies and timers that
+  have a volume of their own.
+
+## 2026-12-25 — The reset by the action button can be switched off
+
+- **New switch: "Factory reset by holding the action button"** (Voice › Action button, issue #429). It is on by default,
+  so nothing changes by itself. Off, holding the button shows no warning and resets nothing: for Echos that children or
+  guests can reach. Short presses and Home Assistant's "Button" event stay as they are, and you can still reset the
+  Echo from Home Assistant or the settings page. The Echo Shows have no action button, so not there.
+- **Amazon's own reset at 21 seconds is stopped with it.** Otherwise a longer hold would have wiped the whole Echo. We
+  tried it on an Echo Dot 2: held for about 30 seconds, nothing happened, also right after a restart. After you switch
+  the reset on again, Amazon's comes back with the next restart of the Echo.
+
+## 2026-12-25 — Echo 4: Zigbee devices that stay at "still joining"
+
+- **The Zigbee coordinator now sends devices the network's key the way another coordinator does** (issue #427).
+  Sonoff's ZBMINIR2 asked to join again every ten seconds and never got onto the network. The Echo addressed the
+  message with the key differently from the coordinator we compared it with, and such devices may ignore that. A key
+  that is not acknowledged is now also sent again. We could not test it with such a device: if yours still does not
+  pair, please send the log's `zigbee:` lines.
+- **The log says whether a device acknowledged that message.**
+- **Battery devices that lost the network's key can get back on the network.** A sensor or button that asked to come
+  back without the key got only the key, not the answer to its request that belongs before it. This applied to the
+  Echo as coordinator and, most of the time, as router. It works for devices that have a confirmed key of their own,
+  and for others while joining is open. We found it while looking into the issue above and reproduced it in a
+  simulation; we have not tried it with a real sensor.
+- **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
+  took a forged request in the device's name, and the device then missed its messages. An independent review found it.
 
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 

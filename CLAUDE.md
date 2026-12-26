@@ -88,6 +88,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_zigbee_choice.py  # which network zigbeed's router joins: chosen after one that gave no key, or
                                              # during it, none chosen, a stuck Echo's saved state; the device count
                                              # (ZIGBEED=<binary> tries another build)
+.venv/bin/python tests/fake_zigbee_rejoin.py  # sleepy devices that rejoin without the network key (scripted frame by frame): the
+                                             # response, then the key, each at its poll; coordinator and router
 .venv/bin/python tests/fake_log_detail.py     # the log's detail off again by itself (settings.c settings_log_tick):
                                              # this boot's deadline, another boot's by the wall clock, none, no clock
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud
@@ -1619,7 +1621,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   as the network returns).
   `HASSMIC_IMPROV_TIMES` (`<oobe> <lost> <auth> <provisioned> [<online> [<wait> [<identify>]]]`), `HASSMIC_FAKE_ONLINE`,
   `HASSMIC_HOLD_TIMES` (the hold stages), wifi.sh's `WIFI_STEP` (its looks) for tests.  Reset (`core_reset`: action
-  held 10 s via `buttons.c` hold stages, HA button `factory_reset`, page
+  held 10 s via `buttons.c` hold stages (none with the setting `button_reset` off, issue #429: root's `stock_reset` then
+  also stops Amazon's 21 s reset, device.conf `STOCK_RESET_SERVICES`), HA button `factory_reset`, page
   `POST /api/reset` "reset") writes `state/reset`; root's `main.sh` ota_watch stops hassmic, `wifi.sh forget`, empties
   state/, starts it.
 - **New IP address** (`netaddr.c`, issue #17): polls the addresses; links whose local address is gone are shut down

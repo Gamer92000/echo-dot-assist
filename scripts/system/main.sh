@@ -1015,6 +1015,28 @@ ota_nonce() {
     [ ${#n} = 32 ] || n=-
     echo $n
 }
+# >>> stockreset (tests/unit/stockreset_test.py)
+# Amazon's factory reset by the action button held 21 s (acebuttond tells of it, device.conf STOCK_RESET_SERVICES carry
+# it out: all of /data goes, hassmic.conf included, and the Echo is a stock one).  hassmic's own at 10 s comes before it;
+# with the setting button_reset off (issue #429) nothing does, so what carries it out is stopped, looked at every 10 s
+# (class late_start brings factory-reset up after the first looks).  Switched on again, they come back with the next
+# boot only: started at once, during a hold that began with the setting off (buttons.c gives that one no reset of ours),
+# they would hear its 21 s and wipe the Echo; and with the setting on ours at 10 s comes first anyway.
+# acebuttond itself stays: the mixer has the mute state from it.
+stock_reset() {
+    [ -n "$STOCK_RESET_SERVICES" ] || return 0
+    local l s v=on now=
+    while IFS= read -r l || [ -n "$l" ]; do case $l in button_reset=off) v=off;; button_reset=*) v=on;; esac; done 2>/dev/null < $(cfg)
+    [ $v = off ] || return 0
+    for s in $STOCK_RESET_SERVICES; do
+        case "$(getprop init.svc.$s)" in running|restarting) stop $s; now="$now $s";; esac
+    done
+    # a NEO app started before that may outlive neo-init: whatever is left of the reset's own user (only the two are).
+    # The Echos' toybox takes the signal as -l KILL and knows no -KILL
+    pkill -l KILL -u factory_reset
+    [ -z "$now" ] || echo "button: factory reset by holding it is off, Amazon's stopped too until the next boot:$now"
+}
+# <<< stockreset
 ota_watch() {
     IN=/data/local/hassmic/state/ota
     # The answer is written and chowned in root's own folder and only then renamed into state/ota: in the daemon's
@@ -1026,8 +1048,11 @@ ota_watch() {
     # now) and uses names relative to it from then on; the bundle and its signature are moved into root's own folder
     # before they are read (no FIFO that holds this loop, nothing swapped between the check and the install).
     RES=$OTA/result.tmp INB=$OTA/in INREAL=$(cd -P /data/local/hassmic/state && pwd -P)/ota inbad=
+    srn=0
     while sleep 2; do
         healthy
+        [ $srn != 0 ] || stock_reset 2>&1 | stamped
+        srn=$(((srn + 1) % 5))
         # artifacts another Echo's page copied here (src/hassmic/artifacts.c): into the models folders, which are root's
         if [ -f /data/local/hassmic/state/artifacts/request ]; then
             if out=$(DAEMON_USER=$DAEMON_USER READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" \
