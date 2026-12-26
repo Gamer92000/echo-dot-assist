@@ -52,6 +52,7 @@
 void platformUartInit(void);
 void gprcpTimedInit(void);
 void platformUartProcess(void);
+void hal_SleepSetGotoSleepEnable(uint8_t aEnable); /* hassmic (gprcp): Qorvo's library, hal_Sleep.o */
 
 otInstance *localInstance = NULL;
 
@@ -99,6 +100,12 @@ void otSysInit(int argc, char *argv[])
     qorvoRandomInit();
     qorvoRadioInit();
     gprcpTimedInit(); /* hassmic (gprcp): the chip's clock for timed transmit, once the driver is open (timed.c) */
+    /* hassmic (gprcp): the library's gpBaseComps_StackInit counts sleep off once and nothing in it counts it on again,
+     * so gpSched_GoToSleep never waited: ~20,000 turns of the main loop a second, 72 to 88 % of a core on an Echo 4
+     * (2026-12-26, the count read as 1 in the running program).  With it at 0 the loop waits in select() for the
+     * host's socket, /dev/gp or the next event, and still spins through the last millisecond before an event (the
+     * library's threshold).  Last: everything that wakes it is registered by now. */
+    hal_SleepSetGotoSleepEnable(1);
 }
 
 bool otSysPseudoResetWasRequested(void)
