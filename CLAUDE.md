@@ -1621,7 +1621,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   as the network returns).
   `HASSMIC_IMPROV_TIMES` (`<oobe> <lost> <auth> <provisioned> [<online> [<wait> [<identify>]]]`), `HASSMIC_FAKE_ONLINE`,
   `HASSMIC_HOLD_TIMES` (the hold stages), wifi.sh's `WIFI_STEP` (its looks) for tests.  Reset (`core_reset`: action
-  held 10 s via `buttons.c` hold stages, HA button `factory_reset`, page
+  held 10 s via `buttons.c` hold stages (none with the setting `button_reset` off, issue #429: root's `stock_reset` then
+  also stops Amazon's 21 s reset, device.conf `STOCK_RESET_SERVICES`), HA button `factory_reset`, page
   `POST /api/reset` "reset") writes `state/reset`; root's `main.sh` ota_watch stops hassmic, `wifi.sh forget`, empties
   state/, starts it.
 - **New IP address** (`netaddr.c`, issue #17): polls the addresses; links whose local address is gone are shut down

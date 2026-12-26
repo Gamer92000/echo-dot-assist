@@ -4415,6 +4415,10 @@ Run in this order. Each step says what it proves.
       `run-satellite`, so `core_link_pause` marks it and no ring shows (`fake_ha.py`).  HA started with the switch on
       does not connect at all, which here reads as no link: the ring shows.
       Open: a sound as well; left out until someone asks.
+- [x] Volume button step (2026-12-25, issue #425; setting `volume_button_step`, 1 to 20, default 10, exported).
+      `stepped_volume` (main.c) takes the volume to the nearest multiple of the step, then one step on: with 10 what
+      it did before.  For `core_volume` and, with separate volumes, a kind's own level.  Test: `part_step` in
+      fake_ha_volumes.py.  Open (device): how a step under 3 points looks on a ring of 30 steps.
 - [x] Even volume steps (2026-11-02, asked on an Echo Show 5: "why does the volume sound so non linear"; setting
       `even_volume`, on by default, exported).  The Show's music stream index is Android's DEFAULT_MEDIA_VOLUME_CURVE
       (dumpsys media.audio_policy: (1,-58 dB) (20,-40) (60,-17) (100,0), applied in AudioFlinger in float) over 31
@@ -8152,3 +8156,25 @@ ganache's init files.
       in), the call channels and mSBC (cannoli's taken), Wi-Fi motion loaded, echo cancellation in a room, the
       buttons and the mute switch in use, the live ring on the driver fitted, the speaker gain's ceiling, push updates,
       adb over Wi-Fi, the rollback, Amazon downloads, guided setup, `stock` and the other five builds.
+
+## The reset by the button switched off (issue #429, 2026-12-25)
+
+- [x] Setting `button_reset` (on; not on the Shows): buttons.c gives no hold stages with it off.  Amazon's 21 s reset:
+      acebuttond (which must stay, the mixer's mute state) sends `holdFr` on com.doppler.buttond; `factory-reset` or,
+      after its handoff, the NEO app com.amazon.factory_reset.neo starts `fr_service`, which wipes /data in the
+      recovery.  Read on three Echos over adb: `factory-reset` "stopped" on all of them (handed over; Dot 3 up 30 days,
+      Dot 4, Echo 4), `neo-init` and `neo-coordinator` running on the Dot 3 only (the others' CLOUD_SERVICES stop them).
+      So main.sh `stock_reset` stops device.conf `STOCK_RESET_SERVICES`, on donut and biscuit the neo services too
+      (a second line there: the app also needs `dacd`, which ALEXA_SERVICES stop on every model).  Not with
+      `MODE=stock-online`: Alexa runs then, hassmic and its settings do not.
+- [x] The block run on the Dot 3 (its mksh): both neo services stopped, still stopped after 60 s, hassmic and the mixer
+      as before.  (They were started again with the setting on; since the second review they are not, below.)
+- [x] An independent review: `pkill -KILL` is no option of the Echos' toybox (usage, nothing killed; hidden by a
+      2>/dev/null), `-l KILL` is: on the Dot 3 a process of user factory_reset survived the first and ended with the
+      second.  Switched on during a hold past 10 s, warning and reset came at once: such a hold has no stages now.
+      A second review, of that: such a hold went on to 21 s with Amazon's services started again by the same switch.
+      They stay stopped until the next boot now.
+- [x] On a Dot 2 with the setting off, the button held by hand, twice: once with all three services just stopped by
+      the switch, once 58 s after a power cycle (stopped at 17 s).  The second, from logcat: acebuttond sent `hold` at 5 s
+      and `holdFr` at 21 s, let go after ~32 s; no warning, no reset, no reboot, `fr_service` never started.
+- [ ] Whether anything on donut or biscuit misses the neo services over days.
