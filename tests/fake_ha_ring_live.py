@@ -213,6 +213,7 @@ async def main():
         check(read() == ours, "  unmuted: ours back")
 
         # ledcontroller writes over it without hassmic knowing (a pattern another daemon set): put back
+        await asyncio.sleep(0.3)        # hassmic reads its own frame back first: one written before that is taken for it
         with open(frame, "w") as f: f.write(DARK)
         await until(lambda: read() == ours, 2)
         check(read() == ours, "written over: put back within a check")
