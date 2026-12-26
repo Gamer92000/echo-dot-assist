@@ -26,6 +26,7 @@ Unfamiliar word? [Words used here](Words-used-here.md). Quick answers: [FAQ](FAQ
 | [Several Echos](Several-Echos.md) | only the nearest one answers |
 | [Buttons](Buttons.md) and [Light ring](Light-ring.md) | what they do, and using them in automations |
 | [Sounds](Sounds.md) | the Echo's sounds, your own, sound packs |
+| [Night mode](Night-mode.md) | quiet and dim between two times |
 | [Music and volume](Music-and-volume.md) | Music Assistant, phones over Bluetooth, volumes, the equalizer |
 | [Drop In](Drop-In.md) and [Phone calls](Phone-calls.md) | calls between Echos, and your phone's calls on the Echo |
 | [Echo Show](Echo-Show.md) | the screen, music on it, Kiosk Satellite |

@@ -182,7 +182,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE };
+        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE, KEY_NIGHT, KEY_NIGHT_ACTIVE };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -609,6 +609,8 @@ static void send_setting(int key)       /* lock held */
     case KEY_BT_PAIRING: if (ble_present()) { pb_uint(&b, 2, a2dp_pairing()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_ANNOUNCE: if (ble_present()) { pb_uint(&b, 2, core_bt_announce(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_DND:   pb_uint(&b, 2, core_dnd(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_NIGHT: pb_uint(&b, 2, settings_on("night_mode")); send_state(SWITCH_STATE, &b); break;
+    case KEY_NIGHT_ACTIVE: pb_uint(&b, 2, settings_night_active()); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_DENOISE: pb_str(&b, 2, denoise_names[core_mic_denoise(-1)]); send_state(SELECT_STATE, &b); break;
     case KEY_BT_LANG: if (ble_present()) { pb_str(&b, 2, settings_bt_lang()->name); send_state(SELECT_STATE, &b); } break;
     case KEY_EQ_BASS: case KEY_EQ_MID: case KEY_EQ_TREBLE: pb_float(&b, 2, core_eq(key - KEY_EQ_BASS)); send_state(NUMBER_STATE, &b); break;
@@ -1034,6 +1036,11 @@ static void send_setting_entities(void)
     { PB(b, 128); pb_str(&b, 1, "mute"); pb_fixed32(&b, 2, KEY_MUTE); pb_str(&b, 3, "Mute"); pb_str(&b, 5, "mdi:microphone-off"); send_msg(LIST_SWITCH, &b); }
     { PB(b, 128); pb_str(&b, 1, "do_not_disturb"); pb_fixed32(&b, 2, KEY_DND); pb_str(&b, 3, "Do not disturb"); pb_str(&b, 5, "mdi:minus-circle");
       send_msg(LIST_SWITCH, &b); }
+    /* night mode (settings.c night_tick): its times and what it does are the settings page's */
+    { PB(b, 128); pb_str(&b, 1, "night_mode"); pb_fixed32(&b, 2, KEY_NIGHT); pb_str(&b, 3, "Night mode"); pb_str(&b, 5, "mdi:weather-night");
+      pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+    { PB(b, 128); pb_str(&b, 1, "night_mode_active"); pb_fixed32(&b, 2, KEY_NIGHT_ACTIVE); pb_str(&b, 3, "Night mode active");
+      pb_str(&b, 8, "mdi:sleep"); send_msg(LIST_BINARY_SENSOR, &b); }
     if (listed(KEY_SENDSPIN_TOKEN)) { PB(b, 192); pb_str(&b, 1, "sendspin_pairing_token"); pb_fixed32(&b, 2, KEY_SENDSPIN_TOKEN); pb_str(&b, 3, "Sendspin pairing token");
       pb_str(&b, 5, "mdi:key-link"); pb_uint(&b, 6, 1); pb_uint(&b, 7, 2); send_msg(LIST_TEXT_SENSOR, &b); }
     /* A switch until 2026-12-07 (issue #313: "Automatic" made it three): Home Assistant has a new entity for it, the
@@ -1271,6 +1278,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     else if (type == SELECT_COMMAND && key == KEY_WAKE_SOUND) { for (int i = 0; i < 3; i++) if (!strcmp(opt, wake_sound_names[i])) core_wake_sound(i); }
     else if (type == SWITCH_COMMAND && key == KEY_BT_ANNOUNCE) core_bt_announce(on);
     else if (type == SWITCH_COMMAND && key == KEY_DND) core_dnd(on);
+    else if (type == SWITCH_COMMAND && key == KEY_NIGHT) { char e[80]; settings_set("night_mode", on ? "on" : "off", e, sizeof e); return; }   /* saved, shown: settings.c */
     else if (type == SWITCH_COMMAND && key == KEY_BT_PAIRING) { a2dp_pair(on); return; }     /* its state follows through bt_changed */
     else if (type == SWITCH_COMMAND && key == KEY_BT_OUT_SEARCH && ble_present()) { a2dp_out_search(on); return; }   /* a2dp.c keeps them */
     else if (type == SWITCH_COMMAND && key == KEY_BT_OUT && ble_present()) { a2dp_out_enable(on); send_setting(key); return; }
@@ -2269,6 +2277,7 @@ static void on_va_set_config(const unsigned char *p, const unsigned char *end)
 static void send_all_settings(void)
 {
     send_setting(KEY_MIC_LEVEL); send_setting(KEY_DENOISE); send_setting(KEY_MUTE); send_setting(KEY_WAKE_SOUND); send_setting(KEY_BT_PAIRING); send_setting(KEY_BT_ANNOUNCE); send_setting(KEY_DND); send_setting(KEY_SOUND_DETECTION);
+        send_setting(KEY_NIGHT); send_setting(KEY_NIGHT_ACTIVE);
         send_setting(KEY_BT_LANG);
         for (int k = KEY_EQ_BASS; k <= KEY_EQ_TREBLE; k++) send_setting(k);
         for (int k = KEY_ARB_JOIN; k <= KEY_ARB_PEERS; k++) send_setting(k);

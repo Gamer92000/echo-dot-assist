@@ -300,6 +300,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # loudest, HA's media at the music's, keys on what plays, gains in dB, a
                                              # restart, a Bluetooth speaker, the page, exports (HASSMIC_FAKE_MIXER,
                                              # HASSMIC_FAKE_SPEAKER)
+.venv/bin/python tests/fake_ha_night.py       # night mode (issue #237): over midnight, summer time, no clock, a restart in the
+                                             # night, changes by hand and from HA, exports and copies, separate volumes,
+                                             # timers by the day's volume (HASSMIC_NIGHT_CLOCK: a file with the time)
 .venv/bin/python tests/fake_ha_timer_sound.py # the timer's sound (issue #63): stock's tone by default, looped and cut by
                                              # stops and pipelines, the beep at its level, uploads (the page's WAV only),
                                              # Play, delete, restart, the beep without the tone

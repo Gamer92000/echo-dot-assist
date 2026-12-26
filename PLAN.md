@@ -4452,6 +4452,22 @@ Run in this order. Each step says what it proves.
       `run-satellite`, so `core_link_pause` marks it and no ring shows (`fake_ha.py`).  HA started with the switch on
       does not connect at all, which here reads as no link: the ring shows.
       Open: a sound as well; left out until someone asks.
+- [x] Night mode (2026-12-26, issue #237, MineraleYT's design; settings `night_mode`, `night_from`, `night_until` and
+      `night_*`, all exported; type S_TIME, "22:00").  From one local time to the other, each if wanted: Do not disturb
+      on, no wake sound, the volume at N %, the ring's and the screen's brightness fixed.  `settings_night_tick`, every
+      second.  The night's values go through the settings' own setters into the places the day's are in, and
+      `state/night` keeps the day's beside them from before the first change until they are back.  Not a layer that is
+      only read: main.sh's backlight, the mixer, ledcontroller and Home Assistant each read the values where they are,
+      so each would have had to learn of a night.  A setting changed by hand is one that no longer has the value the
+      night gave it, whoever changed it; it stays, in the morning too.  Exports and Compare & copy read and write the
+      day's.  Timers ring by the day's volume (`base_volume`: the mixer stays up, the rest is turned down in our
+      audio).  Local minutes, so summer time and a corrected clock need nothing; while the clock is not set nothing
+      changes.  From = until: never.  `night_mode` is no feature (feature = 0): switching it must not close Home
+      Assistant's link, and its switch has to be there while it is off.
+      Limits: a volume on a Bluetooth speaker stays the speaker's; an older version that runs meanwhile (a rollback)
+      keeps the night's values until a newer one runs again.
+      Tests: `tests/fake_ha_night.py` (HASSMIC_NIGHT_CLOCK: a file with the time).  Open (device): the ring at 5 % and
+      the screen at 10 % in a dark room, a timer over quiet music at night.
 - [x] Volume button step (2026-12-25, issue #425; setting `volume_button_step`, 1 to 20, default 10, exported).
       `stepped_volume` (main.c) takes the volume to the nearest multiple of the step, then one step on: with 10 what
       it did before.  For `core_volume` and, with separate volumes, a kind's own level.  Test: `part_step` in

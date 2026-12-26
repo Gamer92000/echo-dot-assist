@@ -30,7 +30,8 @@ The settings are on the [settings page](Settings-page.md) under **Voice › Time
 - **The wake word alone pauses the ring** while you talk, and it goes on afterwards.
 - On an Echo Show, running timers can also show on the screen: see [Timers on screen](Echo-Show.md#timers-on-screen).
 - How loud it rings is the timer volume: with **separate volumes** on, timers have a volume of their own (see
-  [Separate volumes](Music-and-volume.md#separate-volumes)); otherwise it is the music volume.
+  [Separate volumes](Music-and-volume.md#separate-volumes)); otherwise it is the music volume. In
+  [night mode](Night-mode.md) a timer still rings as loud as by day.
 
 ## Stopping a ringing timer
 

@@ -28,6 +28,7 @@ part they need, as the table says).
 | **Media player** | Plays replies (text-to-speech) and whatever `media_player.play_media` sends it. Its volume is the Echo's volume, the music's one if you use [separate volumes](Music-and-volume.md). |
 | **Mute** | No microphone audio leaves the Echo, not even when Home Assistant asks to continue a conversation. An announcement still plays. |
 | **Do not disturb** | Announcements from Home Assistant are dropped. The ring flashes purple when you switch it on. |
+| **Night mode**, **Night mode active** | A switch, and a sensor that is on while it is night. Do not disturb, a lower volume and more between two times. See [Night mode](Night-mode.md). |
 | **Wake sound** | A select: Off, On or Automatic (no tone when you go straight on after the wake word). Off keeps the sound you chose. See [The wake sound](Talking-to-your-Echo.md#the-wake-sound). It was a switch until 2026-12-07. |
 | **Equalizer** (bass, mid, treble) | −6 to +6 dB each. Amazon's own equalizer, on everything the Echo plays. |
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |

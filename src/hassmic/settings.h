@@ -5,12 +5,12 @@
 #define SETTINGS_H
 #include <stddef.h>
 
-enum stype { S_BOOL, S_INT, S_CHOICE };
+enum stype { S_BOOL, S_INT, S_CHOICE, S_TIME };         /* S_TIME: minutes since midnight, "22:00" as text */
 
 struct setting {
     const char *name, *label, *group, *unit;
     enum stype type;
-    int min, max;                       /* S_INT */
+    int min, max;                       /* S_INT, S_TIME */
     int export_;                        /* goes into an export: not tied to this one Echo (its name, keys, pairings) */
     int feature;                        /* its entities are in Home Assistant only while it is on */
 };
@@ -64,5 +64,14 @@ size_t settings_text(char *out, size_t cap, int export_only);
  * per line; returns how many settings were applied.  Of a line it reads the first SETTINGS_LINE_MAX - 1 bytes (web.c's
  * updates_gate reads them as it does) */
 #define SETTINGS_LINE_MAX 200
+/* the first line of what Compare & copy sends (web/app.js applySettings): as an export's, its values are the day's, not
+ * a change by hand during night mode */
+#define SETTINGS_COPY_HEAD "# hassmic settings, copied"
 int  settings_apply_text(const char *text, char *err, size_t errsz);
+/* Night mode (settings.c says how).  The tick: every second */
+void settings_night_tick(void);
+int  settings_night_active(void);
+int  settings_night_minute(void);       /* the Echo's local time, minutes since midnight, -1 while its clock is not set */
+void settings_night_day_volume(int v);  /* the volume by day moved while night mode has it lower */
+int  settings_night_volume(int *night, int *day);   /* state/night's, for the first look at the volume; no lock needed.  0, -1: none */
 #endif
