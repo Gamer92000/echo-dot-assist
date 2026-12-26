@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Disconnect phones from Home Assistant
+
+- **New button in Home Assistant: "Disconnect phones".** It disconnects every phone, tablet or TV box connected to the
+  Echo over Bluetooth, without touching the phone. They stay paired, and the Echo does not call them back: pick the Echo
+  on the phone to connect again. A Bluetooth speaker the Echo plays on stays connected.
+
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
 - **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the
