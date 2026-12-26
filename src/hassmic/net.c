@@ -214,8 +214,10 @@ int net_connect(const char *host, const char *port, int timeout_s)
         }
     }
     if (ai) freeaddrinfo(ai);
-    /* each address tried and what it answered (issue #378).  Not the egress lock: hassmic's own sockets (net_socket)
-     * reach any address, and a refusal there would read "Operation not permitted" */
+    /* each address tried and what it answered (issue #378).  The egress lock lets hassmic's own sockets
+     * (net_socket) reach any address; if it ever dropped one, a TCP connect would read "no answer within", the same as a
+     * router that drops it: the kernel ignores the DROP's EPERM on a SYN and sends it again (measured on a PC, issue
+     * #430).  What tells them apart is the packet count of lockdown.sh's rule for group 3990 (iptables -vnL hassmic_out) */
     if (fd < 0) log_private("net: cannot connect to %s:%s: %-s", host, port, why[0] ? why : "no address");
     return fd;
 }

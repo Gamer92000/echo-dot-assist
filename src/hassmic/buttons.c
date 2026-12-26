@@ -27,6 +27,8 @@ static int HOLD_RESET_MS = 10000;      /* ... and then hassmic's reset (core_res
 static struct button_handler handler;
 
 static atomic_int multi_press;
+static atomic_int hold_reset = 1;       /* setting button_reset: off, the action button's hold has no stages (handler.hold) */
+int buttons_hold_reset(int set) { if (set >= 0) atomic_store(&hold_reset, set != 0); return atomic_load(&hold_reset); }
 int buttons_multi_press(int set) { if (set >= 0) atomic_store(&multi_press, set != 0); return atomic_load(&multi_press); }
 
 static void taps_done(int n)           /* n presses in a row: 1 is the press itself, 2 and 3 are the handler's multi */
@@ -133,7 +135,7 @@ static void grab(const struct input *in);
 static void *reader(void *arg)
 {
     const struct input *in = arg; int rfd = in->fd;
-    struct input_event ev; long long action_down = 0, vol_down[2] = { 0, 0 }; int combo_done = 0, held = 0;
+    struct input_event ev; long long action_down = 0, vol_down[2] = { 0, 0 }; int combo_done = 0, held = 0, armed = 0;
     int action_told = 0, vol_told[2] = { 0, 0 };   /* this press went to handler.event already, or must not (a pair) */
     grab(in);
     int taps = 0; long long tap_at = 0;             /* short presses waiting to be told whether more follow (multi press) */
@@ -151,9 +153,14 @@ static void *reader(void *arg)
                 if (taps) { int n = taps; taps = 0; taps_done(n); }      /* presses, then a hold: the presses first */
                 action_told = 1; if (!(handler.held && handler.held(action_down)) && handler.event) handler.event(BUTTON_ACTION, 1);
             }
-            if (handler.hold && held < 2 && t >= (held ? HOLD_RESET_MS : HOLD_WARN_MS)) { held++; handler.hold(held); }
+            /* A hold has its stages only while the setting was on from the press on: switched off after the warning,
+             * there is no reset (the warning goes as the button is let go); switched on during a hold past both
+             * times, warning and reset came at once, so that hold stays without */
+            if (!atomic_load(&hold_reset)) armed = 0;
+            int stages = handler.hold && held < 2 && armed;
+            if (stages && t >= (held ? HOLD_RESET_MS : HOLD_WARN_MS)) { held++; handler.hold(held); stages = held < 2; }
             if (!action_told) next = action_down + SHORT_PRESS_MS;
-            else if (handler.hold && held < 2) next = action_down + (held ? HOLD_RESET_MS : HOLD_WARN_MS);
+            else if (stages) next = action_down + (held ? HOLD_RESET_MS : HOLD_WARN_MS);
         }
         for (int k = 0; k < 2; k++) if (vol_down[k] && !vol_told[k]) {
             if (now - vol_down[k] >= SHORT_PRESS_MS) { vol_told[k] = 1; if (handler.event) handler.event(BUTTON_VOLUME_UP + k, 1); }
@@ -169,7 +176,7 @@ static void *reader(void *arg)
         now = now_ms();
         switch (ev.code) {
         case KEY_HELP:
-            if (ev.value == 1) { action_down = now; held = 0; action_told = 0; }
+            if (ev.value == 1) { action_down = now; held = 0; action_told = 0; armed = atomic_load(&hold_reset); }
             else if (ev.value == 0) {
                 if (action_down && now - action_down < SHORT_PRESS_MS) {
                     if (atomic_load(&multi_press) || taps) { taps++; tap_at = now; if (taps >= 3) { taps = 0; taps_done(3); } }
