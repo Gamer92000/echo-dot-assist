@@ -236,13 +236,12 @@ float callmic_echo_cap(void) { return -30; }             /* (the Dots' measured 
 int  callmic_open(void) { const char *p = getenv("HASSMIC_CALL_CAP"); if (!callcap && p) callcap = fopen(p, "rb"); return callcap ? 0 : -1; }
 int  callmic_read(const void **data)
 {
-    static long long next;
     if (!callcap) return -1;
     const char *stall = getenv("HASSMIC_CALL_CAP_STALL");
     if (stall && access(stall, F_OK) == 0) { usleep(1500000); return 0; }
     size_t n = fread(callblock, 2, 800, callcap);
     if (n < 800) { memset(callblock + n, 0, (800 - n) * 2); rewind(callcap); }
-    pace(&next, 50000);
+    usleep(50000);
     *data = callblock;
     return sizeof callblock;
 }
