@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Echo Dot 4 with clock: hassmic drives the clock display
+
+- **The clock display of the Echo Dot 4 with clock (`ganache`) is driven by hassmic again** (`segclock.c`, ported
+  from TECHO5 Dot's `segclock.go`, MIT). It shows `--:--` until Home Assistant has set the time, then the time in
+  Home Assistant's time zone (12-hour where the language is US, Canadian or Australian, as the Echo Show's clock),
+  follows **LED brightness** (0 dark, auto included), and goes dark when hassmic stops. Stock's `displayd` is
+  stopped while hassmic runs and started again when Alexa is turned back on. It runs on one unit.
+
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
 - **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the
@@ -70,6 +78,19 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **On the Echo Show 8 (2nd gen), readings taken while the sensor changed its range are thrown away.** These gave
   values that were far off, or 0 lx.
 - **The light sensor is only read while the "Light sensor" feature is on.**
+
+## 2026-12-22 — Echo Dot 4 with clock: the port runs on a unit, the clock display is lost for now
+
+- **The Echo Dot 4 with clock (2020, `ganache`, B7W644) has a port and it runs on one unit**: gamer-firebreak's
+  `unlock --device ganache --overlay hassmic-ganache-overlay.zip` rooted one ganache on Fire OS 6.5.7.5 (8349, slot
+  A), the layer mounted on `/system`, hassmic ran from `/system/hassmic` in `u:r:hassmic:s0`, Home Assistant
+  connected, and the wake word "Alexa" and a full voice turn (transcription, reply, TTS) worked; the same after a
+  full reboot ([its page](devices/ganache/README.md)). The port is the Echo Dot 4's insides plus the Echo Dot 5's
+  storage and boot chain, and the layer `hassmic-ganache-overlay.zip` is published in every release. **The clock
+  display is lost for now**: it no longer shows the time after the install, and why is not yet known; hassmic does
+  not drive it, stock's `displayd` kept it. `stock` and the other five builds have not run yet, and there is no
+  guided setup. The volume curve and the music delay are the Dot 4's, on the same audio path, until measured on a
+  ganache.
 
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 

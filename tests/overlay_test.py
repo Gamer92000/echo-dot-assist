@@ -144,6 +144,13 @@ with tempfile.TemporaryDirectory() as t:
               z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])),
               "a brownie bundle: brownie's rules as brownie.rules, first in the chain, cannoli's not there")
         check(bm["build"] == "8349", "a brownie bundle: the build of brownie's own FIRMWARE_FILE")
+    d, done = conf_case("ganache", b'PRODUCT=ganache\nLAYER=1\nFIRMWARE_FILE=update-kindle-ganache_mt8512_nand-NS6575_user_8349_0013323246980.bin\n')
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        gm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and gm["policy"][0] == {"rules": "ganache.rules"} and "cannoli.rules" not in z.namelist() and
+              z.read("ganache.rules") == read(os.path.join(ROOT, "devices/ganache/sepolicy.rules")) and
+              z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])) and gm["build"] == "8349",
+              "a ganache bundle: ganache's rules as ganache.rules, first in the chain, cannoli's not there, and the build of ganache's own FIRMWARE_FILE")
     d, done = conf_case("laser", b'PRODUCT=laser\nLAYER=1\nFIRMWARE_FILE=update-kindle-laser_mt8512-NS6575_user_8349_0013323246980.bin\n')
     with zipfile.ZipFile(f"{d}/x.zip") as z:
         lm = json.loads(z.read("overlay.json"))
