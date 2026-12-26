@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
+
+- **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
+  before.
+
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
 - **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the

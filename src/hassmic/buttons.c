@@ -166,6 +166,11 @@ static void *reader(void *arg)
             if (now - vol_down[k] >= SHORT_PRESS_MS) { vol_told[k] = 1; if (handler.event) handler.event(BUTTON_VOLUME_UP + k, 1); }
             else if (next < 0 || vol_down[k] + SHORT_PRESS_MS < next) next = vol_down[k] + SHORT_PRESS_MS;
         }
+        if (vol_down[0] && vol_down[1] && !combo_done) {        /* both held: the pairing gesture */
+            long long due = (vol_down[0] > vol_down[1] ? vol_down[0] : vol_down[1]) + COMBO_MS;
+            if (now >= due) { combo_done = 1; if (handler.pair) handler.pair(); }
+            else if (next < 0 || due < next) next = due;
+        }
         if (next >= 0) {
             struct pollfd p = { rfd, POLLIN, 0 };
             int r = poll(&p, 1, next > now ? (int)(next - now) : 0);
@@ -215,10 +220,7 @@ static void *reader(void *arg)
                 if (board.action_combo && a && b && !combo_done && llabs(a - b) <= CHORD_MS &&
                     now - (a > b ? a : b) < SHORT_PRESS_MS && handler.action) handler.action();
                 /* ... and held longer, let go before the pairing hold: the action button's 1 s hold, for what waits
-                 * for one (handler.held: a copied plugin's note).  No event of its own.  Before COMBO_MS by the
-                 * clock, not by combo_done alone: that is set from the keys' repeats, which come only as acebuttond's
-                 * configuration has them (the comment above), and without them a pair held for five seconds, meant
-                 * for pairing, was "let go before the pairing hold" and took a note off */
+                 * for one (handler.held: a copied plugin's note).  No event of its own */
                 else if (board.action_combo && a && b && !combo_done && llabs(a - b) <= CHORD_MS &&
                          now - (a > b ? a : b) >= SHORT_PRESS_MS && now - (a > b ? a : b) < COMBO_MS && handler.held) handler.held(a > b ? a : b);
                 if (vol_down[k] && !vol_told[k]) {
@@ -228,9 +230,6 @@ static void *reader(void *arg)
                 }
                 vol_down[k] = 0; combo_done = 0;
             }
-            /* both held: the repeats of the later one (every 150 ms) tell us when 2 s have passed */
-            long long later = vol_down[0] > vol_down[1] ? vol_down[0] : vol_down[1];
-            if (vol_down[0] && vol_down[1] && !combo_done && now - later >= COMBO_MS && handler.pair) { combo_done = 1; handler.pair(); }
         } break;
         }
     }
