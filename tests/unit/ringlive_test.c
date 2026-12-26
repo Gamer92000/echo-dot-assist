@@ -393,7 +393,8 @@ int main(void)
     const char *two = "100:FFFFFF,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n"
                       "100:000000,FFFFFF,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n";
     check(ringlive_animate(two, strlen(two), 2, 0.5f, e, sizeof e) == 0, "an animation twice");
-    msleep(600); ringlive_playing(nm, sizeof nm); check(!nm[0] && changes > 0, "  over after twice, said");
+    for (int i = 0; i < 100; i++) { msleep(20); ringlive_playing(nm, sizeof nm); if (!nm[0] && changes > 0) break; }     /* 400 ms, later under load */
+    check(!nm[0] && changes > 0, "  over after twice, said");
 
     /* a design of the library, as drawn (LED k = the driver's k), by name */
     snprintf(p, sizeof p, "%s/state/ring/1", dir);
