@@ -251,6 +251,8 @@ static ssize_t frame_put(const char *t, size_t n)
     return k;
 }
 
+static atomic_int ending, writing;      /* on_term is at it: no frame of ours any more; a frame is on its way to the ring */
+
 static int frame_write(const char *t, int lit)
 {
     if (acs) { ring_live_show(lit); return 0; }        /* its frame went in before (frame_write_guarded) */
@@ -272,7 +274,9 @@ static int frame_write_guarded(const char *t, int lit, int gen, int *err)
         if (ring_live_put(t)) { *err = EIO; return -1; }
     }
     pthread_mutex_lock(&write_lock);
-    if (!atomic_load(&yielding) && atomic_load(&yield_gen) == gen) { rc = frame_write(t, lit); *err = errno; }
+    atomic_store(&writing, 1);                          /* then the look at ending: on_term does it the other way round */
+    if (!atomic_load(&ending) && !atomic_load(&yielding) && atomic_load(&yield_gen) == gen) { rc = frame_write(t, lit); *err = errno; }
+    atomic_store(&writing, 0);
     pthread_mutex_unlock(&write_lock);
     return rc;
 }
@@ -789,8 +793,13 @@ static char *slurp(const char *file, size_t max, size_t *n)
  * there */
 static void on_term(int sig)
 {
-    /* Not under write_lock (an async handler may not wait): a writer's write already past its guard can still land
-     * after this one, and leave ours lit with the marker gone; one write's window, ~15 ms */
+    /* The writer runs on until the process ends: its next frame (an effect that moves, a fade) landed after the dark one
+     * and stayed lit, with the marker gone.  So none begins from here on, and one under way is waited
+     * for: 50 ms at most, since this may have interrupted the writer itself (no write_lock in a handler) */
+    if (getpid() == our_pid) {
+        atomic_store(&ending, 1);
+        for (int i = 0; i < 50 && atomic_load(&writing); i++) nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    }
     if (!acs && owned_now && !atomic_load(&yielding) && atomic_load(&yield_gen) == atomic_load(&owned_gen) && getpid() == our_pid) {
         size_t dn = strlen(dark_text);
         if ((per_led ? leds_put(dark_text, dn, 1) : frame_put(dark_text, dn)) == (ssize_t)dn) unlink(marker_path);
