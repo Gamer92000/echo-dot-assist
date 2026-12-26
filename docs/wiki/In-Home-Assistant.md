@@ -75,7 +75,7 @@ A feature only shows on Echos that can do it: the table says which.
 | **Ambient temperature** (Echo 4, Echo Dot 5) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
 | **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
 | **Bluetooth proxy** | on | No entities: Home Assistant's Bluetooth scanner for this Echo. See [below](#bluetooth-proxy). |
-| **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing". See [Music from a phone](Music-from-a-phone.md). |
+| **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing" and the button "Disconnect phones". See [Music from a phone](Music-from-a-phone.md). |
 | **Play on a Bluetooth speaker** (Music & Bluetooth page) | off | "Bluetooth speaker search", "Play on Bluetooth speaker", "Bluetooth speaker", "Bluetooth speaker delay". See [Bluetooth speaker](Bluetooth-speaker.md). |
 | **Drop In** | on | "Drop In", "Drop In with", "End Drop In", "Drop In result", and the action `drop_in`. See [Drop In](Drop-In.md#in-home-assistant). |
 | **Phone calls over Bluetooth** | off | "Phone call", "Phone caller", "Phone", "Phone call waiting", the buttons "Answer phone call", "End phone call", "Take the phone call here", "Switch phone call", and the action `phone_call`. See [Phone calls](Phone-calls.md#in-home-assistant). |
