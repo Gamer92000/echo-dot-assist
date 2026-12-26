@@ -81,7 +81,8 @@ int main(int argc, char **argv)
     check(helds == 1 && mono_ms() - held_down > 1300 && mono_ms() - held_down < 1700, "...it is the 1 s hold, with the time the pair went down");
     key(KEY_VOLUMEUP, 1); key(KEY_VOLUMEDOWN, 1); usleep(2300000);
     key(KEY_VOLUMEUP, 0); key(KEY_VOLUMEDOWN, 0); settle();
-    check(helds == 1 && actions == 2, "held 2.3 s without repeats: not the 1 s hold (the pairing hold's time, by the clock)");
+    check(helds == 1 && actions == 2, "held 2.3 s without repeats: not the 1 s hold");
+    check(pairs == 2, "...it is the pairing, by the clock");
     { int h0 = helds, p0 = pairs;
       key(KEY_VOLUMEUP, 1); usleep(20000); key(KEY_VOLUMEDOWN, 1);
       for (int i = 0; i < 16; i++) { usleep(150000); key(KEY_VOLUMEDOWN, 2); }
