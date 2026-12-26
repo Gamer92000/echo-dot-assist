@@ -193,6 +193,7 @@ async def main():
         open(leds, "w").close()
         check(b.call("POST", "/api/ring/apply")[0] == 200, "apply")
         check(await until(lambda: st()["state"] == "applied", ROOT_S), f"root installed them: {st()['state']} {st()['error']}")
+        await until(lambda: any(x["live"] for x in st()["slots"]), 5)       # (known a moment after it is applied)
         s = st()
         live = {x["id"]: (x["live"], x["applied"]) for x in s["slots"]}
         check(live["listen"] == (True, 1) and live["think"] == (True, 2) and live["volume"] == (True, 3) and live["talk"] == (False, 0),
