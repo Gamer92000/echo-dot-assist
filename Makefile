@@ -727,7 +727,7 @@ unit-backlight:
 unit-avahi:
 	.venv/bin/python tests/unit/avahi_test.py
 # a Wi-Fi link up that carries nothing back, joined again (issue #367): main.sh hass_link
-unit-hasslink:
+unit-hasslink: build/otatool-host
 	.venv/bin/python tests/unit/hasslink_test.py
 # Amazon's own factory reset stopped while the button's hold resets nothing (issue #429): main.sh stock_reset
 unit-stockreset:

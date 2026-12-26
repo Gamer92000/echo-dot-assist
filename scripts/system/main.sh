@@ -712,11 +712,14 @@ dhcp_nudge() {
 # another host: as reach_check reads them; such a link on a dead network is gone within ~25 to 60 s, main.c's keepalive
 # and TCP_USER_TIMEOUT on every link it accepts, so one that stands is live) has been seen for 5 minutes, the Echo pings the gateway and the address Home Assistant last
 # came from, then the hosts of up to three other TCP links (private ones only: root reaches nothing else,
-# lockdown.sh).  Nothing answers: wpa_cli disconnect, then
-# reconnect (a new authentication and association, as at boot; dhcpcd keeps the address).  Anything answers: the
-# Echo's own link works and a new association cannot help (Home Assistant restarting or gone, its host off, a gateway
-# that ignores ping): left alone.  Again after 10, 20, 40, then every 60 minutes while it lasts, so an Echo cut off
-# from a network that never answers joins again once an hour (a 2 to 4 s gap).  By the clock, not by looks: a look
+# lockdown.sh).  One that ignores ping is asked by ARP (otatool arp): that it must answer, and the answer comes to this
+# Echo alone, which is what the stuck link did not bring.  Without it an Echo whose Home Assistant is
+# off, behind such a router, left the Wi-Fi once an hour for good.  No use here: an answer from the internet (it
+# proves the same way, to the router and back, but an Echo nobody talks to has none), or /proc/net/arp (otatool.c).
+# Nothing answers: wpa_cli disconnect, then reconnect (a new authentication and association, as at boot; dhcpcd keeps
+# the address).  Anything answers: the Echo's own link works and a new association cannot help (Home Assistant
+# restarting or gone, its host off): left alone.  Again after 10, 20, 40, then every 60 minutes while it lasts, so an
+# Echo cut off joins again once an hour (a 2 to 4 s gap).  By the clock, not by looks: a look
 # is 10 s plus the rest of netwatch's work (a roaming scan, am).  A look without the guards (no address, not
 # associated: the rejoin's own gap included) puts the next check 5 minutes after the link is back, never sooner,
 # and keeps the backoff: only a Home Assistant link resets it.  Only once set up (state/adopted), only where netwatch
@@ -779,7 +782,7 @@ hass_link() {
         hl_private $g || continue
         case " $asked " in *" $g "*) continue;; esac
         asked="$asked $g"
-        ping -c 2 -W 2 $g > /dev/null 2>&1 && { answered=$g; break; }
+        { ping -c 2 -W 2 $g || $D/otatool arp $WLAN $g; } > /dev/null 2>&1 && { answered=$g; break; }
     done
     if [ -z "$asked" ]; then
         [ -n "$hl_said" ] || echo "netwatch: no Home Assistant for a while, and no address on the network to ask: left alone"

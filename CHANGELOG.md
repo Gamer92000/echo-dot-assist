@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-26 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
+
+- **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a
+  stuck link (#367) and joined the Wi-Fi again, up to once an hour. It concerned the Echo Dots, the Echo 2 and the Echo 4.
+
 ## 2026-12-27 — Several Echos: a muted one no longer slows down the others
 
 - **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
