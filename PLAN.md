@@ -1354,6 +1354,10 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] Settings page: text contrast (2026-12-25). axe over the twelve pages, 1200 and 390 px: `--faint` had 2.7 to 3.1:1
+      in the light theme and 3.5 to 4.4:1 in the dark one, `--accent` on `--accent-soft` 4.49:1; WCAG AA asks for 4.5:1.
+      Both take the nearest tone that has it on every background text sits on; `unit-web_contrast` holds the colours to
+      it. Not covered: text dimmed by opacity (an Echo that does not answer, in the list under the name).
 - [~] Wake word arbitration between Echos (2026-09-25), stock's ESP ("Echo Spatial Perception", decided in Amazon's cloud)
       on the LAN, `arb.c`. Home Assistant alone only has first-come: `assist_pipeline/run.py` `accept_wake_word` drops a
       second wake-up with the same phrase within `WAKE_WORD_COOLDOWN` = 2 s (we send `wake_word_phrase` "Alexa") with error

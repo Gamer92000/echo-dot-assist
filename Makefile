@@ -516,7 +516,7 @@ UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
-	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
+	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
 unit-list:                              # CI splits make unit by these
@@ -755,6 +755,9 @@ unit-web_rows:
 # the warning in full in the install dialog of a plugin that is not official where the sandbox misses a wall (hmwall)
 unit-web_wall:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_wall_test.py; else echo "web wall: node missing, skipped"; fi
+# the page's text colours on their backgrounds, 4.5:1 at least
+unit-web_contrast:
+	python3 tests/unit/web_contrast_test.py
 unit-web_peer_labels:
 	if command -v node >/dev/null; then node tests/unit/web_peer_labels_test.js; else echo "web peer labels: node missing, skipped"; fi
 # the page's timer sound level (web/loudness.js) against BS.1770, and main.c's ring beep at Alexa's level
