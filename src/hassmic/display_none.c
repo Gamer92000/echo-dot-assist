@@ -13,8 +13,6 @@ int  display_mode(int set) { return set >= 0 ? 0 : DISPLAY_CLOCK; }
 int  display_timers(int set) { return set >= 0 ? 0 : 0; }
 int  display_auto(int set) { return set >= 0 ? 0 : 0; }
 int  display_12h(int set) { return set >= 0 ? 0 : 0; }
-int  display_replies(int set) { return set >= 0 ? 0 : 0; }
-void display_reply(const char *text) { (void)text; }
 int  display_show(const char *text, int hold_s, char *err, size_t cap)
 {
     (void)text; (void)hold_s;

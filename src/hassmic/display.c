@@ -104,9 +104,7 @@ static void map_build(void)
 
 /* ---------------------------------------------------------------- the font, the icons, the face */
 
-/* The settings' values the face and the reply parser read (the thread's own, below): "clock_12h" off by default,
- * "clock_weather_replies" on. */
-static int twelve_state, replies_state = 1;
+static int twelve_state;                           /* "clock_12h", off by default; under the lock below */
 
 /* Five rows of '#' (a lit dot) and '.', one flat string a glyph (adjacent literals joined; the row walked as row * w).
  * "1" is the single column stock draws too: four digits fit the hour.  The degree sign is a raised dot, one column,
@@ -587,15 +585,6 @@ int display_12h(int set)                            /* -1 reads */
     return set;
 }
 
-int display_replies(int set)                         /* -1 reads */
-{
-    pthread_mutex_lock(&lock);
-    if (set >= 0) { replies_state = !!set; set = 0; }      /* the thread never waits on it: no signal */
-    else set = replies_state;
-    pthread_mutex_unlock(&lock);
-    return set;
-}
-
 int display_show(const char *text, int hold_s, char *err, size_t cap)
 {
     char why[64];
@@ -615,145 +604,6 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
     pthread_mutex_unlock(&lock);
     LOGT_PRIVATE(LOG_LIGHTS, "clock display: shown \"%s\", hold %d s", text, hold_s);
     return 0;
-}
-
-/* The assistant's reply, as it starts to speak: what it says about the weather put on the clock for REPLY_HOLD_S,
- * as a stock clock Dot holds its answer's numbers while it talks.  The words as Home Assistant's English weather
- * intents say them -- "a high of 8 and a low of 3", "21 degrees", "light rain": the first high and the first low,
- * else the number before the first "degree" or "\u00b0"; the first condition names the icon, "partly" before the
- * plain ones.  Nothing of these in it, or another language's words: the clock stands. */
-#define REPLY_HOLD_S 15                              /* while it speaks, and a moment to read what it said */
-
-static const char *find_ci(const char *hay, const char *needle)
-{                                                    /* the first place NEEDLE stands in HAY, either case, else NULL */
-    size_t n = strlen(needle);
-    for (; *hay; hay++) {
-        size_t i;
-        for (i = 0; i < n; i++) if (!hay[i] || (hay[i] | 32) != (needle[i] | 32)) break;
-        if (i == n) return hay;
-    }
-    return NULL;
-}
-
-/* A number at AT (spaces skipped): its start, else NULL.  Digits, an optional sign, an optional decimal point */
-static const char *number_at(const char *at)
-{
-    while (*at == ' ') at++;
-    if (!((*at >= '0' && *at <= '9') || *at == '-')) return NULL;
-    int digits = 0;
-    const char *scan = at;
-    while ((*scan >= '0' && *scan <= '9') || *scan == '.' || *scan == '-') { if (*scan >= '0' && *scan <= '9') digits++; scan++; }
-    return digits ? at : NULL;
-}
-
-/* The number ending just before END (BASE the text's start), else NULL: "currently 21 degrees" has it before "degrees" */
-static const char *number_before(const char *base, const char *end)
-{
-    while (end > base && end[-1] == ' ') end--;
-    const char *last = end;
-    while (end > base && ((end[-1] >= '0' && end[-1] <= '9') || end[-1] == '.' || end[-1] == '-')) end--;
-    if (end == last) return NULL;
-    int digits = 0, dot = 0;
-    for (const char *scan = end; scan < last; scan++) {
-        if (*scan >= '0' && *scan <= '9') { digits++; continue; }
-        if (*scan == '.' && !dot) { dot = 1; continue; }
-        if (*scan == '-' && scan == end && !digits) continue;
-        return NULL;
-    }
-    return digits ? end : NULL;
-}
-
-static void copy_number(const char *start, char *out, size_t cap)
-{
-    size_t n = 0;
-    while (n + 1 < cap && ((*start >= '0' && *start <= '9') || *start == '.' || *start == '-')) out[n++] = *start++;
-    out[n] = 0;
-}
-
-/* P moved back over the word WORD (spaces around it) if it ends there: "degrees " before a unit's name */
-static const char *back_over_word(const char *base, const char *p, const char *word)
-{
-    const char *q = p;
-    while (q > base && q[-1] == ' ') q--;
-    size_t n = strlen(word);
-    if (q - base >= (ptrdiff_t)n && !strncasecmp(q - n, word, n)) {
-        q -= n;
-        while (q > base && q[-1] == ' ') q--;
-        return q;
-    }
-    return p;
-}
-
-/* The numbers just before END ("21 degrees Celsius" has one, "about 8 to 6 Celsius" two), counted; NUM1 the nearest,
- * NUM2 the one before it ("8 to 6": 8 first said, 6 nearest -- a range from high to low as the answer says it) */
-static int numbers_before(const char *base, const char *end, char num1[8], char num2[8])
-{
-    const char *start;
-    if (!(start = number_before(base, end))) return 0;
-    copy_number(start, num1, 8);
-    const char *e2 = start;
-    while (e2 > base && (e2[-1] == ' ' || e2[-1] == 'o' || e2[-1] == 't' || e2[-1] == 'r')) e2--;   /* "to", "or" */
-    const char *start2 = number_before(base, e2);
-    if (!start2 || start2 == start) return 1;
-    copy_number(start2, num2, 8);
-    return 2;
-}
-
-/* A Fahrenheit number written as Celsius, in place (Home Assistant's answer for a metric home that named only it) */
-static void convert_f(char num[8])
-{
-    if (!num[0]) return;
-    int f = atoi(num);
-    snprintf(num, 8, "%d", (int)lroundf(((float)f - 32.0f) * 5.0f / 9.0f));
-}
-
-void display_reply(const char *text)
-{
-    if (!started || !replies_state || !text || !on_state) return;
-    char high[8] = "", low[8] = "", temp[8] = "", deg[8], line[40], e[64];
-    const char *p, *icon = NULL;
-
-    static const char *const highs[] = { "high of", "high near" }, *const lows[] = { "low of", "low near" };
-    for (int i = 0; i < 2 && !high[0]; i++)
-        if ((p = find_ci(text, highs[i])) && (p = number_at(p + strlen(highs[i])))) copy_number(p, high, sizeof high);
-    for (int i = 0; i < 2 && !low[0]; i++)
-        if ((p = find_ci(text, lows[i])) && (p = number_at(p + strlen(lows[i])))) copy_number(p, low, sizeof low);
-
-    /* Home Assistant's answer may name both units ("47 to 43 degrees Fahrenheit, which is about 8 to 6 Celsius"):
-     * the Celsius numbers are what belongs on the clock (its home is metric, core.config's unit_system); Fahrenheit
-     * alone is converted to it; numbers with no unit named carry a bare degree, no letter. */
-    char num1[8] = "", num2[8] = "";
-    int have = 0;
-    if ((p = find_ci(text, "celsius"))) have = numbers_before(text, back_over_word(text, back_over_word(text, p, "degrees"), "degree"), num1, num2);
-    else if ((p = find_ci(text, "fahrenheit"))) {
-        p = back_over_word(text, back_over_word(text, p, "degrees"), "degree");
-        have = numbers_before(text, p, num1, num2);
-        convert_f(num1);
-        convert_f(num2);
-    } else if (!high[0] && (p = find_ci(text, "degree")) && (p = number_before(text, p))) copy_number(p, temp, sizeof temp);
-
-    snprintf(deg, sizeof deg, "\u00b0%s", have ? "C" : "");
-    if (have == 2 && !high[0] && !low[0]) { copy_number(num2, high, sizeof high); copy_number(num1, low, sizeof low); }
-    else if (have && num1[0]) copy_number(num1, temp, sizeof temp);
-    if (find_ci(text, "partly")) icon = "partly";
-    else if (find_ci(text, "thunder") || find_ci(text, "storm")) icon = "storm";
-    else if (find_ci(text, "rain") || find_ci(text, "drizzle") || find_ci(text, "shower")) icon = "rain";
-    else if (find_ci(text, "snow")) icon = "snow";
-    else if (find_ci(text, "fog") || find_ci(text, "mist") || find_ci(text, "haze")) icon = "fog";
-    else if (find_ci(text, "sunny") || find_ci(text, "clear")) icon = "sun";
-    else if (find_ci(text, "cloud") || find_ci(text, "overcast")) icon = "cloud";
-
-    /* the widest line first: both numbers and the condition; each narrower one if it does not fit */
-    if (high[0] && low[0]) {
-        if (icon) { snprintf(line, sizeof line, "%s%s %s%s %s", high, deg, low, deg, icon); if (display_show(line, REPLY_HOLD_S, e, sizeof e) == 0) return; }
-        snprintf(line, sizeof line, "%s%s %s%s", high, deg, low, deg);
-        if (display_show(line, REPLY_HOLD_S, e, sizeof e) == 0) return;
-    } else if (temp[0]) {
-        if (icon) { snprintf(line, sizeof line, "%s%s %s", temp, deg, icon); if (display_show(line, REPLY_HOLD_S, e, sizeof e) == 0) return; }
-        snprintf(line, sizeof line, "%s%s", temp, deg);
-        if (display_show(line, REPLY_HOLD_S, e, sizeof e) == 0) return;
-    } else if (icon)
-        display_show(icon, REPLY_HOLD_S, e, sizeof e);          /* the condition alone: rain without numbers */
 }
 
 /* The room's level for the sensor's lux (NAN: the sensor gives none, the setting's own stands).  The light goes with

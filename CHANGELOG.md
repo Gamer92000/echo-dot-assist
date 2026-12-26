@@ -8,9 +8,11 @@ What changed for people using the Echo, newest first. Details and measurements a
   display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
   published in every release from now on ([its page](devices/cheesecake/README.md)). The port runs on three of them, by
   their owners' reports. The released layer has not been tried on one yet, and the volume curve is not measured.
-- **The clock display shows the time, running timers and what a spoken weather answer says.** Home Assistant gets its
-  settings (on or off, brightness, automatic brightness, 12-hour clock, what it shows) and an action, `clock_show`, that
-  puts a short text on it.
+- **The clock display shows the time and running timers.** Home Assistant and the settings page (Lights) get its
+  settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
+  short text on it, such as an outdoor temperature from an automation.
+- **Amazon builds this Echo with one of three LED drivers.** All three are supported, but only one (AW21036) has been
+  tried. If your clock stays dark or shows Amazon's own clock, please open an issue with the log.
 
 ## 2026-12-25 — Choose how far a volume button turns the volume
 

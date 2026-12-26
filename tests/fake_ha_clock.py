@@ -9,7 +9,7 @@ from aioesphomeapi import APIClient, VoiceAssistantTimerEventType as Tm
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 16994
-NAMES = {"clock_display", "clock_brightness", "clock_face", "clock_timers", "clock_12h", "clock_auto_brightness", "clock_weather_replies"}
+NAMES = {"clock_display", "clock_brightness", "clock_face", "clock_timers", "clock_12h", "clock_auto_brightness"}
 
 
 def check(cond, what):
@@ -85,9 +85,9 @@ async def main():
         await c.execute_service(c.svc["clock_show"], {"text": "bogus", "hold": 2})
         check(await until(lambda: "unknown text" in open(logs[-1]).read()), "a text it cannot show: said")
         await c.execute_service(c.svc["clock_show"], {"text": "8", "hold": 0})
-        c.select_command(c.key["clock_face"], "temperature")
-        check(await until(lambda: lit() == 13, 11) and await until(lambda: lit() not in (0, 13), 11), "the face temperature: the text kept and the time in turns")
-        c.select_command(c.key["clock_face"], "clock"); await until(lambda: lit() not in (0, 13))
+        c.select_command(c.key["clock_face"], "Time and temperature")
+        check(await until(lambda: lit() == 13, 11) and await until(lambda: lit() not in (0, 13), 11), "the face Time and temperature: the text kept and the time in turns")
+        c.select_command(c.key["clock_face"], "Time"); await until(lambda: lit() not in (0, 13))
 
         c.subscribe_voice_assistant(handle_start=lambda *a: asyncio.sleep(0, 0), handle_stop=lambda *a: asyncio.sleep(0), handle_audio=None)
         c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_STARTED, "t1", "tea", 3, 3, True)

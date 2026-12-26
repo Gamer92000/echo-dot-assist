@@ -103,10 +103,10 @@ below). These were checked against this firmware:
   display as the settings `clock_display` (a switch), `clock_brightness` (a number, %), `clock_face` (a select:
   the time, or the last thing shown), `clock_timers` (a switch: a running timer counts on the display, a ringing one
   blinks 0:00), `clock_auto_brightness` (a switch: the TSL2540's lux sets the level, 15% of the light in the dark to all
-  of it at 300 lux; setting the brightness switches it off), `clock_12h` (a switch: the twelve-hour clock, the two dots far right of the minutes its PM and AM) and
-  `clock_weather_replies` (a switch: what a spoken weather answer says about the temperature or the condition goes
-  on the display while it speaks).  The `clock_show` action puts text on it -- a temperature ("21\u00b0C"), a weather icon's name (sun,
-  cloud, partly, rain, storm, snow, fog), or both -- for `hold` seconds; with 0 it is kept for the clock face "temperature",
+  of it at 300 lux; setting the brightness switches it off) and
+  `clock_12h` (a switch: the twelve-hour clock, the two dots far right of the minutes its PM and AM).
+  The `clock_show` action puts text on it -- a temperature ("21°C"), a weather icon's name (sun,
+  cloud, partly, rain, storm, snow, fog), or both -- for `hold` seconds; with 0 it is kept for the clock face "Time and temperature",
   which shows it in turns with the time.
 - The clock Dot is built with one of three LED drivers: TI LP5036, ISSI IS31FL3246 or Awinic AW21036, as the Echo Dot
   4's ring.  The bootloader enables the one it finds; the LED class's name (`/sys/class/leds/aw21036:frame_0`) tells
