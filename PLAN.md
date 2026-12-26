@@ -8107,7 +8107,8 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       AW21036 now gets 175 of 255 a dot, stock's most.  Auto keeps the light it had (15 % in the dark = level 61).
       Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
       again, displayd stopped only once hassmic has the files.  `make unit-display`.
-- [ ] **On clock Dots:** the display on an LP5036 and on an IS31FL3246; on the AW21036 again how the levels look
+- [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
+      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; on the AW21036 again how the levels look
       since they go by stock's table, and whether the look every 5 s for another's writing ever finds one while displayd is
       down ("something else wrote it" in the log once after the start is displayd's own).
 - [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.

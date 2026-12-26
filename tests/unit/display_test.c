@@ -206,13 +206,18 @@ static void notable(void)
 /* the time as the face draws it, in a zone and out of another */
 static void clockface(void)
 {
-    led = "aw21036"; value = 0xa2;
+    led = "aw21036"; value = 0xa2; setenv("TZ", "UTC0", 1); tzset();
     display_auto(0); display_timers(0); display_12h(1); display_start();
     check(until(whole, 2000), "drawn"); usleep(1000000);
     time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
     if (tm.tm_sec > 55) { sleep(6); t = time(NULL); localtime_r(&t, &tm); }
     check(dot(0, 21) == (tm.tm_hour >= 12) && dot(4, 21) == (tm.tm_hour < 12), "12-hour face: the upper dot PM, the lower AM");
     check(dot(1, 8) == 1 && dot(3, 8) == 1 && !dot(2, 8), "the colon in the middle block's second column");
+    /* a zone that arrives while it runs (on an Echo bionic's tzset reads root's property; here TZ) */
+    setenv("TZ", "AAA12", 1);                       /* half a day off UTC, where the test starts */
+    struct tm u; gmtime_r(&t, &u); int want_pm = u.tm_hour < 12;
+    for (int i = 0; i < 300 && dot(want_pm ? 0 : 4, 21) != 1; i++) usleep(10000);
+    check(dot(want_pm ? 0 : 4, 21) == 1 && !dot(want_pm ? 4 : 0, 21), "a time zone that arrives later: taken without a restart");
 }
 
 int main(void)

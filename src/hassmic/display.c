@@ -844,6 +844,11 @@ static void *display_thread(void *arg)
     for (;;) {
         time_t now = time(NULL);
         struct tm tm;
+        /* localtime_r alone keeps the zone it saw first: Home Assistant's arrives later (clock.c, root's
+         * persist.sys.timezone), and the display stayed on UTC until a restart (jwtue, on a clock Dot).  bionic's tzset
+         * reads the property again when it changed.  Not setenv("TZ"): the other threads' getenv would race it, and
+         * the programs hassmic starts would keep a zone since changed */
+        tzset();
         localtime_r(&now, &tm);
         redraw(&tm, now);
         if (!up) { up = 1; fprintf(stderr, "clock display: the time is %02d:%02d\n", tm.tm_hour, tm.tm_min); }
