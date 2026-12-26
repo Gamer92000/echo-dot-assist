@@ -25,6 +25,7 @@
  */
 #include "logread.h"
 #include "mass.h"
+#include "monocond.h"
 #include "http.h"
 #include "https.h"
 #include "json.h"
@@ -52,7 +53,8 @@
 #define IMG_MAX   (2 << 20)
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER, iq_cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
+MONO_COND(iq_cv)
 static int self_due;                                        /* lk: this Echo's player changed by its group, the queue due */
 static char url[256], token[2048], peer[64];                /* the page's; Sendspin's server */
 static unsigned gen;                                        /* a new url, token or peer: connect again */
@@ -840,9 +842,7 @@ static int target(char *h, size_t hn, int *p, int *tls)     /* lk held */
 /* waits up to ms for a new configuration (or for ever, ms < 0); 1 if it came.  lk held, as every condition wait */
 static int wait_change(unsigned seen, int ms)
 {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    struct timespec ts = mono_in(ms);
     while (gen == seen) if ((ms < 0 ? pthread_cond_wait(&cv, &lk) : pthread_cond_timedwait(&cv, &lk, &ts)) == ETIMEDOUT) return 0;
     return 1;
 }
@@ -970,9 +970,9 @@ static void *thread_main(void *arg)
         unsigned seen = gen; char h[200]; int p, t, have = !target(h, sizeof h, &p, &t); (void)t;
         if (!have) { set_state(0, "%s", ""); wait_change(seen, -1); pthread_mutex_unlock(&lk); continue; }
         pthread_mutex_unlock(&lk);
-        long long t0 = time(NULL);
+        long long t0 = mono_ms();
         was_up = 0; session(seen);
-        if (was_up || time(NULL) - t0 > 60) fails = 0;          /* one that was up: back soon (5 s), not after the refusals' waits */
+        if (was_up || mono_ms() - t0 > 60000) fails = 0;          /* one that was up: back soon (5 s), not after the refusals' waits */
         int wait = fails < 5 ? 5000 << fails : 120000; fails++;
         pthread_mutex_lock(&lk); wait_change(seen, wait); pthread_mutex_unlock(&lk);
     }
@@ -1042,8 +1042,7 @@ static void *image_thread(void *arg)
             long long wait = ping_at - now;
             if (q_heldn && q_held_ms + Q_HOLD_MS - now < wait) wait = q_held_ms + Q_HOLD_MS - now;
             if (wait < 1) wait = 1;
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_sec += wait / 1000; ts.tv_nsec += (wait % 1000) * 1000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+            struct timespec ts = mono_in((long)wait);
             pthread_cond_timedwait(&iq_cv, &lk, &ts);
         }
         if (self_due) { self_due = 0; pthread_mutex_unlock(&lk); ask_queue(); continue; }

@@ -37,6 +37,7 @@
 #include "json.h"
 #include "statefile.h"
 #include "logread.h"
+#include "monocond.h"
 #include <ctype.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -61,7 +62,7 @@
 #define BACKOFF_MS 5000
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 static atomic_int avail;                /* set once by ringlive_start; read from the protocols' threads */
 static int acs;                         /* binary animations (the Echo Dot 5): frames through ring_live_put; set once */
 static int leds = 12, dirty, enabled, quitting;      /* enabled, quitting: under lock */
@@ -766,8 +767,7 @@ static void *writer(void *arg)
         if (!content && !owned) next = 1000;    /* nothing of ours: a change pokes the thread awake anyway */
         pthread_mutex_lock(&lock);
         if (!dirty) {
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += (long)next * 1000000L; ts.tv_sec += ts.tv_nsec / 1000000000L; ts.tv_nsec %= 1000000000L;
+            struct timespec ts = mono_in(next);
             pthread_cond_timedwait(&cv, &lock, &ts);
         }
         dirty = 0;
@@ -970,7 +970,7 @@ void ringlive_shutdown(void)
     if (!avail) return;
     pthread_mutex_lock(&lock);
     quitting = 1; poke();
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+    struct timespec ts = mono_in(1000);
     while (quitting != 2 && !pthread_cond_timedwait(&cv, &lock, &ts)) {}
     pthread_mutex_unlock(&lock);
 }

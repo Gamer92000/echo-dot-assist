@@ -38,6 +38,7 @@
 #include "core.h"
 #include "json.h"
 #include "logread.h"
+#include "monocond.h"
 #include "plugin_net.h"
 #include "plugin_store.h"
 #include "plugmsg.h"
@@ -364,7 +365,7 @@ struct plug {
 };
 
 static pthread_mutex_t bl = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t bcv = PTHREAD_COND_INITIALIZER;       /* a slot's wake state, a plugin's state, a check's answer */
+MONO_COND(bcv)       /* a slot's wake state, a plugin's state, a check's answer */
 static struct plug plugs[NPLUG];
 static int launcher = -1, launcher_ver, sandbox_ok, domain, feature, started, go, selftest_expected;
 static int ending;                      /* hassmic ends (plugin_shutdown): nothing starts, nothing is told the core */
@@ -3833,13 +3834,13 @@ static int item_uploaded(const char *id, const char *list, const char *item, int
     const struct ps_plugin *sp; struct plug *p; int r = 2, asked = 0, ok = 0, nfields = 0; char title[65] = ""; struct timespec until;
     static struct { char name[33], value[257]; } fields[PS_FIELDS]; static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&one);
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += CHECK_MS / 1000 + 1;
+    until = mono_in(CHECK_MS + 1000);
     pthread_mutex_lock(&bl);
     /* a check of the broker's own under way: its answer first */
     while ((p = plug_of(id)) && p->state == P_RUN && p->check.active && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
     if ((p = plug_of(id)) && !check_ask(p, list, item, 1)) {
         asked = 1;
-        clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += CHECK_MS / 1000;
+        until = mono_in(CHECK_MS);
         while ((p = plug_of(id)) && p->check.active && !p->check.done && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
         if (p && p->check.active) {
             ok = p->check.done ? p->check.ok : -2;
@@ -4282,8 +4283,7 @@ int plugin_shutdown(int ms)
     pthread_mutex_lock(&bl);
     ending = 1;
     for (int i = 0; i < NPLUG; i++) if (running(&plugs[i])) { plugs[i].want = 0; stop(&plugs[i], "hassmic ended"); n++; }
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000L; if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    until = mono_in(ms);
     for (;;) {
         left = 0;
         for (int i = 0; i < NPLUG; i++) left += running(&plugs[i]) || plugs[i].state == P_STOPPING;
@@ -4457,7 +4457,7 @@ int plugin_storage_replace(const char *id, const void *tar, size_t n, char *err,
      * its data is replaced would leave neither the one nor the other */
     pthread_mutex_lock(&bl);
     if ((p = plug_of(id)) && running(p)) { was = 1; p->want = 0; stop(p, "its data is replaced (copied from another Echo)"); }
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 6;
+    until = mono_in(6000);
     while ((p = plug_of(id)) && (running(p) || p->state == P_STOPPING) && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
     r = (p = plug_of(id)) && (running(p) || p->state == P_STOPPING);
     pthread_mutex_unlock(&bl);
@@ -4766,8 +4766,7 @@ int plugin_wake_begin(const char *id, int ms)
     plugin_wake_engine(id);
     if (!started || plugin_wake_state(id) == PLUGIN_WAKE_MISSING) return plugin_wake_state(id);
     start(id);
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += ms % 1000 * 1000000L;
-    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    until = mono_in(ms);
     pthread_mutex_lock(&bl);
     while ((p = plug_of(id)) && running(p) && !(p->state == P_RUN && p->have_words) && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
     pthread_mutex_unlock(&bl);
@@ -4777,8 +4776,7 @@ int plugin_wake_begin(const char *id, int ms)
 int plugin_wake_wait(int slot, int ms)
 {
     struct timespec until; int r = -1;
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += ms % 1000 * 1000000L;
-    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    until = mono_in(ms);
     pthread_mutex_lock(&bl);
     for (;;) {
         int st = W_CLOSED;

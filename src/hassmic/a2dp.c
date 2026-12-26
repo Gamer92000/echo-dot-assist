@@ -27,6 +27,7 @@
  */
 #include "a2dp.h"
 #include "logread.h"
+#include "monocond.h"
 #include "musiclight.h"
 #include <errno.h>
 #include <math.h>
@@ -660,7 +661,7 @@ static int16_t ring[RING_FRAMES * 2];
 static size_t r_head, r_count; static unsigned r_rate;  /* r_lock */
 static long r_dropped;
 static pthread_mutex_t r_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t r_cond = PTHREAD_COND_INITIALIZER;
+MONO_COND(r_cond)
 static atomic_int streaming;                            /* AVDTP says the source plays */
 static atomic_int gap_max, gaps_long, dry_count;       /* per log interval: longest pause between media packets (ms),
                                                            pauses over 100 ms, times the buffer ran dry */
@@ -693,8 +694,7 @@ static void *player(void *arg)
     rs_reset(&rs);
     for (;;) {
         pthread_mutex_lock(&r_lock);
-        long wait_ns = open || atomic_load(&streaming) ? 20000000 : 500000000;
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += wait_ns; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+        struct timespec ts = mono_in(open || atomic_load(&streaming) ? 20 : 500);
         /* start once the jitter buffer and the mixer's share are there: the mixer takes its share at once */
         unsigned rr = r_rate; size_t prime = (size_t)rr * (PREBUF_MS + MIXER_US / 1000) / 1000, want = primed ? 1 : prime;
         if (r_count < want || !rr) pthread_cond_timedwait(&r_cond, &r_lock, &ts);

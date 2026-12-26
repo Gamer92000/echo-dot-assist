@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
+
+- **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
+  Several waits went by that clock. Put back by 20 minutes, a moving effect of the live light ring, the light band and
+  screen of an Echo Show, and the next try to reach Music Assistant stood still for those 20 minutes. The next look for
+  updates came late too.
+- **Put forward by more than half a minute, it ended a request that was just being answered.** The log said "pipeline
+  timeout".
+- These waits now go by the time since the Echo started, which is never corrected. We tried this on a PC with a clock
+  that jumps, not on an Echo.
+
 ## 2026-12-27 — Several Echos: a muted one no longer slows down the others
 
 - **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the

@@ -21,6 +21,7 @@
 #include "audio.h"
 #include "clock.h"
 #include "logread.h"
+#include "monocond.h"
 #include "statefile.h"
 #include <dirent.h>
 #include <errno.h>
@@ -57,7 +58,7 @@ static unsigned pend[PEND]; static atomic_int npend;     /* ids of clips whose a
 static int dirty, enabled, started, said_full;
 static unsigned gen;                        /* "delete all": a copy taken before it is not written */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER, io = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t wake_up = PTHREAD_COND_INITIALIZER;
+MONO_COND(wake_up)
 
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 static void dir_path(char *o, size_t cap) { snprintf(o, cap, "%s/wakeclips", state_dir()); }
@@ -142,7 +143,7 @@ static void *writer(void *arg)
         struct job j = { 0 }; unsigned g;
         pthread_mutex_lock(&mu);
         if (!njobs && !dirty && !first) {                          /* an hour at most: clips grow too old while nothing happens */
-            struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 3600;
+            struct timespec t = mono_in(3600 * 1000L);
             pthread_cond_timedwait(&wake_up, &mu, &t);
         }
         if (njobs) { j = jobs[0]; memmove(jobs, jobs + 1, (size_t)--njobs * sizeof jobs[0]); }

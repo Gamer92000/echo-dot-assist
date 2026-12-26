@@ -43,6 +43,7 @@
 #include "http.h"
 #include "json.h"
 #include "mass.h"
+#include "monocond.h"
 #include "ring.h"
 #include "sendspin.h"
 #include "settings.h"
@@ -78,7 +79,7 @@
 #define KIOSK_PKG "me.jxl.kiosk_satellite"
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 /* told: the UI has it on; came: it came on since the last write; at: when it came on (mono_ms) */
 static struct { char name[48]; int on, told, came; unsigned gen, sent; long long at; } pats[NPAT];
 static int npats;
@@ -982,10 +983,9 @@ static void *writer(void *arg)
         if (fails && ready_at && now - ready_at > 10000) fails = 0;   /* it came up and stayed up */
         if (hungs && ready_at && now - ready_at > 600000) hungs = 0;
         pthread_mutex_lock(&lock);
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
         long wait_ms = lv != lv_sent || now - lv_at < 1000 ? LEVEL_MS : 250;   /* (a level that moves: looked at 30 times a
                                                                    second, the band's frames or not; the core's state is read every second anyway) */
-        ts.tv_nsec += wait_ms * 1000000L; ts.tv_sec += ts.tv_nsec / 1000000000L; ts.tv_nsec %= 1000000000L;
+        struct timespec ts = mono_in(wait_ms);
         if (!fifo.n && !dirty) pthread_cond_timedwait(&cv, &lock, &ts);   /* (a change while it wrote: no wait for it) */
         pthread_mutex_unlock(&lock);
     }

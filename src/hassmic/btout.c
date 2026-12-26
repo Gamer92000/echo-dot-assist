@@ -34,6 +34,7 @@
 #define _GNU_SOURCE                     /* accept4 on the PC */
 #include "btout.h"
 #include "logread.h"
+#include "monocond.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -71,7 +72,7 @@ enum { CMD_CHECK_READY = 1, CMD_START, CMD_STOP, CMD_SUSPEND, CMD_GET_AUDIO_CONF
 static long long us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 
 static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 /* m: */
 static int ready, streaming, start_failed, cfg_gen;     /* a2dp.c's stream state; its configuration's generation */
 static uint64_t ready_addr; static char ready_name[80]; static int bitpool; static unsigned per_packet;
@@ -85,8 +86,6 @@ static int qh, qn; static long dropped;
 static atomic_int hal_started, routed, keep_awake, idle_tone, abs_live;   /* abs_live: the Echo's volume is the speaker's */
 
 /* ---------------------------------------------------------------- route */
-
-static void deadline_s(struct timespec *ts, int s) { clock_gettime(CLOCK_REALTIME, ts); ts->tv_sec += s; }
 
 /* One change at a time, in an order that never plays loud: the Echo's own volume comes back (and the mixer down from
  * full scale) before the route goes back to the Echo's speaker; the speaker's volume takes over only once routed.  A
@@ -103,7 +102,7 @@ static void *route_thread(void *arg)
             int off = routed_now && (!want_route || want_addr != routed_addr), on = !routed_now && want_route;
             int mode = routed_now && !off ? (want_abs ? SPEAKER_ABSOLUTE : SPEAKER_MIXER) : SPEAKER_NONE;
             if (off || (on && !failed) || (routed_now && !off && mode != mode_now) || (routed_now && recheck)) break;
-            struct timespec ts; deadline_s(&ts, failed ? RETRY_S : CHECK_S);
+            struct timespec ts = mono_in((failed ? RETRY_S : CHECK_S) * 1000L);
             if (pthread_cond_timedwait(&cv, &m, &ts) == ETIMEDOUT) { if (failed) failed = 0; else if (routed_now) recheck = 1; }
         }
         int off = routed_now && (!want_route || want_addr != routed_addr);
