@@ -59,6 +59,11 @@ def connect(port, src="127.0.0.1"):
     s = socket.socket(); s.settimeout(3); s.bind((src, 0)); s.connect(("127.0.0.1", port)); return s
 
 
+def listens(port):
+    """hassmic has the port open, seen without a connection to it (that would be a host's)"""
+    return any(l.split()[1].endswith(f":{port:04X}") and l.split()[3] == "0A" for l in open("/proc/net/tcp").readlines()[1:])
+
+
 def closed(s, secs=2.0):
     """the other end closed the connection (a refusal): recv answers b"" """
     s.settimeout(secs)
@@ -120,8 +125,7 @@ async def main(e):
         await until(lambda: os.path.exists(os.path.join(RDIR, "rcp.sock")), 3)
         setting(radio="zigbee", zigbee_role="remote")
         check(e.conf().get("radio") == "zigbee", "state/config says radio=zigbee for root's main.sh")
-        await until(lambda: status()["rcp"], 2)
-        await asyncio.sleep(0.3)
+        await until(lambda: status()["rcp"] and listens(RCP), 3)
         s = connect(RCP)
         check(closed(s), "no Home Assistant connected yet: the radio's port takes nobody")
         s.close()
@@ -162,7 +166,7 @@ async def main(e):
         setting(zigbee_role="remote", radio="off")
         check(closed(s, 3), "radio off: the host's connection to the radio ended")
         s.close()
-        await asyncio.sleep(0.3)
+        await until(lambda: not listens(RCP), 3)
         try: connect(RCP).close(); listening = True
         except OSError: listening = False
         check(not listening, "and its port closed")
@@ -178,8 +182,7 @@ async def main(e):
         setting(radio="thread", thread_role="border_router")
         conf = e.conf()
         check(conf.get("radio") == "thread" and conf.get("thread_role") == "border_router", "state/config: radio=thread, thread_role=border_router")
-        await until(lambda: status()["rest"], 2)
-        await asyncio.sleep(0.3)
+        await until(lambda: status()["rest"] and listens(REST), 3)
         st = status()
         t = st["thread"]
         check(t["up"] and t["state"] == "leader" and t["network"] == "OpenThread-1234" and t["channel"] == 15 and t["routers"] == 3,
@@ -245,7 +248,7 @@ async def main(e):
         check(action("leave")[0] == 200 and [x[0] for x in rest_log if x[0] != "GET"] == ["DELETE"], "leave: the network forgotten")
         # a router: no REST for Home Assistant, the page still shows the network
         setting(thread_role="router")
-        await asyncio.sleep(0.5)
+        await until(lambda: not listens(REST), 3)
         st = status()
         check(not st["rest"] and st["thread"]["up"], "a router: the REST port closed, the page still shows its network")
         try: connect(REST).close(); listening = True
@@ -286,6 +289,7 @@ async def main(e):
         await zsetting(radio="zigbee", zigbee_role="coordinator")
         check(e.conf().get("zigbee_role") == "coordinator", "state/config: zigbee_role=coordinator for root's main.sh")
         await until(lambda: "_zigbee-coordinator._tcp" in open(e.mdns).read(), 3)
+        check(listens(ZBP), "the coordinator is announced once its port is open")
         svc = open(e.mdns).read()
         check("_zigbee-coordinator._tcp" in svc and f"<port>{ZBP}</port>" in svc and "radio_type=deconz" in svc,
               "mDNS: the coordinator announced as _zigbee-coordinator._tcp, radio_type=deconz (ZHA discovers it)")
@@ -321,7 +325,7 @@ async def main(e):
         check((await zstatus())["zigbee"].get("key_seq") == 1, "and the coordinator switched to it")
         await app.shutdown(); app = None
         await zsetting(zigbee_role="router")
-        await asyncio.sleep(0.5)
+        await until(lambda: not listens(ZBP) and "_zigbee-coordinator._tcp" not in open(e.mdns).read(), 3)
         check(not (await zstatus())["zb"] and "_zigbee-coordinator._tcp" not in open(e.mdns).read(), "a router: the coordinator's port closed and no longer announced")
     finally:
         if app: await app.shutdown()

@@ -324,13 +324,14 @@ static void *forward_thread(void *arg)
     static const int base[KINDS] = { RADIO_REST_PORT, RADIO_RCP_PORT, RADIO_ZB_PORT };
     for (;;) {
         int want[KINDS] = { want_rest(), want_rcp(), want_zb() }, missing = 0;
-        if (want[K_ZB] != announced) { announced = want[K_ZB]; core_mdns_refresh(); }
         for (int k = 0; k < KINDS; k++) {
             if (want[k] && ls[k] < 0) ls[k] = listener(port_of(base[k]));
             if (!want[k] && ls[k] >= 0) { close(ls[k]); ls[k] = -1; }
             if (!want[k] && k != K_REST) excl_drop(k);
             missing |= want[k] && ls[k] < 0;
         }
+        /* after the port is open: Home Assistant connects as soon as it hears of it */
+        if (want[K_ZB] != announced) { announced = want[K_ZB]; core_mdns_refresh(); }
         struct pollfd p[1 + KINDS] = { { wake_fd[0], POLLIN, 0 }, { ls[0], POLLIN, 0 }, { ls[1], POLLIN, 0 }, { ls[2], POLLIN, 0 } };
         /* a listener that could not be opened (the port in use) is asked again every 5 s */
         int r = poll(p, 1 + KINDS, missing ? 5000 : -1);
