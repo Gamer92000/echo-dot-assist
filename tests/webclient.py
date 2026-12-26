@@ -14,6 +14,16 @@ def req(port, method, path, body=b"", headers=None, src=None):
     return r.status, dict(r.getheaders()), data
 
 
+def cap_pos(pid, path):
+    """where hassmic-host's capture is in the file it loops (bytes), from its descriptor's offset"""
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{fd}") == path:
+                return int(next(l for l in open(f"/proc/{pid}/fdinfo/{fd}") if l.startswith("pos:")).split()[1])
+        except OSError: pass
+    return None
+
+
 def wait_port(*ports, secs=20):
     """until each port takes a connection: a hassmic just started binds them within ~0.3 s, but with every test starting
     at once (tests/run.py on CI's four CPUs) it took more than the 0.6 s the tests used to sleep"""
