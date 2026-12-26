@@ -30,6 +30,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   each its whole time, so in a home whose router announces IPv6 without a way out, every update check, plugin and TTS file
   waited up to 30 seconds first. Now the first address to answer is taken.
 
+## 2026-12-26 — Realtime agents hear you as well after a reply as before it
+
+- **With `-D` the microphone follows your voice again between the replies.** A realtime agent keeps one audio stream open
+  for the whole conversation, and for as long as that stream was open the Echo did not adjust the microphone's gain, so
+  that what is left of the reply in the microphone is not turned up. One loud moment in a reply turned the microphone
+  down, and it stayed down until the conversation was over. Now the gain stands still only while a reply is heard and
+  0.3 seconds after it. Without `-D` nothing changes.
+
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there

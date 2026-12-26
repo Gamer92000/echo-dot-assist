@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """-D (duplex) over Wyoming against build/hassmic-host: the microphone keeps streaming while a reply plays, and the run
 ends at audio-stop as before.  Without -D the same reply stops the microphone, which is checked too.  The action
-button still cuts a reply with -D (barge-in, a new run), and -D under ESPHome is ignored."""
-import asyncio, contextlib, os, shutil, signal, subprocess, sys, tempfile, time
+button still cuts a reply with -D (barge-in, a new run), after a reply the talker is as loud as before it, and -D under
+ESPHome is ignored."""
+import array, asyncio, contextlib, math, os, random, shutil, signal, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port
@@ -135,6 +136,58 @@ async def button():
             print(f"ok   -D: the button cut the reply and a new run began after {asyncio.get_running_loop().time() - t0:.2f}s")
 
 
+def quiet_talker(path, loud_at):
+    """40 s of someone quiet (-50 dBFS in syllables, over a -70 dBFS room), and at loud_at 0.3 s at -15 dBFS: a clap, a
+    laugh, or on an Echo turned up its own reply before the echo canceller has settled"""
+    rnd, out = random.Random(1), array.array("h")
+    for i in range(40 * 16000):
+        t = i / 16000
+        a = 10 ** (-15 / 20) if loud_at <= t < loud_at + 0.3 else 10 ** (-47 / 20) * abs(math.sin(math.pi * 4 * t))
+        out.append(int(32767 * (a * math.sin(2 * math.pi * 220 * t) + 10 ** (-70 / 20) * rnd.uniform(-1.7, 1.7))))
+    with open(path, "wb") as f: out.tofile(f)
+
+
+async def level(client, seconds):
+    """dBFS of the microphone's audio within `seconds`"""
+    pcm = array.array("h")
+    async def loop():
+        while True:
+            ev = await client.read_event()
+            assert ev is not None, "connection closed"
+            if AudioChunk.is_type(ev.type): pcm.frombytes(AudioChunk.from_event(ev).audio)
+    try: await asyncio.wait_for(loop(), seconds)
+    except asyncio.TimeoutError: pass
+    assert len(pcm) > 8000 * seconds, f"{len(pcm)} samples in {seconds} s"
+    return 10 * math.log10(sum(v * v for v in pcm) / len(pcm) / 32768 ** 2)
+
+
+async def gain():
+    """-D, a client that keeps one stream open for the whole conversation (audio-stop ends the run): between the replies
+    the microphone's gain is the talker's again, and something loud during a reply is forgotten with it"""
+    with tempfile.TemporaryDirectory() as tmp:
+        cap = os.path.join(tmp, "cap.raw"); quiet_talker(cap, 7.0)
+        os.environ["HASSMIC_CAP"] = cap
+        try:
+            t0 = time.monotonic()
+            with echo("-P", "wyoming", "-D") as (proc, play, log):
+                async with AsyncTcpClient("127.0.0.1", PORT) as client:
+                    await client.write_event(RunSatellite().event())
+                    await asyncio.sleep(0.2)
+                    proc.send_signal(signal.SIGUSR1)
+                    while not RunPipeline.is_type((await asyncio.wait_for(client.read_event(), 5)).type): pass
+                    await level(client, max(1.5, 2.5 - (time.monotonic() - t0)))      # the wake word's replay, the gain settling
+                    before = await level(client, 1.5)
+                    await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+                    while time.monotonic() - t0 < 10:                     # a reply over the loud moment, sent as it plays
+                        await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\0\0" * (RATE // 10)).event())
+                        await mic_chunks_during(client, 0.1)
+                    await level(client, 1.0)                              # its last audio played, no audio-stop
+                    after = await level(client, 2.0)
+                    print(f"{'ok  ' if after > before - 3 else 'FAIL'} -D: the talker {before:.1f} dBFS before the reply, {after:.1f} after it")
+                    assert after > before - 3, f"-D: after the reply the talker is {before - after:.0f} dB quieter, for the rest of the run"
+        finally: del os.environ["HASSMIC_CAP"]
+
+
 def esphome_ignored():
     """-D is Wyoming only: under ESPHome hassmic says so at start"""
     with echo("-P", "esphome", "-D") as (proc, play, log):
@@ -146,6 +199,7 @@ async def main():
     await one(duplex=False)
     await one(duplex=True)
     await button()
+    await gain()
     esphome_ignored()
 
 

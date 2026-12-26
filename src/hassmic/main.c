@@ -320,6 +320,12 @@ static uint64_t tx_pos;
 static uint64_t warm_pos, warm_end;                 /* under lock: what of the ring RNNoise has yet to hear first */
 static long long tx_behind_ms;                      /* under lock: since when the stream is behind the ring, 0 not */
 static int tx_far_said;                             /* under lock: this run said it fell TX_FAR behind */
+/* -D: until when the reply's audio so far is heard, the output's latency and the room after it included.  A client that
+ * drives the replies itself keeps one stream open for the conversation (audio-stop ends the run), so tts_on alone says
+ * nothing about its pauses: the talker's gain stood still for all of it, and a peak's cut in it (micgain.h limit_stays)
+ * stayed until the end */
+#define TTS_TAIL_MS 300
+static atomic_llong tts_heard_until;                /* mono_ms */
 static struct micgain mic_gain;                     /* under lock: gain of what the pipeline hears (micgain.h) */
 static int mic_fresh;                               /* under lock: a pipeline started, the gain has not seen it yet */
 static float keyword_db = 1;                        /* under lock: rms of the last wake word, dBFS */
@@ -2384,9 +2390,10 @@ static void send_out(const int16_t *pcm, size_t n, int sound)
     static int16_t out[1024 + MICDENOISE_FRAME];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
-    mic_gain.hold = sound || (core_duplex && atomic_load(&tts_on));
-    micend_run(&mic_end, pcm, n, mic_gain.hold);        /* the level as heard, before the gain; heard_end() acts on it */
-    switch (wakeauto_run(&wake_auto, pcm, n, mic_gain.hold)) {      /* setting wake_sound "auto" */
+    int own = sound || (core_duplex && atomic_load(&tts_on));
+    mic_gain.hold = own && (sound || mono_ms() < atomic_load(&tts_heard_until));        /* not in the pauses of its stream */
+    micend_run(&mic_end, pcm, n, own);                  /* the level as heard, before the gain; heard_end() acts on it */
+    switch (wakeauto_run(&wake_auto, pcm, n, own)) {    /* setting wake_sound "auto" */
     case WAKEAUTO_PAUSE:
         /* the run listens on (Home Assistant waits 15 s for speech to begin): the sound now, in the pause */
         if (use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
@@ -3125,7 +3132,7 @@ static void *playback_thread(void *arg)
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
-            if (open) { atomic_store(&tts_on, 1); playback_hint(); }
+            if (open) { atomic_store(&tts_heard_until, mono_ms() + TTS_TAIL_MS); atomic_store(&tts_on, 1); playback_hint(); }
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
         case Q_DATA:
@@ -3145,7 +3152,12 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
+            /* before it is written too, with its own length: play_write blocks while the output is full, and a client
+             * may send seconds in one chunk */
+            if (open && play_rate) atomic_store(&tts_heard_until, mono_ms() + play_queued_ms() + TTS_TAIL_MS +
+                                                (long long)it->len * 500 / play_rate / (play_ch ? play_ch : 1));
             if (open && play_write(it->data, it->len) < 0) { play_close(PLAY_CUT); open = 0; }
+            if (open) atomic_store(&tts_heard_until, mono_ms() + play_queued_ms() + TTS_TAIL_MS);
             break;
         case Q_STOP:
             if (open) { play_close(PLAY_OUT); open = 0; }
