@@ -8104,7 +8104,7 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       gives its files.  The device trees' `frame-channel-map` of frame_0..2 is the same for all three, so one map does.
       The level goes by stock's table (133 steps per driver and cover colour: frame value, brightness, global), where
       display.c wrote 255 into the frame, a linear brightness and no global value before: at the top a Glacier
-      AW21036 now gets 175 of 255 a dot, stock's most.  Auto keeps the light it had (15 % in the dark = level 61).
+      AW21036 now gets 175 of 255 a dot, stock's most.  Auto kept the light it had (15 % in the dark = level 61) until stock's curve, below.
       Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
       again, displayd stopped only once hassmic has the files.  `make unit-display`.
 - [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
@@ -8114,12 +8114,14 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       displayd's own; "still written over" is not).
 - [x] **Another owner's clock Dots on this version** (2026-12-26, PR #322; which LED driver was not said): the time zone
       found by itself, timers under and over an hour, the ringing, `clock_show` with text and every icon.  A photo of the
-      board: the nine pads as cannoli's, traced as `docs/img/src/cheesecake-pads.typ`.  After a restart a wrong time
-      shows until the Echo is further up (open).
-- [ ] **Auto brightness is much too bright in the dark** (same report; about 30 % asked for).  Our curve is the port
-      author's guess, not stock's.  Stock's, from `displayd` (BrightnessManager, 0x3cf00 and 0x3d5c8): step =
+      board: the nine pads as cannoli's, traced as `docs/img/src/cheesecake-pads.typ`.  A wrong time showed
+      after a restart until the Echo was further up: now dashes until `clock_synced()` and a zone
+      is set (30 s at most).  The Dots' init.puffin.rc empties persist.sys.timezone at every boot: `clock_zone_restore` hands
+      root the last one at the start, on every model.  Not tried on an Echo.
+- [x] **Auto brightness was much too bright in the dark** (same report; about 30 % asked for): the curve was the port
+      author's guess.  Now stock's, over a floor of the owner's (`clock_darkest`, 30; the look not tried on an Echo), from `displayd` (BrightnessManager, 0x3cf00 and 0x3d5c8): step =
       ln(lux / 5) / (0.053 - 0.0002 x slider), cut to 0..132, the slider 50 until set (0.043); lux from the same HAL,
-      through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against ours: 5 lux and less 0 / 79 (61 at
+      through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against the guess: 5 lux and less 0 / 79 (61 at
       0 lux), 10 lux 12 / 84, 50 lux 40 / 92, 100 lux 52 / 95, 300 lux 72 / 100; all of it from about 1500 lux.  With
       auto off the slider is the step itself, x 1.32.
 - [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.

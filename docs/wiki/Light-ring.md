@@ -240,12 +240,14 @@ The Echo Dot 5 with clock shows the time on its front. Its settings are on the s
 |---|---|
 | **Clock display** | On by default. Off leaves the front dark. |
 | **Clock auto brightness** | On by default: the clock dims and brightens with the room's light. |
+| **Darkest level** | How dark the clock gets in a dark room with auto brightness on. 30 % by default. Lower it if the clock is too bright at night. Only on the settings page. |
 | **Clock brightness** | A fixed level. Setting one switches auto brightness off. |
 | **Clock face** | **Time** (default), or **Time and temperature**: the time and a text from Home Assistant in turns, five seconds each. |
 | **12-hour clock** | Off by default. One of the two dots at the far right is lit: the upper one from noon on, the lower one before it. |
 | **Timers on the clock** | On by default: a running timer counts down in place of the time (`5:23`; from an hour on in hours and minutes, `1h23`), and 0:00 blinks while it rings. |
 
 The time and the time zone come from Home Assistant: [Time and time zone](In-Home-Assistant.md#time-and-time-zone).
+After a restart the clock shows dashes, `--:--`, until the time has arrived.
 
 ### Put a temperature or a weather icon on the clock
 
@@ -321,7 +323,9 @@ Is **Clock display** on the settings page, under **Lights**?
   builds this Echo with one of three display drivers, and only one of them has been tried so far. Please
   [open an issue](Getting-help.md) with the Echo's log; the lines that begin with `clock display:` say what it found.
 
-### Echo Dot with clock: the time is wrong
+### Echo Dot with clock: dashes in place of the time, or a wrong time
 
-The time comes from Home Assistant, or from the internet if you switched that on. An Echo that has neither shows a
-wrong time: see [Time and time zone](In-Home-Assistant.md#time-and-time-zone).
+The time comes from Home Assistant, or from the internet if you switched that on. The clock shows dashes, `--:--`,
+until one of them has set it. That is normal for a moment after a restart. The time zone comes from Home
+Assistant only: an Echo that never had it shows the time in UTC. If the dashes stay, or the time is wrong, see
+[Time and time zone](In-Home-Assistant.md#time-and-time-zone).

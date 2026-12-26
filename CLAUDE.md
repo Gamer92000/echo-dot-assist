@@ -1997,7 +1997,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   a global one).  `board.display_chips` = the drivers the model is built with (one of three; the first that is there),
   device.conf `DISPLAY_LEDS` the same for root (`main.sh` `display_frame` gives them to group `LED_GID` and only then
   stops stock's `displayd`; `displayd_watch`, block `display`); not writable = `display_present()` 0, no settings.  Levels
-  by stock's `led_display_config.json` (`display_table`).  One thread, once a second and when poked; `core_lock` never
+  by stock's `led_display_config.json` (`display_table`).  Auto brightness is stock's `displayd` curve (`display_auto_level`), never
+  under setting `clock_darkest` (30, page only); the lux through its 3 s low pass; dashes in place of the time until
+  `clock_synced()` and a zone is set (`time_known`; `clock_zone_restore`: the firmware empties the zone at every boot).  One thread, once a second and when poked; `core_lock` never
   inside `lock`, neither held over a write or fade.  `HASSMIC_FAKE_DISPLAY=<dir>` (as /sys/class/leds),
   `build/hassmic-host-clock`, `make unit-display`, `tests/fake_ha_clock.py`.
 - `src/include/`: headers for the reversed Amazon libraries (`mixer_api.h`, `pryon_api.h`, `aipc_api.h`) and `netio.h`.

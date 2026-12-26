@@ -4,7 +4,7 @@
  * The settings reach it (settings.c, Home Assistant's entities and the settings page): "clock_display" on or off,
  * "clock_brightness" its level, "clock_face" what it shows when idle (the time, or the last thing shown -- a
  * temperature an automation sends), "clock_timers" whether a running timer counts on it, "clock_auto_brightness"
- * whether the room's light sets the level, "clock_12h" the twelve-hour clock (the two dots at the far
+ * whether the room's light sets the level, "clock_darkest" how low that goes, "clock_12h" the twelve-hour clock (the two dots at the far
  * right its PM and AM).  The "clock_show" action (proto_esphome.c) puts text on it: a temperature with its unit, a
  * weather icon's name, or both. */
 #ifndef DISPLAY_H
@@ -21,6 +21,7 @@ int  display_level(int set);              /* "clock_brightness" 0..100, the owne
 int  display_mode(int set);              /* "clock_face": DISPLAY_*; -1 reads */
 int  display_timers(int set);            /* "clock_timers", on by default; -1 reads */
 int  display_auto(int set);              /* "clock_auto_brightness", on by default; -1 reads */
+int  display_least(int set);             /* "clock_darkest" 1..100: the level auto brightness never goes under; -1 reads */
 /* "clock_show": TEXT (space-separated tokens: digits, '-', '.', 'C', 'F', the degree as "°", and an icon's
  * name -- sun, cloud, partly, rain, storm, snow, fog) drawn across the whole matrix, centred.  HOLD_S seconds,
  * then the face again; 0: kept, for the temperature face to show in turns with the time until another show.
@@ -34,5 +35,5 @@ int  display_12h(int set);             /* "clock_12h": the twelve-hour clock, th
 #define DISPLAY_STEPS 133
 struct display_duty { unsigned char frame, bright, global; };
 int  display_table(const char *json, size_t n, const char *driver, int capcolor, struct display_duty out[DISPLAY_STEPS]);
-int  display_auto_level(float lux, int was);      /* 0..100 for the room's light; was: the level shown, -1 none */
+int  display_auto_level(float lux, int was, int least);     /* least..100 for the room's light; was: the level shown, -1 none */
 #endif

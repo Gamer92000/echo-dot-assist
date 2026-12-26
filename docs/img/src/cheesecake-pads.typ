@@ -70,7 +70,7 @@
   used(229, 190, wire.gnd, [GND])
   used(229, 229, wire.dm, [D−])
   used(191, 229, wire.dp, [D+])
-  // the one to keep away from: gold, in a red ring and struck through, unlike a wire's
+  // the one to keep away from: gold in a red ring, unlike a wire's
   let danger(at, radius) = {
     circle(at, radius: radius, fill: gold, stroke: 3pt + tape)
     content(at, text(size: 7.5pt, weight: 800, fill: rgb("#1b1f24"))[12 V])

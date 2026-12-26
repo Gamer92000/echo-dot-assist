@@ -67,8 +67,8 @@ async def main():
         check(NAMES <= set(c.key) and {n for n in c.key if n.startswith("clock")} == NAMES and "clock_show" in c.svc, f"the clock's entities and action ({sorted(n for n in c.key if 'clock' in n)})")
         check(await until(lambda: lit() > 10 and len(set(bright())) == 1), "the time is drawn")
         check(await until(lambda: c.val("clock_auto_brightness") is True and c.val("clock_brightness") == 100), "auto at first, the owner's level 100")
-        low = int(bright()[0]); check(100 < low < 200, f"a dark room: dimmer ({low})")
-        open(lux, "w").write("900\n"); check(await until(lambda: bright() == ["255"] * 3), "a bright room: all of it")
+        low = int(bright()[0]); check(low == 77, f"a dark room: the darkest level, 30 % ({low})")
+        open(lux, "w").write("2000\n"); check(await until(lambda: bright() == ["255"] * 3), "a bright room: all of it")
 
         c.number_command(c.key["clock_brightness"], 40)
         check(await until(lambda: c.val("clock_auto_brightness") is False and c.val("clock_brightness") == 40 and bright() == ["102"] * 3), f"a level of its own: auto off ({bright()})")
@@ -135,12 +135,29 @@ async def main():
         check(got.get("clock_auto_brightness") == "off" and got.get("clock_brightness") == "20", "with auto off: with it")
         proc.terminate(); proc.wait()
 
+        # nobody set the clock since boot: dashes until somebody does; the darkest level set on the page
+        src = os.path.join(tmp, "from"); open(src, "w").close(); open(lux, "w").write("0\n")
+        proc = start(HASSMIC_CLOCK_FROM=src); wait_port(WEB)       # (the browser let in above)
+        check(await until(lambda: lit() == 14) and "the time is" not in open(logs[-1]).read(), f"the clock not set: dashes ({lit()})")
+        b.set(clock_auto_brightness="on"); b.set(clock_darkest=10)
+        check(await until(lambda: bright() == ["26"] * 3) and conf().get("clock_darkest") == "10" and conf().get("clock_auto_brightness") == "on", f"the darkest level: 10 % in the dark ({bright()})")
+        check(exported().get("clock_darkest") == "10", "and exported")
+        open(src, "w").write("ha\n"); check(await until(lambda: lit() > 14 and "clock display: the time is" in open(logs[-1]).read()), "set: the time")
+        proc.terminate(); proc.wait()
+        # the firmware empties the zone at every boot: the last one to root at the start, dashes while it is not set
+        open(os.path.join(state, "zone"), "w").write("Europe/Berlin home DE DE DE\n")
+        proc = start(HASSMIC_TIMEZONE=""); tz = os.path.join(state, "timezone")
+        check(await until(lambda: lit() == 14 and os.path.exists(tz)) and open(tz).read() == "Europe/Berlin\n", "no zone after a boot: the last one handed to root, dashes until it is set")
+        proc.terminate(); proc.wait(); os.unlink(tz)
+        proc = start(HASSMIC_TIMEZONE="Europe/Paris"); check(await until(lambda: lit() > 14) and not os.path.exists(tz), "a zone that is set: left alone")
+        proc.terminate(); proc.wait()
+
         proc = start(HASSMIC_FAKE_DISPLAY=os.path.join(tmp, "nowhere"))
         c = await connect()
         check(not any(n.startswith("clock_") for n in c.key) and "clock_show" not in c.svc, "no driver's files: no clock settings, no action")
         was = {k: v for k, v in conf().items() if k.startswith("clock_")}; mute = "mute"
         before = os.stat(os.path.join(state, "config")).st_mtime_ns; c.switch_command(c.key[mute], True)
-        check(await until(lambda: os.stat(os.path.join(state, "config")).st_mtime_ns != before) and len(was) == 6 and {k: v for k, v in conf().items() if k.startswith("clock_")} == was,
+        check(await until(lambda: os.stat(os.path.join(state, "config")).st_mtime_ns != before) and len(was) == 7 and {k: v for k, v in conf().items() if k.startswith("clock_")} == was,
               "another setting saved meanwhile: the clock's stay in the file")
         await c.disconnect()
         for l in logs:

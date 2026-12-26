@@ -38,7 +38,8 @@
  * weather icon's name, both -- is one line of tokens drawn across all 21 columns of the three blocks, centered, a
  * digit's slot three columns wide whatever its glyph.
  *
- * The level is the room's when the "clock_auto_brightness" setting is on (on by default; auto_level below), else the
+ * The level is the room's when the "clock_auto_brightness" setting is on (on by default; display_auto_level below), never
+ * under the "clock_darkest" setting's, else the
  * "clock_brightness" setting's, which going to a level of its own switches auto off, as the ring's.
  * The thread works out the whole picture once a second and writes only what changed from what the chips were last
  * written: a minute's turn, a countdown's second, the hold's end, the blink and a setting's change (signalled, so each
@@ -51,6 +52,7 @@
  * inside `lock`.  `paint_lock` is the writer's: the thread's, and display_shutdown's. */
 #include "display.h"
 #include "board.h"
+#include "clock.h"
 #include "core.h"
 #include "json.h"
 #include "logread.h"
@@ -169,10 +171,16 @@ static void glyph(int block, int col0, int f, int align, unsigned char dots[3][3
 /* The minute's dots: hour tens 1..3 and ones 5..7 in the left block, the colon at the middle's second column,
  * minute tens 4..6 in the middle, ones 1..3 in the right block (their first column carries the seam's own dot, the
  * middle chip's) -- the gaps one column, save that a narrow "1" mid-slot leaves two, as the hour's does.  A
- * single-digit hour leaves its tens away. */
+ * single-digit hour leaves its tens away.  TM NULL: no time known (time_known), dashes in the digits' places (an
+ * owner's clock Dot showed a wrong time after each restart until Home Assistant's came; dark would look broken) */
 static void face(struct tm *tm, unsigned char dots[3][36])
 {
     memset(dots, 0, 3 * 36);
+    if (!tm) {
+        glyph(0, 1, F_MINUS, A_RIGHT, dots); glyph(0, 5, F_MINUS, A_CENTER, dots); glyph(1, 2, F_COLON, A_LEFT, dots);
+        glyph(1, 4, F_MINUS, A_RIGHT, dots); glyph(2, 1, F_MINUS, A_CENTER, dots);
+        return;
+    }
     int h = tm->tm_hour;
     if (twelve_state) {                              /* the twelve-hour clock: 12 at noon and midnight, and the */
         h = h % 12 ? h % 12 : 12;                   /* pair far right of the minutes says which: the upper dot */
@@ -525,6 +533,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t tick = PTHREAD_COND_INITIALIZER;
 static int on_state = 1, level_state = 100;        /* "clock_display", "clock_brightness": on and full */
 static int mode_state = DISPLAY_CLOCK, timers_state = 1, auto_state = 1;
+static int least_state = 30;                       /* "clock_darkest": auto goes no lower */
 static int auto_now = -1;                          /* the level auto shows, -1 none yet */
 static int poked;                                  /* a setting or a text changed: the thread draws now */
 static struct tok kept[MAXTOK]; static int kept_n;   /* "clock_show" hold 0: the temperature face's line */
@@ -580,6 +589,15 @@ int display_auto(int set)                          /* -1 reads */
     return set;
 }
 
+int display_least(int set)                         /* -1 reads */
+{
+    pthread_mutex_lock(&lock);
+    if (set >= 0) { least_state = set < 1 ? 1 : set > 100 ? 100 : set; poke(); set = 0; }
+    else set = least_state;
+    pthread_mutex_unlock(&lock);
+    return set;
+}
+
 int display_12h(int set)                            /* -1 reads */
 {
     pthread_mutex_lock(&lock);
@@ -610,17 +628,18 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
     return 0;
 }
 
-/* The room's level for the sensor's lux (NAN: the sensor gives none, the setting's own stands).  The light goes with
- * the logarithm of the lux, from 15 % of the most in the dark to all of it at 300 lux, as it was tried on a clock Dot
- * with the brightness file as a plain scale (2026-12-08).  The table's steps are not light but look even: on that Dot's
- * AW21036 the light goes with their 3.8th power (step 66 of 132: 7.6 %, 100: 33 %), so 15 % of the light is level 61.
- * Moved only by 3 points or more, so dusk does not flicker it per reading; the ends are always reached
- * (the lower: lux 0) */
-int display_auto_level(float lux, int was)
+/* The room's level for the sensor's lux (NAN: the sensor gives none, the setting's own stands): stock's own curve, out of
+ * displayd (BrightnessManager::adjustBrightnessLocked), the lux from the same HAL's sums: step = ln(lux / 5) / (0.053 -
+ * 0.0002 x its slider), cut to 0..132, the slider 50 until somebody moves it.  53 at 100 lux, 72 at 300, all of it from
+ * ~1460.  At 5 lux and less stock is at its lowest step, next to nothing: LEAST is the owner's floor.
+ * Moved only by 3 points or more (a sixth more or less light), so dusk does not flicker it per reading; the ends are
+ * always reached */
+int display_auto_level(float lux, int was, int least)
 {
-    float light = 0.15f + 0.85f * log10f(1.0f + (lux > 0 ? lux : 0)) / log10f(301.0f);
-    int l = (int)lroundf(100.0f * powf(light > 1 ? 1 : light, 1 / 3.8f));
-    return was >= 0 && abs(l - was) < 3 && l != 100 && lux > 0 ? was : l;
+    float step = lux > 5 ? logf(lux / 5) / 0.043f : 0;
+    int l = step >= DISPLAY_STEPS - 1 ? 100 : (int)lroundf(step * 100 / (DISPLAY_STEPS - 1));
+    if (l < least) l = least;
+    return was >= least && abs(l - was) < 3 && l != 100 && l != least ? was : l;
 }
 
 /* the timers as the core has them (core_lock) */
@@ -664,20 +683,43 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
     return 1;
 }
 
+/* A time to show: the clock set since boot, and a time zone.  Root sets the two in one look every 10 s, but the zone's
+ * file may come after the clock's; none within ZONE_WAIT_MS (Wyoming gives none): the time in UTC.  The thread's */
+#define ZONE_WAIT_MS 30000
+static int time_known(void)
+{
+    static long long since;
+    if (!clock_synced()) { since = 0; return 0; }
+    if (clock_zone_set()) return 1;
+    if (!since) since = mono_ms();
+    return mono_ms() - since >= ZONE_WAIT_MS;
+}
+
+/* The lux through stock's low pass (displayd's AmbientLightFilter: 99 % of a change within 3 s), or somebody passing a
+ * lamp moves the level.  NAN: begins anew */
+static float lux_smooth(float lux)
+{
+    static float is = NAN; static long long at;
+    long long t = mono_ms();
+    is = isnan(lux) || isnan(is) ? lux : is + (lux - is) * (1 - expf(-4.605f / 3000 * (float)(t - at)));
+    at = t;
+    return is;
+}
+
 /* The whole picture once: what compose says and the level, onto the chips.  A run of frames that tick lands at once; a
  * change into or out of one, and every change of the face and of the shown text, dissolves.  Returns when a countdown's
  * next second begins (monotonic ms; at the wall clock's, one that changes beside it showed a second twice or skipped
  * one), 0: no countdown shows */
-static long long redraw(struct tm *tm, time_t now)
+static long long redraw(struct tm *tm, time_t now)      /* TM NULL: no time known */
 {
     static int last_kind;                          /* the picture before this one ticked too: snap the ticks */
     unsigned char dots[3][36];
     struct timers tr = timers_now();
-    float lux = core_lux();                        /* (no lock: a sysfs read) */
+    float lux = lux_smooth(core_lux());            /* (no lock: a sysfs read) */
     int level, kind = 0;
     pthread_mutex_lock(&lock);
     poked = 0;
-    auto_now = isnan(lux) ? -1 : display_auto_level(lux, auto_now);
+    auto_now = isnan(lux) ? -1 : display_auto_level(lux, auto_now, least_state);
     level = !on_state ? 0 : auto_state && auto_now >= 0 ? auto_now : level_state;
     if (!on_state) memset(dots, 0, sizeof dots);
     else kind = compose(tm, now, &tr, dots);
@@ -699,7 +741,7 @@ static long long redraw(struct tm *tm, time_t now)
 static void *display_thread(void *arg)
 {
     (void)arg;
-    int up = 0;                                    /* the first render's word */
+    int up = 0;                                    /* the word on the first render, and on the first with a time */
     for (;;) {
         time_t now = time(NULL);
         struct tm tm;
@@ -709,8 +751,10 @@ static void *display_thread(void *arg)
          * the programs hassmic starts would keep a zone since changed */
         tzset();
         localtime_r(&now, &tm);
-        long long next = redraw(&tm, now);
-        if (!up) { up = 1; fprintf(stderr, "clock display: the time is %02d:%02d\n", tm.tm_hour, tm.tm_min); }
+        int known = time_known();
+        long long next = redraw(known ? &tm : NULL, now);
+        if (up < 2 && known) { up = 2; fprintf(stderr, "clock display: the time is %02d:%02d\n", tm.tm_hour, tm.tm_min); }
+        else if (!up) { up = 1; fprintf(stderr, "clock display: the clock or its time zone is not set yet: dashes in place of the time\n"); }
         struct timespec wall, ts;
         clock_gettime(CLOCK_REALTIME, &wall);      /* the wait ends as the wall clock's next second begins, but is the */
         clock_gettime(CLOCK_MONOTONIC, &ts);       /* monotonic clock's (display_start) */

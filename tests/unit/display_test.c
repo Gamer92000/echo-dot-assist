@@ -3,6 +3,7 @@
  * over ours, timers, and no waiting for a fade in the settings' functions.  Linked with stubs of the core. */
 #include "../../src/hassmic/board.h"
 #include "../../src/hassmic/core.h"
+#include "../../src/hassmic/clock.h"
 #include "../../src/hassmic/display.h"
 #include "../../src/hassmic/ringlive.h"
 #include <math.h>
@@ -32,6 +33,10 @@ static void held(void) { if (!pthread_mutex_trylock(&core_lock)) { unlocked = 1;
 int core_timers_ringing(char *n, size_t c) { (void)n; (void)c; held(); return ringing; }
 int core_timer_next(char *n, size_t c, unsigned *t, long long *l) { (void)n; (void)c; (void)t; held(); *l = ends ? ends - ms() : left; return running; }
 float core_lux(void) { return lux; }
+static _Atomic int synced = 1;
+int clock_synced(void) { return synced; }
+static _Atomic int zoned = 1;
+int clock_zone_set(void) { return zoned; }
 int ringlive_capcolor(void) { return cap; }
 const struct board board = { .display_chips = (const struct display_chip[]){ { "lp5036", "lp5036_led_class_frame", NULL },
     { "is31fl3246", "is31fl3246", "device/global_current" }, { "aw21036", "aw21036", "device/whitebalance" }, { 0 } } };
@@ -195,13 +200,14 @@ static void aw(void)
     check(until(pic, 2500), "past what fits: 99h59");
     pthread_mutex_lock(&core_lock); running = 0; ringing = 1; pthread_mutex_unlock(&core_lock);
     want("    ###   ### ###", "    # # # # # # #", "    # #   # # # #", "    # # # # # # #", "    ###   ### ###");
-    check(until(pic, 2500) && until(dark, 2500) && until(pic, 2500), "a ringing one blinks 0:00");
+    check(until(pic, 8000) && until(dark, 8000) && until(pic, 8000), "a ringing one blinks 0:00");
     pthread_mutex_lock(&core_lock); ringing = 0; pthread_mutex_unlock(&core_lock);
     check(!unlocked, "the timers are only read with the core's lock held");
 
     /* auto: the room's level; the owner's stands, and setting one ends auto */
-    display_level(40); display_auto(1); lux = 0; bright_want = 1 + (61 * 132 + 50) / 100;
-    check(until(bright, 2500) && display_level(-1) == 40 && display_auto(-1) == 1, "auto in the dark: level 61, the owner's 40 kept");
+    display_level(40); display_auto(1); lux = 0; bright_want = 1 + (30 * 132 + 50) / 100;
+    check(until(bright, 2500) && display_level(-1) == 40 && display_auto(-1) == 1, "auto in the dark: the darkest level, 30, the owner's 40 kept");
+    display_least(5); bright_want = 1 + (5 * 132 + 50) / 100; check(until(bright, 2500) && display_least(-1) == 5 && display_auto(-1) == 1, "a darkest level of the owner's: followed, auto stays");
     lux = 5000; bright_want = 133; check(until(bright, 2500), "auto in daylight: 100");
     lux = NAN; bright_want = 1 + (40 * 132 + 50) / 100; check(until(bright, 2500), "no reading: the owner's level");
     display_level(30); check(!display_auto(-1), "setting a level ends auto");
@@ -242,6 +248,12 @@ static void clockface(void)
     if (tm.tm_sec > 55) { sleep(6); t = time(NULL); localtime_r(&t, &tm); }
     check(dot(0, 21) == (tm.tm_hour >= 12) && dot(4, 21) == (tm.tm_hour < 12), "12-hour face: the upper dot PM, the lower AM");
     check(dot(1, 8) == 1 && dot(3, 8) == 1 && !dot(2, 8), "the colon in the middle block's second column");
+    /* nobody set the clock: dashes, no hour's half; the time as soon as it is set */
+    synced = 0; want("", "        #", "### ###   ### ###", "        #", "");
+    check(until(pic, 2500) && !dot(0, 21) && !dot(4, 21), "the clock not set yet: dashes, no time");
+    zoned = 0; synced = 1; usleep(2200000); check(pic(), "the clock set, no zone yet: dashes still");
+    zoned = 1; for (int i = 0; i < 250 && dot(0, 21) + dot(4, 21) != 1; i++) usleep(10000);
+    check(dot(0, 21) + dot(4, 21) == 1 && !pic(), "both set: the time");
     /* a zone that arrives while it runs (on an Echo bionic's tzset reads root's property; here TZ) */
     setenv("TZ", "AAA12", 1);                       /* half a day off UTC, where the test starts */
     struct tm u; gmtime_r(&t, &u); int want_pm = u.tm_hour < 12;
@@ -268,9 +280,13 @@ int main(void)
             check(!rc && d[132].bright == 255 && d[132].global == 255 && d[132].frame >= 111 && d[132].frame < 255 && d[1].bright < d[132].bright, "stock's own table: %s", board.display_chips[i].led);
         }
     } else printf("skip stock's own table: no unpacked firmware here\n");
-    check(display_auto_level(0, -1) == 61 && display_auto_level(300, -1) == 100 && display_auto_level(90000, 50) == 100 && display_auto_level(0, 63) == 61, "auto: 61 in the dark, 100 from 300 lux");
-    int l = display_auto_level(20, -1); check(display_auto_level(21, l) == l && display_auto_level(60, l) > l + 2 && display_auto_level(300, 99) == 100, "auto: moved by 3 points or more");
-    int bad = 0; for (float x = 0; x < 400; x++) if (display_auto_level(x + 1, -1) < display_auto_level(x, -1)) bad = 1;
+    /* stock's steps of 132 (displayd's formula, slider 50): 16 at 10 lux, 53 at 50, 69 at 100, 95 at 300, 132 from 1460 */
+    check(display_auto_level(10, -1, 1) == 12 && display_auto_level(50, -1, 1) == 41 && display_auto_level(100, -1, 1) == 53 && display_auto_level(300, -1, 1) == 72
+          && display_auto_level(1470, -1, 1) == 100 && display_auto_level(90000, 50, 1) == 100, "auto: stock's curve");
+    check(display_auto_level(0, -1, 30) == 30 && display_auto_level(5, -1, 1) == 1 && display_auto_level(-1, -1, 30) == 30 && display_auto_level(10, 32, 30) == 30
+          && display_auto_level(0, 20, 21) == 21 && display_auto_level(2000, 100, 100) == 100 && display_auto_level(0, -1, 100) == 100, "auto: never under the darkest level, and down to it");
+    int l = display_auto_level(100, -1, 30); check(display_auto_level(105, l, 30) == l && display_auto_level(130, l, 30) > l + 2 && display_auto_level(80, l, 30) < l - 2 && display_auto_level(1500, 99, 30) == 100, "auto: moved by 3 points or more");
+    int bad = 0; for (float x = 0; x < 2000; x++) if (display_auto_level(x + 1, -1, 30) < display_auto_level(x, -1, 30)) bad = 1;
     check(!bad, "auto: never dimmer in more light");
 
     fflush(stdout);

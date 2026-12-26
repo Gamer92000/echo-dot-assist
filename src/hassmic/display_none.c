@@ -12,6 +12,7 @@ int  display_level(int set) { return set >= 0 ? 0 : 0; }
 int  display_mode(int set) { return set >= 0 ? 0 : DISPLAY_CLOCK; }
 int  display_timers(int set) { return set >= 0 ? 0 : 0; }
 int  display_auto(int set) { return set >= 0 ? 0 : 0; }
+int  display_least(int set) { return set >= 0 ? 0 : 0; }
 int  display_12h(int set) { return set >= 0 ? 0 : 0; }
 int  display_show(const char *text, int hold_s, char *err, size_t cap)
 {
