@@ -8112,6 +8112,16 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       since they go by stock's table, and whether the look every 5 s for another's writing ever finds one while displayd is
       down ("something else wrote it" in the log once after the start is
       displayd's own; "still written over" is not).
+- [x] **Another owner's clock Dots on this version** (2026-12-26, PR #322; which LED driver was not said): the time zone
+      found by itself, timers under and over an hour, the ringing, `clock_show` with text and every icon.  A photo of the
+      board: the nine pads as cannoli's, traced as `docs/img/src/cheesecake-pads.typ`.  After a restart a wrong time
+      shows until the Echo is further up (open).
+- [ ] **Auto brightness is much too bright in the dark** (same report; about 30 % asked for).  Our curve is the port
+      author's guess, not stock's.  Stock's, from `displayd` (BrightnessManager, 0x3cf00 and 0x3d5c8): step =
+      ln(lux / 5) / (0.053 - 0.0002 x slider), cut to 0..132, the slider 50 until set (0.043); lux from the same HAL,
+      through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against ours: 5 lux and less 0 / 79 (61 at
+      0 lux), 10 lux 12 / 84, 50 lux 40 / 92, 100 lux 52 / 95, 300 lux 72 / 100; all of it from about 1500 lux.  With
+      auto off the slider is the step itself, x 1.32.
 - [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)

@@ -100,6 +100,11 @@ a layer.
 
 ### 1. Open the Dot and wire USB
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/img/cheesecake-pads-dark.svg">
+  <img src="../../docs/img/cheesecake-pads-light.svg" alt="Wiring diagram, the board as printed with FLEX SIDE at the top: nine gold pads in three rows of three, in a printed outline between the two large gold screw holes, a round pad just above it. GND on the centre pad, D− on the pad straight below it, D+ on the corner pad left of D−. The pad right of the centre is ringed in red: it carries 12 V, no wire goes there, tape over it before soldering. The USB cable's +5 V wire stays unconnected.">
+</picture>
+
 **Unplug the Dot's power cable first, and leave it out until step 3 asks for it.** The board carries 12 V while it is
 plugged in.
 
@@ -107,9 +112,9 @@ Peel the rubber foot off the base (it comes off by hand; a spudger helps start i
 right behind it. Undo the four T8 Torx screws underneath for good access to the board. The matrix is nine gold pads in
 three rows of three, in a printed box between two large gold screw holes.
 
-**Which way up matters.** Held upside down, the matrix looks the same and the 12 V pad is on the other side. On the Echo
-Dot 5's board, which has the same pads, `FLEX SIDE` is printed at the top and a single round pad sits just above the
-matrix; look for both. Then count the pads from the top left:
+**Which way up matters.** Held upside down, the matrix looks the same and the 12 V pad is on the other side. Hold the
+board as the diagram draws it: `FLEX SIDE` printed at the top, a single round pad just above the matrix. Then count the
+pads from the top left:
 
 ```text
 1  2  3
@@ -128,10 +133,8 @@ which you do not need. Then solder three wires:
 | D− | 8, straight below GND | white |
 | D+ | 7, the corner pad left of D− | green |
 
-These are the pads the port's author found with a Dot with clock open, in the same places as the Echo Dot 5's; a Dot with
-clock was unlocked over them. There is no drawing of this board here yet. The
-[Echo Dot 5's](../cannoli/README.md#1-open-the-dot-and-wire-usb) shows the same three pads, **but does not mark the 12 V
-one**.
+These are the pads the port's author found with a Dot with clock open, in the same places as the Echo Dot 5's; Dots with
+clock were unlocked over them. The diagram is traced from a photo of one's board.
 
 Check with a multimeter, set to continuity, the Dot still without power and the USB end not plugged in:
 
