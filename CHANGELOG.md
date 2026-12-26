@@ -5,8 +5,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 ## 2026-12-25 — Settings page: small grey text is easier to read
 
 - **The page's light grey text is darker, and in the dark theme lighter.** Group names in the menu, the lines under
-  names and values, and the footer now have the contrast the accessibility guidelines (WCAG AA) ask for. The blue of
-  links is a touch darker in the light theme.
+  names and values, and the footer now have the contrast the accessibility guidelines (WCAG AA) ask for. In the light
+  theme the blue of links is a touch darker, and so is the grey of descriptions, so the two greys still differ.
 
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
