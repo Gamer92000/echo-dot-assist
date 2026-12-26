@@ -1718,10 +1718,11 @@ static void src_forget(uint64_t a)
 }
 
 /* the device opened AVDTP's signalling channel (av), RFCOMM, or its service level connection came up (hf): remembered
- * first, wanted.  The file is written only when that changes something */
+ * first, wanted.  The file is written only when that changes something.  Not on a link we are ending: what was on its
+ * way when "Disconnect phones" came still arrives until the Disconnection Complete, and would have it called back */
 static void src_seen(struct link *l, int av, int hf)
 {
-    if (is_speaker(l) || !key_for(l->addr)) return;
+    if (l->dropping || is_speaker(l) || !key_for(l->addr)) return;
     l->had = 1;
     struct src *s = src_of(l->addr), t = s ? *s : (struct src){ .addr = l->addr };
     int changed = s != srcs || !t.want || (av && !t.av) || (hf && !t.hf) || (l->cod && l->cod != t.cod);
@@ -1828,8 +1829,10 @@ static void link_drop(struct link *l, int reason)
  * Complete ends it).  The speaker we play to stays */
 static void src_leave(void)
 {
+    int n = 0;
     for (int i = 0; i < nsrcs; i++) src_left(&srcs[i], "disconnected here");
-    for (int i = 0; i < MAX_LINKS; i++) if (links[i].used && !is_speaker(&links[i])) link_drop(&links[i], 0x13);
+    for (int i = 0; i < MAX_LINKS; i++) if (links[i].used && !is_speaker(&links[i])) { link_drop(&links[i], 0x13); n++; }
+    fprintf(stderr, "a2dp: Disconnect phones: %d connected, none called back\n", n);
 }
 
 static int src_upkeep(long long now)
