@@ -11,6 +11,7 @@ what the Echo says when it connects. The other way round, the Echo playing on a 
 - [Pairing a phone](#pairing-a-phone)
 - [Playing](#playing)
 - [When a phone connects or leaves](#when-a-phone-connects-or-leaves)
+- [Disconnecting a phone from the Echo](#disconnecting-a-phone-from-the-echo)
 - [When a phone drops off](#when-a-phone-drops-off)
 - [When something goes wrong](#when-something-goes-wrong)
 
@@ -25,8 +26,8 @@ what the Echo says when it connects. The other way round, the Echo playing on a 
 After that, the phone connects again by itself whenever you choose the Echo on it, also while the pairing switch is
 off. Phones the Echo does not know are turned away while the switch is off.
 
-With **Bluetooth audio from phones** off, no new phone can pair, and the "Bluetooth pairing" switch is gone from Home
-Assistant. Phones paired before still connect.
+With **Bluetooth audio from phones** off, no new phone can pair, and the "Bluetooth pairing" switch and the
+"Disconnect phones" button are gone from Home Assistant. Phones paired before still connect.
 
 To see a label such as "Kitchen" in your phone's Bluetooth list, set an [Echo note](Settings-page.md#a-note)
 and turn on **Music & Bluetooth › Use the note as the Bluetooth name**. It also applies when setting up the Echo
@@ -64,6 +65,15 @@ You hear a chime, and then, as on a stock Echo, "Connected to &lt;phone&gt;" or 
 Any of the three (the words, either chime) can be off with the others on. **Bluetooth announcements** and
 **Announcement language** are in Home Assistant too.
 
+## Disconnecting a phone from the Echo
+
+Press the Echo's **Disconnect phones** button in Home Assistant, by hand or from an automation. It is for the phone that
+is in another room, or somebody else's.
+
+- **Every phone, tablet or TV box** connected to the Echo is disconnected. A Bluetooth speaker the Echo plays on stays.
+- **They stay paired**, and the Echo does not call them back. Pick the Echo on the phone to connect again.
+- **A phone call** loses the Echo as its microphone and speaker.
+
 ## When a phone drops off
 
 When a paired phone, tablet or TV box loses its connection (it went out of range, Bluetooth had a hiccup, or the Echo
@@ -71,8 +81,8 @@ restarted), the Echo calls it back, as a stock Echo does: within seconds, then l
 after the first ten), for up to twelve hours. The phone connects again without you touching it, for music and, with
 [Phone calls over Bluetooth](Phone-calls.md) on, for calls.
 
-- **A device you disconnect yourself** (in its Bluetooth settings, or usually by switching its Bluetooth off) is
-  left alone until it connects to the Echo again.
+- **A device you disconnect yourself** (in its Bluetooth settings, usually by switching its Bluetooth off, or with
+  [Disconnect phones](#disconnecting-a-phone-from-the-echo)) is left alone until it connects to the Echo again.
 - **A device that keeps dropping off** right after it connects (at the edge of range) is called back less and less
   often, as one that is away.
 - **During a call, and while music plays**, the Echo calls back rarely or not at all: calling takes the radio for a

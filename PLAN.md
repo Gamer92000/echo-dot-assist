@@ -345,6 +345,13 @@ Run in this order. Each step says what it proves.
       5 min is a guess); whether a phone refuses or ignores a call back while its own reconnect runs (collisions in
       the air, not only in L2CAP); the box and a phone both wanting the one A2DP stream (the second is refused, as
       before); "Connected to <phone>" spoken at every call back, also after a night's update restart.
+- [~] Phones disconnected from here (2026-12-25): Home Assistant's button "Disconnect phones" (`disconnect_phones`, listed
+      with "Bluetooth pairing").  a2dp.c `a2dp_leave` -> `src_leave` on the controller's thread: every source `src_left`
+      (want 0: not called back, `state/bt_keys` untouched), every link but the speaker's ended with 0x13.  A source whose
+      page is out is disconnected when its Connection Complete comes; the page itself is not cancelled.
+      `tests/fake_bt_reconnect.py`: a phone and a box connected, a box being paged.  On an Echo 2 the same disconnect,
+      started by voice in Echo Direct (built on this project), let one phone go within a second and it did not come back by itself
+      (2026-12-26).  **Open:** this button itself on an Echo, other phones; a stream or a call running is not in the test.
 - [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
       <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
       slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list
