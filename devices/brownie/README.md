@@ -1,9 +1,9 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on two Echo Dot 4s**, the second put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
-Assistant. Voice is not tried on a Dot 4 yet. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
+Assistant. Voice works on the second: the wake word, also over music, and the reply. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
 motion's module links against the kernel's own CRCs.
 
@@ -33,10 +33,9 @@ page: [the boot chain](#reference-the-boot-chain).
 
 ## Read this first
 
-- **This port and gamer-firebreak's whole route have run on one Echo Dot 4**: `stock`, and then `unlock` with the layer
-  from that stock Dot, in one run. That is one Echo ([what has and what has not][firebreak-guide]), and its run took
-  the recovery from a build on that computer: the recovery's download is not published yet, and a run without that
-  build stops there, before the Echo is touched. Keep the wires on and expect to run a command again; read
+- **This port and gamer-firebreak's whole route have run on two Echo Dot 4s**: on the first by hand, `stock` and then
+  `unlock` with the layer from that stock Dot, in one run; on the second by the guided setup
+  ([what has and what has not][firebreak-guide]). Keep the wires on and expect to run a command again; read
   [gamer-firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
   believe gamer-firebreak.
 - **`TM91`, one of the six USB pads, carries 12 V.** Tape over it before soldering anything else
@@ -211,9 +210,9 @@ computer it runs on. Take a layer from a release you trust, as you take the bund
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over USB, no updates,
-and `/system/hassmic` holding the port. The guided setup does not cover brownie: `scripts/setup.sh` stops with a
-pointer to this README. Set the Dot up from your phone as the other models' pages say: an Echo Dot 4 was set up that
-way, joined Wi-Fi and was taken on by Home Assistant.
+and `/system/hassmic` holding the port. The guided setup, `scripts/setup.sh brownie`, walks through all of this page's
+steps, gamer-firebreak's command included; it has installed one Echo Dot 4, from a PC with Arch Linux. By hand, set the Dot up from your
+phone as the other models' pages say: an Echo Dot 4 was set up that way, joined Wi-Fi and was taken on by Home Assistant.
 
 **Volume Up, held from before the power goes on, enters the recovery in slot B.** The rooted boot loader
 gamer-firebreak writes to the Dot carries a button hook, and it has started TWRP on an Echo Dot 4 that way. TWRP has no
@@ -305,10 +304,10 @@ untried on a Dot 4:
   CRCs (`kconfig`, `Module.symvers`, read out of the boot image).
 - The light ring live: each LED's colour file of whichever of the three drivers is there, at stock's brightness
   for that driver (`led_mute_ring_config.json` has a table per driver).
-- Open: voice on a Dot (the wake word, echo cancellation in a room, a reply); the buttons and the mute switch in
-  use; the live ring; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
-  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on a TAS5805M unit), the speaker gain's ceiling,
-  guided setup.
+- Open: the wake word from across a room and over loud music; the buttons and the mute switch in
+  use; the live ring by eye; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
+  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on a TAS5805M unit), the speaker gain's
+  ceiling; the guided setup from Windows.
 
 ## What a Dot 4 showed
 

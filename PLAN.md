@@ -8094,7 +8094,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       -22.56/-23.66/-23.64, 20 cm -23.51/-23.39/-22.76), std 0.07-0.11 a run; brownie's music_latency_ms 47.  A
       session before it with 30 s of stream first: each run slid from -35 to -24 ms, an exponential of tau 19-21 s
       (rms 0.02-0.08 ms): mixsteer's glide onto the count, still under way at the first chirp (~-14 ms of it left).
-- [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
+- [x] **Guided setup** (2026-12-25): `devices/brownie/setup.sh`, eight steps around gamer-firebreak's own command, at a
+      pinned commit; the layer packed on the PC from the release's signed bundle, byte-identical to the published one
+      (2026.12.25.032604).  `install_satellite` leaves `install-system.sh` out with `LAYER=1`.  A second Echo Dot 4 was
+      installed with it, from Arch Linux.  `tests/unit/setup_brownie_test.sh`.
+- [x] **On that second Dot: voice** (2026-12-26, read from Home Assistant).  "Alexa" from another Echo in the same room:
+      heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
+      played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the
+      microphones' switch entity and Music Assistant playback taken and reported back; no disconnect from Home Assistant in the 20 h read.
+- [ ] **On a Dot.**  The wake word from across a room and over loud music, the buttons and the mute switch in
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.

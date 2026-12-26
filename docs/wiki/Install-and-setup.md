@@ -17,8 +17,8 @@ page ([supported Echos](../../README.md#supported-echos)).
 - [When something goes wrong](#when-something-goes-wrong)
 
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
-README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4 and Echo 4 are installed by hand from
-their pages.
+README ([README › Install](../../README.md#install)). On the Echo Dot 4 it runs
+gamer-firebreak for you. The Echo Dot 5 and Echo 4 are installed by hand from their pages.
 
 ## Before you start
 

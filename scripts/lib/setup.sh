@@ -964,10 +964,13 @@ install_satellite() {
     wait_adb device || return 1
     fixed_ask
     firmware_accept || return 1
-    if [ "$INSTALL" = boot ]; then   # in the foreground: a new boot image may need the power replugged (install-boot.sh)
+    if [ "$LAYER" = 1 ]; then       # baked into the system image by gamer-firebreak: install-system.sh refuses it
+        [ -n "$DRY" ] || [ "$(ashell '[ -s /system/hassmic/VERSION ] && echo yes')" = yes ] ||
+            { fail "this port is not on the Echo (no /system/hassmic): run the setup with --restart --from unlock"; return 1; }
+    elif [ "$INSTALL" = boot ]; then   # in the foreground: a new boot image may need the power replugged (install-boot.sh)
         live "Installing (the Echo reboots)" bash -o pipefail -c "scripts/install-system.sh 2>&1 | tee -a '$LOG'" || return 1
     else task "Installing (the Echo reboots)" scripts/install-system.sh || return 1; fi
-    [ -n "$DRY" ] || sleep 10
+    [ -n "$DRY$LAYER" ] || sleep 10
     wait_adb device || return 1
     # main.sh restarts a hassmic that dies, so it has to be seen twice, 10 s apart, to not be a crash loop.  A first
     # boot installs the light ring's set before hassmic starts (radar: up at boot + 129 s), hence 240 s
@@ -1038,7 +1041,7 @@ done_screen() {
     tell "The next Echo" \
         "scripts/setup.sh${DEVICE:+ $DEVICE} --restart" \
         "${DIM}With this one's settings: export them on its settings page first; the install step asks for the file.$N"
-    warn "Back up secrets/update.key: it signs your updates."
+    [ "$LAYER" = 1 ] && [ ! -f secrets/update.key ] || warn "Back up secrets/update.key: it signs your updates."
     local l; for l; do info "$l"; done
     printf '\n'
 }

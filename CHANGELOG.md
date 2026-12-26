@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-26 — Echo Dot 4: guided setup
+
+- **`scripts/setup.sh brownie` installs the Echo Dot 4 step by step.** It fetches gamer-firebreak and this project's
+  layer, shows which wires to solder, tries them without writing anything, runs the unlock, and helps the Echo onto
+  Wi-Fi. Before, you typed each command yourself. It has installed one Echo Dot 4, from a Linux PC; from Windows it is
+  not tried.
+- **Voice works on an Echo Dot 4**: the wake word, also while it plays music, and the reply. Its buttons, Bluetooth
+  audio and calls are still to be tried.
+
 ## 2026-12-25 — Settings page: small grey text is easier to read
 
 - **The page's light grey text is darker, and in the dark theme lighter.** Group names in the menu, the lines under
