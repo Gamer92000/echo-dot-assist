@@ -108,6 +108,10 @@ h1 { font-size: 16px; line-height: 1.25; margin: 0; font-weight: 650; letter-spa
 .side-foot .seg button { padding: 3px 8px; font-size: 12.5px; }
 
 main { min-width: 0; padding: 28px 36px 40px; }
+main:focus { outline: none; }
+/* the first Tab: past the menu, for who goes by keys or a screen reader; seen while it has the focus */
+.skip { position: fixed; z-index: 40; left: 12px; top: 12px; padding: 8px 14px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-weight: 560; }
+.skip:not(:focus) { transform: translateY(-200%); }
 .inner { max-width: 2400px; margin: 0 auto; }
 /* on a phone: the menu slides in over the page */
 .mtop { display: none; position: sticky; top: 0; z-index: 15; align-items: center; gap: 10px; padding: 8px 12px; background: color-mix(in srgb, var(--bg) 90%, transparent);
@@ -1135,6 +1139,7 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
 </div>
 
 <div id="app" class="hidden">
+  <a class="skip" id="skip" href="#main">Skip to content</a>
   <div class="mtop">
     <button class="icon-btn" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <span class="puck" aria-hidden="true"></span><b id="mname">Echo</b><span class="mdot" id="mdot"></span>
@@ -1158,7 +1163,7 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
       <nav class="nav" id="nav" aria-label="Pages"></nav>
       <div class="side-foot"><button class="small" id="identify" title="Rainbow on the ring for 10 s and a sound: which Echo is this">Identify</button><div class="seg" id="theme" role="group" aria-label="Colours"></div></div>
     </aside>
-    <main id="main"><div class="inner">
+    <main id="main" tabindex="-1"><div class="inner">
       <div id="vouch"></div>
       <div id="attention"></div>
       <div id="pages"></div>

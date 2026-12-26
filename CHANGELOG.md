@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-25 — Settings page: names for screen readers, and past the menu by key
+
+- **A screen reader now says which sound a switch is for** (Voice › Sounds). It said only "switch" for six of them, and
+  for two on the Plugins pages.
+- **The first press of Tab offers "Skip to content"**, which goes past the menu.
+
 ## 2026-12-25 — Choose how far a volume button turns the volume
 
 - **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the

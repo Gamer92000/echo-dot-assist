@@ -1354,6 +1354,10 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] Settings page: names and a way past the menu (2026-12-25). axe found seven switches without a name: six sounds, "Only what
+      runs on this Echo"; the development flag's had none either. "Skip to content" (index.html `#skip`) moves the focus to
+      `<main>` and leaves the address alone, which `route()` reads. Checked with axe and by keyboard in Chrome, not with
+      a screen reader.
 - [~] Wake word arbitration between Echos (2026-09-25), stock's ESP ("Echo Spatial Perception", decided in Amazon's cloud)
       on the LAN, `arb.c`. Home Assistant alone only has first-come: `assist_pipeline/run.py` `accept_wake_word` drops a
       second wake-up with the same phrase within `WAKE_WORD_COOLDOWN` = 2 s (we send `wake_word_phrase` "Alexa") with error
