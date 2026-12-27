@@ -73,7 +73,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define LIT 1                                       /* a dot that is on, in the picture; the frame has the table's value */
+#define LIT 255                                     /* a dot that is on, in the picture (less: a pulse's); the frame has the table's value */
 #define MAXTOK 16                                   /* the widest line: 21 columns, a token at least a dot wide */
 #define ROTATE_S 5                                 /* the temperature face's turns: s the time, s the shown */
 #define FADE_MS 350                                /* a frame change dissolves over this, unless it ticks (below) */
@@ -303,6 +303,19 @@ static void countdown(long long left_ms, unsigned char dots[3][36])
     pair_dots(s / 60, s % 60, 1, dots);
 }
 
+/* A ringing timer's 00:00 pulses, as stock's (displayd 0x27984: an animation of four times without an end): lit, out,
+ * dark, in, the two fades in even steps of 33 ms.  0..LIT at MS since it began to ring; NEXT: ms until it changes */
+static int pulse(long long ms, int *next)
+{
+    enum { HOLD = 416, OUT = 617, DARK = 83, IN = 333, STEP = 33 };
+    int t = (int)(ms % (HOLD + OUT + DARK + IN)), left;
+    if (t < HOLD) { *next = HOLD - t; return LIT; }
+    if ((t -= HOLD) < OUT) { left = OUT - t; *next = left < STEP ? left : STEP; return LIT * left / OUT; }
+    if ((t -= OUT) < DARK) { *next = DARK - t; return 0; }
+    t -= DARK; left = IN - t; *next = left < STEP ? left : STEP;
+    return LIT * t / IN;
+}
+
 /* ---------------------------------------------------------------- the chips */
 
 static const struct display_chip *chip_is;         /* the driver this Echo was built with; NULL: none, or not ours */
@@ -515,14 +528,14 @@ static void fade_all(unsigned char to[3][36])
     }
 }
 
-/* The picture (LIT or 0 a dot) at level 0..100 onto the chips, where it differs from what they show.  On the way up the
+/* The picture (0..LIT a dot) at level 0..100 onto the chips, where it differs from what they show.  On the way up the
  * level goes first, on the way to dark the dots do: neither shows a flash of the other's */
 static void paint(unsigned char dots[3][36], int level, int snap)
 {
     static const struct display_duty dark = { 0, 0, 0 };
     const struct display_duty *d = level > 0 ? &duty[(level * (DISPLAY_STEPS - 1) + 50) / 100] : &dark;
     unsigned char to[3][36];
-    for (int c = 0; c < 3; c++) for (int s = 0; s < 36; s++) to[c][s] = dots[c][s] ? d->frame : 0;
+    for (int c = 0; c < 3; c++) for (int s = 0; s < 36; s++) to[c][s] = (unsigned char)((d->frame * dots[c][s] + LIT / 2) / LIT);
     if (d->bright) for (int c = 0; c < 3; c++) write_duty(c, d);
     if (!snap) fade_all(to);
     else for (int c = 0; c < 3; c++)
@@ -653,7 +666,7 @@ int display_auto_level(float lux, int was, int least)
 }
 
 /* the timers as the core has them (core_lock) */
-struct timers { int ringing, running; long long left, at; };    /* left: at the monotonic time at (ms) */
+struct timers { int ringing, running; long long left, at; };    /* left: at the monotonic time at (ms); ringing: 1 + how lit its 00:00 is */
 static struct timers timers_now(void)
 {
     struct timers t = { 0, 0, 0, 0 };
@@ -666,15 +679,15 @@ static struct timers timers_now(void)
 }
 
 /* What the dots should be now, by precedence; under the lock.  The "clock_timers" setting holds off the ringing
- * blink and the timers' dot too, as the Shows' "Timers on screen" does (screen.h): one setting for every timer on the
- * display.  Returns the picture's kind: 1 the countdown or the blink -- frames that change every second and land at once,
- * so a run of them never fades; 0 the face and the shown text, whose changes dissolve (fade_all). */
+ * pulse and the timers' dot too, as the Shows' "Timers on screen" does (screen.h): one setting for every timer on the
+ * display.  Returns the picture's kind: 1 the countdown or the pulse -- frames that follow a clock of their own and land at
+ * once, so a run of them never fades; 0 the face and the shown text, whose changes dissolve (fade_all). */
 static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned char dots[3][36])
 {
     int kind = 0;
     if (timers_state && tr->ringing) {
-        if (now & 1) { memset(dots, 0, 3 * 36); return 1; }  /* the blink's dark half */
         countdown(0, dots); kind = 1;
+        for (int c = 0; c < 3; c++) for (int s = 0; s < 36; s++) if (dots[c][s]) dots[c][s] = (unsigned char)(tr->ringing - 1);
     } else if (timers_state && tr->running && tr->left < TIMER_SHOWN_MS) {
         countdown(tr->left, dots); kind = 1;
     } else if (held_n && mono_ms() < hold_until) {
@@ -687,6 +700,7 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
             compose_tokens(kept, kept_n, dots);              /* the face takes turns: five seconds the time */
         else face(tm, dots);                                 /* (ROTATE_S), five the last thing shown */
     }
+    /* (steady while the digits pulse: a group of LEDs of its own in stock's DisplayConfig.json, and a ringing timer counts) */
     if (timers_state && (tr->ringing || tr->running)) dots[cell[2][1][8] / 36][cell[2][1][8] % 36] = LIT;
     return kind;
 }
@@ -717,14 +731,17 @@ static float lux_smooth(float lux)
 /* The whole picture once: what compose says and the level, onto the chips.  A run of frames that tick lands at once; a
  * change into or out of one, and every change of the face and of the shown text, dissolves.  Returns when a countdown's
  * next second begins (monotonic ms; at the wall clock's, one that changes beside it showed a second twice or skipped
- * one), 0: no countdown shows */
+ * one) or the pulse's next step, 0: neither shows */
 static long long redraw(struct tm *tm, time_t now)      /* TM NULL: no time known */
 {
     static int last_kind;                          /* the picture before this one ticked too: snap the ticks */
     unsigned char dots[3][36];
     struct timers tr = timers_now();
-    float lux = lux_smooth(core_lux());            /* (no lock: a sysfs read) */
-    int level, kind = 0;
+    static long long rang, lux_at; static float lux;     /* since when it rings; the room's light, once a second in a pulse */
+    int level, kind = 0, step = 0;
+    if (!tr.ringing) rang = 0;
+    else { if (!rang) rang = tr.at; tr.ringing = 1 + pulse(tr.at - rang, &step); }
+    if (!step || tr.at - lux_at >= 1000) { lux_at = tr.at; lux = lux_smooth(core_lux()); }      /* (no lock: a sysfs read) */
     pthread_mutex_lock(&lock);
     poked = 0;
     auto_now = isnan(lux) ? -1 : display_auto_level(lux, auto_now, least_state);
@@ -743,7 +760,8 @@ static long long redraw(struct tm *tm, time_t now)      /* TM NULL: no time know
     }
     pthread_mutex_unlock(&paint_lock);
     last_kind = kind;
-    return kind && !tr.ringing && tr.left > 0 ? tr.at + (tr.left - 1) % 1000 + 5 : 0;      /* (the second is rounded up) */
+    if (kind && tr.ringing) return tr.at + step;
+    return kind && tr.left > 0 ? tr.at + (tr.left - 1) % 1000 + 5 : 0;      /* (the second is rounded up) */
 }
 
 static void *display_thread(void *arg)

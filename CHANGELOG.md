@@ -18,7 +18,7 @@ What changed for people using the Echo, newest first. Details and measurements a
   The released layer has not been tried on one yet, and the volume curve is not measured.
 - **The clock display shows the time and running timers, as Amazon's software does.** A timer counts down in minutes
   and seconds once less than an hour is left. Until then the time stays, and a dot at the top right says that a timer
-  runs. Home Assistant and the settings page (Lights) get its
+  runs. While it rings, 00:00 fades out and in. Home Assistant and the settings page (Lights) get its
   settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
   short text on it, such as an outdoor temperature from an automation.
 - **Automatic brightness follows the room as a stock Echo's clock does.** A new setting on the settings page, "Darkest

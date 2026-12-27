@@ -97,6 +97,14 @@ static int dot(int r, int c)
     int v = (int)strtol(h, NULL, 16);
     return !v ? 0 : v == value ? 1 : -1;            /* -1: a fade's */
 }
+static int level_of(int r, int c)                   /* the dot's value as written; -1: no whole frame there */
+{
+    int n = (c < 21 ? c * 5 + r : 105) + 1; char h[3] = { 0 }; const char *t = get(file(led, n / 36, "frame"));
+    if (strlen(t) != 72) return -1;
+    memcpy(h, t + n % 36 * 2, 2);
+    return (int)strtol(h, NULL, 16);
+}
+static int only_dot(void) { for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if (dot(r, c)) return 0; return dot(0, 21) == 1; }
 static char want_pic[5][23];
 static int pic(void)
 {
@@ -202,7 +210,21 @@ static void aw(void)
     check(until(pic, 3000) && dot(0, 21) == 1, "an hour and more: what showed before, and the dot");
     pthread_mutex_lock(&core_lock); running = 0; ringing = 1; pthread_mutex_unlock(&core_lock);
     want("#### ####   #### ####", "#  # #  # # #  # #  #", "#  # #  #   #  # #  #", "#  # #  # # #  # #  #", "#### ####   #### ####");
-    check(until(pic, 8000) && until(dark, 8000) && until(pic, 8000), "a ringing one blinks 00:00");
+    /* stock's pulse: 416 ms lit, 617 out, 83 dark, 333 in, the dot steady.  Timed over two rounds, from the end of a dark */
+    check(until(pic, 3000) && until(only_dot, 3000) && until(pic, 1500), "a ringing one: 00:00 pulses");
+    int lit = 0, off = 0, mid = 0, steady = 1, n = 0, down = 0, up = 0, was = value;
+    for (long long at = ms(), last = at, t; (t = ms()) < at + 2 * 1449; usleep(3000), last = t) {
+        int v = level_of(0, 0), d = (int)(t - last);
+        if (v < 0) continue;                        /* caught in the middle of a write */
+        if (v == value) lit += d; else if (!v) off += d; else mid += d;
+        if (v < was) down++;
+        if (v > was) up++;
+        was = v; n++;
+        if (level_of(0, 21) != value) steady = 0;
+    }
+    check(n > 100 && lit > 700 && lit < 1100 && off > 100 && off < 420 && mid > 1500 && mid < 2100, "in stock's times (lit %d ms, dark %d, between %d)", lit, off, mid);
+    check(down >= 24 && up >= 12, "in small steps (%d down, %d up)", down, up);
+    check(steady, "the dot at the top right stays lit");
     pthread_mutex_lock(&core_lock); ringing = 0; pthread_mutex_unlock(&core_lock);
     check(!unlocked, "the timers are only read with the core's lock held");
 

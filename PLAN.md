@@ -8164,7 +8164,10 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       the middle column, digits outward from it a column apart; the hour's 0 only in the 24-hour clock.  Timers: a countdown is
       scheduled for the last 3599999 ms (0x254d6), drawn as minutes and seconds with two digits each (0x27554); no hours
       anywhere, so `1h23` is gone.  The dot of LED 105 (`TimerIndicator`) is lit while a timer is counted, 106 is the alarms'.  Both were
-      the port's PM and AM: gone, stock has none.  `clock_show` text in the same font where it fits, else the
+      the port's PM and AM: gone, stock has none.  Ringing: `00:00` as an animation without an end (0x27984, times at
+      0x117ee8): 416 ms lit, 617 fading out, 83 dark, 333 fading in, the fades linear in steps of 33 ms (`blendLocked`,
+      0x3fa20); on the digits' group alone (DisplayConfig.json), the timer's dot stays lit, a ringing timer counts until
+      its DeleteAlert.  `clock_show` text in the same font where it fits, else the
       narrow one (`21.5°C`: 24 columns of 21).
 - [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 

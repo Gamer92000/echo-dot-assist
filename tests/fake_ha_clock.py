@@ -95,11 +95,11 @@ async def main():
         # 00:01: three zeros of 14, a colon's 2 dots, a 1 of 5 and the timer's dot
         check(await until(lambda: lit() == 50, 4), f"a running timer counts ({lit()})")
         c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t1", "tea", 3, 0, False)
-        check(await until(lambda: lit() == 59, 3) and await until(dark, 3), "a ringing one blinks 00:00")
+        check(await until(lambda: lit() == 59, 3) and await until(lambda: lit() == 1, 6), "a ringing one pulses 00:00, its dot steady")
         c.switch_command(c.key["clock_timers"], False)
         await asyncio.sleep(1.2); seen = []
-        for _ in range(25): seen.append(dark()); await asyncio.sleep(0.1)
-        check(not any(seen), "Timers on the clock off: the time while it rings, no blink")
+        for _ in range(25): seen.append(lit() in (0, 1, 59)); await asyncio.sleep(0.1)
+        check(not any(seen), "Timers on the clock off: the time while it rings, no pulse")
         c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_CANCELLED, "t1", "tea", 3, 0, False)
         os.rename(lux, lux + ".gone")                       # a sensor that does not answer as a setting is saved
         c.switch_command(c.key["clock_12h"], True); await until(lambda: conf().get("clock_12h") == "on")

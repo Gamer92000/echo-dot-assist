@@ -244,7 +244,7 @@ The Echo Dot 5 with clock shows the time on its front. Its settings are on the s
 | **Clock brightness** | A fixed level. Setting one switches auto brightness off. |
 | **Clock face** | **Time** (default), or **Time and temperature**: the time and a text from Home Assistant in turns, five seconds each. |
 | **12-hour clock** | Off by default. The time from 1 to 12 in place of 0 to 23. |
-| **Timers on the clock** | On by default: once less than an hour is left, a running timer counts down in place of the time (`05:23`), and 00:00 blinks while it rings. A dot at the top right is lit while any timer runs. |
+| **Timers on the clock** | On by default: once less than an hour is left, a running timer counts down in place of the time (`05:23`), and 00:00 fades out and in while it rings. A dot at the top right is lit while any timer runs. |
 
 The time and the time zone come from Home Assistant: [Time and time zone](In-Home-Assistant.md#time-and-time-zone).
 After a restart the clock shows dashes, `--:--`, until the time has arrived.
