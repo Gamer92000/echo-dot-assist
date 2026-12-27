@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-27 — Uninstalling works from a fresh copy of the project
+
+- **`scripts/install-system.sh --uninstall` takes hassmic off a Dot from a folder where nothing was built yet**, say
+  after you cloned the project again. It stopped because `otatool` was missing there. It now takes the Echo's own.
+
 ## 2026-12-27 — The press that ends a ring lets nobody in
 
 - **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by
