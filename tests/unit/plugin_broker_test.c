@@ -579,6 +579,13 @@ int main(void)
       CHECK(plugs[0].state == P_DEAD && !plugs[0].want && plugs[0].withdrawn && strstr(plugs[0].why, "community plugins are switched off"), "the plugin from a file is not started, and its card says why");
       plugin_community(1); community_due = 0; plugin_withdrawn_changed();
       CHECK(plugs[0].state == P_SPAWNING && !plugs[0].withdrawn, "on again: the rescan starts it");
+      /* plugins and community plugins off, and both on again before its process is gone and the broker has looked */
+      plugin_community(0); plugs[0].want = 0; h_stop(&plugs[0]);
+      { const struct ps_plugin *list; ps_lock(); ps_scan(&list); ps_unlock(); }
+      start(H_ID);                                      /* (plugins on: as start_all; community plugins are off still) */
+      CHECK(plugs[0].state == P_STOPPING && !plugs[0].want, "(asked for on its way out, while community plugins are off)");
+      plugin_community(1); community_due = 0; plugin_withdrawn_changed();
+      CHECK(plugs[0].want, "community plugins on before it is gone: it starts again then (it stayed stopped)");
       plugs[0].state = P_DEAD; plugs[0].slot = -1; go = g; }
     h_skew_ms += 61000; fall(F_SEGV_CORE); fall_begin();
     CHECK(!core_held[0] && core_count == 1 && cores() == 1, "one more than a minute later: the old ones are forgotten, nobody waits");
