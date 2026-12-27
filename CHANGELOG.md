@@ -17,9 +17,10 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 - **The software version is only told after login, and other web pages get less.** Before a login the Echo has to say
   who it is, so that the login page works. Any web page open in your browser could read that too, with the note
-  ("Kitchen"), the model and the list of your Echos. It now gets only the name and what a login needs.
-- If you open the settings page under a name of your own (a proxy, your router's name for the Echo), it shows the notes
-  of your other Echos only once you are logged in to them.
+  ("Kitchen"), the model and the list of your Echos. It now gets only the name and what a login needs, and can no
+  longer read the page's files, which give the version away too.
+- If you open the settings page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's
+  address, it shows the notes of your other Echos only once you are logged in to them.
 
 ## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
 

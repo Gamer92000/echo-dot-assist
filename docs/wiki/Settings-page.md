@@ -166,8 +166,8 @@ it.
   login page, so you know which Echo's button to press.
 - Other Echos use it in "Log in through…" buttons, arbitration and pairing warnings, and [Drop In](Drop-In.md)
   labels, including the caller on an Echo Show. With no note, they use the fixed name when available.
-- Opened under a name of your own (a proxy, your router's name for the Echo), the page shows another Echo's note only
-  once you are logged in to that Echo.
+- If you open the page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's address (such
+  as Tailscale's 100.x.x.x), it shows another Echo's note only once you are logged in to that Echo.
 - You can also use it as the [Bluetooth discovery name](Music-from-a-phone.md#pairing-a-phone). This is off by default.
 - Up to 80 bytes, one line.
 - Anyone on your network can read it, as they can read the name.

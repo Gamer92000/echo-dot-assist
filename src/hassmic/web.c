@@ -49,7 +49,8 @@
  *   Limits: someone who can change traffic (not only read it) can change the page itself, as with any plain HTTP
  *   page; and the Echo's public key comes from GET /api/hello unsigned.
  *
- * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts.
+ * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts;
+ * the page's own files are for its own pages only (respond_file).
  * What /api/hello says without one goes by who asks (hello_for).
  */
 #include "web.h"
@@ -1204,16 +1205,27 @@ static int send_all(int fd, const void *p, size_t n)
     return 0;
 }
 
-static void respond(int fd, int code, const char *type, const char *extra, const void *body, size_t len)
+/* who: which pages may read the answer, header lines */
+static void respond_to(int fd, int code, const char *type, const char *who, const char *extra, const void *body, size_t len)
 {
     char h[1024];
     const char *msg = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
                     : code == 404 ? "Not Found" : code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : code == 503 ? "Service Unavailable" : "Error";
-    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n"
-                     "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-HM-Pub, X-HM-Ctr, X-HM-Mac, Content-Type\r\n"
-                     "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n%s\r\n",
-                     code, msg, type, len, extra ? extra : "");
+    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n%s%s\r\n",
+                     code, msg, type, len, who, extra ? extra : "");
     if (send_all(fd, h, (size_t)n) == 0 && len) send_all(fd, body, len);
+}
+/* The API: any page's (another Echo's calls it) */
+static void respond(int fd, int code, const char *type, const char *extra, const void *body, size_t len)
+{
+    respond_to(fd, code, type, "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-HM-Pub, X-HM-Ctr, X-HM-Mac, Content-Type\r\n"
+               "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n", extra, body, len);
+}
+/* The page's own files: this Echo's page only.  They are public and tell the build as well as a version would, which
+ * hello keeps from other pages; without CORS a <script src> would still run them there, the second header stops that */
+static void respond_file(int fd, const struct web_asset *a)
+{
+    respond_to(fd, 200, a->type, "Cross-Origin-Resource-Policy: same-origin\r\n", "Content-Encoding: gzip\r\n", a->data, a->len);
 }
 
 static void respond_json(int fd, int code, const char *json) { respond(fd, code, "application/json", NULL, json, strlen(json)); }
@@ -1395,10 +1407,10 @@ static int note_save(const char *s, size_t len)
     return e;
 }
 
-/* members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
- * port: the page's own, which it calls the other Echos on; the URL it was opened at may be a reverse proxy's (80, 443) */
 /* Whom the answer is for: any web page; the login page, a page at home, a program; the page once logged in (state_json,
- * which has the members itself) */
+ * which has the members itself).
+ * members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
+ * port: the page's own, which it calls the other Echos on; the URL it was opened at may be a reverse proxy's (80, 443) */
 enum { HELLO_ANY, HELLO_HOME, HELLO_IN };
 static size_t hello_json(char *o, size_t cap, int whom)
 {
@@ -1417,7 +1429,9 @@ static size_t hello_json(char *o, size_t cap, int whom)
 
 /* /api/hello, unsigned.  A browser names the page that asks (Origin) unless it is this Echo's own.  Another Echo's is
  * at a private address or a .local name, which no web site has; behind a proxy or another name it cannot be told from
- * a web site, and gets what a login takes */
+ * a web site, and gets what a login takes.  Not kept out: a web site whose own name is made to lead to the Echo's
+ * address (DNS rebinding).  To the browser that is the Echo's own page, no Origin; only Host would tell, and that is as
+ * foreign on a login page behind a proxy, which needs the note and the members */
 static int hello_for(const struct req *r)
 {
     char h[sizeof r->origin]; struct in_addr a; size_t n;
@@ -4085,7 +4099,7 @@ static void handle(int fd)
     else if (!strcmp(r.method, "GET") && strncmp(r.path, "/api/", 5)) {
         int found = 0;
         for (int i = 0; i < web_nassets; i++) if (!strcmp(web_assets[i].path, r.path)) {
-            respond(fd, 200, web_assets[i].type, "Content-Encoding: gzip\r\n", web_assets[i].data, web_assets[i].len); found = 1; break;
+            respond_file(fd, &web_assets[i]); found = 1; break;
         }
         if (!found) respond_json(fd, 404, "{\"error\":\"not found\"}");
     }

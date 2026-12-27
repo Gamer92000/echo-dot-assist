@@ -89,6 +89,9 @@ async def main():
         got = {o: told(o) for o in ("https://example.com", f"http://example.com:{WEB}", f"http://8.8.8.8:{WEB}", "null", "http://192.168.1.20.example.com",
                                     "http://echo.local.example.com", "http://" + "a" * 82 + ".local.example.com")}
         check(all(x == least for x in got.values()), f"...and to any other web page: what a login takes, no note, model or members: {got}")
+        got = {p: rq("GET", p, headers={"Origin": "https://example.com"})[:2] for p in ("/", "/app.js")}
+        check(all(st == 200 and not h.get("Access-Control-Allow-Origin") and h.get("Cross-Origin-Resource-Policy") == "same-origin" for st, h in got.values()),
+              f"the page's files, which tell the build, are not another page's to read or run: {got}")
         st, h, _ = rq("OPTIONS", "/api/set", headers={"Origin": "http://192.0.2.1:28931", "Access-Control-Request-Method": "POST",
                                                      "Access-Control-Request-Headers": "x-hm-pub,x-hm-ctr,x-hm-mac"})
         check(st == 204 and h.get("Access-Control-Allow-Origin") == "*" and "X-HM-Mac" in h.get("Access-Control-Allow-Headers", ""),
