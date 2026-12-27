@@ -3637,8 +3637,12 @@ Run in this order. Each step says what it proves.
       (a netwatch ended in the 2 s left wpa_supplicant's `disconnected` flag set: offline with the address kept, which
       no other look sees; RECONNECT is a no-op without that flag). hassmic's port from ARGS' `-p` besides the defaults.
       Models with `WIFI_SERVICE` only. `make unit-hasslink` (bash for mksh; the helpers checked under donut's mksh
-      in qemu). Not issue #251 (an Echo 2 with pings answered seconds late, closed). Open (device): the stuck state
-      itself on our side, and a rejoin seen ending it in this build.
+      in qemu). Not issue #251 (an Echo 2 with pings answered seconds late, closed). Since 2026-12-27 (#460) a host that
+      does not answer ping is asked by ARP (`otatool arp`: three times, a second each; only a reply sent to this Echo
+      alone counts, as broadcasts still arrived on the stuck link): behind a router that ignores ping, with Home
+      Assistant off, the Echo joined the Wi-Fi again up to once an hour. Checked between two network namespaces. Open
+      (device): the stuck state itself on our side, a rejoin seen ending it in this build, and `otatool arp` on an
+      Echo, behind such a router.
 - [~] IPv6 address stored as host after a reboot (2026-12-18, GitHub issue #386; Dot 5 x2, Dot 3, Show 8 2nd gen on a
       network with a SLAAC ULA): every model's stock `avahi-daemon.conf` (avahi 0.6.31, all eleven alike) has
       `use-ipv6=yes`; captures of the reporter's: avahi announced `_esphomelib` with the ULA as the only routable
@@ -3808,6 +3812,12 @@ Run in this order. Each step says what it proves.
       off): the wiki says what that needs (the port the router forwards, NAT loopback, the ways around).  `unit-http`:
       the kinds of 15 addresses, one refused, localhost's two.  Not done: reaching HA's own address when its external
       one fails (the port behind the router's is unknown).
+      The next address after a quarter second (2026-12-26, PR #459): both loops gave each address its whole time to
+      connect (4 to 30 s), so IPv6 announced by the router and leading nowhere held every connection up, once per
+      IPv6 address.  net.c `net_first` for both now (RFC 8305): the next address 250 ms after the last one began, at
+      once after a failure, IPv6 and IPv4 in turn, 6 under way at most, the first to connect wins.  `unit-http`
+      (listeners on the loopback with a full queue): one dead address before a live one 0.27 s, two 0.52 s, four dead
+      IPv6 ones before an IPv4 one 0.27 s.  Not tried on an Echo.
 - [~] TLS 1.3 (issue #236, 2026-11-26; HA's SSL profile "Modern v6", TLS 1.3 alone: "SSL connect error" for every
       reply's audio, "Intermediate v6" worked).  Every firmware's libcurl runs on its Android's BoringSSL: libssl.so of
       donut, biscuit, radar, cannoli, checkers, cronos, crown, cupcake (Android 7, libcurl 7.50.1) has no TLS 1.3 code
@@ -8153,6 +8163,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       for a request, the light sensor's 5 min (proto_esphome), mass.c's session length, davs.c's login code.
       Left by the time of day: Amazon's token on the flash (davs), the day of detailed logging (settings.c, which
       minds both clocks), the plugin index's serials, the wake clips' age, the timers' end told to Home Assistant.
+      The tools slplay and hciscan too, both by CLOCK_MONOTONIC now.
 - [x] Seen on the PC, before and after (tests/clockstep.c, `fake_clock_step.py`).  Back by 20 min: the live ring's
       animation and the Show's band stand still, Music Assistant is not tried again.  Back by a year: no look for updates
       in 75 s, now after its 60 s (by hand, not in the test).  Forward by an hour: "pipeline timeout" 1 s into a request.

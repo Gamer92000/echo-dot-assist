@@ -243,7 +243,7 @@ $(OUT)/mixcap $(OUT)/mixplay: $(OUT)/%: src/tools/%.c src/include/mixer_api.h sr
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(STOCK)/libmixerAPI.so
 
 # the Android models' mixplay: OpenSL ES on the music stream, as audio_android.c plays
-$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h
+$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h src/hassmic/monocond.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Isrc/hassmic $< $(BOARD) src/hassmic/volcurve.c -o $@ $(LDFLAGS) -lOpenSLES -lm
 
@@ -732,7 +732,7 @@ unit-backlight:
 unit-avahi:
 	.venv/bin/python tests/unit/avahi_test.py
 # a Wi-Fi link up that carries nothing back, joined again (issue #367): main.sh hass_link
-unit-hasslink:
+unit-hasslink: build/otatool-host
 	.venv/bin/python tests/unit/hasslink_test.py
 # Amazon's own factory reset stopped while the button's hold resets nothing (issue #429): main.sh stock_reset
 unit-stockreset:

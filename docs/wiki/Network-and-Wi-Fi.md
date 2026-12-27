@@ -182,7 +182,8 @@ reaches it, not even a ping, and Home Assistant shows it as unavailable. Only a 
 
 The Echo Dots, the Echo 2 and the Echo 4 now notice this by themselves. Once Home Assistant has not been connected for 5
 minutes, the Echo pings your router, the address Home Assistant last came from, and devices it has other
-connections with (Music Assistant, for example). If none answers, it leaves the Wi-Fi and joins it again at once,
+connections with (Music Assistant, for example). One that ignores pings is asked in a way that every device
+answers (ARP). If none answers, it leaves the Wi-Fi and joins it again at once,
 which takes 2 to 4 seconds and keeps its address. If any answers, the Wi-Fi works and the Echo leaves it alone:
 Home Assistant is restarting or away.
 

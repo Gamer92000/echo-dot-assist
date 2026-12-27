@@ -159,6 +159,10 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web_time.py       # Time from the internet (sntp.c) against a stand-in NTP server: the page's
                                              # warning, refusals, answers that do not count, Home Assistant first; root's
                                              # clock_set with stubs
+.venv/bin/python tests/fake_clock_step.py     # the clock put back and forward while hassmic runs (build/clockstep.so, preloaded:
+                                             # CLOCKSTEP=<file>): the live ring, the Show's band, a request, Music Assistant's next
+                                             # try go on; a wait for a length of time is by monocond.h's MONO_COND/mono_in, never
+                                             # PTHREAD_COND_INITIALIZER with pthread_cond_timedwait
 .venv/bin/python tests/fake_wifi_join.py      # checkers' setup join (wifi-join.sh) through a fake adb and WifiService
 .venv/bin/python tests/fake_wifi_roam.py      # roaming between access points (issue #234): root's roam.sh against a fake
                                              # wpa_cli (Amazon's picker, a Dot 5's scan_results, BTM), pinned moves

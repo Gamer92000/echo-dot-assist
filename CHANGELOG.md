@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-27 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
+
+- **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a
+  stuck link (#367) and joined the Wi-Fi again, up to once an hour. It concerned the Echo Dots, the Echo 2 and the Echo 4.
+
+## 2026-12-27 — Several Echos: a muted one no longer slows down the others
+
+- **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
+  others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
+  they are back on. The Echos page shows it as "Muted".
+
 ## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
 
 - **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
@@ -13,11 +24,11 @@ What changed for people using the Echo, newest first. Details and measurements a
 - These waits now go by the time since the Echo started, which is never corrected. We tried this on a PC with a clock
   that jumps, not on an Echo.
 
-## 2026-12-27 — Several Echos: a muted one no longer slows down the others
+## 2026-12-26 — IPv6 that leads nowhere no longer holds connections up
 
-- **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
-  others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
-  they are back on. The Echos page shows it as "Muted".
+- **A server's next address is tried after a quarter second.** The Echo tried a name's addresses one after another and gave
+  each its whole time, so in a home whose router announces IPv6 without a way out, every update check, plugin and TTS file
+  waited up to 30 seconds first. Now the first address to answer is taken.
 
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """main.sh's hasslink block (issue #367): a Wi-Fi link that stays up while nothing comes back, joined again.  The block
 is cut out of root's script and driven look by look in one shell, as netwatch calls hass_link, with a stand-in clock
-(/proc/uptime), wpa (a function), ping (a script answering per address) and /proc/net files.  Adapted from the
-reporter's tests/fake_hass_link.py.  bash stands in for the Echo's mksh (dash has no ${x:o:l} or 16#)."""
+(/proc/uptime), wpa (a function), ping and otatool's arp (scripts answering per address) and /proc/net files.  Then
+otatool's arp itself between two network namespaces.  Adapted from the reporter's tests/fake_hass_link.py.  bash stands in for the Echo's mksh (dash has no ${x:o:l} or 16#)."""
 import os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,7 +19,7 @@ text = open(ROOT + "/scripts/system/main.sh").read()
 block = text[text.index("# >>> hasslink"):text.index("# <<< hasslink")]
 
 DRIVER = r'''
-T=$1; WIFI=$T/wifi; WLAN=wlan0; WIFI_SERVICE=${NO_SVC-wifisvc}; addr=192.168.1.59
+T=$1; D=$T/bin; WIFI=$T/wifi; WLAN=wlan0; WIFI_SERVICE=${NO_SVC-wifisvc}; addr=192.168.1.59
 wpa() { echo "wpa $*" >> $T/calls; case $1 in status) cat $T/wpa_state;; reconnect) [ -f $T/reconnect-fails ] || echo OK;; esac; }
 sleep() { :; }
 . "$2"
@@ -34,6 +34,7 @@ while read -r cmd arg; do
 done
 '''
 PING = '#!/bin/sh\nfor a; do :; done\necho "ping $a" >> "$T/calls"\ngrep -qxF "$a" "$T/up"\n'
+ARP = '#!/bin/sh\necho "$*" >> "$T/arps"\ngrep -qxF "$3" "$T/quiet"\n'          # who ignores ping
 TCP_HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 HA = "   0: 3B01A8C0:65C5 A501A8C0:B1F2 01 00000000:00000000 00:00000000 00000000  1000        0 1 1\n"     # 192.168.1.165
 WYO = "   0: 3B01A8C0:413C A601A8C0:B1F2 01 00000000:00000000 00:00000000 00000000  1000        0 1 1\n"    # 192.168.1.166
@@ -53,7 +54,9 @@ class Echo:
         self.t, self.now = tmp, 100
         os.makedirs(tmp + "/bin"); os.makedirs(tmp + "/wifi"); os.makedirs(tmp + "/state")
         with open(tmp + "/bin/ping", "w") as f: f.write(PING)
-        os.chmod(tmp + "/bin/ping", 0o755)
+        with open(tmp + "/bin/otatool", "w") as f: f.write(ARP)
+        for x in ("ping", "otatool"): os.chmod(tmp + "/bin/" + x, 0o755)
+        self.put("quiet", ""); self.put("arps", "")
         self.put("route", ROUTE); self.put("state/adopted", ""); self.put("calls", "")
         self.state("COMPLETED"); self.up(GW, HAIP); self.tcp(HA); self.clock()
         with open(tmp + "/block.sh", "w") as f: f.write(block.replace("/data/local/hassmic", tmp))
@@ -164,6 +167,17 @@ try:
           calls == [f"ping {GW}", f"ping {HAIP}", "ping 172.31.0.1", "ping 192.168.1.170"], calls)
     o.close()
 
+    # ------------------------------------------------------------------ a router that ignores ping, and no Home Assistant
+    q = Echo(tmp + "/q", env={}); q.tcp(); q.up(); q.put("quiet", GW + "\n")
+    calls, said = q.look(n=6 * 360)
+    check("no Home Assistant for six hours, the router ignores ping: the Wi-Fi is left alone, said once",
+          not [c for c in calls if c.startswith("wpa")] and said == [f"netwatch: no Home Assistant for a while, but {GW} answers: Wi-Fi left alone"], (calls, said))
+    with open(q.t + "/arps") as f: arps = set(f.read().splitlines())
+    check("asked by ARP, on the Wi-Fi", arps == {f"arp wlan0 {GW}"}, arps)
+    q.put("quiet", ""); calls, _ = q.look(3600)
+    check("the link gets stuck: joined again", calls == [f"ping {GW}"] + JOIN, calls)
+    q.close()
+
     # ------------------------------------------------------------------ addresses
     f = Echo(tmp + "/b"); f.tcp(WYO); f.look(); f.tcp(); f.up()
     calls, _ = f.look(10); calls, _ = f.look(300)
@@ -259,6 +273,32 @@ try:
     calls, _ = n.look(); calls, _ = n.look(300)
     check("without -p, 6053 is no Home Assistant link", calls[-2:] == JOIN, calls)
     n.close()
+
+    # ------------------------------------------------------------------ otatool arp, on a network
+    NET = r'''
+ip link add wlan0 type veth peer name r0; unshare -n sleep 60 & R=$!; trap "kill $R" EXIT
+until [ "$(readlink /proc/$R/ns/net)" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.05; done; ip link set r0 netns $R
+router() { nsenter -t $R -n "$@"; }
+ip addr add 10.9.0.2/24 dev wlan0; ip link set wlan0 up; router ip addr add 10.9.0.1/24 dev r0; router ip link set r0 up
+router sh -c 'echo 1 > /proc/sys/net/ipv4/icmp_echo_ignore_all'
+table() { grep -q '^10.9.0.1 .* 0x2 ' /proc/net/arp && echo listed; }
+ping -c 1 -W 1 10.9.0.1 > /dev/null && echo pinged
+"$1" arp wlan0 10.9.0.1; echo "quiet $?" $(table)
+"$1" arp wlan0 10.9.0.9; echo "nobody $?"
+"$1" arp wlan9 10.9.0.1 2> /dev/null; echo "interface $?"
+router ip link set r0 arp off; router "$2" -c '
+import socket, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind(("r0", 0x806)); me = s.getsockname()[4]
+for i in range(50): s.send(b"\\xff" * 6 + me + bytes.fromhex("0806 0001 0800 06 04 0001") + me + bytes([10, 9, 0, 1]) + bytes(6) + bytes([10, 9, 0, 2])); time.sleep(0.1)' &
+ping -c 2 -W 1 10.9.0.1 > /dev/null; "$1" arp wlan0 10.9.0.1; echo "stuck $?" $(table)
+'''
+    tool = ROOT + "/build/otatool-host"
+    if subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode: print("skip otatool arp: no unshare -rn here")
+    else:
+        r = subprocess.run(["unshare", "-rn", "bash", "-c", NET, "sh", tool, sys.executable], capture_output=True, text=True, timeout=60); got = r.stdout.splitlines()
+        check("a router that ignores ping answers ARP", got[:1] == ["quiet 0 listed"], r)
+        check("an address nobody has, an interface that is not there: no answer", got[1:3] == ["nobody 1", "interface 2"], r)
+        check("a stuck link, over which only the router's own broadcasts come: no answer, though the kernel's table has it", got[3:] == ["stuck 1 listed"], r)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
