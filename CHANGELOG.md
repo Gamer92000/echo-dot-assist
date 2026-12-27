@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Plugins switched off and on again quickly stay on
+
+- **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
+  minutes switched off a plugin that had nothing wrong with it. It now also starts again at once instead of a second later.
+
 ## 2026-12-27 — The press that ends a ring lets nobody in
 
 - **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by

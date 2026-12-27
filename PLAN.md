@@ -8187,6 +8187,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       tried again late), a2dp and sendspin (the output closed late), davs (a login code run out at once), plugin's waits.
 - [ ] On an Echo: none of it tried.
 
+## Plugins switched off and on again quickly are no crash (2026-12-28)
+
+- [x] Found while reviewing PR #471.  `launcher_message` judged a stop when the process was gone: wanted and with a
+      reason = a crash.  Plugins (or community plugins, or the plugin's own switch) off and on again before that made it
+      wanted with "switched off" as the reason: a crash counted, the start 1 s late, and five times in ten minutes
+      switched a healthy plugin off.  Its own switch reset the count at each turn and so never got to five.  Now `stop`
+      decides it (`fault`).  In `make unit-plugin_broker`, each way six times, and what the plugin did itself still counts.
+- [ ] On an Echo: not tried.
+
 ## The press that ends a ring lets no browser in (PR #469, 2026-12-27)
 
 - [x] `on_action` offered every press to `web_approve` first: a login armed beside a ringing timer or a call was approved
