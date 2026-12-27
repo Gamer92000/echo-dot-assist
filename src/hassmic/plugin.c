@@ -938,8 +938,9 @@ static void start(const char *id)
             if (now_ms() < core_until) held = 2; else { core_held[0] = 0; core_until = 0; }
         }
     }
-    /* on its way out (an update, a removal and an install right after): started when its process is gone */
-    if (p && p->state == P_STOPPING) { p->gone = 0; p->want = ok; pthread_mutex_unlock(&bl); return; }
+    /* on its way out (an update, a removal and an install right after): started when its process is gone.  Refused, with
+     * what refuses it: plugin_withdrawn_changed and partner_check start only what is marked, once that is over */
+    if (p && p->state == P_STOPPING) { p->gone = 0; p->want = ok; p->withdrawn = wd; p->partner = partner; pthread_mutex_unlock(&bl); return; }
     /* (a free entry whose stream's thread has not ended is not free yet: the thread writes into it, and its lane is held by it: L3) */
     for (int i = 0; i < NPLUG; i++) if (plugs[i].state == P_FREE && !plugs[i].ms && slot < 0) slot = i;
     places(p, &used, &mem_used);
