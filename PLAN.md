@@ -8161,9 +8161,9 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       once.  Now by CLOCK_MONOTONIC (monocond.h) in a2dp, audio_android, btout, davs, ledq, mass, plugin, plugin_fetch,
       ringlive, ring_band, screen, sendspin, update and wakeclip.  The same for lengths counted with time(): main.c's 30 s
       for a request, the light sensor's 5 min (proto_esphome), mass.c's session length, davs.c's login code.
+      And in two tools: slplay's 2 s for the player, the length of hciscan's scan.
       Left by the time of day: Amazon's token on the flash (davs), the day of detailed logging (settings.c, which
       minds both clocks), the plugin index's serials, the wake clips' age, the timers' end told to Home Assistant.
-      The tools slplay and hciscan too, both by CLOCK_MONOTONIC now.
 - [x] Seen on the PC, before and after (tests/clockstep.c, `fake_clock_step.py`).  Back by 20 min: the live ring's
       animation and the Show's band stand still, Music Assistant is not tried again.  Back by a year: no look for updates
       in 75 s, now after its 60 s (by hand, not in the test).  Forward by an hour: "pipeline timeout" 1 s into a request.
