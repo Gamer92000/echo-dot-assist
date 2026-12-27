@@ -41,6 +41,9 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
 - It never shows a secret (API key, Sendspin token, network keys).
 - A browser gets in only by a press of the Echo's action button while its login waits (or through another Echo of
   the same network it is approved on).
+- Before a login the Echo says who it is (`/api/hello`): name, note, model and the Echos of its network, never the
+  software version. A web page from anywhere else, open in your browser, gets only the name, the key and what else a
+  login takes; a page at a private address or a `.local` name counts as one at home.
 - **One thing waits for the button at a time, and a press is not turned from the wait it was armed for to
   another.** The same button lets a browser in, opens adb, accepts a plugin and (held for a second, not
   pressed) takes the note of a copied plugin off. Whatever waits for it was armed by one request, the ring shows

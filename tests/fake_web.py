@@ -82,6 +82,13 @@ async def main():
         check(b.hello["name"] == "Echo Web" and len(b.hello["pub"]) == 64 and re.fullmatch(r"[0-9a-f]{16}", b.hello.get("start", "")),
               f"hello: {b.hello['name']}, {b.hello['model']}, start {b.hello.get('start')}")
         check(b.hello.get("port") == WEB, f"hello names the page's own port (the other Echos are called on it, not a proxy's): {b.hello.get('port')}")
+        told = lambda o: set(json.loads(rq("GET", "/api/hello", headers={"Origin": o} if o else {})[2]))
+        least = {"name", "node", "pub", "start", "port"}; home = least | {"note", "model", "codename", "members"}
+        got = {o: told(o) for o in ("", f"http://192.168.1.20:{WEB}", f"http://echo-dot.local:{WEB}", f"http://localhost:{WEB}")}
+        check(all(x == home for x in got.values()), f"hello to the login page, a program and another Echo's page: no version: {got}")
+        got = {o: told(o) for o in ("https://example.com", f"http://example.com:{WEB}", f"http://8.8.8.8:{WEB}", "null", "http://192.168.1.20.example.com",
+                                    "http://echo.local.example.com", "http://" + "a" * 82 + ".local.example.com")}
+        check(all(x == least for x in got.values()), f"...and to any other web page: what a login takes, no note, model or members: {got}")
         st, h, _ = rq("OPTIONS", "/api/set", headers={"Origin": "http://192.0.2.1:28931", "Access-Control-Request-Method": "POST",
                                                      "Access-Control-Request-Headers": "x-hm-pub,x-hm-ctr,x-hm-mac"})
         check(st == 204 and h.get("Access-Control-Allow-Origin") == "*" and "X-HM-Mac" in h.get("Access-Control-Allow-Headers", ""),

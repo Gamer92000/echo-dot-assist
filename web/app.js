@@ -825,8 +825,10 @@ async function identify(e, name) {
 
 async function load() {
   state = await (await echo.call('GET', '/api/state')).json();
-  // updated meanwhile (online update, push): this page is the old version's, its header the old number
-  if (state.device.version !== echo.hello.version) { location.reload(); return; }
+  // updated meanwhile (online update, push): this page is the old version's, its header the old number.  Hello does not
+  // tell the version: until the first state has, another start than hello's may be an update
+  if (echo.hello.version ? state.device.version !== echo.hello.version : state.device.start !== echo.hello.start) { location.reload(); return; }
+  echo.hello.version = state.device.version;
   echo.hello.start = state.device.start;          // restarted meanwhile (Home Assistant's button): waitBack's baseline
   if (state.device.name !== echo.hello.name || state.device.node !== echo.hello.node || (state.device.note || '') !== (echo.hello.note || '')) {
     // renamed (hassmic.conf NAME), or the note changed in another browser
@@ -2579,7 +2581,7 @@ async function probe(base) {
       ({ values: d.values, ring: d.ring } = await valuesOf(d.echo)); d.logged = true;
       rediff(d);
       // what its settings are (another model has some this one has not) and how it is doing
-      try { d.state = (await d.echo.call('GET', '/api/state')).json(); } catch (e) { d.state = null; }
+      try { d.state = (await d.echo.call('GET', '/api/state')).json(); Object.assign(d.echo.hello, d.state.device); } catch (e) { d.state = null; }    // hello says less to a page under another name (web.c hello_for)
       try { d.arts = (await d.echo.call('GET', '/api/artifacts')).json(); } catch (e) { d.arts = null; }
     };
     try { await read(); } catch (e) {

@@ -436,6 +436,13 @@ Run in this order. Each step says what it proves.
       inquiry response and Improv scan response use the note. Edits apply without restarting; turning it off or
       clearing the note restores the fixed name. `tests/unit/web_peer_labels_test.js`; `tests/fake_improv.py` (simulated
       controller, including UTF-8 shortening in the scan response).
+- [x] `/api/hello` says less (web.c `hello_for`, 2026-12-26): it answers anybody, web pages too, and told the version and
+      the Echos of the network.  Who needs what before a login: the login page all but the version; the Echos page of
+      another Echo key, name, node, `start`, the note and, looking for an Echo at a new address, the members; the Show
+      note and name; `setup.sh` only an answer; Home Assistant nothing.  So the version comes with the state, and a page
+      that is not at a private address or a `.local` name gets name, node, key, `start` and port.  `tests/fake_web.py`.
+      Open: a page behind a proxy is such a page too: no notes of Echos it is not logged in to, and no way to find an
+      Echo at its new address.
 - [~] Ducking depth and multi press (2026-11-08): `DUCK` (a sixth, -15.6 dB) was fixed; the setting `music_duck` (0..60 dB, default 16,
       about the old 15.6) is the target of `music_duck()`'s glide in sendspin.c and a2dp.c, read through `settings_duck_gain()` (any thread).
       Reason: over a loud audiobook 15.6 dB left too little voice for STT. Setting `multi_press` (off): the action button pressed
