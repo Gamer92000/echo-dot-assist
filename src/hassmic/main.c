@@ -3876,13 +3876,14 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
 
 /* A ring or a call that ended without the press (rang out, cancelled, "stop", the other side hung up): whoever was
  * about to end it presses a moment late, and buttons.c tells a single press MULTI_MS late with multi_press on.
- * rang_over stamps the end before the flags fall, and they are read before the stamp here: no press sees neither */
+ * rang_over stamps the end before the flags fall, and they are read before the stamp here: no press sees neither.
+ * 1: the press ends what rings or runs, 0: nothing does, 2: it comes right after such an end */
 #define RANG_MS 2000
 static int press_ends(void)
 {
     if (atomic_load(&alarm_on) || call_claimed() != CALL_NOBODY) return 1;
     long long t = atomic_load(&rang_at);
-    return t && mono_ms() - t < RANG_MS;
+    return t && mono_ms() - t < RANG_MS ? 2 : 0;
 }
 
 /* Action button: stop a ringing timer; else cancel a running pipeline; else pause what plays (Bluetooth device first,
@@ -3922,7 +3923,8 @@ static void on_action(void)
 static void on_multi(int n)
 {
     int dir = n == 2 ? 1 : -1;
-    if (!press_ends() && (web_approve(0) || improv_authorize())) return;    /* a login or a phone's setup waited for a press: these were it */
+    int ends = press_ends();
+    if (ends != 1 && (web_approve(ends) || (!ends && improv_authorize()))) return;    /* a login or a phone's setup waited for a press: these were it */
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);

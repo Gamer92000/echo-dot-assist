@@ -8180,6 +8180,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       as "busy"; an approved browser's wait stays armed.
 - [x] A ring or a call that ends without a press.  Looked at only in the instant of the press, a login asked for during
       the ring was approved by a press 0.3 s after the timer was cancelled (PC build).  Now the end of the ring or the
-      call ends that login (`web_rang`), and a press up to 2 s after it (`RANG_MS`) is still not a wait's: with
-      `multi_press` on a single press is told 450 ms late.  In `tests/fake_ha_timer_sound.py`.
+      call ends that login (`web_rang`), and a press up to 2 s after it (`RANG_MS`) still approves no login: with
+      `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
+      too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
 - [ ] On an Echo: not tried.

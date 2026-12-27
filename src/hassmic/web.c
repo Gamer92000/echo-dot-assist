@@ -668,12 +668,15 @@ int web_approve(int elsewhere)
     phone = improv_waits();
     login_expire(now);
     /* (a contested login, state 4, is not armed: the press is not this page's, r stays 0) */
-    if (elsewhere) {
+    if (elsewhere == 1 || (elsewhere && login.kind == W_LOGIN)) {
         /* The press ends a timer's or an alarm's ring or a call (main.c on_action): that is what whoever pressed came
          * for, whatever waits here, and the ring's own light and sound are over the wait's.  Who is not approved may
          * be the one who made it ring, or knew when it would: an alarm rings at its hour every day.  The press
          * approved the login armed beside the ring, and that browser set everything from then on.  So the login ends as beside a phone's wait
-         * (below): told "busy", its page asks again.  An approved browser's wait stays armed, for a press of its own */
+         * (below): told "busy", its page asks again.  An approved browser's wait stays armed, for a press of its own.
+         * Right after that end (2) only a login is refused: an approved browser's wait gets the press, as it gets the
+         * late press for a login ("A signed ask meanwhile").  Its page says "waiting", and a plugin's install asked
+         * for within 2 s of a call's end took no notice of the owner's press */
         if (login.state == 1 && login.kind == W_LOGIN) {
             login.state = 3; login.end = now; login.why = "busy"; wait_over(now, 1, NULL);
             fprintf(stderr, "web: the press was for what rang at the Echo: the login (%s) is not approved by it\n", login.label);

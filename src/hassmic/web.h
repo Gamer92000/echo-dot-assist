@@ -16,9 +16,10 @@ struct web_hooks {
 };
 
 int  web_start(int port, const struct web_hooks *h);     /* 0 = listening */
-/* The action button: 1 if a login was waiting and is approved now (the press is used up), 0 otherwise.  ELSEWHERE: the
- * press ends something that rings or a call at the Echo, or comes right after its end (main.c press_ends), so it is no wait's here: 0, and a login
- * that waited is over, not approved.  Any lock. */
+/* The action button: 1 if a login was waiting and is approved now (the press is used up), 0 otherwise.  ELSEWHERE
+ * (main.c press_ends): 1, the press ends something that rings or a call at the Echo, so it is no wait's here: 0, and a
+ * login that waited is over, not approved.  2, it comes right after such an end: the same for a login, while an approved
+ * browser's wait (adb, a plugin's install) is served.  Any lock. */
 int  web_approve(int elsewhere);
 /* The action button held for a second, down since DOWN_MS (monotonic ms): 1 if a copied plugin's note waited for
  * that, armed before the button went down, and is dismissed now (the hold is used up: not Home Assistant's "Button"
