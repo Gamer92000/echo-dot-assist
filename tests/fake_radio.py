@@ -6,15 +6,16 @@ another address refused until the page names it), one host at a time, a fresh RC
 forwarded to Home Assistant alone and only in that role; the page's status (never the network's key) and its actions
 (a new network, a dataset sealed and joined, leaving), each as the border router's REST is asked; state/config as
 root's main.sh reads it."""
-import asyncio, json, os, socket, subprocess, sys, tempfile, threading, time
+import asyncio, base64, json, os, socket, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from esphome_common import check, until, home_assistant, run
+from webclient import Browser
 from fake_rcp import hdlc, frames
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 17241, 17242, 17243, 17244, 17245
-REST, RCP, ZBP = 17246, 17247, 17248
+REST, RCP, ZBP, PORT2 = 17246, 17247, 17248, 17249
 RDIR = tempfile.mkdtemp()
 RCPLOG = os.path.join(RDIR, "rcp.log")
 KEY = "00112233445566778899aabbccddeeff"
@@ -57,6 +58,11 @@ class UnixHTTP(HTTPServer):
 
 def connect(port, src="127.0.0.1"):
     s = socket.socket(); s.settimeout(3); s.bind((src, 0)); s.connect(("127.0.0.1", port)); return s
+
+
+def listens(port):
+    """hassmic has the port open, seen without a connection to it (that would be a host's)"""
+    return any(l.split()[1].endswith(f":{port:04X}") and l.split()[3] == "0A" for l in open("/proc/net/tcp").readlines()[1:])
 
 
 def closed(s, secs=2.0):
@@ -120,8 +126,7 @@ async def main(e):
         await until(lambda: os.path.exists(os.path.join(RDIR, "rcp.sock")), 3)
         setting(radio="zigbee", zigbee_role="remote")
         check(e.conf().get("radio") == "zigbee", "state/config says radio=zigbee for root's main.sh")
-        await until(lambda: status()["rcp"], 2)
-        await asyncio.sleep(0.3)
+        await until(lambda: status()["rcp"] and listens(RCP), 3)
         s = connect(RCP)
         check(closed(s), "no Home Assistant connected yet: the radio's port takes nobody")
         s.close()
@@ -162,7 +167,7 @@ async def main(e):
         setting(zigbee_role="remote", radio="off")
         check(closed(s, 3), "radio off: the host's connection to the radio ended")
         s.close()
-        await asyncio.sleep(0.3)
+        await until(lambda: not listens(RCP), 3)
         try: connect(RCP).close(); listening = True
         except OSError: listening = False
         check(not listening, "and its port closed")
@@ -178,8 +183,7 @@ async def main(e):
         setting(radio="thread", thread_role="border_router")
         conf = e.conf()
         check(conf.get("radio") == "thread" and conf.get("thread_role") == "border_router", "state/config: radio=thread, thread_role=border_router")
-        await until(lambda: status()["rest"], 2)
-        await asyncio.sleep(0.3)
+        await until(lambda: status()["rest"] and listens(REST), 3)
         st = status()
         t = st["thread"]
         check(t["up"] and t["state"] == "leader" and t["network"] == "OpenThread-1234" and t["channel"] == 15 and t["routers"] == 3,
@@ -245,7 +249,7 @@ async def main(e):
         check(action("leave")[0] == 200 and [x[0] for x in rest_log if x[0] != "GET"] == ["DELETE"], "leave: the network forgotten")
         # a router: no REST for Home Assistant, the page still shows the network
         setting(thread_role="router")
-        await asyncio.sleep(0.5)
+        await until(lambda: not listens(REST), 3)
         st = status()
         check(not st["rest"] and st["thread"]["up"], "a router: the REST port closed, the page still shows its network")
         try: connect(REST).close(); listening = True
@@ -283,13 +287,28 @@ async def main(e):
     app = None
     try:
         await until(lambda: os.path.exists(os.path.join(RDIR, "zb.ctl")), 5)
+        def named(): return "_zigbee-coordinator._tcp" in open(e.mdns).read()
+        def boot_file():             # as main.sh writes it at boot, at a time of its own beside the hassmic that runs
+            b = subprocess.run([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(PORT), "-n", "Echo Dot", "-S"], env=e.env, capture_output=True, text=True, check=True).stdout
+            with open(e.mdns + ".boot", "w") as f: f.write(b)
+            os.replace(e.mdns + ".boot", e.mdns); return b
+        taken = socket.socket(); taken.bind(("0.0.0.0", ZBP)); taken.listen(1)      # another program has the port
         await zsetting(radio="zigbee", zigbee_role="coordinator")
+        check(await until(lambda: f"radio: port {ZBP}:" in e.log(), 3), "the coordinator's port in use: hassmic says so")
+        await asyncio.sleep(0.3)
+        check(not named(), "and does not announce the coordinator")
+        b = await asyncio.to_thread(boot_file)
+        check("_esphomelib._tcp" in b and "_zigbee-coordinator._tcp" not in b, "nor does the file written at boot, whoever listens there")
+        taken.close()
         check(e.conf().get("zigbee_role") == "coordinator", "state/config: zigbee_role=coordinator for root's main.sh")
-        await until(lambda: "_zigbee-coordinator._tcp" in open(e.mdns).read(), 3)
+        await until(named, 10)       # the port is asked for again every 5 s
+        check(listens(ZBP), "the coordinator is announced once its port is open")
         svc = open(e.mdns).read()
         check("_zigbee-coordinator._tcp" in svc and f"<port>{ZBP}</port>" in svc and "radio_type=deconz" in svc,
               "mDNS: the coordinator announced as _zigbee-coordinator._tcp, radio_type=deconz (ZHA discovers it)")
         check("_esphomelib._tcp" in svc, "beside ESPHome's own service")
+        await asyncio.to_thread(boot_file)
+        check(await until(named, 10), "root's file written over it (boot): hassmic names the coordinator again")
         async def zup(): return (await zstatus())["zigbee"].get("up")
         # zigbeed answers its control socket once it is through its start (radio_apply after zb.ctl appeared): till
         # then the page says it is starting ({"up": false})
@@ -320,8 +339,15 @@ async def main(e):
         await zuntil(switched, 30)
         check((await zstatus())["zigbee"].get("key_seq") == 1, "and the coordinator switched to it")
         await app.shutdown(); app = None
+        early = []                   # the port seen closed, then the file still naming it (written 300 ms late: HASSMIC_RADIO_MDNS)
+        async def order():
+            while listens(ZBP): await asyncio.sleep(0.01)
+            if named(): early.append(1)
+        o = asyncio.create_task(order())
         await zsetting(zigbee_role="router")
-        await asyncio.sleep(0.5)
+        await asyncio.wait_for(o, 5)
+        check(not early, "switched off: withdrawn before the port closes")
+        await until(lambda: not listens(ZBP) and "_zigbee-coordinator._tcp" not in open(e.mdns).read(), 3)
         check(not (await zstatus())["zb"] and "_zigbee-coordinator._tcp" not in open(e.mdns).read(), "a router: the coordinator's port closed and no longer announced")
     finally:
         if app: await app.shutdown()
@@ -330,7 +356,31 @@ async def main(e):
         await zsetting(radio="off")
     await ha.cli.disconnect()
 
+    # ---- an Echo with a key that starts as the coordinator: the file written anew before any client came keeps its key
+    st2 = tempfile.mkdtemp(); f2 = os.path.join(st2, "hassmic.service")
+    with open(os.path.join(st2, "api_key"), "w") as f: f.write(base64.b64encode(bytes(range(32))).decode() + "\n")
+    with open(os.path.join(st2, "config"), "w") as f: f.write("radio=zigbee\nzigbee_role=coordinator\n")
+    env2 = dict(e.env, HASSMIC_STATE=st2, HASSMIC_MDNS_FILE=f2, HASSMIC_SETTINGS=os.path.join(st2, "settings"), HASSMIC_PLAY=os.path.join(st2, "play.raw"))
+    cmd = [f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(PORT2), "-n", "Echo Two", "-W", str(PORT2 + 1)]
+    with open(f2, "w") as f: subprocess.run(cmd + ["-S"], env=env2, stdout=f, check=True)
+    check("api_encryption=" in open(f2).read(), "an Echo with a key: the file written at boot says so")
+    p2 = subprocess.Popen(cmd, env=env2, stderr=open(os.path.join(st2, "log"), "w"))
+    try:
+        check(await until(lambda: "_zigbee-coordinator._tcp" in open(f2).read(), 10), "it starts as the coordinator: named once hassmic runs")
+        check("api_encryption=" in open(f2).read(), "and the file still says the Echo has a key, before any client came")
+        # a withdrawal that cannot be written (/data full; here every next temp file's name is a folder): tried again
+        block = [f"{f2}.tmp{i}" for i in range(100)]
+        for b in block: os.mkdir(b)
+        w2 = Browser(PORT2 + 1); w2.login_with_button(p2)
+        w2.call("POST", "/api/set", b"radio=off\n")
+        log2 = lambda: open(os.path.join(st2, "log"), errors="replace").read()
+        check(await until(lambda: "cannot update " + f2 in log2(), 5) and "_zigbee-coordinator._tcp" in open(f2).read(), "switched off, the file cannot be written: hassmic says so")
+        for b in block: os.rmdir(b)
+        check(await until(lambda: "_zigbee-coordinator._tcp" not in open(f2).read(), 8), "and withdraws the coordinator once it can, its port long closed")
+    finally:
+        p2.terminate(); p2.wait(5)
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_RADIO_DIR": RDIR, "HASSMIC_RADIO_PORTS": f"{REST}:{RCP}:{ZBP}",
+
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_RADIO_DIR": RDIR, "HASSMIC_RADIO_MDNS": "300:2000", "HASSMIC_RADIO_PORTS": f"{REST}:{RCP}:{ZBP}",
                                                          "HASSMIC_RADIO_PROGRAM": os.path.join(RDIR, "program"),
                                                          "HASSMIC_RADIO_CSL": os.path.join(RDIR, "csl")}, log=True)

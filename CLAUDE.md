@@ -1714,7 +1714,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `zb.ctl`: status, leave, permit, rotate, prefer).  docs/zigbee.md "Security" is what each party can do: keep it
   true.  hassmic forwards TCP `RADIO_ZB_PORT` 28935 to
   `zb.sock` (coordinator) and adds `_zigbee-coordinator._tcp` (radio_type=deconz) to its avahi file
-  (`radio_mdns_service`, `core_mdns_refresh`), so ZHA discovers it.  Tests: `tests/zbair.py` (simulated RCPs on one
+  (`radio_mdns_service`, `core_mdns_check`: only while its port is open), so ZHA discovers it.  Tests: `tests/zbair.py` (simulated RCPs on one
   medium, pcap), `tests/fake_zigbee.py` (zigpy-deconz), `tests/fake_zigbee_z2m.py` (zigbee-herdsman: deconz adapter
   and zigbee-on-host as trust center; `tests/zigbee-js`, npm ci), `make unit-zb_crypto`, `make unit-zb_fuzz` (not in
   `make unit`; `-DZB_FUZZ` passes the MIC check).  Not yet: other manufacturers' devices, bidirectional Green Power
