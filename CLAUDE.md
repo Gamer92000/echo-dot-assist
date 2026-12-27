@@ -150,6 +150,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web.py            # settings page: login by button, signatures, export/import, HA in step;
                                              # one wait for the button and the time after each, after a press that served
                                              # nothing and over a restart (one_wait), the asks' count, files that are none
+.venv/bin/python tests/fake_web_conns.py      # the page's connections: silent, dripping, opened ahead, a slow phone and upload
 .venv/bin/python tests/fake_web_artifacts.py  # models copied Echo to Echo through the page, root's installer, after a restart
 .venv/bin/python tests/fake_web_ring.py       # light ring designs: library, assignments, apply with the test as root,
                                              # the turned files -G makes, what plays, root failing, caps

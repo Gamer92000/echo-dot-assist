@@ -98,6 +98,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdarg.h>
@@ -193,7 +194,15 @@ static void hold_save(long long now);
 static void hold_flush(int armed);
 static void hold_poke(void);
 static struct { uint32_t addr; long long at; int n; } asks[8], asks_all;      /* lk: ask_rate */
-static atomic_int nconn;
+/* The connections served.  A request must be here whole by `until`: the head within REQ_HEAD_MS of the connection, a
+ * body within that much again and the time its length takes at REQ_RATE; and never REQ_HEAD_MS without a byte.  A
+ * browser opens connections ahead of need and leaves them silent, so with every place taken the one whose time is up
+ * first goes for a newcomer: a silent one before a file on its way.  Once the request is here (until 0) it is served */
+#define REQ_HEAD_MS 10000
+#define REQ_RATE    4                /* bytes a millisecond: a 1 MB model over a bad Wi-Fi has over four minutes */
+static struct conn { int fd, used, gone; long long until; } conns[MAX_CONN];    /* conn_lk */
+static pthread_mutex_t conn_lk = PTHREAD_MUTEX_INITIALIZER;     /* never held while another is taken */
+static pthread_cond_t conn_cv = PTHREAD_COND_INITIALIZER;       /* a place is free */
 static char start_id[17];           /* new at every start: the page knows a restart from an answer of the old process */
 /* A note of the owner's ("Kitchen, by the window"), shown under the name (issue #153): the name is the model and the
  * MAC's end, and several Echos of one model told apart only by six hex digits.  In state/note, one line; in the
@@ -1261,11 +1270,31 @@ static int approved_key(const char *hexpub)
     return ok;
 }
 
-static int read_request(int fd, struct req *r)
+/* what is left of the request has until UNTIL (0: it is here).  -1: a newcomer has the place */
+static int conn_until(struct conn *c, long long until)
+{
+    pthread_mutex_lock(&conn_lk); int gone = c->gone; if (!gone) c->until = until; pthread_mutex_unlock(&conn_lk);
+    return gone ? -1 : 0;
+}
+
+/* recv() within the connection's time; <= 0: closed, out of time or silent */
+static ssize_t recv_by(struct conn *c, void *p, size_t n)
+{
+    struct pollfd f = { c->fd, POLLIN, 0 }; long long quiet = now_ms() + REQ_HEAD_MS;
+    for (;;) {
+        pthread_mutex_lock(&conn_lk); long long until = c->gone ? 0 : c->until; pthread_mutex_unlock(&conn_lk);
+        long long left = (until < quiet ? until : quiet) - now_ms(); int k;
+        if (left <= 0 || !(k = poll(&f, 1, (int)left))) return -1;
+        if (k > 0) return recv(c->fd, p, n, 0);
+        if (errno != EINTR) return -1;
+    }
+}
+
+static int read_request(struct conn *c, struct req *r)
 {
     char hdr[8192]; size_t n = 0; char *end = NULL, *line, *save; long cl = 0;
     while (n < sizeof hdr - 1 && !end) {
-        ssize_t k = recv(fd, hdr + n, sizeof hdr - 1 - n, 0);
+        ssize_t k = recv_by(c, hdr + n, sizeof hdr - 1 - n);
         if (k <= 0) return -1;
         n += (size_t)k; hdr[n] = 0;
         end = strstr(hdr, "\r\n\r\n");
@@ -1291,11 +1320,12 @@ static int read_request(int fd, struct req *r)
              : !strncmp(r->path, "/api/ring/design/", 17) || !strcmp(r->path, "/api/ring/live") ? RD_TEXT_MAX
              : !strcmp(r->path, "/api/timer-sound") || !strncmp(r->path, "/api/sound/", 11) || !strncmp(r->path, "/api/sound-pack/", 16) ? SOUND_CUSTOM_MAX : MAX_BODY;
     if (cl < 0 || (cl > MAX_BODY && (cl > max || !approved_key(r->pub)))) return -2;
-    if (!(r->body = malloc((size_t)cl + 1))) return -1;
+    if (conn_until(c, now_ms() + REQ_HEAD_MS + cl / REQ_RATE) || !(r->body = malloc((size_t)cl + 1))) return -1;
     size_t have = n - hl < (size_t)cl ? n - hl : (size_t)cl;
     memcpy(r->body, hdr + hl, have);
-    while (have < (size_t)cl) { ssize_t k = recv(fd, r->body + have, (size_t)cl - have, 0); if (k <= 0) { free(r->body); r->body = NULL; return -1; } have += (size_t)k; }
+    while (have < (size_t)cl) { ssize_t k = recv_by(c, r->body + have, (size_t)cl - have); if (k <= 0) { free(r->body); r->body = NULL; return -1; } have += (size_t)k; }
     r->body[cl] = 0; r->blen = (size_t)cl;
+    if (conn_until(c, 0)) { free(r->body); r->body = NULL; return -1; }
     return 0;
 }
 
@@ -4053,12 +4083,12 @@ static void updates_gate(char *body, char *why, size_t cap)
     }
 }
 
-static void handle(int fd)
+static void handle(struct conn *c)
 {
-    struct req r; int e; uint8_t pub[32];
+    struct req r; int e, fd = c->fd; uint8_t pub[32];
     struct timeval tv = { 10, 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    if ((e = read_request(fd, &r))) { if (e == -2) respond_json(fd, 413, "{\"error\":\"too large\"}"); return; }
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if ((e = read_request(c, &r))) { if (e == -2) respond_json(fd, 413, "{\"error\":\"too large\"}"); return; }
     char *q = strchr(r.path, '?'); if (q) *q = 0;       /* no query strings in what we serve */
 
     if (!strcmp(r.method, "OPTIONS")) respond(fd, 204, "text/plain", NULL, NULL, 0);
@@ -4227,12 +4257,38 @@ static void handle(int fd)
     free(r.body);
 }
 
+/* (closed under the lock: a place taken is shut down by its number, which must not be another's by then) */
+static void conn_end(struct conn *c)
+{
+    pthread_mutex_lock(&conn_lk); close(c->fd); c->used = 0; pthread_cond_signal(&conn_cv); pthread_mutex_unlock(&conn_lk);
+}
+
 static void *conn_thread(void *arg)
 {
-    int fd = (int)(long)arg;
-    handle(fd); close(fd);
-    atomic_fetch_sub(&nconn, 1);
+    struct conn *c = arg;
+    handle(c);
+    conn_end(c);
     return NULL;
+}
+
+/* a place for FD, or NULL: every one has a request that is being served */
+static struct conn *conn_place(int fd)
+{
+    struct conn *c = NULL, *late = NULL;
+    pthread_mutex_lock(&conn_lk);
+    for (int i = 0; i < MAX_CONN; i++) {
+        struct conn *k = &conns[i];
+        if (!k->used) c = k;
+        else if (k->until && (!late || k->until < late->until)) late = k;
+    }
+    if (!c && late) {
+        late->gone = 1; shutdown(late->fd, SHUT_RDWR);          /* its thread wakes and ends */
+        while (late->used) pthread_cond_wait(&conn_cv, &conn_lk);
+        c = late;
+    }
+    if (c) *c = (struct conn){ .fd = fd, .used = 1, .until = now_ms() + REQ_HEAD_MS };
+    pthread_mutex_unlock(&conn_lk);
+    return c;
 }
 
 static int port;
@@ -4243,10 +4299,10 @@ static void *listener(void *arg)
     if (ls < 0) perror("web: listen");                          /* (net_accept_kept tries again every second) */
     else fprintf(stderr, "web: settings page on port %d\n", port);
     for (;;) {
-        int c = net_accept_kept(&ls, port, "web"); pthread_t t;
-        if (c < 0) continue;
-        if (atomic_fetch_add(&nconn, 1) >= MAX_CONN) { atomic_fetch_sub(&nconn, 1); close(c); continue; }   /* a browser opens few */
-        if (pthread_create(&t, NULL, conn_thread, (void *)(long)c)) { atomic_fetch_sub(&nconn, 1); close(c); }
+        int fd = net_accept_kept(&ls, port, "web"); pthread_t t; struct conn *c;
+        if (fd < 0) continue;
+        if (!(c = conn_place(fd))) { close(fd); continue; }
+        if (pthread_create(&t, NULL, conn_thread, c)) conn_end(c);
         else pthread_detach(t);
     }
     return NULL;

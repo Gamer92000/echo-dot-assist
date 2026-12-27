@@ -7,6 +7,12 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a
   stuck link (#367) and joined the Wi-Fi again, up to once an hour. It concerned the Echo Dots, the Echo 2 and the Echo 4.
 
+## 2026-12-27 — The settings page stays reachable when connections hang
+
+- **Connections that send nothing, or only a byte now and then, no longer keep the settings page away.** The Echo serves
+  eight at a time, and hanging ones could hold all of them. Each request now has a time limit, long enough for a big file
+  over bad Wi-Fi, and when all eight are taken, the one whose time is up first makes room.
+
 ## 2026-12-27 — Several Echos: a muted one no longer slows down the others
 
 - **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
