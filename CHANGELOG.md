@@ -6,6 +6,7 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 - **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by
   that press, and the ring went on. Now the press ends the ring, that browser is refused, and it gets in with a press of its own.
+  The same when the ring or the call ends by itself and your press comes a moment late.
 
 ## 2026-12-27 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
 

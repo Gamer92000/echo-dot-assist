@@ -1441,6 +1441,11 @@ static const char *const call_led[5] = { NULL, "call_outbound_ringing", "call_in
 static const char *const call_names[5] = { "idle", "calling", "ringing", "connected", "answered here, connecting" };
 static void mix_apply(void);
 
+/* A ring or a call is over: when (mono_ms), for a press that comes a moment late (press_ends), and the settings page
+ * ends the login that waited beside it (web_rang).  Called before alarm_on or the call's claim falls.  Any lock */
+static atomic_llong rang_at;
+static void rang_over(void) { atomic_store(&rang_at, mono_ms()); web_rang(); }
+
 void core_call(int who, int st, const char *peer, int outgoing)
 {
     if (st < CALL_IDLE || st > CALL_ANSWERING) return;
@@ -1456,6 +1461,7 @@ void core_call(int who, int st, const char *peer, int outgoing)
     }
     int was = call_was;
     call_was = st;
+    if (st == CALL_IDLE && was != CALL_IDLE) rang_over();       /* (its claim is let go after this) */
     snprintf(call_peer, sizeof call_peer, "%s", st ? peer : "");
     if (st != was) {
         /* a Drop In's other side is an Echo's node; a plugin's is what the plugin says (a number, a name): private */
@@ -3308,6 +3314,7 @@ static void timers_prune(void)          /* lock held */
 
 static void alarm_set(int on)          /* lock held */
 {
+    if (!on && atomic_load(&alarm_on)) rang_over();
     if (atomic_exchange(&alarm_on, on) == on) return;
     /* Stock's own (PuffinApp UXEventArbitrator::onAlertStateChange): "ready-timer" for timers and reminders from the
      * alert's start until it stops, layer 3, so listening and replies show over it and it comes back after them.
@@ -3867,6 +3874,17 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
     plugin_button(key, hold);
 }
 
+/* A ring or a call that ended without the press (rang out, cancelled, "stop", the other side hung up): whoever was
+ * about to end it presses a moment late, and buttons.c tells a single press MULTI_MS late with multi_press on.
+ * rang_over stamps the end before the flags fall, and they are read before the stamp here: no press sees neither */
+#define RANG_MS 2000
+static int press_ends(void)
+{
+    if (atomic_load(&alarm_on) || call_claimed() != CALL_NOBODY) return 1;
+    long long t = atomic_load(&rang_at);
+    return t && mono_ms() - t < RANG_MS;
+}
+
 /* Action button: stop a ringing timer; else cancel a running pipeline; else pause what plays (Bluetooth device first,
  * then Sendspin), or resume what the button paused; else talk.  A ring goes before the music, as for "<wake word>,
  * stop" (stop_word): with music playing the press used to pause it and leave the timer ringing.  Home Assistant hears
@@ -3881,7 +3899,6 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
  * press or without, holds strangers back as the end of a wait of the page's does.  What the order cannot do is
  * tell whose phone waits: the ring shows that one does, and the press lets whatever is connected in the next
  * minute switch the Wi-Fi once (improv.c's header, docs/SECURITY.md) */
-static int press_ends(void) { return atomic_load(&alarm_on) || call_claimed() != CALL_NOBODY; }
 static void on_action(void)
 {
     /* A timer or an alarm that rings and a call are what a press at the Echo ends, and what whoever presses came for:

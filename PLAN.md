@@ -8172,3 +8172,14 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] By reading only: audio_android (forward: "player does not consume", a sound cut off), btout (a route that failed
       tried again late), a2dp and sendspin (the output closed late), davs (a login code run out at once), plugin's waits.
 - [ ] On an Echo: none of it tried.
+
+## The press that ends a ring lets no browser in (PR #469, 2026-12-27)
+
+- [x] `on_action` offered every press to `web_approve` first: a login armed beside a ringing timer or a call was approved
+      by the press on the ring, and the ring went on.  Now such a press serves no wait (`press_ends`), and the login ends
+      as "busy"; an approved browser's wait stays armed.
+- [x] A ring or a call that ends without a press.  Looked at only in the instant of the press, a login asked for during
+      the ring was approved by a press 0.3 s after the timer was cancelled (PC build).  Now the end of the ring or the
+      call ends that login (`web_rang`), and a press up to 2 s after it (`RANG_MS`) is still not a wait's: with
+      `multi_press` on a single press is told 450 ms late.  In `tests/fake_ha_timer_sound.py`.
+- [ ] On an Echo: not tried.

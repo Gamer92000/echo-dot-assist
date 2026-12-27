@@ -17,7 +17,7 @@ struct web_hooks {
 
 int  web_start(int port, const struct web_hooks *h);     /* 0 = listening */
 /* The action button: 1 if a login was waiting and is approved now (the press is used up), 0 otherwise.  ELSEWHERE: the
- * press ends something that rings or a call at the Echo (main.c on_action), so it is no wait's here: 0, and a login
+ * press ends something that rings or a call at the Echo, or comes right after its end (main.c press_ends), so it is no wait's here: 0, and a login
  * that waited is over, not approved.  Any lock. */
 int  web_approve(int elsewhere);
 /* The action button held for a second, down since DOWN_MS (monotonic ms): 1 if a copied plugin's note waited for
@@ -32,6 +32,9 @@ void web_quiet(void);
 /* Such a wait began: what a restart of hassmic is to keep of it goes onto the flash now (web.c hold_save).  As
  * web_quiet: no lock, nothing waited for. */
 void web_phone(void);
+/* A timer's or an alarm's ring or a call at the Echo is over, by a press or without one: a login that waited beside it
+ * ends, not approved.  As web_quiet: only a mark, no lock, nothing waited for. */
+void web_rang(void);
 /* A plugin's package from the push port (ota.c, web.c "packages the Echo brings itself"), installed only where
  * nothing is to be accepted; blocks until it is installed or refused, RES the port's answer */
 #include <stddef.h>
