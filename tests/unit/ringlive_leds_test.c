@@ -16,6 +16,7 @@
 #include <string.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,6 +43,21 @@ int ring_live_put(const char *rgb) { (void)rgb; return -1; }
 void ring_live_show(int on) { (void)on; }
 int ring_live_on(void) { return 0; }
 int ring_custom(void) { return 1; }
+
+/* ringlive.c's writes, counted from one look at the files to the next, as each frame of its is followed by one: */
+static int puts_now, green;
+static volatile int green_puts;             /* how many the first frame with "0 255 0" in it took */
+ssize_t pwrite(int fd, const void *b, size_t n, off_t at)
+{
+    puts_now++; if (n == 7 && !memcmp(b, "0 255 0", 7)) green = 1;
+    return syscall(SYS_pwrite64, fd, b, n, at);
+}
+ssize_t pread(int fd, void *b, size_t n, off_t at)
+{
+    if (green && !green_puts) green_puts = puts_now;
+    puts_now = 0;
+    return syscall(SYS_pread64, fd, b, n, at);
+}
 
 static int fails;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
@@ -109,13 +125,14 @@ int main(int argc, char **argv)
     led(5, t); check(!strcmp(t, "0 0 0"), "  the others 0 0 0");
     power(0, a); power(1, b); check(!strcmp(a, "1") && !strcmp(b, "1"), "  both supplies on (ledhven 1)");
 
-    /* only what changed: a mark in LED 5's file stays while LED 3 changes colour */
+    /* only what changed: LED 3 changes colour with one write.  And what another writer put into LED 5's file just
+     * before, which ringlive.c reads back with it, is not taken for ours */
     snprintf(p, sizeof p, "%s/5", leds_dir); put(p, "mark");
     char c2[24][16] = { "#0000ff", "", "00ff00" };
-    ringlive_frame(c2, 3, 1, 0, e, sizeof e); WAIT(led_is(1, "0 255 0"));
-    msleep(300);        /* LED 5 is written after LED 1, and a wrong rewrite comes with the next check (CHECK_MS) */
-    led(1, a); led(5, b);
-    check(!strcmp(a, "0 255 0") && !strcmp(b, "mark"), "a change: only that LED written again (LED 5 untouched)");
+    ringlive_frame(c2, 3, 1, 0, e, sizeof e);
+    WAIT(green_puts); snprintf(w, sizeof w, "a change: only that LED written again (%d written)", green_puts); check(green_puts == 1, w);
+    WAIT(led_is(5, "0 0 0")); led(1, a); led(5, b);
+    check(!strcmp(a, "0 255 0") && !strcmp(b, "0 0 0"), "  what another writer had put into LED 5 is put back");
 
     /* the Echo's own pattern: ledcontroller writes all of them, then the dark frame and the supply off; ours back whole */
     hold = 1; msleep(300);

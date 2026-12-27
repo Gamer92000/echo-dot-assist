@@ -3291,6 +3291,11 @@ Run in this order. Each step says what it proves.
         light's FD under `make -j unit` (4 cores; the writer stalled 200 ms or more there, not explained; the same run's
         effect counted 15 frames in 1 s): it now watches the frames for a value in between and for dark no sooner than
         300 ms (a load only makes it later).
+- [x] Light ring live, written over right after its write (2026-12-27): what is read back after a frame is what later looks
+      are compared with, so a frame of ledcontroller's that landed between the two was taken for ours and stayed, for a
+      picture that stands still.  What reads back is scaled by the unit's calibration, so it cannot be compared with
+      what was written: the same frame is written once more at the next check (200 ms), until it reads the same twice.
+      One write more per still picture.  `make unit-ringlive` lands a frame there every time.  Not seen on an Echo.
 - [ ] Idea (the user, 2026-11-12): the Echo's own patterns overridden from Home Assistant, e.g. "Thinking" red when
       the speaker is recognised as one person, green as another.  The live ring would draw the slot itself (a design
       of the library, or stock's look in another colour), at once, mid-request.  An action `light_ring_override` (slot,

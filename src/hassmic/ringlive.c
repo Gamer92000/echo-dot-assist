@@ -632,6 +632,7 @@ static void *writer(void *arg)
     char text[TEXT_MAX] = "", seen_back[TEXT_MAX] = "", now_back[TEXT_MAX];
     long long last_write = 0, last_check = 0, resume_at = 0, backoff_until = 0, fight_t0 = 0, whole_at = 0;
     int owned = 0, held = 0, fights = 0, failed = 0, marked = 0;
+    int sure = 0;           /* seen_back is our frame, not one that landed between our write and the look at it */
     for (;;) {
         if (atomic_load(&leftover) == 2) {      /* what the last run of this boot left lit (the marker) */
             atomic_store(&leftover, 0);
@@ -683,10 +684,15 @@ static void *writer(void *arg)
                  * (a fade's last frames truncate to 00 while it still counts as ours: it stayed ours, Dot 2 2026-11-13) */
                 /* acs: the slot hidden meanwhile (a pattern of the Echo's own came and went before we saw it held) or
                  * gone with a ledcontroller started again: shown anew */
-                int need = strcmp(want, text) || !owned || !content || (acs && !ring_live_on());
+                int need = strcmp(want, text) || !owned || !content || (acs && !ring_live_on()), again = 0;
                 if (!need && now - last_check >= CHECK_MS) {        /* ledcontroller wrote over it? */
                     last_check = now;
-                    if (!frame_read(now_back, sizeof now_back) && strcmp(now_back, seen_back)) {
+                    int back = !frame_read(now_back, sizeof now_back);
+                    /* As we left it, but what was read back then may have been ledcontroller's already, taken for ours
+                     * and left there for good (what the driver gives back is not always what it was given, so the two
+                     * cannot be compared): the same frame once more, until it reads the same twice */
+                    if (back && !sure && !strcmp(now_back, seen_back)) { need = again = 1; leds_forget(); }
+                    else if (back && strcmp(now_back, seen_back)) {
                         need = 1; leds_forget();
                         if (now - fight_t0 > FIGHT_MS) { fight_t0 = now; fights = 0; }
                         if (++fights >= FIGHT_N) {
@@ -741,7 +747,9 @@ static void *writer(void *arg)
                         if (failed) fprintf(stderr, "light ring live: %s written again\n", acs ? "the LED manager's slot" : frame_path);
                         failed = 0;
                         snprintf(text, sizeof text, "%s", want);
-                        if (frame_read(seen_back, sizeof seen_back)) seen_back[0] = 0;
+                        if (frame_read(now_back, sizeof now_back)) now_back[0] = 0;
+                        sure = again && !strcmp(now_back, seen_back);
+                        snprintf(seen_back, sizeof seen_back, "%s", now_back);
                         if (content && !owned) LOGT(LOG_LIGHTS, "light ring live: on the ring (level %d)\n", lvl);
                         if (!content) {
                             LOGT(LOG_LIGHTS, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;

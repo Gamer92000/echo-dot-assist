@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Light ring live: a picture written over right away comes back
+
+- **A still picture on the live light ring no longer stays away when something else lights or darkens the ring just as it
+  is shown.** The Echo took what it read back a moment later for its own picture. It now writes it once more to be sure.
+
 ## 2026-12-28 — Plugins switched off and on again quickly stay on
 
 - **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
