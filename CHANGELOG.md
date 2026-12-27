@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-27 — The guided setup runs in a folder with a space in its path
+
+- **A Windows user called "Anna Smith" can run the setup from their own folder.** It stopped at once in any folder with a
+  space in its path. Only a build on your own PC still needs a path without one, and the setup says so when you choose it.
+
 ## 2026-12-27 — The press that ends a ring lets nobody in
 
 - **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by

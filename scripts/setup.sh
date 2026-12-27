@@ -24,10 +24,6 @@ exec < /dev/null
 . scripts/lib/device.sh
 . scripts/lib/setup.sh
 . scripts/lib/build.sh
-# make splits paths at spaces (seen: a copy unpacked as "echo-dot-assist-checkers (1)", the build then wanted
-# "(1)/firmware/..."); pwd -P, as make's CURDIR: a link without spaces to such a folder does not help
-case $(pwd -P) in *[[:space:]]*) die "this folder's path has a space in it, which the build cannot handle: $(pwd -P)
-  move it (with firmware/, secrets/ and build/: the progress is kept) to a path without spaces and run it from there";; esac
 
 DRY= RESTART= PRESET= FROM= ROOTED_NOTE= SCRATCH=
 while [ $# -gt 0 ]; do
@@ -125,8 +121,8 @@ n=${#STEP_LIST[@]}
 # an Enter out of habit must not forget the last screen's name, address and Music Assistant token (setup.env).
 PREV_NAME= PREV_IP=
 [ -f $OUT/setup.env ] && PREV_NAME=$(. $OUT/setup.env; echo "$SAT_NAME") PREV_IP=$(. $OUT/setup.env; echo "$SAT_IP")
-if [ -z "$RESTART$DRY$FROM" ] && [ -n "$TTY" ] && grep -qx "${STEP_LIST[n-1]%%|*}" $STATE 2>/dev/null; then
-    DONE_IDS=$(tr '\n' ' ' < $STATE)
+if [ -z "$RESTART$DRY$FROM" ] && [ -n "$TTY" ] && grep -qx "${STEP_LIST[n-1]%%|*}" "$STATE" 2>/dev/null; then
+    DONE_IDS=$(tr '\n' ' ' < "$STATE")
     header $((n + 1)) $n "${STEP_LIST[@]}"
     prev="an $MODEL_NAME"; [ -n "$PREV_NAME" ] && prev="\"$PREV_NAME\""
     ok "This PC has set up $prev${PREV_IP:+ at $PREV_IP} already: every step is done."
@@ -152,14 +148,14 @@ if [ -n "$RESTART" ] && [ -z "$DRY" ]; then
         todo "Unplug it from this PC" "The steps say when to plug in the next one."
     done
 fi
-[ -n "$RESTART" ] && [ -z "$DRY" ] && rm -f $STATE $OUT/setup.env $OUT/setup.build
-touch $STATE
+[ -n "$RESTART" ] && [ -z "$DRY" ] && rm -f "$STATE" $OUT/setup.env $OUT/setup.build
+touch "$STATE"
 # asked in the tools step; a rerun past it goes on as decided then
 [ -f $OUT/setup.build ] && build_mode_set "$(cat $OUT/setup.build)"
 [ -n "$WINDOWS" ] && build_mode_set prebuilt          # nothing else there (build_mode)
 [ -n "$DRY" ] && STATE=/dev/null LOG=/dev/null        # a dry run walks every step, and leaves the progress alone
-DONE_IDS=$(tr '\n' ' ' < $STATE)
-done_ids() { DONE_IDS="$DONE_IDS $1"; [ -n "$DRY" ] || echo "$1" >> $STATE; }
+DONE_IDS=$(tr '\n' ' ' < "$STATE")
+done_ids() { DONE_IDS="$DONE_IDS $1"; [ -n "$DRY" ] || echo "$1" >> "$STATE"; }
 mark_done() { local id; for id; do [[ " $DONE_IDS " == *" $id "* ]] || done_ids $id; done; }
 
 if [ -n "$FROM" ]; then
@@ -171,7 +167,7 @@ fi
 
 # --- Windows: an unlocked Echo on USB, or nothing to do here (scripts/lib/setup.sh, unlock_elsewhere), unless the
 # model's unlock runs there
-if [ -n "$WINDOWS" ] && [ -z "$UNLOCK_WINDOWS" ] && [ ! -s $STATE ] && [ -z "$DRY" ] && ! adb_is device 2>/dev/null && ! adb_is recovery 2>/dev/null; then
+if [ -n "$WINDOWS" ] && [ -z "$UNLOCK_WINDOWS" ] && [ ! -s "$STATE" ] && [ -z "$DRY" ] && ! adb_is device 2>/dev/null && ! adb_is recovery 2>/dev/null; then
     header 1 $n "${STEP_LIST[@]}"
     unlock_elsewhere; exit 1
 fi
@@ -180,7 +176,7 @@ fi
 # and the firmware step wipe it, so offer to go straight on.  Only with a firmware hassmic may go onto (firmware_ok: the
 # pinned one, or the same stock libraries where nothing build-bound is flashed); anything else needs the firmware step
 # anyway, or, where there is none (athena), the person's answer before the install (firmware_accept).
-if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>/dev/null && [ "$(ashell id -u)" = 0 ]; then
+if [ ! -s "$STATE" ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>/dev/null && [ "$(ashell id -u)" = 0 ]; then
     fwid=$(ashell getprop ro.build.display.id)
     # athena's setup has no firmware step: its zip patches the system in place, and nothing there wipes
     if declare -F step_flash step_system | grep -q .; then
@@ -202,7 +198,7 @@ if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>
 fi
 
 # --- once, before anything touches the Echo
-if [ ! -s $STATE ] && [ -z "$DRY" ]; then
+if [ ! -s "$STATE" ] && [ -z "$DRY" ]; then
     header 1 $n "${STEP_LIST[@]}"
     say "Turns this $MODEL_NAME into a Home Assistant voice satellite."
     say "About an hour; it stops whenever you have to do something."

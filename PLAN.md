@@ -5157,6 +5157,10 @@ Run in this order. Each step says what it proves.
       `$STAGE/ok`: `on_echo` reads an answer.  `tests/unit/uninstall_boot_test.sh` (14 cases; the TWRP probe and the
       5 min bound each fail it when broken).  Open: athena and cupcake (`install-system.sh`, STOCK_APPS_OUT too) only
       print that a wipe is needed; whether their uninstall shows the same crashes is not seen.
+- [x] The guided setup in a path with a space (2026-12-27): it stopped before its first step, for make's sake, also with the
+      release build, which compiles nothing.  Now `build_mode_set` stops only for a build here, and the progress file is
+      quoted where setup.sh uses it.  `make unit-setup_space`: a dry run to the last step, the progress file, the
+      release fetched, checked and packed for an update, a build refused.  Open: not run with an Echo.
 - [x] Echo Shows' screen UI from the system partition (issue #122, PR #123, 2026-11-04, M0ebiu5's cronos, main at
       5fb7c70): installed by the guided setup, the UI's app_process died at every start and hassmic started it again;
       only the band showed.  logcat: `UnsatisfiedLinkError: dlopen failed: library "/system/hassmic/libhmui.so" needed
