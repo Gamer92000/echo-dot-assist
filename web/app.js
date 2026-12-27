@@ -427,7 +427,7 @@ const HELP = {
     status: () => {
       const a = state.arbitration, w = a && a.window; if (!w || a.mode === 'kiosk') return null;
       const p = (...t) => h('p', { class: 'f-model' }, ...t);
-      const ours = (a.members || []).filter((m) => m.arbitrates && m.mode !== 'kiosk');
+      const ours = (a.members || []).filter((m) => m.arbitrates && !m.muted && m.mode !== 'kiosk');
       if (!ours.length) return p('No other Echo settles wake words with this one right now: it answers at once.');
       // never close in the rounds kept: the estimate (arb.c "Rivals") has none of them waited for after two rounds
       const apart = ours.filter((m) => m.rounds >= 2 && m.close === 0).map((m) => peerLabel(m.node));
@@ -2663,6 +2663,7 @@ function drawDevices() {
     meta.push(netBadge(r));
     if (r && r.member && r.arbitrates === false) meta.push(h('span', { class: 'badge', title: 'It answers every wake word itself' }, 'Arbitration off'));
     else if (r && r.member && r.mode === 'kiosk') meta.push(h('span', { class: 'badge', title: 'It settles wake words the Kiosk Satellite way' }, 'Kiosk Satellite mode'));
+    if (r && r.member && r.muted) meta.push(h('span', { class: 'badge', title: 'It answers no wake word, so the other Echos do not wait for it' }, 'Muted'));
     const login = d.echo && d.logged && !d.error ? h('div', { class: 'echo-acts' }, idButton(d.echo, name))
       : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in') : null;
     devBox.append(h('div', { class: 'echo' }, h('span', { class: 'mini-puck' + (r && r.member ? ' on' : '') }),

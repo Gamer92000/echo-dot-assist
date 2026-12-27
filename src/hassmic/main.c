@@ -1702,6 +1702,11 @@ static void mics_on(void)
     if (state == IDLE) pipeline_start(0, 0); else wake_listen();
 }
 
+/* Whether the other Echos may leave this one out of their rounds (arb.h).  Muted in software it still hears the wake word
+ * while a timer rings, and claims it with priority (wake_heard): left out, the others would answer the "stop" meant for
+ * the ring.  With the hardware latch on the microphones give nothing, ring or not.  Lock held */
+static void arb_mute_tell(void) { arb_muted(buttons_muted() || (soft_mute && !atomic_load(&alarm_on))); }
+
 static void mute_update(int was, int sound)   /* lock held: ring, sound + Home Assistant follow the effective state */
 {
     int now = core_muted();
@@ -1711,6 +1716,7 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
     if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
     else { led("-u", "mics-off_on"); led("-s", "mics-off_end"); mics_on(); }
     if (connected && proto->mute_changed) proto->mute_changed(now);
+    arb_mute_tell();
     ultrasound_mute(now);                               /* its motion comes from the microphones too */
     tell_plugins();
 }
@@ -3311,6 +3317,7 @@ static void alarm_set(int on)          /* lock held */
     if (on) wake_ring_clear();
     led(on ? "-s" : "-u", "ready-timer");
     playback_hint();
+    arb_mute_tell();                    /* before the ring's messages: muted, we take part while it rings */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 

@@ -36,6 +36,10 @@ async def main():
     check(ok and arb["mode"] == "kiosk" and [m["mode"] for m in arb["members"]] == ["kiosk"]
           and "arbitration_mode=kiosk" in open(os.path.join(a.state, "config")).read().split(),
           "Kiosk Satellite mode on both: port open, the other Echo's beacon says so, in state/config for the firewall")
+    b.page.set(mute="on")                       # muted it keeps its mode: a plugin's sync is refused by it (web.c sync_judge)
+    ok = await until(lambda: a.page.state()["arbitration"]["members"][0]["muted"], 3); m = a.page.state()["arbitration"]["members"][0]
+    check(ok and m["mode"] == "kiosk" and m["arbitrates"], f"muted: still in Kiosk Satellite mode for the others: {m}")
+    b.page.set(mute="off"); await until(lambda: not a.page.state()["arbitration"]["members"][0]["muted"], 3)
     await asyncio.sleep(0.5); heard()
     na, nb, at = len(a.starts), len(b.starts), len(a.text())
     a.wake(); b.wake(); t0 = time.monotonic()
