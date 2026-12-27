@@ -1390,8 +1390,8 @@ static atomic_llong dnd_clear_at;
  * sound setting says: it was asked for.  Again while it runs: longer, and the sound once more.  Lock held or not. */
 #define IDENTIFY_MS 10000
 static atomic_llong identify_until;
-void esphome_mdns_refresh(void);
-void core_mdns_refresh(void) { if (proto == &proto_esphome) esphome_mdns_refresh(); }
+int esphome_mdns_check(void);
+int core_mdns_check(void) { return proto == &proto_esphome ? esphome_mdns_check() : 0; }
 
 int core_ha_peers(uint32_t *addr, int max)
 {

@@ -408,7 +408,7 @@ static const char *mac_plain(void)      /* "aabbccddeeff": mDNS and the Noise se
 /* ---------------------------------------------------------------- encryption key (see top) */
 
 #define NOISE_NAME "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
-static uint8_t api_key[32]; static int have_key;        /* lock held */
+static uint8_t api_key[32]; static int have_key, key_read;      /* lock held; key_read: the file was looked at */
 
 static const char *key_path(void)
 {
@@ -420,7 +420,7 @@ static const char *key_path(void)
 static void key_load(void)
 {
     char t[128] = ""; FILE *f = fopen(key_path(), "r");
-    have_key = 0;
+    have_key = 0; key_read = 1;
     if (!f) return;
     if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), api_key, sizeof api_key) == 32) have_key = 1;
     else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
@@ -443,19 +443,40 @@ static void print_mdns_to(FILE *f)
 
 static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
-/* The service file main.sh wrote at boot names the encryption state and the Zigbee coordinator: rewrite it when either
- * changes (avahi notices). */
-static void mdns_refresh(void);
-void esphome_mdns_refresh(void) { mdns_refresh(); }
-static void mdns_refresh(void)
+#define MDNS_FILE "/data/misc/avahi/services/hassmic.service"
+/* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes, or whether the
+ * Zigbee coordinator's port is open (avahi notices).  -1: it could not be written */
+static int mdns_refresh(void)
 {
     const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
-    if (!path) path = "/data/misc/avahi/services/hassmic.service";
-    if (access(path, F_OK)) return;
-    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return; }
+    if (!path) path = MDNS_FILE;
+    if (access(path, F_OK)) return 0;
+    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
     fchmod(fileno(s.f), 0644);                      /* avahi reads it: past hassmic's umask */
     print_mdns_to(s.f);
-    if (statefile_commit(&s)) fprintf(stderr, "encryption: cannot update %s\n", path);
+    if (statefile_commit(&s)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
+    return 0;
+}
+
+/* no lock held (radio.c's thread): see core.h */
+int esphome_mdns_check(void)
+{
+    const char *path = getenv("HASSMIC_MDNS_FILE"); char b[4096];
+    int fd = open(path ? path : MDNS_FILE, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;                           /* none yet (boot): root writes it */
+    ssize_t n = read(fd, b, sizeof b - 1); close(fd);
+    if (n <= 0) return 0;                           /* being written */
+    b[n] = 0;
+    if (!strstr(b, "_zigbee-coordinator._tcp") == !*radio_mdns_service()) return 0;
+    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
+    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); int k = have_key; pthread_mutex_unlock(&core_lock);
+    /* written without the lock (the flash): a key set or cleared meanwhile wrote the file too, and ours may have landed
+     * over it with the state of before */
+    for (;;) {
+        int rc = mdns_refresh(), was = k;
+        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
+        if (rc || k == was) return rc;
+    }
 }
 
 /* lock held.  k: base64 as Home Assistant sends it; empty clears.  Returns 1 on success. */
