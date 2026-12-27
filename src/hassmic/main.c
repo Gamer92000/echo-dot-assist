@@ -3881,10 +3881,14 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
  * press or without, holds strangers back as the end of a wait of the page's does.  What the order cannot do is
  * tell whose phone waits: the ring shows that one does, and the press lets whatever is connected in the next
  * minute switch the Wi-Fi once (improv.c's header, docs/SECURITY.md) */
+static int press_ends(void) { return atomic_load(&alarm_on) || call_claimed() != CALL_NOBODY; }
 static void on_action(void)
 {
-    if (web_approve()) return;                          /* a login, adb or a plugin's install of the settings page waited for this press */
-    if (improv_authorize()) return;                     /* a phone setting up the network did */
+    /* A timer or an alarm that rings and a call are what a press at the Echo ends, and what whoever presses came for:
+     * that press is no wait's (web.c web_approve has why: whoever can make the Echo ring got in with it) */
+    int ends = press_ends();
+    if (web_approve(ends)) return;                      /* a login, adb or a plugin's install of the settings page waited for this press */
+    if (!ends && improv_authorize()) return;            /* a phone setting up the network did */
     button_event(BUTTON_ACTION, 0);
     if (core_call_button()) return;                     /* a call rang (answered) or ran (ended): Drop In's, a plugin's */
     pthread_mutex_lock(&core_lock);
@@ -3901,7 +3905,7 @@ static void on_action(void)
 static void on_multi(int n)
 {
     int dir = n == 2 ? 1 : -1;
-    if (web_approve() || improv_authorize()) return;    /* a login or a phone's setup waited for a press: these were it */
+    if (!press_ends() && (web_approve(0) || improv_authorize())) return;    /* a login or a phone's setup waited for a press: these were it */
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);

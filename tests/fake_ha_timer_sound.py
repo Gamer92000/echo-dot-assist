@@ -123,6 +123,15 @@ async def main():
         n = e.count(TIMER); await asyncio.sleep(1.5)
         check(e.count(TIMER) == n, "and it does not come back")
 
+        # a browser that nobody knows asks to be let in while it rings: the press is the ring's, and lets nobody in
+        n, offs, stranger = e.count(TIMER), e.count("alarm: off"), Browser(WEB)
+        c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t4", "rice", 60, 0, False)
+        await until(lambda: e.count(TIMER) > n)
+        a = stranger.ask(); check(a == {"login": "waiting"}, f"a login waits for the button while a timer rings: {a}")
+        e.proc.send_signal(signal.SIGUSR2)
+        check(await until(lambda: e.count("alarm: off") > offs, 2), "the press ends the ring")
+        a = stranger.ask(); check(a["login"] == "refused" and a["why"] == "busy" and stranger.call("GET", "/api/state")[0] == 401, f"and lets no browser in: {a}")
+
         # the beep: three blips a round, as loud as Alexa's tone
         r = page.set(timer_sound="beep")
         check(r.get("applied") == 1 and e.config().get("timer_sound") == "beep", f"the beep chosen and saved: {r}, {e.config().get('timer_sound')}")

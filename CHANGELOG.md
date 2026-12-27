@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-27 — The press that ends a ring lets nobody in
+
+- **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by
+  that press, and the ring went on. Now the press ends the ring, that browser is refused, and it gets in with a press of its own.
+
 ## 2026-12-27 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
 
 - **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a

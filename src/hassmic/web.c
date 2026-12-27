@@ -5,7 +5,8 @@
  *
  *   Login: the page makes an X25519 key pair once (kept in the browser) and asks POST /api/login with its public key.
  *   The ring shows that a login waits (hooks->attention); a short press of the action button approves it (main.c
- *   on_action asks web_approve() first); unanswered for LOGIN_MS, it runs out, asked about or not.  One thing waits
+ *   on_action asks web_approve() first; a press that ends a ring or a call approves nothing); unanswered for LOGIN_MS,
+ *   it runs out, asked about or not.  One thing waits
  *   for the button at a time, and a press approves only the browser that armed it; when a wait has ended, no other
  *   browser that is not approved is armed until whoever that wait sent to the Echo has pressed in vain ("what waits
  *   for the action button" below has the rule, its argument, and what it does not cover: a login nobody asked for
@@ -637,7 +638,7 @@ static void adb_withdraw(const char *why)
     if (hooks->attention) hooks->attention(0);
 }
 
-int web_approve(void)
+int web_approve(int elsewhere)
 {
     int r = 0, phone, ppress = PS_PRESSED; unsigned pgen = 0; uint8_t pdigest[32]; long long now = now_ms(); char anyway_id[PS_ID_MAX] = ""; long long anyway_serial = -1;
     struct sources src_to, src_from;
@@ -650,8 +651,20 @@ int web_approve(void)
     phone = improv_waits();
     login_expire(now);
     /* (a contested login, state 4, is not armed: the press is not this page's, r stays 0) */
+    if (elsewhere) {
+        /* The press ends a timer's or an alarm's ring or a call (main.c on_action): that is what whoever pressed came
+         * for, whatever waits here, and the ring's own light and sound are over the wait's.  Who is not approved may
+         * be the one who made it ring, or knew when it would: an alarm rings at its hour every day.  The press
+         * approved the login armed beside the ring, and that browser set everything from then on.  So the login ends as beside a phone's wait
+         * (below): told "busy", its page asks again.  An approved browser's wait stays armed, for a press of its own */
+        if (login.state == 1 && login.kind == W_LOGIN) {
+            login.state = 3; login.end = now; login.why = "busy"; wait_over(now, 1, NULL);
+            fprintf(stderr, "web: the press ended what rang at the Echo: the login (%s) is not approved by it\n", login.label);
+            if (hooks->attention) hooks->attention(0);
+        }
+    }
     /* the browser that asked pushed out of clients[] meanwhile: logins through other Echos take no press */
-    if (login.state == 1 && login.kind == W_ADB && !client_of(login.pub)) {
+    else if (login.state == 1 && login.kind == W_ADB && !client_of(login.pub)) {
         adb_withdraw("its browser is no longer let in");
         if (hooks->approved) hooks->approved(0);        /* the press goes on to the assistant, as after one that ran out */
     } else if (login.state == 1 && login.kind == W_PLUGIN && !client_of(login.pub)) {
