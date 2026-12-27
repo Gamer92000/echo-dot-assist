@@ -3,9 +3,9 @@
  *
  * The settings reach it (settings.c, Home Assistant's entities and the settings page): "clock_display" on or off,
  * "clock_brightness" its level, "clock_face" what it shows when idle (the time, or the last thing shown -- a
- * temperature an automation sends), "clock_timers" whether a running timer counts on it, "clock_auto_brightness"
- * whether the room's light sets the level, "clock_darkest" how low that goes, "clock_12h" the twelve-hour clock (the two dots at the far
- * right its PM and AM).  The "clock_show" action (proto_esphome.c) puts text on it: a temperature with its unit, a
+ * temperature an automation sends), "clock_timers" whether a running timer counts on it (its last hour; a dot before), "clock_auto_brightness"
+ * whether the room's light sets the level, "clock_darkest" how low that goes, "clock_12h" the twelve-hour clock.
+ * The "clock_show" action (proto_esphome.c) puts text on it: a temperature with its unit, a
  * weather icon's name, or both. */
 #ifndef DISPLAY_H
 #define DISPLAY_H
@@ -27,7 +27,7 @@ int  display_least(int set);             /* "clock_darkest" 1..100: the level au
  * then the face again; 0: kept, for the temperature face to show in turns with the time until another show.
  * 0 ok, -1: ERR says why. */
 int  display_show(const char *text, int hold_s, char *err, size_t cap);
-int  display_12h(int set);             /* "clock_12h": the twelve-hour clock, the far-right dots its PM and AM; -1 reads */
+int  display_12h(int set);             /* "clock_12h": the twelve-hour clock; -1 reads */
 
 /* Parts of display.c for the unit test.  Stock's brightness table (led_display_config.json): per step what a lit dot's
  * frame value, the brightness file and the global file get, for a driver (its driver_name) and the cap colour (idme

@@ -16,7 +16,9 @@ What changed for people using the Echo, newest first. Details and measurements a
   their owners' reports, and calls itself "Echo Dot 5 with clock" and the end of its Wi-Fi address in Home Assistant
   (their own builds said "Echo Dot 5": the action's name changes with it).
   The released layer has not been tried on one yet, and the volume curve is not measured.
-- **The clock display shows the time and running timers.** Home Assistant and the settings page (Lights) get its
+- **The clock display shows the time and running timers, as Amazon's software does.** A timer counts down in minutes
+  and seconds once less than an hour is left. Until then the time stays, and a dot at the top right says that a timer
+  runs. Home Assistant and the settings page (Lights) get its
   settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
   short text on it, such as an outdoor temperature from an automation.
 - **Automatic brightness follows the room as a stock Echo's clock does.** A new setting on the settings page, "Darkest

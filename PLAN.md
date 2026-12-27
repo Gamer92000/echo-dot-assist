@@ -8141,8 +8141,7 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
       again, displayd stopped only once hassmic has the files.  `make unit-display`.
 - [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
-      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; on the AW21036 again how the levels look
-      since they go by stock's table, and whether the look every 5 s for another's writing ever finds one while displayd is
+      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; stock's look (below); on the AW21036 whether the look every 5 s for another's writing ever finds one while displayd is
       down ("something else wrote it" in the log once after the start is
       displayd's own; "still written over" is not).
 - [x] **Another owner's clock Dots on this version** (2026-12-26, PR #322; which LED driver was not said): the time zone
@@ -8157,6 +8156,16 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against the guess: 5 lux and less 0 / 79 (61 at
       0 lux), 10 lux 12 / 84, 50 lux 40 / 92, 100 lux 52 / 95, 300 lux 72 / 100; all of it from about 1500 lux.  With
       auto off the slider is the step itself, x 1.32.
+- [x] **That version on the same owner's clock Dot** (AW21036, cover colour 2, 2026-12-26): dashes 45 s after plugging in, the
+      right time at 65 s; 30 % a good darkest level; less bright than before in a bright room, fine to that owner.  The case's screws
+      are T6, not cannoli's T8.
+- [x] **The time and timers as stock draws them** (2026-12-27; the owner above saw the other font; from `displayd` and
+      its files, not tried on an Echo): the font is `/system/etc/LEDSegmentConfig.json`, digits four dots wide (the "1" three); the colon in
+      the middle column, digits outward from it a column apart; the hour's 0 only in the 24-hour clock.  Timers: a countdown is
+      scheduled for the last 3599999 ms (0x254d6), drawn as minutes and seconds with two digits each (0x27554); no hours
+      anywhere, so `1h23` is gone.  The dot of LED 105 (`TimerIndicator`) is lit while a timer is counted, 106 is the alarms'.  Both were
+      the port's PM and AM: gone, stock has none.  `clock_show` text in the same font where it fits, else the
+      narrow one (`21.5°C`: 24 columns of 21).
 - [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)

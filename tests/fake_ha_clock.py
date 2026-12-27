@@ -81,21 +81,21 @@ async def main():
         c.switch_command(c.key["clock_display"], True); check(await until(lambda: lit() > 10), "on again")
 
         await c.execute_service(c.svc["clock_show"], {"text": "8", "hold": 2})
-        check(await until(lambda: lit() == 13), f"clock_show: an 8, 13 dots ({lit()})")
-        check(await until(lambda: lit() not in (0, 13), 4), "gone after its 2 s")
+        check(await until(lambda: lit() == 16), f"clock_show: an 8, 16 dots ({lit()})")
+        check(await until(lambda: lit() not in (0, 16), 4), "gone after its 2 s")
         await c.execute_service(c.svc["clock_show"], {"text": "21 bogus", "hold": 2})
         check(await until(lambda: "nothing it can show from character 4 of the text on" in open(logs[-1]).read()) and "bogus" not in open(logs[-1]).read(), "a text it cannot show: said where, without the text")
         await c.execute_service(c.svc["clock_show"], {"text": "8", "hold": 0})
         c.select_command(c.key["clock_face"], "Time and temperature")
-        check(await until(lambda: lit() == 13, 11) and await until(lambda: lit() not in (0, 13), 11), "the face Time and temperature: the text kept and the time in turns")
-        c.select_command(c.key["clock_face"], "Time"); await until(lambda: lit() not in (0, 13))
+        check(await until(lambda: lit() == 16, 11) and await until(lambda: lit() not in (0, 16), 11), "the face Time and temperature: the text kept and the time in turns")
+        c.select_command(c.key["clock_face"], "Time"); await until(lambda: lit() not in (0, 16))
 
         c.subscribe_voice_assistant(handle_start=lambda *a: asyncio.sleep(0, 0), handle_stop=lambda *a: asyncio.sleep(0), handle_audio=None)
         c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_STARTED, "t1", "tea", 3, 3, True)
-        # 0:02: two zeros of 12, a colon's 2 dots and a 2 of 11
-        check(await until(lambda: lit() == 37, 3), f"a running timer counts ({lit()})")
+        # 00:01: three zeros of 14, a colon's 2 dots, a 1 of 5 and the timer's dot
+        check(await until(lambda: lit() == 50, 4), f"a running timer counts ({lit()})")
         c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t1", "tea", 3, 0, False)
-        check(await until(lambda: lit() == 38, 3) and await until(dark, 3), "a ringing one blinks 0:00")
+        check(await until(lambda: lit() == 59, 3) and await until(dark, 3), "a ringing one blinks 00:00")
         c.switch_command(c.key["clock_timers"], False)
         await asyncio.sleep(1.2); seen = []
         for _ in range(25): seen.append(dark()); await asyncio.sleep(0.1)
@@ -138,18 +138,18 @@ async def main():
         # nobody set the clock since boot: dashes until somebody does; the darkest level set on the page
         src = os.path.join(tmp, "from"); open(src, "w").close(); open(lux, "w").write("0\n")
         proc = start(HASSMIC_CLOCK_FROM=src); wait_port(WEB)       # (the browser let in above)
-        check(await until(lambda: lit() == 14) and "the time is" not in open(logs[-1]).read(), f"the clock not set: dashes ({lit()})")
+        check(await until(lambda: lit() == 18) and "the time is" not in open(logs[-1]).read(), f"the clock not set: dashes ({lit()})")
         b.set(clock_auto_brightness="on"); b.set(clock_darkest=10)
         check(await until(lambda: bright() == ["26"] * 3) and conf().get("clock_darkest") == "10" and conf().get("clock_auto_brightness") == "on", f"the darkest level: 10 % in the dark ({bright()})")
         check(exported().get("clock_darkest") == "10", "and exported")
-        open(src, "w").write("ha\n"); check(await until(lambda: lit() > 14 and "clock display: the time is" in open(logs[-1]).read()), "set: the time")
+        open(src, "w").write("ha\n"); check(await until(lambda: lit() not in (0, 18) and "clock display: the time is" in open(logs[-1]).read()), "set: the time")
         proc.terminate(); proc.wait()
         # the firmware empties the zone at every boot: the last one to root at the start, dashes while it is not set
         open(os.path.join(state, "zone"), "w").write("Europe/Berlin home DE DE DE\n")
         proc = start(HASSMIC_TIMEZONE=""); tz = os.path.join(state, "timezone")
-        check(await until(lambda: lit() == 14 and os.path.exists(tz)) and open(tz).read() == "Europe/Berlin\n", "no zone after a boot: the last one handed to root, dashes until it is set")
+        check(await until(lambda: lit() == 18 and os.path.exists(tz)) and open(tz).read() == "Europe/Berlin\n", "no zone after a boot: the last one handed to root, dashes until it is set")
         proc.terminate(); proc.wait(); os.unlink(tz)
-        proc = start(HASSMIC_TIMEZONE="Europe/Paris"); check(await until(lambda: lit() > 14) and not os.path.exists(tz), "a zone that is set: left alone")
+        proc = start(HASSMIC_TIMEZONE="Europe/Paris"); check(await until(lambda: lit() not in (0, 18)) and not os.path.exists(tz), "a zone that is set: left alone")
         proc.terminate(); proc.wait()
 
         proc = start(HASSMIC_FAKE_DISPLAY=os.path.join(tmp, "nowhere"))

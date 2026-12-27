@@ -46,7 +46,7 @@ gamer-firebreak makes the rooted system image on your computer from Amazon's sto
 
 Besides the [general requirements](../../README.md#requirements) of the project:
 
-- A T8 Torx screwdriver, a fine-tip soldering iron, flux, thin wire (26–30 AWG), heat-proof tape for the 12 V pad, a
+- A T6 Torx screwdriver, a fine-tip soldering iron, flux, thin wire (26–30 AWG), heat-proof tape for the 12 V pad, a
   multimeter, and a USB cable to sacrifice or a USB breakout board: only its data and ground wires are used
 - `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, a Mac, or Windows with gamer-firebreak run
   natively ([gamer-firebreak's guide][firebreak-guide] has the drivers it needs). On Windows, switch off Git's change of
@@ -109,7 +109,7 @@ a layer.
 plugged in.
 
 Peel the rubber foot off the base (it comes off by hand; a spudger helps start it): the pad matrix sits in a recess
-right behind it. Undo the four T8 Torx screws underneath for good access to the board. The matrix is nine gold pads in
+right behind it. Undo the four T6 Torx screws underneath for good access to the board. The matrix is nine gold pads in
 three rows of three, in a printed box between two large gold screw holes.
 
 **Which way up matters.** Held upside down, the matrix looks the same and the 12 V pad is on the other side. Hold the

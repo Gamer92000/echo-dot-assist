@@ -176,31 +176,33 @@ static void aw(void)
     clock_gettime(CLOCK_MONOTONIC, &b);
     check((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 < 100, "the settings do not wait for a fade");
 
-    /* timers: over the text, 1:05 = 3+1+1+1+3+1+3 = 13 columns from column 4 */
+    /* stock's font where the text fits in it: 21\u00b0C = 4+1+3+1+2+1+4 = 16 columns from column 2 */
+    display_show("21\u00b0C", 60, e, sizeof e);
+    want("  ####   # ##  ##", "     #   # ## #  #", "  ####   #    #", "  #      #    #  #", "  ####   #     ##");
+    check(until(pic, 3000) && !dot(0, 21), "21\u00b0C alone: stock's wide digits, no timer's dot");
+
+    /* timers, as stock: over the text, minutes and seconds about the colon in the middle, the dot at the top right */
     pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
-    want("", "", "", "", ""); usleep(1200000);
+    usleep(1200000); check(pic() && !dot(0, 21), "timers switched off: the text, no dot");
     display_timers(1);
-    want("     #    ### ###", "     #  # # # #", "     #    # # ###", "     #  # # #   #", "     #    ### ###");
-    check(until(pic, 1500), "a running timer counts: 1:05");
-    /* counted off by the timer's own seconds: 1:04, 1:03 each a second long, whatever the wall clock's */
+    want(" ####   #   #### ####", " #  #   # # #  # #", " #  #   #   #  # ####", " #  #   # # #  #    #", " ####   #   #### ####");
+    check(until(pic, 1500) && dot(0, 21) == 1 && !dot(4, 21), "a running timer counts: 01:05, its dot lit");
+    /* counted off by the timer's own seconds: 01:04, 01:03 each a second long, whatever the wall clock's */
     pthread_mutex_lock(&core_lock); ends = ms() + 64500; pthread_mutex_unlock(&core_lock);
-    want("     #    ### # #", "     #  # # # # #", "     #    # # ###", "     #  # # #   #", "     #    ###   #");
-    long long from = until(pic, 2500) ? ms() : 0; want("     #    ### ###", "     #  # # #   #", "     #    # # ###", "     #  # # #   #", "     #    ### ###");
+    want(" ####   #   #### #  #", " #  #   # # #  # #  #", " #  #   #   #  # ####", " #  #   # # #  #    #", " ####   #   ####    #");
+    long long from = until(pic, 2500) ? ms() : 0;
+    want(" ####   #   #### ####", " #  #   # # #  #    #", " #  #   #   #  # ####", " #  #   # # #  #    #", " ####   #   #### ####");
     int ok = from && until(pic, 1500); long long took = ms() - from;
     check(ok && llabs(ends - ms() - 63000) < 300 && took > 700 && took < 1300, "each second when the timer's own begins (%lld ms)", took);
-    pthread_mutex_lock(&core_lock); ends = 0; left = 5025000; pthread_mutex_unlock(&core_lock);       /* 1:23:45 */
-    want("    #  #   ### ###", "    #  #     #   #", "    #  ### ### ###", "    #  # # #     #", "    #  # # ### ###");
-    check(until(pic, 2500), "an hour and more: 1h23");
-    pthread_mutex_lock(&core_lock); left = 45296000; pthread_mutex_unlock(&core_lock);                 /* 12:34:56 */
-    want("  #  ### #   ### # #", "  #    # #     # # #", "  #  ### ### ### ###", "  #  #   # #   #   #", "  #  ### # # ###   #");
-    check(until(pic, 2500), "ten hours and more: 12h34, whole");
-    pthread_mutex_lock(&core_lock); left = 360300000; pthread_mutex_unlock(&core_lock);                /* 100:05:00 */
-    want("### ### #   ### ###", "# # # # #   #   # #", "### ### ### ### ###", "  #   # # #   #   #", "### ### # # ### ###");
-    for (int r = 0; r < 5; r++) { char l[23]; snprintf(l, sizeof l, " %.21s", want_pic[r]); memcpy(want_pic[r], l, 21); }
-    check(until(pic, 2500), "past what fits: 99h59");
+    pthread_mutex_lock(&core_lock); ends = 0; left = 3599999; pthread_mutex_unlock(&core_lock);
+    want("#### ####   #### ####", "#    #  # # #    #  #", "#### ####   #### ####", "   #    # #    #    #", "####    #   ####    #");
+    check(until(pic, 2500), "just under an hour: 59:59");
+    pthread_mutex_lock(&core_lock); left = 3600000; pthread_mutex_unlock(&core_lock);
+    want("  ####   # ##  ##", "     #   # ## #  #", "  ####   #    #", "  #      #    #  #", "  ####   #     ##");
+    check(until(pic, 3000) && dot(0, 21) == 1, "an hour and more: what showed before, and the dot");
     pthread_mutex_lock(&core_lock); running = 0; ringing = 1; pthread_mutex_unlock(&core_lock);
-    want("    ###   ### ###", "    # # # # # # #", "    # #   # # # #", "    # # # # # # #", "    ###   ### ###");
-    check(until(pic, 8000) && until(dark, 8000) && until(pic, 8000), "a ringing one blinks 0:00");
+    want("#### ####   #### ####", "#  # #  # # #  # #  #", "#  # #  #   #  # #  #", "#  # #  # # #  # #  #", "#### ####   #### ####");
+    check(until(pic, 8000) && until(dark, 8000) && until(pic, 8000), "a ringing one blinks 00:00");
     pthread_mutex_lock(&core_lock); ringing = 0; pthread_mutex_unlock(&core_lock);
     check(!unlocked, "the timers are only read with the core's lock held");
 
@@ -226,7 +228,7 @@ static void later(void)
     display_auto(0); display_timers(0); display_start(); display_show("8", 60, e, sizeof e);
     usleep(1500000);
     unlink(b); unlink(g); put(b, "77\n"); put(g, "\n");
-    want("         ###", "         # #", "         ###", "         # #", "         ###");
+    want("        ####", "        #  #", "        ####", "        #  #", "        ####");
     bright_want = 133; check(until(pic, 3000) && until(bright, 1000), "writes that failed are tried again");
 }
 static void nofile(void) { check(!display_present(), "a chip's file missing: no display of ours"); display_start(); }
@@ -235,30 +237,53 @@ static void notable(void)
 {
     led = "aw21036"; value = 111; char e[80];
     display_auto(0); display_timers(0); display_start(); display_show("8", 60, e, sizeof e);
-    want("         ###", "         # #", "         ###", "         # #", "         ###");
+    want("        ####", "        #  #", "        ####", "        #  #", "        ####");
     bright_want = 255; check(until(pic, 3000) && until(bright, 500), "no table: 111 a dot, brightness the plain scale");
 }
-/* the time as the face draws it, in a zone and out of another */
+/* the time as the face draws it, in a zone and out of another.  Read back by the digits' own table, two spellings of
+ * the font (here from stock's LEDSegmentConfig.json: column * 5 + row of each lit dot) */
+static int face_is(int h, int m, int lead)
+{
+    static const char *const seg[10] = { "0,1,2,3,4,5,9,10,14,15,16,17,18,19", "10,11,12,13,14", "0,2,3,4,5,7,9,10,12,14,15,16,17,19",
+        "0,2,4,5,7,9,10,12,14,15,16,17,18,19", "0,1,2,7,12,15,16,17,18,19", "0,1,2,4,5,7,9,10,12,14,15,17,18,19", "0,1,2,3,4,7,9,12,14,17,18,19",
+        "0,5,10,15,16,17,18,19", "0,1,2,3,4,5,7,9,10,12,14,15,16,17,18,19", "0,1,2,5,7,10,12,15,16,17,18,19" };
+    int d[4] = { h >= 10 || lead ? h / 10 : -1, h % 10, m / 10, m % 10 }, x[4];
+    #define WIDE(n) ((n) == 1 ? 3 : 4)
+    x[1] = 9 - WIDE(d[1]); x[0] = d[0] < 0 ? 0 : x[1] - 1 - WIDE(d[0]); x[2] = 12; x[3] = 13 + WIDE(d[2]);
+    for (int r = 0; r < 5; r++) memset(want_pic[r], ' ', 21);
+    want_pic[1][10] = want_pic[3][10] = '#';
+    for (int i = 0; i < 4; i++) for (const char *p = d[i] < 0 ? "" : seg[d[i]]; *p; p += strspn(p, ",")) { int n = (int)strtol(p, (char **)&p, 10); want_pic[n % 5][x[i] + n / 5] = '#'; }
+    return pic();
+}
+static int twelve;
+static int face_now(void)
+{
+    time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
+    return twelve ? face_is(tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min, 0) : face_is(tm.tm_hour, tm.tm_min, 1);
+}
+/* TZ to the zone in which it is H o'clock now */
+static void hour(int h)
+{
+    time_t t = time(NULL); struct tm u; gmtime_r(&t, &u); char z[20];
+    snprintf(z, sizeof z, "AAA%d", (u.tm_hour - h + 36) % 24 - 12); setenv("TZ", z, 1); tzset();
+}
 static void clockface(void)
 {
-    led = "aw21036"; value = 0xa2; setenv("TZ", "UTC0", 1); tzset();
-    display_auto(0); display_timers(0); display_12h(1); display_start();
-    check(until(whole, 2000), "drawn"); usleep(1000000);
-    time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-    if (tm.tm_sec > 55) { sleep(6); t = time(NULL); localtime_r(&t, &tm); }
-    check(dot(0, 21) == (tm.tm_hour >= 12) && dot(4, 21) == (tm.tm_hour < 12), "12-hour face: the upper dot PM, the lower AM");
-    check(dot(1, 8) == 1 && dot(3, 8) == 1 && !dot(2, 8), "the colon in the middle block's second column");
-    /* nobody set the clock: dashes, no hour's half; the time as soon as it is set */
-    synced = 0; want("", "        #", "### ###   ### ###", "        #", "");
+    led = "aw21036"; value = 0xa2; hour(8);
+    display_auto(0); display_timers(1); display_start();
+    check(until(face_now, 3000) && !dot(0, 21) && !dot(4, 21), "24-hour face: 08 with its 0, no dot at the right");
+    /* a zone that arrives while it runs (on an Echo bionic's tzset reads root's property; here TZ) */
+    hour(21); check(until(face_now, 3000), "a time zone that arrives later: taken without a restart");
+    twelve = 1; display_12h(1); check(until(face_now, 3000) && !dot(0, 21) && !dot(4, 21), "12-hour face: 9, no 0, no dot");
+    hour(0); check(until(face_now, 3000), "12-hour face: 12 at midnight");
+    pthread_mutex_lock(&core_lock); running = 1; left = 7200000; pthread_mutex_unlock(&core_lock);
+    check(until(face_now, 1000) && (usleep(1500000), face_now()) && dot(0, 21) == 1 && !dot(4, 21), "a timer of two hours: the time, and the dot");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    /* nobody set the clock: dashes; the time as soon as it is set */
+    synced = 0; want("", "          #", "#### ####   #### ####", "          #", "");
     check(until(pic, 2500) && !dot(0, 21) && !dot(4, 21), "the clock not set yet: dashes, no time");
     zoned = 0; synced = 1; usleep(2200000); check(pic(), "the clock set, no zone yet: dashes still");
-    zoned = 1; for (int i = 0; i < 250 && dot(0, 21) + dot(4, 21) != 1; i++) usleep(10000);
-    check(dot(0, 21) + dot(4, 21) == 1 && !pic(), "both set: the time");
-    /* a zone that arrives while it runs (on an Echo bionic's tzset reads root's property; here TZ) */
-    setenv("TZ", "AAA12", 1);                       /* half a day off UTC, where the test starts */
-    struct tm u; gmtime_r(&t, &u); int want_pm = u.tm_hour < 12;
-    for (int i = 0; i < 300 && dot(want_pm ? 0 : 4, 21) != 1; i++) usleep(10000);
-    check(dot(want_pm ? 0 : 4, 21) == 1 && !dot(want_pm ? 4 : 0, 21), "a time zone that arrives later: taken without a restart");
+    zoned = 1; check(until(face_now, 3000), "both set: the time");
 }
 
 int main(void)

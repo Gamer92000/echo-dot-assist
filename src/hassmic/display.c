@@ -14,7 +14,7 @@
  *              starts below it (its channels 0..3) and ends on the two dots far right of the minutes (at the top
  *              row's and the bottom row's height), its channels 34 and 35.  The left chip's channel 0 is wired to
  *              nothing (lit alone, nothing shows).  The wiring was first read half a turn around (2026-12-07): the
- *              0, 1, 2, 5 and 8 of the font are half-turn symmetric, and they hid that a whole evening -- remeasured
+ *              0, 1, 2, 5 and 8 of that day's font are half-turn symmetric, and they hid that a whole evening -- remeasured
  *              row by row and a column a second across all 22, upright from the top left, 2026-12-08.
  *   the scale  a write comes back 0.9 of itself (255 as 0xe6, 10 as 9): the driver scales what it takes.
  *   the latch  writing brightness re-latches a chip: the level is written only when it changes, a frame only when its
@@ -26,17 +26,21 @@
  * table's steps are; and no cover gets the full 255 in a frame (111 to 200 at the top step), so neither does it here.
  * Stock also lowers the top step while the Echo is hot (its thermal states: 119, 110 of 132); that is not done here.
  *
- * What the display shows, in order of precedence: a ringing timer's blinking 0:00 (by the second's parity), a running
- * timer's countdown (both the "clock_timers" setting's, on by default: "5:23" under an hour, "1h23" from one on), the
- * text of a "clock_show" while its hold lasts, and the face:
+ * What the display shows, in order of precedence: a ringing timer's blinking 00:00 (by the second's parity), the
+ * countdown of the timer that ends first, once less than an hour of it is left (both the "clock_timers" setting's, on by
+ * default), the text of a "clock_show" while its hold lasts, and the face:
  * the time, or -- the "clock_face" setting's temperature mode -- the time and the last text shown taking turns, five
  * seconds each (ROTATE_S), so the clock and the weather alternate; the time alone until one arrives (an automation
  * sends the temperature as it changes; the action's hold 0: kept for this face until another show, not shown with the other).
- * The time, as stock draws it: the hour's tens and ones in the left block (a "1" a single column mid-slot: four digits
- * fit), the colon alone in the middle block's second column, the minute's tens beside it and its ones in the right
- * block, the minute's ones centered in its slot like the hour's.  Shown text -- a temperature with its unit, a
- * weather icon's name, both -- is one line of tokens drawn across all 21 columns of the three blocks, centered, a
- * digit's slot three columns wide whatever its glyph.
+ *
+ * The time and the countdown are stock's (displayd, read out of the firmware 2026-12-27: updateFrameWithTime,
+ * updateCurrentFrameLocked, the alert scheduler's 3599999 ms): its font, four dots wide; the colon in the middle column
+ * and the digits outward from it, a column apart, so "12:34" fills 20 of the 21 columns; the hour's tens 0 written in the 24-hour clock and
+ * left away in the 12-hour one.  A timer's countdown is minutes and seconds, two digits each, never hours: until
+ * less than an hour is left the time stays.  The upper of the two dots at the far right is lit while any timer runs
+ * (DisplayConfig.json's TimerIndicator); the lower is stock's for alarms, which are Home Assistant's here: never lit.
+ * Shown text -- a temperature with its unit, a weather icon's name, both -- is one line of tokens drawn across all 21
+ * columns, centered, in stock's font where it fits, else in a narrower one of three columns a digit.
  *
  * The level is the room's when the "clock_auto_brightness" setting is on (on by default; display_auto_level below), never
  * under the "clock_darkest" setting's, else the
@@ -85,7 +89,7 @@
 /* cell[block][row][col] = chip * 36 + the channel that lights the dot, -1 none.  block 0..2 = left, middle, right as
  * the clock stands upright; row 1..5 top->bottom, col 1..7 left->right.  The right block's col 1: its top dot is the
  * seam, the middle chip's channel 35 (the chips hand the grid over there, mid-column).  Col 8 of the right block: the
- * two dots far right of the minutes, the upper the 12-hour face's PM, the lower its AM. */
+ * two dots far right of the minutes, the upper stock's for timers, the lower its for alarms. */
 static int cell[3][6][9];
 
 static void map_build(void)
@@ -105,7 +109,7 @@ static void map_build(void)
             cell[2][r][c] = 4 + 5 * (c - 2) + r - 1;    /* the right chip: channels 4..33 */
     }
     cell[2][1][8] = 34;                                /* the two dots far right of the minutes: */
-    cell[2][5][8] = 35;                                /* the upper PM, the lower AM */
+    cell[2][5][8] = 35;                                /* the upper timers', the lower alarms' */
 }
 
 /* ---------------------------------------------------------------- the font, the icons, the face */
@@ -113,8 +117,10 @@ static void map_build(void)
 static int twelve_state;                           /* "clock_12h", off by default; under the lock below */
 
 /* Five rows of '#' (a lit dot) and '.', one flat string a glyph (adjacent literals joined; the row walked as row * w).
- * "1" is the single column stock draws too: four digits fit the hour.  The degree sign is a raised dot, one column,
- * beside a digit it reads as "21°"; '.' a single dot at the bottom, so "0.5°" works at one row of height. */
+ * F the narrow font, for text that does not fit in stock's: its "1" is a single column, mid-slot; the degree sign a
+ * raised dot, one column, beside a digit it reads as "21°"; '.' a single dot at the bottom, so "0.5°" works at one row
+ * of height.  W stock's, character for character (/system/etc/LEDSegmentConfig.json), the "1" three columns with its
+ * stroke in the last. */
 static const char *const F[] = {
     "###" "#.#" "#.#" "#.#" "###",                                    /* 0 */
     "#"   "#"   "#"   "#"   "#",                                      /* 1 */
@@ -126,15 +132,31 @@ static const char *const F[] = {
     "###" "..#" "..#" "..#" "..#",                                    /* 7 */
     "###" "#.#" "###" "#.#" "###",                                    /* 8 */
     "###" "#.#" "###" "..#" "###",                                    /* 9 */
-    "."   "#"   "."   "#"   ".",                                      /* : */
     "..." "..." "###" "..." "...",                                    /* - */
     "."   "."   "."   "."   "#",                                      /* . */
     "#"   "."   "."   "."   ".",                                      /* °: a raised dot, one column (UTF-8 c2 b0) */
     "###" "#.." "#.." "#.." "###",                                    /* C */
     "###" "#.." "##." "#.." "#..",                                    /* F */
-    "#.." "#.." "###" "#.#" "#.#",                                    /* h: the countdown's hours */
 };
-enum { F_ONES = 1, F_COLON = 10, F_MINUS, F_DOT, F_DEG, F_C, F_F, F_H };
+static const char *const W[] = {
+    "####" "#..#" "#..#" "#..#" "####",                               /* 0 */
+    "..#"  "..#"  "..#"  "..#"  "..#",                                /* 1 */
+    "####" "...#" "####" "#..." "####",                               /* 2 */
+    "####" "...#" "####" "...#" "####",                               /* 3 */
+    "#..#" "#..#" "####" "...#" "...#",                               /* 4 */
+    "####" "#..." "####" "...#" "####",                               /* 5 */
+    "#..." "#..." "####" "#..#" "####",                               /* 6 */
+    "####" "...#" "...#" "...#" "...#",                               /* 7 */
+    "####" "#..#" "####" "#..#" "####",                               /* 8 */
+    "####" "#..#" "####" "...#" "...#",                               /* 9 */
+    "..."  "..."  "###"  "..."  "...",                                /* - */
+    "."    "."    "."    "."    "#",                                  /* . */
+    "##"   "##"   ".."   ".."   "..",                                 /* ° */
+    ".##." "#..#" "#..." "#..#" ".##.",                               /* C */
+    "####" "#..." "###." "#..." "#...",                               /* F */
+};
+enum { F_MINUS = 10, F_DOT, F_DEG, F_C, F_F };
+static const char COLON[] = "." "#" "." "#" ".", DASH[] = "...." "...." "####" "...." "....";
 
 /* The weather icons, the same flat five rows (a '#' a lit dot), one line of text apiece: a disc-and-rays sun, a
  * two-bump cloud, and the cloud with what falls or lies under it -- dashes slanting for rain, a zigzag for a storm,
@@ -152,46 +174,51 @@ static const struct icon icons[] = {
 };
 enum { I_SUN, I_CLOUD, I_PARTLY, I_RAIN, I_STORM, I_SNOW, I_FOG };
 
-/* One glyph into the dots, at block col0 (1..5, a 3-wide slot).  A_CENTER: a narrow glyph mid-slot (the hour's ones,
- * between the tens digit and the colon); A_RIGHT: at the slot's right edge (the tens digits, hugging what follows);
- * A_LEFT: at its left (the minute's ones, the colon -- hugging the block before it). */
-enum { A_LEFT, A_CENTER, A_RIGHT };
-static void glyph(int block, int col0, int f, int align, unsigned char dots[3][36])
+/* The 21 columns of the three blocks as one canvas, row 0..4 top->bottom, column block * 7 + col - 1; canvas_dots()
+ * walks it into the dots: the blocks' own columns, never the pair at the far right.  The thread's, under the lock */
+static unsigned char canvas[5][21];
+
+static int pat_width(const char *pat) { return (int)strlen(pat) / 5; }
+
+static void draw(int x0, const char *pat)
 {
-    int w = (int)strlen(F[f]) / 5;
-    int x0 = col0 + (align == A_RIGHT ? 3 - w : align == A_CENTER ? (3 - w) / 2 : 0);
-    for (int r = 0; r < 5; r++)
-        for (int c = 0; c < w; c++) {
-            if (F[f][r * w + c] != '#') continue;
-            int v = cell[block][r + 1][x0 + c];
-            if (v >= 0) dots[v / 36][v % 36] = LIT;
-        }
+    int w = pat_width(pat);
+    for (int r = 0; r < 5; r++) for (int c = 0; c < w; c++)
+        if (pat[r * w + c] == '#' && x0 + c >= 0 && x0 + c < 21) canvas[r][x0 + c] = 1;
 }
 
-/* The minute's dots: hour tens 1..3 and ones 5..7 in the left block, the colon at the middle's second column,
- * minute tens 4..6 in the middle, ones 1..3 in the right block (their first column carries the seam's own dot, the
- * middle chip's) -- the gaps one column, save that a narrow "1" mid-slot leaves two, as the hour's does.  A
- * single-digit hour leaves its tens away.  TM NULL: no time known (time_known), dashes in the digits' places (an
- * owner's clock Dot showed a wrong time after each restart until Home Assistant's came; dark would look broken) */
-static void face(struct tm *tm, unsigned char dots[3][36])
+static void canvas_dots(unsigned char dots[3][36])
 {
     memset(dots, 0, 3 * 36);
-    if (!tm) {
-        glyph(0, 1, F_MINUS, A_RIGHT, dots); glyph(0, 5, F_MINUS, A_CENTER, dots); glyph(1, 2, F_COLON, A_LEFT, dots);
-        glyph(1, 4, F_MINUS, A_RIGHT, dots); glyph(2, 1, F_MINUS, A_CENTER, dots);
-        return;
+    for (int r = 0; r < 5; r++) for (int gc = 0; gc < 21; gc++) {
+        int v = canvas[r][gc] ? cell[gc / 7][r + 1][gc % 7 + 1] : -1;
+        if (v >= 0) dots[v / 36][v % 36] = LIT;
     }
-    int h = tm->tm_hour;
-    if (twelve_state) {                              /* the twelve-hour clock: 12 at noon and midnight, and the */
-        h = h % 12 ? h % 12 : 12;                   /* pair far right of the minutes says which: the upper dot */
-        int v = tm->tm_hour >= 12 ? cell[2][1][8] : cell[2][5][8];
-        if (v >= 0) dots[v / 36][v % 36] = LIT;     /* PM, the lower AM, one lit at a time */
-    }
-    if (h >= 10) glyph(0, 1, h / 10, A_RIGHT, dots);
-    glyph(0, 5, h % 10, A_CENTER, dots);
-    glyph(1, 2, F_COLON, A_LEFT, dots);              /* the colon one column in: every gap a column wide */
-    glyph(1, 4, tm->tm_min / 10, A_RIGHT, dots);
-    glyph(2, 1, tm->tm_min % 10, A_CENTER, dots);      /* a narrow "1" mid-slot here too, like the hour's */
+}
+
+/* Two numbers about the colon, as stock places them: the colon in the middle column, each digit a column from its
+ * neighbour on the colon's side (the "1", a column narrower, moves what is outside it in by one).  LEFT -1: dashes.  LEAD: a
+ * left number under ten with its 0 */
+static void pair_dots(int left, int right, int lead, unsigned char dots[3][36])
+{
+    const char *d[4] = { DASH, DASH, DASH, DASH };
+    int x = 21 / 2;
+    if (left >= 0) { d[0] = left >= 10 || lead ? W[left / 10] : NULL; d[1] = W[left % 10]; d[2] = W[right / 10]; d[3] = W[right % 10]; }
+    memset(canvas, 0, sizeof canvas);
+    draw(x, COLON);
+    draw(x + 2, d[2]); draw(x + 2 + pat_width(d[2]) + 1, d[3]);
+    x -= 1 + pat_width(d[1]); draw(x, d[1]);
+    if (d[0]) draw(x - 1 - pat_width(d[0]), d[0]);
+    canvas_dots(dots);
+}
+
+/* The time.  TM NULL: no time known (time_known), dashes in the digits' places (an owner's clock Dot showed a wrong time
+ * after each restart until Home Assistant's came; dark would look broken) */
+static void face(struct tm *tm, unsigned char dots[3][36])
+{
+    if (!tm) pair_dots(-1, -1, 0, dots);
+    else if (twelve_state) pair_dots(tm->tm_hour % 12 ? tm->tm_hour % 12 : 12, tm->tm_min, 0, dots);     /* 12 at noon and midnight */
+    else pair_dots(tm->tm_hour, tm->tm_min, 1, dots);
 }
 
 /* ---------------------------------------------------------------- shown text: tokens, the canvas */
@@ -199,22 +226,31 @@ static void face(struct tm *tm, unsigned char dots[3][36])
 /* A shown line's piece: a font glyph or an icon.  is_icon picks idx's table. */
 struct tok { unsigned char is_icon, idx; };
 
-static int tok_width(const struct tok *t)
+static const char *tok_pat(const struct tok *t, int wide)
 {
-    return t->is_icon ? icons[t->idx].w : (int)strlen(F[t->idx]) / 5;
+    return t->is_icon ? icons[t->idx].pat : wide ? W[t->idx] : F[t->idx];
 }
 
-/* What a token takes of the line: a digit three columns whatever its glyph -- a "1" mid-slot, as the face's digits
- * (a narrow one shrinking the line made the countdown jump when it arrived); the rest their own width */
-static int tok_slot(const struct tok *t)
+static int tok_width(const struct tok *t, int wide) { return t->is_icon ? icons[t->idx].w : pat_width(tok_pat(t, wide)); }
+
+/* What a token takes of the line: its width, but a narrow digit three columns whatever its glyph -- a "1" mid-slot */
+static int tok_slot(const struct tok *t, int wide)
 {
-    return !t->is_icon && t->idx <= 9 ? 3 : tok_width(t);
+    return !t->is_icon && t->idx <= 9 && !wide ? 3 : tok_width(t, wide);
+}
+
+/* the line's: one empty column between two tokens */
+static int line_width(const struct tok *t, int n, int wide)
+{
+    int w = n - 1;
+    for (int i = 0; i < n; i++) w += tok_slot(&t[i], wide);
+    return w;
 }
 
 /* Text into tokens: digits, '-', '.', 'C'/'F', the degree (UTF-8 c2 b0) and the icons by name (any case).  An icon's
  * name wins over a unit letter where both could start ("cloud" over "c"), a letter that names no icon is a unit only
  * alone.  -1 and ERR when a run of spaces is all there is, something is not of these, or the line would not fit:
- * tokens one empty column apart, a digit's slot three wide, 21 columns the canvas has. */
+ * tokens one empty column apart in the narrow font, 21 columns the canvas has. */
 static int parse_text(const char *text, struct tok *out, int max, char *err, size_t cap)
 {
     const char *p = text;
@@ -240,57 +276,31 @@ static int parse_text(const char *text, struct tok *out, int max, char *err, siz
         out[n++] = t;
     }
     if (!n) { snprintf(err, cap, "nothing to show"); return -1; }
-    int w = 0;
-    for (int i = 0; i < n; i++) w += tok_slot(&out[i]) + (i ? 1 : 0);
+    int w = line_width(out, n, 0);
     if (w > 21) { snprintf(err, cap, "too wide: %d dots where 21 fit", w); return -1; }
     return n;
 }
 
-/* The 21 columns of the three blocks as one canvas, row 0..4 top->bottom, column block * 7 + col - 1.  What is drawn
- * here walks into the dots at the end of compose_tokens(): the blocks' own columns, never the pair at the far right. */
-static unsigned char canvas[5][21];
-
 static void compose_tokens(const struct tok *t, int n, unsigned char dots[3][36])
 {
-    int w = 0, x;
+    int wide = line_width(t, n, 1) <= 21, x = (21 - line_width(t, n, wide)) / 2;      /* (parse_text: the narrow one fits) */
     memset(canvas, 0, sizeof canvas);
-    for (int i = 0; i < n; i++) w += tok_slot(&t[i]) + (i ? 1 : 0);
-    x = (21 - w) / 2;
-    if (x < 0) x = 0;                                   /* parse_text keeps this away, the countdown is 19 at most */
     for (int i = 0; i < n; i++) {
-        const char *pat = t[i].is_icon ? icons[t[i].idx].pat : F[t[i].idx];
-        int tw = tok_width(&t[i]);
-        int x0 = x + (tok_slot(&t[i]) - tw) / 2;        /* the glyph mid-slot: what a digit's narrow "1" leaves, */
-        for (int r = 0; r < 5; r++)                     /* the face's digits' own placing */
-            for (int c = 0; c < tw && x0 + c < 21; c++)
-                if (pat[r * tw + c] == '#' && x0 + c >= 0) canvas[r][x0 + c] = 1;
-        x += tok_slot(&t[i]) + 1;
+        int slot = tok_slot(&t[i], wide);
+        draw(x + (slot - tok_width(&t[i], wide)) / 2, tok_pat(&t[i], wide));
+        x += slot + 1;
     }
-    memset(dots, 0, 3 * 36);
-    for (int r = 0; r < 5; r++)
-        for (int gc = 0; gc < 21; gc++) {
-            if (!canvas[r][gc]) continue;
-            int v = cell[gc / 7][r + 1][gc % 7 + 1];
-            if (v >= 0) dots[v / 36][v % 36] = LIT;
-        }
+    canvas_dots(dots);
 }
 
-/* A countdown: "5:23" under an hour (the minutes unpadded, the seconds two), "1h23" from an hour on (the minutes two):
- * "1:23:45" needs 23 columns of the 21, and "1:23" would read as a minute.  Left rounded up to the second: what is left
- * reads as a whole one until it is gone.  Every number is split into digits of the font: a token is a glyph's index,
- * never a number of its own.  Two digits of hours are the room there is: 100 and more stand at 99h59. */
-static int countdown_tokens(long long left_ms, struct tok *t)
+/* What is left of a timer, "05:23", rounded up to the second: it reads as a whole one until it is gone.  Under an hour
+ * (TIMER_SHOWN_MS, stock's); the first second of it is 59:59 */
+#define TIMER_SHOWN_MS 3600000
+static void countdown(long long left_ms, unsigned char dots[3][36])
 {
-    long long s = (left_ms + 999) / 1000;
-    int n = 0, hours = s >= 3600;
-    long long big = hours ? s / 3600 : s / 60; int small = (int)(hours ? s / 60 % 60 : s % 60);
-    if (big > 99) { big = 99; small = 59; }
-    if (big >= 10) t[n++] = (struct tok){ 0, (unsigned char)(big / 10) };
-    t[n++] = (struct tok){ 0, (unsigned char)(big % 10) };
-    t[n++] = (struct tok){ 0, hours ? F_H : F_COLON };
-    t[n++] = (struct tok){ 0, (unsigned char)(small / 10) };
-    t[n++] = (struct tok){ 0, (unsigned char)(small % 10) };
-    return n;
+    int s = left_ms > 0 ? (int)((left_ms + 999) / 1000) : 0;
+    if (s > 3599) s = 3599;
+    pair_dots(s / 60, s % 60, 1, dots);
 }
 
 /* ---------------------------------------------------------------- the chips */
@@ -656,31 +666,29 @@ static struct timers timers_now(void)
 }
 
 /* What the dots should be now, by precedence; under the lock.  The "clock_timers" setting holds off the ringing
- * blink too, as the Shows' "Timers on screen" does (screen.h): one setting for every timer on the display.
- * Returns the picture's kind: 1 the countdown or the blink -- frames that change every second and land at once,
+ * blink and the timers' dot too, as the Shows' "Timers on screen" does (screen.h): one setting for every timer on the
+ * display.  Returns the picture's kind: 1 the countdown or the blink -- frames that change every second and land at once,
  * so a run of them never fades; 0 the face and the shown text, whose changes dissolve (fade_all). */
 static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned char dots[3][36])
 {
-    struct tok t[MAXTOK];
-    int n;
+    int kind = 0;
     if (timers_state && tr->ringing) {
         if (now & 1) { memset(dots, 0, 3 * 36); return 1; }  /* the blink's dark half */
-        n = countdown_tokens(0, t);                          /* "0:00" */
-    } else if (timers_state && tr->running) {
-        n = countdown_tokens(tr->left > 0 ? tr->left : 0, t);
+        countdown(0, dots); kind = 1;
+    } else if (timers_state && tr->running && tr->left < TIMER_SHOWN_MS) {
+        countdown(tr->left, dots); kind = 1;
     } else if (held_n && mono_ms() < hold_until) {
-        compose_tokens(held, held_n, dots); return 0;
+        compose_tokens(held, held_n, dots);
     } else {
         held_n = 0;                                          /* the hold is over */
-        if (mode_state == DISPLAY_TEMPERATURE && kept_n && (now / ROTATE_S) & 1) {
-            compose_tokens(kept, kept_n, dots); return 0;      /* the face takes turns: five seconds the time */
-        }                                                   /* (ROTATE_S), five the last thing shown */
         if (mode_state == DISPLAY_TEMPERATURE && !kept_n
             && !warned_empty) { warned_empty = 1; fprintf(stderr, "clock display: the temperature face has nothing yet, the time stays\n"); }
-        face(tm, dots); return 0;
+        if (mode_state == DISPLAY_TEMPERATURE && kept_n && (now / ROTATE_S) & 1)
+            compose_tokens(kept, kept_n, dots);              /* the face takes turns: five seconds the time */
+        else face(tm, dots);                                 /* (ROTATE_S), five the last thing shown */
     }
-    compose_tokens(t, n, dots);
-    return 1;
+    if (timers_state && (tr->ringing || tr->running)) dots[cell[2][1][8] / 36][cell[2][1][8] % 36] = LIT;
+    return kind;
 }
 
 /* A time to show: the clock set since boot, and a time zone.  Root sets the two in one look every 10 s, but the zone's
