@@ -49,7 +49,9 @@
  *   Limits: someone who can change traffic (not only read it) can change the page itself, as with any plain HTTP
  *   page; and the Echo's public key comes from GET /api/hello unsigned.
  *
- * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts.
+ * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts;
+ * the page's own files are for its own pages only (respond_file).
+ * What /api/hello says without one goes by who asks (hello_for).
  */
 #include "web.h"
 #include "core.h"
@@ -68,6 +70,7 @@
 #include "a2dp.h"
 #include "mww.h"
 #include "plugin.h"
+#include "plugin_net.h"
 #include "plugmsg.h"
 #include "plugin_index.h"
 #include "plugin_fetch.h"
@@ -1202,7 +1205,7 @@ static const char *login_ask(const uint8_t pub[32], const char *label, uint32_t 
 
 /* ---------------------------------------------------------------- HTTP */
 
-struct req { char method[8], path[256], pub[80], ctr[24], mac[48], ticket[24], origin[8]; char *body; size_t blen; };
+struct req { char method[8], path[256], pub[80], ctr[24], mac[48], ticket[24], origin[96]; char *body; size_t blen; };
 
 static int send_all(int fd, const void *p, size_t n)
 {
@@ -1211,16 +1214,27 @@ static int send_all(int fd, const void *p, size_t n)
     return 0;
 }
 
-static void respond(int fd, int code, const char *type, const char *extra, const void *body, size_t len)
+/* who: which pages may read the answer, header lines */
+static void respond_to(int fd, int code, const char *type, const char *who, const char *extra, const void *body, size_t len)
 {
     char h[1024];
     const char *msg = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
                     : code == 404 ? "Not Found" : code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : code == 503 ? "Service Unavailable" : "Error";
-    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n"
-                     "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-HM-Pub, X-HM-Ctr, X-HM-Mac, Content-Type\r\n"
-                     "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n%s\r\n",
-                     code, msg, type, len, extra ? extra : "");
+    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n%s%s\r\n",
+                     code, msg, type, len, who, extra ? extra : "");
     if (send_all(fd, h, (size_t)n) == 0 && len) send_all(fd, body, len);
+}
+/* The API: any page's (another Echo's calls it) */
+static void respond(int fd, int code, const char *type, const char *extra, const void *body, size_t len)
+{
+    respond_to(fd, code, type, "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-HM-Pub, X-HM-Ctr, X-HM-Mac, Content-Type\r\n"
+               "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n", extra, body, len);
+}
+/* The page's own files: this Echo's page only.  They are public and tell the build as well as a version would, which
+ * hello keeps from other pages; without CORS a <script src> would still run them there, the second header stops that */
+static void respond_file(int fd, const struct web_asset *a)
+{
+    respond_to(fd, 200, a->type, "Cross-Origin-Resource-Policy: same-origin\r\n", "Content-Encoding: gzip\r\n", a->data, a->len);
 }
 
 static void respond_json(int fd, int code, const char *json) { respond(fd, code, "application/json", NULL, json, strlen(json)); }
@@ -1313,6 +1327,7 @@ static int read_request(struct conn *c, struct req *r)
         else if (!strcasecmp(line, "X-HM-Ctr")) snprintf(r->ctr, sizeof r->ctr, "%s", v);
         else if (!strcasecmp(line, "X-HM-Ticket")) snprintf(r->ticket, sizeof r->ticket, "%s", v);      /* (a member's GET /api/plugins/revoked) */
         else if (!strcasecmp(line, "X-HM-Mac")) snprintf(r->mac, sizeof r->mac, "%s", v);
+        else if (!strcasecmp(line, "Origin")) snprintf(r->origin, sizeof r->origin, "%s", v);
     }
     /* a piece of an artifact, a microWakeWord model, a light ring design and a sound of one's own are the big bodies:
      * everything else is a few lines */
@@ -1422,20 +1437,39 @@ static int note_save(const char *s, size_t len)
     return e;
 }
 
-/* members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
+/* Whom the answer is for: any web page; the login page, a page at home, a program; the page once logged in (state_json,
+ * which has the members itself).
+ * members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
  * port: the page's own, which it calls the other Echos on; the URL it was opened at may be a reverse proxy's (80, 443) */
-static size_t hello_json(char *o, size_t cap, int members)
+enum { HELLO_ANY, HELLO_HOME, HELLO_IN };
+static size_t hello_json(char *o, size_t cap, int whom)
 {
     char p[65], name[160], node[160], nt[NOTE_MAX * 2 + 8]; size_t n;    /* no control characters in it: 2 bytes a byte at most */
     hex(p, pk, 32); jesc(name, sizeof name, core_name); jesc(node, sizeof node, core_node_name());
     pthread_mutex_lock(&note_lk); jesc(nt, sizeof nt, note); pthread_mutex_unlock(&note_lk);
-    n = (size_t)snprintf(o, cap, "{\"name\":\"%s\",\"node\":\"%s\",\"note\":\"%s\",\"model\":\"%s\",\"codename\":\"%s\",\"version\":\"%s\",\"pub\":\"%s\",\"start\":\"%s\",\"port\":%d",
-                         name, node, nt, board.model, board.codename, VERSION, p, start_id, core_web_port);
+    n = (size_t)snprintf(o, cap, "{\"name\":\"%s\",\"node\":\"%s\",\"pub\":\"%s\",\"start\":\"%s\",\"port\":%d", name, node, p, start_id, core_web_port);
+    if (whom != HELLO_ANY && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"note\":\"%s\",\"model\":\"%s\",\"codename\":\"%s\"", nt, board.model, board.codename);
+    if (whom == HELLO_IN && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"version\":\"%s\"", VERSION);
     /* no action button (board.action_combo): the page names what stands in for it */
     if (board.action_combo && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"action\":\"volume_keys\"");
-    if (members && n < cap) { n += (size_t)snprintf(o + n, cap - n, ",\"members\":"); if (n < cap) n += arb_members_json(o + n, cap - n); }
+    if (whom == HELLO_HOME && n < cap) { n += (size_t)snprintf(o + n, cap - n, ",\"members\":"); if (n < cap) n += arb_members_json(o + n, cap - n); }
     if (n < cap) n += (size_t)snprintf(o + n, cap - n, "}");
     return n < cap ? n : cap - 1;
+}
+
+/* /api/hello, unsigned.  A browser names the page that asks (Origin) unless it is this Echo's own.  Another Echo's is
+ * at a private address or a .local name, which no web site has; behind a proxy or another name it cannot be told from
+ * a web site, and gets what a login takes.  Not kept out: a web site whose own name is made to lead to the Echo's
+ * address (DNS rebinding).  To the browser that is the Echo's own page, no Origin; only Host would tell, and that is as
+ * foreign on a login page behind a proxy, which needs the note and the members */
+static int hello_for(const struct req *r)
+{
+    char h[sizeof r->origin]; struct in_addr a; size_t n;
+    if (!r->origin[0]) return HELLO_HOME;
+    if (strlen(r->origin) == sizeof r->origin - 1 || strncmp(r->origin, "http://", 7)) return HELLO_ANY;    /* (cut short: its end is not known) */
+    snprintf(h, sizeof h, "%s", r->origin + 7); h[strcspn(h, ":")] = 0; n = strlen(h);
+    if (inet_pton(AF_INET, h, &a) == 1) return pnet_local(a.s_addr) || ntohl(a.s_addr) >> 24 == 127 ? HELLO_HOME : HELLO_ANY;
+    return !strcmp(h, "localhost") || (n > 6 && !strcasecmp(h + n - 6, ".local")) ? HELLO_HOME : HELLO_ANY;
 }
 
 /* root's kiosk_tick keeps this file while the Kiosk Satellite app is installed: the daemon's user cannot read packages.list */
@@ -1488,7 +1522,7 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     int whisper_refused = davs_refused("whisper");          /* davs.c's lock, never under core_lock */
     if (!o) { respond_json(fd, 503, "{}"); return; }
     n = app(o, n, cap, "{\"device\":");
-    n += hello_json(o + n, cap - n, 0);
+    n += hello_json(o + n, cap - n, HELLO_IN);
     pthread_mutex_lock(&core_lock);
     /* volume: the main one, for the page's Volume card to say what each kind of audio plays at now */
     /* log_left: seconds until the log's detail goes off again (settings.c, issue #363), -1 none on, -2 once the clock is set */
@@ -4095,11 +4129,11 @@ static void handle(struct conn *c)
     else if (!strcmp(r.method, "GET") && strncmp(r.path, "/api/", 5)) {
         int found = 0;
         for (int i = 0; i < web_nassets; i++) if (!strcmp(web_assets[i].path, r.path)) {
-            respond(fd, 200, web_assets[i].type, "Content-Encoding: gzip\r\n", web_assets[i].data, web_assets[i].len); found = 1; break;
+            respond_file(fd, &web_assets[i]); found = 1; break;
         }
         if (!found) respond_json(fd, 404, "{\"error\":\"not found\"}");
     }
-    else if (!strcmp(r.path, "/api/hello")) { char o[HELLO_MAX]; hello_json(o, sizeof o, 1); respond_json(fd, 200, o); }
+    else if (!strcmp(r.path, "/api/hello")) { char o[HELLO_MAX]; hello_json(o, sizeof o, hello_for(&r)); respond_json(fd, 200, o); }
     else if (!strncmp(r.path, "/api/vouch/", 11) && !strcmp(r.method, "POST")) vouch_api(fd, &r);
     else if (!strcmp(r.path, "/api/login") && !strcmp(r.method, "POST")) {
         /* body: "<browser key hex> <label>" */

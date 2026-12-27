@@ -19,6 +19,15 @@ What changed for people using the Echo, newest first. Details and measurements a
   others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
   they are back on. The Echos page shows it as "Muted".
 
+## 2026-12-27 — The Echo tells less before you log in
+
+- **The software version is only told after login, and other web pages get less.** Before a login the Echo has to say
+  who it is, so that the login page works. Any web page open in your browser could read that too, with the note
+  ("Kitchen"), the model and the list of your Echos. It now gets only the name and what a login needs, and can no
+  longer read the page's files, which give the version away too.
+- If you open the settings page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's
+  address, it shows the notes of your other Echos only once you are logged in to them.
+
 ## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
 
 - **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
