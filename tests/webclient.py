@@ -83,6 +83,9 @@ class Browser:
                 if pressed or a.get("why") != "busy" or time.monotonic() > busy_until:
                     print(f"login_with_button: refused ({a}){' after the press' if pressed else ''}"); return False
                 end = time.monotonic() + 8            # (the eight seconds are for the press to take, from "waiting" on)
+                # slower while busy: web.c takes 40 asks in 10 s from one address.  An Echo ended right after a login,
+                # before that wait's end was on the flash, starts with the whole wait kept: 5 s of "busy", then "rate"
+                time.sleep(0.2)
             time.sleep(0.1)
         return False
 

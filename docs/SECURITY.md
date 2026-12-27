@@ -70,6 +70,12 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
     above: a press that comes late, or twice, finds nothing of his. While a phone's setup over Bluetooth waits for
     the button, the same; and a login that was already waiting when the phone's wait began is not approved by the
     press either: that press is the phone's, the login ends and its page asks again.
+  - *cannot* be approved by the press that ends a timer's or an alarm's ring or a call. That press is for what rang:
+    it lets no browser in and serves no other wait, a login that waited beside it ends, and its page asks again.
+    The login also ends when the ring or the call ends without a press, and a press in the 2 seconds after that
+    end lets nobody in either (what an approved browser asked for is served by it).
+    (Until 2026-12-26 the press approved the login and the ring went on: whoever knew when an alarm rings, or could
+    make the Echo ring, had a browser of his own let in by the press on the ring.)
   - *cannot* get the press that was on its way to another browser's login. Two browsers that are both not
     approved yet look alike to the Echo, so when a second one asks while the first one's login waits, the login is
     **contested**: the ring goes dark, the press approves nobody (it is an ordinary press), both pages say so, and

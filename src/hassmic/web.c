@@ -5,7 +5,8 @@
  *
  *   Login: the page makes an X25519 key pair once (kept in the browser) and asks POST /api/login with its public key.
  *   The ring shows that a login waits (hooks->attention); a short press of the action button approves it (main.c
- *   on_action asks web_approve() first); unanswered for LOGIN_MS, it runs out, asked about or not.  One thing waits
+ *   on_action asks web_approve() first; a press that ends a ring or a call approves nothing); unanswered for LOGIN_MS,
+ *   it runs out, asked about or not.  One thing waits
  *   for the button at a time, and a press approves only the browser that armed it; when a wait has ended, no other
  *   browser that is not approved is armed until whoever that wait sent to the Echo has pressed in vain ("what waits
  *   for the action button" below has the rule, its argument, and what it does not cover: a login nobody asked for
@@ -190,6 +191,7 @@ static long long hold_saved;
  * with no lock, by a thread that holds improv.c's; taken under lk by whoever looks at the waits next (phone_over) */
 static atomic_llong phone_off;
 static long long phone_until;       /* lk: the strangers_from the last such end asked for (hold_save: written with time to spare) */
+static atomic_llong rang_off;       /* a ring or a call at the Echo ended (web_rang): when, 0 none or taken; as phone_off */
 static atomic_int expiry_runs;      /* hold_cv is there to be signalled */
 #define NOTE_ARMS 3
 static long long note_arms[NOTE_ARMS];
@@ -390,7 +392,9 @@ static int voucher(uint8_t out[16], const uint8_t target[32], const uint8_t brow
  *    the note's "keep", "run anyway"'s cancel, a revoke of the browser that armed
  *    it).  A login, which has no signed word, also ends when
  *    another browser that is not approved asks (it turns contested: armed for nobody, below), by a press a
- *    phone's setup has a claim to, and with a phone's wait that showed beside it (Improv, below).  No request puts another wait in an armed one's place: whoever
+ *    phone's setup has a claim to, with a phone's wait that showed beside it (Improv, below), and by the press that
+ *    ends a timer's or an alarm's ring or a call, or with that ring or call when it ends without one (web_approve's
+ *    `elsewhere`, rang_over).  No request puts another wait in an armed one's place: whoever
  *    asks while one is armed is told "busy" or "contested", and is not armed.
  *  I2, the press is for who armed it.  A press lets browser K in only while K's login is armed.  And K's login is
  *    armed at a time t only when every wait W that was armed before, other than K's own login that ran out, is
@@ -626,9 +630,23 @@ static void phone_over(long long now)
     }
 }
 
+/* lk held: a ring or a call at the Echo ended since anyone looked (web_rang).  A login armed before that end is over:
+ * whoever is on his way to the Echo may be coming for what rang, and the press was the login's as soon as the ring
+ * was silent, which for a timer that rings out is a known second.  One armed after the end is not touched, and with
+ * none armed nobody is held back: a timer's end is no wait of this page's */
+static void rang_over(long long now)
+{
+    long long t = atomic_exchange(&rang_off, 0);
+    if (!t || login.state != 1 || login.kind != W_LOGIN || login.at > t) return;
+    login.state = 3; login.end = now; login.why = "busy"; wait_over(t, 1, NULL);
+    fprintf(stderr, "web: what rang at the Echo beside the login (%s) is over: the login is ended, a press now is not its\n", login.label);
+    if (hooks->attention) hooks->attention(0);
+}
+
 static void login_expire(long long now)     /* lk held; first in everything that looks at the waits */
 {
     phone_over(now);
+    rang_over(now);
     if (login.state == 1 && now - login.at > LOGIN_MS) {
         login.state = 3; login.end = now; login.why = "timeout";
         fprintf(stderr, "web: %s ran out without the button\n", login.kind == W_ADB ? "adb request" : login.kind == W_PLUGIN ? "plugin install" : login.kind == W_NOTE ? "the wait to take a copied plugin's note off"
@@ -649,7 +667,7 @@ static void adb_withdraw(const char *why)
     if (hooks->attention) hooks->attention(0);
 }
 
-int web_approve(void)
+int web_approve(int elsewhere)
 {
     int r = 0, phone, ppress = PS_PRESSED; unsigned pgen = 0; uint8_t pdigest[32]; long long now = now_ms(); char anyway_id[PS_ID_MAX] = ""; long long anyway_serial = -1;
     struct sources src_to, src_from;
@@ -662,8 +680,23 @@ int web_approve(void)
     phone = improv_waits();
     login_expire(now);
     /* (a contested login, state 4, is not armed: the press is not this page's, r stays 0) */
+    if (elsewhere == 1 || (elsewhere && login.kind == W_LOGIN)) {
+        /* The press ends a timer's or an alarm's ring or a call (main.c on_action): that is what whoever pressed came
+         * for, whatever waits here, and the ring's own light and sound are over the wait's.  Who is not approved may
+         * be the one who made it ring, or knew when it would: an alarm rings at its hour every day.  The press
+         * approved the login armed beside the ring, and that browser set everything from then on.  So the login ends as beside a phone's wait
+         * (below): told "busy", its page asks again.  An approved browser's wait stays armed, for a press of its own.
+         * Right after that end (2) only a login is refused: an approved browser's wait gets the press, as it gets the
+         * late press for a login ("A signed ask meanwhile").  Its page says "waiting", and a plugin's install asked
+         * for within 2 s of a call's end took no notice of the owner's press */
+        if (login.state == 1 && login.kind == W_LOGIN) {
+            login.state = 3; login.end = now; login.why = "busy"; wait_over(now, 1, NULL);
+            fprintf(stderr, "web: the press was for what rang at the Echo: the login (%s) is not approved by it\n", login.label);
+            if (hooks->attention) hooks->attention(0);
+        }
+    }
     /* the browser that asked pushed out of clients[] meanwhile: logins through other Echos take no press */
-    if (login.state == 1 && login.kind == W_ADB && !client_of(login.pub)) {
+    else if (login.state == 1 && login.kind == W_ADB && !client_of(login.pub)) {
         adb_withdraw("its browser is no longer let in");
         if (hooks->approved) hooks->approved(0);        /* the press goes on to the assistant, as after one that ran out */
     } else if (login.state == 1 && login.kind == W_PLUGIN && !client_of(login.pub)) {
@@ -783,6 +816,13 @@ int web_approve(void)
 void web_quiet(void)
 {
     atomic_store(&phone_off, now_ms());
+    if (atomic_load(&expiry_runs)) hold_poke();
+}
+
+/* A ring or a call at the Echo ended (main.c rang_over, core_lock held): the mark for rang_over, as web_quiet's */
+void web_rang(void)
+{
+    atomic_store(&rang_off, now_ms());
     if (atomic_load(&expiry_runs)) hold_poke();
 }
 

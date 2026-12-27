@@ -93,6 +93,9 @@ How the Echo shares the button:
   to a minute and a half.
 - **A phone setting up Wi-Fi over Bluetooth** goes first: while it waits, a press is the phone's
   ([Setting up from a phone](Setting-up-from-a-phone.md)). A login that was waiting ends, and its page asks again.
+- **A ringing timer or a call** goes first too: the press ends the ring, or answers or ends the call, and lets no
+  browser in. A login that was waiting ends, and its page asks again. Press once more for the login when the page says
+  it waits.
 - **Closing Debug access** ("Close now") in one browser does not cancel another browser's request to open it.
 
 When the button is not yours, the login page says so and keeps asking by itself for up to five minutes: leave it
