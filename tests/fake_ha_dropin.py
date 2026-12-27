@@ -197,6 +197,7 @@ async def main():
         check(await until(lambda: [v for o, v in a.seq[mark:] if o in ("drop_in", "drop_in_result")] == ["calling", "connected", "connected"], 1),
               f"  Home Assistant hears calling, connected, then the result: {a.seq[mark:]}")
         await asyncio.sleep(4)
+        await until(lambda: level(b.voip, 2) > -45, 9)      # (the recording is 8.4 s with four of silence in it)
         lb, la = level(b.voip, 2), level(a.voip, 2)
         check(lb > -45, f"the hall plays the kitchen's voice ({lb:.1f} dBFS)")
         check(la < -70, f"the kitchen plays the hall's silence ({la:.1f} dBFS)")

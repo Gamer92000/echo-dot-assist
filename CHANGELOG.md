@@ -8,6 +8,17 @@ What changed for people using the Echo, newest first. Details and measurements a
   others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
   they are back on. The Echos page shows it as "Muted".
 
+## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
+
+- **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
+  before.
+
+## 2026-12-25 — Disconnect phones from Home Assistant
+
+- **New button in Home Assistant: "Disconnect phones".** It disconnects every phone, tablet or TV box connected to the
+  Echo over Bluetooth, without touching the phone. They stay paired, and the Echo does not call them back: pick the Echo
+  on the phone to connect again. A Bluetooth speaker the Echo plays on stays connected.
+
 ## 2026-12-25 — Settings page: small grey text is easier to read
 
 - **The page's light grey text is darker, and in the dark theme lighter.** Group names in the menu, the lines under

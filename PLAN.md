@@ -345,6 +345,14 @@ Run in this order. Each step says what it proves.
       5 min is a guess); whether a phone refuses or ignores a call back while its own reconnect runs (collisions in
       the air, not only in L2CAP); the box and a phone both wanting the one A2DP stream (the second is refused, as
       before); "Connected to <phone>" spoken at every call back, also after a night's update restart.
+- [~] Phones disconnected from here (2026-12-25): Home Assistant's button "Disconnect phones" (`disconnect_phones`, listed
+      with "Bluetooth pairing").  a2dp.c `a2dp_leave` -> `src_leave` on the controller's thread: every source `src_left`
+      (want 0: not called back, `state/bt_keys` untouched), every link but the speaker's ended with 0x13.  A source whose
+      page is out is disconnected when its Connection Complete comes; the page itself is not cancelled.  A profile that
+      comes up between the press and the link's end no longer makes the source wanted again (`src_seen`, `dropping`).
+      `tests/fake_bt_reconnect.py`: a phone and a box connected, a box being paged, a box's AVDTP answer after the press.
+      On an Echo 2 the same disconnect, started by voice in Echo Direct (built on this project), let one phone go within a
+      second and it did not come back by itself (2026-12-26).  **Open:** this button itself on an Echo, other phones; a stream or a call running is not in the test.
 - [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
       <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
       slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list
@@ -1354,6 +1362,10 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] The pairing hold by the clock (2026-12-25). Both volume keys held 2 s did nothing on an Echo Show 8 1st gen (crown).
+      buttons.c looked at the time only when a key event came, so without repeats never during the hold; the reader's
+      other holds go by the clock already, and this one does now. With it the Show 8 paired with an Echo 2. That its keys
+      do not repeat is inferred from this, not measured (getevent). Test: `unit-buttons`, held 2.3 s without repeats.
 - [x] Settings page: text contrast (2026-12-25). axe over the twelve pages, 1200 and 390 px: `--faint` had 2.7 to 3.1:1
       in the light theme and 3.5 to 4.4:1 in the dark one, `--accent` on `--accent-soft` 4.49:1; WCAG AA asks for 4.5:1.
       Both take the nearest tone that has it on every background text sits on; `unit-web_contrast` holds the colours to
