@@ -50,6 +50,7 @@ static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;     /* allow, the links; 
 static uint32_t allow;                  /* state/radio's address (network order), 0: none */
 #define REST_LINKS 4                    /* Home Assistant's integration makes a request at a time; the page's own beside it */
 static int rest_links;
+static _Atomic int zb_open;             /* the coordinator's port is open: what mDNS says (radio_mdns_service) */
 static _Atomic long long share_until;                  /* the ephemeral key's end (radio_share): 0 none */
 
 static const char *dir(void) { const char *e = getenv("HASSMIC_RADIO_DIR"); return e ? e : "/data/local/hassmic/thread"; }
@@ -317,23 +318,51 @@ static int listener(int port)
     return s;
 }
 
+/* The coordinator in the mDNS service file, open: its port is.  Only the forwarding thread calls this.  The file is looked
+ * at again every ANNOUNCE_MS while it is open: at boot root writes it at a time of its own (main.sh, up to 2 min after
+ * hassmic's start: it waits for the Wi-Fi's MAC), without the coordinator, over what hassmic wrote.  One that could not
+ * be written (/data full) is tried again after 10 min, open or not: each try is a line in the log.
+ * How long the thread may sleep until the next look, ms; -1: none is due.
+ * For tests: HASSMIC_RADIO_MDNS=<ms before a change is written>:<ms until a failed write is tried again> */
+#define ANNOUNCE_MS 5000
+static int announce(int open)
+{
+    static long long again;                 /* 0: at the start too, the last run's file may name it */
+    static int failed;
+    int delay = 0, retry = 600000; const char *e = getenv("HASSMIC_RADIO_MDNS");
+    if (e) sscanf(e, "%d:%d", &delay, &retry);
+    if (open != zb_open || now_ms() >= again) {
+        if (open != zb_open && delay > 0) usleep((useconds_t)delay * 1000);
+        zb_open = open;
+        failed = core_mdns_check() != 0;
+        again = now_ms() + (failed ? retry : ANNOUNCE_MS);
+    }
+    if (!open && !failed) return -1;
+    long long left = again - now_ms();
+    return left > 0 ? (int)left : 0;
+}
+
 static void *forward_thread(void *arg)
 {
     (void)arg;
-    int ls[KINDS] = { -1, -1, -1 }, announced = -1;
+    int ls[KINDS] = { -1, -1, -1 };
     static const int base[KINDS] = { RADIO_REST_PORT, RADIO_RCP_PORT, RADIO_ZB_PORT };
     for (;;) {
         int want[KINDS] = { want_rest(), want_rcp(), want_zb() }, missing = 0;
-        if (want[K_ZB] != announced) { announced = want[K_ZB]; core_mdns_refresh(); }
+        /* Home Assistant connects as soon as it hears of the coordinator: withdrawn before its port closes, announced
+         * once it is open (not while another program has it) */
+        if (!want[K_ZB]) announce(0);
         for (int k = 0; k < KINDS; k++) {
             if (want[k] && ls[k] < 0) ls[k] = listener(port_of(base[k]));
             if (!want[k] && ls[k] >= 0) { close(ls[k]); ls[k] = -1; }
             if (!want[k] && k != K_REST) excl_drop(k);
             missing |= want[k] && ls[k] < 0;
         }
+        int wait = announce(ls[K_ZB] >= 0);
         struct pollfd p[1 + KINDS] = { { wake_fd[0], POLLIN, 0 }, { ls[0], POLLIN, 0 }, { ls[1], POLLIN, 0 }, { ls[2], POLLIN, 0 } };
         /* a listener that could not be opened (the port in use) is asked again every 5 s */
-        int r = poll(p, 1 + KINDS, missing ? 5000 : -1);
+        if (missing && (wait < 0 || wait > 5000)) wait = 5000;
+        int r = poll(p, 1 + KINDS, wait);
         if (r < 0 && errno != EINTR) { sleep(1); continue; }
         if (p[0].revents) { char b[16]; if (read(wake_fd[0], b, sizeof b) < 0) {} }
         for (int k = 0; k < KINDS; k++) if (ls[k] >= 0 && p[1 + k].revents) take(ls[k], k);
@@ -480,16 +509,10 @@ size_t radio_status_json(char *out, size_t cap)
 
 const char *radio_mdns_service(void)
 {
-    if (wake_fd[0] < 0) {
-        /* -S, main.sh's service file before hassmic runs: the settings as state/config has them */
-        char m[16] = "", z[16] = "";
-        settings_peek("radio", m, sizeof m); settings_peek("zigbee_role", z, sizeof z);
-        if (!strcmp(m, "zigbee")) { mode = RADIO_ZIGBEE; zigbee_role = !*z || !strcmp(z, "coordinator") ? ZIGBEE_COORD : !strcmp(z, "router") ? ZIGBEE_ROUTER : ZIGBEE_REMOTE; }
-    }
     /* Home Assistant's ZHA discovers network coordinators by this type, and takes the radio type from the TXT record
      * (its config flow's zeroconf step: socket://<address>:<port>); Zigbee2MQTT's mdns:// finds it too */
     static char svc[400];
-    if (!radio_present() || !want_zb()) return "";
+    if (!zb_open) return "";                /* -S too, the file root writes at boot: announce() adds it */
     snprintf(svc, sizeof svc, "  <service>\n    <type>_zigbee-coordinator._tcp</type>\n    <port>%d</port>\n"
              "    <txt-record>radio_type=deconz</txt-record>\n    <txt-record>name=Echo 4</txt-record>\n"
              "    <txt-record>baud_rate=115200</txt-record>\n  </service>\n", port_of(RADIO_ZB_PORT));

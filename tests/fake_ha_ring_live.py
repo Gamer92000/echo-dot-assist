@@ -213,6 +213,7 @@ async def main():
         check(read() == ours, "  unmuted: ours back")
 
         # ledcontroller writes over it without hassmic knowing (a pattern another daemon set): put back
+        await asyncio.sleep(0.3)        # hassmic reads its own frame back first: one written before that is taken for it
         with open(frame, "w") as f: f.write(DARK)
         await until(lambda: read() == ours, 2)
         check(read() == ours, "written over: put back within a check")
@@ -365,6 +366,22 @@ async def main():
         check(read() == DARK, "SIGTERM with an LED on: dark before it ended")
     finally:
         proc.terminate(); proc.wait()
+
+    # the same while an effect moves: no frame of it after the dark one
+    lit = []
+    for _ in range(8):
+        proc = start()
+        try:
+            c = await connect(); ents, _ = await c.list_entities_services()
+            ring = next(e for e in ents if isinstance(e, LightInfo) and e.object_id == "light_ring")
+            c.light_command(ring.key, state=True, effect="Rainbow", rgb=(1.0, 1.0, 1.0), brightness=1.0)
+            await until(lambda: read() != DARK)
+            await c.disconnect()
+            proc.send_signal(signal.SIGTERM); proc.wait()
+            if read() != DARK: lit.append(pixels(read())[:2])
+        finally:
+            proc.terminate(); proc.wait()
+    check(not lit, f"SIGTERM while Rainbow moves, 8 times: dark each time ({lit})")
 
     # SIGTERM a moment after the Echo's own pattern was set (the wake word's ring), before the writer looked again: its
     # ring left alone (the first version wrote the dark frame over it)

@@ -183,7 +183,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
        KEY_CLOCK_SHOW };
@@ -412,7 +412,7 @@ static const char *mac_plain(void)      /* "aabbccddeeff": mDNS and the Noise se
 /* ---------------------------------------------------------------- encryption key (see top) */
 
 #define NOISE_NAME "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
-static uint8_t api_key[32]; static int have_key;        /* lock held */
+static uint8_t api_key[32]; static int have_key, key_read;      /* lock held; key_read: the file was looked at */
 
 static const char *key_path(void)
 {
@@ -424,7 +424,7 @@ static const char *key_path(void)
 static void key_load(void)
 {
     char t[128] = ""; FILE *f = fopen(key_path(), "r");
-    have_key = 0;
+    have_key = 0; key_read = 1;
     if (!f) return;
     if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), api_key, sizeof api_key) == 32) have_key = 1;
     else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
@@ -447,19 +447,40 @@ static void print_mdns_to(FILE *f)
 
 static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
-/* The service file main.sh wrote at boot names the encryption state and the Zigbee coordinator: rewrite it when either
- * changes (avahi notices). */
-static void mdns_refresh(void);
-void esphome_mdns_refresh(void) { mdns_refresh(); }
-static void mdns_refresh(void)
+#define MDNS_FILE "/data/misc/avahi/services/hassmic.service"
+/* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes, or whether the
+ * Zigbee coordinator's port is open (avahi notices).  -1: it could not be written */
+static int mdns_refresh(void)
 {
     const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
-    if (!path) path = "/data/misc/avahi/services/hassmic.service";
-    if (access(path, F_OK)) return;
-    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return; }
+    if (!path) path = MDNS_FILE;
+    if (access(path, F_OK)) return 0;
+    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
     fchmod(fileno(s.f), 0644);                      /* avahi reads it: past hassmic's umask */
     print_mdns_to(s.f);
-    if (statefile_commit(&s)) fprintf(stderr, "encryption: cannot update %s\n", path);
+    if (statefile_commit(&s)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
+    return 0;
+}
+
+/* no lock held (radio.c's thread): see core.h */
+int esphome_mdns_check(void)
+{
+    const char *path = getenv("HASSMIC_MDNS_FILE"); char b[4096];
+    int fd = open(path ? path : MDNS_FILE, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;                           /* none yet (boot): root writes it */
+    ssize_t n = read(fd, b, sizeof b - 1); close(fd);
+    if (n <= 0) return 0;                           /* being written */
+    b[n] = 0;
+    if (!strstr(b, "_zigbee-coordinator._tcp") == !*radio_mdns_service()) return 0;
+    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
+    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); int k = have_key; pthread_mutex_unlock(&core_lock);
+    /* written without the lock (the flash): a key set or cleared meanwhile wrote the file too, and ours may have landed
+     * over it with the state of before */
+    for (;;) {
+        int rc = mdns_refresh(), was = k;
+        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
+        if (rc || k == was) return rc;
+    }
 }
 
 /* lock held.  k: base64 as Home Assistant sends it; empty clears.  Returns 1 on success. */
@@ -929,7 +950,7 @@ static int listed(int key)
     case KEY_WAKE: return settings_on("wake_events");
     case KEY_PLUGIN: return settings_on("plugins");
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: return settings_on("request_text");
-    case KEY_BT_PAIRING: return ble_present() && settings_on("bluetooth_audio");
+    case KEY_BT_PAIRING: case KEY_BT_LEAVE: return ble_present() && settings_on("bluetooth_audio");
     case KEY_BT_OUT_SEARCH: case KEY_BT_OUT: case KEY_BT_OUT_STATUS: case KEY_BT_OUT_DELAY: return ble_present() && settings_on("bluetooth_speaker");
     case KEY_ARB_PEERS: return arb_running() && settings_on("arbitration");
     case KEY_ARB_SERVICE: return arb_running();     /* the network, which runs either way */
@@ -1090,6 +1111,8 @@ static void send_setting_entities(void)
       send_msg(LIST_EVENT, &b); }
     if (listed(KEY_BT_PAIRING)) { PB(b, 128); pb_str(&b, 1, "bluetooth_pairing"); pb_fixed32(&b, 2, KEY_BT_PAIRING); pb_str(&b, 3, "Bluetooth pairing");
       pb_str(&b, 5, "mdi:bluetooth-connect"); send_msg(LIST_SWITCH, &b); }
+    if (listed(KEY_BT_LEAVE)) { PB(b, 128); pb_str(&b, 1, "disconnect_phones"); pb_fixed32(&b, 2, KEY_BT_LEAVE); pb_str(&b, 3, "Disconnect phones");
+      pb_str(&b, 5, "mdi:bluetooth-off"); send_msg(LIST_BUTTON, &b); }
     /* playing to a Bluetooth speaker: the search pairs the nearest one in pairing mode and switches playing on it on */
     if (listed(KEY_BT_OUT)) {
         { PB(b, 160); pb_str(&b, 1, "bluetooth_speaker_search"); pb_fixed32(&b, 2, KEY_BT_OUT_SEARCH); pb_str(&b, 3, "Bluetooth speaker search");
@@ -2416,6 +2439,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
                                        else if (f.field == 1 && f.v == KEY_RESTART) core_reboot("Home Assistant's button");
             else if (f.field == 1 && f.v == KEY_TIMER_STOP) core_alarm_stop("Home Assistant's button");
             else if (f.field == 1 && f.v == KEY_DROPIN_END && listed(KEY_DROPIN_END)) dropin_hangup("Home Assistant's button");
+            else if (f.field == 1 && f.v == KEY_BT_LEAVE && listed(KEY_BT_LEAVE)) a2dp_leave();
             else if (f.field == 1 && f.v == KEY_PHONE_END && listed(KEY_PHONE_END)) hfp_hangup("Home Assistant's button");
             /* the call's audio here opens the Echo's microphone: from Home Assistant itself only, as Drop In */
             /* (switching answers a waiting call: the same) */

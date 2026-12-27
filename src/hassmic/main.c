@@ -1391,8 +1391,8 @@ static atomic_llong dnd_clear_at;
  * sound setting says: it was asked for.  Again while it runs: longer, and the sound once more.  Lock held or not. */
 #define IDENTIFY_MS 10000
 static atomic_llong identify_until;
-void esphome_mdns_refresh(void);
-void core_mdns_refresh(void) { if (proto == &proto_esphome) esphome_mdns_refresh(); }
+int esphome_mdns_check(void);
+int core_mdns_check(void) { return proto == &proto_esphome ? esphome_mdns_check() : 0; }
 
 int core_ha_peers(uint32_t *addr, int max)
 {
@@ -1703,6 +1703,11 @@ static void mics_on(void)
     if (state == IDLE) pipeline_start(0, 0); else wake_listen();
 }
 
+/* Whether the other Echos may leave this one out of their rounds (arb.h).  Muted in software it still hears the wake word
+ * while a timer rings, and claims it with priority (wake_heard): left out, the others would answer the "stop" meant for
+ * the ring.  With the hardware latch on the microphones give nothing, ring or not.  Lock held */
+static void arb_mute_tell(void) { arb_muted(buttons_muted() || (soft_mute && !atomic_load(&alarm_on))); }
+
 static void mute_update(int was, int sound)   /* lock held: ring, sound + Home Assistant follow the effective state */
 {
     int now = core_muted();
@@ -1712,6 +1717,7 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
     if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
     else { led("-u", "mics-off_on"); led("-s", "mics-off_end"); mics_on(); }
     if (connected && proto->mute_changed) proto->mute_changed(now);
+    arb_mute_tell();
     ultrasound_mute(now);                               /* its motion comes from the microphones too */
     tell_plugins();
 }
@@ -3312,6 +3318,7 @@ static void alarm_set(int on)          /* lock held */
     if (on) wake_ring_clear();
     led(on ? "-s" : "-u", "ready-timer");
     playback_hint();
+    arb_mute_tell();                    /* before the ring's messages: muted, we take part while it rings */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 

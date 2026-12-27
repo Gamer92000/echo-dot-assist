@@ -136,6 +136,7 @@ static void key_forget(uint64_t a)
 /* ---------------------------------------------------------------- pairing window, scan mode */
 
 static atomic_int pair_req = -1, pairing_on;    /* request from other threads (-1 none); current state */
+static atomic_int leave_req;                    /* a2dp_leave, for the controller's thread */
 static long long pair_until;
 static int scan_mode = -1;                      /* Write Scan Enable as sent: 0 off, 2 page, 3 inquiry + page */
 
@@ -1717,10 +1718,11 @@ static void src_forget(uint64_t a)
 }
 
 /* the device opened AVDTP's signalling channel (av), RFCOMM, or its service level connection came up (hf): remembered
- * first, wanted.  The file is written only when that changes something */
+ * first, wanted.  The file is written only when that changes something.  Not on a link we are ending: what was on its
+ * way when "Disconnect phones" came still arrives until the Disconnection Complete, and would have it called back */
 static void src_seen(struct link *l, int av, int hf)
 {
-    if (is_speaker(l) || !key_for(l->addr)) return;
+    if (l->dropping || is_speaker(l) || !key_for(l->addr)) return;
     l->had = 1;
     struct src *s = src_of(l->addr), t = s ? *s : (struct src){ .addr = l->addr };
     int changed = s != srcs || !t.want || (av && !t.av) || (hf && !t.hf) || (l->cod && l->cod != t.cod);
@@ -1823,9 +1825,20 @@ static void link_drop(struct link *l, int reason)
     l->dropping = 1; later(OP_DISCONNECT, d, 3);
 }
 
+/* a2dp_leave: the sources' links ended, and those being called back no longer (one whose page is out: its Connection
+ * Complete ends it).  The speaker we play to stays */
+static void src_leave(void)
+{
+    int n = 0;
+    for (int i = 0; i < nsrcs; i++) src_left(&srcs[i], "disconnected here");
+    for (int i = 0; i < MAX_LINKS; i++) if (links[i].used && !is_speaker(&links[i])) { link_drop(&links[i], 0x13); n++; }
+    fprintf(stderr, "a2dp: Disconnect phones: %d connected, none called back\n", n);
+}
+
 static int src_upkeep(long long now)
 {
     if (atomic_exchange(&src_wake_req, 0)) src_wake(1000);
+    if (atomic_exchange(&leave_req, 0)) src_leave();
     for (int i = 0; i < MAX_LINKS; i++) {           /* sources called back: their channels */
         struct link *l = &links[i]; struct src *s;
         if (!l->used || !l->paged || l->dropping) continue;
@@ -2080,6 +2093,8 @@ int a2dp_event(const unsigned char *e, size_t n)
             LOGT(LOG_BLUETOOTH, "a2dp: %012llx connected%s\n", (unsigned long long)l->addr, ours ? ": called back" : "");
             { unsigned char r[4] = { 0x01, 0, 0, 0 }; later_addr(OP_REMOTE_NAME, q + 3, r, 4); }   /* page scan R1, clock offset unknown */
             if (is_speaker(l)) out_link_up(l, paged);
+            /* let go (src_leave) while our page was out */
+            if (ours && !src_of(l->addr)->want) { l->pend_until = 0; link_drop(l, 0x13); }
             return 1;
         }
         { unsigned char d[3]; put16(d, u16(q + 1)); d[2] = 0x14; later(OP_DISCONNECT, d, 3); }  /* no room after all */
@@ -2295,6 +2310,7 @@ void a2dp_rfcomm_close(int link)
 /* ---------------------------------------------------------------- API */
 
 void a2dp_pair(int on) { atomic_store(&pair_req, on != 0); hci_poke(); }
+void a2dp_leave(void) { atomic_store(&leave_req, 1); hci_poke(); }
 void a2dp_name_changed(void) { hci_poke(); }            /* a2dp_upkeep's class_eir compares the name */
 int a2dp_reconnect(int set)
 {

@@ -434,7 +434,7 @@ const HELP = {
     status: () => {
       const a = state.arbitration, w = a && a.window; if (!w || a.mode === 'kiosk') return null;
       const p = (...t) => h('p', { class: 'f-model' }, ...t);
-      const ours = (a.members || []).filter((m) => m.arbitrates && m.mode !== 'kiosk');
+      const ours = (a.members || []).filter((m) => m.arbitrates && !m.muted && m.mode !== 'kiosk');
       if (!ours.length) return p('No other Echo settles wake words with this one right now: it answers at once.');
       // never close in the rounds kept: the estimate (arb.c "Rivals") has none of them waited for after two rounds
       const apart = ours.filter((m) => m.rounds >= 2 && m.close === 0).map((m) => peerLabel(m.node));
@@ -481,7 +481,7 @@ const HELP = {
     note: 'Only on an Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5 (with or without clock), Echo 4 or Echo Dot 4 (not tried on one yet), and only after an update that lets hassmic draw the ring (the Echo restarts it by itself).' },
   light_sensor: { icon: 'sun', ha: ['Illuminance'], help: 'The room\'s light in lux from the Echo\'s light sensor, for automations. With this on, "LED brightness" in Home Assistant also follows the ring while auto brightness moves it, which puts an entry in its logbook every few minutes. Off, auto brightness works the same; Home Assistant only sees the levels you set.' },
   bluetooth_proxy: { icon: 'bt', ha: ['the Bluetooth proxy'], help: 'Home Assistant hears Bluetooth devices near the Echo through it, as through an ESPHome Bluetooth proxy: their advertisements for sensors and trackers, and connections to up to 3 devices at a time. Off, Home Assistant gets no Bluetooth from this Echo and the Echo stops scanning; disabling its Bluetooth entries in Home Assistant does not. Phones, a Bluetooth speaker and the setup from a phone work either way.' },
-  bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. Phones paired before still connect while this is off.' },
+  bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing', 'Disconnect phones'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. The "Disconnect phones" button there disconnects them. Phones paired before still connect while this is off.' },
   bluetooth_reconnect: { help: 'When a paired phone, tablet or TV box drops off (out of range, a hiccup, the Echo restarting), the Echo calls it back, as a stock Echo does: within seconds, then less and less often (every five minutes after the first ten), for up to twelve hours. It connects for music and, with "Phone calls over Bluetooth" on, for calls where it was connected for calls before. A device you disconnect yourself (or, usually, whose Bluetooth you switch off) is left alone until it connects again. Only paired devices are called.' },
   bluetooth_note_name: { help: 'Broadcasts this Echo\'s note instead of its fixed name during Bluetooth discovery and phone setup. Anyone in Bluetooth range can read it. An empty note uses the fixed name. Changes take effect without restarting; off by default.' },
   bluetooth_speaker_delay: { parent: 'bluetooth_speaker', step: 10, help: 'How much later the speaker plays than the Echo would, so Music Assistant keeps it in step with your other players. Raise it if this speaker lags behind them, lower it if it runs ahead. Each speaker differs; the Echo keeps one value.' },
@@ -2678,6 +2678,7 @@ function drawDevices() {
     meta.push(netBadge(r));
     if (r && r.member && r.arbitrates === false) meta.push(h('span', { class: 'badge', title: 'It answers every wake word itself' }, 'Arbitration off'));
     else if (r && r.member && r.mode === 'kiosk') meta.push(h('span', { class: 'badge', title: 'It settles wake words the Kiosk Satellite way' }, 'Kiosk Satellite mode'));
+    if (r && r.member && r.muted) meta.push(h('span', { class: 'badge', title: 'It answers no wake word, so the other Echos do not wait for it' }, 'Muted'));
     const login = d.echo && d.logged && !d.error ? h('div', { class: 'echo-acts' }, idButton(d.echo, name))
       : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in') : null;
     devBox.append(h('div', { class: 'echo' }, h('span', { class: 'mini-puck' + (r && r.member ? ' on' : '') }),

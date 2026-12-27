@@ -72,7 +72,8 @@ static long long mono_ms(void)
 
 static void tell(int what)                  /* not under dk: arb's lock */
 {
-    if (!arb_running() || arb_mode(-1) != ARB_HASSMIC || arb_peers() <= 0) return;
+    /* any member: one muted since it claimed in our round ducks still, and waits for the "off" */
+    if (!arb_running() || arb_mode(-1) != ARB_HASSMIC || arb_heard() <= 0) return;
     uint8_t m[2] = { M_DUCK, (uint8_t)what };
     arb_tell(NULL, m, sizeof m);
 }
