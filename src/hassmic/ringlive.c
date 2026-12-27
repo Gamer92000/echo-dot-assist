@@ -636,11 +636,12 @@ static void *writer(void *arg)
             atomic_store(&leftover, 0);
             int g = atomic_load(&yield_gen), e = 0, rc = -2;
             if (!owned && !(hold_fn && hold_fn())) rc = frame_write_guarded(dark_text, 0, g, &e);
-            if (owned) {}
+            int end = atomic_load(&ending);     /* SIGTERM came: refused for that, or perhaps, so the marker stays for the next start */
+            if (owned || (rc == -2 && end)) {}
             else if (rc == -2) fprintf(stderr, "light ring live: the last run left the ring lit, but the Echo's own shows (or comes) now: left to it\n");
             else if (!rc) fprintf(stderr, "light ring live: what the last run left on the ring is dark again\n");
             else fprintf(stderr, "light ring live: cannot darken what the last run left (%s)\n", strerror(e));
-            if (!marked && rc != -1) unlink(marker_path);     /* a failed write: the next start tries again */
+            if (!marked && rc != -1 && !(rc == -2 && end)) unlink(marker_path);     /* a failed write: the next start tries again */
         }
         int rot = ring_rotation(-1), lvl = level_fn ? level_fn() : 100, next, flashing = 0;
         float seen[MAX_LEDS][3]; struct ring_light rl; memset(&rl, 0, sizeof rl);
@@ -723,7 +724,9 @@ static void *writer(void *arg)
                 }
                 if (need && (wrc = frame_write_guarded(want, content, yg2, &werr)) == -2) { need = 0; next = 5; }
                 if (need && !wrc) atomic_store(&owned_gen, yg2);
-                else if (armed) { owned_now = 0; atomic_store(&owned_gen, og_was); }    /* not written: as before it */
+                /* not written: as before it.  Not once SIGTERM refuses our frames: on_term may be reading these right now,
+                 * and took a ring still lit by the frame before for not ours (a yield still shows in yield_gen) */
+                else if (armed && !atomic_load(&ending)) { owned_now = 0; atomic_store(&owned_gen, og_was); }
                 if (need) {
                     last_write = last_check = now;
                     if (wrc) {
