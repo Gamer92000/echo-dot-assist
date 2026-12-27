@@ -28,6 +28,7 @@
  */
 #include "sendspin.h"
 #include "logread.h"
+#include "monocond.h"
 #include "musiclight.h"
 #include <ctype.h>
 #include <math.h>
@@ -173,7 +174,7 @@ static long long tf_client_time(long long server_us)
 
 struct chunk { struct chunk *next; long long ts; size_t len; uint8_t pcm[]; };
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
+MONO_COND(q_cond)
 static struct chunk *q_head, *q_tail; static size_t q_bytes;
 static atomic_int stream_on, player_muted, snap_next;
 static int music_src = -1;              /* our number in the core's table of music sources (sendspin_start) */
@@ -270,7 +271,7 @@ static void *player_thread(void *arg)
     for (;;) {
         pthread_mutex_lock(&q_lock);
         while (!q_head && atomic_load(&stream_on)) {
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 50000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+            struct timespec ts = mono_in(50);
             if (pthread_cond_timedwait(&q_cond, &q_lock, &ts) && open && music_queued_us() == 0) atomic_store(&snap_next, 1);   /* underrun */
         }
         struct chunk *c = q_head;

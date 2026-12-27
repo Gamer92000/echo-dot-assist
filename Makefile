@@ -243,7 +243,7 @@ $(OUT)/mixcap $(OUT)/mixplay: $(OUT)/%: src/tools/%.c src/include/mixer_api.h sr
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(STOCK)/libmixerAPI.so
 
 # the Android models' mixplay: OpenSL ES on the music stream, as audio_android.c plays
-$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h
+$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h src/hassmic/monocond.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Isrc/hassmic $< $(BOARD) src/hassmic/volcurve.c -o $@ $(LDFLAGS) -lOpenSLES -lm
 
@@ -502,9 +502,14 @@ build/testbutton: tests/plugins/testbutton.c sdk/hmplugin.c sdk/hassmic_plugin.h
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testbutton.c sdk/hmplugin.c -o $@
 
+# the time of day put back or forward under hassmic (tests/fake_clock_step.py)
+build/clockstep.so: tests/clockstep.c
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -shared -fPIC $< -o $@ -ldl
+
 # What tests/run.py needs built (CI's test job builds exactly this: a stand-in plugin left out of a list of its own
 # there failed five tests on the runner only, where a PC had it from an earlier make host)
-HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton build/testlisten build/testptp
+HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton build/testlisten build/testptp build/clockstep.so
 host-tests: $(HOST_TESTS)
 host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 

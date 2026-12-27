@@ -8152,3 +8152,23 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       the switch, once 58 s after a power cycle (stopped at 17 s).  The second, from logcat: acebuttond sent `hold` at 5 s
       and `holdFr` at 21 s, let go after ~32 s; no warning, no reset, no reboot, `fr_service` never started.
 - [ ] Whether anything on donut or biscuit misses the neo services over days.
+
+## The clock corrected while hassmic runs (2026-12-26)
+
+- [x] Lengths of time measured by the time of day.  A condition from PTHREAD_COND_INITIALIZER waits until a time of day:
+      bionic of 7.1.2 and 9 (pthread_cond.cpp, bionic_futex.h) hands FUTEX_WAIT_BITSET the absolute time with
+      FUTEX_CLOCK_REALTIME, as glibc does.  Put back meanwhile, the wait lasts that much longer; put forward, it is over at
+      once.  Now by CLOCK_MONOTONIC (monocond.h) in a2dp, audio_android, btout, davs, ledq, mass, plugin, plugin_fetch,
+      ringlive, ring_band, screen, sendspin, update and wakeclip.  The same for lengths counted with time(): main.c's 30 s
+      for a request, the light sensor's 5 min (proto_esphome), mass.c's session length, davs.c's login code.
+      And in two tools: slplay's 2 s for the player, the length of hciscan's scan.
+      Left by the time of day: Amazon's token on the flash (davs), the day of detailed logging (settings.c, which
+      minds both clocks), the plugin index's serials, the wake clips' age, the timers' end told to Home Assistant.
+- [x] Seen on the PC, before and after (tests/clockstep.c, `fake_clock_step.py`).  Back by 20 min: the live ring's
+      animation and the Show's band stand still, Music Assistant is not tried again.  Back by a year: no look for updates
+      in 75 s, now after its 60 s (by hand, not in the test).  Forward by an hour: "pipeline timeout" 1 s into a request.
+      Existing tests with the clock put back by 20 min every 4 s: ring-live and screen-words fail before, pass now; put
+      forward as often: end-of-request.
+- [x] By reading only: audio_android (forward: "player does not consume", a sound cut off), btout (a route that failed
+      tried again late), a2dp and sendspin (the output closed late), davs (a login code run out at once), plugin's waits.
+- [ ] On an Echo: none of it tried.

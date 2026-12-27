@@ -13,6 +13,9 @@
 
 static int fd;
 
+/* seconds by the clock that is never corrected: a scan lasts its time */
+static long mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long)t.tv_sec; }
+
 static void dump(const char *tag, const uint8_t *b, int n)
 {
     printf("%s", tag);
@@ -71,8 +74,8 @@ int main(int argc, char **argv)
     cmd(0x200c, en, 2); printf("scan st=%d\n", wait_cc(0x200c));
 
     int count = 0;
-    time_t end = time(NULL) + secs;
-    while (time(NULL) < end) {
+    long end = mono_s() + secs;
+    while (mono_s() < end) {
         int n = rd(b, sizeof b, 500);
         if (n <= 0) continue;
         if (b[0] == 4 && b[1] == 0x3e && b[3] == 2) {

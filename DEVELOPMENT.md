@@ -160,6 +160,8 @@ tests/ota_push_test.sh                            # signed push-update path end 
                                                   # that burst and stall, what both otatools print when refused; a signed bundle
                                                   # under idle connections from two addresses, a bundle's first two seconds
 tests/otatool_test.sh                             # the PC's otatool (Python) against the Echo's (C)
+.venv/bin/python tests/fake_clock_step.py         # the clock put back and forward while hassmic runs (tests/clockstep.c): the live ring,
+                                                 # the Show's band, a request, Music Assistant's next try go on as if nothing was
 .venv/bin/python tests/fake_ha_update.py          # online updates: Home Assistant, GitHub and root's installer in one
 .venv/bin/python tests/fake_ha_wakesound.py       # wake sound removal off and on, against the PC's stand-in echo
 .venv/bin/python tests/fake_ha_volumes.py         # separate volumes: four of their own or following the music, media, keys,

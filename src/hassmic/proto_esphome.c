@@ -758,7 +758,7 @@ static void send_sensor(int key, float v)   /* lock held */
  * the same under stock.  Both only with the "Light sensor" feature on (off by default): even damped, an auto level that
  * follows the room is an entry in HA's logbook every few minutes (forum, 2026-10-15).  Off, the level goes out when HA
  * subscribes and when it is set; auto brightness itself works the same. */
-static float sent_lux = NAN; static int sent_level = -1; static time_t sent_at, level_at;     /* lock held */
+static float sent_lux = NAN; static int sent_level = -1; static long long sent_at, level_at;     /* lock held; now_ms / 1000 */
 static float filtered_lux = NAN;        /* luxfilt.h's latest, for a new subscriber (lock held) */
 
 static void *light_thread(void *arg)
@@ -768,7 +768,7 @@ static void *light_thread(void *arg)
     for (;;) {
         sleep(1);
         int report = settings_on("light_sensor");
-        float lux = NAN; time_t now = time(NULL);
+        float lux = NAN; long long now = now_ms() / 1000;
         if (report) lux = lux_filter_put(&filt, core_lux());
         else filt.n = filt.at = 0;                      /* switched on again: no reading of before in the window */
         pthread_mutex_lock(&core_lock);
@@ -792,10 +792,10 @@ static void *light_thread(void *arg)
 static void send_light_states(void)     /* lock held */
 {
     if (listed(KEY_LUX)) {                  /* the filtered value once there is one, else a reading (just switched on) */
-        sent_lux = isnan(filtered_lux) ? core_lux() : filtered_lux; sent_at = time(NULL);
+        sent_lux = isnan(filtered_lux) ? core_lux() : filtered_lux; sent_at = now_ms() / 1000;
         send_sensor(KEY_LUX, sent_lux);
     }
-    sent_level = core_led_brightness(-1); level_at = time(NULL);
+    sent_level = core_led_brightness(-1); level_at = now_ms() / 1000;
     send_setting(KEY_LED_AUTO); send_setting(KEY_LED_BRIGHTNESS); send_setting(KEY_LIGHT);
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);

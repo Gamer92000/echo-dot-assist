@@ -13,6 +13,17 @@ What changed for people using the Echo, newest first. Details and measurements a
   others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
   they are back on. The Echos page shows it as "Muted".
 
+## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
+
+- **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
+  Several waits went by that clock. Put back by 20 minutes, a moving effect of the live light ring, the light band and
+  screen of an Echo Show, and the next try to reach Music Assistant stood still for those 20 minutes. The next look for
+  updates came late too.
+- **Put forward by more than half a minute, it ended a request that was just being answered.** The log said "pipeline
+  timeout".
+- These waits now go by the time since the Echo started, which is never corrected. We tried this on a PC with a clock
+  that jumps, not on an Echo.
+
 ## 2026-12-26 — IPv6 that leads nowhere no longer holds connections up
 
 - **A server's next address is tried after a quarter second.** The Echo tried a name's addresses one after another and gave

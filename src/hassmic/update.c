@@ -23,6 +23,7 @@
  */
 #include "update.h"
 #include <ctype.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,6 +36,7 @@
 #include "http.h"
 #include "net.h"
 #include "logread.h"
+#include "monocond.h"
 #include "ota.h"
 #include "plugin.h"
 #include "sources.h"
@@ -69,7 +71,7 @@ static const char *dl_base(char *b, size_t cap)
 static const char *server_name(void) { return sources_update_urls(NULL, 0, NULL, 0) ? "the update server" : "GitHub"; }
 
 static pthread_mutex_t ulock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t ucond = PTHREAD_COND_INITIALIZER;
+MONO_COND(ucond)
 static int channel, want_check, want_install;           /* ulock */
 static struct update_state st = { .current = CURRENT, .latest = CURRENT };      /* ulock */
 static char tag[64];                                    /* ulock: tag of st.latest; "" until a look found one */
@@ -356,17 +358,14 @@ out:
 
 static void *thread(void *arg)
 {
-    time_t next = time(NULL) + FIRST_LOOK;
+    struct timespec next = mono_in(FIRST_LOOK * 1000L);
     (void)arg;
     pthread_mutex_lock(&ulock);
     for (;;) {
-        while (!want_check && !want_install && time(NULL) < next) {
-            struct timespec ts = { next, 0 };
-            pthread_cond_timedwait(&ucond, &ulock, &ts);
-        }
+        while (!want_check && !want_install && pthread_cond_timedwait(&ucond, &ulock, &next) != ETIMEDOUT) {}
         int ch = channel, inst = want_install;
         want_check = want_install = 0;
-        next = time(NULL) + INTERVAL;
+        next = mono_in(INTERVAL * 1000L);
         if (ch == UPDATE_OFF) {                         /* nothing to offer: what runs is the newest there is */
             snprintf(st.latest, sizeof st.latest, "%s", st.current); tag[0] = st.summary[0] = st.url[0] = 0;
         }
