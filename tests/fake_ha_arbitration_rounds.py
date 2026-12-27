@@ -115,12 +115,25 @@ async def main():
     ok = await until(lambda: b.st("arbitration_peers") == 1, 5)
     check(ok and "takes part in rounds again" in a.text(), "arbitration on again: counted at once")
 
-    # muted: it hears nothing and claims nothing, so nobody waits for it
+    # muted: it claims nothing, so nobody waits for it
     a.page.set(mute="on"); ok = await until(lambda: b.st("arbitration_peers") == 0, 5)
+    m = b.page.state()["arbitration"]["members"][0]
+    check(m["arbitrates"] and m["muted"], f"  and shown as muted, not as arbitration off: {m}")
     nb, asked = len(b.starts), b.text().count("no other Echo to ask")
     b.wake(); await asyncio.sleep(1)
     check(ok and len(b.starts) == nb + 1 and b.text().count("no other Echo to ask") > asked, "the other Echo muted: known at once, not waited for")
-    b.end_pipeline(); a.page.set(mute="off")
-    check(await until(lambda: b.st("arbitration_peers") == 1, 5), "its microphones on again: counted at once")
+    b.end_pipeline()
+    # said three times (Wi-Fi drops broadcasts): a member that missed it would not wait for this Echo, and both answer
+    sn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); sn.bind(("", ARB)); sn.setblocking(False)
+    a.page.set(mute="off"); t0 = time.monotonic(); said = []
+    while time.monotonic() - t0 < 1:
+        try: p = sn.recv(512)
+        except BlockingIOError: await asyncio.sleep(0.005); continue
+        # "HMA1", type 1, key, network, node, counter, [flags], MAC: without the flags byte it takes part
+        if p[4] == 1 and p[5:37] == a.pub() and len(p) == 5 + 32 + 8 + 1 + p[45] + 8 + 16: said.append(round(time.monotonic() - t0, 2))
+    sn.close()
+    check(len(said) >= 3, f"its microphones on again: said three times (s after): {said}")
+    check(await until(lambda: b.st("arbitration_peers") == 1 and not b.page.state()["arbitration"]["members"][0]["muted"], 5), "  and counted at once")
 
 run(main, (a, b))

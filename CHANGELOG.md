@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-27 — Several Echos: a muted one no longer slows down the others
+
+- **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
+  others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
+  they are back on. The Echos page shows it as "Muted".
+
 ## 2026-12-25 — Settings page: small grey text is easier to read
 
 - **The page's light grey text is darker, and in the dark theme lighter.** Group names in the menu, the lines under

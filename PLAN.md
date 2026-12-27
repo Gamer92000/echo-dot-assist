@@ -4270,6 +4270,16 @@ Run in this order. Each step says what it proves.
       the round (talker unknown: 300 ms) where a device comes after it.  Open (device): the reporter's Dot 5 with
       music; the DNN VAD's veto over the Echo's own music, not measured with this rule; loud music before the wake
       word lifts the room's level and the check passes a "lauter" by level (fails open: only the score floor left).
+- [x] A muted Echo is not waited for (2026-12-27, PR #457).  It claims nothing, but its beacon said that it takes
+      part, so the others waited the whole window (500 ms until learned).  Muted, the beacon has F_QUIET, as with
+      arbitration off, plus F_MUTED (8: the page's "Muted" badge, not "Arbitration off"; `muted` in the members'
+      JSON) and keeps F_KIOSK (web.c `sync_judge` goes by the mode); older builds ignore the new bit.  A change of
+      the flags goes out three times (`NEWS_MS` 0/100/300 ms): a lost "microphones on" left the member uncounted
+      until the next beacon (20-40 s), and both would answer.  Ring stop and duck messages ask `arb_heard` (every
+      member) in place of `arb_peers` (those in rounds): with two Echos, a "stop" said to one no longer reached a
+      muted one that rang.  Muted in software an Echo still hears the wake word while a timer rings and claims it
+      with priority: it says "muted" then only with the hardware latch on (main.c `arb_mute_tell`, also from
+      `alarm_set`), or the others would answer the "stop" meant for its ring (found by the review).  Tests: arb-rounds, arb-ringstop, arb-kiosk.  PC only, not tried on Echos.
 - [x] An Echo's own sound taken out of its arbitration score (2026-12-19, issue #395, the maintainer's wish: no
       priority, no per-unit measuring).  The Echo that plays music often lost the round (its echo canceller's residue
       is most of a quiet room's "ambient"), and only it can tell the keyword's false "stop" from its transcript.
