@@ -418,6 +418,11 @@ Run in this order. Each step says what it proves.
       setup. Setting `duck_for_others` (on) gates the receiving side and the round's own duck. `duck_active()` replaces
       `core_state() != IDLE` in sendspin.c and a2dp.c. `tests/fake_ha_arbitration_duck.py` (each fix checked by
       undoing it). **Open:** not tried on two Echos with real music.
+- [x] The page's eight connections (web.c `conns`, 2026-12-26): each `recv` had 10 s and the request as a whole no limit, so
+      eight silent connections kept every browser out, and one that sent a byte now and then stayed for good.  Now 10 s
+      for the head, 10 s and its size at 4 kB/s for the body, and with all places taken the connection whose time is up
+      first goes for the newcomer.  `tests/fake_web_conns.py`: silent, dripping, opened ahead, a slow phone and upload.
+      Open: a client that asks and reads its answer slowly still holds its place (10 s for each `send`).
 - [x] A note per Echo and the other Echos from its name (issue #153, 2026-11-11): the name is fixed (model + MAC end), so
       Echos of one model differ by six hex digits. `web.c`: `state/note` (one line, control characters as spaces,
       trimmed, 80 bytes cut before a split character; empty removes the file), `note` in `/api/hello` (unsigned like

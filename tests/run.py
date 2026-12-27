@@ -90,6 +90,7 @@ TESTS = [
     ("plugins-community", [PY, "tests/fake_plugins_community.py"]),
     ("mww-migrate", [PY, "tests/fake_mww_migrate.py"]),
     ("web", [PY, "tests/fake_web.py"]),
+    ("web-conns", [PY, "tests/fake_web_conns.py"]),
     ("update", [PY, "tests/fake_ha_update.py"]),
     ("sources", [PY, "tests/fake_ha_sources.py"]),
     ("wakesound", [PY, "tests/fake_ha_wakesound.py"]),
@@ -138,7 +139,7 @@ DURATIONS = {
     "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 12, "plugins-button": 12, "volumes": 15,
     "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25
 }
 DEFAULT_SECS = 60
 
