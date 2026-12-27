@@ -3808,6 +3808,12 @@ Run in this order. Each step says what it proves.
       off): the wiki says what that needs (the port the router forwards, NAT loopback, the ways around).  `unit-http`:
       the kinds of 15 addresses, one refused, localhost's two.  Not done: reaching HA's own address when its external
       one fails (the port behind the router's is unknown).
+      The next address after a quarter second (2026-12-26, PR #459): both loops gave each address its whole time to
+      connect (4 to 30 s), so IPv6 announced by the router and leading nowhere held every connection up, once per
+      IPv6 address.  net.c `net_first` for both now (RFC 8305): the next address 250 ms after the last one began, at
+      once after a failure, IPv6 and IPv4 in turn, 6 under way at most, the first to connect wins.  `unit-http`
+      (listeners on the loopback with a full queue): one dead address before a live one 0.27 s, two 0.52 s, four dead
+      IPv6 ones before an IPv4 one 0.27 s.  Not tried on an Echo.
 - [~] TLS 1.3 (issue #236, 2026-11-26; HA's SSL profile "Modern v6", TLS 1.3 alone: "SSL connect error" for every
       reply's audio, "Intermediate v6" worked).  Every firmware's libcurl runs on its Android's BoringSSL: libssl.so of
       donut, biscuit, radar, cannoli, checkers, cronos, crown, cupcake (Android 7, libcurl 7.50.1) has no TLS 1.3 code
