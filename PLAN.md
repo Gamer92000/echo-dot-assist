@@ -8223,3 +8223,12 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
       too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
 - [ ] On an Echo: not tried.
+
+## A timer that ends during an answer (PR #485, 2026-12-28)
+
+- [x] The ring time ran from the timer's end while its sound waited for the answer: with a ring time shorter than the rest
+      of the answer nobody heard it.  It now begins with the first sound (`ring_heard`).
+- [x] Home Assistant's media is SPEAKING too, so a ring waited for the end of a radio stream, and with the above it would
+      have come then, however late.  The ring now waits only for a request, a reply or an announcement (`run_open`, what
+      `duck.c` goes by) and sounds over media.  In `tests/fake_ha_esphome_timers.py`.
+- [ ] On an Echo: not tried, the ring over `play_media` (the mixer's Earcon stream beside the TTS stream) neither.

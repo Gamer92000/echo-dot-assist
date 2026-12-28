@@ -32,7 +32,7 @@ part they need, as the table says).
 | **Equalizer** (bass, mid, treble) | −6 to +6 dB each. Amazon's own equalizer, on everything the Echo plays. |
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |
 | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment** | Echo Show only: the screen's backlight. See [Echo Show](Echo-Show.md#brightness). |
-| **Timer ringing**, **Ringing timers** | On while a finished timer rings; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
+| **Timer ringing**, **Ringing timers** | On from a timer's end until its ring is over; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
 | **Stop ringing** | A button: ends a ringing timer and nothing else. |
 | **Next timer**, **Next timer name**, **Next timer length** | The running timer that ends first: when it ends (a timestamp), its name, and the length it was set for (in seconds). Unknown while no timer runs. |
 | **Button** | An event for each press and each 1-second hold of the action button and the volume buttons. See [Buttons](Buttons.md). |

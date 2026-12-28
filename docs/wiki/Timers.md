@@ -28,6 +28,8 @@ The settings are on the [settings page](Settings-page.md) under **Voice › Time
   10 seconds to 10 minutes; all the way to the left, it rings until someone stops it.
 - **Several timers can ring at once.** Each new one starts the ringing time again, and one stop ends them all.
 - **The wake word alone pauses the ring** while you talk, and it goes on afterwards.
+- **A timer that ends while the Echo listens or answers** rings once the answer is over, for its whole ringing time.
+  Over music, a radio station or other media it rings at once.
 - On an Echo Show, running timers can also show on the screen: see [Timers on screen](Echo-Show.md#timers-on-screen).
 - How loud it rings is the timer volume: with **separate volumes** on, timers have a volume of their own (see
   [Separate volumes](Music-and-volume.md#separate-volumes)); otherwise it is the music volume.
@@ -102,16 +104,17 @@ it was uploaded to: upload it on each Echo.
 
 ### Timer ringing
 
-The binary sensor **"Timer ringing"** is on for exactly as long as the Echo rings, and the sensor **"Ringing timers"**
-has the names of the timers that ring. An automation can tell from them that nobody heard the timer (the entity ids
-here are examples: use your Echo's):
+The binary sensor **"Timer ringing"** is on from the moment a timer ends until its ring is over, and the sensor
+**"Ringing timers"** has the names of those timers. When a timer ends during an answer, the sensor is on while the ring
+waits for the answer to finish, so it can stay on for longer than the ringing time. An automation can tell from them
+that nobody heard the timer (the entity ids here are examples: use your Echo's):
 
 ```yaml
 triggers:
   - trigger: state
     entity_id: binary_sensor.kitchen_echo_timer_ringing
     to: "on"
-    for: "00:00:50"     # ring time 1 min: still on after 50 s = nobody is there
+    for: "00:00:50"     # ring time 1 min: still on after 50 s = probably nobody is there
 actions:
   - action: notify.mobile_app_phone
     data:
