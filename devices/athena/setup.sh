@@ -6,6 +6,7 @@
 # then flashes boot-root.zip, and the install is written from the running OS (INSTALL=running).
 
 XDA=https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/
+FTVDB=https://ftvdb.com/echo/firmware/com.amazon.athena.android.os/84ffb126664e1a3569404ba61d580e05-36274153604-fire-os-7574-1-ps75741-7080-2026-09-29/
 NDK=toolchain/android-ndk-r21e
 NDK_URL=https://dl.google.com/android/repository/android-ndk-r21e-linux-x86_64.zip
 
@@ -60,7 +61,7 @@ step_tools() {
 
 step_files() {
     local need=()
-    need+=($FW/$FIRMWARE_FILE $FIRMWARE_SHA256 "Fire OS $FIRMWARE_ID, from Amazon: the link is in $DDIR/README.md")
+    need+=($FW/$FIRMWARE_FILE $FIRMWARE_SHA256 "Fire OS $FIRMWARE_ID: $FTVDB")
     # the unlock's and the root's files are not asked for here: the XDA thread says which (step_unlock, step_root); the
     # policy tool comes from Magisk's release (magiskpolicy_get, at the network and install steps)
     need_files "${need[@]}" || return 1
