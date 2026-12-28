@@ -10,6 +10,22 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **A timer that ends while Home Assistant plays media on the Echo (a radio station, for example) rings over it.** It was
   silent until the media ended.
 
+## 2026-12-28 — The setup needs no unzip with the release build
+
+- **On Windows the setup of an Echo Dot 2, Echo Dot 3, Echo 2 or Echo Input no longer stops at a missing `unzip`** (issue
+  #474). Not every Git for Windows has it. Python, which the setup needs anyway, does its work now, on Linux too. Building
+  on your own PC still needs `unzip`, and so do the Echo Shows.
+
+## 2026-12-28 — Setup on Windows works with Python before 3.13
+
+- **The setup no longer stops at "Build" on Windows with Python 3.12 or older** (issue #474). It could not unpack the release
+  and said that the bundle "does not verify", although its signature was good.
+
+## 2026-12-28 — Light ring live: a picture written over right away comes back
+
+- **A still picture on the live light ring no longer stays away when something else lights or darkens the ring just as it
+  is shown.** The Echo took what it read back a moment later for its own picture. It now writes it once more to be sure.
+
 ## 2026-12-28 — The light ring blinks again with "Light ring live" on
 
 - **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
