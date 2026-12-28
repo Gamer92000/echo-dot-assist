@@ -56,8 +56,8 @@ static void led(int i, char *out) { char p[340]; snprintf(p, sizeof p, "%s/%d", 
 static void power(int i, char *out) { char p[340]; snprintf(p, sizeof p, "%s/power%d", leds_dir, i); get(p, out, 8); }
 static int all_dark(void) { char t[32]; for (int i = 0; i < 24; i++) { led(i, t); if (strcmp(t, "0 0 0")) return 0; } return 1; }
 
-/* waits until COND holds, 1 as soon as it does, 0 after 5 s: for what the writer is to write (ringlive_test.c) */
-#define WAIT(cond) ({ int i_ = 0, ok_; while (!(ok_ = (cond)) && i_++ < 500) msleep(10); ok_; })
+/* waits until COND holds, 1 as soon as it does, 0 after 3 s: for what the writer is to write (ringlive_test.c) */
+#define WAIT(cond) ({ int i_ = 0, ok_; while (!(ok_ = (cond)) && i_++ < 300) msleep(10); ok_; })
 static int led_is(int i, const char *want) { char t[32]; led(i, t); return !strcmp(t, want); }
 static int power_is(int i, const char *want) { char t[8]; power(i, t); return !strcmp(t, want); }
 
@@ -113,6 +113,7 @@ int main(int argc, char **argv)
     snprintf(p, sizeof p, "%s/5", leds_dir); put(p, "mark");
     char c2[24][16] = { "#0000ff", "", "00ff00" };
     ringlive_frame(c2, 3, 1, 0, e, sizeof e); WAIT(led_is(1, "0 255 0"));
+    msleep(300);        /* LED 5 is written after LED 1, and a wrong rewrite comes with the next check (CHECK_MS) */
     led(1, a); led(5, b);
     check(!strcmp(a, "0 255 0") && !strcmp(b, "mark"), "a change: only that LED written again (LED 5 untouched)");
 

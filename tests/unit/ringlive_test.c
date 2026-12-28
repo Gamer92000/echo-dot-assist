@@ -56,19 +56,21 @@ static void changed_fn(void) { changes++; }
 static char dir[256], frame[300];
 static void msleep(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000L }; nanosleep(&t, NULL); }
 /* 1: three frames since W0; waited for, as a busy computer only makes it slower */
-static int moves(int w0) { int i = 0; while (ringlive_writes() - w0 < 3 && i++ < 500) msleep(10); return i < 500; }
+static int moves(int w0) { int i = 0; while (ringlive_writes() - w0 < 3 && i++ < 300) msleep(10); return i < 300; }
 static void put(const char *file, const char *text) { FILE *f = fopen(file, "w"); fputs(text, f); fclose(f); }
 static void get(char *out, size_t cap) { FILE *f = fopen(frame, "r"); size_t k = f ? fread(out, 1, cap - 1, f) : 0; if (f) fclose(f); out[k] = 0; }
 /* 1: the frame ends in LED (six digits and the newline), as soon as it does: waited for, not slept, as the writer runs late under load */
 static int shows(const char *led)
 {
     char t[300];
-    for (int i = 0; i < 500; i++) { get(t, sizeof t); if (strlen(t) == 73 && !strcmp(t + 66, led)) { msleep(20); return 1; } msleep(10); }
+    for (int i = 0; i < 300; i++) { get(t, sizeof t); if (strlen(t) == 73 && !strcmp(t + 66, led)) { msleep(20); return 1; } msleep(10); }
     return 0;
 }
-/* waits until COND holds, the frame read into main's t before each look; 1 as soon as it does, 0 after 5 s.  For what is to
- * come: a fixed sleep before a look was too short on CI's busy machines (150 ms, 2026-12-28) */
-#define WAIT(cond) ({ int i_ = 0, ok_; while (!(ok_ = (get(t, sizeof t), (cond))) && i_++ < 500) msleep(10); ok_; })
+/* waits until COND holds, the frame read into main's t before each look; 1 as soon as it does, 0 after 3 s.  For what is to
+ * come: a fixed sleep before a look was too short on CI's busy machines (150 ms, 2026-12-28).  Less than the writer's
+ * BACKOFF_MS (5 s), here as in moves() and shows(): one that backs off for no reason must not pass as a slow one */
+#define WAIT(cond) ({ int i_ = 0, ok_; while (!(ok_ = (get(t, sizeof t), (cond))) && i_++ < 300) msleep(10); ok_; })
+static long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static const char *dark = "000000000000000000000000000000000000000000000000000000000000000000000000\n";
 
 /* led_mute_ring_config.json's shape: black's pwm as donut's at the measured levels, white's lower */
@@ -405,17 +407,21 @@ int main(void)
     /* a design of the library, as drawn (LED k = the driver's k), by name */
     snprintf(p, sizeof p, "%s/state/ring/1", dir);
     put(p, "name Sunrise\nleds 12\nloop once\n1500:FF8000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n");
+    long long d0 = ms_now();
     check(ringlive_design("sunrise", 0, 1, e, sizeof e) == 0, "the design \"Sunrise\" by name");
     check(WAIT(!strncmp(t, "FD3700", 6)), "  its first LED on the driver's first, FF8000 through gamma and pwm");
     check(ringlive_design("Nothing", 0, 1, e, sizeof e) == -1, "  a name not in the library refused");
-    check(WAIT((ringlive_playing(nm, sizeof nm), !nm[0])), "  once: over");
+    int over = WAIT((ringlive_playing(nm, sizeof nm), !nm[0])); long long took = ms_now() - d0;
+    snprintf(w, sizeof w, "  once: over after %lld ms (1500, not twice that)", took); check(over && took >= 1450 && took < 2900, w);
+    msleep(100);                                        /* its end said (changed_fn) before the count begins anew */
 
     /* a timeout */
     changes = 0;
     char c2[12][16] = { "ffffff" };
-    ringlive_frame(c2, 1, 1, 1, e, sizeof e);
+    d0 = ms_now(); ringlive_frame(c2, 1, 1, 1, e, sizeof e);
     struct live_led l;
-    check(WAIT((ringlive_led_get(0, &l), !l.on && changes > 0 && !ringlive_active())), "a frame's timeout: dark after it, said");
+    over = WAIT((ringlive_led_get(0, &l), !l.on && changes > 0 && !ringlive_active())); took = ms_now() - d0;
+    snprintf(w, sizeof w, "a frame's timeout: dark after it, said (%lld ms, 1000 asked)", took); check(over && took >= 950 && took < 2900, w);
     check(WAIT(!strcmp(t, dark)), "nothing left: the dark frame, the ring ledcontroller's again");
     char b0[12][16] = { "ff0000", "00ff00" };
     check(ringlive_frame(b0, 2, 0, 0, e, sizeof e) == 0, "a frame at brightness 0");
@@ -467,6 +473,7 @@ int main(void)
     flashing = 1; light.r = 1; light.g = 0; light.b = 0; msleep(1100);
     flashing = 0; light.effect = RING_E_NONE;
     /* off: everything off, ring.c's palette back */
+    WAIT(!strncmp(t, "FD0000", 6)); msleep(20);         /* lit first: dark already would prove nothing */
     ringlive_enable(0);
     check(WAIT(!strcmp(t, dark)) && !ringlive_enabled() && !light_live, "\"Light ring live\" off: dark, the palette's light back");
     /* the end: ours on the ring, then hassmic stops: the dark frame */
