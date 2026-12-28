@@ -3291,6 +3291,21 @@ Run in this order. Each step says what it proves.
         light's FD under `make -j unit` (4 cores; the writer stalled 200 ms or more there, not explained; the same run's
         effect counted 15 frames in 1 s): it now watches the frames for a value in between and for dark no sooner than
         300 ms (a load only makes it later).
+      - Home Assistant's flash of "Light ring" and its effect "Blink" stayed dark (2026-12-28): in the dark half nothing
+        lit was the ring's end for the writer, which handed it back and slept 1 s, their whole period, so it woke in the
+        dark half every time.  A light that flashes or runs an effect with something to show now counts as ours in its
+        dark moments too (`light_moves`, as an animation's dark frames already did): no hand-back and no log line a
+        blink, and SIGTERM and the Echo's own patterns find it as any light of ours.  An idle ring, a Blink at
+        brightness 0 included, still has the writer look once a second.  `ringlive_test.c`: both lit, dark and lit
+        again (never lit again on the old code, the writer slowed by 220 ms a frame too), and the idle looks counted.
+        A change of the light also wakes the writer now (`light_set` in proto_esphome.c): asleep for its second, it lost
+        up to half of what a 2 s flash has lit (`fake_ha_ring_live.py`: 0.99 s lit, 0.60 s without the wake).
+        On the PC only, not tried on an Echo.
+- [x] Light ring live, written over right after its write (2026-12-27): what is read back after a frame is what later looks
+      are compared with, so a frame of ledcontroller's that landed between the two was taken for ours and stayed, for a
+      picture that stands still.  What reads back is scaled by the unit's calibration, so it cannot be compared with
+      what was written: the same frame is written once more at the next check (200 ms), until it reads the same twice.
+      One write more per still picture.  `make unit-ringlive` lands a frame there every time.  Not seen on an Echo.
 - [ ] Idea (the user, 2026-11-12): the Echo's own patterns overridden from Home Assistant, e.g. "Thinking" red when
       the speaker is recognised as one person, green as another.  The live ring would draw the slot itself (a design
       of the library, or stock's look in another colour), at once, mid-request.  An action `light_ring_override` (slot,
@@ -5161,6 +5176,12 @@ Run in this order. Each step says what it proves.
       `$OUT/otatool`, and adb ends at a file that is not there.  Now the Echo's own from `/system/hassmic` first, as
       `install-boot.sh` takes it, and the folder's over it where there is one (`make unit-uninstall_boot`).  Open: not
       run on a Dot.
+- [x] The guided setup in a path with a space (2026-12-27): it stopped before its first step, for make's sake, also with
+      the release build, which compiles nothing. Now only a build here stops (`build_path_ok`, asked by
+      `build_mode_set`, by `build_binaries` before make and by setup.sh where the tools step was passed over), a build
+      chosen on Linux does not count on Windows, and the progress file is quoted where setup.sh uses it. `make
+      unit-setup_space`: a dry run to the last step, the progress file, the release fetched, checked and packed for an
+      update, a build refused, however it was chosen. Open: not run with an Echo.
 - [x] Echo Shows' screen UI from the system partition (issue #122, PR #123, 2026-11-04, M0ebiu5's cronos, main at
       5fb7c70): installed by the guided setup, the UI's app_process died at every start and hassmic started it again;
       only the band showed.  logcat: `UnsatisfiedLinkError: dlopen failed: library "/system/hassmic/libhmui.so" needed
@@ -8191,6 +8212,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       tried again late), a2dp and sendspin (the output closed late), davs (a login code run out at once), plugin's waits.
 - [ ] On an Echo: none of it tried.
 
+## Plugins switched off and on again quickly are no crash (2026-12-28)
+
+- [x] Found while reviewing PR #471.  `launcher_message` judged a stop when the process was gone: wanted and with a
+      reason = a crash.  Plugins (or community plugins, or the plugin's own switch) off and on again before that made it
+      wanted with "switched off" as the reason: a crash counted, the start 1 s late, and five times in ten minutes
+      switched a healthy plugin off.  Its own switch reset the count at each turn and so never got to five.  Now `stop`
+      decides it (`fault`).  In `make unit-plugin_broker`, each way six times, and what the plugin did itself still counts.
+- [ ] On an Echo: not tried.
+
 ## The press that ends a ring lets no browser in (PR #469, 2026-12-27)
 
 - [x] `on_action` offered every press to `web_approve` first: a login armed beside a ringing timer or a call was approved
@@ -8202,3 +8232,26 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
       too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
 - [ ] On an Echo: not tried.
+
+## A timer that ends during an answer (PR #485, 2026-12-28)
+
+- [x] The ring time ran from the timer's end while its sound waited for the answer: with a ring time shorter than the rest
+      of the answer nobody heard it.  It now begins with the first sound (`ring_heard`).
+- [x] Home Assistant's media is SPEAKING too, so a ring waited for the end of a radio stream, and with the above it would
+      have come then, however late.  The ring now waits only for a request, a reply or an announcement (`run_open`, what
+      `duck.c` goes by) and sounds over media.  In `tests/fake_ha_esphome_timers.py`.
+- [ ] On an Echo: not tried, the ring over `play_media` (the mixer's Earcon stream beside the TTS stream) neither.
+
+## Setup on Windows with Python before 3.13 (2026-12-28, #474)
+
+- [x] The Dot 2's release bundle had passed the signature check when unpacking stopped at the first file.
+      Windows has `os.fchmod` only from Python 3.13 on.  Where it is missing, `scripts/otatool.py` sets the mode by
+      name.  `tests/otatool_test.sh` installs the C tool's bundle with and without `os.fchmod`.
+
+## Setup without unzip (2026-12-28, #474)
+
+- [x] With the release build the Dot 2, Dot 3, Echo 2 and Echo Input needed `unzip` for one file only, magiskpolicy out of
+      Magisk's APK (`magiskpolicy_get`).  `scripts/zipmember.py` reads it now, from a file as from a server: out of the real
+      APK byte for byte the pinned one, and the Shows' adbd over HTTP as before.  `make unit-setup_space` has an `unzip`
+      that only fails.
+- [ ] On Windows: not tried.

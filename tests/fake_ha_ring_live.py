@@ -213,7 +213,6 @@ async def main():
         check(read() == ours, "  unmuted: ours back")
 
         # ledcontroller writes over it without hassmic knowing (a pattern another daemon set): put back
-        await asyncio.sleep(0.3)        # hassmic reads its own frame back first: one written before that is taken for it
         with open(frame, "w") as f: f.write(DARK)
         await until(lambda: read() == ours, 2)
         check(read() == ours, "written over: put back within a check")
@@ -427,6 +426,25 @@ async def main():
         await until(lambda: read() == DARK, 3)
         check(frozen != DARK and read() == DARK and not os.path.exists(os.path.join(state, "ring-live")),
               f"killed while Rainbow moved: the next start makes it dark ({pixels(frozen)[:2]} before)")
+        # Home Assistant's short flash on a dark ring: 2 s, half of it lit.  The blink goes by the monotonic clock (lit in
+        # the first half of each second), so the worst case can be set up: a flash that ends in a lit half has the writer
+        # find the ring dark at x.5 and sleep a second, and one sent at x.7 lost its first lit half to that sleep
+        ents, _ = await c.list_entities_services()
+        ring = next(e for e in ents if isinstance(e, LightInfo) and e.object_id == "light_ring")
+        def at(phase): return asyncio.sleep((phase - time.monotonic()) % 1)
+        def flash(): c.light_command(ring.key, rgb=(1.0, 0.0, 0.0), brightness=1.0, flash_length=2.0)
+        lit = []
+        for _ in range(2):
+            await at(0.2); flash(); await asyncio.sleep(2.1)
+            await at(0.7); flash()
+            t0 = last_look = time.monotonic(); on = 0.0
+            while (now := time.monotonic()) < t0 + 2.1:
+                if read() != DARK: on += now - last_look
+                last_look = now
+                await asyncio.sleep(0.01)
+            lit.append(on)
+            await asyncio.sleep(0.5)
+        check(max(lit) >= 0.75 and read() == DARK, f"flashes of 2 s on a dark ring: lit {', '.join(f'{x:.2f}' for x in lit)} s of each (about 1), dark after")
         await c.disconnect()
     finally:
         proc.terminate(); proc.wait()

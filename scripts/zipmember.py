@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""One member of a zip on a web server, read with HTTP range requests: only the central directory and that member
-come over the wire, not the whole archive.  Standard library only (the setup runs it on Windows' Python too).
+"""One member of a zip, a file here or on a web server.  From a server it is read with HTTP range requests: only the
+central directory and that member come over the wire, not the whole archive.  Standard library only (the setup runs it
+on Windows' Python too).
 
-    zipmember.py URL MEMBER OUT                 the member as it is
-    zipmember.py URL MEMBER OUT --cpio PATH     the member is a gzip'd cpio (newc, an Android ramdisk): PATH out of it
-    zipmember.py URL -                          lists the members
+    zipmember.py URL|FILE MEMBER OUT            the member as it is
+    zipmember.py URL|FILE MEMBER OUT --cpio PATH  the member is a gzip'd cpio (newc, an Android ramdisk): PATH out of it
+    zipmember.py URL|FILE -                     lists the members
 
 Made for the Echo Shows' adbd (scripts/lib/setup.sh adbd_get): Google's Android 7.1.1 emulator image is 953 MB, its
-ramdisk 1.3 MB.  The caller checks what comes out against its own sha256; the zip's CRC is checked here."""
+ramdisk 1.3 MB.  From a file it stands in for `unzip -p`, which not every Git for Windows has (magiskpolicy_get,
+issue #474).  The caller checks what comes out against its own sha256; the zip's CRC is checked here."""
 import gzip
 import io
 import sys
@@ -76,8 +78,9 @@ def cpio_file(data, path):
 def main(argv):
     if len(argv) not in (2, 3, 5) or (len(argv) == 5 and argv[3] != "--cpio"):
         raise SystemExit(__doc__)
-    url, member = argv[0], argv[1]
-    z = zipfile.ZipFile(io.BufferedReader(HttpFile(url), buffer_size=1 << 20))
+    src, member = argv[0], argv[1]
+    web = src.startswith(("http://", "https://"))
+    z = zipfile.ZipFile(io.BufferedReader(HttpFile(src), buffer_size=1 << 20) if web else src)
     if member == "-":
         for i in z.infolist():
             print(i.file_size, i.filename)

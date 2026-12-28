@@ -31,7 +31,8 @@ BUILD_TIME := $(shell LC_ALL=C git log -1 --format=%cd --date=format:'%b %e %Y %
 # Assistant compares it as numbers.  A build CI publishes (RELEASE=1) reports just that; any other reports
 # VERSION+BUILD (git describe), which online updates take for that version.
 VERSION := $(shell TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y.%m.%d.%H%M%S 2>/dev/null || echo 0)
-# The same time in seconds: the build's own idea of "now" before an Echo's clock is set (plugin_index.c pi_floor)
+# The same time in seconds: the build's own idea of "now" before an Echo's clock is set (plugin_index.c pi_floor).
+# Whatever else of the commit goes into hassmic must be fixed in scripts/content-id.sh too
 BUILD_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 # Where online updates look (UPDATE_REPO): this project's releases, or a fork's own (scripts/fork-release.sh)
 include keys/release.conf
@@ -214,13 +215,16 @@ $(OUT)/ktree/.config: $(KFRAG)
 endif
 
 # Module.symvers: the kernel's own CRCs where it has CONFIG_MODVERSIONS (athena, cannoli: tools/kcrc.py), for modpost;
-# copied at every build of the module, so a changed list reaches it.  KMOD_INIT: where a kernel whose struct module is
-# not kernel.org's reads the init pointer (cannoli: Android's common kernel), tools/kmod-init.py
+# copied once for all modules, since two copies at the same time can fail, and again when the list changes.  KMOD_INIT:
+# where a kernel whose struct module is not kernel.org's reads the init pointer (cannoli: Android's common kernel),
+# tools/kmod-init.py
+$(OUT)/ktree/Module.symvers: devices/$(DEVICE)/Module.symvers $(OUT)/ktree/.config
+	cp $< $@
+
 $(foreach k,$(KMODS),$(OUT)/$(k).ko): $(OUT)/%.ko: src/kmod/%.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/ktree/.config \
-                   $(wildcard devices/$(DEVICE)/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
+                   $(if $(wildcard devices/$(DEVICE)/Module.symvers),$(OUT)/ktree/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
 	@mkdir -p $(OUT)/kmod-$*
 	cp src/kmod/$*.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/kmod-$*/
-	$(if $(wildcard devices/$(DEVICE)/Module.symvers),cp devices/$(DEVICE)/Module.symvers $(OUT)/ktree/Module.symvers)
 	$(KMAKE) -C $(OUT)/ktree M=$(CURDIR)/$(OUT)/kmod-$* HM_KMOD=$* modules 2>&1 | grep -v -e 'Module.symvers' -e 'no dependencies and modversions' || true
 	$(if $(KMOD_INIT),python3 tools/kmod-init.py $(OUT)/kmod-$*/$*.ko $(KMOD_INIT))
 	cp $(OUT)/kmod-$*/$*.ko $@
@@ -520,7 +524,7 @@ export HASSMIC_LOG_TOPICS = all
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
-	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
+	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
@@ -773,6 +777,9 @@ unit-setup_wipe:
 # the guided setup's fixed address (issue #191): its checks against the page's, and fixed_set against stand-ins
 unit-setup_fixed:
 	bash tests/unit/setup_fixed_test.sh
+# the guided setup in a folder with a space in its path (a Windows user "Anna Smith")
+unit-setup_space:
+	bash tests/unit/setup_space_test.sh
 # a fork's own releases (scripts/fork-release.sh, keys/release.conf, secrets/fork.conf), against a stand-in gh
 unit-fork_release:
 	bash tests/unit/fork_release_test.sh

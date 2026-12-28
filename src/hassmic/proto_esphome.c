@@ -1244,6 +1244,10 @@ static void send_live_states(void)
     send_setting(KEY_LIVE_DESIGN);
 }
 
+/* The light, then the live ring's writer awake to draw it (ringlive_fade(0) does no more than that): with nothing on the
+ * ring it looks once a second, and slept through up to half of a short flash, 2 s (2026-12-28) */
+static void light_set(const struct ring_light *l, unsigned flash_ms) { ring_light_set(l, flash_ms); ringlive_fade(0); }
+
 static void on_setting(unsigned type, const unsigned char *p, const unsigned char *end)
 {
     struct pbf f; unsigned key = 0; float num = 0; int on = 0; char opt[RD_NAME + 8] = "";
@@ -1323,7 +1327,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_RING_FILL && listed(key)) {
         struct ring_light l; ring_light_get(&l); l.fill = num < 0 ? 0 : num > 100 ? 100 : (int)lroundf(num);
-        ring_light_set(&l, 0); send_setting(key); return;
+        light_set(&l, 0); send_setting(key); return;
     }
     else if (type == NUMBER_COMMAND && key == KEY_RING_ROTATION && listed(key)) {              /* saved, shown: settings.c */
         char v[8], e[80]; snprintf(v, sizeof v, "%d", num < 0 ? 0 : (int)lroundf(num));
@@ -1353,7 +1357,7 @@ static void ring_leds_from(char colors[][16], int n)        /* lock held */
         else if (*c && strcasecmp(c, "off") && strcasecmp(c, "black")) fprintf(stderr, "light ring: \"%s\" is no colour (#rrggbb), dark\n", colors[i]);
     }
     l.nleds = n; l.on = 1;
-    ring_light_set(&l, 0);
+    light_set(&l, 0);
     send_setting(KEY_LIGHT);
 }
 
@@ -1398,7 +1402,7 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
         for (int i = 0; i < ring_neffects; i++) if (ring_effect_listed(i) && !strcasecmp(eff, ring_effects[i])) l.effect = i;
     }
     if (ringlive_enabled() && !(has[16] && flash)) ringlive_fade(has[14] ? (int)trans : LIVE_FADE_MS);   /* drawn live: it fades */
-    ring_light_set(&l, has[16] ? flash : 0);
+    light_set(&l, has[16] ? flash : 0);
     send_setting(KEY_LIGHT);
 }
 
