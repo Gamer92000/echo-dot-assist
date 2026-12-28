@@ -1,9 +1,10 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on two Echo Dot 4s**. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
-Assistant. Voice is not tried on a Dot 4 yet. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
+Assistant. On a second one, installed the same way, a whole voice turn works without a hand on it: wake word, its own
+microphones, Home Assistant, the answer from its own speaker. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
 motion's module links against the kernel's own CRCs.
 
@@ -33,10 +34,9 @@ page: [the boot chain](#reference-the-boot-chain).
 
 ## Read this first
 
-- **This port and gamer-firebreak's whole route have run on one Echo Dot 4**: `stock`, and then `unlock` with the layer
-  from that stock Dot, in one run. That is one Echo ([what has and what has not][firebreak-guide]), and its run took
-  the recovery from a build on that computer: the recovery's download is not published yet, and a run without that
-  build stops there, before the Echo is touched. Keep the wires on and expect to run a command again; read
+- **This port and gamer-firebreak's whole route have run on two Echo Dot 4s**: on the first `stock`, and then `unlock`
+  with the layer from that stock Dot, in one run; on the second `unlock` with the layer, with the recovery gamer-firebreak
+  downloads. That is two Echos ([what has and what has not][firebreak-guide]). Keep the wires on and expect to run a command again; read
   [gamer-firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
   believe gamer-firebreak.
 - **`TM91`, one of the six USB pads, carries 12 V.** Tape over it before soldering anything else
@@ -339,7 +339,7 @@ What has run on that Echo, and what has not:
 
 - **gamer-firebreak's whole route and `stock`, through its commands.** `stock` brought the Echo back to Amazon's 8349, and
   `unlock --overlay` from that stock Echo rooted it again with the port on it, in one run. The recovery came from
-  gamer-firebreak's cache, a build on that computer, not from its download, which is not published yet. Then the port was
+  gamer-firebreak's cache, a build on that computer, not from its download. Then the port was
   set up from a phone, taken on by Home Assistant and paired with Music Assistant.
 - **gamer-firebreak's command, with this port's layer, from TWRP.** Started with Volume Up held, the Echo in TWRP, the
   command found the backup the earlier run had made and validated it; the policy tool patched the policy in
@@ -353,8 +353,17 @@ What has run on that Echo, and what has not:
   every changed file of it back; slot A was written and read back; and the Echo booted rooted Fire OS.
 - **The button hook of the rooted boot loader.** With Volume Up held from before power-on the Echo started TWRP,
   whose ring filled in TWRP's orange; with the button up, rooted Fire OS; and out of that TWRP, rooted Fire OS again.
-- **Not yet:** the recovery's download; this port heard to speak, and its buttons, live ring, Wi-Fi motion, updates
-  and rollback in use; and any Echo Dot 4 but that one.
+- **A second Echo Dot 4, with the recovery's download (2026-12-27).** `firebreak unlock --device brownie --overlay`
+  (gamer-firebreak `73b402c`, the layer of `v2026.12.27.130718-beta`, Ubuntu 26.04 on x86_64) fetched
+  `twrp-brownie-3.7.0_9-0-2026-12-06.zip` itself; that TWRP started from slot B, and all twelve steps went through, slot A
+  read back. An earlier run on the same Echo stopped with `Brownie fastboot failed; no further writes attempted`, and
+  the same command, run again, went through. It joined the Wi-Fi saved in stock Fire OS by itself. Fire OS 8349 with
+  SELinux enforcing afterwards; which build it came on was not noted.
+- **Voice, on that second Echo.** With Home Assistant's Assist: the wake word woke it, its own microphones took the
+  request, and the answer came from its own speaker, with no button pressed and no external audio. First with "Alexa",
+  then with a wake word trained for the microWakeWord plugin, which woke it and lit the ring five times out of five,
+  said by a person in the room. `assist_satellite.announce` played on it too. Not measured: distance, noise, false wakes.
+- **Not yet:** its buttons, Wi-Fi motion, updates and rollback in use; and any Echo Dot 4 but those two.
 
 ## Reference: the boot chain
 

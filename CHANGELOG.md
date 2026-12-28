@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Echo Dot 4: voice works on one
+
+- **The Echo Dot 4 answers by voice.** On a second Echo Dot 4 the wake word, its microphones and its speaker work with
+  Home Assistant, without a button or a cable. It was installed with the recovery that gamer-firebreak downloads, so
+  nobody has to build that any more. Buttons, Wi-Fi motion and updates are still untried on a Dot 4.
+
 ## 2026-12-28 — Plugins switched off and on again quickly stay on
 
 - **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
