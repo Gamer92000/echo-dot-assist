@@ -7,6 +7,12 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **A still picture on the live light ring no longer stays away when something else lights or darkens the ring just as it
   is shown.** The Echo took what it read back a moment later for its own picture. It now writes it once more to be sure.
 
+## 2026-12-28 — The light ring blinks again with "Light ring live" on
+
+- **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
+  effect "Blink" showed one blink at most, and then the ring stayed dark.
+  A flash also begins at once now, not up to a second late.
+
 ## 2026-12-28 — Plugins switched off and on again quickly stay on
 
 - **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
