@@ -7,6 +7,11 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **The setup no longer stops at "Build" on Windows with Python 3.12 or older** (issue #474). It could not unpack the release
   and said that the bundle "does not verify", although its signature was good.
 
+## 2026-12-28 — Light ring live: a picture written over right away comes back
+
+- **A still picture on the live light ring no longer stays away when something else lights or darkens the ring just as it
+  is shown.** The Echo took what it read back a moment later for its own picture. It now writes it once more to be sure.
+
 ## 2026-12-28 — The light ring blinks again with "Light ring live" on
 
 - **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
