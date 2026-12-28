@@ -31,7 +31,8 @@ BUILD_TIME := $(shell LC_ALL=C git log -1 --format=%cd --date=format:'%b %e %Y %
 # Assistant compares it as numbers.  A build CI publishes (RELEASE=1) reports just that; any other reports
 # VERSION+BUILD (git describe), which online updates take for that version.
 VERSION := $(shell TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y.%m.%d.%H%M%S 2>/dev/null || echo 0)
-# The same time in seconds: the build's own idea of "now" before an Echo's clock is set (plugin_index.c pi_floor)
+# The same time in seconds: the build's own idea of "now" before an Echo's clock is set (plugin_index.c pi_floor).
+# Whatever else of the commit goes into hassmic must be fixed in scripts/content-id.sh too
 BUILD_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 # Where online updates look (UPDATE_REPO): this project's releases, or a fork's own (scripts/fork-release.sh)
 include keys/release.conf
