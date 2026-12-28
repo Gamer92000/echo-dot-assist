@@ -215,13 +215,16 @@ $(OUT)/ktree/.config: $(KFRAG)
 endif
 
 # Module.symvers: the kernel's own CRCs where it has CONFIG_MODVERSIONS (athena, cannoli: tools/kcrc.py), for modpost;
-# copied at every build of the module, so a changed list reaches it.  KMOD_INIT: where a kernel whose struct module is
-# not kernel.org's reads the init pointer (cannoli: Android's common kernel), tools/kmod-init.py
+# copied once for all modules, since two copies at the same time can fail, and again when the list changes.  KMOD_INIT:
+# where a kernel whose struct module is not kernel.org's reads the init pointer (cannoli: Android's common kernel),
+# tools/kmod-init.py
+$(OUT)/ktree/Module.symvers: devices/$(DEVICE)/Module.symvers $(OUT)/ktree/.config
+	cp $< $@
+
 $(foreach k,$(KMODS),$(OUT)/$(k).ko): $(OUT)/%.ko: src/kmod/%.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/ktree/.config \
-                   $(wildcard devices/$(DEVICE)/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
+                   $(if $(wildcard devices/$(DEVICE)/Module.symvers),$(OUT)/ktree/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
 	@mkdir -p $(OUT)/kmod-$*
 	cp src/kmod/$*.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/kmod-$*/
-	$(if $(wildcard devices/$(DEVICE)/Module.symvers),cp devices/$(DEVICE)/Module.symvers $(OUT)/ktree/Module.symvers)
 	$(KMAKE) -C $(OUT)/ktree M=$(CURDIR)/$(OUT)/kmod-$* HM_KMOD=$* modules 2>&1 | grep -v -e 'Module.symvers' -e 'no dependencies and modversions' || true
 	$(if $(KMOD_INIT),python3 tools/kmod-init.py $(OUT)/kmod-$*/$*.ko $(KMOD_INIT))
 	cp $(OUT)/kmod-$*/$*.ko $@
