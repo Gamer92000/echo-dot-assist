@@ -18,6 +18,7 @@ FIREBREAK=../gamer-firebreak
 FIREBREAK_URL=https://github.com/Gamer92000/gamer-firebreak
 LAYER_NAME=hassmic-cannoli-overlay.zip
 LAYER=$FW/$LAYER_NAME
+UNLOCK_LAYER=$OUT/unlock.layer         # the SHA-256 of the layer an unlock was started with, until it is through
 UDEV_RULES=/etc/udev/rules.d/73-cannoli.rules
 WIFI_WAIT=900                        # seconds for the Wi-Fi from a phone: the app, a mistyped password, once more
 
@@ -104,7 +105,7 @@ step_layer() {
     local found url sum
     port_there && { ok "not needed: the port is on the Dot already"; return 0; }
     if [ -n "$DRY" ]; then task "Downloading $LAYER_NAME (7 MB)" curl -fsSL -o $LAYER "<the newest release's, $UPDATE_REPO>"; return 0; fi
-    mkdir -p $FW
+    rm -f $UNLOCK_LAYER; mkdir -p $FW
     found=$(curl -fsS --max-time 20 "https://api.github.com/repos/$UPDATE_REPO/releases?per_page=1" 2>> "$LOG" | python3 -c '
 import json, sys
 for a in json.load(sys.stdin)[0]["assets"]:
@@ -144,16 +145,25 @@ step_usb() {
 # "Unlock and install" says what each is for).  A run that stops is resumed by the same command: it carries on from
 # wherever the Dot is.  A Dot rooted without the layer goes through it too: it is rooted again, with the layer.
 step_unlock() {
-    port_there && { ok "rooted already, with this port on it"; return 0; }
-    # again: the step before may have been passed over, or be from weeks ago, before the soldering
-    [ -n "$DRY" ] || step_layer || return 1
+    port_there && { rm -f $UNLOCK_LAYER; ok "rooted already, with this port on it"; return 0; }
+    if [ -z "$DRY" ]; then
+        # a run that stopped goes on with the layer it began with, as gamer-firebreak's guide says ("If a run stops"),
+        # also when a release has a newer one by now.  Else the layer step again: it may have been passed over, or be
+        # from weeks ago, before the soldering
+        if [ -s $LAYER ] && [ -s $UNLOCK_LAYER ] && [ "$(sha256sum < $LAYER | cut -c1-64)" = "$(cat $UNLOCK_LAYER)" ]; then
+            ok "$LAYER_NAME, the one the run before began with (the newest: scripts/setup.sh $DEVICE --restart)"
+        else
+            step_layer || return 1
+            sha256sum < $LAYER | cut -c1-64 > $UNLOCK_LAYER
+        fi
+    fi
     info "It asks for the Dot's power to be cut and connected again, a few times. Do each when it says so."
     # the serial adb_is found (a phone's, with a stock Dot, which has no adb) is not the Dot's to look for; one given
     # by the person stays
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL
     live "Unlocking and installing (gamer-firebreak; follow its own prompts)" \
         in_dir $FIREBREAK uv run firebreak unlock --device cannoli --overlay "$PWD/$LAYER" || return 1
-    waitfor "Looking for this port on the Dot|This port is on the Dot" port_there "" 60 300 && return 0
+    waitfor "Looking for this port on the Dot|This port is on the Dot" port_there "" 60 300 && { rm -f $UNLOCK_LAYER; return 0; }
     fail "gamer-firebreak finished, but the Dot on USB does not answer with this port on it. Trying again runs it again."
     return 1
 }

@@ -40,7 +40,7 @@ curl() {
 todo() { echo "TODO $1"; }; need_sudo() { :; }; need_tools() { :; }
 prompt() { printf -v "$1" '%s' "$3"; }
 run() { : > $Q/calls; "$@" > $Q/out 2>&1; RC=$?; }
-reset() { PROD=cannoli; rm -rf $Q/port $Q/ip $Q/fw $Q/setup.env; STATE_ADB=device UIDN=0 RUNS=1 FB_PORT= FB_EXIT= CURL_EXIT=; }
+reset() { PROD=cannoli; rm -rf $Q/port $Q/unlock.layer $Q/ip $Q/fw $Q/setup.env; STATE_ADB=device UIDN=0 RUNS=1 FB_PORT= FB_EXIT= CURL_EXIT=; }
 said() { grep -q -- "$1" $Q/out; }; called() { grep -q -- "$1" $Q/calls; }
 
 # --- a dry run walks every step, with nothing there and nothing asked of anything
@@ -75,7 +75,7 @@ run step_firebreak
 ok_ $? "at the PC: cloned, rules installed with their group made first, no group membership asked"
 cp $FIREBREAK/contrib/73-cannoli.rules $UDEV_RULES; mkdir -p $FIREBREAK/.git
 run step_firebreak; [ $RC = 0 ] && called "git pull" && ! called sudo; ok_ $? "again: updated, no sudo"
-SSH_CONNECTION=x; run step_firebreak; [ $RC = 1 ] && called "usermod -aG plugdev" && said "next login"; ok_ $? "over ssh, not in plugdev: added, and stops for the new login"
+SSH_CONNECTION=x; run step_firebreak; [ $RC = 1 ] && called "usermod -aG plugdev" && called "adb kill-server" && said "next login"; ok_ $? "over ssh, not in plugdev: added, adb's server ended, and stops for the new login"
 id() { echo "me plugdev"; }; run step_firebreak; [ $RC = 0 ] && ! called usermod; ok_ $? "over ssh, in plugdev: goes on"
 SSH_CONNECTION=; unset -f id
 
@@ -88,6 +88,14 @@ reset; mkdir -p $FW; echo l > $LAYER; run step_unlock; [ $RC = 1 ] && said "does
 reset; mkdir -p $FW; echo l > $LAYER; FB_EXIT=3; run step_unlock; [ $RC != 0 ]; ok_ $? "unlock: gamer-firebreak failed: fails"
 reset; FB_PORT=1; run step_unlock; [ $RC = 0 ] && cmp -s $LAYER $Q/served && called "uv run"; ok_ $? "unlock: no layer (the step passed over, or the file gone): fetched first"
 reset; FB_PORT=1; mkdir -p $FW; cp $Q/old $LAYER; run step_unlock; [ $RC = 0 ] && cmp -s $LAYER $Q/served; ok_ $? "unlock: a layer from weeks ago: the newest one goes on"
+reset; mkdir -p $FW; cp $Q/old $LAYER; sum $Q/old > $Q/unlock.layer; FB_EXIT=3; run step_unlock; r=$RC; FB_EXIT=; FB_PORT=1; run step_unlock
+[ $r != 0 ] && [ $RC = 0 ] && cmp -s $LAYER $Q/old && said "began with" && ! called curl && [ ! -e $Q/unlock.layer ]
+ok_ $? "unlock: stopped and run again: the same layer though there is a newer one, forgotten once it is through"
+reset; FB_EXIT=3; run step_unlock; [ "$(cat $Q/unlock.layer)" = "$(sum $Q/served)" ]; ok_ $? "unlock: stopped: the layer it began with is written down"
+run step_layer; [ $RC = 0 ] && [ ! -e $Q/unlock.layer ]; ok_ $? "layer: the step anew (--restart) forgets the stopped run's"
+reset; mkdir -p $FW; cp $Q/old $LAYER; echo 0000 > $Q/unlock.layer; FB_PORT=1; run step_unlock; cmp -s $LAYER $Q/served; ok_ $? "unlock: the file is not the stopped run's: the newest one"
+reset; mkdir -p $FW; cp $Q/old $LAYER; echo > $Q/unlock.layer; FB_PORT=1; run step_unlock; cmp -s $LAYER $Q/served; ok_ $? "unlock: nothing but a line end written down: the newest one"
+reset; touch $Q/port; echo 0000 > $Q/unlock.layer; run step_unlock; [ $RC = 0 ] && [ ! -e $Q/unlock.layer ]; ok_ $? "unlock: through, seen only at the retry: the stopped run's layer forgotten"
 reset; cp $Q/api $Q/api.ok; echo '{}' > $Q/api; run step_unlock; [ $RC = 1 ] && ! called "uv run"; ok_ $? "unlock: no layer to be had: not started"; mv $Q/api.ok $Q/api
 for w in 1000/device /device; do reset; UIDN=${w%/*}; touch $Q/port; port_there; [ $? != 0 ]; ok_ $? "port_there: no without root (id '$UIDN')"; done
 reset; touch $Q/port; STATE_ADB=recovery; ! port_there; ok_ $? "port_there: no in TWRP"
