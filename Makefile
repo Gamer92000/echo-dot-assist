@@ -520,7 +520,7 @@ export HASSMIC_LOG_TOPICS = all
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
-	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
+	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
@@ -773,6 +773,9 @@ unit-setup_wipe:
 # the guided setup's fixed address (issue #191): its checks against the page's, and fixed_set against stand-ins
 unit-setup_fixed:
 	bash tests/unit/setup_fixed_test.sh
+# the guided setup in a folder with a space in its path (a Windows user "Anna Smith")
+unit-setup_space:
+	bash tests/unit/setup_space_test.sh
 # a fork's own releases (scripts/fork-release.sh, keys/release.conf, secrets/fork.conf), against a stand-in gh
 unit-fork_release:
 	bash tests/unit/fork_release_test.sh
