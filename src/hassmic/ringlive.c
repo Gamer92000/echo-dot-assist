@@ -79,6 +79,7 @@ static char marker_path[300];
 static char dark_text[TEXT_MAX];
 static float shown[MAX_LEDS][3], fade_from[MAX_LEDS][3];   /* the last picture as seen, and a fade's start */
 static long long fade_t0; static int fade_ms;
+static int light_moves;                 /* the light flashes or runs an effect: ours in its dark moments too (moves()) */
 static char frame_path[256];
 static float pwm[101];
 static int (*hold_fn)(void), (*level_fn)(void);
@@ -561,6 +562,16 @@ static void base(const struct ring_light *l, int flashing, long long now, int ro
     if (l->effect != RING_E_NONE && *next > 1000 / RINGLIVE_FPS) *next = 1000 / RINGLIVE_FPS;
 }
 
+/* The light flashes or runs an effect that has something to show: it lights again by itself, however dark it is right
+ * now, so the ring stays ours through a blink's dark half (active_locked).  Without that the writer took each one for
+ * the end: the ring handed back, then a second's sleep, a blink's whole period, so it woke in the dark half every time
+ * and Home Assistant's flash and "Blink" stayed dark (2026-12-28).  Black, brightness 0 or a fill of 0 never lights */
+static int moves(const struct ring_light *l, int flashing)
+{
+    if (!(clamp01(l->brightness) * clamp01(l->color_brightness) > 0) || !(l->r > 0 || l->g > 0 || l->b > 0)) return 0;
+    return flashing || (l->on && l->nleds <= 0 && l->effect != RING_E_NONE && l->fill > 0);
+}
+
 /* lock held: what the ring shows now, as seen, per LED of the driver: the light, the LEDs over it, an animation over
  * all, a fade between the last picture and this one; *next: ms until it changes by itself.  1 if the LEDs' states or
  * what plays changed by itself (a timeout, an animation's end) */
@@ -595,6 +606,7 @@ static int picture(long long now, int rot, const struct ring_light *rl, int flas
             drawn = 1;
         }
     }
+    light_moves = !drawn && enabled && moves(rl, flashing);
     if (!drawn) {
         if (enabled) base(rl, flashing, now, rot, m, seen, next);
         for (int j = 0; j < leds; j++) if (led[j].on) {
@@ -615,10 +627,11 @@ static int picture(long long now, int rot, const struct ring_light *rl, int flas
     return ch;
 }
 
-/* lock held: anything of ours to show (the picture just made has light in it, or a fade still goes to dark) */
+/* lock held: anything of ours to show (the picture just made has light in it, a fade still goes to dark, or the light
+ * is between two flashes) */
 static int active_locked(void)
 {
-    if (anim.on || fade_ms > 0) return 1;
+    if (anim.on || fade_ms > 0 || light_moves) return 1;
     for (int h = 0; h < leds; h++) if (shown[h][0] > 0 || shown[h][1] > 0 || shown[h][2] > 0) return 1;
     for (int j = 0; j < leds; j++) if (led[j].on && (led[j].r > 0 || led[j].g > 0 || led[j].b > 0) && led[j].brightness > 0) return 1;
     return 0;

@@ -37,7 +37,8 @@ int ring_band_rows(int set) { (void)set; return -1; }
 /* ring.c's light, as Home Assistant set it: the bottom layer while the live ring draws it */
 static struct ring_light light = { .brightness = 1, .color_brightness = 1, .r = 1, .g = 1, .b = 1, .fill = 100 };
 static int flashing, light_live;
-int ring_light_now(struct ring_light *l) { *l = light; return flashing; }
+static volatile int rounds;                           /* the writer asks once a round while "Light ring live" is on */
+int ring_light_now(struct ring_light *l) { rounds++; *l = light; return flashing; }
 void ring_light_live(int on) { light_live = on; }
 int ring_live_acs(void) { return 0; }                 /* the frame file here; the Echo Dot 5's slot: fake_ha_ring_acs.py */
 int ring_live_put(const char *rgb) { (void)rgb; return -1; }
@@ -352,7 +353,7 @@ int main(void)
     level = 100; shows("0000FD\n");
 
     /* the Echo's own pattern: hands off, then ours again */
-    hold = 1; msleep(100); int w0 = ringlive_writes();
+    hold = 1; msleep(300); int w0 = ringlive_writes();       /* a write under way is counted after its frame is there */
     put(frame, "00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF\n");     /* ledcontroller's */
     msleep(500); get(t, sizeof t);
     check(ringlive_writes() == w0 && !strncmp(t, "00FFFF", 6), "while the Echo's own shows: not one write");
@@ -470,12 +471,30 @@ int main(void)
     light.on = 1; light.effect = RING_E_RAINBOW; light.fill = 100;
     msleep(200); w0 = ringlive_writes(); msleep(1000); rate = ringlive_writes() - w0;
     snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && moves(w0), w);
-    flashing = 1; light.r = 1; light.g = 0; light.b = 0; msleep(1100);
-    flashing = 0; light.effect = RING_E_NONE;
+    /* Home Assistant's flash and the effect "Blink", half a second lit, half a second dark: lit again after the dark
+     * half (the writer slept a second there, a whole period, and woke in the dark every time), the ring ours all along.
+     * flashing last: the light never neither flashing nor on for a moment on the way to "Blink" */
+    char red[80] = ""; for (int j = 0; j < 12; j++) strcat(red, "FD0000");
+    strcat(red, "\n");
+    light.r = 1; light.g = 0; light.b = 0;
+    for (int k = 0; k < 2; k++) {
+        light.effect = k ? RING_E_BLINK : RING_E_NONE; light.on = k; flashing = !k;     /* a flash: the light itself off */
+        int lit = WAIT(!strcmp(t, red)), off = WAIT(!strcmp(t, dark)), ours = ringlive_active(), again = WAIT(!strcmp(t, red));
+        snprintf(w, sizeof w, "%s: lit (%d), dark (%d), lit again (%d)", k ? "\"Blink\"" : "a flash", lit, off, again);
+        check(lit && off && again, w);
+        check(ours, "  ours in its dark half too: not handed back at every blink");
+    }
+    /* a Blink that can never light is nothing of ours: no writes, and the writer looks once a second, not five times */
+    light.brightness = 0;
+    check(WAIT(!strcmp(t, dark) && !ringlive_active()), "  at brightness 0: dark, not ours");
+    msleep(300); w0 = ringlive_writes(); int r0 = rounds; msleep(1500); int looks = rounds - r0;
+    snprintf(w, sizeof w, "  an idle ring: not one write, %d looks in 1.5 s (at most 2)", looks);
+    check(ringlive_writes() == w0 && looks <= 2, w);
+    light.brightness = 1; light.effect = RING_E_NONE;
     /* off: everything off, ring.c's palette back */
-    WAIT(!strncmp(t, "FD0000", 6)); msleep(20);         /* lit first: dark already would prove nothing */
+    int lit = WAIT(!strncmp(t, "FD0000", 6)); msleep(20);        /* lit first: dark already would prove nothing */
     ringlive_enable(0);
-    check(WAIT(!strcmp(t, dark)) && !ringlive_enabled() && !light_live, "\"Light ring live\" off: dark, the palette's light back");
+    check(lit && WAIT(!strcmp(t, dark)) && !ringlive_enabled() && !light_live, "\"Light ring live\" off: dark, the palette's light back");
     /* the end: ours on the ring, then hassmic stops: the dark frame */
     ringlive_enable(1); light.on = 1; light.r = light.g = light.b = 1;
     check(WAIT(!strncmp(t, "FDFDFD", 6)), "white on");
