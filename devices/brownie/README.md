@@ -1,7 +1,7 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on two Echo Dot 4s**, the second put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on three Echo Dot 4s**, two of them put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
 Assistant. Voice works on the second: the wake word, also over music, and the reply. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
@@ -33,8 +33,8 @@ page: [the boot chain](#reference-the-boot-chain).
 
 ## Read this first
 
-- **This port and gamer-firebreak's whole route have run on two Echo Dot 4s**: on the first by hand, `stock` and then
-  `unlock` with the layer from that stock Dot, in one run; on the second by the guided setup
+- **This port and gamer-firebreak's whole route have run on three Echo Dot 4s**: on the first by hand, `stock` and then
+  `unlock` with the layer from that stock Dot, in one run; on two by the guided setup
   ([what has and what has not][firebreak-guide]). Keep the wires on and expect to run a command again; read
   [gamer-firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
   believe gamer-firebreak.
@@ -54,6 +54,19 @@ page: [the boot chain](#reference-the-boot-chain).
 - A Dot on a build older than 8349 needs **no one-way step**: every Brownie build ships the same bootloader, U-Boot and
   TEE, so gamer-firebreak asks for none, and the install brings the Dot to 8349
   ([details](#a-dot-on-firmware-older-than-8349)).
+
+## The guided setup
+
+`scripts/setup.sh brownie`, on Linux, goes through this page with you: it installs gamer-firebreak and its USB rules,
+takes the newest release's layer or builds one from your checkout, shows the wiring, tries the wires without writing
+anything (`unlock --check`), runs gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)),
+then puts the Dot on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped
+and run again at any point, and `--dry-run` shows the steps without doing any.
+
+Two people have installed an Echo Dot 4 with it. Since then its steps have been rebuilt on the ones it shares with the
+[Echo Dot 5](../cannoli/README.md#the-guided-setup): the command that unlocks is the same, but fetching the layer,
+building one of your own and typing the Wi-Fi on the PC have not run on a real Dot 4 in their present form. On
+Windows, gamer-firebreak is run by hand; the setup can then be run for the settings.
 
 ## What you need
 
@@ -210,9 +223,12 @@ computer it runs on. Take a layer from a release you trust, as you take the bund
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over USB, no updates,
-and `/system/hassmic` holding the port. The guided setup, `scripts/setup.sh brownie`, walks through all of this page's
-steps, gamer-firebreak's command included; it has installed one Echo Dot 4, from a PC with Arch Linux. By hand, set the Dot up from your
-phone as the other models' pages say: an Echo Dot 4 was set up that way, joined Wi-Fi and was taken on by Home Assistant.
+and `/system/hassmic` holding the port. Put the Dot on your Wi-Fi
+[from your phone](../../docs/wiki/Setting-up-from-a-phone.md) (the guided setup has done that by now), then add it in
+Home Assistant.
+
+**Keep `~/.android/adbkey`.** The rooted Dot takes adb over USB from the PC that rooted it and no other
+([gamer-firebreak's guide][firebreak-guide]).
 
 **Volume Up, held from before the power goes on, enters the recovery in slot B.** The rooted boot loader
 gamer-firebreak writes to the Dot carries a button hook, and it has started TWRP on an Echo Dot 4 that way. TWRP has no
@@ -225,11 +241,12 @@ offers what that channel has, signed with the release key. A pushed update has t
 ([above](#how-the-layer-works)):
 
 ```sh
-DEVICE=brownie scripts/ota-push.sh <echo-ip>
+DEVICE=brownie STUBS=1 scripts/ota-push.sh <echo-ip>
 ```
 
 The DEVICE matters; the default is another model. On a commit GitHub has built, nothing compiles; on your own
-unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as any build here.
+unpublished commits, or with the NDK in `toolchain/`, it builds locally: `STUBS=1` spares that build the unpacked
+firmware.
 
 ## Going back to stock
 
@@ -307,7 +324,7 @@ untried on a Dot 4:
 - Open: the wake word from across a room and over loud music; the buttons and the mute switch in
   use; the live ring by eye; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
   the volume curve on a MAX98396 board (`board_vol_brownie` was measured on a TAS5805M unit), the speaker gain's
-  ceiling; the guided setup from Windows.
+  ceiling; the guided setup's present form.
 
 ## What a Dot 4 showed
 

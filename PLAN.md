@@ -5905,7 +5905,7 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       (`port-bundle.sh` with `STUBS=1`, `overlay.py pack`, the owner's key in it); the Wi-Fi typed on the PC (root's
       `wifi.sh join` by the settings page's request, over adb) or from a phone.  No `ROOTED_SKIP`: root alone does not
       say the port is there (`port_there`: the model and `/system/hassmic/VERSION`), and a Dot rooted without the layer goes through
-      gamer-firebreak again.  Checked with stand-ins only (`make unit-setup_cannoli`).  Not yet: any run on a Dot.
+      gamer-firebreak again.  Checked with stand-ins only (`make unit-setup_firebreak`).  Not yet: any run on a Dot.
 
 ## Plugins — 2026-11-18
 
@@ -8178,10 +8178,12 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       -22.56/-23.66/-23.64, 20 cm -23.51/-23.39/-22.76), std 0.07-0.11 a run; brownie's music_latency_ms 47.  A
       session before it with 30 s of stream first: each run slid from -35 to -24 ms, an exponential of tau 19-21 s
       (rms 0.02-0.08 ms): mixsteer's glide onto the count, still under way at the first chirp (~-14 ms of it left).
-- [x] **Guided setup** (2026-12-25): `devices/brownie/setup.sh`, eight steps around gamer-firebreak's own command, at a
-      pinned commit; the layer packed on the PC from the release's signed bundle, byte-identical to the published one
-      (2026.12.25.032604).  `install_satellite` leaves `install-system.sh` out with `LAYER=1`.  A second Echo Dot 4 was
-      installed with it, from Arch Linux.  `tests/unit/setup_brownie_test.sh`.
+- [x] **Guided setup** (PR #456, 2026-12-25 to 28): `devices/brownie/setup.sh` on `scripts/lib/firebreak.sh`, the steps it
+      shares with cannoli's, and one of its own, `unlock --check` (the wires tried, nothing written).  Its first
+      version, with the same order of steps, a pinned gamer-firebreak (73b402c) and the layer packed on the PC from the
+      release's signed bundle (byte-identical to the published one, 2026.12.25.032604), installed two Echo Dot 4s:
+      the author's, from Arch Linux, and one other person's (reported on the PR).  `make unit-setup_firebreak`.  Not
+      yet on a Dot in the shared form: the published layer fetched, a layer built here, the Wi-Fi typed on the PC.
 - [x] **On that second Dot: voice** (2026-12-26, read from Home Assistant).  "Alexa" from another Echo in the same room:
       heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
       played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the
