@@ -304,7 +304,7 @@ need_tools() {
     for t in pacman apt-get dnf; do command -v $t > /dev/null && { mgr=$t; break; }; done
     fail "missing: ${miss[*]}"
     if [ -n "$WINDOWS" ]; then
-        info "unzip, curl and sha256sum come with Git for Windows; adb and fastboot with Android's platform-tools (winget install Google.PlatformTools); python3 from python.org."
+        info "curl and sha256sum come with Git for Windows; adb and fastboot with Android's platform-tools (winget install Google.PlatformTools); python3 from python.org."
         info "Put them on the PATH (open Git Bash again afterwards), then try again."
         return 1
     fi
@@ -516,7 +516,7 @@ magiskpolicy_get() {
         return 0
     task "Downloading magiskpolicy (Magisk v30.7, 12 MB)" sh -c "mkdir -p toolchain ${SEPOLICY_TOOL%/*} &&
         curl -fsSL -o $apk $MAGISK_URL && [ \"\$(sha256sum < $apk | cut -c1-64)\" = $MAGISK_SHA256 ] &&
-        unzip -p $apk lib/armeabi-v7a/libmagiskpolicy.so > $SEPOLICY_TOOL && chmod 755 $SEPOLICY_TOOL &&
+        python3 scripts/zipmember.py $apk lib/armeabi-v7a/libmagiskpolicy.so $SEPOLICY_TOOL && chmod 755 $SEPOLICY_TOOL &&
         [ \"\$(sha256sum < $SEPOLICY_TOOL | cut -c1-64)\" = $MAGISKPOLICY_SHA256 ]" || { rm -f $SEPOLICY_TOOL $apk; return 1; }
     rm -f $apk
 }

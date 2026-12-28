@@ -110,7 +110,7 @@ prebuilt_fetch() {
             { rm -rf $_d; echo "cannot download $_f of release $1" >&2; return 1; }
     done
     python3 scripts/otatool.py install $RELEASE_PUB $_d/$_b $_d/$_b.sig $_d/files > /dev/null ||
-        { rm -rf $_d; echo "release $1: $_b does not verify against $RELEASE_PUB" >&2; return 1; }
+        { rm -rf $_d; echo "release $1: cannot verify (with $RELEASE_PUB) or unpack $_b" >&2; return 1; }
     prebuilt_clear
     _names=
     for _f in $_d/files/*; do
