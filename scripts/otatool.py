@@ -144,7 +144,10 @@ def spit(path, data, mode):
         die(f"{path}: {e.strerror}")
     with os.fdopen(fd, "wb") as f:
         f.write(data)
-        os.fchmod(f.fileno(), mode)             # not subject to umask
+        if hasattr(os, "fchmod"):
+            os.fchmod(f.fileno(), mode)         # not subject to umask
+        else:
+            os.chmod(path, mode)                # Windows before Python 3.13
 
 
 NAME = re.compile(rb"[A-Za-z0-9._-]{1,64}")
