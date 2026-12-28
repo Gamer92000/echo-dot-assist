@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — A timer that ends during a long answer is heard
+
+- **A timer that ends while the Echo answers or listens now rings for its whole time afterwards.** The ring's time ran while its
+  sound waited, so with a short ring time or a long answer it was over before anybody heard it. "Timer ringing" in Home
+  Assistant is on while the sound waits too, so it can be on for longer than the ring time.
+- **A timer that ends while Home Assistant plays media on the Echo (a radio station, for example) rings over it.** It was
+  silent until the media ended.
+
 ## 2026-12-28 — The setup needs no unzip with the release build
 
 - **On Windows the setup of an Echo Dot 2, Echo Dot 3, Echo 2 or Echo Input no longer stops at a missing `unzip`** (issue
