@@ -27,7 +27,7 @@ means: just installed, or after a [factory reset](Reset-and-undo.md#factory-rese
 | **On its network** | no | |
 
 An Echo installed with `scripts/setup.sh` is on your Wi-Fi already. The phone is for a reset, a new network, or an
-install by hand.
+install by hand. The Echo Dot 5 is the exception: its guided setup asks you to do this step.
 
 ## A new or reset Echo
 

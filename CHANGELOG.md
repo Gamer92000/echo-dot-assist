@@ -18,6 +18,13 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
   took a forged request in the device's name, and the device then missed its messages. An independent review found it.
 
+## 2026-12-25 — Echo Dot 5: a guided setup
+
+- **`scripts/setup.sh cannoli` now guides you through installing an Echo Dot 5.** It installs gamer-firebreak, downloads
+  what goes onto the Dot, shows where to solder, runs gamer-firebreak, and waits while you put the Dot on your Wi-Fi from
+  your phone. It has not run on a real Echo Dot 5 yet: read the model's page first, and tell us how it went. Installing
+  by hand works as before.
+
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 
 - **A Zigbee router joins the network you pick, also after a failed try** (issue #426). When a network let the Echo in

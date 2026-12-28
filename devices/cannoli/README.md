@@ -6,7 +6,7 @@ unlocked from stock by the bundle route, set up from a phone, adopted by Home As
 (2026-11-14/15;
 [PLAN.md](../../PLAN.md)).
 
-This is the one model with no guided setup yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
+You solder three wires and run gamer-firebreak, by hand as this page says or from the [guided setup](#the-guided-setup) ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
 builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a
 file of about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS
 with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from
@@ -48,6 +48,15 @@ Amazon's stock one and bakes the layer in, as the OS builder used to bake the po
   adb. Three runs that day stopped first, on things only a Dot could show, all fixed. What has
   run for longer is the older route with a bundle built by the OS builder. Keep the wires on,
   and expect to run the command again rather than lose the Dot.
+
+## The guided setup
+
+`scripts/setup.sh cannoli`, on Linux, goes through this page with you: it installs gamer-firebreak and
+its USB rules, downloads the layer, shows the wiring, runs gamer-firebreak (which asks its own questions,
+as [below](#3-unlock-and-install)), then waits while you put the Dot on your Wi-Fi from your phone and
+takes your settings. It can be stopped and run again at any point, and `--dry-run` shows the steps
+without doing any. **It has not run on a real Dot yet**: read this page first, and
+[report](https://github.com/Gamer92000/echo-dot-assist/issues) what it did.
 
 ## What you need
 
@@ -223,11 +232,8 @@ script on the computer it runs on. Take a layer from a release you trust, as you
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over
-USB, no updates, and `/system/hassmic` holding the port. `scripts/setup.sh cannoli` wraps the steps
-above (gamer-firebreak, the layer, the soldering, this install) with the same screen every other
-model's guided setup has; it has not run on a real Dot yet (`UNTESTED=1` in `setup.sh`), so read
-through this page first and try it with `--dry-run`. Set the Dot up from your phone as the other
-models' pages say.
+USB, no updates, and `/system/hassmic` holding the port. Put the Dot on your Wi-Fi
+[from your phone](../../docs/wiki/Setting-up-from-a-phone.md), then add it in Home Assistant.
 
 [Updates](../../README.md#updating) arrive over Wi-Fi: pick a channel on the settings page and
 Home Assistant offers what that channel has, signed with the release key. A pushed update has to
@@ -317,7 +323,7 @@ same stock with a layer holds the same files with the same modes and labels, and
 rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Bluetooth
 audio from a phone works (a user's Dot 5, issue #309: an iPhone over AAC, 19 minutes with a pause,
 no dropouts). Open: playing to a Bluetooth speaker, the volume curve (the Dot 2's stands in),
-guided setup.
+a run of the guided setup on a Dot.
 
 Updates never touch the read-only system image, so a broken update cannot brick the Echo. If a
 new version works but cuts the Echo off the network, the Echo steps back by itself: after two

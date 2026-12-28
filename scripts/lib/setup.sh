@@ -1038,7 +1038,8 @@ done_screen() {
     tell "The next Echo" \
         "scripts/setup.sh${DEVICE:+ $DEVICE} --restart" \
         "${DIM}With this one's settings: export them on its settings page first; the install step asks for the file.$N"
-    warn "Back up secrets/update.key: it signs your updates."
+    # a model's setup.sh clears it where the Echo takes no updates signed here (cannoli: the released layer's key)
+    [ -z "${UPDATE_KEY_HERE-1}" ] || warn "Back up secrets/update.key: it signs your updates."
     local l; for l; do info "$l"; done
     printf '\n'
 }
