@@ -71,7 +71,10 @@ api $(sum $Q/served); CURL_EXIT=18 run step_layer; CURL_EXIT=
 
 # --- gamer-firebreak and USB access
 reset
-sudo() { echo "sudo $*" >> $Q/calls; }; export -f sudo; export Q
+# a program, not an exported function: the step's `sh -c` is dash on Debian and Ubuntu, which takes no functions, and the
+# real sudo ran in its place (CI)
+mkdir -p $Q/bin; printf '#!/bin/sh\necho "sudo $*" >> "$Q/calls"\n' > $Q/bin/sudo; chmod +x $Q/bin/sudo; export Q PATH="$Q/bin:$PATH"
+[ "$(command -v sudo)" = "$Q/bin/sudo" ] || { echo "FAIL the sudo stand-in does not run"; exit 1; }
 id() { echo "me wheel"; }
 run step_firebreak
 [ $RC = 0 ] && called "git clone $FIREBREAK_URL" && called "sudo groupadd -r -f plugdev" && ! called usermod
