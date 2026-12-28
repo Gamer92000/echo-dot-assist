@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Setup on Windows works with Python before 3.13
+
+- **The setup no longer stops at "Build" on Windows with Python 3.12 or older** (issue #474). It could not unpack the release
+  and said that the bundle "does not verify", although its signature was good.
+
 ## 2026-12-28 — The light ring blinks again with "Light ring live" on
 
 - **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its

@@ -8223,3 +8223,9 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
       too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
 - [ ] On an Echo: not tried.
+
+## Setup on Windows with Python before 3.13 (2026-12-28, #474)
+
+- [x] The Dot 2's release bundle had passed the signature check when unpacking stopped at the first file.
+      Windows has `os.fchmod` only from Python 3.13 on.  Where it is missing, `scripts/otatool.py` sets the mode by
+      name.  `tests/otatool_test.sh` installs the C tool's bundle with and without `os.fchmod`.
