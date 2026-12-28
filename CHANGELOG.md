@@ -8,8 +8,8 @@ What changed for people using the Echo, newest first. Details and measurements a
   to solder, tries the wires without writing anything, runs gamer-firebreak, and takes your settings. You choose whether
   the newest release goes onto the Dot or a build of your own, and whether you type the Wi-Fi on the PC or give it from
   your phone. Two people installed theirs with its first version. Installing by hand works as before.
-- **Voice works on an Echo Dot 4**: the wake word, also while it plays music, and the reply. Its buttons, Bluetooth audio
-  and calls are still to be tried.
+- **The basic functions have been tried on an Echo Dot 4 and work**, voice included: the wake word, also while it plays
+  music, and the reply.
 - **The setup of the Echo Dot 5 and Dot 4 now tells you to keep a copy of `~/.android/adbkey`**: the Dot takes adb over USB
   only from the PC that rooted it.
 

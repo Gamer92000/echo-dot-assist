@@ -3,7 +3,7 @@
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
 `ro.product.device` = `brownie`. **This port runs on three Echo Dot 4s**, two of them put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
-Assistant. Voice works on the second: the wake word, also over music, and the reply. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
+Assistant. The basic functions have been tried on a Dot 4 and work, voice among them. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
 motion's module links against the kernel's own CRCs.
 
@@ -306,8 +306,8 @@ Volume Up started brings up rooted Fire OS.
 ## How the port runs
 
 Read from the firmware. [What a Dot 4 showed](#what-a-dot-4-showed) lists what one Echo gave for the parts and
-the paths named here, and what the port did at its first boot and its setup there; the rest of its behaviour is
-untried on a Dot 4:
+the paths named here, and what the port did at its first boot and its setup there. The basic functions have been
+tried since and work; what is still open is the last point:
 
 - Stock kernel (4.9.77+), Amazon's mixer, Pryon wake word engine and DSP firmware. `INSTALL=cannoli-ubi`:
   `/system` gets the Dot 5's writable OverlayFS on `/data`, mounted early in boot by [`prepare.sh`](prepare.sh)
@@ -321,8 +321,7 @@ untried on a Dot 4:
   CRCs (`kconfig`, `Module.symvers`, read out of the boot image).
 - The light ring live: each LED's colour file of whichever of the three drivers is there, at stock's brightness
   for that driver (`led_mute_ring_config.json` has a table per driver).
-- Open: the wake word from across a room and over loud music; the buttons and the mute switch in
-  use; the live ring by eye; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
+- Open: the wake word from across a room and over loud music; the live ring by eye; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
   the volume curve on a MAX98396 board (`board_vol_brownie` was measured on a TAS5805M unit), the speaker gain's
   ceiling; the guided setup's present form.
 
@@ -355,7 +354,7 @@ What has run on that Echo, and what has not:
 
 - **gamer-firebreak's whole route and `stock`, through its commands.** `stock` brought the Echo back to Amazon's 8349, and
   `unlock --overlay` from that stock Echo rooted it again with the port on it, in one run. The recovery came from
-  gamer-firebreak's cache, a build on that computer, not from its download, which is not published yet. Then the port was
+  gamer-firebreak's cache, a build on that computer, not from its download, which was not published then. Then the port was
   set up from a phone, taken on by Home Assistant and paired with Music Assistant.
 - **gamer-firebreak's command, with this port's layer, from TWRP.** Started with Volume Up held, the Echo in TWRP, the
   command found the backup the earlier run had made and validated it; the policy tool patched the policy in
@@ -369,8 +368,9 @@ What has run on that Echo, and what has not:
   every changed file of it back; slot A was written and read back; and the Echo booted rooted Fire OS.
 - **The button hook of the rooted boot loader.** With Volume Up held from before power-on the Echo started TWRP,
   whose ring filled in TWRP's orange; with the button up, rooted Fire OS; and out of that TWRP, rooted Fire OS again.
-- **Not yet:** the recovery's download; this port heard to speak, and its buttons, live ring, Wi-Fi motion, updates
-  and rollback in use; and any Echo Dot 4 but that one.
+- **Not on that Echo at the time:** the recovery's download; this port heard to speak, and its buttons, live ring,
+  Wi-Fi motion, updates and rollback in use. The basic functions have been tried since; what is still open is under
+  [How the port runs](#how-the-port-runs).
 
 ## Reference: the boot chain
 

@@ -8188,10 +8188,10 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
       played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the
       microphones' switch entity and Music Assistant playback taken and reported back; no disconnect from Home Assistant in the 20 h read.
-- [ ] **On a Dot.**  The wake word from across a room and over loud music, the buttons and the mute switch in
-      use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
+- [x] **On a Dot: the basic functions** tried by the maintainer and working (reported 2026-12-28).
+- [ ] **On a Dot.**  The wake word from across a room and over loud music, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
-      mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+      mSBC (cannoli's taken), Bluetooth audio, the recovery's download.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 
