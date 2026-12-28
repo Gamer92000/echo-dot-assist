@@ -3207,7 +3207,8 @@ static long long mono_ms(void);
 #define RINGING_MAX 4
 static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
-static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
+static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped, or not heard yet */
+static atomic_llong ring_due;                                   /* ms: the ring time of a timer not heard yet, 0: none (ring_heard) */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
  * alarm tone, the built-in blip, or one uploaded on the page; set with the lock, read by the earcon thread.  The
  * page's "Play" (preview) rings it once, PREVIEW_MS at most */
@@ -3337,7 +3338,8 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     if (i == nringing) nringing++;
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
     timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
-    atomic_store(&alarm_until, timer_ring_s ? mono_ms() + timer_ring_s * 1000LL : LLONG_MAX);
+    atomic_store(&alarm_until, LLONG_MAX);
+    atomic_store(&ring_due, timer_ring_s * 1000LL);
     log_private("alarm: %s rings (%d ringing)", ringing[i].name, nringing);       /* (a timer's name, as it was said) */
     alarm_set(1);
     screen_timers_changed();
@@ -3687,12 +3689,21 @@ static short *scaled(const short *pcm, size_t n, int q16)
 
 static int ring_sound;
 static int ring_go(void) { return atomic_load(&call_ring) == ring_sound && !atomic_load(&sounds_pending); }
+/* The ring time begins as the ring is heard: a timer that ends while a pipeline (or a call's ring) keeps its sound back
+ * would run out unheard */
+static void ring_heard(void)
+{
+    long long ms = atomic_exchange(&ring_due, 0);
+    if (ms) atomic_store(&alarm_until, mono_ms() + ms);
+}
 /* a timer's sound plays on until it is stopped or rings out, and gives way to a pipeline (speech to text must hear the
  * user, not the ring), our other sounds and a Drop In's ring; then it starts again from the top */
 static int alarm_go(void)
 {
-    return atomic_load(&alarm_on) && mono_ms() <= atomic_load(&alarm_until) && !atomic_load(&busy) && !atomic_load(&sounds_pending)
-           && atomic_load(&call_ring) < 0;
+    if (!atomic_load(&alarm_on) || mono_ms() > atomic_load(&alarm_until) || atomic_load(&busy) || atomic_load(&sounds_pending)
+        || atomic_load(&call_ring) >= 0) return 0;
+    ring_heard();                       /* here, not once a round: a timer that ends under another's ring is heard at once */
+    return 1;
 }
 static int preview_go(void)
 {
@@ -3772,7 +3783,7 @@ static void *earcon_thread(void *arg)
                 short *quiet = scaled(pcm, n, atomic_load(&timers_q16));
                 if (pv) { atomic_store(&preview_until, mono_ms() + PREVIEW_MS); atomic_store(&earcon_sounding, 1); sound_start(); }
                 if (pcm != beep) play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
-                else for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE);
+                else { if (!pv) ring_heard(); for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE); }
                 free(quiet);
                 if (pv) { sound_over(); atomic_store(&earcon_heard_until, mono_ms() + 250); atomic_store(&earcon_sounding, 0); }
                 else if (pcm == beep) usleep(800000);

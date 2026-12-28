@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — A timer that ends during a long answer is heard
+
+- **A timer that ends while the Echo answers or listens now rings for its whole time afterwards.** The ring's time ran while its
+  sound waited, so with a short ring time or a long answer it was over before anybody heard it.
+
 ## 2026-12-28 — The light ring blinks again with "Light ring live" on
 
 - **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
