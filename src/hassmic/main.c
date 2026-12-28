@@ -1952,6 +1952,17 @@ static void trigger(int touch, uint64_t from)
                     connected ? "a client is linked, no voice assistant running" : "no Home Assistant link");
             led("-s", "anim_start_error_short");
         }
+    } else if (state == LISTENING && !touch) {
+        /* said again while the request is still open: what follows belongs to it.  The end heard here (micend.h) went on
+         * counting, and one said too softly to count as the talker was answered with that end a moment later.  What
+         * follows such a one is likely as soft: nothing ends here until the talker was heard for 300 ms anew (Home
+         * Assistant's VAD does).  Not when the talker was heard since the word began (it was loud enough, or the command
+         * after it was, by the time a round let it through): a short command may be all there is, and its pause ends it */
+        int soft = (int64_t)mic_end.quiet * (CAP_RATE / 100) >= (int64_t)(mic_end.at - kw_begin);
+        if (mic_end.mode) LOGT(LOG_REQUESTS, "wake word again: the request stays open (talker heard %d ms, quiet for %d ms%s)\n",
+                               mic_end.heard * 10, mic_end.quiet * 10, soft ? "; not heard since the word began, waited for anew" : "");
+        if (soft) mic_end.heard = 0;
+        mic_end.quiet = 0;
     } else if (state == IDLE && !touch && stopped_now()) {
         LOGT(LOG_REQUESTS, "stop: came during the round, nothing started\n");
     } else if (state == IDLE) {

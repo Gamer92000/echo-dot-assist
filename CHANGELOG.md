@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — The wake word said again keeps the request open
+
+- **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
+  softly or from further away, the request could end a moment later, and what you said after it was lost. Now what you
+  say after it counts even if it is as soft: the Echo ends the request only after hearing you clearly again; until then
+  Home Assistant decides, as without the setting. This helps mostly with "Relaxed": the shorter pauses of "Normal" and
+  "Aggressive" are often over before a soft wake word is recognised, and the Echo then starts a new request, as before.
+
 ## 2026-12-28 — A timer that ends during a long answer is heard
 
 - **A timer that ends while the Echo answers or listens now rings for its whole time afterwards.** The ring's time ran while its
