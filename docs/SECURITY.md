@@ -47,7 +47,13 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
   address or a `.local` name counts as one at home.
   Not covered: a web site that makes its own name lead to the Echo's address (DNS rebinding) passes for the Echo's own
   page: it reads what the login page does, and the page's files, so it can tell the build. A program on your network
-  can do both anyway. Neither gets a login by it.
+  can do both anyway. Either can also ask for a login; neither gets one without the press.
+- **A web site cannot ask for a login.** The Echo takes one only from its own page (under any name), from a page at a
+  private address or a name only a home network has (`.local`, `.lan`, `.internal`, `.home.arpa`, one without a dot), as
+  another Echo's is, and from programs, which are on your network. Until
+  2026-12-28 any web site open in a browser at home could ask: the ring showed the usual login, and a press let the
+  site in (GHSA-cwx7-fxfw-cr5f). The exception is DNS rebinding, above: such a site passes for the Echo's own page. So
+  press only when you asked for a login yourself.
 - **One thing waits for the button at a time, and a press is not turned from the wait it was armed for to
   another.** The same button lets a browser in, opens adb, accepts a plugin and (held for a second, not
   pressed) takes the note of a copied plugin off. Whatever waits for it was armed by one request, the ring shows

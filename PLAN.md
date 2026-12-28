@@ -450,6 +450,14 @@ Run in this order. Each step says what it proves.
       in the repository, they told a web page the build.  Left open: DNS rebinding (no Origin; docs/SECURITY.md).
       Open: a page behind a proxy is such a page too: no notes of Echos it is not logged in to, and no way to find an
       Echo at the address its router newly gave it (a fixed one the page knows, and asks there).
+- [x] A login only from the Echos' own pages (web.c `login_from`, 2026-12-28, GHSA-cwx7-fxfw-cr5f): `POST /api/login` was
+      taken from any web site's page.  Now 403 `why` "origin" ahead of `login_ask` (nothing armed, no contest), unless
+      there is no Origin, it is a private address or a home's name (`home_name`), `Sec-Fetch-Site` is same-origin, or Origin's host
+      is Host's (the port too where it is ours).  A proxy over plain HTTP must hand on Host; a page under a public name cannot log in to other
+      Echos.  Left open: DNS rebinding.  `/api/vouch/nonce` and `/login` stay open to any page (a page under a public name
+      gets into the members by them), so they keep nothing for strangers: the nonce carries its time and a MAC
+      (`nonce_make`; eight places were pushed out by anyone), refusals are logged once a minute without their words.
+      `tests/fake_web.py`, `tests/fake_ha_arbitration_rounds.py`.
 - [~] Ducking depth and multi press (2026-11-08): `DUCK` (a sixth, -15.6 dB) was fixed; the setting `music_duck` (0..60 dB, default 16,
       about the old 15.6) is the target of `music_duck()`'s glide in sendspin.c and a2dp.c, read through `settings_duck_gain()` (any thread).
       Reason: over a loud audiobook 15.6 dB left too little voice for STT. Setting `multi_press` (off): the action button pressed

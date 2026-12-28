@@ -98,9 +98,30 @@ async def main():
               "CORS preflight: another Echo's page may call this one (the signature is what counts)")
 
         check(b.call("GET", "/api/state")[0] == 401, "not logged in: no state")
+        # a login asked for by a web site (GHSA-cwx7-fxfw-cr5f): refused before anything waits for the button
+        def ask(key, **hd):
+            st, _, a = rq("POST", "/api/login", f"{key} some page".encode(), {k.replace("_", "-"): v for k, v in hd.items()})
+            return st, json.loads(a)
+        site = "ab" * 32; no = (403, {"login": "refused", "why": "origin"})
+        foreign = [dict(Origin=o) for o in ("https://example.com", f"http://example.com:{WEB}", f"http://8.8.8.8:{WEB}", "null", "http://192.168.1.20.example.com")]
+        foreign += [dict(Origin="https://example.com", Sec_Fetch_Site="cross-site"), dict(Origin="https://a.example.com", Sec_Fetch_Site="same-site"),
+                    dict(Origin="http://example.com", Host="example.com.org"), dict(Origin="http://example.com.org", Host="example.com"),
+                    dict(Origin="http://" + "a" * 120, Host="a" * 120),
+                    dict(Origin="http://example.com", Host=f"example.com:{WEB}"), dict(Origin="http://[2001:db8::1]"), dict(Origin="chrome-extension://abcdefghijklmnopabcdefghijklmnop"), dict(Origin="moz-extension://0a1b2c3d"), dict(Origin="app://name"), dict(Origin="http://lan.example.com"),
+                    dict(Origin="http://echo.lan.example.com"), dict(Sec_Fetch_Site="cross-site"), dict(Sec_Fetch_Site="same-site")]
+        got = [ask(site, **hd) for hd in foreign]
+        check(all(g == no for g in got) and "login waits for the action button" not in open(log).read(), f"a login asked for by a web site: refused, nothing waits: {got}")
         check(b.login() == "waiting" and b.login() == "waiting", "login waits for the button")
+        check(ask(site, Origin="https://example.com") == no and b.login() == "waiting", "...and a web site asking meanwhile does not contest it")
+        own = [dict(Origin=f"http://192.168.1.20:{WEB}"), dict(Origin=f"http://echo-dot.local:{WEB}"), dict(Origin="http://echo.example.com", Host="Echo.example.com:80"),
+               dict(Origin="https://echo.example.com", Host=f"127.0.0.1:{WEB}", Sec_Fetch_Site="same-origin"), dict(Origin="http://[fd00::2]:8080", Host="[fd00::2]"),
+               dict(Origin=f"http://echo.example.com:{WEB}", Host=f"echo.example.com:{WEB}"), dict(Origin=f"http://echo-kitchen:{WEB}"),
+               *(dict(Origin=f"http://echo.{e}:{WEB}") for e in ("lan", "internal", "home.arpa"))]
+        got = [ask(b.pub.hex(), **hd) for hd in own]
+        check(all(g == (200, {"login": "waiting"}) for g in got), f"an Echo's own page asks, also behind a proxy: {got}")
         proc.send_signal(signal.SIGUSR2); await until(lambda: "login approved" in open(log).read())    # the action button
         check(b.login() == "approved" and "login approved" in open(log).read(), "the action button approved it")
+        check(ask(b.pub.hex(), Origin="https://example.com") == (200, {"login": "approved"}), "a key let in before is told so, wherever its page is")
         # the log viewer: signed, the Sendspin pairing token blanked (the page is plain HTTP)
         with open(log + ".1", "w") as f: f.write("== log rotated\nsendspin: pairing token SP:0ABCDEF234567\n")
         st, _, l0 = b.call("GET", "/api/log/0"); st1, _, l1 = b.call("GET", "/api/log/1")

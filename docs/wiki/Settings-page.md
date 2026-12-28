@@ -145,7 +145,9 @@ and what to do. What the Echo network is: [Several Echos](Several-Echos.md).
 
 The page talks to your other Echos directly, at their own addresses on port 28931, even when you opened it through a
 reverse proxy. That works over plain HTTP only: a page that came through an HTTPS proxy may not call them (the
-browser blocks it). Open `http://<echo-ip>:28931` for those.
+browser blocks it). Open `http://<echo-ip>:28931` for those, and also to log in to another Echo when you opened the
+page under an internet name of your own: an Echo takes a login only from its own page or from one at a home network
+address or name (such as `echo.lan`).
 
 ### Jumping to another Echo
 
@@ -386,6 +388,12 @@ another of your Echos then.
 ### "The button was not pressed within a minute"
 
 The login ran out. Press **Ask the Echo** again, wait for "Waiting… press the action button", then press.
+
+### "The Echo takes a login only from its own page"
+
+The Echo could not tell that the page is its own, so it did not ask for the button. This keeps web sites from asking
+for a login. Open `http://<echo-ip>:28931` and log in there. If you use a reverse proxy over plain HTTP, set it to pass
+the `Host` header on (nginx: `proxy_set_header Host $host;`).
 
 ### The second browser has to wait
 

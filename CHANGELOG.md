@@ -2,6 +2,25 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Settings page: a web site can no longer simply ask for a login
+
+- **Security: a web site open in a browser on your network could ask an Echo for a login.** The ring showed the usual login,
+  and if somebody then pressed the action button, that site was let into the settings. The Echo now refuses such a request,
+  and the ring stays off. Nobody got in without a press. Reported by dmetelenko (GHSA-cwx7-fxfw-cr5f).
+  One trick is left: a site that makes its own name lead to the Echo's address (DNS rebinding) can still ask. So press
+  only when you asked for a login yourself.
+- **"Log in" on the Echos page tells you to press the other Echo's button only once that Echo waits for it.** Before, a press
+  could have served something else that waited there.
+- **If you ever pressed the button for a login you had not asked for**, open the System page of **every** Echo, not only that
+  one: a browser let in on one Echo can get into the others of its network. Remove every browser but "This browser", then
+  go through all Echos once more, and log your other browsers in again. The names in the list prove nothing: whoever logs
+  in chooses them.
+- **A web site can no longer get in the way of "Log in through" another Echo, or fill the Echo's log.** It could make such a
+  login fail, and write lines of its own words into the log. It got in by neither.
+- **If you open the page through a reverse proxy over plain HTTP**, the proxy must pass the `Host` header on, or a new login
+  is refused. Browsers already logged in stay so. From a page opened under an internet name of your own (also `fritz.box`),
+  you cannot log in to another Echo any more: open that Echo's page at its IP address.
+
 ## 2026-12-28 — Echo Dot 4: a guided setup
 
 - **`scripts/setup.sh brownie` now guides you through installing an Echo Dot 4.** It installs gamer-firebreak, shows where

@@ -51,6 +51,7 @@
  *   page; and the Echo's public key comes from GET /api/hello unsigned.
  *
  * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts;
+ * a login, which has no signature yet, is taken from the Echos' own pages only (login_from);
  * the page's own files are for its own pages only (respond_file).
  * What /api/hello says without one goes by who asks (hello_for).
  */
@@ -222,8 +223,11 @@ static char note[NOTE_MAX + 1];
  * hello cut short is no JSON, and the login page cannot start */
 #define HELLO_MAX 4096
 #define NONCE_MS 120000
-static struct { uint8_t pub[32], nonce[16]; long long at; } nonces[8];      /* handed out for a login through another Echo */
-static unsigned nonce_next;
+#define VOUCH_SAY_MS 60000
+/* Handed out for a login through another Echo: nobody's request is signed yet, so nothing is kept per nonce (eight
+ * places, the oldest overwritten, let any web site open at home push out the one the owner's page was using).  A nonce
+ * says itself when it was made and for which key: nonce_make.  Kept are only the ones that let a browser in: once each */
+static struct { uint8_t nonce[16]; long long at; } nonce_used[32];          /* lk */
 /* ... and for a plugin's acceptance through another Echo (sync, below): asked for with a signed request, so each is
  * an approved browser's.  Eight at a time, the oldest overwritten; each good for one answer, within ACC_NONCE_MS */
 static int ACC_NONCE_MS = 120000;   /* HASSMIC_PLUGIN_NONCE_MS for the tests */
@@ -373,6 +377,42 @@ static int voucher(uint8_t out[16], const uint8_t target[32], const uint8_t brow
     crypto_blake2b_update(&ctx, (const uint8_t *)via, strlen(via));
     crypto_blake2b_final(&ctx, out); crypto_wipe(k, sizeof k);
     return 0;
+}
+
+/* lk held.  Seconds since boot (4 bytes), random (4), and 8 of a MAC over both and the browser's key, under a key of
+ * this start's alone: a restart ends them all */
+static void nonce_mac(uint8_t out[8], const uint8_t n[8], const uint8_t pub[32])
+{
+    static uint8_t key[32]; static int have; crypto_blake2b_ctx ctx;
+    if (!have) { ws_random(key, sizeof key); have = 1; }
+    crypto_blake2b_keyed_init(&ctx, 8, key, 32);
+    crypto_blake2b_update(&ctx, (const uint8_t *)"hassmic voucher nonce 1", 23);
+    crypto_blake2b_update(&ctx, n, 8); crypto_blake2b_update(&ctx, pub, 32);
+    crypto_blake2b_final(&ctx, out);
+}
+static void nonce_make(uint8_t n[16], const uint8_t pub[32])
+{
+    uint32_t s = (uint32_t)(now_ms() / 1000);
+    for (int i = 0; i < 4; i++) n[i] = (uint8_t)(s >> (24 - 8 * i));
+    ws_random(n + 4, 4); nonce_mac(n + 8, n, pub);
+}
+#define NONCE_USED ((int)(sizeof nonce_used / sizeof *nonce_used))
+/* a place for one more used nonce, or -1: one that is still good keeps its place, or it would let in a second time (a
+ * second more than NONCE_MS: the nonce tells whole seconds) */
+static int nonce_place(long long now)
+{
+    for (int i = 0; i < NONCE_USED; i++) if (!nonce_used[i].at || now - nonce_used[i].at > NONCE_MS + 1000) return i;
+    return -1;
+}
+/* one of ours for this key, fresh, and nobody let in with it yet */
+static int nonce_good(const uint8_t n[16], const uint8_t pub[32])
+{
+    uint8_t want[16] = {0}, got[16] = {0}; long long now = now_ms();
+    uint32_t s = (uint32_t)n[0] << 24 | (uint32_t)n[1] << 16 | (uint32_t)n[2] << 8 | n[3];
+    nonce_mac(want, n, pub); memcpy(got, n + 8, 8);
+    if (crypto_verify16(want, got) || now / 1000 - (long long)s > NONCE_MS / 1000) return 0;
+    for (int i = 0; i < NONCE_USED; i++) if (nonce_used[i].at && !memcmp(nonce_used[i].nonce, n, 16)) return 0;
+    return 1;
 }
 
 /* ---- what waits for the action button.
@@ -1245,7 +1285,7 @@ static const char *login_ask(const uint8_t pub[32], const char *label, uint32_t 
 
 /* ---------------------------------------------------------------- HTTP */
 
-struct req { char method[8], path[256], pub[80], ctr[24], mac[48], ticket[24], origin[96]; char *body; size_t blen; };
+struct req { char method[8], path[256], pub[80], ctr[24], mac[48], ticket[24], origin[96], host[96], site[16]; char *body; size_t blen; };
 
 static int send_all(int fd, const void *p, size_t n)
 {
@@ -1368,6 +1408,8 @@ static int read_request(struct conn *c, struct req *r)
         else if (!strcasecmp(line, "X-HM-Ticket")) snprintf(r->ticket, sizeof r->ticket, "%s", v);      /* (a member's GET /api/plugins/revoked) */
         else if (!strcasecmp(line, "X-HM-Mac")) snprintf(r->mac, sizeof r->mac, "%s", v);
         else if (!strcasecmp(line, "Origin")) snprintf(r->origin, sizeof r->origin, "%s", v);
+        else if (!strcasecmp(line, "Host")) snprintf(r->host, sizeof r->host, "%s", v);
+        else if (!strcasecmp(line, "Sec-Fetch-Site")) snprintf(r->site, sizeof r->site, "%s", v);
     }
     /* a piece of an artifact, a microWakeWord model, a light ring design and a sound of one's own are the big bodies:
      * everything else is a few lines */
@@ -1510,6 +1552,39 @@ static int hello_for(const struct req *r)
     snprintf(h, sizeof h, "%s", r->origin + 7); h[strcspn(h, ":")] = 0; n = strlen(h);
     if (inet_pton(AF_INET, h, &a) == 1) return pnet_local(a.s_addr) || ntohl(a.s_addr) >> 24 == 127 ? HELLO_HOME : HELLO_ANY;
     return !strcmp(h, "localhost") || (n > 6 && !strcasecmp(h + n - 6, ".local")) ? HELLO_HOME : HELLO_ANY;
+}
+
+/* the host of "<host>[:<port>]", an IPv6 address in its brackets */
+static size_t host_len(const char *s) { const char *e = *s == '[' ? strchr(s, ']') : NULL; return e ? (size_t)(e - s) + 1 : strcspn(s, ":"); }
+
+/* a name only a home's own DNS answers for: a bare one, or under an ending no web site can have (.local: hello_for) */
+static int home_name(const char *h, size_t n)
+{
+    static const char *const ends[] = { ".lan", ".internal", ".home.arpa" };
+    if (!n || *h == '[') return 0;
+    if (!memchr(h, '.', n)) return 1;
+    for (size_t i = 0; i < sizeof ends / sizeof *ends; i++) { size_t l = strlen(ends[i]); if (n > l && !strncasecmp(h + n - l, ends[i], l)) return 1; }
+    return 0;
+}
+
+/* May the page that sent this ask for a login?  Any web site open in a browser at home could: the ring then showed the
+ * usual login, and a press let the site in (GHSA-cwx7-fxfw-cr5f).  Taken: a program (neither Origin nor Sec-Fetch-Site:
+ * a browser names its page on every POST), a page at home (hello_for, home_name), and this Echo's own page under
+ * whatever name: the browser says so itself (Sec-Fetch-Site, over HTTPS only, which a proxy hands on), or Origin names
+ * the host asked for.  A page can set none of these headers.  A proxy over plain HTTP has to hand on Host for that; its
+ * port is not ours, so ports count only where Host has ours (no proxy): a web site's page on port 80 whose name also
+ * leads to the Echo is another origin then.  Not kept out: DNS rebinding with our port, as in hello_for */
+static int login_from(const struct req *r)
+{
+    const char *o; size_t n;
+    if (!strcmp(r->site, "same-origin")) return 1;
+    if (!r->origin[0]) return !r->site[0];
+    if (hello_for(r) == HELLO_HOME) return 1;
+    if (strlen(r->origin) == sizeof r->origin - 1 || strlen(r->host) == sizeof r->host - 1 || (strncmp(r->origin, "http://", 7) && strncmp(r->origin, "https://", 8))) return 0;    /* (cut short, "null", or a browser extension's) */
+    o = strstr(r->origin, "://") + 3; n = host_len(o);
+    if (home_name(o, n)) return 1;
+    if (!n || n != host_len(r->host) || strncasecmp(o, r->host, n)) return 0;
+    return r->host[n] != ':' || atoi(r->host + n + 1) != core_web_port || !strcmp(o + n, r->host + n);
 }
 
 /* root's kiosk_tick keeps this file while the Kiosk Satellite app is installed: the daemon's user cannot read packages.list */
@@ -2244,8 +2319,7 @@ static void vouch_api(int fd, struct req *r)
     if (!strcmp(r->path, "/api/vouch/nonce")) {
         if (sscanf(r->body, "%79s", a) != 1 || unhex(pub, a, 32)) { respond_json(fd, 400, "{\"error\":\"key\"}"); return; }
         pthread_mutex_lock(&lk);
-        unsigned i = nonce_next++ % 8;
-        memcpy(nonces[i].pub, pub, 32); ws_random(nonces[i].nonce, 16); nonces[i].at = now_ms(); hex(nh, nonces[i].nonce, 16);
+        nonce_make(nonce, pub); hex(nh, nonce, 16);
         pthread_mutex_unlock(&lk);
         snprintf(o, sizeof o, "{\"nonce\":\"%s\"}", nh); respond_json(fd, 200, o);
     } else if (!strcmp(r->path, "/api/vouch/issue")) {
@@ -2267,19 +2341,20 @@ static void vouch_api(int fd, struct req *r)
         memcpy(via, vb, vl); via[vl] = 0;
         for (char *x = via; *x; x++) if ((unsigned char)*x < 0x20 || *x == 0x7f) *x = ' ';     /* anyone's words, into the log: one line */
         if (k) { snprintf(label, sizeof label, "%s", r->body + k); for (char *x = label; *x; x++) if ((unsigned char)*x < 0x20) *x = ' '; }
-        int ok = 0; long long now = now_ms();
+        int ok, say = 0; long long now = now_ms(); static long long said; static unsigned more; unsigned n = 0;
         pthread_mutex_lock(&lk);
-        for (int i = 0; i < 8; i++) {
-            if (!nonces[i].at || now - nonces[i].at > NONCE_MS || memcmp(nonces[i].pub, pub, 32) || crypto_verify16(nonces[i].nonce, nonce)) continue;
-            nonces[i].at = 0;                                   /* once */
-            ok = !voucher(want, pk, pub, nonce, via) && !crypto_verify16(want, v);
-            /* the nonce that matched is the one this voucher is held against, and the only one: scanning on, a
-             * second entry with the same key and nonce would have been used up too and its answer taken for this one */
-            break;
-        }
-        if (ok) { char l[64]; snprintf(l, sizeof l, "%.30s via %.28s", label, via); add_client(pub, l, 0); }
+        int place = nonce_place(now);
+        ok = place >= 0 && nonce_good(nonce, pub) && !voucher(want, pk, pub, nonce, via) && !crypto_verify16(want, v);
+        if (ok) {
+            char l[64];
+            memcpy(nonce_used[place].nonce, nonce, 16); nonce_used[place].at = now;     /* once */
+            snprintf(l, sizeof l, "%.30s via %.28s", label, via); add_client(pub, l, 0);
+        } else if (!said || now - said >= VOUCH_SAY_MS) { say = 1; said = now; n = more; more = 0; }
+        else more++;
         pthread_mutex_unlock(&lk);
-        fprintf(stderr, "web: login through %s %s\n", via, ok ? "approved" : "refused");
+        /* a refused one is anybody's, any web site's too: none of its words, and a line a minute at most */
+        if (ok) fprintf(stderr, "web: login through %s approved\n", via);
+        else if (say) fprintf(stderr, "web: login through another Echo refused (%u more since the last such line)\n", n);
         respond_json(fd, 200, ok ? "{\"login\":\"approved\"}" : "{\"login\":\"refused\"}");
     } else respond_json(fd, 404, "{\"error\":\"not found\"}");
 }
@@ -4183,6 +4258,9 @@ static void handle(struct conn *c)
         sscanf(r.body, "%79s %n", h, &k);
         if (k) { snprintf(label, sizeof label, "%s", r.body + k); for (char *c = label; *c; c++) if ((unsigned char)*c < 0x20) *c = ' '; }
         if (unhex(pub, h, 32)) respond_json(fd, 400, "{\"error\":\"key\"}");
+        /* before login_ask: nothing armed, no ring, and no login of the owner's contested by it.  A key let in before
+         * is told so as ever */
+        else if (!login_from(&r) && !approved_key(h)) respond_json(fd, 403, "{\"login\":\"refused\",\"why\":\"origin\"}");
         else {
             /* "why" and "retry_s" beside "refused": a page of a build before them reads the word alone, as it did */
             word = login_ask(pub, label, addr, &why, &retry);
