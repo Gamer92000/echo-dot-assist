@@ -13,6 +13,8 @@ int  a2dp_reconnect(int set);              /* any thread: page the phones and ot
                                               lost (issue #324): 1 on (default), 0 off, -1 reads */
 void a2dp_pair(int on);                    /* any thread: discoverable and pairable for A2DP_PAIR_SECONDS, or stop */
 int  a2dp_pairing(void);                   /* 1 while pairable */
+void a2dp_leave(void);                     /* any thread: disconnect every phone and other source, as if its user had: still
+                                              paired, not called back until it connects again */
 /* any thread */
 void a2dp_volume_changed(int percent);     /* the Echo's volume moved: tell the device (AVRCP absolute volume) */
 void a2dp_speaker_volume(int percent);     /* lock held: what the speaker we play to is set to while it has absolute

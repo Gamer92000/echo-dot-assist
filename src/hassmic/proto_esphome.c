@@ -182,7 +182,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK };
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -408,7 +408,7 @@ static const char *mac_plain(void)      /* "aabbccddeeff": mDNS and the Noise se
 /* ---------------------------------------------------------------- encryption key (see top) */
 
 #define NOISE_NAME "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
-static uint8_t api_key[32]; static int have_key;        /* lock held */
+static uint8_t api_key[32]; static int have_key, key_read;      /* lock held; key_read: the file was looked at */
 
 static const char *key_path(void)
 {
@@ -420,7 +420,7 @@ static const char *key_path(void)
 static void key_load(void)
 {
     char t[128] = ""; FILE *f = fopen(key_path(), "r");
-    have_key = 0;
+    have_key = 0; key_read = 1;
     if (!f) return;
     if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), api_key, sizeof api_key) == 32) have_key = 1;
     else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
@@ -443,19 +443,40 @@ static void print_mdns_to(FILE *f)
 
 static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
-/* The service file main.sh wrote at boot names the encryption state and the Zigbee coordinator: rewrite it when either
- * changes (avahi notices). */
-static void mdns_refresh(void);
-void esphome_mdns_refresh(void) { mdns_refresh(); }
-static void mdns_refresh(void)
+#define MDNS_FILE "/data/misc/avahi/services/hassmic.service"
+/* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes, or whether the
+ * Zigbee coordinator's port is open (avahi notices).  -1: it could not be written */
+static int mdns_refresh(void)
 {
     const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
-    if (!path) path = "/data/misc/avahi/services/hassmic.service";
-    if (access(path, F_OK)) return;
-    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return; }
+    if (!path) path = MDNS_FILE;
+    if (access(path, F_OK)) return 0;
+    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
     fchmod(fileno(s.f), 0644);                      /* avahi reads it: past hassmic's umask */
     print_mdns_to(s.f);
-    if (statefile_commit(&s)) fprintf(stderr, "encryption: cannot update %s\n", path);
+    if (statefile_commit(&s)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
+    return 0;
+}
+
+/* no lock held (radio.c's thread): see core.h */
+int esphome_mdns_check(void)
+{
+    const char *path = getenv("HASSMIC_MDNS_FILE"); char b[4096];
+    int fd = open(path ? path : MDNS_FILE, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;                           /* none yet (boot): root writes it */
+    ssize_t n = read(fd, b, sizeof b - 1); close(fd);
+    if (n <= 0) return 0;                           /* being written */
+    b[n] = 0;
+    if (!strstr(b, "_zigbee-coordinator._tcp") == !*radio_mdns_service()) return 0;
+    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
+    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); int k = have_key; pthread_mutex_unlock(&core_lock);
+    /* written without the lock (the flash): a key set or cleared meanwhile wrote the file too, and ours may have landed
+     * over it with the state of before */
+    for (;;) {
+        int rc = mdns_refresh(), was = k;
+        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
+        if (rc || k == was) return rc;
+    }
 }
 
 /* lock held.  k: base64 as Home Assistant sends it; empty clears.  Returns 1 on success. */
@@ -737,7 +758,7 @@ static void send_sensor(int key, float v)   /* lock held */
  * the same under stock.  Both only with the "Light sensor" feature on (off by default): even damped, an auto level that
  * follows the room is an entry in HA's logbook every few minutes (forum, 2026-10-15).  Off, the level goes out when HA
  * subscribes and when it is set; auto brightness itself works the same. */
-static float sent_lux = NAN; static int sent_level = -1; static time_t sent_at, level_at;     /* lock held */
+static float sent_lux = NAN; static int sent_level = -1; static long long sent_at, level_at;     /* lock held; now_ms / 1000 */
 static float filtered_lux = NAN;        /* luxfilt.h's latest, for a new subscriber (lock held) */
 
 static void *light_thread(void *arg)
@@ -747,7 +768,7 @@ static void *light_thread(void *arg)
     for (;;) {
         sleep(1);
         int report = settings_on("light_sensor");
-        float lux = NAN; time_t now = time(NULL);
+        float lux = NAN; long long now = now_ms() / 1000;
         if (report) lux = lux_filter_put(&filt, core_lux());
         else filt.n = filt.at = 0;                      /* switched on again: no reading of before in the window */
         pthread_mutex_lock(&core_lock);
@@ -771,10 +792,10 @@ static void *light_thread(void *arg)
 static void send_light_states(void)     /* lock held */
 {
     if (listed(KEY_LUX)) {                  /* the filtered value once there is one, else a reading (just switched on) */
-        sent_lux = isnan(filtered_lux) ? core_lux() : filtered_lux; sent_at = time(NULL);
+        sent_lux = isnan(filtered_lux) ? core_lux() : filtered_lux; sent_at = now_ms() / 1000;
         send_sensor(KEY_LUX, sent_lux);
     }
-    sent_level = core_led_brightness(-1); level_at = time(NULL);
+    sent_level = core_led_brightness(-1); level_at = now_ms() / 1000;
     send_setting(KEY_LED_AUTO); send_setting(KEY_LED_BRIGHTNESS); send_setting(KEY_LIGHT);
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
@@ -884,7 +905,7 @@ static int listed(int key)
     case KEY_WAKE: return settings_on("wake_events");
     case KEY_PLUGIN: return settings_on("plugins");
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: return settings_on("request_text");
-    case KEY_BT_PAIRING: return ble_present() && settings_on("bluetooth_audio");
+    case KEY_BT_PAIRING: case KEY_BT_LEAVE: return ble_present() && settings_on("bluetooth_audio");
     case KEY_BT_OUT_SEARCH: case KEY_BT_OUT: case KEY_BT_OUT_STATUS: case KEY_BT_OUT_DELAY: return ble_present() && settings_on("bluetooth_speaker");
     case KEY_ARB_PEERS: return arb_running() && settings_on("arbitration");
     case KEY_ARB_SERVICE: return arb_running();     /* the network, which runs either way */
@@ -1042,6 +1063,8 @@ static void send_setting_entities(void)
       send_msg(LIST_EVENT, &b); }
     if (listed(KEY_BT_PAIRING)) { PB(b, 128); pb_str(&b, 1, "bluetooth_pairing"); pb_fixed32(&b, 2, KEY_BT_PAIRING); pb_str(&b, 3, "Bluetooth pairing");
       pb_str(&b, 5, "mdi:bluetooth-connect"); send_msg(LIST_SWITCH, &b); }
+    if (listed(KEY_BT_LEAVE)) { PB(b, 128); pb_str(&b, 1, "disconnect_phones"); pb_fixed32(&b, 2, KEY_BT_LEAVE); pb_str(&b, 3, "Disconnect phones");
+      pb_str(&b, 5, "mdi:bluetooth-off"); send_msg(LIST_BUTTON, &b); }
     /* playing to a Bluetooth speaker: the search pairs the nearest one in pairing mode and switches playing on it on */
     if (listed(KEY_BT_OUT)) {
         { PB(b, 160); pb_str(&b, 1, "bluetooth_speaker_search"); pb_fixed32(&b, 2, KEY_BT_OUT_SEARCH); pb_str(&b, 3, "Bluetooth speaker search");
@@ -1221,6 +1244,10 @@ static void send_live_states(void)
     send_setting(KEY_LIVE_DESIGN);
 }
 
+/* The light, then the live ring's writer awake to draw it (ringlive_fade(0) does no more than that): with nothing on the
+ * ring it looks once a second, and slept through up to half of a short flash, 2 s (2026-12-28) */
+static void light_set(const struct ring_light *l, unsigned flash_ms) { ring_light_set(l, flash_ms); ringlive_fade(0); }
+
 static void on_setting(unsigned type, const unsigned char *p, const unsigned char *end)
 {
     struct pbf f; unsigned key = 0; float num = 0; int on = 0; char opt[RD_NAME + 8] = "";
@@ -1300,7 +1327,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_RING_FILL && listed(key)) {
         struct ring_light l; ring_light_get(&l); l.fill = num < 0 ? 0 : num > 100 ? 100 : (int)lroundf(num);
-        ring_light_set(&l, 0); send_setting(key); return;
+        light_set(&l, 0); send_setting(key); return;
     }
     else if (type == NUMBER_COMMAND && key == KEY_RING_ROTATION && listed(key)) {              /* saved, shown: settings.c */
         char v[8], e[80]; snprintf(v, sizeof v, "%d", num < 0 ? 0 : (int)lroundf(num));
@@ -1330,7 +1357,7 @@ static void ring_leds_from(char colors[][16], int n)        /* lock held */
         else if (*c && strcasecmp(c, "off") && strcasecmp(c, "black")) fprintf(stderr, "light ring: \"%s\" is no colour (#rrggbb), dark\n", colors[i]);
     }
     l.nleds = n; l.on = 1;
-    ring_light_set(&l, 0);
+    light_set(&l, 0);
     send_setting(KEY_LIGHT);
 }
 
@@ -1375,7 +1402,7 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
         for (int i = 0; i < ring_neffects; i++) if (ring_effect_listed(i) && !strcasecmp(eff, ring_effects[i])) l.effect = i;
     }
     if (ringlive_enabled() && !(has[16] && flash)) ringlive_fade(has[14] ? (int)trans : LIVE_FADE_MS);   /* drawn live: it fades */
-    ring_light_set(&l, has[16] ? flash : 0);
+    light_set(&l, has[16] ? flash : 0);
     send_setting(KEY_LIGHT);
 }
 
@@ -2343,6 +2370,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
                                        else if (f.field == 1 && f.v == KEY_RESTART) core_reboot("Home Assistant's button");
             else if (f.field == 1 && f.v == KEY_TIMER_STOP) core_alarm_stop("Home Assistant's button");
             else if (f.field == 1 && f.v == KEY_DROPIN_END && listed(KEY_DROPIN_END)) dropin_hangup("Home Assistant's button");
+            else if (f.field == 1 && f.v == KEY_BT_LEAVE && listed(KEY_BT_LEAVE)) a2dp_leave();
             else if (f.field == 1 && f.v == KEY_PHONE_END && listed(KEY_PHONE_END)) hfp_hangup("Home Assistant's button");
             /* the call's audio here opens the Echo's microphone: from Home Assistant itself only, as Drop In */
             /* (switching answers a waiting call: the same) */

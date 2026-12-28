@@ -5,7 +5,8 @@
  *
  *   Login: the page makes an X25519 key pair once (kept in the browser) and asks POST /api/login with its public key.
  *   The ring shows that a login waits (hooks->attention); a short press of the action button approves it (main.c
- *   on_action asks web_approve() first); unanswered for LOGIN_MS, it runs out, asked about or not.  One thing waits
+ *   on_action asks web_approve() first; a press that ends a ring or a call approves nothing); unanswered for LOGIN_MS,
+ *   it runs out, asked about or not.  One thing waits
  *   for the button at a time, and a press approves only the browser that armed it; when a wait has ended, no other
  *   browser that is not approved is armed until whoever that wait sent to the Echo has pressed in vain ("what waits
  *   for the action button" below has the rule, its argument, and what it does not cover: a login nobody asked for
@@ -49,7 +50,9 @@
  *   Limits: someone who can change traffic (not only read it) can change the page itself, as with any plain HTTP
  *   page; and the Echo's public key comes from GET /api/hello unsigned.
  *
- * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts.
+ * The page may come from another Echo: answers allow any origin (CORS), as the signature, not a cookie, is what counts;
+ * the page's own files are for its own pages only (respond_file).
+ * What /api/hello says without one goes by who asks (hello_for).
  */
 #include "web.h"
 #include "core.h"
@@ -68,6 +71,7 @@
 #include "a2dp.h"
 #include "mww.h"
 #include "plugin.h"
+#include "plugin_net.h"
 #include "plugmsg.h"
 #include "plugin_index.h"
 #include "plugin_fetch.h"
@@ -98,6 +102,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdarg.h>
@@ -186,6 +191,7 @@ static long long hold_saved;
  * with no lock, by a thread that holds improv.c's; taken under lk by whoever looks at the waits next (phone_over) */
 static atomic_llong phone_off;
 static long long phone_until;       /* lk: the strangers_from the last such end asked for (hold_save: written with time to spare) */
+static atomic_llong rang_off;       /* a ring or a call at the Echo ended (web_rang): when, 0 none or taken; as phone_off */
 static atomic_int expiry_runs;      /* hold_cv is there to be signalled */
 #define NOTE_ARMS 3
 static long long note_arms[NOTE_ARMS];
@@ -193,7 +199,15 @@ static void hold_save(long long now);
 static void hold_flush(int armed);
 static void hold_poke(void);
 static struct { uint32_t addr; long long at; int n; } asks[8], asks_all;      /* lk: ask_rate */
-static atomic_int nconn;
+/* The connections served.  A request must be here whole by `until`: the head within REQ_HEAD_MS of the connection, a
+ * body within that much again and the time its length takes at REQ_RATE; and never REQ_HEAD_MS without a byte.  A
+ * browser opens connections ahead of need and leaves them silent, so with every place taken the one whose time is up
+ * first goes for a newcomer: a silent one before a file on its way.  Once the request is here (until 0) it is served */
+#define REQ_HEAD_MS 10000
+#define REQ_RATE    4                /* bytes a millisecond: a 1 MB model over a bad Wi-Fi has over four minutes */
+static struct conn { int fd, used, gone; long long until; } conns[MAX_CONN];    /* conn_lk */
+static pthread_mutex_t conn_lk = PTHREAD_MUTEX_INITIALIZER;     /* never held while another is taken */
+static pthread_cond_t conn_cv = PTHREAD_COND_INITIALIZER;       /* a place is free */
 static char start_id[17];           /* new at every start: the page knows a restart from an answer of the old process */
 /* A note of the owner's ("Kitchen, by the window"), shown under the name (issue #153): the name is the model and the
  * MAC's end, and several Echos of one model told apart only by six hex digits.  In state/note, one line; in the
@@ -378,7 +392,9 @@ static int voucher(uint8_t out[16], const uint8_t target[32], const uint8_t brow
  *    the note's "keep", "run anyway"'s cancel, a revoke of the browser that armed
  *    it).  A login, which has no signed word, also ends when
  *    another browser that is not approved asks (it turns contested: armed for nobody, below), by a press a
- *    phone's setup has a claim to, and with a phone's wait that showed beside it (Improv, below).  No request puts another wait in an armed one's place: whoever
+ *    phone's setup has a claim to, with a phone's wait that showed beside it (Improv, below), and by the press that
+ *    ends a timer's or an alarm's ring or a call, or with that ring or call when it ends without one (web_approve's
+ *    `elsewhere`, rang_over).  No request puts another wait in an armed one's place: whoever
  *    asks while one is armed is told "busy" or "contested", and is not armed.
  *  I2, the press is for who armed it.  A press lets browser K in only while K's login is armed.  And K's login is
  *    armed at a time t only when every wait W that was armed before, other than K's own login that ran out, is
@@ -614,9 +630,23 @@ static void phone_over(long long now)
     }
 }
 
+/* lk held: a ring or a call at the Echo ended since anyone looked (web_rang).  A login armed before that end is over:
+ * whoever is on his way to the Echo may be coming for what rang, and the press was the login's as soon as the ring
+ * was silent, which for a timer that rings out is a known second.  One armed after the end is not touched, and with
+ * none armed nobody is held back: a timer's end is no wait of this page's */
+static void rang_over(long long now)
+{
+    long long t = atomic_exchange(&rang_off, 0);
+    if (!t || login.state != 1 || login.kind != W_LOGIN || login.at > t) return;
+    login.state = 3; login.end = now; login.why = "busy"; wait_over(t, 1, NULL);
+    fprintf(stderr, "web: what rang at the Echo beside the login (%s) is over: the login is ended, a press now is not its\n", login.label);
+    if (hooks->attention) hooks->attention(0);
+}
+
 static void login_expire(long long now)     /* lk held; first in everything that looks at the waits */
 {
     phone_over(now);
+    rang_over(now);
     if (login.state == 1 && now - login.at > LOGIN_MS) {
         login.state = 3; login.end = now; login.why = "timeout";
         fprintf(stderr, "web: %s ran out without the button\n", login.kind == W_ADB ? "adb request" : login.kind == W_PLUGIN ? "plugin install" : login.kind == W_NOTE ? "the wait to take a copied plugin's note off"
@@ -637,7 +667,7 @@ static void adb_withdraw(const char *why)
     if (hooks->attention) hooks->attention(0);
 }
 
-int web_approve(void)
+int web_approve(int elsewhere)
 {
     int r = 0, phone, ppress = PS_PRESSED; unsigned pgen = 0; uint8_t pdigest[32]; long long now = now_ms(); char anyway_id[PS_ID_MAX] = ""; long long anyway_serial = -1;
     struct sources src_to, src_from;
@@ -650,8 +680,23 @@ int web_approve(void)
     phone = improv_waits();
     login_expire(now);
     /* (a contested login, state 4, is not armed: the press is not this page's, r stays 0) */
+    if (elsewhere == 1 || (elsewhere && login.kind == W_LOGIN)) {
+        /* The press ends a timer's or an alarm's ring or a call (main.c on_action): that is what whoever pressed came
+         * for, whatever waits here, and the ring's own light and sound are over the wait's.  Who is not approved may
+         * be the one who made it ring, or knew when it would: an alarm rings at its hour every day.  The press
+         * approved the login armed beside the ring, and that browser set everything from then on.  So the login ends as beside a phone's wait
+         * (below): told "busy", its page asks again.  An approved browser's wait stays armed, for a press of its own.
+         * Right after that end (2) only a login is refused: an approved browser's wait gets the press, as it gets the
+         * late press for a login ("A signed ask meanwhile").  Its page says "waiting", and a plugin's install asked
+         * for within 2 s of a call's end took no notice of the owner's press */
+        if (login.state == 1 && login.kind == W_LOGIN) {
+            login.state = 3; login.end = now; login.why = "busy"; wait_over(now, 1, NULL);
+            fprintf(stderr, "web: the press was for what rang at the Echo: the login (%s) is not approved by it\n", login.label);
+            if (hooks->attention) hooks->attention(0);
+        }
+    }
     /* the browser that asked pushed out of clients[] meanwhile: logins through other Echos take no press */
-    if (login.state == 1 && login.kind == W_ADB && !client_of(login.pub)) {
+    else if (login.state == 1 && login.kind == W_ADB && !client_of(login.pub)) {
         adb_withdraw("its browser is no longer let in");
         if (hooks->approved) hooks->approved(0);        /* the press goes on to the assistant, as after one that ran out */
     } else if (login.state == 1 && login.kind == W_PLUGIN && !client_of(login.pub)) {
@@ -771,6 +816,13 @@ int web_approve(void)
 void web_quiet(void)
 {
     atomic_store(&phone_off, now_ms());
+    if (atomic_load(&expiry_runs)) hold_poke();
+}
+
+/* A ring or a call at the Echo ended (main.c rang_over, core_lock held): the mark for rang_over, as web_quiet's */
+void web_rang(void)
+{
+    atomic_store(&rang_off, now_ms());
     if (atomic_load(&expiry_runs)) hold_poke();
 }
 
@@ -1193,7 +1245,7 @@ static const char *login_ask(const uint8_t pub[32], const char *label, uint32_t 
 
 /* ---------------------------------------------------------------- HTTP */
 
-struct req { char method[8], path[256], pub[80], ctr[24], mac[48], ticket[24], origin[8]; char *body; size_t blen; };
+struct req { char method[8], path[256], pub[80], ctr[24], mac[48], ticket[24], origin[96]; char *body; size_t blen; };
 
 static int send_all(int fd, const void *p, size_t n)
 {
@@ -1202,16 +1254,27 @@ static int send_all(int fd, const void *p, size_t n)
     return 0;
 }
 
-static void respond(int fd, int code, const char *type, const char *extra, const void *body, size_t len)
+/* who: which pages may read the answer, header lines */
+static void respond_to(int fd, int code, const char *type, const char *who, const char *extra, const void *body, size_t len)
 {
     char h[1024];
     const char *msg = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
                     : code == 404 ? "Not Found" : code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : code == 503 ? "Service Unavailable" : "Error";
-    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n"
-                     "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-HM-Pub, X-HM-Ctr, X-HM-Mac, Content-Type\r\n"
-                     "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n%s\r\n",
-                     code, msg, type, len, extra ? extra : "");
+    int n = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n%s%s\r\n",
+                     code, msg, type, len, who, extra ? extra : "");
     if (send_all(fd, h, (size_t)n) == 0 && len) send_all(fd, body, len);
+}
+/* The API: any page's (another Echo's calls it) */
+static void respond(int fd, int code, const char *type, const char *extra, const void *body, size_t len)
+{
+    respond_to(fd, code, type, "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-HM-Pub, X-HM-Ctr, X-HM-Mac, Content-Type\r\n"
+               "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n", extra, body, len);
+}
+/* The page's own files: this Echo's page only.  They are public and tell the build as well as a version would, which
+ * hello keeps from other pages; without CORS a <script src> would still run them there, the second header stops that */
+static void respond_file(int fd, const struct web_asset *a)
+{
+    respond_to(fd, 200, a->type, "Cross-Origin-Resource-Policy: same-origin\r\n", "Content-Encoding: gzip\r\n", a->data, a->len);
 }
 
 static void respond_json(int fd, int code, const char *json) { respond(fd, code, "application/json", NULL, json, strlen(json)); }
@@ -1261,11 +1324,31 @@ static int approved_key(const char *hexpub)
     return ok;
 }
 
-static int read_request(int fd, struct req *r)
+/* what is left of the request has until UNTIL (0: it is here).  -1: a newcomer has the place */
+static int conn_until(struct conn *c, long long until)
+{
+    pthread_mutex_lock(&conn_lk); int gone = c->gone; if (!gone) c->until = until; pthread_mutex_unlock(&conn_lk);
+    return gone ? -1 : 0;
+}
+
+/* recv() within the connection's time; <= 0: closed, out of time or silent */
+static ssize_t recv_by(struct conn *c, void *p, size_t n)
+{
+    struct pollfd f = { c->fd, POLLIN, 0 }; long long quiet = now_ms() + REQ_HEAD_MS;
+    for (;;) {
+        pthread_mutex_lock(&conn_lk); long long until = c->gone ? 0 : c->until; pthread_mutex_unlock(&conn_lk);
+        long long left = (until < quiet ? until : quiet) - now_ms(); int k;
+        if (left <= 0 || !(k = poll(&f, 1, (int)left))) return -1;
+        if (k > 0) return recv(c->fd, p, n, 0);
+        if (errno != EINTR) return -1;
+    }
+}
+
+static int read_request(struct conn *c, struct req *r)
 {
     char hdr[8192]; size_t n = 0; char *end = NULL, *line, *save; long cl = 0;
     while (n < sizeof hdr - 1 && !end) {
-        ssize_t k = recv(fd, hdr + n, sizeof hdr - 1 - n, 0);
+        ssize_t k = recv_by(c, hdr + n, sizeof hdr - 1 - n);
         if (k <= 0) return -1;
         n += (size_t)k; hdr[n] = 0;
         end = strstr(hdr, "\r\n\r\n");
@@ -1284,6 +1367,7 @@ static int read_request(int fd, struct req *r)
         else if (!strcasecmp(line, "X-HM-Ctr")) snprintf(r->ctr, sizeof r->ctr, "%s", v);
         else if (!strcasecmp(line, "X-HM-Ticket")) snprintf(r->ticket, sizeof r->ticket, "%s", v);      /* (a member's GET /api/plugins/revoked) */
         else if (!strcasecmp(line, "X-HM-Mac")) snprintf(r->mac, sizeof r->mac, "%s", v);
+        else if (!strcasecmp(line, "Origin")) snprintf(r->origin, sizeof r->origin, "%s", v);
     }
     /* a piece of an artifact, a microWakeWord model, a light ring design and a sound of one's own are the big bodies:
      * everything else is a few lines */
@@ -1291,11 +1375,12 @@ static int read_request(int fd, struct req *r)
              : !strncmp(r->path, "/api/ring/design/", 17) || !strcmp(r->path, "/api/ring/live") ? RD_TEXT_MAX
              : !strcmp(r->path, "/api/timer-sound") || !strncmp(r->path, "/api/sound/", 11) || !strncmp(r->path, "/api/sound-pack/", 16) ? SOUND_CUSTOM_MAX : MAX_BODY;
     if (cl < 0 || (cl > MAX_BODY && (cl > max || !approved_key(r->pub)))) return -2;
-    if (!(r->body = malloc((size_t)cl + 1))) return -1;
+    if (conn_until(c, now_ms() + REQ_HEAD_MS + cl / REQ_RATE) || !(r->body = malloc((size_t)cl + 1))) return -1;
     size_t have = n - hl < (size_t)cl ? n - hl : (size_t)cl;
     memcpy(r->body, hdr + hl, have);
-    while (have < (size_t)cl) { ssize_t k = recv(fd, r->body + have, (size_t)cl - have, 0); if (k <= 0) { free(r->body); r->body = NULL; return -1; } have += (size_t)k; }
+    while (have < (size_t)cl) { ssize_t k = recv_by(c, r->body + have, (size_t)cl - have); if (k <= 0) { free(r->body); r->body = NULL; return -1; } have += (size_t)k; }
     r->body[cl] = 0; r->blen = (size_t)cl;
+    if (conn_until(c, 0)) { free(r->body); r->body = NULL; return -1; }
     return 0;
 }
 
@@ -1392,20 +1477,39 @@ static int note_save(const char *s, size_t len)
     return e;
 }
 
-/* members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
+/* Whom the answer is for: any web page; the login page, a page at home, a program; the page once logged in (state_json,
+ * which has the members itself).
+ * members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
  * port: the page's own, which it calls the other Echos on; the URL it was opened at may be a reverse proxy's (80, 443) */
-static size_t hello_json(char *o, size_t cap, int members)
+enum { HELLO_ANY, HELLO_HOME, HELLO_IN };
+static size_t hello_json(char *o, size_t cap, int whom)
 {
     char p[65], name[160], node[160], nt[NOTE_MAX * 2 + 8]; size_t n;    /* no control characters in it: 2 bytes a byte at most */
     hex(p, pk, 32); jesc(name, sizeof name, core_name); jesc(node, sizeof node, core_node_name());
     pthread_mutex_lock(&note_lk); jesc(nt, sizeof nt, note); pthread_mutex_unlock(&note_lk);
-    n = (size_t)snprintf(o, cap, "{\"name\":\"%s\",\"node\":\"%s\",\"note\":\"%s\",\"model\":\"%s\",\"codename\":\"%s\",\"version\":\"%s\",\"pub\":\"%s\",\"start\":\"%s\",\"port\":%d",
-                         name, node, nt, board.model, board.codename, VERSION, p, start_id, core_web_port);
+    n = (size_t)snprintf(o, cap, "{\"name\":\"%s\",\"node\":\"%s\",\"pub\":\"%s\",\"start\":\"%s\",\"port\":%d", name, node, p, start_id, core_web_port);
+    if (whom != HELLO_ANY && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"note\":\"%s\",\"model\":\"%s\",\"codename\":\"%s\"", nt, board.model, board.codename);
+    if (whom == HELLO_IN && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"version\":\"%s\"", VERSION);
     /* no action button (board.action_combo): the page names what stands in for it */
     if (board.action_combo && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"action\":\"volume_keys\"");
-    if (members && n < cap) { n += (size_t)snprintf(o + n, cap - n, ",\"members\":"); if (n < cap) n += arb_members_json(o + n, cap - n); }
+    if (whom == HELLO_HOME && n < cap) { n += (size_t)snprintf(o + n, cap - n, ",\"members\":"); if (n < cap) n += arb_members_json(o + n, cap - n); }
     if (n < cap) n += (size_t)snprintf(o + n, cap - n, "}");
     return n < cap ? n : cap - 1;
+}
+
+/* /api/hello, unsigned.  A browser names the page that asks (Origin) unless it is this Echo's own.  Another Echo's is
+ * at a private address or a .local name, which no web site has; behind a proxy or another name it cannot be told from
+ * a web site, and gets what a login takes.  Not kept out: a web site whose own name is made to lead to the Echo's
+ * address (DNS rebinding).  To the browser that is the Echo's own page, no Origin; only Host would tell, and that is as
+ * foreign on a login page behind a proxy, which needs the note and the members */
+static int hello_for(const struct req *r)
+{
+    char h[sizeof r->origin]; struct in_addr a; size_t n;
+    if (!r->origin[0]) return HELLO_HOME;
+    if (strlen(r->origin) == sizeof r->origin - 1 || strncmp(r->origin, "http://", 7)) return HELLO_ANY;    /* (cut short: its end is not known) */
+    snprintf(h, sizeof h, "%s", r->origin + 7); h[strcspn(h, ":")] = 0; n = strlen(h);
+    if (inet_pton(AF_INET, h, &a) == 1) return pnet_local(a.s_addr) || ntohl(a.s_addr) >> 24 == 127 ? HELLO_HOME : HELLO_ANY;
+    return !strcmp(h, "localhost") || (n > 6 && !strcasecmp(h + n - 6, ".local")) ? HELLO_HOME : HELLO_ANY;
 }
 
 /* root's kiosk_tick keeps this file while the Kiosk Satellite app is installed: the daemon's user cannot read packages.list */
@@ -1458,7 +1562,7 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     int whisper_refused = davs_refused("whisper");          /* davs.c's lock, never under core_lock */
     if (!o) { respond_json(fd, 503, "{}"); return; }
     n = app(o, n, cap, "{\"device\":");
-    n += hello_json(o + n, cap - n, 0);
+    n += hello_json(o + n, cap - n, HELLO_IN);
     pthread_mutex_lock(&core_lock);
     /* volume: the main one, for the page's Volume card to say what each kind of audio plays at now */
     /* log_left: seconds until the log's detail goes off again (settings.c, issue #363), -1 none on, -2 once the clock is set */
@@ -4053,23 +4157,23 @@ static void updates_gate(char *body, char *why, size_t cap)
     }
 }
 
-static void handle(int fd)
+static void handle(struct conn *c)
 {
-    struct req r; int e; uint8_t pub[32];
+    struct req r; int e, fd = c->fd; uint8_t pub[32];
     struct timeval tv = { 10, 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    if ((e = read_request(fd, &r))) { if (e == -2) respond_json(fd, 413, "{\"error\":\"too large\"}"); return; }
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if ((e = read_request(c, &r))) { if (e == -2) respond_json(fd, 413, "{\"error\":\"too large\"}"); return; }
     char *q = strchr(r.path, '?'); if (q) *q = 0;       /* no query strings in what we serve */
 
     if (!strcmp(r.method, "OPTIONS")) respond(fd, 204, "text/plain", NULL, NULL, 0);
     else if (!strcmp(r.method, "GET") && strncmp(r.path, "/api/", 5)) {
         int found = 0;
         for (int i = 0; i < web_nassets; i++) if (!strcmp(web_assets[i].path, r.path)) {
-            respond(fd, 200, web_assets[i].type, "Content-Encoding: gzip\r\n", web_assets[i].data, web_assets[i].len); found = 1; break;
+            respond_file(fd, &web_assets[i]); found = 1; break;
         }
         if (!found) respond_json(fd, 404, "{\"error\":\"not found\"}");
     }
-    else if (!strcmp(r.path, "/api/hello")) { char o[HELLO_MAX]; hello_json(o, sizeof o, 1); respond_json(fd, 200, o); }
+    else if (!strcmp(r.path, "/api/hello")) { char o[HELLO_MAX]; hello_json(o, sizeof o, hello_for(&r)); respond_json(fd, 200, o); }
     else if (!strncmp(r.path, "/api/vouch/", 11) && !strcmp(r.method, "POST")) vouch_api(fd, &r);
     else if (!strcmp(r.path, "/api/login") && !strcmp(r.method, "POST")) {
         /* body: "<browser key hex> <label>" */
@@ -4227,12 +4331,38 @@ static void handle(int fd)
     free(r.body);
 }
 
+/* (closed under the lock: a place taken is shut down by its number, which must not be another's by then) */
+static void conn_end(struct conn *c)
+{
+    pthread_mutex_lock(&conn_lk); close(c->fd); c->used = 0; pthread_cond_signal(&conn_cv); pthread_mutex_unlock(&conn_lk);
+}
+
 static void *conn_thread(void *arg)
 {
-    int fd = (int)(long)arg;
-    handle(fd); close(fd);
-    atomic_fetch_sub(&nconn, 1);
+    struct conn *c = arg;
+    handle(c);
+    conn_end(c);
     return NULL;
+}
+
+/* a place for FD, or NULL: every one has a request that is being served */
+static struct conn *conn_place(int fd)
+{
+    struct conn *c = NULL, *late = NULL;
+    pthread_mutex_lock(&conn_lk);
+    for (int i = 0; i < MAX_CONN; i++) {
+        struct conn *k = &conns[i];
+        if (!k->used) c = k;
+        else if (k->until && (!late || k->until < late->until)) late = k;
+    }
+    if (!c && late) {
+        late->gone = 1; shutdown(late->fd, SHUT_RDWR);          /* its thread wakes and ends */
+        while (late->used) pthread_cond_wait(&conn_cv, &conn_lk);
+        c = late;
+    }
+    if (c) *c = (struct conn){ .fd = fd, .used = 1, .until = now_ms() + REQ_HEAD_MS };
+    pthread_mutex_unlock(&conn_lk);
+    return c;
 }
 
 static int port;
@@ -4243,10 +4373,10 @@ static void *listener(void *arg)
     if (ls < 0) perror("web: listen");                          /* (net_accept_kept tries again every second) */
     else fprintf(stderr, "web: settings page on port %d\n", port);
     for (;;) {
-        int c = net_accept_kept(&ls, port, "web"); pthread_t t;
-        if (c < 0) continue;
-        if (atomic_fetch_add(&nconn, 1) >= MAX_CONN) { atomic_fetch_sub(&nconn, 1); close(c); continue; }   /* a browser opens few */
-        if (pthread_create(&t, NULL, conn_thread, (void *)(long)c)) { atomic_fetch_sub(&nconn, 1); close(c); }
+        int fd = net_accept_kept(&ls, port, "web"); pthread_t t; struct conn *c;
+        if (fd < 0) continue;
+        if (!(c = conn_place(fd))) { close(fd); continue; }
+        if (pthread_create(&t, NULL, conn_thread, c)) conn_end(c);
         else pthread_detach(t);
     }
     return NULL;

@@ -62,7 +62,19 @@ async def main():
     await woke(a); a.stop(); await listen(1)
     check(off(b) == ob and "told to stop" not in a.text(), "off: the kitchen's \"<wake word>, stop\" leaves the hall ringing")
     check(not aborts(a, sa), "  and its run goes on to Home Assistant, as before")
-    a.end_pipeline()
+    a.end_pipeline(); await asyncio.sleep(0.5)
+
+    # muted from Home Assistant or the page, an Echo that rings still hears the wake word, and claims it first: counted
+    # while it rings, so the kitchen, which heard it too, leaves the "stop" to it; not counted once the ring is over
+    b.page.set(mute="on"); await asyncio.sleep(1)
+    check(a.st("arbitration_peers") == 1, "the hall muted while it rings: still counted for rounds")
+    na, nw = len(a.starts), a.text().count("another Echo answers")
+    b.wake(); a.wake(); await until(lambda: a.text().count("another Echo answers") > nw, 2)
+    check(a.text().count("another Echo answers") > nw and len(a.starts) == na, "  both heard the wake word: the hall takes it, no run in the kitchen")
+    b.stop(); check(await until(lambda: off(b) == ob + 1, 2), "  and its \"stop\" ends the ring")
+    check(await until(lambda: a.st("arbitration_peers") == 0, 3), "  the ring over: not counted any more")
+    nr = rings(b); ring(b); check(await until(lambda: rings(b) > nr and a.st("arbitration_peers") == 1, 3), "  it rings again: counted")
+    b.page.set(mute="off"); ob = off(b); await asyncio.sleep(1)
     b.page.set(timer_stop_from_others="on"); t0 = time.monotonic()
 
     # on: the ring told at once (the hall rings already), three copies, then every 2 s
@@ -100,6 +112,17 @@ async def main():
     await in_round(a)
     check(off(b) == ob + 1 and len(a.starts) == na and "stop: came during the round, nothing started" in a.text(),
           f"\"stop\" during the round: the hall stops, no run starts here ({len(a.starts) - na} started)")
+
+    # the hall in no round (arbitration off here; the same with its microphones off by the button, which the PC has not):
+    # the kitchen counts nobody for rounds, and its "stop" reaches the hall all the same
+    await b.arbitrate(False); check(await until(lambda: a.st("arbitration_peers") == 0, 3), "the hall's arbitration off: not counted for rounds")
+    nr, nk = rings(b), a.text().count("ringstop: echo-hall rings"); ring(b); await until(lambda: rings(b) > nr, 2)
+    await until(lambda: a.text().count("ringstop: echo-hall rings") > nk, 2)
+    ob, sa = off(b), len(a.stops)
+    await woke(a); a.stop(); await until(lambda: off(b) > ob and aborts(a, sa), 3)
+    check(off(b) == ob + 1 and aborts(a, sa) == [True], f"  the kitchen's \"stop\" ends its ring, the kitchen's run dropped ({aborts(a, sa)})")
+    await b.arbitrate(True); check(await until(lambda: a.st("arbitration_peers") == 1, 3), "  on again: counted")
+    await asyncio.sleep(1)
 
     # a bare "stop" transcript (an engine without the keyword, or Pryon missed it): the same
     nr = rings(b); ring(b); await until(lambda: rings(b) > nr, 2); await asyncio.sleep(0.5)

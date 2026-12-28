@@ -93,6 +93,9 @@ How the Echo shares the button:
   to a minute and a half.
 - **A phone setting up Wi-Fi over Bluetooth** goes first: while it waits, a press is the phone's
   ([Setting up from a phone](Setting-up-from-a-phone.md)). A login that was waiting ends, and its page asks again.
+- **A ringing timer or a call** goes first too: the press ends the ring, or answers or ends the call, and lets no
+  browser in. A login that was waiting ends, and its page asks again. Press once more for the login when the page says
+  it waits.
 - **Closing Debug access** ("Close now") in one browser does not cancel another browser's request to open it.
 
 When the button is not yours, the login page says so and keeps asking by itself for up to five minutes: leave it
@@ -166,6 +169,8 @@ it.
   login page, so you know which Echo's button to press.
 - Other Echos use it in "Log in through…" buttons, arbitration and pairing warnings, and [Drop In](Drop-In.md)
   labels, including the caller on an Echo Show. With no note, they use the fixed name when available.
+- If you open the page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's address (such
+  as Tailscale's 100.x.x.x), it shows another Echo's note only once you are logged in to that Echo.
 - You can also use it as the [Bluetooth discovery name](Music-from-a-phone.md#pairing-a-phone). This is off by default.
 - Up to 80 bytes, one line.
 - Anyone on your network can read it, as they can read the name.

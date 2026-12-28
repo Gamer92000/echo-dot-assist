@@ -304,7 +304,7 @@ need_tools() {
     for t in pacman apt-get dnf; do command -v $t > /dev/null && { mgr=$t; break; }; done
     fail "missing: ${miss[*]}"
     if [ -n "$WINDOWS" ]; then
-        info "unzip, curl and sha256sum come with Git for Windows; adb and fastboot with Android's platform-tools (winget install Google.PlatformTools); python3 from python.org."
+        info "curl and sha256sum come with Git for Windows; adb and fastboot with Android's platform-tools (winget install Google.PlatformTools); python3 from python.org."
         info "Put them on the PATH (open Git Bash again afterwards), then try again."
         return 1
     fi
@@ -464,13 +464,16 @@ build_mode() {
             info "no release build of this commit on GitHub (changes here, or not published yet): it is built here"
         fi
     fi
-    [ -n "$DRY" ] || echo $m > $OUT/setup.build
     # the NDK is an x86_64 program: a Raspberry Pi 4 built with it under qemu-user's binfmt in ~15 min (2026-10-26)
     [ "$m" = source ] && [ "$(uname -m)" != x86_64 ] &&
         info "this PC is $(uname -m): the NDK (x86_64) runs here only under qemu-user's binfmt (qemu-user-binfmt), slowly"
     build_mode_set $m
+    [ -n "$DRY" ] || echo $m > $OUT/setup.build      # after it: a build that is refused is not kept as the choice
 }
-build_mode_set() { BUILD_MODE=$1; if [ "$1" = prebuilt ]; then export PREBUILT=1; else export PREBUILT=0; fi; }
+build_mode_set() {
+    BUILD_MODE=$1
+    if [ "$1" = prebuilt ]; then export PREBUILT=1; else build_path_ok; export PREBUILT=0; fi
+}
 
 # Disk space, on the disk under the repository (firmware/, toolchain/ and build/ are in it).  A live USB session's own
 # disk is RAM, about 7 GB on a tester's PC (issue #132): the NDK broke off there with "write error (disk full?)", and a
@@ -513,7 +516,7 @@ magiskpolicy_get() {
         return 0
     task "Downloading magiskpolicy (Magisk v30.7, 12 MB)" sh -c "mkdir -p toolchain ${SEPOLICY_TOOL%/*} &&
         curl -fsSL -o $apk $MAGISK_URL && [ \"\$(sha256sum < $apk | cut -c1-64)\" = $MAGISK_SHA256 ] &&
-        unzip -p $apk lib/armeabi-v7a/libmagiskpolicy.so > $SEPOLICY_TOOL && chmod 755 $SEPOLICY_TOOL &&
+        python3 scripts/zipmember.py $apk lib/armeabi-v7a/libmagiskpolicy.so $SEPOLICY_TOOL && chmod 755 $SEPOLICY_TOOL &&
         [ \"\$(sha256sum < $SEPOLICY_TOOL | cut -c1-64)\" = $MAGISKPOLICY_SHA256 ]" || { rm -f $SEPOLICY_TOOL $apk; return 1; }
     rm -f $apk
 }
@@ -964,13 +967,10 @@ install_satellite() {
     wait_adb device || return 1
     fixed_ask
     firmware_accept || return 1
-    if [ "$LAYER" = 1 ]; then       # baked into the system image by gamer-firebreak: install-system.sh refuses it
-        [ -n "$DRY" ] || [ "$(ashell '[ -s /system/hassmic/VERSION ] && echo yes')" = yes ] ||
-            { fail "this port is not on the Echo (no /system/hassmic): run the setup with --restart --from unlock"; return 1; }
-    elif [ "$INSTALL" = boot ]; then   # in the foreground: a new boot image may need the power replugged (install-boot.sh)
+    if [ "$INSTALL" = boot ]; then   # in the foreground: a new boot image may need the power replugged (install-boot.sh)
         live "Installing (the Echo reboots)" bash -o pipefail -c "scripts/install-system.sh 2>&1 | tee -a '$LOG'" || return 1
     else task "Installing (the Echo reboots)" scripts/install-system.sh || return 1; fi
-    [ -n "$DRY$LAYER" ] || sleep 10
+    [ -n "$DRY" ] || sleep 10
     wait_adb device || return 1
     # main.sh restarts a hassmic that dies, so it has to be seen twice, 10 s apart, to not be a crash loop.  A first
     # boot installs the light ring's set before hassmic starts (radar: up at boot + 129 s), hence 240 s
@@ -1041,7 +1041,8 @@ done_screen() {
     tell "The next Echo" \
         "scripts/setup.sh${DEVICE:+ $DEVICE} --restart" \
         "${DIM}With this one's settings: export them on its settings page first; the install step asks for the file.$N"
-    [ "$LAYER" = 1 ] && [ ! -f secrets/update.key ] || warn "Back up secrets/update.key: it signs your updates."
+    # a model's setup.sh clears it where the Echo takes no updates signed here (cannoli: the released layer's key)
+    [ -z "${UPDATE_KEY_HERE-1}" ] || warn "Back up secrets/update.key: it signs your updates."
     local l; for l; do info "$l"; done
     printf '\n'
 }

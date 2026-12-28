@@ -38,6 +38,7 @@
 #include "core.h"
 #include "json.h"
 #include "logread.h"
+#include "monocond.h"
 #include "plugin_net.h"
 #include "plugin_store.h"
 #include "plugmsg.h"
@@ -281,6 +282,7 @@ struct plug {
              struct { char name[33], value[257]; } fields[PS_FIELDS]; int nfields; } check;
     int look;                           /* look for items not checked yet */
     int lost, killed;                   /* its end of the control socket is closed; the launcher was told to kill it */
+    int fault;                          /* stopped for something it did (stop()): its end counts as a crash */
     int gone;                           /* removed while it ran: its entry goes with its process */
     /* Which process this is (gen_next: new at every spawn, never repeated in a run, whichever entry; `starts` began
      * at 1 again when an entry was taken anew, so an answer for a removed plugin's process could go to the next one's;
@@ -364,7 +366,7 @@ struct plug {
 };
 
 static pthread_mutex_t bl = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t bcv = PTHREAD_COND_INITIALIZER;       /* a slot's wake state, a plugin's state, a check's answer */
+MONO_COND(bcv)       /* a slot's wake state, a plugin's state, a check's answer */
 static struct plug plugs[NPLUG];
 static int launcher = -1, launcher_ver, sandbox_ok, domain, feature, started, go, selftest_expected;
 static int ending;                      /* hassmic ends (plugin_shutdown): nothing starts, nothing is told the core */
@@ -937,8 +939,9 @@ static void start(const char *id)
             if (now_ms() < core_until) held = 2; else { core_held[0] = 0; core_until = 0; }
         }
     }
-    /* on its way out (an update, a removal and an install right after): started when its process is gone */
-    if (p && p->state == P_STOPPING) { p->gone = 0; p->want = ok; pthread_mutex_unlock(&bl); return; }
+    /* on its way out (an update, a removal and an install right after): started when its process is gone.  Refused, with
+     * what refuses it: plugin_withdrawn_changed and partner_check start only what is marked, once that is over */
+    if (p && p->state == P_STOPPING) { p->gone = 0; p->want = ok; p->withdrawn = wd; p->partner = partner; pthread_mutex_unlock(&bl); return; }
     /* (a free entry whose stream's thread has not ended is not free yet: the thread writes into it, and its lane is held by it: L3) */
     for (int i = 0; i < NPLUG; i++) if (plugs[i].state == P_FREE && !plugs[i].ms && slot < 0) slot = i;
     places(p, &used, &mem_used);
@@ -1072,7 +1075,7 @@ static void start(const char *id)
         if (!++gen_next) gen_next = 1;
         p->gen = gen_next; memcpy(p->mdigest, run.manifest, 32); p->revoked = 0;
         seal_note((int)(p - plugs), id, run.caps & PM_CAPBIT(PM_CAP_WAKE) ? SEAL_WAKE : run.caps & PRIVATE_CAPS ? SEAL_PRIVATE : SEAL_NONE);
-        p->pings = 0; p->msgs = 0; p->unsent = 0; p->linen = 0; p->look = 1; p->nbad = 0; p->why[0] = 0; p->check.active = 0; p->wake_ready = 0; p->lost = p->killed = p->gone = 0;
+        p->pings = 0; p->msgs = 0; p->unsent = 0; p->linen = 0; p->look = 1; p->nbad = 0; p->why[0] = 0; p->check.active = 0; p->wake_ready = 0; p->lost = p->killed = p->fault = p->gone = 0;
         p->pos = 0; p->sent_pos = UINT64_MAX; p->nheard = 0;
         p->words_dirty = 0; p->unheard = 0;
         p->full_since = 0; p->cpu_at = p->cpu_ms = 0; p->cpu_have = 0; p->cpu_asked = p->cpu_next = 0; p->pid = 0;
@@ -1113,6 +1116,11 @@ static void stop(struct plug *p, const char *why)
     pm_winit(&w, b, sizeof b); pm_put_stop(&w, 0);
     if (p->state != P_SPAWNING) psend(p, &w, -1);
     p->state = P_STOPPING; p->stop_at = now_ms() + (p->ctl >= 0 ? STOP_MS : 0);
+    /* Whose doing it is, decided here and not when its process is gone: until then start() may want it again and why
+     * may be another's.  Its own is a stop with a reason of one that is still wanted; hassmic's and the owner's take
+     * want away first, give no reason (an update, a restart) or have it wait for a place.  Asked at its end, plugins
+     * switched off and on again before that counted as a crash, and five times switched a healthy one off */
+    p->fault = p->want && why[0] && !p->waits;
     if (why != p->why) snprintf(p->why, sizeof p->why, "%s", why);
 }
 
@@ -3833,13 +3841,13 @@ static int item_uploaded(const char *id, const char *list, const char *item, int
     const struct ps_plugin *sp; struct plug *p; int r = 2, asked = 0, ok = 0, nfields = 0; char title[65] = ""; struct timespec until;
     static struct { char name[33], value[257]; } fields[PS_FIELDS]; static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&one);
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += CHECK_MS / 1000 + 1;
+    until = mono_in(CHECK_MS + 1000);
     pthread_mutex_lock(&bl);
     /* a check of the broker's own under way: its answer first */
     while ((p = plug_of(id)) && p->state == P_RUN && p->check.active && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
     if ((p = plug_of(id)) && !check_ask(p, list, item, 1)) {
         asked = 1;
-        clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += CHECK_MS / 1000;
+        until = mono_in(CHECK_MS);
         while ((p = plug_of(id)) && p->check.active && !p->check.done && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
         if (p && p->check.active) {
             ok = p->check.done ? p->check.ok : -2;
@@ -3971,7 +3979,7 @@ static void launcher_message(const struct plugrun_msg *m)
         say("%s: gone (%s; %u ms of CPU, %u kB at most)", p->id, how, m->b + m->c, m->d);
         /* (stopped for the wake engine's place, p->waits: no crash.  Counted as one, a healthy plugin was switched off
          * after five while the engine crashed and took its place each time; P1 of a review of 7be9343) */
-        exited(p, how, !asked || (p->want && p->why[0] && !p->waits));
+        exited(p, how, !asked || (p->want && p->fault));
         if (asked && !p->want && !p->why[0]) snprintf(p->why, sizeof p->why, "stopped");
         if (asked && p->want && !p->next_start) p->next_start = now_ms() + 100;             /* stopped to be started again */
     }
@@ -4282,8 +4290,7 @@ int plugin_shutdown(int ms)
     pthread_mutex_lock(&bl);
     ending = 1;
     for (int i = 0; i < NPLUG; i++) if (running(&plugs[i])) { plugs[i].want = 0; stop(&plugs[i], "hassmic ended"); n++; }
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000L; if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    until = mono_in(ms);
     for (;;) {
         left = 0;
         for (int i = 0; i < NPLUG; i++) left += running(&plugs[i]) || plugs[i].state == P_STOPPING;
@@ -4457,7 +4464,7 @@ int plugin_storage_replace(const char *id, const void *tar, size_t n, char *err,
      * its data is replaced would leave neither the one nor the other */
     pthread_mutex_lock(&bl);
     if ((p = plug_of(id)) && running(p)) { was = 1; p->want = 0; stop(p, "its data is replaced (copied from another Echo)"); }
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 6;
+    until = mono_in(6000);
     while ((p = plug_of(id)) && (running(p) || p->state == P_STOPPING) && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
     r = (p = plug_of(id)) && (running(p) || p->state == P_STOPPING);
     pthread_mutex_unlock(&bl);
@@ -4766,8 +4773,7 @@ int plugin_wake_begin(const char *id, int ms)
     plugin_wake_engine(id);
     if (!started || plugin_wake_state(id) == PLUGIN_WAKE_MISSING) return plugin_wake_state(id);
     start(id);
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += ms % 1000 * 1000000L;
-    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    until = mono_in(ms);
     pthread_mutex_lock(&bl);
     while ((p = plug_of(id)) && running(p) && !(p->state == P_RUN && p->have_words) && !pthread_cond_timedwait(&bcv, &bl, &until)) ;
     pthread_mutex_unlock(&bl);
@@ -4777,8 +4783,7 @@ int plugin_wake_begin(const char *id, int ms)
 int plugin_wake_wait(int slot, int ms)
 {
     struct timespec until; int r = -1;
-    clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += ms % 1000 * 1000000L;
-    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    until = mono_in(ms);
     pthread_mutex_lock(&bl);
     for (;;) {
         int st = W_CLOSED;

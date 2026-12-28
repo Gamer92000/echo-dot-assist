@@ -105,6 +105,8 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_web.py                # the settings page: login by the action button, signed requests, export/import;
                                                   # one wait for the button, nobody else's login in the time after each
                                                   # (one_wait: contested, run out, approved; adb; "off"), the count of asks
+.venv/bin/python tests/fake_web_conns.py          # the page's connections: silent and dripping ones, a browser's opened ahead,
+                                                  # a slow phone, a slow upload
 .venv/bin/python tests/fake_web_artifacts.py      # models copied from one Echo to another through the page, root's installer
 .venv/bin/python tests/fake_web_wifi.py           # Wi-Fi switch: the sealed password, its PSK, root's wifi.sh against a fake wpa_cli;
                                                    # the fixed address (both worlds, netwatch's keep, the way back)
@@ -160,6 +162,8 @@ tests/ota_push_test.sh                            # signed push-update path end 
                                                   # that burst and stall, what both otatools print when refused; a signed bundle
                                                   # under idle connections from two addresses, a bundle's first two seconds
 tests/otatool_test.sh                             # the PC's otatool (Python) against the Echo's (C)
+.venv/bin/python tests/fake_clock_step.py         # the clock put back and forward while hassmic runs (tests/clockstep.c): the live ring,
+                                                 # the Show's band, a request, Music Assistant's next try go on as if nothing was
 .venv/bin/python tests/fake_ha_update.py          # online updates: Home Assistant, GitHub and root's installer in one
 .venv/bin/python tests/fake_ha_wakesound.py       # wake sound removal off and on, against the PC's stand-in echo
 .venv/bin/python tests/fake_ha_volumes.py         # separate volumes: four of their own or following the music, media, keys,
@@ -591,8 +595,8 @@ design and measurements in `docs/` and `PLAN.md`: a wiki page links there.
   (`https://github.com/Gamer92000/echo-dot-assist/wiki/<Page>#<heading>`) whose page or heading is gone.
   `python3 tools/wiki.py build <dir>` writes the pages as the wiki gets them, to look at.
 - Screenshots of the settings page: `tools/wikishots/shots.mjs` (`make build/hassmic-host`, then `npm ci` in
-  `tools/wikishots/`; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in Home Assistant in a
-  headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
+  `tools/wikishots/`; Node 22.12 or newer; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in
+  Home Assistant in a headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
   writes every page and card of the settings page into `<dir>` to choose new ones from (`page-<page>-<theme>.png`,
   `card-<page>--<card title>-<theme>.png`). After a change to the page, run it and commit what changed.
   Figures: CeTZ sources in `docs/img/src/` as the README's (`tools/figures.sh`). The Echo Show's screen:

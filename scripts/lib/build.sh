@@ -110,7 +110,7 @@ prebuilt_fetch() {
             { rm -rf $_d; echo "cannot download $_f of release $1" >&2; return 1; }
     done
     python3 scripts/otatool.py install $RELEASE_PUB $_d/$_b $_d/$_b.sig $_d/files > /dev/null ||
-        { rm -rf $_d; echo "release $1: $_b does not verify against $RELEASE_PUB" >&2; return 1; }
+        { rm -rf $_d; echo "release $1: cannot verify (with $RELEASE_PUB) or unpack $_b" >&2; return 1; }
     prebuilt_clear
     _names=
     for _f in $_d/files/*; do
@@ -120,6 +120,26 @@ prebuilt_fetch() {
     { echo "$1 $(_head) $(cat $_d/files/VERSION)"; printf '%s\n' $_names; } > $OUT/PREBUILT
     rm -rf $_d
     echo "release build $(prebuilt_of $1), verified:$_names"
+}
+
+# build_path_ok: stops where the folder's path has a space in it (a Windows user "Anna Smith").  Only a build here needs
+# it, not the release's: make splits paths at spaces (seen: a copy unpacked as "echo-dot-assist-checkers (1)", the build
+# then wanted "(1)/firmware/...").  pwd -P, as make's CURDIR: a link without spaces to such a folder does not help
+build_path_ok() {
+    case $(pwd -P) in *[[:space:]]*) ;; *) return 0;; esac
+    # the release's build is only named as the way out where there is one: without, the setup would go on to the unlock
+    # and the wipe with it, and stop at its build step
+    if prebuilt_tag > /dev/null; then
+        _w="or take the release build: for the guided setup  echo prebuilt > $OUT/setup.build
+  and run it again, for the other scripts PREBUILT=1"
+    else
+        # main, not the newest release's tag: that one's setup may still refuse any path with a space
+        _w="or take the release build once GitHub has one for what is here (none was found): git checkout main && git pull,
+  no changed files (git status shows none), and a few minutes after a push for CI to publish it"
+    fi
+    die "this folder's path has a space in it, which a build here cannot handle: $(pwd -P)
+  move the folder (with firmware/, secrets/ and build/: the progress is kept) to a path without spaces and run it from there,
+  $_w"
 }
 
 # build_binaries: the device binaries into $OUT, from wherever PREBUILT says
@@ -133,6 +153,7 @@ build_binaries() {
             echo "no release build of this commit on GitHub, and no Android NDK to build with: $DDIR/README.md" >&2
         fi
     fi
+    build_path_ok       # before anything is deleted
     prebuilt_clear
     make -s all DEVICE=$DEVICE
 }

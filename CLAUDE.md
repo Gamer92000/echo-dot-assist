@@ -150,6 +150,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web.py            # settings page: login by button, signatures, export/import, HA in step;
                                              # one wait for the button and the time after each, after a press that served
                                              # nothing and over a restart (one_wait), the asks' count, files that are none
+.venv/bin/python tests/fake_web_conns.py      # the page's connections: silent, dripping, opened ahead, a slow phone and upload
 .venv/bin/python tests/fake_web_artifacts.py  # models copied Echo to Echo through the page, root's installer, after a restart
 .venv/bin/python tests/fake_web_ring.py       # light ring designs: library, assignments, apply with the test as root,
                                              # the turned files -G makes, what plays, root failing, caps
@@ -159,6 +160,10 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_web_time.py       # Time from the internet (sntp.c) against a stand-in NTP server: the page's
                                              # warning, refusals, answers that do not count, Home Assistant first; root's
                                              # clock_set with stubs
+.venv/bin/python tests/fake_clock_step.py     # the clock put back and forward while hassmic runs (build/clockstep.so, preloaded:
+                                             # CLOCKSTEP=<file>): the live ring, the Show's band, a request, Music Assistant's next
+                                             # try go on; a wait for a length of time is by monocond.h's MONO_COND/mono_in, never
+                                             # PTHREAD_COND_INITIALIZER with pthread_cond_timedwait
 .venv/bin/python tests/fake_wifi_join.py      # checkers' setup join (wifi-join.sh) through a fake adb and WifiService
 .venv/bin/python tests/fake_wifi_roam.py      # roaming between access points (issue #234): root's roam.sh against a fake
                                              # wpa_cli (Amazon's picker, a Dot 5's scan_results, BTM), pinned moves
@@ -640,7 +645,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `arbitration_mode` (`arb_mode`, in `state/config`): `hassmic` (default, the above) or `kiosk`: Kiosk Satellite's
   protocol reimplemented from `docs/kiosk-arbitration.md` (JSON claims on UDP 2330, three copies, loudness only from
   `main.c` `kiosk_score` + `arbitration_offset` dB, `arbitration_window` ±ms, no key, no priority, always waits); the beacon flags it (1 quiet +
-  2 kiosk). The socket belongs to arb's loop thread. `HASSMIC_ARB_SCALE` (tests, `PACE()`): the network's own timers
+  2 kiosk; 8 muted: quiet while the microphones are off, `arb_mute_tell`: muted in software not while a timer rings, it hears then; a change said three times, `beacon_news`; messages to every member ask `arb_heard`, not `arb_peers`). The socket belongs to arb's loop thread. `HASSMIC_ARB_SCALE` (tests, `PACE()`): the network's own timers
   (beacons, discovery, tags, handoff, pairing) at that fraction; rounds and the window keep theirs. Page: two cards with pros and cons (`HELP.arbitration_mode.modes`).
 - **Music**: `sendspin.c` (Music Assistant Sendspin player over `ws.c`/`noise.c`/`net.c`/`hash.c`, decodes via
   `dr_flac`/`minimp3`/libopus; in sync by a rate of its own, `resample.c`: a PI servo on the error steering a cubic
@@ -1714,7 +1719,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `zb.ctl`: status, leave, permit, rotate, prefer).  docs/zigbee.md "Security" is what each party can do: keep it
   true.  hassmic forwards TCP `RADIO_ZB_PORT` 28935 to
   `zb.sock` (coordinator) and adds `_zigbee-coordinator._tcp` (radio_type=deconz) to its avahi file
-  (`radio_mdns_service`, `core_mdns_refresh`), so ZHA discovers it.  Tests: `tests/zbair.py` (simulated RCPs on one
+  (`radio_mdns_service`, `core_mdns_check`: only while its port is open), so ZHA discovers it.  Tests: `tests/zbair.py` (simulated RCPs on one
   medium, pcap), `tests/fake_zigbee.py` (zigpy-deconz), `tests/fake_zigbee_z2m.py` (zigbee-herdsman: deconz adapter
   and zigbee-on-host as trust center; `tests/zigbee-js`, npm ci), `make unit-zb_crypto`, `make unit-zb_fuzz` (not in
   `make unit`; `-DZB_FUZZ` passes the MIC check).  Not yet: other manufacturers' devices, bidirectional Green Power

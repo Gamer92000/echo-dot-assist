@@ -41,6 +41,13 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
 - It never shows a secret (API key, Sendspin token, network keys).
 - A browser gets in only by a press of the Echo's action button while its login waits (or through another Echo of
   the same network it is approved on).
+- Before a login the Echo says who it is (`/api/hello`): name, note, model and the Echos of its network, never the
+  software version. A web page from anywhere else, open in your browser, gets only the name, the key and what else a
+  login takes, and cannot read the settings page's own files, which would give the build away; a page at a private
+  address or a `.local` name counts as one at home.
+  Not covered: a web site that makes its own name lead to the Echo's address (DNS rebinding) passes for the Echo's own
+  page: it reads what the login page does, and the page's files, so it can tell the build. A program on your network
+  can do both anyway. Neither gets a login by it.
 - **One thing waits for the button at a time, and a press is not turned from the wait it was armed for to
   another.** The same button lets a browser in, opens adb, accepts a plugin and (held for a second, not
   pressed) takes the note of a copied plugin off. Whatever waits for it was armed by one request, the ring shows
@@ -63,6 +70,12 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
     above: a press that comes late, or twice, finds nothing of his. While a phone's setup over Bluetooth waits for
     the button, the same; and a login that was already waiting when the phone's wait began is not approved by the
     press either: that press is the phone's, the login ends and its page asks again.
+  - *cannot* be approved by the press that ends a timer's or an alarm's ring or a call. That press is for what rang:
+    it lets no browser in and serves no other wait, a login that waited beside it ends, and its page asks again.
+    The login also ends when the ring or the call ends without a press, and a press in the 2 seconds after that
+    end lets nobody in either (what an approved browser asked for is served by it).
+    (Until 2026-12-26 the press approved the login and the ring went on: whoever knew when an alarm rings, or could
+    make the Echo ring, had a browser of his own let in by the press on the ring.)
   - *cannot* get the press that was on its way to another browser's login. Two browsers that are both not
     approved yet look alike to the Echo, so when a second one asks while the first one's login waits, the login is
     **contested**: the ring goes dark, the press approves nobody (it is an ordinary press), both pages say so, and

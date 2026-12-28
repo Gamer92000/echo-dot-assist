@@ -275,13 +275,18 @@ pthread_mutex_t core_lock = PTHREAD_MUTEX_INITIALIZER;
 static int connected, satellite_running;
 static int link_paused;                 /* lock held: Home Assistant told the satellite to pause (core_link_pause) */
 static enum state state;
-static time_t state_since;
+static long long state_since;           /* mono_ms */
+static long long mono_ms(void);
 /* lock held: what SPEAKING plays is Home Assistant's media (play_media), for duck.c: no run of ours.  Set as it is
  * asked for when nothing plays yet, else as its stream starts (tts_kind): a reply still playing is still a reply */
 static int speak_media;
 static atomic_int streaming, trigger_pending, button_pending, pair_pending, held_pending, stop_pending, quit;
 static atomic_int flush_playback, alarm_on;   /* barge-in: drop queued TTS; a finished timer rings */
-static atomic_int busy;                             /* state != IDLE, for threads without the lock (the ring pauses) */
+static atomic_int busy;                             /* state != IDLE, for threads without the lock */
+static atomic_int run_busy;                         /* run_open(), the same way: a timer's ring pauses for it */
+/* lock held: a request, a reply or an announcement.  Home Assistant's media is SPEAKING too, but no run of ours: a radio
+ * plays for hours, and a ring that waited for its end would come hours late */
+static int run_open(void) { return state != IDLE && !(state == SPEAKING && speak_media); }
 static atomic_int tts_on, music_on;                 /* something plays: the wake word model lowers its threshold then.
                                                     * music_on: a bit per music source (1 << its number) */
 
@@ -510,14 +515,13 @@ void core_set_state(enum state s)
     /* the words on the screen (screen.c): a request from idle takes the last one's away, idle lets them fade */
     if (state == IDLE) screen_words(SCREEN_WORDS_RUN, NULL);
     else if (s == IDLE) screen_words(SCREEN_WORDS_IDLE, NULL);
-    state = s; state_since = time(NULL);
+    state = s; state_since = mono_ms();
     atomic_store(&busy, s != IDLE);
+    atomic_store(&run_busy, run_open());
     tell_plugins();                     /* `state` plugins hear it (plugin.c STATE): never what was said */
     /* the Echos that heard it too duck while we answer (duck.c); HA's media is no answer, a radio would hold them down */
-    duck_busy(s != IDLE && !(s == SPEAKING && speak_media));
+    duck_busy(run_open());
 }
-
-static long long mono_ms(void);
 
 /* Amazon's keyword models accept the wake word at a lower score while the device itself makes noise (kw.cfg.json:
  * "AlarmState" 1 cuts the ECHO threshold from 0.75 to 0.45, "AudioPlayerState" / "audio_playback" 1 to 0.70), because
@@ -1390,8 +1394,8 @@ static atomic_llong dnd_clear_at;
  * sound setting says: it was asked for.  Again while it runs: longer, and the sound once more.  Lock held or not. */
 #define IDENTIFY_MS 10000
 static atomic_llong identify_until;
-void esphome_mdns_refresh(void);
-void core_mdns_refresh(void) { if (proto == &proto_esphome) esphome_mdns_refresh(); }
+int esphome_mdns_check(void);
+int core_mdns_check(void) { return proto == &proto_esphome ? esphome_mdns_check() : 0; }
 
 int core_ha_peers(uint32_t *addr, int max)
 {
@@ -1442,6 +1446,11 @@ static const char *const call_led[5] = { NULL, "call_outbound_ringing", "call_in
 static const char *const call_names[5] = { "idle", "calling", "ringing", "connected", "answered here, connecting" };
 static void mix_apply(void);
 
+/* A ring or a call is over: when (mono_ms), for a press that comes a moment late (press_ends), and the settings page
+ * ends the login that waited beside it (web_rang).  Called before alarm_on or the call's claim falls.  Any lock */
+static atomic_llong rang_at;
+static void rang_over(void) { atomic_store(&rang_at, mono_ms()); web_rang(); }
+
 void core_call(int who, int st, const char *peer, int outgoing)
 {
     if (st < CALL_IDLE || st > CALL_ANSWERING) return;
@@ -1457,6 +1466,7 @@ void core_call(int who, int st, const char *peer, int outgoing)
     }
     int was = call_was;
     call_was = st;
+    if (st == CALL_IDLE && was != CALL_IDLE) rang_over();       /* (its claim is let go after this) */
     snprintf(call_peer, sizeof call_peer, "%s", st ? peer : "");
     if (st != was) {
         /* a Drop In's other side is an Echo's node; a plugin's is what the plugin says (a number, a name): private */
@@ -1702,6 +1712,11 @@ static void mics_on(void)
     if (state == IDLE) pipeline_start(0, 0); else wake_listen();
 }
 
+/* Whether the other Echos may leave this one out of their rounds (arb.h).  Muted in software it still hears the wake word
+ * while a timer rings, and claims it with priority (wake_heard): left out, the others would answer the "stop" meant for
+ * the ring.  With the hardware latch on the microphones give nothing, ring or not.  Lock held */
+static void arb_mute_tell(void) { arb_muted(buttons_muted() || (soft_mute && !atomic_load(&alarm_on))); }
+
 static void mute_update(int was, int sound)   /* lock held: ring, sound + Home Assistant follow the effective state */
 {
     int now = core_muted();
@@ -1711,6 +1726,7 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
     if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
     else { led("-u", "mics-off_on"); led("-s", "mics-off_end"); mics_on(); }
     if (connected && proto->mute_changed) proto->mute_changed(now);
+    arb_mute_tell();
     ultrasound_mute(now);                               /* its motion comes from the microphones too */
     tell_plugins();
 }
@@ -1936,6 +1952,17 @@ static void trigger(int touch, uint64_t from)
                     connected ? "a client is linked, no voice assistant running" : "no Home Assistant link");
             led("-s", "anim_start_error_short");
         }
+    } else if (state == LISTENING && !touch) {
+        /* said again while the request is still open: what follows belongs to it.  The end heard here (micend.h) went on
+         * counting, and one said too softly to count as the talker was answered with that end a moment later.  What
+         * follows such a one is likely as soft: nothing ends here until the talker was heard for 300 ms anew (Home
+         * Assistant's VAD does).  Not when the talker was heard since the word began (it was loud enough, or the command
+         * after it was, by the time a round let it through): a short command may be all there is, and its pause ends it */
+        int soft = (int64_t)mic_end.quiet * (CAP_RATE / 100) >= (int64_t)(mic_end.at - kw_begin);
+        if (mic_end.mode) LOGT(LOG_REQUESTS, "wake word again: the request stays open (talker heard %d ms, quiet for %d ms%s)\n",
+                               mic_end.heard * 10, mic_end.quiet * 10, soft ? "; not heard since the word began, waited for anew" : "");
+        if (soft) mic_end.heard = 0;
+        mic_end.quiet = 0;
     } else if (state == IDLE && !touch && stopped_now()) {
         LOGT(LOG_REQUESTS, "stop: came during the round, nothing started\n");
     } else if (state == IDLE) {
@@ -3192,11 +3219,13 @@ static long long mono_ms(void);
  * the ring time (setting timer_ring, 0 = until stopped).  Home Assistant keeps several timers per satellite and forgets each as it finishes
  * (intent/timers.py pops it before the finished event), so a cancel never names a ringing one: it is for a timer that
  * still runs, and must not silence the others.  One ring for all of them; each new one gives the ring its full time
- * again; one press stops them all (the Echo cannot ask which).  Home Assistant sees "Timer ringing" and their names. */
+ * again; one press stops them all (the Echo cannot ask which).  The ring time begins with the sound, which waits for a
+ * request or a reply but not for media (run_open).  Home Assistant sees "Timer ringing" and their names. */
 #define RINGING_MAX 4
 static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
-static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
+static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped, or not heard yet */
+static atomic_llong ring_due;                                   /* ms: the ring time of a timer not heard yet, 0: none (ring_heard) */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
  * alarm tone, the built-in blip, or one uploaded on the page; set with the lock, read by the earcon thread.  The
  * page's "Play" (preview) rings it once, PREVIEW_MS at most */
@@ -3303,6 +3332,7 @@ static void timers_prune(void)          /* lock held */
 
 static void alarm_set(int on)          /* lock held */
 {
+    if (!on && atomic_load(&alarm_on)) rang_over();
     if (atomic_exchange(&alarm_on, on) == on) return;
     /* Stock's own (PuffinApp UXEventArbitrator::onAlertStateChange): "ready-timer" for timers and reminders from the
      * alert's start until it stops, layer 3, so listening and replies show over it and it comes back after them.
@@ -3311,6 +3341,7 @@ static void alarm_set(int on)          /* lock held */
     if (on) wake_ring_clear();
     led(on ? "-s" : "-u", "ready-timer");
     playback_hint();
+    arb_mute_tell();                    /* before the ring's messages: muted, we take part while it rings */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 
@@ -3324,7 +3355,8 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     if (i == nringing) nringing++;
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
     timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
-    atomic_store(&alarm_until, timer_ring_s ? mono_ms() + timer_ring_s * 1000LL : LLONG_MAX);
+    atomic_store(&alarm_until, LLONG_MAX);
+    atomic_store(&ring_due, timer_ring_s * 1000LL);
     log_private("alarm: %s rings (%d ringing)", ringing[i].name, nringing);       /* (a timer's name, as it was said) */
     alarm_set(1);
     screen_timers_changed();
@@ -3674,12 +3706,21 @@ static short *scaled(const short *pcm, size_t n, int q16)
 
 static int ring_sound;
 static int ring_go(void) { return atomic_load(&call_ring) == ring_sound && !atomic_load(&sounds_pending); }
+/* The ring time begins as the ring is heard: a timer that ends while a pipeline (or a call's ring) keeps its sound back
+ * would run out unheard */
+static void ring_heard(void)
+{
+    long long ms = atomic_exchange(&ring_due, 0);
+    if (ms) atomic_store(&alarm_until, mono_ms() + ms);
+}
 /* a timer's sound plays on until it is stopped or rings out, and gives way to a pipeline (speech to text must hear the
  * user, not the ring), our other sounds and a Drop In's ring; then it starts again from the top */
 static int alarm_go(void)
 {
-    return atomic_load(&alarm_on) && mono_ms() <= atomic_load(&alarm_until) && !atomic_load(&busy) && !atomic_load(&sounds_pending)
-           && atomic_load(&call_ring) < 0;
+    if (!atomic_load(&alarm_on) || mono_ms() > atomic_load(&alarm_until) || atomic_load(&run_busy) || atomic_load(&sounds_pending)
+        || atomic_load(&call_ring) >= 0) return 0;
+    ring_heard();                       /* here, not once a round: a timer that ends under another's ring is heard at once */
+    return 1;
 }
 static int preview_go(void)
 {
@@ -3753,13 +3794,16 @@ static void *earcon_thread(void *arg)
                 pthread_mutex_lock(&core_lock);
                 if (mono_ms() > atomic_load(&alarm_until)) core_alarm_stop("rang out");     /* not a timer that just came */
                 pthread_mutex_unlock(&core_lock);
-            } else if (!atomic_load(&busy)) {
+            } else if (!atomic_load(pv ? &busy : &run_busy)) {
                 int ts = atomic_load(&timer_sound); const short *pcm = beep; size_t n = N; unsigned rate = RATE;
                 if (ts != TIMER_SOUND_BEEP && !sound_get(timer_sounds[ts], &pcm, &n, &rate)) { pcm = beep; n = N; rate = RATE; }  /* gone: the blip */
                 short *quiet = scaled(pcm, n, atomic_load(&timers_q16));
                 if (pv) { atomic_store(&preview_until, mono_ms() + PREVIEW_MS); atomic_store(&earcon_sounding, 1); sound_start(); }
-                if (pcm != beep) play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
-                else for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE);
+                if (pcm != beep) {
+                    play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
+                    if (!pv) alarm_go();        /* no stream to be had: it never asked, and the ring would have no end */
+                }
+                else { if (!pv) ring_heard(); for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE); }
                 free(quiet);
                 if (pv) { sound_over(); atomic_store(&earcon_heard_until, mono_ms() + 250); atomic_store(&earcon_sounding, 0); }
                 else if (pcm == beep) usleep(800000);
@@ -3861,6 +3905,18 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
     plugin_button(key, hold);
 }
 
+/* A ring or a call that ended without the press (rang out, cancelled, "stop", the other side hung up): whoever was
+ * about to end it presses a moment late, and buttons.c tells a single press MULTI_MS late with multi_press on.
+ * rang_over stamps the end before the flags fall, and they are read before the stamp here: no press sees neither.
+ * 1: the press ends what rings or runs, 0: nothing does, 2: it comes right after such an end */
+#define RANG_MS 2000
+static int press_ends(void)
+{
+    if (atomic_load(&alarm_on) || call_claimed() != CALL_NOBODY) return 1;
+    long long t = atomic_load(&rang_at);
+    return t && mono_ms() - t < RANG_MS ? 2 : 0;
+}
+
 /* Action button: stop a ringing timer; else cancel a running pipeline; else pause what plays (Bluetooth device first,
  * then Sendspin), or resume what the button paused; else talk.  A ring goes before the music, as for "<wake word>,
  * stop" (stop_word): with music playing the press used to pause it and leave the timer ringing.  Home Assistant hears
@@ -3877,8 +3933,11 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
  * minute switch the Wi-Fi once (improv.c's header, docs/SECURITY.md) */
 static void on_action(void)
 {
-    if (web_approve()) return;                          /* a login, adb or a plugin's install of the settings page waited for this press */
-    if (improv_authorize()) return;                     /* a phone setting up the network did */
+    /* A timer or an alarm that rings and a call are what a press at the Echo ends, and what whoever presses came for:
+     * that press is no wait's (web.c web_approve has why: whoever can make the Echo ring got in with it) */
+    int ends = press_ends();
+    if (web_approve(ends)) return;                      /* a login, adb or a plugin's install of the settings page waited for this press */
+    if (!ends && improv_authorize()) return;            /* a phone setting up the network did */
     button_event(BUTTON_ACTION, 0);
     if (core_call_button()) return;                     /* a call rang (answered) or ran (ended): Drop In's, a plugin's */
     pthread_mutex_lock(&core_lock);
@@ -3895,7 +3954,8 @@ static void on_action(void)
 static void on_multi(int n)
 {
     int dir = n == 2 ? 1 : -1;
-    if (web_approve() || improv_authorize()) return;    /* a login or a phone's setup waited for a press: these were it */
+    int ends = press_ends();
+    if (ends != 1 && (web_approve(ends) || (!ends && improv_authorize()))) return;    /* a login or a phone's setup waited for a press: these were it */
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);
@@ -4071,7 +4131,7 @@ static void tts_kind(int media)              /* the playback thread, at each sta
 {
     pthread_mutex_lock(&core_lock);
     tts_media = media;
-    speak_media = media; duck_busy(state != IDLE && !(state == SPEAKING && media));    /* duck.c: media is no run */
+    speak_media = media; atomic_store(&run_busy, run_open()); duck_busy(run_open());     /* duck.c: media is no run */
     mix_apply();
     pthread_mutex_unlock(&core_lock);
 }
@@ -4957,7 +5017,7 @@ static void *capture_thread(void *arg)
         }
 
         pthread_mutex_lock(&core_lock);
-        if ((state == LISTENING || state == THINKING) && time(NULL) - state_since > PIPELINE_TIMEOUT) {
+        if ((state == LISTENING || state == THINKING) && mono_ms() - state_since > PIPELINE_TIMEOUT * 1000LL) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
             core_pipeline_finish();

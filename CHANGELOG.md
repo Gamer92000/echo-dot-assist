@@ -2,14 +2,118 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-26 — Echo Dot 4: guided setup
+## 2026-12-28 — The wake word said again keeps the request open
 
-- **`scripts/setup.sh brownie` installs the Echo Dot 4 step by step.** It fetches gamer-firebreak and this project's
-  layer, shows which wires to solder, tries them without writing anything, runs the unlock, and helps the Echo onto
-  Wi-Fi. Before, you typed each command yourself. It has installed one Echo Dot 4, from a Linux PC; from Windows it is
-  not tried.
-- **Voice works on an Echo Dot 4**: the wake word, also while it plays music, and the reply. Its buttons, Bluetooth
-  audio and calls are still to be tried.
+- **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
+  softly or from further away, the request could end a moment later, and what you said after it was lost. Now what you
+  say after it counts even if it is as soft: the Echo ends the request only after hearing you clearly again; until then
+  Home Assistant decides, as without the setting. This helps mostly with "Relaxed": the shorter pauses of "Normal" and
+  "Aggressive" are often over before a soft wake word is recognised, and the Echo then starts a new request, as before.
+
+## 2026-12-28 — A timer that ends during a long answer is heard
+
+- **A timer that ends while the Echo answers or listens now rings for its whole time afterwards.** The ring's time ran while its
+  sound waited, so with a short ring time or a long answer it was over before anybody heard it. "Timer ringing" in Home
+  Assistant is on while the sound waits too, so it can be on for longer than the ring time.
+- **A timer that ends while Home Assistant plays media on the Echo (a radio station, for example) rings over it.** It was
+  silent until the media ended.
+
+## 2026-12-28 — The setup needs no unzip with the release build
+
+- **On Windows the setup of an Echo Dot 2, Echo Dot 3, Echo 2 or Echo Input no longer stops at a missing `unzip`** (issue
+  #474). Not every Git for Windows has it. Python, which the setup needs anyway, does its work now, on Linux too. Building
+  on your own PC still needs `unzip`, and so do the Echo Shows.
+
+## 2026-12-28 — Setup on Windows works with Python before 3.13
+
+- **The setup no longer stops at "Build" on Windows with Python 3.12 or older** (issue #474). It could not unpack the release
+  and said that the bundle "does not verify", although its signature was good.
+
+## 2026-12-28 — Light ring live: a picture written over right away comes back
+
+- **A still picture on the live light ring no longer stays away when something else lights or darkens the ring just as it
+  is shown.** The Echo took what it read back a moment later for its own picture. It now writes it once more to be sure.
+
+## 2026-12-28 — The light ring blinks again with "Light ring live" on
+
+- **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
+  effect "Blink" showed one blink at most, and then the ring stayed dark.
+  A flash also begins at once now, not up to a second late.
+
+## 2026-12-28 — Plugins switched off and on again quickly stay on
+
+- **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
+  minutes switched off a plugin that had nothing wrong with it. It now also starts again at once instead of a second later.
+
+## 2026-12-27 — Uninstalling works from a fresh copy of the project
+
+- **`scripts/install-system.sh --uninstall` takes hassmic off a Dot from a folder where nothing was built yet**, say
+  after you cloned the project again. It stopped because `otatool` was missing there. It now takes the Echo's own.
+
+## 2026-12-27 — The guided setup runs in a folder with a space in its path
+
+- **A Windows user called "Anna Smith" can run the setup from their own folder.** It stopped at once in any folder with a
+  space in its path. Only a build on your own PC still needs a path without one, and the setup says so when you choose it.
+
+## 2026-12-27 — The press that ends a ring lets nobody in
+
+- **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by
+  that press, and the ring went on. Now the press ends the ring, that browser is refused, and it gets in with a press of its own.
+  The same when the ring or the call ends by itself and your press comes a moment late.
+
+## 2026-12-27 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
+
+- **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a
+  stuck link (#367) and joined the Wi-Fi again, up to once an hour. It concerned the Echo Dots, the Echo 2 and the Echo 4.
+
+## 2026-12-27 — The settings page stays reachable when connections hang
+
+- **Connections that send nothing, or only a byte now and then, no longer keep the settings page away.** The Echo serves
+  eight at a time, and hanging ones could hold all of them. Each request now has a time limit, long enough for a big file
+  over bad Wi-Fi, and when all eight are taken, the one whose time is up first makes room.
+
+## 2026-12-27 — Several Echos: a muted one no longer slows down the others
+
+- **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
+  others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
+  they are back on. The Echos page shows it as "Muted".
+
+## 2026-12-27 — The Echo tells less before you log in
+
+- **The software version is only told after login, and other web pages get less.** Before a login the Echo has to say
+  who it is, so that the login page works. Any web page open in your browser could read that too, with the note
+  ("Kitchen"), the model and the list of your Echos. It now gets only the name and what a login needs, and can no
+  longer read the page's files, which give the version away too.
+- If you open the settings page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's
+  address, it shows the notes of your other Echos only once you are logged in to them.
+
+## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
+
+- **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
+  Several waits went by that clock. Put back by 20 minutes, a moving effect of the live light ring, the light band and
+  screen of an Echo Show, and the next try to reach Music Assistant stood still for those 20 minutes. The next look for
+  updates came late too.
+- **Put forward by more than half a minute, it ended a request that was just being answered.** The log said "pipeline
+  timeout".
+- These waits now go by the time since the Echo started, which is never corrected. We tried this on a PC with a clock
+  that jumps, not on an Echo.
+
+## 2026-12-26 — IPv6 that leads nowhere no longer holds connections up
+
+- **A server's next address is tried after a quarter second.** The Echo tried a name's addresses one after another and gave
+  each its whole time, so in a home whose router announces IPv6 without a way out, every update check, plugin and TTS file
+  waited up to 30 seconds first. Now the first address to answer is taken.
+
+## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
+
+- **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
+  before.
+
+## 2026-12-25 — Disconnect phones from Home Assistant
+
+- **New button in Home Assistant: "Disconnect phones".** It disconnects every phone, tablet or TV box connected to the
+  Echo over Bluetooth, without touching the phone. They stay paired, and the Echo does not call them back: pick the Echo
+  on the phone to connect again. A Bluetooth speaker the Echo plays on stays connected.
 
 ## 2026-12-25 — Settings page: small grey text is easier to read
 
@@ -48,6 +152,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   simulation; we have not tried it with a real sensor.
 - **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
   took a forged request in the device's name, and the device then missed its messages. An independent review found it.
+
+## 2026-12-25 — Echo Dot 5: a guided setup
+
+- **`scripts/setup.sh cannoli` now guides you through installing an Echo Dot 5.** It installs gamer-firebreak, shows
+  where to solder, runs gamer-firebreak, and takes your settings. You choose whether the newest release goes onto the Dot
+  or a build of your own, and whether you type the Wi-Fi on the PC or give it from your phone. It has
+  not run on a real Echo Dot 5 yet: read the model's page first, and tell us how it went. Installing by hand works as
+  before.
 
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 
