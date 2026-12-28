@@ -99,6 +99,16 @@ async def main(e):
     check(va.stopped == [False] and any(talker(f) for f in fr) and len(va.mic) > 32000,
           f"the next request ends after its own talker: {len(va.mic)} bytes, stops {va.stopped}")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(c); await asyncio.sleep(0.3)
+    # the wake word again while the request is open, half way through the pause that would end it (1.2 s): the pause begins anew
+    page.set(end_of_request="relaxed"); va.started.clear(); va.mic.clear(); va.stopped.clear()
+    e.wake()
+    await asyncio.wait_for(va.started.wait(), 5)
+    def quiet(): fr = frames(bytes(va.mic)); last = max((i for i, f in enumerate(fr) if talker(f)), default=len(fr)); return len(fr) - 1 - last >= 12
+    await until(quiet, TALKER + DISHES + OTHERS + 4); n = len(va.mic); e.wake()
+    await until(lambda: va.stopped, 5); after = (len(va.mic) - n) / 32000
+    check(va.stopped == [False] and after >= 0.95, f"the wake word again in the pause: the request stays open {after:.2f} s more, not what was left of the pause")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 
 if __name__ == "__main__":                              # capture() is tests/ha_real_end.py's too

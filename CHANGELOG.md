@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — The wake word said again keeps the request open
+
+- **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
+  softly or from further away, the request could end a moment later, and what you said after it was lost.
+
 ## 2026-12-28 — The light ring blinks again with "Light ring live" on
 
 - **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
