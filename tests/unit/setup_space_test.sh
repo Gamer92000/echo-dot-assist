@@ -16,6 +16,7 @@ out= prev=
 for a; do [ "$prev" != -o ] || out=$a; prev=$a; done
 case "$a" in
 */git/ref/tags/*) printf '"sha": "%s"\n' "$(git rev-parse HEAD)";;
+*/Magisk-*.apk) cp "$FAKE_RELEASE/magisk.apk" "$out";;
 */releases/download/*) cp "$FAKE_RELEASE/${a##*/}" "$out";;
 *) exit 22;;
 esac
@@ -50,6 +51,20 @@ for f in hassmic runas plugrun otatool; do echo $f > $Q/bins/$f; done
       scripts/bundle.sh secrets/update.key "$(build_version)"' &&
   [ -s build/biscuit/hassmic.bundle.sig ] ) > $Q/out 2>&1
 ok_ $? "the release downloaded, verified and packed there"
+
+# magiskpolicy out of Magisk's APK without unzip, which not every Git for Windows has (issue #474): the setup asks for it
+# only to build here
+mkdir -p $Q/nozip; printf '#!/bin/sh\necho "unzip was called" >&2; exit 1\n' > $Q/nozip/unzip; chmod +x $Q/nozip/unzip
+head -c 100000 /dev/urandom > $Q/policy
+python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z: z.write(sys.argv[2], "lib/armeabi-v7a/libmagiskpolicy.so")' $Q/rel/magisk.apk $Q/policy
+( cd "$dir" && PATH=$Q/nozip:$PATH DEVICE=biscuit bash -c '. scripts/lib/device.sh; . scripts/lib/setup.sh; device_load
+      task() { shift; "$@"; }
+      MAGISK_SHA256=$(sha256sum < $1 | cut -c1-64) MAGISKPOLICY_SHA256=$(sha256sum < $2 | cut -c1-64)
+      magiskpolicy_get && cmp $2 $SEPOLICY_TOOL && [ ! -e toolchain/Magisk-v30.7.apk ]' sh $Q/rel/magisk.apk $Q/policy ) > $Q/out 2>&1
+ok_ $? "magiskpolicy without unzip"
+! grep -n 'BUILD_MODE" = prebuilt.*need_tools.*unzip' devices/{biscuit,donut,radar,cupcake}/setup.sh > $Q/out
+ok_ $? "the Dots, the Echo 2 and the Input ask for no unzip with the release build"
 
 # no release build to be had: it would be built here
 ( cd "$dir" && FAKE_OFFLINE=1 setsid -w bash scripts/setup.sh biscuit --dry-run ) > $Q/out 2>&1

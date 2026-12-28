@@ -119,7 +119,7 @@ by side to copy settings and wake words between them, the log. A press of the ac
   ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
   the session's own disk is RAM: keep the repository on a drive.
   The setup offers to install what is missing. An Echo that is **unlocked already** (by hand, as its XDA thread
-  says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `unzip` and `curl`), `adb`
+  says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `curl`), `adb`
   (platform-tools) and `python3`.
 - **Home Assistant** 2026.8 or later with a working Assist pipeline (speech to text, conversation agent, text to
   speech). Try it in the app first. Older versions cannot give the Echo its encryption key, and then do not set its clock

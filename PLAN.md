@@ -8234,3 +8234,11 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] The Dot 2's release bundle had passed the signature check when unpacking stopped at the first file.
       Windows has `os.fchmod` only from Python 3.13 on.  Where it is missing, `scripts/otatool.py` sets the mode by
       name.  `tests/otatool_test.sh` installs the C tool's bundle with and without `os.fchmod`.
+
+## Setup without unzip (2026-12-28, #474)
+
+- [x] With the release build the Dot 2, Dot 3, Echo 2 and Echo Input needed `unzip` for one file only, magiskpolicy out of
+      Magisk's APK (`magiskpolicy_get`).  `scripts/zipmember.py` reads it now, from a file as from a server: out of the real
+      APK byte for byte the pinned one, and the Shows' adbd over HTTP as before.  `make unit-setup_space` has an `unzip`
+      that only fails.
+- [ ] On Windows: not tried.
