@@ -56,6 +56,11 @@ static void led(int i, char *out) { char p[340]; snprintf(p, sizeof p, "%s/%d", 
 static void power(int i, char *out) { char p[340]; snprintf(p, sizeof p, "%s/power%d", leds_dir, i); get(p, out, 8); }
 static int all_dark(void) { char t[32]; for (int i = 0; i < 24; i++) { led(i, t); if (strcmp(t, "0 0 0")) return 0; } return 1; }
 
+/* waits until COND holds, 1 as soon as it does, 0 after 5 s: for what the writer is to write (ringlive_test.c) */
+#define WAIT(cond) ({ int i_ = 0, ok_; while (!(ok_ = (cond)) && i_++ < 500) msleep(10); ok_; })
+static int led_is(int i, const char *want) { char t[32]; led(i, t); return !strcmp(t, want); }
+static int power_is(int i, const char *want) { char t[8]; power(i, t); return !strcmp(t, want); }
+
 /* the child: a process of its own (fork alone would inherit a live ring without its writer thread), its environment the
  * parent's; lights LEDs 1 and 3, says so on fd 3, waits for SIGTERM */
 static int child(void)
@@ -97,7 +102,7 @@ int main(int argc, char **argv)
 
     char c[24][16] = { "#0000ff", "", "ff0000" };
     check(ringlive_frame(c, 3, 1, 0, e, sizeof e) == 0, "a frame from Home Assistant");
-    for (int i = 0; i < 200; i++) { msleep(10); power(0, t); if (!strcmp(t, "1")) break; }
+    WAIT(power_is(0, "1") && power_is(1, "1") && led_is(23, "0 0 255") && led_is(1, "255 0 0"));
     led(23, a); led(1, b);
     char w[200]; snprintf(w, sizeof w, "written: LED 1 (blue) on the driver's 23 as \"%s\", LED 3 (red) on its 1 as \"%s\" (pwm 1: full)", a, b);
     check(!strcmp(a, "0 0 255") && !strcmp(b, "255 0 0"), w);
@@ -107,7 +112,7 @@ int main(int argc, char **argv)
     /* only what changed: a mark in LED 5's file stays while LED 3 changes colour */
     snprintf(p, sizeof p, "%s/5", leds_dir); put(p, "mark");
     char c2[24][16] = { "#0000ff", "", "00ff00" };
-    ringlive_frame(c2, 3, 1, 0, e, sizeof e); msleep(300);
+    ringlive_frame(c2, 3, 1, 0, e, sizeof e); WAIT(led_is(1, "0 255 0"));
     led(1, a); led(5, b);
     check(!strcmp(a, "0 255 0") && !strcmp(b, "mark"), "a change: only that LED written again (LED 5 untouched)");
 
@@ -115,7 +120,7 @@ int main(int argc, char **argv)
     hold = 1; msleep(300);
     for (int i = 0; i < 24; i++) { snprintf(p, sizeof p, "%s/%d", leds_dir, i); put(p, "0 0 0"); }
     snprintf(p, sizeof p, "%s/power0", leds_dir); put(p, "0"); snprintf(p, sizeof p, "%s/power1", leds_dir); put(p, "0");
-    hold = 0; msleep(500);
+    hold = 0; WAIT(led_is(23, "0 0 255") && led_is(1, "0 255 0") && power_is(0, "1") && led_is(5, "0 0 0"));
     led(23, a); led(1, b); power(0, t);
     check(!strcmp(a, "0 0 255") && !strcmp(b, "0 255 0") && !strcmp(t, "1"), "after the Echo's own: every LED of ours and the supply back");
     led(5, t); check(!strcmp(t, "0 0 0"), "  LED 5 dark again (written whole, not only what changed)");
@@ -143,10 +148,11 @@ int main(int argc, char **argv)
     msleep(400);
     for (int i = 0; i < 24; i++) { snprintf(p, sizeof p, "%s/%d", leds_dir, i); chmod(p, 0600); }
     for (int i = 0; i < 2; i++) { snprintf(p, sizeof p, "%s/power%d", leds_dir, i); chmod(p, 0600); }
+    WAIT(led_is(23, "0 0 255") && power_is(0, "1"));
     led(23, a); power(0, b);
     check(started && !strcmp(a, "0 0 255") && !strcmp(b, "1"), "write-only files: written LED by LED, the supply on");
     snprintf(p, sizeof p, "%s/5", leds_dir); put(p, "9 9 9"); snprintf(p, sizeof p, "%s/power1", leds_dir); put(p, "0");
-    msleep(1500); led(5, a); power(1, b);
+    WAIT(led_is(5, "0 0 0") && power_is(1, "1")); led(5, a); power(1, b);
     check(!strcmp(a, "0 0 0") && !strcmp(b, "1"), "  another writer's LED and supply written over within the second, nothing to read back");
     kill(kid, SIGTERM); int st = 0; waitpid(kid, &st, 0);
     power(0, a); power(1, b);
