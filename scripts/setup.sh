@@ -150,9 +150,10 @@ if [ -n "$RESTART" ] && [ -z "$DRY" ]; then
 fi
 [ -n "$RESTART" ] && [ -z "$DRY" ] && rm -f "$STATE" $OUT/setup.env $OUT/setup.build
 touch "$STATE"
-# asked in the tools step; a rerun past it goes on as decided then
-[ -f $OUT/setup.build ] && build_mode_set "$(cat $OUT/setup.build)"
-[ -n "$WINDOWS" ] && build_mode_set prebuilt          # nothing else there (build_mode)
+# asked in the tools step; a rerun past it goes on as decided then.  On Windows there is only the release's (build_mode),
+# whatever a run on Linux left in the same folder
+if [ -n "$WINDOWS" ]; then build_mode_set prebuilt
+elif [ -f $OUT/setup.build ]; then build_mode_set "$(cat $OUT/setup.build)"; fi
 [ -n "$DRY" ] && STATE=/dev/null LOG=/dev/null        # a dry run walks every step, and leaves the progress alone
 DONE_IDS=$(tr '\n' ' ' < "$STATE")
 done_ids() { DONE_IDS="$DONE_IDS $1"; [ -n "$DRY" ] || echo "$1" >> "$STATE"; }
@@ -218,6 +219,9 @@ fi
 for ((i = 1; i <= n; i++)); do
     id=${STEP_LIST[i-1]%%|*}
     [[ " $DONE_IDS " == *" $id "* ]] && continue
+    # the tools step passed over (--from, "s"): no build chosen, which the steps take for one here.  Said before the NDK
+    # is downloaded or the Echo unlocked, not at the build step
+    case $id in tools|network|install) ;; *) [ "$BUILD_MODE" = prebuilt ] || build_path_ok;; esac
     header $i $n "${STEP_LIST[@]}"
     [ -n "$DRY" ] && info "dry run: nothing is run"
     while :; do

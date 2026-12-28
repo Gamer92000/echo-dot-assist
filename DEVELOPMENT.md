@@ -595,8 +595,8 @@ design and measurements in `docs/` and `PLAN.md`: a wiki page links there.
   (`https://github.com/Gamer92000/echo-dot-assist/wiki/<Page>#<heading>`) whose page or heading is gone.
   `python3 tools/wiki.py build <dir>` writes the pages as the wiki gets them, to look at.
 - Screenshots of the settings page: `tools/wikishots/shots.mjs` (`make build/hassmic-host`, then `npm ci` in
-  `tools/wikishots/`; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in Home Assistant in a
-  headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
+  `tools/wikishots/`; Node 22.12 or newer; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in
+  Home Assistant in a headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
   writes every page and card of the settings page into `<dir>` to choose new ones from (`page-<page>-<theme>.png`,
   `card-<page>--<card title>-<theme>.png`). After a change to the page, run it and commit what changed.
   Figures: CeTZ sources in `docs/img/src/` as the README's (`tools/figures.sh`). The Echo Show's screen:

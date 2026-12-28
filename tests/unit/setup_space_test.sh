@@ -3,11 +3,11 @@
 # release build, which nothing has to be compiled for; a build here is refused, as make splits paths at spaces.  The
 # repository is a copy of this tree, GitHub and the release are stand-ins: no network, no Echo.
 cd "$(dirname "$0")/../.."; ROOT=$PWD; Q=$(mktemp -d); trap 'rm -rf "$Q"' EXIT; fail=0
-ok_() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; tail -15 $Q/out; fail=1; fi; }
+ok_() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; tail -15 $Q/out; echo; fail=1; fi; }
 
 mkdir -p $Q/src $Q/bin $Q/rel "$Q/Anna Smith"
 git ls-files -z -- .gitignore LICENSE NOTICE scripts devices keys tools wakealign src/third_party | xargs -0 cp --parents -t $Q/src
-( cd $Q/src && git init -q && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm x && git tag v1 )
+( cd $Q/src && git init -q && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm x )
 cat > $Q/bin/curl <<'EOF'
 #!/bin/sh
 # the release of the commit here, as GitHub tells it, and its files from $FAKE_RELEASE
@@ -24,7 +24,7 @@ printf '#!/bin/sh\nexit 1\n' > $Q/bin/adb
 for t in unzip sha256sum python3; do command -v $t > /dev/null || cp $Q/bin/adb $Q/bin/$t; done
 chmod +x $Q/bin/*
 export PATH=$Q/bin:$PATH HOME="$Q/Anna Smith" FAKE_RELEASE=$Q/rel FAKE_OFFLINE=
-unset DEVICE PREBUILT
+unset DEVICE PREBUILT ANDROID_SERIAL
 dir="$HOME/echo-dot-assist"
 git clone -q $Q/src "$dir"
 
@@ -53,6 +53,35 @@ ok_ $? "the release downloaded, verified and packed there"
 
 # no release build to be had: it would be built here
 ( cd "$dir" && FAKE_OFFLINE=1 setsid -w bash scripts/setup.sh biscuit --dry-run ) > $Q/out 2>&1
-[ $? != 0 ] && grep -q "has a space in it" $Q/out; ok_ $? "a build here is refused, and says why"
+[ $? != 0 ] && grep -q "has a space in it" $Q/out && ! grep -q "echo prebuilt" $Q/out
+ok_ $? "a build here is refused, and says why, without a release build there is not"
+# for real, in the tools step (something in setup.done: past the question at the start)
+echo started > "$dir/build/biscuit/setup.done"
+( cd "$dir" && printf 'y\n' | FAKE_OFFLINE=1 timeout 30 script -qec "bash scripts/setup.sh biscuit" /dev/null ) > $Q/out 2>&1
+grep -q "has a space in it" $Q/out && [ ! -e "$dir/build/biscuit/setup.build" ]; ok_ $? "a refused build is not kept as the choice"
+# past the tools step: no build chosen, refused before anything is downloaded for it; the step passed over is written down
+( cd "$dir" && printf 'y\n' | timeout 30 script -qec "bash scripts/setup.sh biscuit --from files" /dev/null ) > $Q/out 2>&1
+grep -q "has a space in it" $Q/out && ! grep -q "NDK" $Q/out && grep -qx tools "$dir/build/biscuit/setup.done"
+ok_ $? "--from past the tools step is refused at once, and the progress written"
+
+# the same in the other scripts, with the NDK there
+mkdir -p "$dir/toolchain/android-ndk-r21e"
+( cd "$dir" && DEVICE=biscuit PREBUILT=0 bash -c '. scripts/lib/device.sh; . scripts/lib/build.sh; device_load; build_binaries' ) > $Q/out 2>&1
+[ $? != 0 ] && grep -q "has a space in it" $Q/out && [ -f "$dir/build/biscuit/hassmic" ]
+ok_ $? "build_binaries refuses it too, and leaves the release's files"
+
+# a build chosen before the folder came here: refused, and the way out it names works
+echo source > "$dir/build/biscuit/setup.build"
+( cd "$dir" && setsid -w bash scripts/setup.sh biscuit --dry-run ) > $Q/out 2>&1
+[ $? != 0 ] && grep -q "echo prebuilt > build/biscuit/setup.build" $Q/out; ok_ $? "a build chosen earlier is refused, with the way out"
+( cd "$dir" && echo prebuilt > build/biscuit/setup.build && setsid -w bash scripts/setup.sh biscuit --dry-run ) > $Q/out 2>&1
+ok_ $? "the way out works"
+
+# Windows has only the release's, whatever a run on Linux left in the folder
+mkdir -p $Q/win
+printf '#!/bin/sh\n[ "$*" != -s ] || { echo MINGW64_NT-10.0; exit; }\nPATH=${PATH#*:} exec uname "$@"\n' > $Q/win/uname; chmod +x $Q/win/uname
+echo source > "$dir/build/biscuit/setup.build"
+( cd "$dir" && PATH=$Q/win:$PATH setsid -w bash scripts/setup.sh biscuit --dry-run ) > $Q/out 2>&1
+[ $? = 0 ] && ! grep -q "has a space in it" $Q/out; ok_ $? "on Windows a build chosen on Linux does not count"
 
 exit $fail

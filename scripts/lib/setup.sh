@@ -470,16 +470,9 @@ build_mode() {
     build_mode_set $m
     [ -n "$DRY" ] || echo $m > $OUT/setup.build      # after it: a build that is refused is not kept as the choice
 }
-# A space in the folder's path (a Windows user "Anna Smith") stops only a build here, not the release's: make splits
-# paths at spaces (seen: a copy unpacked as "echo-dot-assist-checkers (1)", the build then wanted "(1)/firmware/...");
-# pwd -P, as make's CURDIR: a link without spaces to such a folder does not help
 build_mode_set() {
     BUILD_MODE=$1
-    if [ "$1" = prebuilt ]; then export PREBUILT=1; return 0; fi
-    case $(pwd -P) in *[[:space:]]*) die "this folder's path has a space in it, which a build here cannot handle: $(pwd -P)
-  take the release build instead, or move the folder (with firmware/, secrets/ and build/: the progress is kept) to a path
-  without spaces and run it from there";; esac
-    export PREBUILT=0
+    if [ "$1" = prebuilt ]; then export PREBUILT=1; else build_path_ok; export PREBUILT=0; fi
 }
 
 # Disk space, on the disk under the repository (firmware/, toolchain/ and build/ are in it).  A live USB session's own

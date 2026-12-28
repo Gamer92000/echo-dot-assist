@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Plugins switched off and on again quickly stay on
+
+- **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
+  minutes switched off a plugin that had nothing wrong with it. It now also starts again at once instead of a second later.
+
 ## 2026-12-27 — The guided setup runs in a folder with a space in its path
 
 - **A Windows user called "Anna Smith" can run the setup from their own folder.** It stopped at once in any folder with a

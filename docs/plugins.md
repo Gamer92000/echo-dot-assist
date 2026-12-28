@@ -452,6 +452,9 @@ from the network on return-oriented code only.
   for one that is installed and down (4.13).
   What a crashed plugin held is released by the broker: its music stream closed, its call ended as "failed", its
   sockets closed, its entities unavailable.
+  A stop counts as a crash only for what the plugin did itself, decided as it is stopped (`stop`, `fault`), not when
+  its process is gone: switched off and on again before that, it was wanted again with "switched off" as its reason,
+  which counted.
 - **Off for all**: the feature setting `plugins` (off by default: no page section beyond the switch) and
   `PLUGINS=0` in root's `hassmic.conf`. `PLUGINS=0` wins over everything, the migration of 5.9 included: no
   launcher, no plugin, and an Echo whose engine is a plugin listens for Amazon's wake word (4.13: the plugin counts as missing) and says why. The migration
