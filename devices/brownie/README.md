@@ -135,7 +135,7 @@ shield over the chips instead.
 > [!TIP]
 > **Community made 3D printable solderless options:**
 >
-> - Pogo pins: [Echo Dot 4th gen (B7W64E, "brownie") pogo pin holder](https://www.printables.com/model/1984156-echo-dot-4th-gen-b7w64e-brownie-pogo-pin-holder-so) (Printables), by [dosdroid](https://github.com/dosdroid)
+> - Pogo pins: [Echo Dot 4th gen (B7W64E, "brownie") pogo pin holder](https://www.printables.com/model/1984156-echo-dot-4th-gen-b7w64e-brownie-pogo-pin-holder-so) (Printables), by [dosdroid](https://github.com/dosdroid), no extra screws needed
 > - Pogo pins: [Echo Dot (4th Gen) Solderless Pogo Pin USB Adapter](https://makerworld.com/en/models/3855696-echo-dot-4th-gen-solderless-pogo-pin-usb-adapter) (MakerWorld), by [HuskerMinion](https://github.com/HuskerMinion)
 > - Dupont pins: [a print profile of that adapter](https://makerworld.com/en/models/3855696-echo-dot-4th-gen-solderless-pogo-pin-usb-adapter#profileId-4492930) (MakerWorld), by [djevrek](https://github.com/djevrek)
 >
