@@ -53,14 +53,20 @@ static atomic_int running, threads;     /* the media runs; how many of its threa
 static unsigned hci_handle;
 static int codec = SCO_CVSD;            /* this call's */
 
+static void kind_look(void)
+{
+    if (kind >= 0) return;                                              /* (tests/unit/scoaudio_test.c sets it) */
+    const char *e = getenv("HASSMIC_SCO");
+    if (e && !strcmp(e, "hci")) kind = SCO_HCI;
+    else if (e && !strcmp(e, "none")) kind = SCO_NONE;
+    else kind = audio_sco_native() ? board.sco : SCO_NONE;              /* the PC's stand-in has none but over HCI */
+}
+
+/* once: several threads ask first at the same time */
 static int kind_now(void)
 {
-    if (kind < 0) {
-        const char *e = getenv("HASSMIC_SCO");
-        if (e && !strcmp(e, "hci")) kind = SCO_HCI;
-        else if (e && !strcmp(e, "none")) kind = SCO_NONE;
-        else kind = audio_sco_native() ? board.sco : SCO_NONE;     /* the PC's stand-in has none but over HCI */
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, kind_look);
     return kind;
 }
 
