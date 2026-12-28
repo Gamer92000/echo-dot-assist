@@ -5,6 +5,7 @@ gets nothing, an Echo alone starts a network, without tags or permission no key 
 (SIGWINCH, no HA).  The other ways in: fake_ha_arbitration_join.py; who answers: _rounds.py, Kiosk Satellite mode:
 _kiosk.py, the learned window: _window.py."""
 import asyncio, os, socket, struct
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from aioesphomeapi import APIClient
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -75,9 +76,10 @@ async def main():
     # nobody else in a network: the first Echo starts one, the next one gets its key
     await b.reset(start=False)
     t0 = asyncio.get_running_loop().time(); await a.reset()
-    ok = await until(lambda: a.net(), 5)
+    # the log line comes after state/arbitration, once that is on disk: waited for too (the pairing below as well)
+    ok = await until(lambda: a.net() and "no other Echo found, started network" in a.text(), 5)
     took = asyncio.get_running_loop().time() - t0
-    check(ok and "no other Echo found, started network" in a.text() and took > DISCOVER * 0.8, f"alone: started a network after {took:.1f} s")
+    check(ok and took > DISCOVER * 0.8, f"alone: started a network after {took:.1f} s")
     # no tag integration in HA and no permission: no key, HA raises its repair
     a.allowed = False; ha.tags_on = False; ha.tags.clear(); refused = len(ha.refused)
     b.start(); await asyncio.sleep(0.5); await b.connect(ha)
@@ -90,8 +92,8 @@ async def main():
 
     # the volume keys on both: the member hands its network to the one Echo that asked
     b.pair(); await asyncio.sleep(1.5); a.pair()
-    ok = await until(lambda: b.net() == a.net(), 8)
-    check(ok and "pairing: handing network" in a.text() and "(key from pairing)" in b.text(),
+    ok = await until(lambda: b.net() == a.net() and "(key from pairing)" in b.text(), 8)
+    check(ok and "pairing: handing network" in a.text(),
           "volume keys on both: joined without Home Assistant")
     await until(lambda: a.st("arbitration_peers") == 1 and b.st("arbitration_peers") == 1, 10)
     await asyncio.sleep(2)                          # the member's last two copies of its "give" (they would let b back in)
@@ -104,7 +106,7 @@ async def main():
     check(b.net() != a.net() and "pairing refused: 2 Echos asked at once" in a.text(), "a second Echo asking: pairing refused")
     # a forger's "give" while b still pairs: it does not open with b's key
     send(b"HMA1\x06" + b.pub() + struct.pack("<Q", 1) + os.urandom(104))
-    await asyncio.sleep(0.5)
-    check(b.net() != a.net() and "key from pairing does not open with ours, ignored" in b.text(), "a forged network handed over: ignored")
+    ok = await until(lambda: "key from pairing does not open with ours, ignored" in b.text(), 4)
+    check(ok and b.net() != a.net(), "a forged network handed over: ignored")
 
 run(main, (a, b))

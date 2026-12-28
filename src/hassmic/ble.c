@@ -72,6 +72,7 @@
 #include "ble_crypto.h"
 #include "hci.h"
 #include "scoaudio.h"
+#include "logread.h"
 #include "statefile.h"
 
 #define SCAN_INTERVAL 512                       /* 320 ms, units of 0.625 ms */
@@ -271,6 +272,17 @@ static void free_conn(struct conn *c)
     ftail = &fhead; while (*ftail) ftail = &(*ftail)->next;
     credits += c->unacked;                                      /* the controller forgets them at disconnection */
     memset(c, 0, sizeof *c);
+}
+
+/* a proxy link ended, or never came up: Home Assistant told, then its slot given back.  In that order, as ESPHome's
+ * proxy (send_device_connection, then set_address(0)'s connections free): bleak_esphome takes a free list without an
+ * address it still holds connected for a stale link and logs "Reconciling stale connection ... not in allocated list"
+ * (issue #352: every disconnect of a SwitchBot lock).  Both go out through the same link's queue, in order */
+static void conn_end(struct conn *c, int err)
+{
+    uint64_t a = c->addr;
+    free_conn(c);
+    if (H->connection) H->connection(a, 0, 0, err);
     set_slot(c, 0);
 }
 
@@ -335,7 +347,7 @@ static void disc_next(struct conn *c)
             att_send(c, p, 7); return;
         }
         if (c->idx >= d->nchr) {                                /* all found */
-            fprintf(stderr, "bluetooth: %012llx has %d services, %d characteristics, %d descriptors\n",
+            LOGT(LOG_BLUETOOTH, "bluetooth: %012llx has %d services, %d characteristics, %d descriptors\n",
                     (unsigned long long)c->addr, d->nsvc, d->nchr, d->ndsc);
             if (H->services) H->services(c->addr, d);
             op_done(c); return;
@@ -463,7 +475,7 @@ static void att_rx(struct conn *c, const unsigned char *p, size_t n)
         /* ESPHome's interval (fast) unless the device asked for its own or the link is that fast already.  2 tries: a
          * refusal is most likely a collision with a procedure the device started, over a second later */
         c->state = C_UP; c->fast = !c->asked && c->ival > FAST_MAX ? 2 : 0;
-        fprintf(stderr, "bluetooth: connected to %012llx, MTU %u, interval %.2f ms\n", (unsigned long long)c->addr, c->mtu, c->ival * 1.25);
+        LOGT(LOG_BLUETOOTH, "bluetooth: connected to %012llx, MTU %u, interval %.2f ms\n", (unsigned long long)c->addr, c->mtu, c->ival * 1.25);
         if (H->connection) H->connection(c->addr, 1, c->mtu, 0);
         start_op(c);
         return;
@@ -1109,7 +1121,7 @@ static void conn_complete(const unsigned char *q, size_t n)
         memset(c, 0, sizeof *c);
         c->srv = 1; c->state = C_UP; c->handle = u16(q + 1) & 0x0fff; c->mtu = 23; c->addr_type = q[4]; now(&c->t);
         for (int b = 5; b >= 0; b--) c->addr = c->addr << 8 | q[5 + b];
-        fprintf(stderr, "bluetooth: %012llx connected to us\n", (unsigned long long)c->addr);
+        LOGT(LOG_BLUETOOTH, "bluetooth: %012llx connected to us\n", (unsigned long long)c->addr);
         if (S->connection) S->connection(1, c->addr);
         return;
     }
@@ -1117,8 +1129,7 @@ static void conn_complete(const unsigned char *q, size_t n)
     if (q[0]) {                                             /* failed or cancelled */
         int err = c->cancel == 1 ? 0 : c->cancel == 2 ? HCI_E_TIMEOUT : q[0];
         fprintf(stderr, "bluetooth: connecting to %012llx failed (0x%02x)\n", (unsigned long long)c->addr, c->cancel ? err : q[0]);
-        uint64_t a = c->addr; free_conn(c);
-        if (H->connection) H->connection(a, 0, 0, err);
+        conn_end(c, err);
         return;
     }
     c->handle = u16(q + 1) & 0x0fff; c->state = C_MTU; c->mtu = ATT_MTU; c->ival = u16(q + 11); now(&c->t);
@@ -1142,10 +1153,9 @@ static void event(const unsigned char *p, size_t n)            /* p: event code,
     case EV_DISCONNECT:
         if (n >= 4 && !q[0] && (c = by_handle(u16(q + 1) & 0x0fff))) {
             int err = c->state == C_CLOSING ? 0 : q[3]; uint64_t a = c->addr;
-            fprintf(stderr, "bluetooth: %012llx disconnected (0x%02x)\n", (unsigned long long)a, q[3]);
+            LOGT(LOG_BLUETOOTH, "bluetooth: %012llx disconnected (0x%02x)\n", (unsigned long long)a, q[3]);
             if (c->srv) { srv_gone(c); break; }
-            free_conn(c);
-            if (H->connection) H->connection(a, 0, 0, err);
+            conn_end(c, err);
         }
         break;
     case EV_ENC_CHANGE: case EV_ENC_REFRESH:
@@ -1169,7 +1179,7 @@ static void event(const unsigned char *p, size_t n)            /* p: event code,
             if (q[1]) fprintf(stderr, "bluetooth: %012llx: connection update failed (0x%02x)\n", (unsigned long long)c->addr, q[1]);
             else if (u16(q + 4) != c->ival) {
                 c->ival = u16(q + 4);
-                fprintf(stderr, "bluetooth: %012llx: interval %.2f ms\n", (unsigned long long)c->addr, c->ival * 1.25);
+                LOGT(LOG_BLUETOOTH, "bluetooth: %012llx: interval %.2f ms\n", (unsigned long long)c->addr, c->ival * 1.25);
             }
         }
         else if (q[0] == LE_LTK_REQUEST && n >= 3 && (c = by_handle(u16(q + 1) & 0x0fff))) c->ltk_neg = 1;   /* never the peripheral */
@@ -1324,7 +1334,7 @@ static void op_queue(struct conn *c, int kind, const struct req *r)
  * answering */
 static int drop(struct conn *c)
 {
-    if (c->state == C_WAIT) { uint64_t a = c->addr; free_conn(c); if (H->connection) H->connection(a, 0, 0, 0); }
+    if (c->state == C_WAIT) conn_end(c, 0);
     else if (c->state == C_CONNECTING) { if (!c->cancel) { c->cancel = 1; if (cmd(OP_LE_CONNECT_CANCEL, NULL, 0) < 0) return -1; } }
     else if (c->state != C_CLOSING) c->close_now = 1;
     return 0;
@@ -1458,8 +1468,7 @@ static int upkeep(void)
         }
         if (c->state == C_CLOSING && ms_since(&c->t) > 5000) {    /* never confirmed: forget it */
             if (c->srv) { srv_gone(c); continue; }
-            uint64_t a = c->addr; free_conn(c);
-            if (H->connection) H->connection(a, 0, 0, 0);
+            conn_end(c, 0);
         }
     }
     return 0;
@@ -1481,8 +1490,7 @@ static int connect_next(void)                               /* scanning is off w
     if (st < 0) return -1;
     if (st) {
         fprintf(stderr, "bluetooth: connect to %012llx refused (0x%02x)\n", (unsigned long long)c->addr, st);
-        uint64_t a = c->addr; free_conn(c);
-        if (H->connection) H->connection(a, 0, 0, st);
+        conn_end(c, st);
     }
     return 0;
 }
@@ -1492,8 +1500,7 @@ static void drop_all(void)                                  /* controller lost: 
     if (conns[SRV].state != C_FREE) srv_gone(&conns[SRV]);
     advertising = 0; adv_applied = -1;                      /* a new controller knows nothing of it */
     for (int i = 0; i < BLE_MAX_CONN; i++) if (conns[i].state != C_FREE) {
-        uint64_t a = conns[i].addr; free_conn(&conns[i]);
-        if (H->connection) H->connection(a, 0, 0, HCI_E_TIMEOUT);
+        conn_end(&conns[i], HCI_E_TIMEOUT);
     }
     for (struct frag *f = fhead, *n; f; f = n) { n = f->next; free(f); }
     fhead = NULL; ftail = &fhead;
@@ -1542,7 +1549,7 @@ static void *thread(void *arg)
             }
             int now_sc = atomic_load(&scanning) ? 1 + active : 0;
             if (!brief && now_sc != told) {
-                fprintf(stderr, "bluetooth: %s\n", now_sc == 2 ? "scanning (active)" : now_sc ? "scanning (passive)" : "scan off");
+                LOGT(LOG_BLUETOOTH, "bluetooth: %s\n", now_sc == 2 ? "scanning (active)" : now_sc ? "scanning (passive)" : "scan off");
                 told = now_sc; atomic_store(&shown, told);
                 if (H->scan_changed) H->scan_changed();
             }
@@ -1552,6 +1559,8 @@ static void *thread(void *arg)
             busy |= adv_failed.tv_sec != 0;                 /* advertising refused: asked again in a while */
             struct pollfd p[2] = { { fd, POLLIN, 0 }, { wake[0], POLLIN, 0 } };
             int wait = busy ? 500 : nbatch ? 100 : -1;
+            int pg = a2dp_wake_in();                        /* a source to call back (a2dp.c): minutes away, maybe */
+            if (pg >= 0 && (wait < 0 || pg < wait)) wait = pg;
             if (quiet && (wait < 0 || qleft < wait)) wait = (int)qleft + 1;          /* back to scanning when the pause ends */
             /* left unreported by the pause just ended: told within 100 ms (the next pass), not at the next packet */
             if (!quiet && now_sc != told && (wait < 0 || wait > 100)) wait = 100;
@@ -1592,6 +1601,7 @@ void ble_quiet(int ms)
     if (until > atomic_load(&quiet_until)) atomic_store(&quiet_until, until);
     poke();
 }
+int ble_quiet_left(void) { long long d = atomic_load(&quiet_until) - mono_ms(); return d > 0 ? (int)d : 0; }
 void ble_connect(uint64_t addr, unsigned addr_type)
 {
     pthread_mutex_lock(&qlock); connects++; pthread_mutex_unlock(&qlock);

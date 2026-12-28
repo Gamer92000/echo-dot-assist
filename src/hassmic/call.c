@@ -31,6 +31,7 @@
  * HFP_STALE_MS without a block, and micAsr goes out until micHfp is back or given up (3 empty reads).
  */
 #include "call.h"
+#include "logread.h"
 #include "audio.h"
 #include "core.h"
 #include "micgain.h"
@@ -204,6 +205,8 @@ void call_release(int who)
 }
 
 int call_claimed(void) { return atomic_load(&claimed); }
+/* a call's detail under its owner's topic: Drop In is the network of Echos (arbitration's), a phone Bluetooth's */
+static int call_topic(void) { int w = call_claimed(); return w == CALL_HFP ? LOG_BLUETOOTH : w >= CALL_PLUGIN ? LOG_PLUGINS : LOG_ARBITRATION; }
 
 
 
@@ -237,7 +240,7 @@ void call_end(int gen)
     pthread_mutex_lock(&ml);
     if (m.live && m.gen == gen) { m.live = 0; m.gen++; m.send = NULL; pthread_cond_broadcast(&live_cond); resyncs = resync_calls; was = 1; }
     pthread_mutex_unlock(&ml);
-    if (resyncs > 1) fprintf(stderr, "call: the far side's frames were numbered anew %u times in this call\n", resyncs);
+    if (resyncs > 1) LOGT(call_topic(), "call: the far side's frames were numbered anew %u times in this call\n", resyncs);
     if (!was) return;
     /* What the other side got: of which microphone, how much of it this side's voice (by the gate: NEAR_DB over the
      * room and NEAR_MIN_DB), at what level as it came in and as it went out, and how much went out unducked */
@@ -283,7 +286,7 @@ void call_rx(int gen, uint32_t seq, const uint8_t *frame, size_t len)
         resync_calls++;
         if (!resync_said || t - resync_said >= RESYNC_LOG_MS) {
             if (resync_unsaid) fprintf(stderr, "call: the far side's frames numbered anew (%u after %u), %u more times since the last line: the jitter buffer starts again\n", seq, hi, resync_unsaid);
-            else fprintf(stderr, "call: the far side's frames numbered anew (%u after %u): the jitter buffer starts again\n", seq, hi);
+            else fprintf(stderr, "call: the far side's frames numbered anew (%u after %u): the jitter buffer starts again\n", seq, hi);     /* (a fault: always, at most once a RESYNC_LOG_MS) */
             resync_said = t; resync_unsaid = 0;
         } else resync_unsaid++;
     } else {
@@ -376,7 +379,7 @@ static void send_frame_locked(const int16_t *pcm, int own, int hfp)
         near_until = 0; listen_on = 0; listen_at = 0;
         pthread_mutex_lock(&sl); memset(&tx, 0, sizeof tx); tx.gen = gen; pthread_mutex_unlock(&sl);
         /* micHfp says so itself once it opens (callmic_thread), which takes a moment: until then micAsr goes */
-        if (!hfp && !callmic_present()) fprintf(stderr, "call: the assistant's microphone (micAsr) through the call's gain and gate\n");
+        if (!hfp && !callmic_present()) LOGT(call_topic(), "call: the assistant's microphone (micAsr) through the call's gain and gate\n");
     }
     if (enc_gen != gen || enc_hfp != hfp) {
         int e = 0;
@@ -497,7 +500,7 @@ static void *callmic_thread(void *arg)
         }
         atomic_store(&hfp_at, now_ms());           /* before src_hfp: the capture thread stands aside from now on */
         atomic_store(&src_hfp, 1);
-        fprintf(stderr, "call: the call pipeline's microphone (micHfp)\n");
+        LOGT(call_topic(), "call: the call pipeline's microphone (micHfp)\n");
         int16_t f[FRAME]; size_t fn = 0; int empty = 0; const char *why = NULL;
         while (call_gen_is(gen)) {
             /* the Voip stream failed (the playout closed it): call mode off, micHfp the bare mic again on donut, and

@@ -19,6 +19,22 @@ static inline float lux_tcs3400_calc(double r, double g, double b, double c, dou
     return (float)(l < 0 ? 0 : l);
 }
 
+/* One reading of the TCS3400 out of the driver's sysfs files, which are read one after the other: gain, time and clear
+ * first, then the colours, then clear, gain and time again.  The sensor's auto gain (64/16/4) and its 700 ms cycle move
+ * on in between now and then, and counts of one gain with the gain of another made the jumps docs/re-athena.md saw
+ * (100, 66000, 7000, 2000 lx under one lamp); colours of a higher gain than clear's make IR, (R+G+B-C)/2, as large as
+ * the colours, and 0 lx.  So the reading counts only when both looks agree (LUX_TORN: read again), and not when a
+ * channel is clipped at the 16-bit top (LUX_CLIPPED: the auto gain steps down within a cycle or two). */
+#define LUX_TORN    -2
+#define LUX_CLIPPED -3
+static inline float lux_tcs3400_checked(double r, double g, double b, double c1, double c2, double itime1,
+                                        double itime2, double gain1, double gain2)
+{
+    if (c1 != c2 || itime1 != itime2 || gain1 != gain2) return LUX_TORN;
+    if (c1 >= 65535 || r >= 65535 || g >= 65535 || b >= 65535) return LUX_CLIPPED;
+    return lux_tcs3400_calc(r, g, b, c1, itime1, gain1);
+}
+
 /* Lux from a TSL2540's two channels (cannoli: iio:device0 of i2c 4-0039, main.c lux_tsl2540 reads them), as stock's
  * libacehal_ambientLightSensor.so computes it (calc 0x4318, getLux 0x4430; read from its disassembly, 2026-11-15).
  * Uncalibrated: r = ir/vis blends two linear forms of row capcolor (idme alsparams; the cover's colour, by its name) by

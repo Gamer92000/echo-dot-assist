@@ -38,7 +38,7 @@ step_tools() {
     command -v curl > /dev/null || need_tools curl || return 1
     build_mode || return 1
     # python3 for otatool.py; what the unlock needs on this PC is the XDA thread's to say (step_unlock)
-    if [ "$BUILD_MODE" = prebuilt ]; then need_tools adb python3 unzip curl sha256sum || return 1; return 0; fi
+    if [ "$BUILD_MODE" = prebuilt ]; then need_tools adb python3 curl sha256sum || return 1; return 0; fi
     need_tools adb python3 make cc unzip debugfs curl sha256sum bc xz || return 1
     space_ahead 1300
 }
@@ -70,7 +70,7 @@ step_usb() {
     todo "Solder a USB cable to the Echo's amplifier/tweeter board" \
         "Pads and how to open it: pictures in $XDA" \
         "" \
-        "black  GND  → TP13" \
+        "black  GND  → TP13 (or any ground)" \
         "white  D-   → TP14" \
         "green  D+   → TP15" \
         "${RED}${B}red    VCC  → nothing: leave it loose and insulate its end$N" \

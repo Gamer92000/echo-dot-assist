@@ -162,7 +162,7 @@ void zb_reset_network(int rejoin)
     gp_reset();
     aps_reset();
     /* any network again (the owner's choice of one stays: prefer_epan) */
-    zb.joined = 0; zb.nwk = 0xFFFF; zb.pan = 0xFFFF; zb.epan = 0; zb.tc_ieee = 0; zb.parent = 0xFFFF;
+    zb.joined = 0; zb.nwk = 0xFFFF; zb.pan = 0xFFFF; zb.epan = 0; zb.only_epan = 0; zb.tc_ieee = 0; zb.parent = 0xFFFF;
     zb_save();
     timer_at(now_ms() + 2000, begin_join_later, NULL);
 }
@@ -207,21 +207,24 @@ static void ctl_serve(int ls)
     line[strcspn(line, "\r\n")] = 0;
     char o[2400]; int k = 0;
     if (!strcmp(line, "status")) {
-        int children = 0, neighbors = 0, devices = 0;
+        /* a joiner counts once it proved the network key: counted from its association request on, a device whose
+         * join got stuck looked paired here while the host never heard of it (issue #389).  Nor one the host only gave
+         * an install code's key for (key_preconf: its entry stays, joined or not) */
+        int children = 0, neighbors = 0, devices = 0, joiners = nwk_joiners();
         for (int i = 0; i < zb.nnodes; i++) {
             struct node *x = &zb.nodes[i];
-            if (!x->used || !x->ieee) continue;
+            if (!x->used || !x->ieee || (!x->authed && (x->join_at || x->key_preconf))) continue;
             devices++; children += x->child; neighbors += x->neighbor && now_ms() - x->seen < 60000;
         }
         int64_t pj = (zb.permit_until - now_ms()) / 1000;
         k = snprintf(o, sizeof o, "{\"role\":\"%s\",\"state\":\"%s\",\"ieee\":\"%016llx\",\"nwk\":%d,\"channel\":%d,"
-                     "\"pan\":%d,\"epan\":\"%016llx\",\"devices\":%d,\"children\":%d,\"neighbors\":%d,\"permit\":%lld,\"host\":%s,"
+                     "\"pan\":%d,\"epan\":\"%016llx\",\"devices\":%d,\"joiners\":%d,\"children\":%d,\"neighbors\":%d,\"permit\":%lld,\"host\":%s,"
                      "\"parent\":%d,\"key_confirmed\":%s,\"key_seq\":%u,\"rotating\":%s,\"prefer\":\"%016llx\",\"gp\":%d,\"gp_commissioning\":%s,\"networks\":[",
                      zb.role == R_COORD ? "coordinator" : zb.role == R_ROUTER ? "router" : "enddevice",
                      zb.state == NS_CONNECTED ? "connected" : zb.state == NS_JOINING ? "joining" : "offline",
                      (unsigned long long)zb.ieee, zb.state == NS_CONNECTED ? zb.nwk : -1, zb.state == NS_CONNECTED ? zb.channel : 0,
                      zb.state == NS_CONNECTED ? zb.pan : -1, (unsigned long long)(zb.state == NS_CONNECTED ? zb.epan : 0),
-                     devices, children, neighbors, (long long)(pj > 0 ? pj : 0), dz_client >= 0 ? "true" : "false",
+                     devices, joiners, children, neighbors, (long long)(pj > 0 ? pj : 0), dz_client >= 0 ? "true" : "false",
                      zb.role != R_COORD && zb.state == NS_CONNECTED ? zb.parent : -1,
                      zb.role != R_COORD && node_by_ieee(zb.tc_ieee) && node_by_ieee(zb.tc_ieee)->key_verified ? "true" : "false",
                      zb.key_seq, aps_rotating() ? "true" : "false", (unsigned long long)zb.prefer_epan, gp_entries(),
@@ -268,7 +271,7 @@ static void ctl_serve(int ls)
             LOG("leaving %016llx for it", (unsigned long long)zb.epan);
             nwk_leave(zb.nwk, zb.ieee, 0, 0);
             zb_reset_network(0);
-        } else zb_save();
+        } else { nwk_join_choice(); zb_save(); }
         k = snprintf(o, sizeof o, "ok\n");
     } else k = snprintf(o, sizeof o, "error\n");
 out:
@@ -307,7 +310,7 @@ int main(int argc, char **argv)
     zb.rreq_id = (uint8_t)zb_random();
     int was = store_load();
     if (zb.seqs_taken) zb_save();      /* the clean stop's numbers used up: a crash in the next seconds starts random */
-    if (zb.role != R_COORD && epan) zb.epan = epan;
+    if (zb.role != R_COORD) zb.only_epan = epan;
 
     for (int tries = 0; rcp_open(rcp); tries++) {
         if (tries == 50) { LOG("the radio's socket %s: not there", rcp); return 1; }

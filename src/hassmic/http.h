@@ -6,6 +6,11 @@
 #define HTTP_H
 #include <stddef.h>
 
+/* The longest address taken, its NUL included: http.c's, https.c's and every media address Home Assistant sends
+ * (proto_esphome.c; issue #375: 1024 cut signed and stream URLs of 1100 to 1600 bytes, and the cut one was fetched).
+ * Servers refuse a longer request line anyway: aiohttp's (Home Assistant's) at 8190 bytes, nginx's at 8 kB */
+#define HTTP_URL_MAX 8192
+
 struct http {
     /* the request */
     const char *url;                    /* http:// or https:// (no user or password in it) */

@@ -37,6 +37,12 @@ int  settings_bt_proxy(void);           /* "bluetooth_proxy", whether or not the
 const struct bt_lang *settings_bt_lang(void);
 int  settings_bt_lang_index(int set);   /* -1 reads */
 float settings_duck_gain(void);         /* linear gain music gets while the assistant is not idle (setting music_duck); any thread */
+int settings_bluetooth_note_name(void); /* whether the note may be broadcast; any thread */
+/* the log's detail (logread.h, issue #363): off again a day after it was switched on (main.c, every 10 s); and the
+ * seconds left of that day for the page, -1 when no detail is on, -2 not known until the clock is set */
+void settings_log_tick(void);
+long settings_log_left(void);
+void settings_log_early(void);                  /* main(): the log's switches before the first lines */
 
 /* The table: settings this Echo has (no Wi-Fi motion setting without the module, ...), in display order */
 int  settings_count(void);

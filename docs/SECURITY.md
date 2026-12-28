@@ -41,6 +41,19 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
 - It never shows a secret (API key, Sendspin token, network keys).
 - A browser gets in only by a press of the Echo's action button while its login waits (or through another Echo of
   the same network it is approved on).
+- Before a login the Echo says who it is (`/api/hello`): name, note, model and the Echos of its network, never the
+  software version. A web page from anywhere else, open in your browser, gets only the name, the key and what else a
+  login takes, and cannot read the settings page's own files, which would give the build away; a page at a private
+  address or a `.local` name counts as one at home.
+  Not covered: a web site that makes its own name lead to the Echo's address (DNS rebinding) passes for the Echo's own
+  page: it reads what the login page does, and the page's files, so it can tell the build. A program on your network
+  can do both anyway. Either can also ask for a login; neither gets one without the press.
+- **A web site cannot ask for a login.** The Echo takes one only from its own page (under any name), from a page at a
+  private address or a name only a home network has (`.local`, `.lan`, `.internal`, `.home.arpa`, one without a dot), as
+  another Echo's is, and from programs, which are on your network. Until
+  2026-12-28 any web site open in a browser at home could ask: the ring showed the usual login, and a press let the
+  site in (GHSA-cwx7-fxfw-cr5f). The exception is DNS rebinding, above: such a site passes for the Echo's own page. So
+  press only when you asked for a login yourself.
 - **One thing waits for the button at a time, and a press is not turned from the wait it was armed for to
   another.** The same button lets a browser in, opens adb, accepts a plugin and (held for a second, not
   pressed) takes the note of a copied plugin off. Whatever waits for it was armed by one request, the ring shows
@@ -63,6 +76,12 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
     above: a press that comes late, or twice, finds nothing of his. While a phone's setup over Bluetooth waits for
     the button, the same; and a login that was already waiting when the phone's wait began is not approved by the
     press either: that press is the phone's, the login ends and its page asks again.
+  - *cannot* be approved by the press that ends a timer's or an alarm's ring or a call. That press is for what rang:
+    it lets no browser in and serves no other wait, a login that waited beside it ends, and its page asks again.
+    The login also ends when the ring or the call ends without a press, and a press in the 2 seconds after that
+    end lets nobody in either (what an approved browser asked for is served by it).
+    (Until 2026-12-26 the press approved the login and the ring went on: whoever knew when an alarm rings, or could
+    make the Echo ring, had a browser of his own let in by the press on the ring.)
   - *cannot* get the press that was on its way to another browser's login. Two browsers that are both not
     approved yet look alike to the Echo, so when a second one asks while the first one's login waits, the login is
     **contested**: the ring goes dark, the press approves nobody (it is an ordinary press), both pages say so, and
@@ -166,7 +185,7 @@ take at most 3 MB of the partition, and root checks the room before it writes.
 ## adb
 
 A root shell without authentication: the unlock turns adbd's key check off. Over Wi-Fi it is closed: adbd runs without
-its network listener and the firewall drops port 5555. The [ways to open it](GUIDE.md#adb-over-wi-fi) need an
+its network listener and the firewall drops port 5555. The [ways to open it](https://github.com/Gamer92000/echo-dot-assist/wiki/Advanced#adb-over-wi-fi) need an
 approved browser plus a press of the action button for that one request, a fresh challenge signed with your update key
 (a recorded exchange does not work twice), or `ADB_WIFI=1` in root's `hassmic.conf`.
 
@@ -1137,4 +1156,6 @@ file (`keystore`). "Sign out" on the page removes the registration again.
 ## Factory reset
 
 From Home Assistant only over its encrypted link (once it set a key), from the settings page only from an approved
-browser, else by holding the button.
+browser, else by holding the button.  The setting "Factory reset by holding the action button" (issue #429) takes the
+last away, and with it Amazon's own at 21 seconds: root stops the services that carry it out.  That is against
+accidents, not against someone at the Echo who means it: USB and the unlock are still there.

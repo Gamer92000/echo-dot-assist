@@ -60,6 +60,8 @@
 #include "hash.h"
 #include <stdint.h>
 #include "json.h"
+#include "logread.h"
+#include "monocond.h"
 #include "net.h"
 #include "plugin.h"
 #include "plugin_index.h"
@@ -364,7 +366,7 @@ done:
     if (state == PF_CANCELLED) { snprintf(err, cap, "%s", why[0] ? why : "cancelled"); if (strcmp(err, "cancelled")) fprintf(stderr, "plugins: the plugin index not looked at: %s\n", err); }
     else if (state == PF_OK) {
         pthread_mutex_lock(&fl);
-        fprintf(stderr, "plugins: the plugin index looked at: serial %lld, %d plugin%s%s; revocations: serial %lld%s\n", known.ix.serial, known.ix.n, known.ix.n == 1 ? "" : "s",
+        LOGT(LOG_PLUGINS, "plugins: the plugin index looked at: serial %lld, %d plugin%s%s; revocations: serial %lld%s\n", known.ix.serial, known.ix.n, known.ix.n == 1 ? "" : "s",
                 known.ix.dropped ? " (some left out: more than this hassmic keeps)" : "", pi_revoked_serial(), withdrawn ? ", new" : "");
         pthread_mutex_unlock(&fl);
     } else {
@@ -774,7 +776,7 @@ int pf_download(struct pf_asset *a, long secs, const volatile int *stop, unsigne
 #define TICKET_RING 64
 
 static pthread_mutex_t dl = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t dc = PTHREAD_COND_INITIALIZER;
+MONO_COND(dc)
 /* dl.  serial: the highest it told that waits to be asked for (0 nothing waits), since: when that began, heard: its
  * last word, last: when it was last asked (0 never), ticket: the last it named */
 static struct sender { uint8_t id[8], ticket[8]; unsigned ip; int port, used; long long serial, since, heard, last; char node[40]; } senders[SENDERS];
@@ -1067,13 +1069,11 @@ static void *daily_thread(void *arg)
         unsigned ip = 0; int port = 0, now_tell, k; long long serial = 0; char node[40] = ""; uint8_t id[8] = { 0 }, ticket[8] = { 0 };
         pthread_mutex_lock(&dl);
         for (;;) {
-            long long now = mono_ms(), until = next_fetch < next_tell ? next_fetch : next_tell; struct timespec ts;
+            long long now = mono_ms(), until = next_fetch < next_tell ? next_fetch : next_tell;
             if (next_check < until) until = next_check;
             if (pf_stop) { pthread_mutex_unlock(&dl); return NULL; }
             if ((k = sender_ready(now, &until)) >= 0 || tell_now || now >= until) break;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            { long long w = until - now; if (w > 60000) w = 60000;          /* (a minute at most: the realtime clock may be set meanwhile) */
-              ts.tv_sec += (time_t)(w / 1000); ts.tv_nsec += (long)(w % 1000) * 1000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; } }
+            struct timespec ts = mono_in(until - now > 60000 ? 60000 : (long)(until - now));    /* (a minute at most: the upkeep below) */
             pthread_cond_timedwait(&dc, &dl, &ts);
             pthread_mutex_unlock(&dl); pi_revoked_upkeep(); mlog_upkeep(); pthread_mutex_lock(&dl);     /* (the floor line, .revoked-at, the log: when owed) */
         }

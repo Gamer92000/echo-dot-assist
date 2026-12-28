@@ -2,6 +2,8 @@
 #include "resample.h"
 #include "audio.h"
 #include "board.h"
+#include "core.h"
+#include "logread.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -90,12 +92,32 @@ int play_write(const void *data, size_t len)
     return 0;
 }
 
-void play_close(int drain)
+/* MixerDrain returns at once (as for earcons, play_earcon_while), and a close right after it had the core go on to the
+ * follow-up while the mixer still played the end of the question, which the follow-up then heard (issue #226, a Dot 2:
+ * the last frame 549 ms after the switch to listening).  So the queue first, by the mixer's own count: the TTS ring is
+ * 16 blocks of 50 ms at every rate (MixerOpenPlayAdv, the same in all six mixer models' libmixerAPI.so), so
+ * PLAY_DRAIN_MS is only reached where the mixer takes nothing.
+ * With the queue alone a short transient still opened the follow-up in micRaw and micAsr; 200 ms more after the close
+ * and it was gone, a "Ja" at the cue still heard (the reporter's Dot 2).  Where it comes from is open: the close
+ * itself, or what the mixer and the output still hold once the count is 0 (46-122 ms by model,
+ * board.music_latency_ms; the Dot 2's 95).  So the wait comes after the close, as it was tried, and covers both.  Only
+ * at a reply's end (PLAY_OUT): between a chime and its message it would be a gap.
+ * A wake word, the button or a "stop" meanwhile (core_tts_flushing) ends either wait and drops what is left: its
+ * request starts only once this returns, and the reply would play on under it. */
+#define PLAY_DRAIN_MS 2000
+#define PLAY_TAIL_MS  200
+#define PLAY_STEP_MS  10
+void play_close(enum play_end how)
 {
     if (!play) return;
-    if (drain) MixerDrain(play); else MixerFlush(play);
+    if (how != PLAY_CUT) {
+        MixerDrain(play);
+        for (int t = 0; t < PLAY_DRAIN_MS && MixerGetNumBytes(play) > 0 && !core_tts_flushing(); t += PLAY_STEP_MS) usleep(PLAY_STEP_MS * 1000);
+    }
+    if (how == PLAY_CUT || core_tts_flushing()) MixerFlush(play);
     MixerClose(play);
     play = NULL;
+    for (int t = 0; how == PLAY_OUT && t < PLAY_TAIL_MS && !core_tts_flushing(); t += PLAY_STEP_MS) usleep(PLAY_STEP_MS * 1000);
 }
 
 /* Music streams (Sendspin, Bluetooth speaker).  The queue is modelled: bytes written minus bytes that real time has
@@ -129,7 +151,7 @@ static long long s_queued_us(struct stream *s)
         long long d = ms_update(&s->ms, (long long)MixerGetNumBytes(s->h) * 1000000 / s->bps, q, now);
         s->t0 += d; q += d;
         if (s->ms.locked > 0 && !was)
-            fprintf(stderr, "audio: %s stream: the mixer counts %+.1f ms against the model, the model steered onto the count\n",
+            LOGT(LOG_MUSIC, "audio: %s stream: the mixer counts %+.1f ms against the model, the model steered onto the count\n",
                     s->name, s->ms.base / 1000);
         else if (s->ms.locked < 0 && !was)
             fprintf(stderr, "audio: %s stream: the mixer's count never moved, the model alone\n", s->name);
@@ -264,7 +286,6 @@ void play_earcon_while(const short *pcm, size_t samples, unsigned rate, int (*go
 }
 
 /* Volumes: the mixer's own per stream type, set and read through the stock tools (it keeps them across reboots) */
-#include "core.h"
 static const char *const vol_props[] = { "MainVolume", "TTSVolume", "Mute" };
 
 int vol_read(enum vol which, int fallback)

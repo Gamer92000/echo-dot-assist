@@ -135,7 +135,7 @@ async def main(e):
     es, _ = await c.list_entities_services(); st3 = []; c.subscribe_states(st3.append)
     va = assistant(c); started = va.started; await sync(c)
     wev = next((x for x in es if x.object_id == "wake_word"), None)
-    check(isinstance(wev, EventInfo) and list(wev.event_types) == ["detected", "near_miss", "answered_elsewhere", "no_speech"]
+    check(isinstance(wev, EventInfo) and list(wev.event_types) == ["detected", "near_miss", "answered_elsewhere", "no_speech", "rejected"]
           and e.conf().get("wake_events") == "on", f"wake word events switched on on the page: the event entity, kept in the settings file: {wev}")
     wevs = lambda: [x.event_type for x in st3 if isinstance(x, Event) and x.key == wev.key]
     n0 = len(wevs()); started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
@@ -165,6 +165,56 @@ async def main(e):
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
     await sync(c); await asyncio.sleep(0.3)
     check(wevs()[n0:] == ["detected"], f"a follow-up question, then nothing said: only the wake word before it ({wevs()[n0:]})")
+    # Home Assistant's own wake word check (2026.12, WAKE_WORD_AUDIO) refused the word: the run ends quietly, the event
+    # says "rejected" (not "no_speech", which is the word taken and nothing said after it), no error ring; and the next
+    # wake word's run reports as ever
+    va.unsub(); await sync(c)
+    ww = asyncio.Event()
+    async def start_ww(conv_id, flags, settings, phrase, wake_word_audio): start_ww.audio = wake_word_audio; ww.set(); return 0
+    unsub = c.subscribe_voice_assistant(handle_start=start_ww, handle_stop=va.handle_stop, handle_audio=va.handle_audio,
+                                        handle_announcement_finished=va.handle_finished, wake_word_audio=True)
+    await sync(c)
+    n0, r0 = len(wevs()), errs(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(ww.wait(), 5)
+    check(start_ww.audio is not None and start_ww.audio.wake_word_id == "alexa" and start_ww.audio.audio_bytes > 0,
+          f"Home Assistant asks for the wake word's audio: the start names it ({start_ww.audio})")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    refused = "pipeline: Home Assistant did not take the wake word"
+    await until(lambda: len(wevs()) >= n0 + 2 and refused in e.log()); await sync(c); await asyncio.sleep(0.3)
+    check(wevs()[n0:] == ["detected", "rejected"] and errs() == r0 and refused in e.log(),
+          f"a wake word Home Assistant's check refused: detected, rejected, no error ring ({wevs()[n0:]}, {errs() - r0})")
+    ww.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(ww.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, no_text)
+    await until(lambda: len(wevs()) >= n0 + 4)
+    check(wevs()[n0 + 2:] == ["detected", "no_speech"], f"the next wake word's run: its own events ({wevs()[n0 + 2:]})")
+    # Home Assistant subscribes again in the middle of a run, without the flag (issue #370: its Voice Support app went
+    # away; core#198179): unsubscribe and subscribe in one go, the same entity's handlers, its run still open.  The Echo
+    # ends the run and tells Home Assistant (the abort reaches the new subscription, so Home Assistant's run ends too),
+    # and what Home Assistant still sends for that run is dropped: no listening again with no stream (31 s of ring
+    # before), and its RUN_END, which came with the next start, no longer ends the next run
+    stopped = va.stopped; ww.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(ww.wait(), 5)
+    unsub(); unsub = va.subscribe(c)                    # no await between them: as Home Assistant does it
+    await until(lambda: True in stopped); await sync(c)
+    check(True in stopped, f"an unsubscribe in a run: Home Assistant told the run is aborted (stops {stopped})")
+    # (the log is read for what did not happen only once a line written after it is there: its reader may lag)
+    listening, idle = (lambda: e.log().count("-> listening")), (lambda: e.log().count("-> idle"))
+    l0, i0, t0 = listening(), idle(), e.log().count("thinking -> idle")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)     # what Home Assistant still sends for it
+    await sync(c)
+    started.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: listening() > l0)                                # the next wake word's run
+    check(listening() == l0 + 1, f"the ended run's STT_START dropped: listening once, for the next run ({listening() - l0})")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)       # the ended run's, after the next start
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: idle() > i0); await sync(c)
+    # taken, the old RUN_END would have ended the run while it streamed (a stop to Home Assistant, listening -> idle)
+    check(not stopped and idle() == i0 + 1 and e.log().count("thinking -> idle") == t0 + 1,
+          f"the ended run's RUN_END after the next start dropped: that run ends by its own events, after its VAD end (stops {stopped}, {idle() - i0} ends)")
+    unsub(); va = assistant(c); started = va.started; await sync(c)
 
     # "Last heard" and "Last reply" (issue #53): off by default; on, the transcript and the answer, both cleared when a
     # run starts (the same request twice is a change), a reply over Home Assistant's 255 characters cut on a character

@@ -1,6 +1,7 @@
 """A browser's side of the settings page (web.c), written from the protocol with Python's X25519 and BLAKE2b: for tests
 that change settings the way a user now does (features, page-only settings)."""
 import hashlib, http.client, json, os, signal, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -11,6 +12,16 @@ def req(port, method, path, body=b"", headers=None, src=None):
     c.request(method, path, body=body, headers=headers or {})
     r = c.getresponse(); data = r.read(); c.close()
     return r.status, dict(r.getheaders()), data
+
+
+def cap_pos(pid, path):
+    """where hassmic-host's capture is in the file it loops (bytes), from its descriptor's offset"""
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{fd}") == path:
+                return int(next(l for l in open(f"/proc/{pid}/fdinfo/{fd}") if l.startswith("pos:")).split()[1])
+        except OSError: pass
+    return None
 
 
 def wait_port(*ports, secs=20):
@@ -72,6 +83,9 @@ class Browser:
                 if pressed or a.get("why") != "busy" or time.monotonic() > busy_until:
                     print(f"login_with_button: refused ({a}){' after the press' if pressed else ''}"); return False
                 end = time.monotonic() + 8            # (the eight seconds are for the press to take, from "waiting" on)
+                # slower while busy: web.c takes 40 asks in 10 s from one address.  An Echo ended right after a login,
+                # before that wait's end was on the flash, starts with the whole wait kept: 5 s of "busy", then "rate"
+                time.sleep(0.2)
             time.sleep(0.1)
         return False
 

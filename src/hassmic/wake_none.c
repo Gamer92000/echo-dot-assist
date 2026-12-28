@@ -8,4 +8,4 @@ static void none_close(int slot) { (void)slot; }
 /* HASSMIC_FAKE_AFE (audio_file.c): a place on the front end's clock, so that SIGUSR1's wake word asks it */
 static int  none_afe_times(int slot, long *start, long *end) { (void)slot; *start = *end = 0; return getenv("HASSMIC_FAKE_AFE") != NULL; }
 const char *wake_attributes(void) { return getenv("HASSMIC_FAKE_WAKE_ATTRS"); }
-const struct wake_engine wake_vendor = { none_open, none_feed, NULL, none_property, none_close, none_afe_times };
+const struct wake_engine wake_vendor = { none_open, none_feed, NULL, none_property, none_close, none_afe_times, NULL };

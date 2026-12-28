@@ -69,4 +69,14 @@ static inline void pbf_str(const struct pbf *f, char *out, size_t outsz)
     size_t n = f->len < outsz - 1 ? f->len : outsz - 1;
     memcpy(out, f->data, n); out[n] = 0;
 }
+
+/* A string that is used whole or not at all (an address: cut, it names another resource, issue #375): 0 and OUT the
+ * string when it fits with its NUL and has none inside; else -1 and OUT empty */
+static inline int pbf_str_whole(const struct pbf *f, char *out, size_t outsz)
+{
+    out[0] = 0;
+    if (!outsz || f->len >= outsz || (f->len && memchr(f->data, 0, f->len))) return -1;
+    memcpy(out, f->data, f->len); out[f->len] = 0;
+    return 0;
+}
 #endif

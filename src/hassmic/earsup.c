@@ -1,5 +1,6 @@
 /* Wake sound removal: see earsup.h.  All numbers marked "guess" are to be measured on the Echos (PLAN.md). */
 #include "earsup.h"
+#include "logread.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -252,7 +253,7 @@ static void process(void)
     }
     last_red = before > 0 && after > 0 ? (float)(10 * log10(before / after)) : 0;
     last_ok = 1;
-    fprintf(stderr, "wake sound removal: echo %.0f ms after the mixer took the sound (match %.2f), %.1f dB taken off where it "
+    LOGT(LOG_REQUESTS, "wake sound removal: echo %.0f ms after the mixer took the sound (match %.2f), %.1f dB taken off where it "
             "dominates, %.2f s held\n", bd * 1000.0 / RATE, best, last_red, n / (double)RATE);
 }
 

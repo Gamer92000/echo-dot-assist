@@ -3,6 +3,7 @@
 leaves of the wake sound (HASSMIC_FAKE_ECHO: 90 ms after it starts, 20 dB under it) over room noise, once with the
 setting off and once on, as Home Assistant hears it through the ESPHome native API."""
 import asyncio, os, signal, socket, subprocess, sys, tempfile
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 import numpy as np
 from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
 

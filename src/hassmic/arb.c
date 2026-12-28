@@ -221,8 +221,10 @@ static long long pace = 1000;                          /* per mille */
 enum { T_BEACON = 1, T_CLAIM = 4, T_PAIR = 5, T_GIVE = 6, T_MSG = 7 };   /* older builds pass over a type they do not know */    /* 2 was the handoff entity's id (older Echos), ignored */
 /* the beacon's flags byte.  F_HELLO: sent in the first beacons after a start or a join, when the sender counts nobody
  * yet; every member answers at once.  Without it a restarted Echo, which the others still count for minutes
- * (PEER_TTL_MS), would see none of them until their next beacon, up to BEACON_MAX_MS later.  Older builds ignore it */
-enum { F_QUIET = 1, F_KIOSK = 2, F_HELLO = 4 };
+ * (PEER_TTL_MS), would see none of them until their next beacon, up to BEACON_MAX_MS later.  F_MUTED: with F_QUIET,
+ * quiet only because its microphones are off, for the settings page not to call it arbitration off.  Older builds
+ * ignore both */
+enum { F_QUIET = 1, F_KIOSK = 2, F_HELLO = 4, F_MUTED = 8 };
 
 #define KIOSK_PORT    2330      /* Kiosk Satellite's, fixed (HASSMIC_KIOSK_PORT: tests) */
 #define KIOSK_KEEP_MS 2000      /* their claims kept this long: copies within it are the same claim */
@@ -230,7 +232,7 @@ enum { F_QUIET = 1, F_KIOSK = 2, F_HELLO = 4 };
 #define KIOSK_PHRASE  64
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER; /* everything below; taken after core_lock, never before it */
-static int sock = -1, running, arbitrate = 1;    /* arbitrate: take part in rounds (the network runs regardless) */
+static int sock = -1, running, arbitrate = 1, muted;     /* arbitrate: take part in rounds (the network runs regardless); muted: none now */
 static struct sockaddr_in dest;
 static const struct arb_hooks *hooks;
 static char node[NLEN];
@@ -241,10 +243,11 @@ static uint8_t net_key[32], mac_key[32];
 static uint64_t ctr, ctr_saved;
 static int ctr_known;                                  /* the state file had a counter */
 static long long started, beacon_at, answer_at, beacon_gap, hello_until;
+static long long news_at; static int news = 3;         /* our flags changed then; the copy of the beacon due next (NEWS_MS) */
 static int reported_peers = -1;
 static atomic_int notify;
 
-static struct peer { uint8_t id[8]; uint64_t ctr; long long seen; char node[NLEN]; uint32_t ip; int quiet, kiosk; } peers[NPEER];   /* node, ip, quiet (no rounds), kiosk: from its beacons */
+static struct peer { uint8_t id[8]; uint64_t ctr; long long seen; char node[NLEN]; uint32_t ip; int quiet, kiosk, muted; } peers[NPEER];   /* node, ip, quiet (no rounds), kiosk, muted: from its beacons */
 static struct claim { uint8_t id[8], kw[8]; int score, prio, won; long long at; } claims[NCLAIM];
 static unsigned claim_next;
 static struct cand {                                    /* Echos outside our network */
@@ -661,14 +664,23 @@ static void beacon(int answer)                          /* answer: to another's 
     struct pkt b; uint8_t l = (uint8_t)strlen(node);
     head(&b, T_BEACON); put(&b, pk, 32); put64(&b, in_net ? net_id : 0); put(&b, &l, 1); put(&b, node, l);
     if (in_net) {
-        /* kiosk: takes part, the other way (an Echo with arbitration off is just quiet, whatever its mode) */
-        uint8_t f = (uint8_t)((!arbitrate || mode == ARB_KIOSK ? F_QUIET : 0) | (arbitrate && mode == ARB_KIOSK ? F_KIOSK : 0)
+        /* kiosk: takes part, the other way (an Echo with arbitration off is just quiet, whatever its mode or mute).  Muted
+         * it keeps its mode: the page and web.c's sync_judge go by it (arb_member_mode) */
+        uint8_t f = (uint8_t)((!arbitrate || muted || mode == ARB_KIOSK ? F_QUIET : 0) | (arbitrate && mode == ARB_KIOSK ? F_KIOSK : 0)
+                              | (arbitrate && muted ? F_MUTED : 0)
                               | (!answer && now_ms() < hello_until ? F_HELLO : 0));
         put64(&b, next_ctr()); if (f) put(&b, &f, 1);
         tag(&b);
     }
     send_pkt(&b);
 }
+
+/* Our flags changed: the members learn it now, not in 30 s.  Three beacons: Wi-Fi drops broadcasts, and a member that
+ * missed the one after a mute went off would neither claim for us nor wait for us until the next, up to BEACON_MAX_MS
+ * later: both would answer.  Each has a counter of its own and says what holds as it goes out (lk held) */
+static const int NEWS_MS[] = { 0, 100, 300 };
+#define NNEWS ((int)(sizeof NEWS_MS / sizeof NEWS_MS[0]))
+static void beacon_news(void) { news = 0; news_at = now_ms(); }
 
 static void adopt(const uint8_t k[32], uint64_t id, const char *how, const char *from)
 {
@@ -787,7 +799,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
              * answer, or it would not count us until our next beacon.  Not rate limited: only a holder of K gets here, once
              * per fresh counter */
             int f = fresh(pub, c, now);
-            if (f) { struct peer *pp = peer(pub); snprintf(pp->node, NLEN, "%s", nd); pp->ip = ip; pp->quiet = flags & F_QUIET; pp->kiosk = !!(flags & F_KIOSK); }
+            if (f) { struct peer *pp = peer(pub); snprintf(pp->node, NLEN, "%s", nd); pp->ip = ip; pp->quiet = flags & F_QUIET; pp->kiosk = !!(flags & F_KIOSK); pp->muted = !!(flags & F_MUTED); }
             if (f && (!known || (flags & F_HELLO))) beacon(1);
             return;
         }
@@ -853,7 +865,7 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
             if (!k->won) sample(id, d, now);
             snprintf(late, sizeof late, ", %+lld ms%s", d, round_.decided ? ", after the decision" : "");
         }
-        fprintf(stderr, "arbitration: %02x%02x%02x%02x %s, score %d%s%s\n", id[0], id[1], id[2], id[3], k->won ? "answers" : "heard it",
+        LOGT(LOG_ARBITRATION, "arbitration: %02x%02x%02x%02x %s, score %d%s%s\n", id[0], id[1], id[2], id[3], k->won ? "answers" : "heard it",
                 k->score, k->prio ? " (in a conversation)" : "", late);
     } break;
     }
@@ -972,8 +984,8 @@ static void kiosk_packet(const char *t, long long now)
     kclaims[kclaim_next++ % NCLAIM] = c;
     if (ago(klogged, now, 1000)) { kunlogged++; return; }
     /* private: the phrase may be a model the owner named (a custom wake word); one line, one write (logread.h) */
-    if (kunlogged) log_private("arbitration: kiosk claim from %.16s: \"%s\", %.1f dB (%d more since the last one logged)", c.id, c.p, c.e / 10.0, kunlogged);
-    else log_private("arbitration: kiosk claim from %.16s: \"%s\", %.1f dB", c.id, c.p, c.e / 10.0);
+    if (kunlogged) LOGT_PRIVATE(LOG_ARBITRATION, "arbitration: kiosk claim from %.16s: \"%s\", %.1f dB (%d more since the last one logged)", c.id, c.p, c.e / 10.0, kunlogged);
+    else LOGT_PRIVATE(LOG_ARBITRATION, "arbitration: kiosk claim from %.16s: \"%s\", %.1f dB", c.id, c.p, c.e / 10.0);
     klogged = now; kunlogged = 0;
 }
 
@@ -1040,7 +1052,7 @@ static int kiosk_decide(void)
         struct kclaim *k = &kclaims[i];
         if (!k->at || llabs(k->at - round_.at) > kwindow || strcmp(k->p, kround.p)) continue;
         if (k->e > kround.e || (k->e == kround.e && strcmp(k->id, kid) < 0)) {
-            if (win) fprintf(stderr, "arbitration: %.16s heard it better (%.1f dB against our %.1f)\n", k->id, k->e / 10.0, kround.e / 10.0);
+            if (win) LOGT(LOG_ARBITRATION, "arbitration: %.16s heard it better (%.1f dB against our %.1f)\n", k->id, k->e / 10.0, kround.e / 10.0);
             win = 0;
         }
     }
@@ -1085,7 +1097,7 @@ static void *loop(void *arg)
             int ns, q, w = learned(now, &ns, &q);
             round_.dirty = 0; unsaved = 1;
             if (wauto && ns >= AUTO_LEARN && (w > wlogged + wlogged / 10 || w < wlogged - wlogged / 10)) {
-                fprintf(stderr, "arbitration: window learned: %d ms (95 %% of the last %d claims came within %d ms)\n", w, ns, q);
+                LOGT(LOG_ARBITRATION, "arbitration: window learned: %d ms (95 %% of the last %d claims came within %d ms)\n", w, ns, q);
                 wlogged = w;
             }
         }
@@ -1109,6 +1121,7 @@ static void *loop(void *arg)
                 uint32_t r; ws_random(&r, sizeof r);
                 beacon_at = now; beacon_gap = BEACON_MIN_MS + r % (BEACON_MAX_MS - BEACON_MIN_MS); beacon(0);
             }
+            if (news < NNEWS && now >= news_at + NEWS_MS[news]) { news++; if (in_net) beacon(1); }
             /* Home Assistant: our tag scanned while another Echo may wait for it (we are outside a network, or one is
              * outside ours: it gives or takes); the tags of those not confirmed yet */
             int need = !in_net;
@@ -1279,7 +1292,7 @@ long long arb_claim(const char *keyword, int score, int prio)
         else snprintf(why, sizeof why, ", waits up to %d ms for %d of %d (%s)", w, nw, nm, !wauto ? "set" : ns < AUTO_LEARN ? "learning" : "learned");
     } else snprintf(why, sizeof why, "%s", !arbitrate ? ", arbitration off" : ", no other Echo to ask");
     pthread_mutex_unlock(&lk);
-    fprintf(stderr, "arbitration: heard it, score %d%s%s\n", score, prio && !round_.kiosk ? " (in a conversation)" : "", why);
+    LOGT(LOG_ARBITRATION, "arbitration: heard it, score %d%s%s\n", score, prio && !round_.kiosk ? " (in a conversation)" : "", why);
     return due;
 }
 
@@ -1309,7 +1322,7 @@ int arb_decide(void)
     if (round_.kiosk) {
         win = kiosk_decide();
         pthread_mutex_unlock(&lk);
-        fprintf(stderr, "arbitration: %s\n", win ? "this Echo answers" : "another device answers");
+        LOGT(LOG_ARBITRATION, "arbitration: %s\n", win ? "this Echo answers" : "another device answers");
         return win;
     }
     win = !beaten(); round_.decided = 1; round_.won = win;
@@ -1317,8 +1330,15 @@ int arb_decide(void)
     const char *why = now >= round_.due ? "the window's end" : win ? "every other Echo's claim in" : "a better claim in";
     long long after = now - round_.at;
     pthread_mutex_unlock(&lk);
-    fprintf(stderr, "arbitration: %s (after %lld ms: %s)\n", win ? "this Echo answers" : "another Echo answers", after, why);
+    LOGT(LOG_ARBITRATION, "arbitration: %s (after %lld ms: %s)\n", win ? "this Echo answers" : "another Echo answers", after, why);
     return win;
+}
+
+void arb_muted(int now)
+{
+    pthread_mutex_lock(&lk);
+    if (now != muted) { muted = now; beacon_news(); }
+    pthread_mutex_unlock(&lk);
 }
 
 int arb_arbitrate(int set)
@@ -1328,7 +1348,7 @@ int arb_arbitrate(int set)
         arbitrate = set;
         fprintf(stderr, "arbitration: %s\n", arbitrate ? "takes part in rounds again" : "off: answers every wake word, stays in the network");
         memset(claims, 0, sizeof claims);
-        beacon_at = 0;                              /* the members learn it now, not in 30 s */
+        beacon_news();
         save(); atomic_store(&notify, 1);
     }
     int r = arbitrate;
@@ -1344,7 +1364,7 @@ int arb_mode(int set)
         if (running) fprintf(stderr, "arbitration: %s\n", mode == ARB_KIOSK ? "Kiosk Satellite mode: loudness only, with kiosks too"
                                                                            : "our own mode: between the Echos of the network");
         memset(claims, 0, sizeof claims); memset(kclaims, 0, sizeof kclaims);
-        beacon_at = 0; atomic_store(&notify, 1);        /* the members learn it now, not in 30 s */
+        beacon_news(); atomic_store(&notify, 1);
     }
     int r = mode;
     pthread_mutex_unlock(&lk);
@@ -1409,10 +1429,11 @@ size_t arb_status_json(char *o, size_t cap)
     for (int i = 0; i < NPEER; i++) if (ago(peers[i].seen, now, PEER_TTL_MS)) {
         struct in_addr a = { peers[i].ip }; inet_ntop(AF_INET, &a, ip, sizeof ip); jstr(t, sizeof t, peers[i].node);
         int v[NDELAY], nv = samples_of(&peers[i], v); const struct rival *rv = rival(peers[i].id, 0);
-        /* quiet with the kiosk flag: it takes part, the kiosk way.  late_ms: 95 % of its claims came within it; rounds:
-         * of ours kept for it (OBS_KEEP at most), close: in how many it beat ours or came within RIVAL_DB */
-        J("%s{\"node\":\"%s\",\"ip\":\"%s\",\"seen_s\":%lld,\"arbitrates\":%s,\"mode\":\"%s\",\"rounds\":%u,\"close\":%d,\"late_ms\":",
-          k++ ? "," : "", t, peers[i].ip ? ip : "", (now - peers[i].seen) / 1000, peers[i].quiet && !peers[i].kiosk ? "false" : "true",
+        /* quiet with the kiosk flag: it takes part, the kiosk way; muted: it does once its microphones are on.
+         * late_ms: 95 % of its claims came within it; rounds: of ours kept for it (OBS_KEEP at most), close: in how many it beat ours or came within RIVAL_DB */
+        J("%s{\"node\":\"%s\",\"ip\":\"%s\",\"seen_s\":%lld,\"arbitrates\":%s,\"muted\":%s,\"mode\":\"%s\",\"rounds\":%u,\"close\":%d,\"late_ms\":",
+          k++ ? "," : "", t, peers[i].ip ? ip : "", (now - peers[i].seen) / 1000, peers[i].quiet && !peers[i].kiosk && !peers[i].muted ? "false" : "true",
+          peers[i].muted ? "true" : "false",
           peers[i].kiosk ? "kiosk" : "hassmic", rv ? rv->n : 0, close_calls(rv));
         if (nv >= AUTO_PEER_MIN) J("%d}", p95(v, nv)); else J("null}");
     }
@@ -1513,6 +1534,14 @@ void arb_self(unsigned char id[8]) { memcpy(id, pk, 8); }
 
 int arb_running(void) { return running; }
 int arb_peers(void) { pthread_mutex_lock(&lk); int n = running ? count_peers(now_ms()) : 0; pthread_mutex_unlock(&lk); return n; }
+int arb_heard(void)
+{
+    int n = 0; long long now = now_ms();
+    pthread_mutex_lock(&lk);
+    for (int i = 0; running && in_net && i < NPEER; i++) n += ago(peers[i].seen, now, PEER_TTL_MS);
+    pthread_mutex_unlock(&lk);
+    return n;
+}
 int arb_rounds(void) { pthread_mutex_lock(&lk); int r = running && arbitrate && in_net && mode != ARB_KIOSK && count_peers(now_ms()); pthread_mutex_unlock(&lk); return r; }
 
 int arb_start(int port, const char *nd, const struct arb_hooks *h)

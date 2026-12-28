@@ -1,0 +1,8 @@
+# The speech corpus (testdata/corpus, 500 MB) is for measurements only: no build, test or install needs it.  Git for
+# Windows, GitHub Desktop and every `git lfs install` fetch LFS files at clone, and every such clone of this repository
+# or a fork counts 500 MB against the owner's monthly LFS bandwidth (10 GB used up in ten days, December 2026).  So a
+# clone gets pointers only; `git lfs pull --include "testdata/corpus/**" --exclude ""` fetches the clips (the
+# --exclude "" is needed: an --include alone does not lift this exclude), and `git config lfs.fetchexclude ""` keeps
+# them through later checkouts (an excluded file is checked out as its pointer even with its object at hand).
+[lfs]
+	fetchexclude = testdata/corpus/**

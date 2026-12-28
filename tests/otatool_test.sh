@@ -27,6 +27,10 @@ cp $T/c.bundle $T/bad.bundle; printf X | dd of=$T/bad.bundle bs=1 seek=40 conv=n
 printf '\n \tws\n' > $T/ws; $PY pack $T/c.sec 1 $T/ws.bundle $T/ws:644 $T/a.txt:644 >/dev/null
 $C install $T/c.pub $T/ws.bundle $T/ws.bundle.sig $T/ws-c >/dev/null && cmp -s $T/ws $T/ws-c/ws && cmp -s $T/a.txt $T/ws-c/a.txt
 ok $? "install: a file starting with whitespace"
+# Python on Windows has os.fchmod only from 3.13 on (issue #474)
+python3 -c 'import os, sys; sys.path.insert(0, "scripts"); import otatool as o; vars(os).pop("fchmod", None); sys.exit(o.main(sys.argv[1:]))' \
+    install $T/c.pub $T/c.bundle $T/c.bundle.sig $T/no-fchmod >/dev/null && diff -r $T/by-c $T/no-fchmod &&
+    [ "$(stat -c %a $T/no-fchmod/tool $T/no-fchmod/blob | tr '\n' ' ')" = "755 600 " ]; ok $? "install: the same without os.fchmod"
 # a key under which any signature holds (src/include/edkey.h: small order): the null signature (R the identity, s = 0)
 # verifies under it for every bundle, and both refuse the key all the same: all zero (order 4), the identity
 printf '\001' > $T/null.sig; head -c 63 /dev/zero >> $T/null.sig; head -c 32 /dev/zero > $T/zero.pub

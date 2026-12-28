@@ -3,8 +3,11 @@ contact_links:
   - name: Question
     url: https://github.com/Gamer92000/echo-dot-assist/discussions/categories/q-a
     about: How to do something, whether something is possible, what a setting does.
+  - name: Troubleshooting
+    url: https://github.com/Gamer92000/echo-dot-assist/wiki/Troubleshooting
+    about: Symptoms and their answers, how to read the log, and limits that cannot be fixed for good.
   - name: The guide
-    url: https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/GUIDE.md
+    url: https://github.com/Gamer92000/echo-dot-assist/wiki
     about: Every feature, what it does and how to set it up.
   - name: Security problem
     url: https://github.com/Gamer92000/echo-dot-assist/security/advisories/new

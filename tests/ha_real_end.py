@@ -11,6 +11,7 @@ loud with the front end's records saying no speech, other voices 20 dB under; se
 
 Same isolation and Home Assistant as tests/ha_real_dropin.py (its helpers; build/ha-venv from its --setup)."""
 import asyncio, base64, json, os, shutil, signal, subprocess, sys, tempfile, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ha_real_dropin as hr

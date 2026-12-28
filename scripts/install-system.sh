@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/lib/device.sh; device_load adb
-[ "$INSTALL" != cannoli-ubi ] || die "The $MODEL_NAME uses a UBI/SquashFS firmware image, rooted by firebreak with this port's layer: see devices/$DEVICE/README.md. This ext4 installer cannot install or uninstall it."
+[ "$INSTALL" != cannoli-ubi ] || die "The $MODEL_NAME uses a UBI/SquashFS firmware image, rooted by gamer-firebreak with this port's layer: see devices/$DEVICE/README.md. This ext4 installer cannot install or uninstall it."
 . scripts/lib/build.sh
 [ "$INSTALL" = boot ] && exec sh scripts/install-boot.sh "$@"         # checkers: no A/B, the policy in boot.img
 case "$INSTALL" in twrp-ab|running) ;; *) die "$DEVICE installs with INSTALL=$INSTALL, which this script does not do ($DDIR/README.md)";; esac
@@ -86,7 +86,11 @@ FILES="$FILES $(echo wakealign/*.wa wakealign/*.was)"
 if [ -z "$TWRP" ]; then
     t "rm -rf $STAGE; mkdir -p $STAGE"
     if [ "$1" = --uninstall ]; then
-        adb push $OUT/otatool scripts/system/sysinstall.sh $DDIR/device.conf $STAGE/ >/dev/null   # device.conf: where the policy is (SEPOLICY_FILE)
+        adb push scripts/system/sysinstall.sh $DDIR/device.conf $STAGE/ >/dev/null   # device.conf: where the policy is (SEPOLICY_FILE)
+        # otatool: this folder's, else the Echo's own (as install-boot.sh takes it).  A folder fetched anew, on a live
+        # USB stick after a restart say, has built none
+        t "cp /system/hassmic/otatool $STAGE/ 2>/dev/null; true"
+        [ ! -f $OUT/otatool ] || adb push $OUT/otatool $STAGE/ >/dev/null
         MODE=uninstall
     else
         adb push $FILES $DDIR/hassmic.rc $STAGE/ >/dev/null

@@ -24,20 +24,21 @@ const struct board_vol board_vol_laser[] = {
     { 0, -50 }, { 10, -34.5f }, { 20, -28.3f }, { 30, -21.2f }, { 40, -14.3f }, { 50, -10.3f }, { 60, -4.4f },
     { 70, -2.5f }, { 80, -1.1f }, { 90, -0.3f }, { 100, 0 }, { -1, 0 } };
 
-/* the Echo Dot 4's (brownie), dB under volume 100 (2026-12-06, on the one unit): through the speaker, heard by the
- * Echo's own microphones (micRaw through mixcap, the sustained part of each play): the stock wake sound at 1/8
- * (-22 dBFS peak), three plays each on the Earcon stream, at mixer volumes 25 to 100 (two captures at 80 within
- * 0.1 dB).  From 25 up these are the measured points.  They are not the mixer's own table (the processor logs its linear
- * volume at every volume that is set: 0.030 at 30, 0.067 at 40, 0.50 at 80, 0.79 at 100, which is -4 dB at 80): the
- * stock output chain compresses above about 50.  The same speech 12 dB louder in comes out about 6 dB louder
- * at 80 and is linear at 40, and 80 to 100 are within 1.2 dB of each other.  Below 25 the microphone shows only the
- * amplifier's own noise (the same level at 5, 10, 15 and 20), so 20 down to 5 follow the processor's table's own steps
- * down from 25 (3, 3.5, 3 and 9.5 dB), where nothing limits yet.  Volume 0 is not measured: off, as the Dot 2's.
- * With the Echo Dot 2's curve standing in, volume 66 put the mixer at 80 and volume 80 at 90: about 13 and 10 dB louder
- * than their even-step scale says, and inside the compressed range at every usual volume. */
+/* the Echo Dot 4's (brownie), dB under volume 100 (2026-12-18, on one unit with the TAS5805M at its stock 110, as the
+ * reporter's of issue #388): a 4-tone multitone (470/1070/2230/3770 Hz, -30 dBFS each, three 1 s bursts a step) played
+ * by mixplay on the Music stream with even steps off (so MainVolume alone sets the level), recorded by a studio
+ * microphone on a PC (fixed gain, peaks -8 dBFS at 100), each tone in a narrow band with the noise beside it taken off;
+ * every 5 points from 100 down to 0 and back up, volume 60 measured again every 5 steps for drift.  The two passes
+ * agree within 0.5 dB from 10 up, 470/1070/2230 within ~1 dB of each other at every step (no loudness dependent EQ);
+ * 3770 Hz wandered by several dB at the same volume and is left out.  Bursts, not a steady tone: after ~4.5 s of one
+ * the tones drift apart by up to 5 dB (an adaptive EQ in the DSP, not a fade).  5 is at the room's noise (the passes
+ * -68 and -62), 0 silent.  This replaces the curve of 2026-12-06, taken by the Echo's own microphones: it flattened
+ * above 50 (-4.4 dB at 50, 80 to 100 within 1.2 dB), which the output does not do, so even steps put volume 90 at
+ * mixer 50, 20 dB down (issue #388).  Not measured on a MAX98396 board. */
 const struct board_vol board_vol_brownie[] = {
-    { 0, -60 }, { 5, -33.9f }, { 10, -24.4f }, { 15, -21.4f }, { 20, -17.9f }, { 25, -14.9f }, { 30, -12.3f },
-    { 40, -6.7f }, { 50, -4.4f }, { 60, -3.8f }, { 70, -1.8f }, { 80, -1.2f }, { 90, -0.3f }, { 100, 0 }, { -1, 0 } };
+    { 0, -80 }, { 5, -65.0f }, { 10, -58.4f }, { 15, -55.1f }, { 20, -48.3f }, { 25, -44.9f }, { 30, -37.8f },
+    { 35, -34.2f }, { 40, -26.8f }, { 45, -24.2f }, { 50, -19.7f }, { 55, -17.3f }, { 60, -12.6f }, { 65, -11.1f },
+    { 70, -8.8f }, { 75, -7.9f }, { 80, -5.8f }, { 85, -5.4f }, { 90, -2.8f }, { 95, -2.1f }, { 100, 0 }, { -1, 0 } };
 
 float board_vol_db(int v)
 {

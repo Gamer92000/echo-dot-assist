@@ -3,8 +3,10 @@
 #ifndef LOGREAD_H
 #define LOGREAD_H
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* In front of the text of a line that carries what was said to the Echo or what it answered, a name a person gave (a
  * network's, a device's, a timer's, a light ring design's, a wake word model's, the Echo's in Amazon's account, a host or
@@ -25,14 +27,49 @@
  * its mark and its value.  The marks themselves are for logread.c and clock.c's reader */
 #define LOG_PRIVATE_MARK "(private) "
 #define LOG_SEALED_MARK "(sealed) "
+
+/* What boot.log keeps (issue #363).  By default only what an owner needs to see what happened: the start, errors,
+ * changes of state that matter, and one line each for what was said and answered.  The detail of each part (every
+ * step of a request, each arbitration round, a stream's every buffer...) is a topic of its own, written only while
+ * the owner switched it on (settings "log_<topic>", the System page's "Log" card; off again 24 h after the last was
+ * switched on: settings.c).  /data is flash and the log 1 MB before it rotates: slim, it reaches back days, not hours.
+ * A line of a topic: LOGT(topic, ...) as fprintf(stderr, ...), checked before it is formatted.  Never an error or a
+ * warning: those are always written.
+ * Words (setting "log_words", off): a log_private() line is written whole only while it is on; off, each of its
+ * string arguments (%s) is its length ("transcript: (23 characters, not logged)"), the mark kept: the time of a
+ * request stays readable, what was said does not stay on the Echo.  What stays: the format's own words, every number
+ * (%d, %x, %f...), the strings of its head (before the format's first ": ", in its first 48 bytes: "plugin <id>: ")
+ * and "%-s" arguments.  So a person's words go only into a %s after the head: never into the format (snprintf'd
+ * first, a buffer passed as the format), a number or a "%-s".  LOG_SEALED lines are not words of people: as they are;
+ * log_marked_whole lines neither (below).
+ * HASSMIC_LOG_TOPICS=all (tests): every topic and the words, whatever the settings say */
+enum log_topic { LOG_REQUESTS, LOG_ARBITRATION, LOG_MUSIC, LOG_BLUETOOTH, LOG_NETWORK, LOG_PLUGINS, LOG_LIGHTS, LOG_TOPICS };
+extern _Atomic unsigned log_topics_mask;
+#define log_on(t) ((atomic_load_explicit(&log_topics_mask, memory_order_relaxed) >> (t)) & 1u)
+#define LOGT(t, ...) do { if (log_on(t)) fprintf(stderr, __VA_ARGS__); } while (0)
+#define LOGT_PRIVATE(t, ...) do { if (log_on(t)) log_private(__VA_ARGS__); } while (0)
+void log_topic_set(enum log_topic t, int on);   /* ignored under HASSMIC_LOG_TOPICS=all */
+void log_words_set(int on);
+int  log_words_on(void);
+int  log_topics_forced(void);                   /* HASSMIC_LOG_TOPICS=all */
 /* the longest marked line, its stamp left out: clock.c's reader cuts a line at 2048 bytes, and a marked line is never
  * cut (the piece after a cut carries the mark again there all the same) */
 #define LOG_MARKED_MAX 1900
+/* With the words off a private line's strings become their lengths; "%-s" (no width: printf ignores the '-') keeps
+ * one: for hassmic's own words passed as an argument (a state's name, an error, ", playing on it"), never a person's */
 void log_private(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void log_sealed(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* MARK (LOG_PRIVATE_MARK, LOG_SEALED_MARK or NULL for none) and the line, made and written as log_private does */
 void log_marked(const char *mark, const char *fmt, va_list ap);
 void log_marked_f(const char *mark, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+/* the same, its words kept whatever log_words says: for a line marked private only to keep it from the plugins
+ * (a line about a plugin that hears requests: plugin.c say, plugin_net.c), whose values are hassmic's own words,
+ * names a manifest gave, numbers and addresses, never what a person said */
+void log_marked_whole(const char *mark, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+/* An error's TEXT for a "%-s" of a private line: with the words off every NAME in it (the host an error of http.c,
+ * tls.c, ws.c or sntp.c names, a design's or a peer's name) as "(the name)", whole names only, so that why it failed
+ * stays readable and the name does not; with them on, as it is.  Into BUF (CAP bytes), which it returns */
+const char *log_unnamed(char *buf, size_t cap, const char *text, const char *name);
 /* whether line L (N bytes) has a mark anywhere: clock.c carries it onto a cut line's next piece, a plugin gets no
  * such line (a mark that is not at the start of a line's text is a line joined to another: it never passes) */
 const char *logread_mark(const char *l, size_t n);

@@ -15,6 +15,7 @@ call waiting", "Switch phone call").  Then the phone again with codec negotiatio
 mSBC both ways (frames made and read by BlueZ's sbcenc/sbcdec -m; skipped without them), "take the call here" as
 AT+BCC.  Then an Echo with the feature off: no record, no RFCOMM."""
 import asyncio, base64, math, os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time, tty
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np

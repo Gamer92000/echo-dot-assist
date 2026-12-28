@@ -26,6 +26,7 @@
  * Builds before issue #165 drop a T_MSG addressed to everyone (not their id), #165's take only the duck's kind.
  */
 #include "ringstop.h"
+#include "logread.h"
 #include "arb.h"
 #include "core.h"
 #include <pthread.h>
@@ -64,7 +65,9 @@ static long long mono_ms(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-static int ours(void) { return arb_running() && arb_mode(-1) == ARB_HASSMIC && arb_peers() > 0; }   /* not under rs: arb's lock */
+/* Any member, not only those in rounds: one that rings with its microphones switched off by the button hears no "stop"
+ * itself, and one with arbitration off may be a room away as well.  Not under rs: arb's lock */
+static int ours(void) { return arb_running() && arb_mode(-1) == ARB_HASSMIC && arb_heard() > 0; }
 
 static void wake_loop(void) { if (atomic_load(&started)) pthread_cond_signal(&cv); }     /* rs held */
 
@@ -179,8 +182,8 @@ void ringstop_message(const unsigned char from[8], const char *node, const unsig
             rg[i].until = now + HOLD_MS;
         } else if (i < NRING) { rg[i].until = 0; done = 1; }
         pthread_mutex_unlock(&rs);
-        if (news) fprintf(stderr, "ringstop: %s rings, a stop here ends it\n", who);
-        if (done) fprintf(stderr, "ringstop: %s no longer rings\n", who);
+        if (news) LOGT(LOG_ARBITRATION, "ringstop: %s rings, a stop here ends it\n", who);
+        if (done) LOGT(LOG_ARBITRATION, "ringstop: %s no longer rings\n", who);
         return;
     }
     if (n != 5 || p[0] != M_STOP || !atomic_load(&on)) return;

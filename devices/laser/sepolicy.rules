@@ -1,8 +1,8 @@
-# Laser NS6575 / 8349.  The policy is patched in the ext4 image by laser-os-builder: its own root rules
-# (laser_os/root.rules) first, then this file, then scripts/system/sepolicy-hassmic.rules and sepolicy-mirror.sh's.
-# The root rules are repeated here, word for word, as cannoli's sepolicy.rules repeats cannoli-os-builder's: applied
-# twice they change nothing, and tools/sepolicy-check.sh, which starts from the stock policy and this file, then
-# checks the policy the Echo runs (without them: "no init -> su").  Keep them the builder's.
+# Laser (Echo 4) NS6575 / 8349: cannoli's file, with more of the stock btmanagerd clients (read off a running Echo,
+# 2026-11-26).  firebreak applies it in the rooted image it makes (the layer's policy chain, scripts/overlay.py), after
+# its own root rules, which the first lines repeat as on cannoli and brownie: applied twice they change nothing, and
+# tools/sepolicy-check.sh, which starts from the stock policy and this file, then checks the policy the Echo runs
+# (without them: "no init -> su").
 permissive su
 allow su * * *
 allow init su process { transition siginh rlimitinh noatsecure }
@@ -20,7 +20,7 @@ permissive shell
 # Laser's mixer maps the ashmem ring created by its capture/playback client.
 # Give those objects a dedicated label; generic tmpfs is not readable by mixer.
 # hassmic is declared again by scripts/system/sepolicy-hassmic.rules, which runs after this
-# file (the firmware bake): without the declaration here magiskpolicy
+# file (firebreak's layer, scripts/overlay.py): without the declaration here magiskpolicy
 # silently skips the transition and the connectto below, exit 0, and nothing checks for them.
 type hassmic domain
 type hassmic_audio_tmpfs file_type

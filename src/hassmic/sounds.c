@@ -7,6 +7,7 @@
 #include "sounds.h"
 #include "board.h"
 #include "statefile.h"
+#include "logread.h"
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdint.h>

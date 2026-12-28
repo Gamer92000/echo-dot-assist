@@ -62,7 +62,7 @@ static void handle(const struct wy_event *ev)
     pthread_mutex_lock(&core_lock);
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
     else if (!strcmp(t, "describe")) send_info();
-    else if (!strcmp(t, "run-satellite")) { fprintf(stderr, "satellite: running\n"); core_link(1, 1); }
+    else if (!strcmp(t, "run-satellite")) { LOGT(LOG_NETWORK, "satellite: running\n"); core_link(1, 1); }
     else if (!strcmp(t, "pause-satellite")) core_link_pause();
     /* Home Assistant's wake word (-w remote): as ESPHome's WAKE_WORD_END, what the Echo does on one of its own (the
      * sound, the ring, listening mode) and where a request begins, a plugin's copy with it (core_remote_wake).  Until
@@ -103,7 +103,7 @@ static void serve(int fd)
     pthread_mutex_lock(&core_lock);
     client = fd; core_link(1, 0);
     pthread_mutex_unlock(&core_lock);
-    fprintf(stderr, "client connected\n");
+    LOGT(LOG_NETWORK, "client connected\n");
 
     while (wy_read(&rd, &ev) > 0) handle(&ev);
 
@@ -111,7 +111,7 @@ static void serve(int fd)
     client = -1; core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     wy_reader_free(&rd);
-    fprintf(stderr, "client disconnected\n");
+    LOGT(LOG_NETWORK, "client disconnected\n");
 }
 
 static void print_mdns(void)

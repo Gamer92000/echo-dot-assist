@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "pryon_api.h"
+#include "logread.h"
 
 #define MODEL     "/system/local/models/AED/pryon.manifest"
 #define MODEL_SET "hassmic-aed-ms"
@@ -49,9 +50,11 @@ static void on_result(const char *decoderId, PryonAcousticEventResult *r)
     (void)decoderId;
     if (r->resultType != PRYON_AED_RESULT_DETECTED || !r->json) return;
     for (int i = 0; i < ntypes; i++) if (detected(r->json, types[i])) hit[n++] = types[i];
-    fprintf(stderr, "sound: window ending at %.1f s:", r->sampleIndex / 16000.0);
-    for (int i = 0; i < n; i++) fprintf(stderr, " %s", hit[i]);
-    fprintf(stderr, "\n");
+    if (n || log_on(LOG_LIGHTS)) {                    /* a sound heard: always (Home Assistant's "Sound" event); every window: detail */
+        char l[300]; int k = snprintf(l, sizeof l, "sound: window ending at %.1f s:", r->sampleIndex / 16000.0);
+        for (int i = 0; i < n && k > 0 && (size_t)k < sizeof l; i++) k += snprintf(l + k, sizeof l - (size_t)k, " %s", hit[i]);
+        fprintf(stderr, "%s\n", l);
+    }
     if (n) callback(hit, n);
 }
 

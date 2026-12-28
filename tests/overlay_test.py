@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""scripts/overlay.py: the layer firebreak bakes into an Echo Dot 5's or 4's rooted image (devices/cannoli/README.md,
-devices/brownie/README.md), packed
+"""scripts/overlay.py: the layer firebreak bakes into an Echo Dot 5's or 4's rooted image, or an Echo 4's
+(devices/cannoli/README.md, devices/brownie/README.md, devices/laser/README.md), packed
 from a bundle as scripts/otatool.py makes one and read back as firebreak reads it (its firebreak/overlay.py, which is
 not here: what it takes is spelled out in full).  The chain the manifest names is install-system.sh's for the Dot, and
-the files it reads are in this tree."""
+the files it reads are in this tree.  The manifest names the Fire OS build the layer is made for, as firebreak asks:
+the bundle's device.conf's word, its FIRMWARE_FILE."""
 import hashlib, json, os, subprocess, sys, tempfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -49,7 +50,8 @@ def layer(t, name="one"):
 
 
 FILES = [("hassmic", 0o755, b"\x7fELF the daemon" * 9), ("runas", 0o755, b"runas"), ("hassmic.rc", 0o644, b"on boot\n    setprop x 1\n"),
-         ("main.sh", 0o755, b"#!/system/bin/sh\n"), ("device.conf", 0o644, b"PRODUCT=cannoli\nLAYER=1      # firebreak's\n"), ("alexa-de-DE.wa", 0o644, bytes(2048))]
+         ("main.sh", 0o755, b"#!/system/bin/sh\n"), ("device.conf", 0o644, b"PRODUCT=cannoli\nLAYER=1      # firebreak's\n"
+          b"FIRMWARE_FILE=update-kindle-cannoli-NS6575_user_8349_0013323246980.bin\n"), ("alexa-de-DE.wa", 0o644, bytes(2048))]
 TREE = {"cannoli.rules": "devices/cannoli/sepolicy.rules", "hassmic.rules": "scripts/system/sepolicy-hassmic.rules",
         "sepolicy-mirror.sh": "scripts/system/sepolicy-mirror.sh"}
 
@@ -63,6 +65,9 @@ with tempfile.TemporaryDirectory() as t:
           manifest["imports"] == ["init.hassmic.rc"], "the format, the port's name, the bundle's version and the one import")
     check(manifest["policy"] == [{"rules": "cannoli.rules"}, {"mirror": "sepolicy-mirror.sh"}, {"rules": "hassmic.rules"}, {"mirror": "sepolicy-mirror.sh"}],
           "the policy chain is install-system.sh's: the model's rules, hassmic's, each with the mirror's after it")
+    check(manifest["build"] == "8349" and isinstance(manifest["build"], str) and manifest["build"].isprintable() and len(manifest["build"]) <= 16 and
+          "cannoli, Fire OS 8349, version" in run(L + ["pack", f"{t}/hassmic.bundle", f"{t}/said.zip", f"{t}/owner.pub"]).stdout,
+          "the Fire OS build the layer is made for is named, as firebreak reads it: the _user_<build>_ of the bundle's device.conf FIRMWARE_FILE, and said")
     want = {f"system/hassmic/{name}": (f"{mode:o}", "system/bin") for name, mode, data in FILES if name != "hassmic.rc"}
     want.update({"system/hassmic/update.pub": ("644", "system/bin"), "system/hassmic/VERSION": ("644", "system/bin"), "init.hassmic.rc": ("644", "init.rc")})
     got = {path: (f["mode"], f["like"]) for path, f in files.items()}
@@ -131,15 +136,31 @@ with tempfile.TemporaryDirectory() as t:
         os.mkdir(d)
         pack(d, [f for f in FILES if f[0] != "device.conf"] + ([("device.conf", 0o644, conf)] if conf is not None else []))
         return d, run(L + ["pack", f"{d}/hassmic.bundle", f"{d}/x.zip", f"{t}/owner.pub"])
-    d, done = conf_case("brownie", b'PRODUCT="brownie"\nLAYER=1\n')
+    d, done = conf_case("brownie", b'PRODUCT="brownie"\nLAYER=1\nFIRMWARE_FILE=update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin\n')
     with zipfile.ZipFile(f"{d}/x.zip") as z:
         bm = json.loads(z.read("overlay.json"))
         check(done.returncode == 0 and bm["policy"][0] == {"rules": "brownie.rules"} and "cannoli.rules" not in z.namelist() and
               z.read("brownie.rules") == read(os.path.join(ROOT, "devices/brownie/sepolicy.rules")) and
               z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])),
               "a brownie bundle: brownie's rules as brownie.rules, first in the chain, cannoli's not there")
-    _, done = conf_case("laser", b"PRODUCT=laser\n")
-    check(done.returncode == 1 and "no LAYER=1" in done.stderr, "a bundle of a model without a layer (laser)")
+        check(bm["build"] == "8349", "a brownie bundle: the build of brownie's own FIRMWARE_FILE")
+    d, done = conf_case("laser", b'PRODUCT=laser\nLAYER=1\nFIRMWARE_FILE=update-kindle-laser_mt8512-NS6575_user_8349_0013323246980.bin\n')
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        lm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and lm["policy"][0] == {"rules": "laser.rules"} and "cannoli.rules" not in z.namelist() and
+              z.read("laser.rules") == read(os.path.join(ROOT, "devices/laser/sepolicy.rules")) and
+              z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])) and lm["build"] == "8349",
+              "a laser bundle: laser's rules as laser.rules, first in the chain, cannoli's not there, and the build of laser's own FIRMWARE_FILE")
+    # the build is the bundle's word: a bundle worked out against another update names that one, whichever the model is
+    d, done = conf_case("newer", b"PRODUCT=cannoli\nLAYER=1\nFIRMWARE_FILE=update-kindle-cannoli-NS65751_user_8888_0013759592580.bin   # a comment\n")
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        nm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and nm["build"] == "8888", "a bundle pinned to another update names that build: 8888")
+    for name, conf in (("nofirmware", b"PRODUCT=cannoli\nLAYER=1\n"), ("nobuild", b"PRODUCT=cannoli\nLAYER=1\nFIRMWARE_FILE=full-image.bin\n")):
+        _, done = conf_case(name, conf)
+        check(done.returncode == 1 and "names no Fire OS build" in done.stderr, f"a device.conf that names no Fire OS build ({name})")
+    _, done = conf_case("donut", b"PRODUCT=donut_puffin\n")
+    check(done.returncode == 1 and "no LAYER=1" in done.stderr, "a bundle of a model without a layer (donut)")
     _, done = conf_case("nolayer", b"PRODUCT=cannoli\nLAYER=0\n")
     check(done.returncode == 1 and "no LAYER=1" in done.stderr, "LAYER other than 1")
     _, done = conf_case("noconf", None)
@@ -151,8 +172,8 @@ with tempfile.TemporaryDirectory() as t:
         conf = os.path.join(ROOT, "devices", c, "device.conf")
         if os.path.isfile(conf) and overlay.conf_var(read(conf), "LAYER") == "1":
             check(os.path.isfile(os.path.join(ROOT, "devices", c, "sepolicy.rules")) and overlay.conf_var(read(conf), "PRODUCT") == c and
-                  os.path.isfile(os.path.join(ROOT, "devices", c, "prepare.sh")),
-                  f"{c}: a layer's model has sepolicy.rules and prepare.sh, and PRODUCT is its codename")
+                  os.path.isfile(os.path.join(ROOT, "devices", c, "prepare.sh")) and overlay.fireos_build(read(conf)).isdigit(),
+                  f"{c}: a layer's model has sepolicy.rules and prepare.sh, PRODUCT is its codename, and its device.conf names a Fire OS build")
     # what the mirror makes of rules magiskpolicy printed: su's attributes and what others may do to su go to hassmic;
     # the domains su goes into on exec, unless permissive; nothing of su's own rules, and no name with a dash in it
     printed = os.path.join(t, "printed.rules")

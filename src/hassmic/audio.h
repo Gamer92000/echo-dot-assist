@@ -16,7 +16,12 @@ void cap_close(void);
 int  play_open(unsigned rate, unsigned channels);
 int  play_write(const void *data, size_t len);      /* blocks at playback speed */
 void audio_tts_gain(float gain);                    /* as audio_music_gain (below), for this stream: replies */
-void play_close(int drain);
+/* How the voice stream ends: what is queued dropped; played to its end, another stream following (a chime and then its
+ * message); or the end of a reply, an announcement or media, where a follow-up's microphone may open next: played to
+ * its end and the Echo's own speaker given the time to fall silent.  Blocks for the last two; on the mixer a cut
+ * meanwhile (core_tts_flushing) ends the wait and drops the rest.  Not with core_lock held */
+enum play_end { PLAY_CUT, PLAY_NEXT, PLAY_OUT };
+void play_close(enum play_end how);
 
 /* Second, independent playback stream for music (Sendspin); mixes with the voice stream.  One at a time.
  * music_write blocks while the device buffer is full; music_queued_us is how much written audio has not played yet. */

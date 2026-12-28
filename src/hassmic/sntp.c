@@ -107,7 +107,7 @@ int sntp_server_set(const char *name, char *e, size_t cap)
     pthread_mutex_lock(&mu);
     if (strcmp(server, v)) { snprintf(server, sizeof server, "%s", v); poked = 1; pthread_cond_signal(&cv); }
     pthread_mutex_unlock(&mu);
-    log_private("time: server %s%s", v[0] ? v : SNTP_DEFAULT, v[0] ? "" : " (the default)");     /* one the owner entered */
+    log_private("time: server %s%-s", v[0] ? v : SNTP_DEFAULT, v[0] ? "" : " (the default)");     /* one the owner entered */
     return 0;
 }
 
@@ -245,11 +245,11 @@ static void *thread(void *arg)
             now = mono_ms();
             if (!r) {
                 st = ST_SET; err[0] = 0; due = now + AGAIN_MS; backoff = FAIL_FIRST_MS; handed = now;
-                log_private("time: %s's time handed to root", host);
+                LOGT_PRIVATE(LOG_NETWORK, "time: %s's time handed to root", host);
             } else if (r > 0) { st = ST_HA; due = now + AGAIN_MS; handed = 0; }
             else {
                 handed = 0;                                     /* (else its 30 s, long gone, made every wait 0: a spin) */
-                if (st != ST_FAILED || strcmp(err, e)) log_private("time: no time from the internet: %s (asked again in %lld s)", e, backoff / 1000);
+                if (st != ST_FAILED || strcmp(err, e)) { char e2[300]; log_private("time: no time from the internet: %-s (asked again in %lld s)", log_unnamed(e2, sizeof e2, e, host), backoff / 1000); }
                 st = ST_FAILED; snprintf(err, sizeof err, "%s", e); due = now + backoff;
                 backoff = backoff * 2 > FAIL_MAX_MS ? FAIL_MAX_MS : backoff * 2;
             }

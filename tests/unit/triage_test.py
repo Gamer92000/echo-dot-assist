@@ -115,8 +115,11 @@ def comment(gh, n, login, assoc='NONE', body='thanks'):
     T.event(gh, 'issue_comment', ev)
 
 
-def opened(gh, n):
-    T.event(gh, 'issues', {'action': 'opened', 'issue': dict(gh.items[n]), 'sender': {'login': gh.items[n]['user']['login']}})
+def opened(gh, n, sender=None, changes=None):
+    ev = {'action': 'opened', 'issue': dict(gh.items[n]), 'sender': {'login': sender or gh.items[n]['user']['login']}}
+    if changes:
+        ev['changes'] = changes
+    T.event(gh, 'issues', ev)
 
 
 BUG = """### hassmic version
@@ -134,6 +137,10 @@ wake word, arbitration
 ### What happened
 
 it broke
+
+### What you expected
+
+it works
 """
 
 fails = 0
@@ -173,9 +180,37 @@ def main():
     check('current version: maintainer, no comment', ME in gh.labels_of(2) and not bot_comments(gh, 2))
 
     # the install form's version is optional
-    gh.issue(3, labels=['install'], body='### hassmic version\n\n_No response_\n\n### Model\n\nEcho Dot 2 (biscuit)\n')
+    gh.issue(3, labels=['install'], body='### hassmic version\n\n_No response_\n\n### Model\n\nEcho Dot 2 (biscuit)\n'
+             '\n### Where it stops\n\nthe unlock\n')
     opened(gh, 3)
     check('install form: no version asked', T.NEEDS_VERSION not in gh.labels_of(3) and ME in gh.labels_of(3))
+
+    # not through a form (the API, gh issue create): closed, pointed at the forms, no status, no labels of a form's
+    for n, body in ((6, ''), (7, '### What you expected\n\n_No response_\n'), (8, 'Option to switch the reset off')):
+        gh.issue(n, body=body)
+        opened(gh, n)
+        check('no form %d: closed not planned' % n, gh.items[n]['state'] == 'closed'
+              and gh.items[n]['state_reason'] == 'not_planned')
+        check('no form %d: pointed at the forms, no status' % n, any('o/r/issues/new/choose' in c for c in bot_comments(gh, n))
+              and not gh.labels_of(n) & set(T.STATUS))
+    gh.issue(9, labels=['enhancement'], body='### What you want to do\n\nlock the button\n')
+    opened(gh, 9)
+    check('feature form: open, maintainer', gh.items[9]['state'] == 'open' and ME in gh.labels_of(9))
+    # a required answer "None" is an answer (form_field reads it as none: the version's rule, not the forms')
+    gh.issue(11, labels=['model'], body='### Model\n\nEcho Spot\n\n### What you found or tried\n\nNone\n')
+    opened(gh, 11)
+    check('form answered "None": open', gh.items[11]['state'] == 'open' and not bot_comments(gh, 11))
+    gh.issue(14, labels=['model'], body='### Model\n\nEcho Spot\n\n### What you found or tried\n\n### UART\n\nboot log\n')
+    opened(gh, 14)
+    check('an answer opening with its own heading: open', gh.items[14]['state'] == 'open' and not bot_comments(gh, 14))
+    # brought in by a maintainer: a discussion made an issue (the sender not the author), a transfer (changes.old_issue,
+    # whoever the sender): left open, no form asked for
+    gh.issue(12, body='From the discussion: the ring stays orange')
+    opened(gh, 12, sender='owner')
+    check('made from a discussion: open', gh.items[12]['state'] == 'open' and not bot_comments(gh, 12))
+    gh.issue(13, body='Moved here from hassmic-plugins')
+    opened(gh, 13, changes={'old_issue': {'number': 4}, 'old_repository': {'full_name': 'o/hassmic-plugins'}})
+    check('transferred in: open', gh.items[13]['state'] == 'open' and not bot_comments(gh, 13))
 
     # turns: the maintainer's comment hands it over, the reporter's back, anyone else's moves nothing
     comment(gh, 2, 'owner', 'OWNER', 'Can you send the log?')
@@ -311,6 +346,9 @@ def main():
             check('%s: label %s known' % (f, x.strip()), x.strip() in names)
         for c in re.findall(r'^\s+- [^\n]*\(([a-z]+)\)$', text, re.M):
             check('%s: model %s known' % (f, c), c in T.MODELS)
+        if f != 'config.yml':
+            req = re.findall(r'^\s+label: (.+)\n(?:(?!\s+- type:).*\n)*?\s+required: true', text, re.M)
+            check('%s: one of FORM_KEYS is a required field' % f, len(set(req) & set(T.FORM_KEYS)) == 1)
         if f in ('bug.yml', 'feature.yml'):
             areas = re.search(r'label: Area\n(?:.*\n)*?\s+options:\n((?: {8}- .*\n)+)', text).group(1)
             check('%s: areas are the table' % f, [a.strip()[2:] for a in areas.splitlines()] == list(T.AREAS))
