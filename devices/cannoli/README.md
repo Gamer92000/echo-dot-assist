@@ -236,6 +236,9 @@ USB, no updates, and `/system/hassmic` holding the port. Put the Dot on your Wi-
 [from your phone](../../docs/wiki/Setting-up-from-a-phone.md) (the guided setup has done that by now),
 then add it in Home Assistant.
 
+**Keep `~/.android/adbkey`.** The rooted Dot takes adb over USB from the PC that rooted it and no other
+([gamer-firebreak's guide][firebreak-guide]).
+
 [Updates](../../README.md#updating) arrive over Wi-Fi: pick a channel on the settings page and
 Home Assistant offers what that channel has, signed with the release key. A pushed update has to
 verify against `update.pub` ([above](#how-the-layer-works)): with the released layer

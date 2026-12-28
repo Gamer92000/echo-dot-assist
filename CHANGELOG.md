@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Echo Dot 4: a guided setup
+
+- **`scripts/setup.sh brownie` now guides you through installing an Echo Dot 4.** It installs gamer-firebreak, shows where
+  to solder, tries the wires without writing anything, runs gamer-firebreak, and takes your settings. You choose whether
+  the newest release goes onto the Dot or a build of your own, and whether you type the Wi-Fi on the PC or give it from
+  your phone. Two people installed theirs with its first version. Installing by hand works as before.
+- **The basic functions have been tried on an Echo Dot 4 and work**, voice included: the wake word, also while it plays
+  music, and the reply.
+- **The setup of the Echo Dot 5 and Dot 4 now tells you to keep a copy of `~/.android/adbkey`**: the Dot takes adb over USB
+  only from the PC that rooted it.
+
 ## 2026-12-28 — The wake word said again keeps the request open
 
 - **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
