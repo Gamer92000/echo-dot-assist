@@ -17,8 +17,9 @@ page ([supported Echos](../../README.md#supported-echos)).
 - [When something goes wrong](#when-something-goes-wrong)
 
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
-README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4 and Echo 4 are installed by hand from
-their pages.
+README ([README › Install](../../README.md#install)). The Echo Dot 4 and Echo 4 are installed by hand from
+their pages. The [Echo Dot 5](../../devices/cannoli/README.md#the-guided-setup) has a guided setup that is new and has
+not run on a real Echo yet.
 
 ## Before you start
 

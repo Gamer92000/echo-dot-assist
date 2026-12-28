@@ -204,7 +204,7 @@ $(OUT)/ktree/.config: $(KCONFIG)
 	@mkdir -p $(OUT)/ktree
 	sed -i '/GCC_VERSION >= 40800 && GCC_VERSION < 40803/,/^#endif/d' $(KSRC)/arch/arm/kernel/asm-offsets.c
 	cp $< $@
-	$(KMAKE) -C $(KSRC) O=$(CURDIR)/$(OUT)/ktree olddefconfig modules_prepare
+	$(KMAKE) -C $(KSRC) O=$(CURDIR)/$(OUT)/ktree olddefconfig modules_prepare || { rm -f $@; exit 1; }   # else the next make takes it for done
 else
 # the fragment last: of two lines for one option, the later counts
 $(OUT)/ktree/.config: $(KFRAG)
@@ -528,6 +528,8 @@ UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta word
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
+UNIT_TESTS += setup_cannoli
+unit: unit-setup_cannoli
 unit-list:                              # CI splits make unit by these
 	@echo $(UNIT_TESTS)
 # zigbeed's cryptography (src/zigbee/crypto.c) against Python's AES-CCM and an MMO hash of its own, and the install
@@ -772,6 +774,9 @@ unit-web_peer_labels:
 # the page's timer sound level (web/loudness.js) against BS.1770, and main.c's ring beep at Alexa's level
 unit-web_loudness:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_loudness_test.py; elif [ -n "$$CI" ]; then echo "web loudness: node missing"; exit 1; else echo "web loudness: node missing, skipped"; fi
+# the Echo Dot 5's guided setup: every step against stand-ins for adb, gamer-firebreak, GitHub and sudo
+unit-setup_cannoli:
+	bash tests/unit/setup_cannoli_test.sh
 unit-setup_wipe:
 	bash tests/unit/setup_wipe_test.sh
 # the guided setup's fixed address (issue #191): its checks against the page's, and fixed_set against stand-ins
