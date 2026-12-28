@@ -37,6 +37,8 @@
 /* out_left (tls_write): whether the record a write left pending is still pending, which no public function says */
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "mbedtls/error.h"
+#include "mbedtls/pem.h"
+#include "mbedtls/sha256.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
@@ -121,6 +123,38 @@ static mbedtls_x509_crt *ca_chain(void)
     return r;
 }
 
+void tls_ca_free(mbedtls_x509_crt *ca)
+{
+    if (ca) { mbedtls_x509_crt_free(ca); free(ca); }
+}
+
+mbedtls_x509_crt *tls_ca_parse(const char *pem, char fingerprint[65])
+{
+    const char begin[] = "-----BEGIN CERTIFICATE-----", end[] = "-----END CERTIFICATE-----";
+    size_t used = 0, len = 0;
+    unsigned char sum[32];
+    mbedtls_pem_context ctx;
+    mbedtls_x509_crt *ca = NULL;
+    pthread_once(&psa_once, psa_start);
+    if (psa_rc != PSA_SUCCESS || strncmp(pem, begin, sizeof begin - 1)) return NULL;
+    /* A bundle or a private key next to the certificate must never become part of the saved setting.
+     * The normal DER parser rejects unsupported critical extensions, including Name Constraints. */
+    mbedtls_pem_init(&ctx);
+    if (mbedtls_pem_read_buffer(&ctx, begin, end, (const unsigned char *)pem, NULL, 0, &used) ||
+        pem[used + strspn(pem + used, "\r\n")]) goto done;
+    const unsigned char *der = mbedtls_pem_get_buffer(&ctx, &len);
+    if (!der || !(ca = malloc(sizeof *ca))) goto done;
+    mbedtls_x509_crt_init(ca);
+    if (mbedtls_x509_crt_parse_der(ca, der, len) || ca->raw.len != len || !mbedtls_x509_crt_get_ca_istrue(ca) ||
+        mbedtls_x509_crt_check_key_usage(ca, MBEDTLS_X509_KU_KEY_CERT_SIGN) || mbedtls_sha256(der, len, sum, 0)) {
+        tls_ca_free(ca); ca = NULL; goto done;
+    }
+    for (size_t i = 0; i < sizeof sum; i++) snprintf(fingerprint + 2 * i, 3, "%02x", sum[i]);
+done:
+    mbedtls_pem_free(&ctx);
+    return ca;
+}
+
 /* ---------------------------------------------------------------- one connection */
 
 struct tls {
@@ -181,15 +215,16 @@ static int is_address(const char *h)
     return inet_pton(AF_INET, h, b) == 1 || inet_pton(AF_INET6, h, b) == 1;
 }
 
-struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const volatile int *stop, char *err, size_t cap)
+struct tls *tls_open(int fd, const char *host, int verify, mbedtls_x509_crt *ca,
+                     long long deadline_ms, const volatile int *stop, char *err, size_t cap)
 {
-    struct tls *t; int rc; mbedtls_x509_crt *ca = NULL;
+    struct tls *t; int rc;
     /* An address has no name to send (RFC 6066 3: no literal addresses in SNI) and mbedTLS checks the name only
      * where one was set, so an address's certificate is checked here after the handshake, against its IP entries */
     int addr = is_address(host);
     pthread_once(&psa_once, psa_start);
     if (psa_rc != PSA_SUCCESS) { snprintf(err, cap, "TLS: PSA crypto did not start (%d)", (int)psa_rc); return NULL; }
-    if (verify && !(ca = ca_chain())) { snprintf(err, cap, "TLS: no CA certificates to check %s against", host); return NULL; }
+    if (verify && !ca && !(ca = ca_chain())) { snprintf(err, cap, "TLS: no CA certificates to check %s against", host); return NULL; }
     if (!(t = calloc(1, sizeof *t))) { snprintf(err, cap, "TLS: out of memory"); return NULL; }
     t->fd = fd;
     pthread_mutex_init(&t->m, NULL);

@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — A local certificate authority for Home Assistant media
+
+- **Keep HTTPS checks on when you run your own certificate authority.** Under **System › Home Assistant media**,
+  import its public certificate and give the HTTPS address Home Assistant uses for replies and announcements.
+  The Echo trusts that authority only for media from that host and port. See
+  [Home Assistant on HTTPS](docs/wiki/Music-and-volume.md#home-assistant-on-https) for supported certificates (#490).
+
 ## 2026-12-28 — The wake word said again keeps the request open
 
 - **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said

@@ -33,12 +33,13 @@ now = datetime.datetime.now(datetime.timezone.utc)
 def name(cn): return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
 
 
-def cert(subject, key, issuer, issuer_key, ca=False, san=None, days=(1, 30), eku=None):
+def cert(subject, key, issuer, issuer_key, ca=False, san=None, days=(1, 30), eku=None, constraints=None):
     b = (x509.CertificateBuilder().subject_name(name(subject)).issuer_name(issuer).public_key(key.public_key())
          .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=days[0]))
          .not_valid_after(now + datetime.timedelta(days=days[1])).add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True))
     if san: b = b.add_extension(x509.SubjectAlternativeName(san), critical=False)
     if eku: b = b.add_extension(x509.ExtendedKeyUsage(eku), critical=False)
+    if constraints: b = b.add_extension(constraints, critical=True)
     return b.sign(issuer_key, hashes.SHA256())
 
 
@@ -167,6 +168,7 @@ out = os.path.join(d, "out")
 
 def run(*args, env_ca=True):
     env = dict(os.environ)
+    env["HASSMIC_STATE"] = d
     if env_ca: env["HASSMIC_CA_FILE"] = CA
     r = subprocess.run([BIN, "-o", out, *args], capture_output=True, text=True, env=env, timeout=60)
     line = [l for l in r.stdout.splitlines() if l.startswith("rc=")]
@@ -208,6 +210,58 @@ r = run(f"http://127.0.0.1:{s13}/", "-t", "5")
 check(r["rc"] == -1, f"plain HTTP to a TLS port: a failure, not a hang ({r['err']})")
 r = run(f"https://127.0.0.1:{plain}/", "-t", "5")
 check(r["rc"] == -1 and "handshake" in r["err"].lower(), f"TLS to a plain port: the handshake fails ({r['err']})")
+
+# A private media authority alongside the test's "system" CA (issue #490).
+local_key = ec.generate_private_key(ec.SECP256R1())
+local = cert("media CA", local_key, name("media CA"), local_key, ca=True)
+local_pem = local.public_bytes(serialization.Encoding.PEM)
+local_fp = local.fingerprint(hashes.SHA256()).hex()
+limited = cert("limited", local_key, name("limited"), local_key, ca=True,
+               constraints=x509.NameConstraints([x509.DNSName("localhost")], None))
+leaf = cert("localhost", k_name, local.subject, local_key, san=[x509.DNSName("localhost"), *IP])
+local_chain = pem(os.path.join(d, "local.pem"), leaf, k_name)
+media13, media12 = serve(local_chain, "1.3"), serve(local_chain, "1.2")
+media_url = f"https://localhost:{media13}"
+
+
+def setting(data, action="save"):
+    p = subprocess.run([BIN, action], input=data, capture_output=True, env=dict(os.environ, HASSMIC_STATE=d), timeout=10)
+    if p.returncode not in (0, 1) or p.stderr:
+        raise AssertionError(f"media CA {action}: {p.returncode}, {p.stderr[:400]}")
+    return p.returncode, p.stdout.decode().strip()
+
+
+def origin(port, host="localhost"):
+    return f"{host}\n{port}\n".encode()
+
+
+entry = origin(media13, "LOCALHOST") + local_pem
+check(setting(entry, "preview") == (0, local_fp) and run("-M", media_url)["rc"] == -1, "preview only: fingerprint without trust")
+check(setting(entry) == (0, local_fp) and ok(run("-M", media_url)), "TLS 1.3: saved media CA by DNS name")
+check(run(media_url)["rc"] == -1, "no private CA for a non-media request to the same origin")
+check(run("-M", f"https://127.0.0.1:{media13}")["rc"] == -1, "same certificate and port, different host")
+check(run("-M", f"https://localhost:{media12}")["rc"] == -1, "same certificate and host, different port")
+check(ok(run("-M", f"https://127.0.0.1:{s13}")), "the system CA still works for other media")
+check(ok(run("-M", "-n", "2", media_url + "/same")), "same origin redirect keeps the media CA")
+check(ok(run("-M", "-n", "2", media_url + f"/to/{s13}/https")), "redirect to system-trusted media")
+check(run("-M", "-k", "-n", "2", media_url + f"/to/{media12}/https")["rc"] == -1, "no local trust after leaving the origin")
+check(run("-M", "-n", "2", media_url + f"/to/{plain}/http")["rc"] == -1, "no downgrade of local media to HTTP")
+key_pem = local_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+for reason, bad in (("bundle", local_pem * 2), ("private key", local_pem + key_pem),
+                    ("leaf", leaf.public_bytes(serialization.Encoding.PEM)), ("critical Name Constraints", limited.public_bytes(serialization.Encoding.PEM)),
+                    ("embedded NUL", local_pem + b"\0extra"), ("oversize", b"x" * 16384)):
+    check(setting(origin(media13) + bad)[0] == 1, f"refuse media CA: {reason}")
+for host, port in (("*.example", 443), ("localhost/path", 443), ("", 443), ("localhost", 0), ("localhost", 65536)):
+    check(setting(origin(port, host) + local_pem)[0] == 1, f"refuse invalid origin {host}:{port}")
+check(ok(run("-M", media_url)), "invalid imports left the previous CA intact")
+check(setting(origin(media12, "127.0.0.1") + local_pem)[0] == 0 and ok(run("-M", f"https://127.0.0.1:{media12}"))
+      and run("-M", media_url)["rc"] == -1, "TLS 1.2: replace the origin with an IP address")
+check(setting(origin(sname) + local_pem)[0] == 0 and run("-M", "-k", f"https://localhost:{sname}")["rc"] == -1,
+      "local origin always checked against its own authority")
+for port, host, reason in ((sother, "localhost", "CN"), (sold, "127.0.0.1", "expired"), (sclient_ip, "127.0.0.1", "does not check out")):
+    check(setting(origin(port, host) + ca.public_bytes(serialization.Encoding.PEM))[0] == 0 and
+          reason in run("-M", f"https://{host}:{port}")["err"], f"media CA retains certificate checks: {reason}")
+check(setting(entry)[0] == 0 and setting(b"remove")[0] == 0 and run("-M", media_url)["rc"] == -1, "remove media CA")
 
 # bodies
 r = run(f"https://127.0.0.1:{s13}/chunked")

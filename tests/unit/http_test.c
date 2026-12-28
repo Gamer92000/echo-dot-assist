@@ -15,6 +15,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include "http.h"
+#include "media_ca.h"
+#include "tls.h"
 #include "net.h"
 
 struct out { FILE *f; long long n, end_after; long hold_ms; };
@@ -34,6 +36,15 @@ static const char *given_up(void *arg) { (void)arg; return stop ? "given up" : N
 
 int main(int argc, char **argv)
 {
+    /* Same preview/save/load as the settings page, one process per operation. */
+    if (argc == 2 && (!strcmp(argv[1], "preview") || !strcmp(argv[1], "save"))) {
+        char b[16386]; size_t n = fread(b, 1, sizeof b - 1, stdin); b[n] = 0;
+        struct media_ca ca;
+        const char *why = media_ca_set(&ca, b, n, !strcmp(argv[1], "save"));
+        puts(why ? why : ca.fingerprint);
+        tls_ca_free(ca.crt);
+        return why ? 1 : 0;
+    }
     if (argc > 4 && !strcmp(argv[1], "first")) {
         struct addrinfo ai[16] = { 0 }; struct sockaddr_storage sa[16] = { 0 }; int n = 0; char why[400] = "", got[64] = "none";
         for (int i = 4; i < argc && n < 16; i++, n++) {
@@ -62,7 +73,9 @@ int main(int argc, char **argv)
     }
     struct http r = { .verify = 1, .connect_s = 10, .agent = "hassmic-test" };
     const char *hdrs[16]; int nh = 0, o; const char *path = NULL; struct out out = { .end_after = -1 }; long stop_ms = -1;
-    while ((o = getopt(argc, argv, "kn:SPLH:d:c:t:l:e:x:o:D:w:")) != -1) switch (o) {
+    struct media_ca media = { 0 };
+    while ((o = getopt(argc, argv, "Mkn:SPLH:d:c:t:l:e:x:o:D:w:")) != -1) switch (o) {
+    case 'M': r.media_ca = &media; break;
     case 'D': {
         FILE *f = fopen(optarg, "rb"); static char *b; long l;
         if (!f || fseek(f, 0, SEEK_END) || (l = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) || !(b = malloc((size_t)l + 1)) || fread(b, 1, (size_t)l, f) != (size_t)l) return 2;
@@ -89,7 +102,10 @@ int main(int argc, char **argv)
     r.url = argv[optind]; r.data = on_data; r.arg = &out;
     if (stop_ms >= 0) { pthread_t t; r.stop = &stop; pthread_create(&t, NULL, stopper, (void *)stop_ms); pthread_detach(t); }
     char err[300];
-    int rc = http_run(&r, err, sizeof err);
+    const char *why = r.media_ca ? media_ca_load(&media) : NULL;
+    int rc = why ? HTTP_FAILED : http_run(&r, err, sizeof err);
+    if (why) snprintf(err, sizeof err, "%s", why);
+    tls_ca_free(media.crt);
     fclose(out.f);
     printf("rc=%d status=%d bytes=%lld err=%s\n", rc, r.status, out.n, err);
     return 0;

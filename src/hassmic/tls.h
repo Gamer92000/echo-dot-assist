@@ -8,13 +8,20 @@
 #include <sys/types.h>
 
 struct tls;
+struct mbedtls_x509_crt;
+
+/* Exactly one public CA in PEM, with its SHA-256 fingerprint in hex. */
+struct mbedtls_x509_crt *tls_ca_parse(const char *pem, char fingerprint[65]);
+void tls_ca_free(struct mbedtls_x509_crt *ca);
 
 /* The handshake on FD, a connected TCP socket (made non-blocking here; still the caller's to close, after
  * tls_free).  HOST: the name sent (SNI) and checked against the certificate, or an address (checked against its
  * IP entries).  VERIFY 0 accepts any certificate (the settings page's "Check HTTPS certificates" off).  Waits until
  * DEADLINE_MS (the monotonic clock, ms) at most; STOP (may be NULL), set by another thread, ends it within 250 ms.
  * NULL with the reason in ERR on any failure, a certificate's named as such. */
-struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const volatile int *stop, char *err, size_t cap);
+/* CA: NULL for the system's roots, or a single CA borrowed until tls_free. */
+struct tls *tls_open(int fd, const char *host, int verify, struct mbedtls_x509_crt *ca,
+                     long long deadline_ms, const volatile int *stop, char *err, size_t cap);
 
 /* Up to N bytes; waits TIMEOUT_MS at most (-1: for ever).  >0 bytes, 0 the end (the peer's close_notify, or the
  * connection closed or shut down: shutdown() of the socket by another thread ends a wait here), -1 an error, -2

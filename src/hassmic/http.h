@@ -24,6 +24,7 @@ struct http {
     int lan;                            /* 1: a plain socket(), which the egress lock keeps on the local network; 0:
                                            net_socket (any address) */
     int verify;                         /* 1: the certificate checked (tls.c) */
+    const struct media_ca *media_ca;    /* https.c only: verify this exact media origin with its own CA */
     /* times (s; 0: none, but CONNECT_S 0 is 30 s): CONNECT_S for each address's connection and TLS handshake, TOTAL_S for all of it from the
      * name lookup on, and the transfer fails when fewer than LOW_BYTES came in any LOW_S (libcurl's low speed limit:
      * LOW_BYTES 1 = nothing in LOW_S; a moving window, LOW_S at most 64) */

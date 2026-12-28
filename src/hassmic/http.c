@@ -32,6 +32,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include "net.h"
+#include "media_ca.h"
 #include "tls.h"
 
 #define SLICE_MS   250                  /* the longest wait between looks at STOP and the clocks */
@@ -158,6 +159,8 @@ static int url_join(const struct url *base, const char *loc, char *out, size_t c
 
 struct run {
     struct http *r;
+    struct mbedtls_x509_crt *ca;
+    int local_media;
     long long deadline;                 /* the whole's, 0 none */
     long long start;                    /* when it began (the window counts from there) */
     long long tick;                     /* the newest quarter second in ticks[] */
@@ -252,7 +255,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
         long long until = tls_now_ms() + (x->r->connect_s > 0 ? x->r->connect_s : 30) * 1000LL;
         if (x->deadline && x->deadline < until) until = x->deadline;
         char e[300];
-        if (!(c->t = tls_open(fd, u->host, x->r->verify, until, x->r->stop, e, sizeof e))) {
+        if (!(c->t = tls_open(fd, u->host, x->r->verify || x->local_media, x->ca, until, x->r->stop, e, sizeof e))) {
             if (x->r->stop && *x->r->stop) x->why = HTTP_CANCELLED;
             snprintf(x->err, x->cap, "%s", e);
             close(fd); c->fd = -1; return -1;
@@ -487,6 +490,13 @@ static int exchange(struct http *r, char *err, size_t cap, struct conn *c)
         if (bad_header(*h)) { snprintf(err, cap, "a header with a control character in it"); return HTTP_FAILED; }
     if (url_parse(r->url, &u, err, cap)) return HTTP_FAILED;
     if (r->plain && u.https) { snprintf(err, cap, "only http:// here"); return HTTP_FAILED; }
+    /* Scope the local root to the initial media origin, like the caller's headers. Keep checking
+     * certificates after a redirect, but use system roots once the request leaves that origin. */
+    if (u.https && r->media_ca && r->media_ca->crt &&
+        !strcasecmp(u.host, r->media_ca->host) && !strcmp(u.port, r->media_ca->port)) {
+        x.ca = r->media_ca->crt;
+        x.local_media = 1;
+    }
     snprintf(host0, sizeof host0, "%s", u.host); snprintf(port0, sizeof port0, "%s", u.port); origin_https = u.https;
     for (;;) {
         x.up = 0;
@@ -504,7 +514,7 @@ static int exchange(struct http *r, char *err, size_t cap, struct conn *c)
             struct url nu; char e[160];
             if (url_parse(next, &nu, e, sizeof e)) { snprintf(err, cap, "a redirect to a bad address: %s", e); return HTTP_FAILED; }
             if (r->plain && nu.https) { snprintf(err, cap, "a redirect away from the local network refused"); return HTTP_FAILED; }
-            if (r->redirect_https && !nu.https) { snprintf(err, cap, "a redirect to plain http:// refused"); return HTTP_FAILED; }
+            if ((r->redirect_https || x.local_media) && !nu.https) { snprintf(err, cap, "a redirect to plain http:// refused"); return HTTP_FAILED; }
             /* (HEAD stays HEAD on a 303: RFC 9110 15.4.4) */
             if ((a.status == 303 && strcmp(method, "HEAD")) || ((a.status == 301 || a.status == 302) && !strcmp(method, "POST"))) { method = "GET"; with_body = 0; }
             /* another origin: none of the caller's headers (tokens; or meant for the first server alone), and no body
@@ -514,6 +524,7 @@ static int exchange(struct http *r, char *err, size_t cap, struct conn *c)
             int same = nu.https == origin_https && !strcasecmp(nu.host, host0) && !strcmp(nu.port, port0);
             if (!same && with_body) { snprintf(err, cap, "a redirect that would take the request's body to another server refused"); return HTTP_FAILED; }
             headers = headers && same;
+            if (!same) x.ca = NULL;
             u = nu;
             continue;
         }
