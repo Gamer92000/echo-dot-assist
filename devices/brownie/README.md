@@ -132,6 +132,17 @@ that Echo was rooted that way.
 Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto a metal
 shield over the chips instead.
 
+> [!TIP]
+> **Community made 3D printable solderless options:**
+>
+> - Pogo pins: [Echo Dot 4th gen (B7W64E, "brownie") pogo pin holder](https://www.printables.com/model/1984156-echo-dot-4th-gen-b7w64e-brownie-pogo-pin-holder-so) (Printables), by [dosdroid](https://github.com/dosdroid)
+> - Pogo pins: [Echo Dot (4th Gen) Solderless Pogo Pin USB Adapter](https://makerworld.com/en/models/3855696-echo-dot-4th-gen-solderless-pogo-pin-usb-adapter) (MakerWorld), by [HuskerMinion](https://github.com/HuskerMinion)
+> - Dupont pins: [a print profile of that adapter](https://makerworld.com/en/models/3855696-echo-dot-4th-gen-solderless-pogo-pin-usb-adapter#profileId-4492930) (MakerWorld), by [djevrek](https://github.com/djevrek)
+>
+> Tape over `TM91` and leave the +5 V wire off with these too. Be careful: pressed-on contacts can lose contact and
+> break off the install midway. The boot loader still answers at the next power-on, so reseat the contacts and run the
+> command again. Keep the holder: without soldered wires it is your way back in.
+
 Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints, route the wires out under the foot,
 put the screws back in, stick the foot loosely back on, and plug the USB end into the PC.
 
