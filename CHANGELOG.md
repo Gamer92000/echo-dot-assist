@@ -2,10 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-27 — Uninstalling works from a fresh copy of the project
+## 2026-12-28 — The wake word said again keeps the request open
 
-- **`scripts/install-system.sh --uninstall` takes hassmic off a Dot from a folder where nothing was built yet**, say
-  after you cloned the project again. It stopped because `otatool` was missing there. It now takes the Echo's own.
+- **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
+  softly or from further away, the request could end a moment later, and what you said after it was lost. Now what you
+  say after it counts even if it is as soft: the Echo ends the request only after hearing you clearly again; until then
+  Home Assistant decides, as without the setting. This helps mostly with "Relaxed": the shorter pauses of "Normal" and
+  "Aggressive" are often over before a soft wake word is recognised, and the Echo then starts a new request, as before.
 
 ## 2026-12-28 — A timer that ends during a long answer is heard
 
@@ -41,6 +44,11 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 - **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
   minutes switched off a plugin that had nothing wrong with it. It now also starts again at once instead of a second later.
+
+## 2026-12-27 — Uninstalling works from a fresh copy of the project
+
+- **`scripts/install-system.sh --uninstall` takes hassmic off a Dot from a folder where nothing was built yet**, say
+  after you cloned the project again. It stopped because `otatool` was missing there. It now takes the Echo's own.
 
 ## 2026-12-27 — The guided setup runs in a folder with a space in its path
 

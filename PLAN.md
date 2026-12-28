@@ -1680,6 +1680,11 @@ Run in this order. Each step says what it proves.
       margin do not feed the gain either (`micgain` `talker_min_db`). Voiced frames peak ~5 dB over their rms, so others
       are left out from ~17/14/11 dB under; a command 6 dB quieter than its keyword still counts. Our own sounds stop the
       clock (`mic_gain.hold`). HA's VAD stays on: only ever sooner.
+      The wake word again while the request is open (#487, 2026-12-28; main.c `trigger`): the pause begins anew; where the
+      talker was not heard since that word began (said too softly, and so likely the command after it), the 300 ms of
+      talker too. `trigger` runs only once the word was detected (and its round is over), and a soft word does not stop
+      the pause: aggressive's 0.45 s is over before a word of ~0.6 s is, normal's 0.7 s nearly so; the run is THINKING
+      then, cancelled and begun anew as before. Not tried on an Echo.
       Ending: `VoiceAssistantAudio end=true` only (`proto->end`, `end_audio`): aioesphomeapi maps it to
       `handle_stop(False)` -> HA `_stop_pipeline` (audio queue closed, STT goes on); `VoiceAssistantRequest start=false`,
       which `stop()` also sends, is `handle_stop(True)` -> `_abort_pipeline` (task cancelled). Wyoming: none.
