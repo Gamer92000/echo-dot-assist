@@ -203,7 +203,7 @@ $(OUT)/ktree/.config: $(KCONFIG)
 	@mkdir -p $(OUT)/ktree
 	sed -i '/GCC_VERSION >= 40800 && GCC_VERSION < 40803/,/^#endif/d' $(KSRC)/arch/arm/kernel/asm-offsets.c
 	cp $< $@
-	$(KMAKE) -C $(KSRC) O=$(CURDIR)/$(OUT)/ktree olddefconfig modules_prepare
+	$(KMAKE) -C $(KSRC) O=$(CURDIR)/$(OUT)/ktree olddefconfig modules_prepare || { rm -f $@; exit 1; }   # else the next make takes it for done
 else
 # the fragment last: of two lines for one option, the later counts
 $(OUT)/ktree/.config: $(KFRAG)

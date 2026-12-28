@@ -8,7 +8,7 @@ ok_() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 . scripts/lib/setup.sh > /dev/null 2>&1
 fail() { printf '  ✗ %s\n' "$*"; }     # the library's; the count above is a variable
 DEVICE=cannoli DDIR=devices/cannoli; . $DDIR/device.conf
-FW=$Q/fw OUT=$Q LOG=$Q/log TTY= DRY= WINDOWS= USB_ONLY=1 UPDATE_REPO=some/repo PRESET= SSH_CONNECTION=
+FW=$Q/fw OUT=$Q DAEMON_USER=puffin LOG=$Q/log TTY= DRY= WINDOWS= USB_ONLY=1 UPDATE_REPO=some/repo PRESET= SSH_CONNECTION=
 . $DDIR/setup.sh
 FIREBREAK=$Q/firebreak UDEV_RULES=$Q/rules WIFI_WAIT=2 HOME=$Q
 sleep() { SECONDS=$((SECONDS + 1)); }; _tick() { :; }
@@ -24,6 +24,8 @@ adb() {
     *ro.product.device*) echo "$PROD";;
     *"/system/hassmic/VERSION"*) [ -f $Q/port ] && echo 2026.12.25.000000;;
     *cmdline*) [ -n "$RUNS" ] && printf '/system/hassmic/hassmic\0-P\0esphome\0';;
+    push*) cp "$2" $Q/pushed; ls -l "$2" | cut -c1-10 > $Q/mode;;
+    *"wifi/result"*) [ -s $Q/pushed ] && [ -n "$ANSWER" ] && echo "${OTHER_ID:-$(cut -d' ' -f2 $Q/pushed)} $ANSWER"; case "$ANSWER" in ok*) touch $Q/ip;; esac;;
     *ifconfig*) [ -f $Q/ip ] && echo "          inet addr:192.168.1.40  Bcast:192.168.1.255  Mask:255.255.255.0";;
     *"grep -o 'name: "*) echo "name: Echo Dot 5 aabbcc (node echo-dot-5-aabbcc)";;
     esac
@@ -37,10 +39,11 @@ curl() {
     *) local o; while [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done; cat $Q/served > "$o"; return ${CURL_EXIT:-0};;
     esac
 }
-todo() { echo "TODO $1"; }; need_sudo() { :; }; need_tools() { :; }
+todo() { echo "TODO $1"; }; need_sudo() { :; }; need_tools() { echo "TOOLS $*"; }
+menu() { printf -v "$1" '%s' "$PICK"; shift; printf 'MENU %s\n' "$@"; }
 prompt() { printf -v "$1" '%s' "$3"; }
 run() { : > $Q/calls; "$@" > $Q/out 2>&1; RC=$?; }
-reset() { PROD=cannoli; rm -rf $Q/port $Q/unlock.layer $Q/ip $Q/fw $Q/setup.env; STATE_ADB=device UIDN=0 RUNS=1 FB_PORT= FB_EXIT= CURL_EXIT=; }
+reset() { PROD=cannoli PICK=0 ANSWER= OTHER_ID=; rm -rf $Q/setup.build $Q/pushed $Q/port $Q/unlock.layer $Q/ip $Q/fw $Q/setup.env; STATE_ADB=device UIDN=0 RUNS=1 FB_PORT= FB_EXIT= CURL_EXIT=; }
 said() { grep -q -- "$1" $Q/out; }; called() { grep -q -- "$1" $Q/calls; }
 
 # --- a dry run walks every step, with nothing there and nothing asked of anything
@@ -110,13 +113,58 @@ reset; STATE_ADB=; run step_usb; said "TODO Open the Dot"; ok_ $? "usb: nothing 
 # --- the install: Wi-Fi first, then what needs an address
 fixed_ask() { echo "FIXED_ASK ip=$(echo_ip)"; }; fixed_set() { :; }
 reset; run step_install; [ $RC = 1 ] && said "no Echo Dot 5 with this port"; ok_ $? "install: no port: says so at once"
-reset; touch $Q/port; run step_install; [ $RC = 1 ] && said "from your phone" && ! said FIXED_ASK && [ ! -e $Q/setup.env ]
+reset; touch $Q/port; PICK=1; run step_install; [ $RC = 1 ] && said "from your phone" && ! said FIXED_ASK && [ ! -e $Q/setup.env ]
 ok_ $? "install: no Wi-Fi in time: fails before an address is asked for"
-reset; touch $Q/port; tell() { echo "TELL $1"; touch $Q/ip; }; run step_install
+reset; touch $Q/port; PICK=1; tell() { echo "TELL $1"; touch $Q/ip; }; run step_install
 [ $RC = 0 ] && said "from your phone" && said "FIXED_ASK ip=192.168.1.40"; ok_ $? "install: the fixed address is asked for once the Dot has a network"
 grep -q "SAT_IP=192.168.1.40" $Q/setup.env && grep -q "Echo.*Dot.*5.*aabbcc" $Q/setup.env; ok_ $? "install: name and address kept for the last screen"
 reset; touch $Q/port $Q/ip; run step_install; [ $RC = 0 ] && ! said "from your phone"; ok_ $? "install: on the Wi-Fi already: nothing asked of the phone"
 reset; touch $Q/port $Q/ip; RUNS=; run step_install; [ $RC = 1 ] && said "end of its log"; ok_ $? "install: no satellite: fails with its log"
+
+# --- the Wi-Fi typed here: the settings page's request to root.  secrets/ is the person's: the test has its own folder
+top=$PWD; mkdir -p $Q/repo/secrets; cd $Q/repo; tell() { echo "TELL $1"; }
+wifi_conf() { WIFI_NEW=$NEW; printf '%s\n%s\n' "$SSID" "$PASS" > secrets/wifi.conf; }
+wifi() { reset; touch $Q/port; SSID="It's IEEE" PASS="hunter22-x" NEW=1; }
+wifi; ANSWER="ok 00 192.168.1.40 1"; : > $LOG; run step_install
+[ $RC = 0 ] && said "FIXED_ASK ip=192.168.1.40" && ! said "TELL Put the Dot"; ok_ $? "Wi-Fi here: joined, then the fixed address"
+hex=$(printf %s "$SSID" | od -An -tx1 | tr -d ' \n')
+psk=$(python3 -c 'import hashlib; print(hashlib.pbkdf2_hmac("sha1", b"hunter22-x", b"It\x27s IEEE", 4096, 32).hex())')
+grep -qxE "join [1-9][0-9]* $hex $psk" $Q/pushed && ! grep -q $'\r' $Q/pushed && [ "$(cat $Q/mode)" = "-rw-------" ]; ok_ $? "Wi-Fi here: the request as wifi.sh takes it, readable by nobody else"
+called "chown puffin .*wifi-request.new && chmod 600 .* && mv .*wifi-request.new .*wifi-request" && ! grep -q "$psk\|hunter22" $Q/calls $LOG $Q/out && [ -z "$(ls -A $Q | grep wifi-request)" ]
+ok_ $? "Wi-Fi here: whole when root sees it; no password or PSK in the log, a command or left on the PC"
+wifi; ANSWER="failed 00 wrongkey"; run step_install; [ $RC = 1 ] && said "password was not accepted" && [ ! -e secrets/wifi.conf ] && ! said FIXED_ASK; ok_ $? "Wi-Fi here: a wrong password: said, what was typed forgotten"
+wifi; NEW=; ANSWER="failed 00 notfound"; run step_install; [ $RC = 1 ] && [ -e secrets/wifi.conf ] && said "came from secrets/wifi.conf"; ok_ $? "Wi-Fi here: a wifi.conf of one's own stays, and is named"
+wifi; PASS=short; run step_install; [ $RC = 1 ] && said "8 to 63" && [ ! -e $Q/pushed ]; ok_ $? "Wi-Fi here: a password too short: nothing sent"
+wifi; run step_install; [ $RC = 1 ] && said "gave up" && [ ! -e secrets/wifi.conf ]; ok_ $? "Wi-Fi here: no answer: gives up, what was typed forgotten"
+wifi; OTHER_ID=4294967295 ANSWER="ok 00 192.168.1.40 1"; run step_install; [ $RC = 1 ] && said "gave up"; ok_ $? "Wi-Fi here: another request's answer is not taken for this one's"
+wifi; PASS=; ANSWER="ok 00 192.168.1.40 1"; ask() { return 1; }; run step_install; [ $RC = 1 ] && [ ! -e $Q/pushed ]; ok_ $? "Wi-Fi here: no password and not an open network: nothing sent"
+wifi; PASS=; ANSWER="ok 00 192.168.1.40 1"; ask() { return 0; }; run step_install; [ $RC = 0 ] && grep -qxE "join [0-9]+ $hex -" $Q/pushed; ok_ $? "Wi-Fi here: an open network"
+
+
+# --- a layer of one's own
+reset; PICK=1; run step_tools; [ "$(cat $Q/setup.build)" = source ] && [ "$BUILD_MODE" = source ] && [ "${LAYER##*/}" = hassmic-cannoli-mine.zip ] && said "TOOLS .* make cc unzip bc xz flex bison"; ok_ $? "own build: asked, kept for the next run"
+run step_tools; ! said MENU && [ "$BUILD_MODE" = source ]; ok_ $? "own build: not asked again"
+( WINDOWS=1; . "$top/devices/cannoli/setup.sh"; [ "$BUILD_MODE" = prebuilt ] ); ok_ $? "own build: never on Windows, whatever was kept"
+mkdir -p $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin scripts; printf '#!/bin/sh\n' > $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang; chmod +x $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+kernel_tools() { :; }
+cat > scripts/port-bundle.sh << 'E'
+#!/bin/sh
+echo "build $DEVICE stubs=$STUBS prebuilt=$PREBUILT" >> $Q/calls; echo bundle > $Q/hassmic.bundle; exit ${MAKE_EXIT:-0}
+E
+chmod +x scripts/port-bundle.sh
+echo 'import os, sys; open(sys.argv[3], "w").write("mine"); print(os.environ["KEY_WORDS"])' > scripts/overlay.py
+export KEY_WORDS="the owner's, secrets/update.pub: it signed this bundle"
+python3 "$top/scripts/otatool.py" keygen secrets/update.key $Q/right.pub; echo old > $Q/unlock.layer; run step_layer
+[ ! -e $Q/unlock.layer ]; ok_ $? "own build: a new layer ends the stopped unlock's claim to the old one"
+[ $RC = 0 ] && called "build cannoli stubs=1 prebuilt=0" && [ "$(cat $LAYER)" = mine ] && ! called curl; ok_ $? "own build: built here without the firmware, packed, nothing fetched"
+cmp -s secrets/update.pub $Q/right.pub; ok_ $? "own build: the public half of a key kept without it"
+rm -f $LAYER; KEY_WORDS="the release key's public half"; run step_layer; [ $RC = 1 ] && [ -z "$(ls $FW)" ]; ok_ $? "own build: a layer that would refuse one's own updates is not kept"
+export MAKE_EXIT=2; run step_layer; [ $RC = 1 ] && [ ! -e $LAYER ]; ok_ $? "own build: a build that failed fails the step"; unset MAKE_EXIT
+OUT=$Q/none; run done_screen "${NOTES[@]}"; said "secrets/update.key" && said "DEVICE=cannoli STUBS=1 scripts/ota-push.sh"; ok_ $? "own build: the last screen names the key and how to update"
+OUT=$Q; reset; touch $Q/port; run step_tools; [ "$BUILD_MODE" = prebuilt ] && [ -z "$UPDATE_KEY_HERE" ]; ok_ $? "--restart: the last Dot's choice is gone, with the port there too"
+layer_from source; reset; run step_tools; [ "$BUILD_MODE" = prebuilt ] && [ -z "$UPDATE_KEY_HERE" ] && [ "${LAYER##*/}" = hassmic-cannoli-overlay.zip ]; ok_ $? "--restart: asked anew, the release's by default"
+cd "$top"
+
 OUT=$Q/none; run done_screen; ! said "secrets/update.key" && ( unset UPDATE_KEY_HERE; done_screen ) | grep -q "secrets/update.key"
 ok_ $? "last screen: no update key to back up here, the other models' as before"
 [ "$BUILD_MODE" = prebuilt ] && [ -z "$ROOTED_SKIP" ]; ok_ $? "no build counted on, no shortcut for a rooted Dot"

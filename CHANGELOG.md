@@ -20,10 +20,11 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 ## 2026-12-25 — Echo Dot 5: a guided setup
 
-- **`scripts/setup.sh cannoli` now guides you through installing an Echo Dot 5.** It installs gamer-firebreak, downloads
-  what goes onto the Dot, shows where to solder, runs gamer-firebreak, and waits while you put the Dot on your Wi-Fi from
-  your phone. It has not run on a real Echo Dot 5 yet: read the model's page first, and tell us how it went. Installing
-  by hand works as before.
+- **`scripts/setup.sh cannoli` now guides you through installing an Echo Dot 5.** It installs gamer-firebreak, shows
+  where to solder, runs gamer-firebreak, and takes your settings. You choose whether the newest release goes onto the Dot
+  or a build of your own, and whether you type the Wi-Fi on the PC or give it from your phone. It has
+  not run on a real Echo Dot 5 yet: read the model's page first, and tell us how it went. Installing by hand works as
+  before.
 
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 

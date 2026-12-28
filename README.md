@@ -113,7 +113,7 @@ by side to copy settings and wake words between them, the log. A press of the ac
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
   USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
   about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
-  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only gamer-firebreak's cache, under 1 GB
+  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs under 1 GB too, for gamer-firebreak's cache
   ([its page](devices/cannoli/README.md#what-you-need)); an Echo 4 as much, and about 3 GB more for the gigabyte
   images gamer-firebreak keeps in its cache and for its backup of the Echo's slot A
   ([its page](devices/laser/README.md#what-you-need)). On a live USB stick

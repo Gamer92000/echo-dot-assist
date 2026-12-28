@@ -52,10 +52,10 @@ Amazon's stock one and bakes the layer in, as the OS builder used to bake the po
 ## The guided setup
 
 `scripts/setup.sh cannoli`, on Linux, goes through this page with you: it installs gamer-firebreak and
-its USB rules, downloads the layer, shows the wiring, runs gamer-firebreak (which asks its own questions,
-as [below](#3-unlock-and-install)), then waits while you put the Dot on your Wi-Fi from your phone and
-takes your settings. It can be stopped and run again at any point, and `--dry-run` shows the steps
-without doing any. **It has not run on a real Dot yet**: read this page first, and
+its USB rules, takes the newest release's layer or builds one from your checkout, shows the wiring, runs
+gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)), then puts the Dot on
+your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped and run
+again at any point, and `--dry-run` shows the steps without doing any. **It has not run on a real Dot yet**: read this page first, and
 [report](https://github.com/Gamer92000/echo-dot-assist/issues) what it did.
 
 ## What you need
@@ -233,7 +233,8 @@ script on the computer it runs on. Take a layer from a release you trust, as you
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over
 USB, no updates, and `/system/hassmic` holding the port. Put the Dot on your Wi-Fi
-[from your phone](../../docs/wiki/Setting-up-from-a-phone.md), then add it in Home Assistant.
+[from your phone](../../docs/wiki/Setting-up-from-a-phone.md) (the guided setup has done that by now),
+then add it in Home Assistant.
 
 [Updates](../../README.md#updating) arrive over Wi-Fi: pick a channel on the settings page and
 Home Assistant offers what that channel has, signed with the release key. A pushed update has to
@@ -241,12 +242,12 @@ verify against `update.pub` ([above](#how-the-layer-works)): with the released l
 that is the project's key, so pushing your own builds needs a layer of your own.
 
 ```sh
-DEVICE=cannoli scripts/ota-push.sh <echo-ip>
+DEVICE=cannoli STUBS=1 scripts/ota-push.sh <echo-ip>
 ```
 
 The DEVICE matters; the default is another model. On a commit GitHub has built, nothing compiles;
-on your own unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as any
-build here. Volume Up at power-on enters the recovery in slot B.
+on your own unpublished commits, or with the NDK in `toolchain/`, it builds locally: `STUBS=1` spares
+that build the unpacked firmware. Volume Up at power-on enters the recovery in slot B.
 
 ## Going back to stock
 

@@ -8,16 +8,16 @@
 # port's layer into the image it writes.  So this script does not use unlock_thread/root_thread/step_flash: it installs
 # gamer-firebreak, hands it the layer, and runs it with `live` (it asks its own questions and waits out its own power
 # cycles; nothing here repeats or answers them).  There is no separate network/deploy step either: the port is in the
-# image, and locks the Dot down from its first boot, so the last step waits for it, for the Wi-Fi given from a phone,
-# and takes the usual settings.
+# image, and locks the Dot down from its first boot, so the last step waits for it, puts it on the Wi-Fi (typed here or
+# given from a phone), and takes the usual settings.  The layer is the newest release's or built here, as asked.
 #
 # UNTESTED=1: this guided form has not run on a real Dot yet (the route it wraps has: README.md "Read this first").
 
 UNTESTED=1
 FIREBREAK=../gamer-firebreak
 FIREBREAK_URL=https://github.com/Gamer92000/gamer-firebreak
-LAYER_NAME=hassmic-cannoli-overlay.zip
-LAYER=$FW/$LAYER_NAME
+NDK=toolchain/android-ndk-r21e
+NDK_URL=https://dl.google.com/android/repository/android-ndk-r21e-linux-x86_64.zip
 UNLOCK_LAYER=$OUT/unlock.layer         # the SHA-256 of the layer an unlock was started with, until it is through
 UDEV_RULES=/etc/udev/rules.d/73-cannoli.rules
 WIFI_WAIT=900                        # seconds for the Wi-Fi from a phone: the app, a mistyped password, once more
@@ -33,15 +33,27 @@ install|Wait for the satellite, Wi-Fi, settings
 # No shortcut for a rooted Dot (scripts/setup.sh would mark the unlock done): rooted says nothing about the port here,
 # plain gamer-firebreak roots without a layer.  Each step asks port_there instead.
 ROOTED_SKIP=
-UPDATE_KEY_HERE=                     # the released layer takes the project's updates: no key of this PC's to back up
 NOTES=(
     "Keep the USB wires soldered: they are the way back in if the Dot ever stops starting ($DDIR/README.md)."
     "Going back to stock, and what the layer may do: $DDIR/README.md \"Going back to stock\", \"How the layer works\"."
-    "Updates: pick a channel on the settings page. Builds of your own need a layer of your own ($DDIR/README.md \"How the layer works\")."
 )
 
-# Nothing is compiled here: without a choice the runner and space_ahead count on a build, and on the NDK's 5 GB
-build_mode_set prebuilt
+# layer_from prebuilt|source: the newest release's layer, or one built here from this checkout; and what the last screen
+# says of updates.  The release's takes the project's updates only; one of your own also what secrets/update.key signs,
+# the key done_screen says to back up.  Two files, so that neither passes for the other.
+layer_from() {
+    build_mode_set $1
+    if [ $1 = source ]; then
+        LAYER_NAME=hassmic-cannoli-mine.zip UPDATE_KEY_HERE=1
+        NOTES[2]="Updates: git pull, then DEVICE=cannoli STUBS=1 scripts/ota-push.sh <echo-ip>; or pick a channel on the settings page."
+    else
+        LAYER_NAME=hassmic-cannoli-overlay.zip UPDATE_KEY_HERE=
+        NOTES[2]="Updates: pick a channel on the settings page. Pushing builds of your own needs a layer of your own ($DDIR/README.md \"How the layer works\")."
+    fi
+    LAYER=$FW/$LAYER_NAME
+}
+# the choice of the tools step, kept as the other models' (build_mode); on Windows nothing can be built
+if [ -z "$WINDOWS" ] && [ "$(cat $OUT/setup.build 2> /dev/null)" = source ]; then layer_from source; else layer_from prebuilt; fi
 # uv's own installer puts it there; a terminal opened before that, or a rerun past the tools step, does not have it on PATH
 command -v uv > /dev/null || [ ! -x "$HOME/.local/bin/uv" ] || export PATH="$HOME/.local/bin:$PATH"
 
@@ -57,10 +69,19 @@ unlock_elsewhere() {
 echo_ip() { ashell ifconfig $WLAN 2> /dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'; }
 
 step_tools() {
-    _have adb && _have curl || need_tools adb curl || return 1
+    local m
+    [ -f $OUT/setup.build ] || layer_from prebuilt          # --restart took the last Dot's choice away
+    _have adb && _have curl && _have python3 || need_tools adb curl python3 || return 1
     port_there && { ok "the port is on the Dot already: nothing else needed"; return 0; }
     [ -z "$WINDOWS" ] || { unlock_elsewhere; return 1; }
-    need_tools adb curl fastboot python3 git sha256sum || return 1
+    if [ ! -f $OUT/setup.build ]; then
+        info "What goes onto the Dot: a release of this project, or what is in this folder."
+        menu m "Use the newest release (recommended): nothing to compile" "Build it here (Android NDK, 1 GB, and a compiler)"
+        [ "$m" = 0 ] && m=prebuilt || m=source
+        layer_from $m
+        [ -n "$DRY" ] || echo $m > $OUT/setup.build
+    fi
+    need_tools adb curl fastboot python3 git sha256sum $([ "$BUILD_MODE" = prebuilt ] || echo make cc unzip bc xz flex bison) || return 1    # flex, bison: kernel 5.4's kconfig
     if command -v uv > /dev/null; then ok "uv"; else
         info "uv runs gamer-firebreak (in a Python environment of its own)."
         ask "Install uv (astral.sh's installer, into ~/.local/bin)?" || return 1
@@ -98,12 +119,44 @@ step_firebreak() {
     return 1
 }
 
+# A layer of this checkout, changes included: built against the stubs (no firmware to download; the same bytes as against
+# the firmware's libraries), signed with secrets/update.key, whose public half the layer then carries.
+layer_build() {
+    if [ -x $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang ]; then ok "Android NDK r21e"; else
+        [ -n "$DRY" ] || mkdir -p toolchain
+        need_space $NDK_MB "The Android NDK" || return 1
+        TASK_NOTE="du -h toolchain/ndk.zip | cut -f1" task "Downloading Android NDK r21e (1 GB)" curl -fsSL -o toolchain/ndk.zip $NDK_URL &&
+            task "Unpacking the NDK" unzip -q -o toolchain/ndk.zip -d toolchain && rm -f toolchain/ndk.zip || return 1
+    fi
+    kernel_tools || return 1
+    # a key from before without its public half, which port-bundle.sh wants: the secret key's last 32 bytes (otatool.py)
+    if [ -z "$DRY" ] && [ -f secrets/update.key ] && [ ! -f secrets/update.pub ]; then
+        [ "$(wc -c < secrets/update.key)" -eq 64 ] || { fail "secrets/update.key is not an update key (64 bytes)"; return 1; }
+        tail -c 32 secrets/update.key > secrets/update.pub || return 1
+    fi
+    task "Building" env DEVICE=$DEVICE STUBS=1 PREBUILT=0 scripts/port-bundle.sh || return 1
+    task "Packing the layer" layer_pack
+}
+# overlay.py falls back to the release's key where the pair does not fit: this Dot would refuse what is pushed later
+layer_pack() {
+    local o
+    o=$(python3 scripts/overlay.py pack $OUT/hassmic.bundle $LAYER.part) || return 1
+    echo "$o"
+    case $o in *"it signed this bundle"*) mv $LAYER.part $LAYER; return;; esac
+    echo "secrets/update.pub does not belong to secrets/update.key"
+    rm -f $LAYER.part; return 1
+}
+
 # This port's layer from the newest release, betas included (README.md "The layer"), checked against the SHA-256 GitHub
 # lists for it and only then given its name: a download that broke off is never taken for the layer, and one kept from
 # an earlier Dot is replaced once a release has a newer one.
 step_layer() {
     local found url sum
     port_there && { ok "not needed: the port is on the Dot already"; return 0; }
+    if [ "$BUILD_MODE" = source ]; then
+        [ -n "$DRY" ] || { rm -f $UNLOCK_LAYER; mkdir -p $FW; }
+        layer_build; return
+    fi
     if [ -n "$DRY" ]; then task "Downloading $LAYER_NAME (7 MB)" curl -fsSL -o $LAYER "<the newest release's, $UPDATE_REPO>"; return 0; fi
     rm -f $UNLOCK_LAYER; mkdir -p $FW
     found=$(curl -fsS --max-time 20 "https://api.github.com/repos/$UPDATE_REPO/releases?per_page=1" 2>> "$LOG" | python3 -c '
@@ -168,11 +221,73 @@ step_unlock() {
     return 1
 }
 
+# The Wi-Fi typed on this PC.  The satellite runs by now, so not with wifi-join.sh, which would work beside main.sh's
+# netwatch: the same request to root as the settings page's (wifi.c, wifi.sh join), which saves nothing until the Dot is
+# on the network with an address and its router answers, and says how far it got.  The password leaves the PC only as its
+# PSK, over USB, in a file: never on a command line or in the setup's log.
+wifi_look() {
+    WIFI_R=$(ashell cat /data/local/hassmic/wifi/result 2> /dev/null)
+    case "$WIFI_R" in "$1 ok "*|"$1 failed "*) return 0;; *) return 1;; esac
+}
+# whole under its own name: root takes the request the moment it is there
+wifi_hand() { adb push "$1" $2.new && adb shell "chown $DAEMON_USER $2.new && chmod 600 $2.new && mv $2.new $2"; }
+wifi_pc() {
+    local id=$(( RANDOM * 32768 + RANDOM + 1 )) f=$OUT/.wifi-request.$$ on=/data/local/hassmic/state/wifi-request why r
+    [ ! -f secrets/wifi.conf ] || info "Using the name and password kept in secrets/wifi.conf."
+    wifi_conf
+    if [ -z "$DRY" ]; then
+        [ -n "$(sed -n 2p secrets/wifi.conf | tr -d '\r')" ] || ask "No password: is it an open network?" n || { wifi_forget; return 1; }
+        why=$( ( umask 077; python3 - $id secrets/wifi.conf $f << 'PY'
+import hashlib, sys
+with open(sys.argv[2], "rb") as c:
+    ssid, pw = [l.rstrip(b"\r") for l in (c.read() + b"\n\n").split(b"\n")[:2]]
+if not 1 <= len(ssid) <= 32: sys.exit("a Wi-Fi name has 1 to 32 bytes")
+if not pw: psk = "-"
+elif len(pw) == 64 and all(b in b"0123456789abcdefABCDEF" for b in pw): psk = pw.decode().lower()
+elif not 8 <= len(pw) <= 63 or any(b < 0x20 or b > 0x7e for b in pw):
+    sys.exit("a Wi-Fi password has 8 to 63 characters of an English keyboard")
+else: psk = hashlib.pbkdf2_hmac("sha1", pw, ssid, 4096, 32).hex()
+with open(sys.argv[3], "w", newline="\n") as o: o.write(f"join {sys.argv[1]} {ssid.hex()} {psk}\n")
+PY
+        ) 2>&1 ) || { rm -f $f; fail "$why"; wifi_forget; return 1; }
+        [ -z "$WINDOWS" ] || f=$(cygpath -m "$f")
+    fi
+    task "Handing the Wi-Fi to the Dot" wifi_hand "$f" $on; r=$?
+    rm -f "$f"
+    [ $r = 0 ] || { [ -n "$DRY" ] || adb shell rm -f $on.new; wifi_forget; return 1; }
+    WIFI_R=
+    waitfor "Joining the Wi-Fi|The Dot answered" "wifi_look $id" "" 60 180 || { wifi_forget; return 1; }
+    [ -n "$DRY" ] && return 0
+    set -- $WIFI_R
+    [ "$2" = ok ] && { ok "The Dot is on your Wi-Fi"; return 0; }
+    case $4 in
+    notfound) fail "The Dot could not find that network: out of reach, or the name is not exactly right (capitals count).";;
+    noassoc) fail "The network did not let the Dot in: a router that takes only WPA3, or only devices it knows, refuses it.";;
+    wrongkey) fail "The password was not accepted: almost always a typing mistake.";;
+    noaddress) fail "The Dot got onto the network, but no address from it (DHCP).";;
+    nogateway) fail "The Dot got an address, but the router did not answer.";;
+    *) fail "The Dot could not join the network ($4).";;
+    esac
+    wifi_forget
+    return 1
+}
+# what was just typed goes, or it would be tried again forever; a wifi.conf of the person's own stays (network_wifi)
+wifi_forget() {
+    if [ -n "$WIFI_NEW" ]; then rm -f secrets/wifi.conf; else info "These details came from secrets/wifi.conf: correct or delete it to type them anew."; fi
+}
+wifi_phone() {
+    tell "Put the Dot on your Wi-Fi, from your phone" \
+        "In the Home Assistant app: Settings → Devices & services → Add device. Pick the Echo, then your Wi-Fi," \
+        "and type its password. The Echo offers this once it has been without a network for 20 seconds." \
+        "${DIM}Not listed? Bluetooth on, and the phone next to the Echo. More: the wiki, \"Setting up from a phone\".$N"
+    waitfor "Waiting for the Dot to join your Wi-Fi|The Dot is on your Wi-Fi" '[ -n "$(echo_ip)" ]' "" 60 $WIFI_WAIT
+}
+
 # This mirrors install_satellite (scripts/lib/setup.sh) without scripts/install-system.sh, which INSTALL=cannoli-ubi
-# refuses, and with the Wi-Fi, which the other models have joined by then: the Dot is new to Home Assistant and offers
-# setup over Bluetooth.  Everything that needs its address (a fixed one, the last screen) comes after that.
+# refuses, and with the Wi-Fi, which the other models have joined by then.  Everything that needs its
+# address (a fixed one, the last screen) comes after that.
 step_install() {
-    local name ip tok
+    local name ip tok w
     if [ -z "$PRESET" ]; then
         prompt PRESET "Settings to start with: a file exported on another Echo's settings page (Enter for none)" ""
         PRESET=${PRESET/#\~/$HOME}
@@ -191,11 +306,10 @@ step_install() {
         task "Checking it stays up" stays_up ||
         { [ -n "$DRY" ] || { info "end of its log:"; ashell tail -8 /data/local/hassmic/boot.log | sed 's/^/    /'; }; return 1; }
     if [ -n "$DRY" ] || [ -z "$(echo_ip)" ]; then
-        tell "Put the Dot on your Wi-Fi, from your phone" \
-            "In the Home Assistant app: Settings → Devices & services → Add device. Pick the Echo, then your Wi-Fi," \
-            "and type its password. The Echo offers this once it has been without a network for 20 seconds." \
-            "${DIM}Not listed? Bluetooth on, and the phone next to the Echo. More: the wiki, \"Setting up from a phone\".$N"
-        waitfor "Waiting for the Dot to join your Wi-Fi|The Dot is on your Wi-Fi" '[ -n "$(echo_ip)" ]' "" 60 $WIFI_WAIT || return 1
+        info "The Dot is not on your Wi-Fi yet."
+        menu w "Type the Wi-Fi's name and password here" "Give it from your phone (Home Assistant app, Bluetooth)"
+        # not there: "try again" asks anew, with the other way beside it
+        if [ "$w" = 0 ]; then wifi_pc; else wifi_phone; fi || return 1
     fi
     fixed_ask
     if [ -n "$PRESET" ]; then

@@ -5816,7 +5816,9 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
 
 - [ ] **A guided setup (PR #431, 2026-12-25).**  `devices/cannoli/setup.sh`: gamer-firebreak's checkout and udev rules, the
       newest release's layer (held to the SHA-256 GitHub lists), the wiring, `firebreak unlock --overlay` on the person's own
-      terminal, then the satellite, the Wi-Fi from a phone, preset and fixed address.  No `ROOTED_SKIP`: root alone does not
+      terminal, then the satellite, the Wi-Fi, preset and fixed address.  Asked: the release's layer or one built here
+      (`port-bundle.sh` with `STUBS=1`, `overlay.py pack`, the owner's key in it); the Wi-Fi typed on the PC (root's
+      `wifi.sh join` by the settings page's request, over adb) or from a phone.  No `ROOTED_SKIP`: root alone does not
       say the port is there (`port_there`: the model and `/system/hassmic/VERSION`), and a Dot rooted without the layer goes through
       gamer-firebreak again.  Checked with stand-ins only (`make unit-setup_cannoli`).  Not yet: any run on a Dot.
 
