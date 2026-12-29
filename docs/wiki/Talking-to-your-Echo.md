@@ -24,7 +24,8 @@ wake words themselves (which one, which engine, which language) are on [Wake wor
 3. **Home Assistant decides when you have finished**: when it hears a pause. The ring shows that the Echo is
    thinking.
 4. **The reply plays** as soon as its first words are ready: the Echo does not wait for the whole reply to be
-   spoken by text-to-speech first.
+   spoken by text-to-speech first. To interrupt, say the wake word and go straight on with your next request.
+   The Echo stops the reply and listens.
 
 A few things the Echo does on the way, so you know what you see and hear:
 

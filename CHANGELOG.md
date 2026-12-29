@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-29 — Interrupting a reply
+
+- **Say the wake word while the Echo answers and it keeps listening for your next request.** With ESPHome the
+  microphone could close again before you had a chance to speak. The same could happen after the action button cut a
+  reply, or when Home Assistant asked you a question back, also with the wake word detected in Home Assistant.
+
 ## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
 
 - **Alexa timer and Alexa alarm** are available again under Voice → Timers on Echo Shows where the alarms app
