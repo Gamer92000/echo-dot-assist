@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
+
+- **Alexa timer and Alexa alarm** are available again under Voice → Timers on Echo Shows where the alarms app
+  shortened the filenames of the two tones. No sound upload is needed.
+
 ## 2026-12-29 — A reply that failed at first is fetched again
 
 - **A streamed reply that fails to load while Home Assistant still works on the answer is no longer lost.** If that
