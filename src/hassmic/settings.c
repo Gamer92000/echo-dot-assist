@@ -35,6 +35,7 @@
 #include "logread.h"
 #include "clock.h"
 #include "wakeclip.h"
+#include <pthread.h>
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -521,24 +522,44 @@ static int present(enum id i)
 
 float settings_duck_gain(void) { return powf(10.0f, -(float)duck_db / 20.0f); }
 
-static int ids[NSET], nids = -1;
-static void index_table(void)
+/* The settings this Echo has, in display order: looked up once, and again as root's backlight helper, which starts beside
+ * hassmic, brings the colour's readback or takes it away.  Asked by any thread, with core_lock or without (settings_on in
+ * align_ahead, live_names_check, ...), so each asker gets a copy of a finished list: filled in place, a setting that is
+ * on could read as off, or as not there, while another thread filled it.  index_mu is held for the copies only:
+ * present() takes other modules' locks and may open a library. */
+struct index { int n, colour, ids[NSET]; };             /* n 0: not looked yet (some settings every Echo has) */
+static pthread_mutex_t index_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct index known;                              /* under index_mu */
+
+static int index_known(struct index *x, int colour)     /* index_mu held */
 {
-    /* Root's backlight helper starts beside hassmic: a service discovered after the first page read still appears. */
-    static int colour_present = -1;
-    int colour = present(SCR_COLOUR);
-    if (nids < 0 || colour != colour_present) {
-        colour_present = colour; nids = 0;
-        for (int i = 0; i < NSET; i++) if (i == SCR_COLOUR ? colour : present(i)) ids[nids++] = i;
-    }
+    if (!known.n || known.colour != colour) return 0;
+    *x = known;
+    return 1;
 }
-int settings_count(void) { index_table(); return nids; }
-/* settings_count takes a snapshot: root may remove its readback while web.c iterates that count under core_lock. */
-const struct setting *settings_at(int i) { if (nids < 0) index_table(); return i >= 0 && i < nids ? &table[ids[i]] : NULL; }
+
+static void index_get(struct index *x)
+{
+    int colour = present(SCR_COLOUR);
+    pthread_mutex_lock(&index_mu);
+    int have = index_known(x, colour);
+    pthread_mutex_unlock(&index_mu);
+    if (have) return;
+    struct index new = { 0, colour, { 0 } };
+    for (int i = 0; i < NSET; i++) if (i == SCR_COLOUR ? colour : present(i)) new.ids[new.n++] = i;
+    pthread_mutex_lock(&index_mu);
+    if (!index_known(x, colour)) *x = known = new;      /* two looked at once: the first one's list stands for both */
+    pthread_mutex_unlock(&index_mu);
+}
+
+/* settings_at goes through the list settings_count last took: the colour may come or go while web.c walks it */
+static struct index walked;                             /* under core_lock */
+int settings_count(void) { index_get(&walked); return walked.n; }
+const struct setting *settings_at(int i) { return i >= 0 && i < walked.n ? &table[walked.ids[i]] : NULL; }
 const struct setting *settings_find(const char *name)
 {
-    index_table();
-    for (int i = 0; i < nids; i++) if (!strcmp(table[ids[i]].name, name)) return &table[ids[i]];
+    struct index x; index_get(&x);
+    for (int i = 0; i < x.n; i++) if (!strcmp(table[x.ids[i]].name, name)) return &table[x.ids[i]];
     return NULL;
 }
 
@@ -1100,21 +1121,21 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
 size_t settings_text(char *out, size_t cap, int export_only)
 {
     size_t n = 0; char v[48];
-    index_table();
+    struct index x; index_get(&x);
     /* an export: the two plugin switches first, in the order settings_apply_text applies them (rank), then the table's
      * (the wake word engine its first row) */
-    for (int pass = 0; pass < (export_only ? 2 : 1); pass++) for (int i = 0; i < nids && n < cap; i++) {
-        const struct setting *s = &table[ids[i]];
-        if (export_only && (ids[i] == PLUGINS || ids[i] == COMMUNITY) != !pass) continue;
+    for (int pass = 0; pass < (export_only ? 2 : 1); pass++) for (int i = 0; i < x.n && n < cap; i++) {
+        const struct setting *s = &table[x.ids[i]];
+        if (export_only && (x.ids[i] == PLUGINS || x.ids[i] == COMMUNITY) != !pass) continue;
         if (export_only && !s->export_) continue;
         /* a level fixes it (auto off): with auto on, the level is only what the room made it */
-        if (export_only && ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
-        if (export_only && ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
+        if (export_only && x.ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
+        if (export_only && x.ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         else format(s, v, sizeof v);
         n += (size_t)snprintf(out + n, cap - n, "%s=%s\n", s->name, v);
         /* the switch's server right after it: not a row of the table (a name, not a value of a kind), exported with it
          * (sntp.c; empty: the default) */
-        if (ids[i] == NTP_ON && n < cap) { char sv[260]; sntp_server_get(sv, sizeof sv); n += (size_t)snprintf(out + n, cap - n, SNTP_SERVER_KEY "=%s\n", sv); }
+        if (x.ids[i] == NTP_ON && n < cap) { char sv[260]; sntp_server_get(sv, sizeof sv); n += (size_t)snprintf(out + n, cap - n, SNTP_SERVER_KEY "=%s\n", sv); }
     }
     return n < cap ? n : cap;
 }

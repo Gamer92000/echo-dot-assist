@@ -1,6 +1,7 @@
 /* The satellite's settings by name: one table for Home Assistant's entities, the web page (web.c) and exports.
  * Settings kept here persist in state/config ("name=value" lines); the others (arbitration, Sendspin, equalizer) stay
- * where their module keeps them and are only reached through this table.  All functions: core_lock held. */
+ * where their module keeps them and are only reached through this table.  All functions: core_lock held,
+ * but for settings_find and settings_on, which any thread may ask. */
 #ifndef SETTINGS_H
 #define SETTINGS_H
 #include <stddef.h>
@@ -45,9 +46,9 @@ long settings_log_left(void);
 void settings_log_early(void);                  /* main(): the log's switches before the first lines */
 
 /* The table: settings this Echo has (no Wi-Fi motion setting without the module, ...), in display order */
-int  settings_count(void);
-const struct setting *settings_at(int i);
-const struct setting *settings_find(const char *name);
+int  settings_count(void);                              /* core_lock held from here through the settings_at that go with it */
+const struct setting *settings_at(int i);               /* of the list settings_count last took */
+const struct setting *settings_find(const char *name);  /* any thread */
 int  settings_min(const struct setting *s);                     /* S_INT: s->min, or below 0 where the speaker gain goes down */
 int  settings_max(const struct setting *s);                     /* S_INT: s->max, or less where this Echo has less */
 int  settings_get(const struct setting *s);                     /* S_CHOICE: the index */

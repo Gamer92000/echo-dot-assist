@@ -524,7 +524,7 @@ export HASSMIC_LOG_TOPICS = all
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack settings_index spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
@@ -684,6 +684,12 @@ unit-ultrasound:
 unit-ambtemp:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/ambtemp_test.c src/hassmic/ambtemp.c -lpthread -lm -ldl -o build/ambtemp_test && build/ambtemp_test
+# the settings' list from several threads: the PC's hassmic with the test's main() in place of its own
+build/settings_index_test: tests/unit/settings_index_test.c $(call host_obj,$(HASSMIC) $(HOST_PC)) build/libmbedtls-host.a
+	cc -O2 -Wall -Wextra $(DEFS) -Dmain=hassmic_main -Isrc/include -Isdk -Isrc/hassmic $(MBEDTLS_INC) -c src/hassmic/main.c -o build/settings_index_main.o
+	cc -O2 -Wall -Wextra $< build/settings_index_main.o $(filter-out %/main.o,$(filter %.o,$^)) -o $@ build/libmbedtls-host.a -lpthread -lm -ldl -lopus -lz
+unit-settings_index: build/settings_index_test
+	build/settings_index_test
 unit-jack:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/jack_test.c src/hassmic/jack.c -lpthread -o build/jack_test && build/jack_test

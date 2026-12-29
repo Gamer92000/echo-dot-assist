@@ -8350,3 +8350,13 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `tts_expected` set).
 - [ ] A reply fails, a new wake word opens a run, then the old run's `TTS_END` comes: the old reply plays into the new run
       (on the PC; whether Home Assistant still sends it then is not known).
+
+## The settings' list read while it is made (2026-12-29)
+
+Found in the review of PR #488. `settings.c` kept the list of the settings this Echo has in one array, filled in place
+at the first look and again whenever the Show's adaptive colour came or went (athena only; the other models:
+the first look alone). `align_ahead` (the capture thread), `live_names_check`, `core_plugin_event` and `sync_judge` ask
+it without `core_lock`: a setting that is on could read as off meanwhile, and `state_json`'s walk could meet a row that
+was gone, a NULL it did not expect. Never seen on an Echo. Now every asker gets a copy of a finished list.
+`make unit-settings_index` on a PC, four threads and the colour coming and going 1000 times: the old code missed a
+setting that is there at 4-7 % of the looks, the new one at none.
