@@ -102,6 +102,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "audio/flac"); self.end_headers()
             try:
                 self.wfile.write(head); self.wfile.flush()
+                if "stall" in self.path:                # a reply whose second half waits, as /stall.wav's rest
+                    self.wfile.write(b"".join(frames[:12])); self.wfile.flush()
+                    if not stall_go.is_set(): stall_go.wait(30)
+                    self.wfile.write(b"".join(frames[12:])); return
                 for f in frames: self.wfile.write(f); self.wfile.flush(); time.sleep(dt)
             except OSError: pass
             return

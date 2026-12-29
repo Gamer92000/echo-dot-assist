@@ -1608,7 +1608,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
  * and loads it by seeking back, which a socket cannot do anyway; and a STREAMINFO of more than two channels ends the
  * stream there (dr_flac would size its buffers for eight), as anything else we would not play. */
 struct flac_src {
-    int fd; const unsigned char *head; size_t have, used; long long pos;
+    struct media_job *job; int fd; const unsigned char *head; size_t have, used; long long pos;
     long long next, ch_at; unsigned char hdr[4]; int refused, seektable;   /* next: the next block header's place */
 };
 static int flac_look(struct flac_src *f, unsigned char *b, long long at)    /* one byte at stream offset at; 0: refused */
@@ -1623,7 +1623,7 @@ static int flac_look(struct flac_src *f, unsigned char *b, long long at)    /* o
     if (at == f->next + 3) {
         long long len = (long long)f->hdr[1] << 16 | f->hdr[2] << 8 | f->hdr[3];
         if ((f->hdr[0] & 0x7F) == 0) f->ch_at = f->next + 4 + 12;
-        if (f->seektable) { fprintf(stderr, "media: FLAC's seek table (%lld bytes) passed over\n", len); f->seektable = 0; }
+        if (f->seektable) { LOGT(LOG_REQUESTS, "media: FLAC's seek table (%lld bytes) passed over\n", len); f->seektable = 0; }
         f->next = f->hdr[0] & 0x80 ? 1LL << 62 : f->next + 4 + len;   /* (after the last one: frames, no header) */
     }
     return 1;
@@ -1633,7 +1633,9 @@ static size_t flac_read(void *u, void *out, size_t n)
     struct flac_src *f = u; size_t got = 0;
     if (f->refused) return 0;
     while (got < n && f->used < f->have) ((unsigned char *)out)[got++] = f->head[f->used++];
-    while (got < n) { ssize_t r = read(f->fd, (unsigned char *)out + got, n - got); if (r <= 0) break; got += (size_t)r; }
+    /* body_read: a signal is no end, and a stall past the read limit marks the job failed, so a streamed reply is
+     * fetched again at TTS_END */
+    while (got < n) { ssize_t r = body_read(f->job, f->fd, (unsigned char *)out + got, n - got); if (r <= 0) break; got += (size_t)r; }
     for (size_t i = 0; i < got; i++)
         if (!flac_look(f, (unsigned char *)out + i, f->pos + (long long)i)) { f->refused = 1; return 0; }
     f->pos += (long long)got;
@@ -1651,13 +1653,13 @@ static drflac_bool32 flac_tell(void *u, drflac_int64 *at) { *at = ((struct flac_
 
 static int play_flac(struct media_job *job, int fd, const unsigned char *head, size_t have)
 {
-    struct flac_src src = { fd, head, have, 0, 0, 4, -1, { 0 }, 0, 0 };
+    struct flac_src src = { job, fd, head, have, 0, 0, 4, -1, { 0 }, 0, 0 };
     drflac *f = drflac_open(flac_read, flac_seek, flac_tell, &src, NULL);
     if (!f) { if (!src.refused) fprintf(stderr, "media: not a FLAC stream it can read\n"); return -1; }
     unsigned rate = f->sampleRate, ch = f->channels; int began = 0;
     if (ch < 1 || ch > 2 || !rate) fprintf(stderr, "media: unsupported FLAC (%u Hz, %u ch)\n", rate, ch);
     else if (tts_begin(job, rate, ch) == 0) {
-        fprintf(stderr, "media: FLAC %u Hz x%u, %u bit\n", rate, ch, f->bitsPerSample);
+        LOGT(LOG_REQUESTS, "media: FLAC %u Hz x%u, %u bit\n", rate, ch, f->bitsPerSample);
         began = 1;
         drflac_int16 pcm[4096 * 2];
         for (drflac_uint64 n; !core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0; )

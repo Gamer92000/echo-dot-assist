@@ -381,6 +381,18 @@ async def main(e):
                   f"stream cut by the read limit ({server}) fetched again whole at TTS_END: {got} bytes, then {total}, "
                   f"fetches={fetches[path]}, finished={finished}")
 
+    # The same in FLAC (12 of its 24 frames, then nothing): the read limit is a failure there too, not the stream's end
+    stall_go.clear()
+    before, _ = await stream(http + "/stall.flac")
+    check(await until(lambda: finished == [True], 20), "stalled FLAC stream finished before TTS_END")
+    got = os.path.getsize(play) - before; stall_go.set()
+    tts_end(http + "/stall.flac"); await sync(cli)
+    await until(lambda: len(finished) == 2, 20)
+    total = os.path.getsize(play) - before
+    check(0 < got <= 12 * 8192 and fetches["/stall.flac"] == 2 and total == got + 192000 and finished == [True, True],
+          f"FLAC stream cut by the read limit fetched again whole at TTS_END: {got} bytes, then {total}, "
+          f"fetches={fetches['/stall.flac']}, finished={finished}")
+
     # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
     # played() clears tts_expected.  For the empty WAV the reply's own played() does
     for how, path, media in (("busy", "/stream.wav", 288000), ("404", "/missing.wav?once", 48000), ("empty", "/empty.wav?once", 0)):
