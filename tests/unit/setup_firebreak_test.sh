@@ -16,6 +16,7 @@ sleep() { SECONDS=$((SECONDS + 1)); }; _tick() { :; }
 
 # --- the stand-ins: the Dot is what these say
 UIDN=0 PORT= IP= STATE_ADB=device RUNS=1 NOISE=$(echo noise | sha256sum | cut -c1-64) FIREBREAK_BACKUPS=$Q/backups
+adb_60() { adb "$@"; }; USB_SLEEP=$Q/none
 link_read() { echo x >> $Q/reads; [ -n "$BREAKS" ] && [ $(wc -l < $Q/reads) -ge $BREAKS ] && { echo short; return; }; echo "$READS"; }
 usb_serial() { [ -n "$STATE_ADB" ] && export ANDROID_SERIAL=dot; }
 adb() {
@@ -126,6 +127,12 @@ twrp; mkdir -p $FIREBREAK_BACKUPS/$DEVICE-a $FIREBREAK_BACKUPS/$DEVICE-b $FIREBR
 for x in $DEVICE-a $DEVICE-b other-c; do echo $x > $FIREBREAK_BACKUPS/$x/system_a.bin; done; FB_EXIT=3; run step_unlock; cp $Q/out $Q/out1; run step_unlock
 grep -q "moved to" $Q/out1 && ! said "moved to" && [ ! -e $FIREBREAK_BACKUPS/$DEVICE-a ] && [ "$(cat $FIREBREAK_BACKUPS/$DEVICE-a.incomplete-*/system_a.bin)" = $DEVICE-a ] && [ -e $FIREBREAK_BACKUPS/$DEVICE-b/system_a.bin ] && [ -e $FIREBREAK_BACKUPS/other-c/system_a.bin ]
 ok_ $? "unlock: a backup that broke off is moved aside once, whole; finished ones and other models' stay"
+# USB autosuspend: asked where it is on, before gamer-firebreak runs; a no goes on
+awake() { twrp; STATE_ADB=; FB_EXIT=3; USB_SLEEP=$Q/sleep; echo $1 > $USB_SLEEP; }
+awake 2; ask() { return 0; }; run step_unlock; [ "$(grep -n "sudo sh -c echo -1 > $USB_SLEEP" $Q/calls | cut -d: -f1)" -lt "$(grep -n "uv run" $Q/calls | cut -d: -f1)" ]; ok_ $? "unlock: USB autosuspend turned off first"
+awake 2; run step_unlock; ! called "sudo sh" && called "uv run"; ok_ $? "unlock: autosuspend left on when not wanted, and gone on"
+awake -1; ask() { echo ASKED; }; run step_unlock; ! said ASKED; ok_ $? "unlock: autosuspend off already: not asked"
+USB_SLEEP=$Q/none
 unset -f ask; BREAKS=
 for w in 1000/device /device; do reset; UIDN=${w%/*}; touch $Q/port; port_there; [ $? != 0 ]; ok_ $? "port_there: no without root (id '$UIDN')"; done
 reset; touch $Q/port; STATE_ADB=recovery; ! port_there; ok_ $? "port_there: no in TWRP"

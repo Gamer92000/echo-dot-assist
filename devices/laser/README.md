@@ -110,7 +110,8 @@ stand-ins. Read [the section above](#read-this-first) before you start it. Where
 - *The USB link does not hold*: short commands pass over poor wires, `unlock --check` too, and the gigabyte images break
   off. Once TWRP is up, on a second try or after a stop, the setup reads 256 MB back from the Echo's RAM and compares
   them. Another USB port of the PC, shorter wires, D+ and D− twisted and a soldered ground are what to change. A link
-  that fails only now and then can pass this and still break off later.
+  that fails only now and then can pass this and still break off later. The setup also offers to turn off USB autosuspend
+  on the PC until it restarts: say yes.
 - *A backup broke off*: gamer-firebreak does not go on over half a backup. The setup moves it aside, to
   `~/.local/share/firebreak-backups/laser-<serial>.incomplete-<time>`, and the next try makes a new one. It can take up
   to 1 GB: delete it when you like.

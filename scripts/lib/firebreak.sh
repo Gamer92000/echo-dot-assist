@@ -200,6 +200,7 @@ step_check() {
     [ -z "$DRY" ] && { adb_is recovery || adb_is device; } && is_dot && { ok "the $SHORT is on adb: the wires work"; return 0; }
     info "One power cycle, when gamer-firebreak asks for it: the $SHORT answers for about a second after power-on."
     [ -z "$CHECK_NOTE" ] || info "$CHECK_NOTE"
+    usb_awake
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL       # a phone's (step_unlock)
     live "Trying the wires (gamer-firebreak; follow its own prompts)" \
         in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --check && return 0
@@ -208,18 +209,32 @@ step_check() {
     return 1
 }
 
+# Linux may put a USB device to sleep after two idle seconds, and the first run on an Echo 4 (2026-12-29) went with that
+# turned off by hand, after it had dropped adb on other Echos of the same PC.  Offered, not needed: off until the PC
+# restarts, for what is plugged in from now on, which the Echo is at each of its power cycles.
+USB_SLEEP=/sys/module/usbcore/parameters/autosuspend
+usb_awake() {
+    [ -z "$DRY" ] && [ -f "$USB_SLEEP" ] && [ "$(cat "$USB_SLEEP")" != -1 ] || return 0
+    ask "Keep this PC from putting USB devices to sleep, until it restarts? It can drop the $SHORT in the middle of a write." || return 0
+    need_sudo "to turn off USB autosuspend" &&
+        task "Turning off USB autosuspend" sudo sh -c "echo -1 > $USB_SLEEP" || warn "USB autosuspend stays on: going on without."
+    return 0
+}
+
 # The wires under load, with TWRP up: LINK_ROUNDS times 16 MB of noise made in the Echo's RAM, read back and compared.
 # `unlock --check` moves too little to tell: on an Echo 4 (2026-12-29) it passed, as did short adb commands, 25 of 25,
 # while longer reads broke off anywhere from 22 KB to 959 MB ("Protocol error" in adb's log, error -71 in the kernel's).
 # A link that only fails now and then can still pass.  Nothing is written but /tmp, which is RAM in TWRP.
 LINK_ROUNDS=16
+# with an end to it: over a link that breaks adb may never come back
+adb_60() { timeout 60 adb "$@"; }
 link_read() { timeout 20 adb exec-out cat /tmp/hassmic-link 2>> "$LOG" | sha256sum | cut -c1-64; }
 link_holds() {
     local i sum r=0
-    sum=$(ashell 'head -c 16777216 /dev/urandom > /tmp/hassmic-link && sha256sum /tmp/hassmic-link' 2>> "$LOG" | cut -c1-64)
+    sum=$(adb_60 shell 'head -c 16777216 /dev/urandom > /tmp/hassmic-link && sha256sum /tmp/hassmic-link' 2>> "$LOG" | cut -c1-64)
     [ ${#sum} = 64 ] || return 1
     for ((i = 0; i < LINK_ROUNDS; i++)); do [ "$(link_read)" = "$sum" ] || { r=1; break; }; done
-    adb shell rm -f /tmp/hassmic-link > /dev/null 2>&1
+    adb_60 shell rm -f /tmp/hassmic-link > /dev/null 2>&1
     return $r
 }
 link_advice() {
@@ -252,7 +267,7 @@ unlock_why() {
     if ! task "Testing the USB link" link_holds; then link_advice; return; fi
     [ -n "$STOCK_BOOT" ] || return
     read -r build size sum part <<< "$STOCK_BOOT"
-    held=$(ashell "head -c $size $part | sha256sum" 2> /dev/null | cut -c1-64)
+    held=$(adb_60 shell "head -c $size $part | sha256sum" 2> /dev/null | cut -c1-64)
     [ ${#held} = 64 ] && [ "$held" != "$sum" ] || return
     warn "Slot A does not hold Fire OS $build's boot image, the only one gamer-firebreak roots here."
     info "Put stock $build on both slots (TWRP goes, the $SHORT's data stays), and keep the $SHORT off the Wi-Fi:"
@@ -276,6 +291,7 @@ step_unlock() {
             sha256sum < $LAYER | cut -c1-64 > $UNLOCK_LAYER
         fi
         backup_aside || return 1
+        usb_awake
         # TWRP is up already (a run that stopped): the link can be tried before a gigabyte goes over it
         if adb_is recovery && is_dot && ! task "Testing the USB link" link_holds; then
             link_advice

@@ -10,7 +10,8 @@ What changed for people using the Echo, newest first. Details and measurements a
   It has run on one Echo 4 so far, with some help by hand; [its page](devices/laser/README.md#the-guided-setup) says what.
 - **When the unlock of an Echo 4, Echo Dot 5 or Echo Dot 4 stops, the setup looks for the reason**: it tests the USB wires
   with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
-  A backup that broke off no longer blocks the next try; it is moved aside.
+  A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
+  devices to sleep during the install.
 
 ## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
 

@@ -7721,7 +7721,8 @@ them), and no Wi-Fi motion.
       stick, adb reconnected, a wifi.conf there from before.
       From that run (stand-ins only, not on an Echo): `link_holds` (256 MB read back) with TWRP up before the unlock and
       after a stop, `unlock_why` in place of `UNLOCK_HINT` (it blamed another build for the broken link), `backup_aside`.
-      Not yet: a run through without help, those three on an Echo, a layer built here, a voice request on that unit.
+      Added after it: `usb_awake` (offers USB autosuspend off, by hand in that run), and an end to every adb call of the link
+      test.  Not yet: a run through without help, any of these on an Echo, a layer built here, a voice request on that unit.
       Better in gamer-firebreak itself: a backup read in pieces, and one that broke off started over.
 
 ## Thread and Zigbee — 2026-11-27
