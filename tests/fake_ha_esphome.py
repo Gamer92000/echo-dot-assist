@@ -450,6 +450,11 @@ async def main(e):
     t0 = time.monotonic()
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/ch6.flac", 15, "flac")
     check(not res.success and time.monotonic() - t0 < 1.5 and "media: FLAC of 6 channels: not played" in e.log(), f"FLAC of six channels refused at its header ({time.monotonic() - t0:.1f} s)")
+    # a FLAC that ends inside a metadata block: dr_flac opens it all the same, and it counted as played
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/cut.flac", 15, "flac")
+    check(not res.success and os.path.getsize(play) == before and "media: no FLAC audio found" in e.log(),
+          f"FLAC cut inside its seek table reported as not played: success={res.success}")
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.mp3", 15, "x")
     got = os.path.getsize(play) - before

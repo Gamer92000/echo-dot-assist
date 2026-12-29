@@ -1661,13 +1661,16 @@ static int play_flac(struct media_job *job, int fd, const unsigned char *head, s
     drflac *f = drflac_open(flac_read, flac_seek, flac_tell, &src, NULL);
     if (!f) { if (!src.refused) fprintf(stderr, "media: not a FLAC stream it can read\n"); return -1; }
     unsigned rate = f->sampleRate, ch = f->channels; int began = 0;
+    drflac_int16 pcm[4096 * 2]; drflac_uint64 n;
     if (ch < 1 || ch > 2 || !rate) fprintf(stderr, "media: unsupported FLAC (%u Hz, %u ch)\n", rate, ch);
-    else if (tts_begin(job, rate, ch) == 0) {
+    /* begun with its first samples, as an MP3: a stream that ends inside a metadata block opens all the same (dr_flac
+     * takes that block for the last one), and was reported as played */
+    else if (!(n = drflac_read_pcm_frames_s16(f, 4096, pcm))) fprintf(stderr, "media: no FLAC audio found\n");
+    else if (!core_tts_flushing() && tts_begin(job, rate, ch) == 0) {
         LOGT(LOG_REQUESTS, "media: FLAC %u Hz x%u, %u bit\n", rate, ch, f->bitsPerSample);
         began = 1;
-        drflac_int16 pcm[4096 * 2];
-        for (drflac_uint64 n; !core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0; )
-            feed(job, pcm, (size_t)n * ch * 2);
+        do feed(job, pcm, (size_t)n * ch * 2);
+        while (!core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0);
     }
     drflac_close(f);
     return began ? 0 : -1;

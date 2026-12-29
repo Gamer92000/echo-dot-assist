@@ -99,9 +99,11 @@ class Handler(BaseHTTPRequestHandler):
             head, frames, dt = flac_frames(tone(48000, 2.0), channels=6 if "ch6" in self.path else 1,
                                            seektable=10000 if "tagged" in self.path else 0)
             if "tagged" in self.path: head = id3() + head
+            if "cut" in self.path: head = flac_frames(tone(48000, 0.1), seektable=10000)[0][:5000]
             self.send_response(200); self.send_header("Content-Type", "audio/flac"); self.end_headers()
             try:
                 self.wfile.write(head); self.wfile.flush()
+                if "cut" in self.path: return           # the head alone, cut inside its seek table (below)
                 if "stall" in self.path:                # a reply whose second half waits, as /stall.wav's rest
                     self.wfile.write(b"".join(frames[:12])); self.wfile.flush()
                     if not stall_go.is_set(): stall_go.wait(30)

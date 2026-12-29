@@ -8310,4 +8310,5 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] Voice Alarms' own streams (hass_alarm's `stream_builtin` and `stream_ffmpeg`, 15 s each, paced and ramped, sent
       from the PC) on that Dot, listened to: both fine, the compressed one too.
 - [ ] On an Echo: an announcement through Home Assistant and a streamed reply in FLAC not tried.
-- [ ] A FLAC that ends inside its metadata is reported as played, with nothing heard (dr_flac opens it all the same).
+- [x] A FLAC that ends inside its metadata was reported as played, with nothing heard (dr_flac opens it all the same):
+      playback begins with the first samples now, none is a failure (`fake_ha_esphome.py`, cut inside its seek table).
