@@ -1729,14 +1729,17 @@ static void *media_thread(void *arg)
         return NULL;
     }
     if (media_cur == job) media_cur = NULL;
-    /* A failed or empty fetch can still be tried again at TTS_END once played() clears tts_expected.
+    /* A failed or empty fetch can still be tried again at TTS_END once tts_expected is cleared: by played(), below for
+     * a job whose audio never began (it has no played()).
      * A stop (flush) during the wait for data counts as a stop even if the read then times out */
     if (job->reply && (job->failed || !job->fed) && !core_tts_flushing()) tts_streamed = 0;
     if (job->announce) {
         if (job->start_conversation && ok) core_restart_after();
         if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     }
-    if (!began) { media_playing = 0; send_mp_state(); core_pipeline_finish(); atomic_store(&media_busy, 0); }
+    /* tts_expected before the pipeline's end, which may start the next run.  Left set, a reply that failed ahead of its
+     * audio (no answer, a 404, an MP3 stalled before its first frame) was lost: TTS_END took it for one still coming */
+    if (!began) { media_playing = 0; tts_expected = 0; send_mp_state(); core_pipeline_finish(); atomic_store(&media_busy, 0); }
     pthread_mutex_unlock(&core_lock);
     if (began) core_tts_end();          /* played() below finishes the job once the audio is out */
     free(job);
@@ -2069,8 +2072,8 @@ static void cancel(void)
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
      * Home Assistant: cut its socket, and let go of it here, or the job would hold media_busy until it notices and
      * refuse the next run's reply (the gap is enough when that comes at once: seen in CI).
-     * The reply's job only: tts_expected outlives a reply that never played (its fetch failed, or it was refused as
-     * busy) until the next run starts, and an announcement or media let go of here, its audio begun, would have no
+     * The reply's job only: tts_expected outlives a reply that was refused as busy or stopped before its audio
+     * (media_stop_early) until the next run starts, and an announcement or media let go of here, its audio begun, would have no
      * Q_STOP and so no VoiceAssistantAnnounceFinished: Home Assistant's announce call would wait its 5 minutes.  No
      * path reaches that today (every cancel() during an announcement follows a start_run(), which clears
      * tts_expected); kept from it whatever comes (issue #383) */
@@ -2157,7 +2160,13 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (!tts_expected && !tts_streamed && tts_url[0]) {
             tts_expected = 1; core_mic_off();
             /* Busy: leave it to TTS_END if the other media has finished by then */
-            if (media_start("", tts_url, 1, 0, 1, 0) == 0) tts_streamed = type == EV_INTENT_PROGRESS;
+            if (media_start("", tts_url, 1, 0, 1, 0) == 0) {
+                tts_streamed = type == EV_INTENT_PROGRESS;
+                /* the second fetch of a reply whose first failed: that one ended the pipeline.  Idle, a wake word or the
+                 * button would start a run beside the fetch (main.c trigger) and the reply play into it; thinking, they
+                 * cancel it.  A fetch that fails again ends in idle (media_thread) */
+                if (core_local_wake && core_state() == IDLE) core_set_state(THINKING);
+            }
         }
         break;
     case EV_RUN_END:

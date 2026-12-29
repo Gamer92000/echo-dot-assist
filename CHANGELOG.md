@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-29 — A reply that failed at first is fetched again
+
+- **A streamed reply that fails to load while Home Assistant still works on the answer is no longer lost.** If that
+  happened before any of it played, the Echo stayed silent. It now asks for the reply again once the answer is complete.
+- **The wake word and the action button also cancel a reply that is being fetched a second time.** Before, it could start
+  playing into your next request.
+
 ## 2026-12-29 — Announcements in FLAC
 
 - **Home Assistant's announcements in FLAC play** (they were refused: only WAV and MP3 did), as Voice PE plays them.

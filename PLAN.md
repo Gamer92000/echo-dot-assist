@@ -8313,5 +8313,15 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] A FLAC that ends inside its metadata was reported as played, with nothing heard (dr_flac opens it all the same):
       an end by the time it is open is a failure now (`fake_ha_esphome.py`, cut inside its seek table).  Playback still
       begins at the header, not at the first samples: a reply stalled between the two was lost, as an MP3's is.
-- [ ] A streamed reply in MP3 that stalls past the read limit before its first audio (FLAC: inside its metadata) is not fetched again at `TTS_END`
-      (`tts_expected` stays set for a job that never began), and "stop" misses it while it waits.  Not new.
+- [x] A streamed reply whose fetch failed before its audio began (no answer, a 404, an MP3 stalled ahead of its first
+      frame, a FLAC inside its metadata) was not fetched again at `TTS_END`: `tts_expected` stayed set for a job that
+      never began.  `media_thread` clears it (`fake_ha_esphome.py`, `/headstall.mp3` and a 404 with nothing played since).
+      "<wake word>, stop" during such a wait plays nothing: the wake word cancels the fetch (tested; Pryon reports
+      "stop" only behind the wake word, so the PC's bare SIGHUP there is no case of an Echo's).  In the second fetch it
+      did not: the failed one had left the Echo idle, so the wake word opened a run beside it and the old reply played
+      into that.  `EV_TTS_END` puts it back to THINKING (local wake word only; `-w remote` not tried).
+- [ ] The same where `TTS_END` came before the fetch failed: nothing asks again, whatever the format.
+- [ ] A reply refused as busy is lost if the media it waited for is stopped before its audio (`media_stop_early` leaves
+      `tts_expected` set).
+- [ ] A reply fails, a new wake word opens a run, then the old run's `TTS_END` comes: the old reply plays into the new run
+      (on the PC; whether Home Assistant still sends it then is not known).

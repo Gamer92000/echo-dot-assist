@@ -125,7 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             late_asked.set(); self.wfile.flush(); time.sleep(3)
         try:
             if "stall" in self.path and not stall_go.is_set():    # a slow tool call after the first words: the rest waits
-                cut = len(body) - 24000; self.wfile.write(body[:cut]); self.wfile.flush(); stall_go.wait(30); body = body[cut:]
+                cut = 20 if "head" in self.path else len(body) - 24000      # (head: no whole frame, no whole header)
+                self.wfile.write(body[:cut]); self.wfile.flush(); stall_go.wait(30); body = body[cut:]
             self.wfile.write(body)
         except OSError: pass                            # the Echo hung up
         finally:

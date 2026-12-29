@@ -400,6 +400,36 @@ async def main(e):
               f"{path}: FLAC stream cut by the read limit (the rest {'late' if late else 'never'}) fetched again whole at TTS_END: {got} bytes, "
               f"then {total}, fetches={fetches[path]}, limits={limits() - n}, finished={finished}")
 
+    # A fetch that ends before any audio, and nothing else played since: TTS_END fetches the reply again.  It was taken
+    # for one still being fetched, and never heard: an MP3 (begun at its first frame) stalled ahead of it, a 404
+    for path, sizes in (("/headstall.mp3", (44000, 52000)), ("/missing.wav?once&alone", (48000, 48000))):
+        stall_go.clear()
+        before, _ = await stream(http + path)
+        check(await until(lambda: finished == [False], 10), f"{path}: reported as not played")
+        got = os.path.getsize(play) - before; stall_go.set()
+        tts_end(http + path); await until(lambda: len(finished) == 2, 5)
+        total = os.path.getsize(play) - before
+        check(got == 0 and sizes[0] <= total <= sizes[1] and fetches[path] == 2 and finished == [False, True],
+              f"{path}: failed before its audio, fetched again at TTS_END: {got} bytes, then {total}, fetches={fetches[path]}, finished={finished}")
+
+    # "<wake word>, stop" while such a reply's audio is awaited, in the first fetch and in the one at TTS_END (the failed one
+    # had left the Echo idle: the wake word opened a run beside it, and the old reply played into that): cancelled
+    for path, n in (("/headstall.mp3", 1), ("/missing.mp3?once&headstall", 2)):
+        stall_go.clear()
+        before, _ = await stream(http + path)
+        if n == 2:
+            check(await until(lambda: finished == [False], 5), "first fetch failed")
+            tts_end(http + path)
+        check(await until(lambda: fetches[path] == n, 5), f"MP3 reply being fetched ({n})"); await sync(cli)
+        stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+        proc.send_signal(signal.SIGHUP); await until(lambda: len(stopped) == 2, 5)
+        stall_go.set()
+        if n == 1: tts_end(http + path)
+        await sync(cli); await asyncio.sleep(0.5); await settled(play)
+        check(os.path.getsize(play) == before and fetches[path] == n and len(stopped) == 2,
+              f'"<wake word>, stop" while an MP3 reply is awaited (fetch {n}): {os.path.getsize(play) - before} bytes played, stops {stopped}')
+        started.clear(); finished.clear()
+
     # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
     # played() clears tts_expected.  For the empty WAV the reply's own played() does
     for how, path, media in (("busy", "/stream.wav", 288000), ("404", "/missing.wav?once", 48000), ("empty", "/empty.wav?once", 0)):
