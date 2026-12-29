@@ -113,7 +113,8 @@ static void *run(void *arg)
         }
         h[n] = 0;
         log_private("media: %.900s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
-                http_cert_refused(err) ? " (check the host name and certificate authority in System)" : "");
+                !http_cert_refused(err) ? "" : r.media_local ? " (this address is always checked: \"Home Assistant media\" on the settings page)"
+                : " (the settings page's \"Check HTTPS certificates\" off accepts it; a CA of your own: \"Home Assistant media\" there)");
     }
     set_state(x, -1);
     if (rc == HTTP_OK) {                 /* take https_open's byte only after the whole body went through */

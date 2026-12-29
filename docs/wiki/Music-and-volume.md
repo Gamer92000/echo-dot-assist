@@ -258,22 +258,23 @@ itself.
 
 **If you run your own certificate authority (CA):** keep **Check HTTPS certificates** on.
 
-1. In a browser you approved with this Echo's own button, go to **System › Home Assistant media › Import**.
+1. Go to **System › Home Assistant media › Import**.
    Choose one **public CA certificate** in PEM format. Keep the private key on the machine that signs certificates.
-   A server certificate, a bundle or a CA with an unsupported critical extension such as Name Constraints is refused.
+   The page refuses a server's certificate, a file with several certificates, a CA that has expired or whose key is
+   too weak, and a CA limited by Name Constraints, which the Echo cannot check.
 2. Give the exact HTTPS address used for media, including the port if it differs from 443, for example
    `https://media.example:8443`. Leave off the path. Compare the SHA-256 fingerprint with your CA's before confirming.
 3. Play an announcement. If it stays silent, check the name on the server certificate and the Echo's clock.
    **Replace** and **Remove** apply to new requests. An invalid import leaves the previous setting in place.
 
-For a media request starting at this address the Echo always checks the server against this CA alone. A redirect to
-another origin switches to the system authorities for the rest of the request. Redirects to plain HTTP are refused.
-Updates, plugins and Music Assistant keep their existing trust settings. The CA stays on this Echo, outside settings
-exports. If its saved file becomes unreadable, replace or remove it to resume HTTPS media playback.
+What comes from this address the Echo always checks against your CA, and against nothing else. If the server sends the
+Echo on to another address, that one is checked against the authorities the Echo came with, and a plain `http://` one
+is refused. Updates, plugins and Music Assistant do not use your CA. It stays on this Echo and is not in the settings
+file.
 
-**System › This Echo › Check HTTPS certificates**, on by default. Outside the local CA rule, switching it off accepts any certificate, so a
+**System › This Echo › Check HTTPS certificates**, on by default. Switched off, the Echo takes any certificate, so a
 self-signed one works too, but then anyone on your network could pass the Echo audio of their own in place of Home
-Assistant's. The same setting covers a Music Assistant given as `https://` or `wss://` on an
+Assistant's. Only the address you gave a CA for is still checked. The same setting covers a Music Assistant given as `https://` or `wss://` on an
 [Echo Show](Echo-Show.md). Plain `http://` addresses are not affected.
 
 ## When something goes wrong
@@ -305,8 +306,12 @@ The Echo fetches each of them itself, from the address Home Assistant or Music A
 ### Replies stay silent with Home Assistant on HTTPS
 
 The log says `the certificate of <name> does not check out`. The certificate is self-signed or does not name the
-address Home Assistant gives out, or the Echo's clock is wrong. See
+address Home Assistant gives out, or the Echo's clock is wrong. If your own certificate authority signed it, import that
+CA; if you did, its certificate may have expired, or the address may not be the one you gave. See
 [Home Assistant on HTTPS](#home-assistant-on-https).
+
+If the log says `Cannot read the media CA`, nothing plays over HTTPS until you replace or remove it under
+**System › Home Assistant media**.
 
 ### A reply plays twice, or starts over
 

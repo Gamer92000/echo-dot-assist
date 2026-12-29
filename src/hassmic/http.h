@@ -37,6 +37,7 @@ struct http {
     void *arg;
     /* out */
     int status;                         /* the final response's (0 if none came) */
+    int media_local;                    /* 1: it began at MEDIA_CA's address, so certificates were checked whatever VERIFY said */
 };
 
 enum { HTTP_OK = 0, HTTP_FAILED = -1, HTTP_ENDED = -2, HTTP_CANCELLED = -3 };

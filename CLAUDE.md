@@ -1818,6 +1818,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   Both wait `media_wait_s()` for data, 15 s (`HASSMIC_MEDIA_WAIT` for tests).  Setting `https_verify` (default on; off takes any
   certificate).  HA with `ssl_certificate` hands out its external URL only (`get_url`: prefer external, no IP), so
   that name must resolve and be reachable from the LAN.  `HASSMIC_CA_FILE` for tests.
+  A CA of the owner's for one media origin (`media_ca.c`, `state/media_ca`: host, port, PEM; issue #490; System page
+  "Home Assistant media", `/api/media-ca`, `/check` = preview; not exported): read per transfer, `struct http`
+  `media_ca`; a URL that starts there is checked against it alone, `https_verify` off or not, no redirect to HTTP,
+  the system's CAs once it left that origin; unreadable = no HTTPS media.  `tls_ca_parse` refuses Name Constraints,
+  critical or not; `tls_ca_unusable` (expired, weak key) only at import.
 - **Light ring** (`ring.c`, `ring.h`, issue #26): HA's light "Light ring" and the listening ring turned towards the
   talker over other animations.  ledcontroller loads animations only at its start from `/system/etc/led-resources`
   and plays only names in a layer config (each `layer_config*.json` is a compositor of its own, so ours go into

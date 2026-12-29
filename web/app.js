@@ -1636,6 +1636,7 @@ const FINDABLE = [
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
   ['Debug access', 'system', 'debug', 'adb root shell'],
+  ['Home Assistant media CA', 'system', 'media-ca', 'https tls certificate authority ca local root self-signed pem import'],
   ['Where software comes from', 'system', 'sources', 'sources update server forgejo gitea github mirror fork plugin index url signing key signature check'],
   ['Note', 'system', 'note', 'description location room label where which echo'],
   ['Restart', 'system', 'restart', 'reboot'],
@@ -4133,10 +4134,13 @@ function mediaCaRow() {
   file.onchange = () => change(async () => {
     const f = file.files[0]; if (!f) return;
     if (f.size > 16384) throw new Error('Choose a single PEM file under 16 KiB.');
-    const pem = (await f.text()).trim();
-    // The settings page can be plain HTTP. Never send a key or a bundle, even for the preview.
-    if (!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END CERTIFICATE-----$/.test(pem))
-      throw new Error('Choose one public CA certificate in PEM format, without a private key.');
+    // The page is plain HTTP: a private key never leaves the browser, not even for the preview. Of the rest only the
+    // certificate is sent, without the text that openssl and easy-rsa put before it.
+    const text = await f.text(), begins = text.match(/-----BEGIN [^-]*-----/g) || [];
+    if (begins.some((b) => /PRIVATE KEY/.test(b))) throw new Error('This file has a private key in it. Choose the CA\'s public certificate alone.');
+    if (begins.filter((b) => /CERTIFICATE/.test(b)).length > 1) throw new Error('This file has more than one certificate in it. Choose the CA\'s alone.');
+    const pem = (text.match(/-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END CERTIFICATE-----/) || [])[0];
+    if (!pem) throw new Error('Choose a CA certificate in PEM format (it begins with -----BEGIN CERTIFICATE-----).');
     const address = await ask({ title: 'Home Assistant media', input: { label: 'HTTPS address including the port', value: origin || 'https://', max: 270 },
       check: (v) => {
         try { if (/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d+)?\/?$/i.test(v) && new URL(v).port !== '0') return null; } catch (e) { /* invalid URL */ }
@@ -4157,7 +4161,7 @@ function mediaCaRow() {
     status.textContent = errText(e); remove.disabled = false;
   }).finally(() => { pick.disabled = false; });
   return infoRow('Home Assistant media CA', 'One HTTPS address for replies, announcements and playback',
-    'Use a browser approved with this Echo’s own button. The Echo always checks this address against the imported authority. Keep Check HTTPS certificates on for other servers. This CA stays on this Echo and is left out of settings exports.',
+    'For a Home Assistant whose certificate your own authority (CA) signed. The Echo always checks this address against the imported authority. Keep Check HTTPS certificates on for other servers. This CA stays on this Echo and is left out of settings exports.',
     [pick, remove, file], h('div', { class: 'row-x' }, status));
 }
 

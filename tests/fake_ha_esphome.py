@@ -9,10 +9,10 @@ from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, Me
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, stall_go, fetches
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, tls_files, stall_go, fetches
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
-TLS12_PORT = 16968
+TLS12_PORT, LOCAL_PORT = 16968, 16969
 
 
 async def main(e):
@@ -435,6 +435,22 @@ async def main(e):
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{SELF_PORT}/a.wav", 15, "self-signed")
     check(not res.success and os.path.getsize(play) == before, "self-signed certificate refused while checks are on")
+    check('"Check HTTPS certificates" off accepts it; a CA of your own' in e.log(), "... and the log names both ways out")
+    # a CA of the owner's for one address (issue #490, media_ca.c)
+    os.mkdir(os.path.join(state, "own")); own_ca, own_srv, _ = tls_files(os.path.join(state, "own"))
+    local, local_url = https_server(LOCAL_PORT, own_srv), f"https://127.0.0.1:{LOCAL_PORT}/a.wav"
+    async def plays(url):
+        before = os.path.getsize(play); res = await cli.send_voice_assistant_announcement_await_response(url, 15, "own CA")
+        return res.success and os.path.getsize(play) - before == 48000
+    def media_ca(pem): return page.call("POST", "/api/media-ca", f"127.0.0.1\n{LOCAL_PORT}\n".encode() + open(pem, "rb").read())[0] == 200
+    check(not await plays(local_url), "a server the owner's CA signed: refused without that CA")
+    check(media_ca(own_ca) and await plays(local_url) and await plays(f"https://127.0.0.1:{HTTPS_PORT}/a.wav"), "... played with it, and other servers as before")
+    page.set(https_verify="off")
+    check(media_ca(os.path.join(state, "ca.pem")) and not await plays(local_url) and "this address is always checked" in e.log(),
+          "another CA for that address: refused also with checks off, and the log does not say that off would accept it")
+    page.set(https_verify="on")
+    check(page.call("POST", "/api/media-ca", b"remove")[0] == 200, "the CA removed"); local.shutdown()
+    before = os.path.getsize(play)
     page.set(https_verify="off")
     check(conf().get("https_verify") == "off", f"certificate checks off, persisted: {conf().get('https_verify')}")
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{SELF_PORT}/a.wav", 15, "self-signed")

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 BIN = sys.argv[1]
@@ -33,14 +33,14 @@ now = datetime.datetime.now(datetime.timezone.utc)
 def name(cn): return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
 
 
-def cert(subject, key, issuer, issuer_key, ca=False, san=None, days=(1, 30), eku=None, constraints=None):
+def cert(subject, key, issuer, issuer_key, ca=False, san=None, days=(1, 30), eku=None, constraints=None, critical=True, md=hashes.SHA256()):
     b = (x509.CertificateBuilder().subject_name(name(subject)).issuer_name(issuer).public_key(key.public_key())
          .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=days[0]))
          .not_valid_after(now + datetime.timedelta(days=days[1])).add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True))
     if san: b = b.add_extension(x509.SubjectAlternativeName(san), critical=False)
     if eku: b = b.add_extension(x509.ExtendedKeyUsage(eku), critical=False)
-    if constraints: b = b.add_extension(constraints, critical=True)
-    return b.sign(issuer_key, hashes.SHA256())
+    if constraints: b = b.add_extension(constraints, critical=critical)
+    return b.sign(issuer_key, md)
 
 
 def pem(path, *objs):
@@ -131,6 +131,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/to/") or p.startswith("/to7/"):    # /to/<port>/<scheme>: a redirect to another server (to7: 307)
             _, kind, port, scheme = p.split("/")
             return self.send(302 if kind == "to" else 307, headers=[("Location", f"{scheme}://127.0.0.1:{port}/echo")])
+        if p == "/away": return self.send(302, headers=[("Location", f"https://127.0.0.1:{s13}/back/{self.server.server_address[1]}")])
+        if p.startswith("/back/"): return self.send(302, headers=[("Location", f"https://localhost:{p[6:]}/echo")])
         if p == "/same": return self.send(302, headers=[("Location", "/echo")])
         if p == "/continue":
             self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n"); return self.send(200, b"after 100")
@@ -148,8 +150,11 @@ class Quiet(ThreadingHTTPServer):
     def handle_error(self, request, client_address): pass     # the client ending a body early is a case here
 
 
-def serve(chain=None, tls=None):
-    h = Quiet(("127.0.0.1", 0), H)
+class Quiet6(Quiet): address_family = socket.AF_INET6
+
+
+def serve(chain=None, tls=None, host="127.0.0.1"):
+    h = (Quiet6 if ":" in host else Quiet)((host, 0), H)
     if chain:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(chain)
         if tls == "1.3": ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -245,12 +250,34 @@ check(ok(run("-M", f"https://127.0.0.1:{s13}")), "the system CA still works for 
 check(ok(run("-M", "-n", "2", media_url + "/same")), "same origin redirect keeps the media CA")
 check(ok(run("-M", "-n", "2", media_url + f"/to/{s13}/https")), "redirect to system-trusted media")
 check(run("-M", "-k", "-n", "2", media_url + f"/to/{media12}/https")["rc"] == -1, "no local trust after leaving the origin")
+r = run("-M", "-n", "3", media_url + "/away")
+check(r["rc"] == -1 and "does not check out" in r["err"], f"sent away and back again: the CA stays dropped ({r['err']})")
+r = run("-M", "-k", f"https://localhost.:{media13}")
+check(r["rc"] == -1 and "does not check out" in r["err"], f"the name with a dot at its end is that address too: checked with checks off ({r['err']})")
+try: v6 = serve(local_chain, host="::1")
+except OSError: v6 = None; print("skip an IPv6 address: none on this machine")
+if v6:
+    check(setting(origin(v6, "::1") + ca.public_bytes(serialization.Encoding.PEM))[0] == 0, "an IPv6 address")
+    r = run("-M", "-k", f"https://[0:0:0::1]:{v6}")
+    check(r["rc"] == -1 and "does not check out" in r["err"], f"... spelled another way: checked with checks off ({r['err']})")
+check(setting(entry)[0] == 0, "back to the name")
 check(run("-M", "-n", "2", media_url + f"/to/{plain}/http")["rc"] == -1, "no downgrade of local media to HTTP")
 key_pem = local_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
 for reason, bad in (("bundle", local_pem * 2), ("private key", local_pem + key_pem),
                     ("leaf", leaf.public_bytes(serialization.Encoding.PEM)), ("critical Name Constraints", limited.public_bytes(serialization.Encoding.PEM)),
                     ("embedded NUL", local_pem + b"\0extra"), ("oversize", b"x" * 16384)):
     check(setting(origin(media13) + bad)[0] == 1, f"refuse media CA: {reason}")
+# each refusal says its own reason, and what no handshake could use is refused as it is imported
+k_ed, k_weak = ed25519.Ed25519PrivateKey.generate(), rsa.generate_private_key(65537, 1024)
+soft = cert("soft", local_key, name("soft"), local_key, ca=True, critical=False, constraints=x509.NameConstraints([x509.DNSName("localhost")], None))
+past = cert("media CA", local_key, name("media CA"), local_key, ca=True, days=(30, -1))
+odd = cert("odd", local_key, name("odd"), local_key, ca=True, constraints=x509.UnrecognizedExtension(x509.ObjectIdentifier("1.3.6.1.4.1.99999.1"), b"\x05\x00"))
+mid = cert("mid", k_name, local.subject, local_key, ca=True)
+for c, reason in ((limited, "Name Constraints"), (odd, "critical extension"), (soft, "Name Constraints"), (past, "expired"), (leaf, "not a CA"),
+                  (cert("ed", k_ed, name("ed"), k_ed, ca=True, md=None), "not supported"), (cert("weak", k_weak, name("weak"), k_weak, ca=True), "too weak")):
+    rc, said = setting(origin(media13) + c.public_bytes(serialization.Encoding.PEM), "preview")
+    check(rc == 1 and reason in said, f"refused, with its reason: {said}")
+check(setting(origin(media13) + mid.public_bytes(serialization.Encoding.PEM), "preview")[0] == 0, "an intermediate CA may be the one trusted")
 for host, port in (("*.example", 443), ("localhost/path", 443), ("", 443), ("localhost", 0), ("localhost", 65536)):
     check(setting(origin(port, host) + local_pem)[0] == 1, f"refuse invalid origin {host}:{port}")
 check(ok(run("-M", media_url)), "invalid imports left the previous CA intact")
@@ -261,6 +288,11 @@ check(setting(origin(sname) + local_pem)[0] == 0 and run("-M", "-k", f"https://l
 for port, host, reason in ((sother, "localhost", "CN"), (sold, "127.0.0.1", "expired"), (sclient_ip, "127.0.0.1", "does not check out")):
     check(setting(origin(port, host) + ca.public_bytes(serialization.Encoding.PEM))[0] == 0 and
           reason in run("-M", f"https://{host}:{port}")["err"], f"media CA retains certificate checks: {reason}")
+# a saved CA that has expired since: read all the same, so only its own address fails, and the reason is the certificate's
+with open(os.path.join(d, "media_ca"), "wb") as f: f.write(origin(media13) + past.public_bytes(serialization.Encoding.PEM))
+check("expired" in run("-M", media_url)["err"] and ok(run("-M", f"https://127.0.0.1:{s13}")), "a saved CA expired: its address refused, other media goes on")
+with open(os.path.join(d, "media_ca"), "wb") as f: f.write(b"x")
+check("Replace or remove" in run("-M", f"https://127.0.0.1:{s13}")["err"], "a saved setting that cannot be read stops HTTPS media, and says what to do")
 check(setting(entry)[0] == 0 and setting(b"remove")[0] == 0 and run("-M", media_url)["rc"] == -1, "remove media CA")
 
 # bodies

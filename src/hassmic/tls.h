@@ -10,8 +10,12 @@
 struct tls;
 struct mbedtls_x509_crt;
 
-/* Exactly one public CA in PEM, with its SHA-256 fingerprint in hex. */
-struct mbedtls_x509_crt *tls_ca_parse(const char *pem, char fingerprint[65]);
+/* Exactly one public CA in PEM, with its SHA-256 fingerprint in hex; NULL with a sentence for the page in *WHY.  One
+ * whose limits (Name Constraints) this client cannot hold to is refused, critical or not. */
+struct mbedtls_x509_crt *tls_ca_parse(const char *pem, char fingerprint[65], const char **why);
+/* Why no server could ever be checked against CA (expired, a key too weak for the handshake), else NULL: for an import.
+ * A saved one that expires later is still read, and each refusal then says so. */
+const char *tls_ca_unusable(struct mbedtls_x509_crt *ca);
 void tls_ca_free(struct mbedtls_x509_crt *ca);
 
 /* The handshake on FD, a connected TCP socket (made non-blocking here; still the caller's to close, after

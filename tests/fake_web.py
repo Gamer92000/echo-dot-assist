@@ -778,6 +778,8 @@ async def files():
         proc = run(); wait_port(PORT2, WEB2)
         me = next((c for c in (b.state() or {}).get("clients", []) if c["me"]), None)
         check(me is not None and me["vouched"] is True, f"...so after a restart, in the list again without the button, it counts as let in on a voucher ({me})")
+        st, _, body = b.call("POST", "/api/media-ca", b"nothing.example\n443\nno certificate")
+        check(st == 400 and b"PEM" in body, f"a vouched browser may set the media CA: refused for what it sent alone ({body!r})")
         # A line of web_button that names no browser of the list (a revoke or a push out whose rewrite of the file
         # failed; here the browser taken out of web_clients by hand above, whose line stayed): gone with the start
         # that finds it, so that key back on a voucher is none of the button's after the start after that

@@ -296,6 +296,7 @@ each.
 | This Echo › **Online updates** | Off, Beta or Release | [Updates](Updates.md) |
 | This Echo › **Check HTTPS certificates** | For a Home Assistant on HTTPS | [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | **Time** | Who sets the clock | [Time and time zone](In-Home-Assistant.md#time-and-time-zone) |
+| **Home Assistant media** | A certificate authority of your own, for Home Assistant on HTTPS | [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | **Where software comes from** | Update server and plugin index | [Updates](Updates.md#where-software-comes-from) |
 | When something is wrong › **Log** | What the Echo did | [below](#the-log) |
 | When something is wrong › **Debug access** | adb over Wi-Fi for 30 minutes | [adb over Wi-Fi](Advanced.md#adb-over-wi-fi) |
