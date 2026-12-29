@@ -2385,13 +2385,16 @@ static int kiosk_score(uint64_t end, int simulated)
  *   micAsr (4 triggers, 2026-09-30), as loud as a quiet talker.  The gain took it for speech and came down for the
  *   command behind it (-32 instead of -26 dBFS in Home Assistant's recording), so it holds still while a sound plays,
  *   and over audio earsup held back across one.  sound: this audio has one in it (sound_in, earsup). */
-static void send_out(const int16_t *pcm, size_t n, int sound)
+static void send_out(const int16_t *pcm, size_t n, int sound, uint64_t at)
 {
     static int16_t out[1024 + MICDENOISE_FRAME];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
     int own = sound || (core_duplex && atomic_load(&tts_on));
-    mic_gain.hold = own && (sound || mono_ms() < atomic_load(&tts_heard_until));        /* not in the pauses of its stream */
+    /* not in the pauses of its stream.  By when this audio was captured, not by now: behind the ring (tx_pump, noise
+     * reduction catching up) the reply's last seconds go out after it was heard, and its trace would be turned up */
+    long long heard = mono_ms() - (long long)(cap_clock() - at) * 1000 / CAP_RATE;
+    mic_gain.hold = own && (sound || heard < atomic_load(&tts_heard_until));
     micend_run(&mic_end, pcm, n, own);                  /* the level as heard, before the gain; heard_end() acts on it */
     switch (wakeauto_run(&wake_auto, pcm, n, own)) {    /* setting wake_sound "auto" */
     case WAKEAUTO_PAUSE:
@@ -2473,7 +2476,8 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
         size_t k = n < 1024 ? n : 1024, m;
         const int16_t *p; int held_sound;
         m = earsup_run(pcm, k, at, &p, &held_sound);
-        if (m) send_out(p, m, held_sound || sound_in(at, m));
+        /* m > k: held audio let go, up to this block's end; m < k: this block's start, a sound begins in it */
+        if (m) send_out(p, m, held_sound || sound_in(at, m), m > k ? at + k - m : at);
         pcm += k; n -= k; at += k;
     }
 }
@@ -2499,6 +2503,9 @@ static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONI
 static void tx_pump(size_t block)
 {
     static int16_t piece[1024];
+    static long lag = -1;                           /* tests: HASSMIC_FAKE_TX_LAG, ms the stream stays behind the ring */
+    if (lag < 0) { const char *e = getenv("HASSMIC_FAKE_TX_LAG"); lag = e ? atol(e) * (CAP_RATE / 1000) : 0; if (lag < 0) lag = 0; }
+    uint64_t upto = ring_n > (uint64_t)lag ? ring_n - (uint64_t)lag : 0;
     uint64_t oldest = ring_n > RING_SAMPLES ? ring_n - RING_SAMPLES : 0;
     if (tx_pos < oldest) {                          /* never on a model it was measured on: 4 s behind */
         fprintf(stderr, "mic: %llu ms the ring no longer holds left out\n", (unsigned long long)((oldest - tx_pos) * 1000 / CAP_RATE));
@@ -2517,14 +2524,14 @@ static void tx_pump(size_t block)
     long long t0 = mono_ns();
     /* without noise reduction it is cheap (copies, the gain): all of it at once, as before, so that a thread held up
      * between two pieces (a loaded CI runner) never splits a replay whose end tests find by the block sizes */
-    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < ring_n)) {
+    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < upto)) {
         if (warm_pos < warm_end) {
             size_t o = warm_pos % RING_SAMPLES, k = warm_end - warm_pos < 1024 ? (size_t)(warm_end - warm_pos) : 1024;
             if (k > RING_SAMPLES - o) k = RING_SAMPLES - o;
             denoise_run(ring + o, k, NULL);
             warm_pos += k;
         } else {
-            size_t n = ring_n - tx_pos < 1024 ? (size_t)(ring_n - tx_pos) : 1024;
+            size_t n = upto - tx_pos < 1024 ? (size_t)(upto - tx_pos) : 1024;
             for (size_t i = 0; i < n; i++) piece[i] = ring[(tx_pos + i) % RING_SAMPLES];
             send_mic(piece, n, tx_pos);
             tx_pos += n;

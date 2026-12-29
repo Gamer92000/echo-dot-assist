@@ -5389,7 +5389,9 @@ Run in this order. Each step says what it proves.
       on it ending (what the peak limit took is forgotten then): one loud moment stayed off for the rest of the
       conversation, and the gain followed nobody in the pauses.  Now the playback thread keeps the time until which the
       reply is heard (`tts_heard_until`: the chunk being written, the stream's queue, `play_queued_ms`, and 300 ms for the
-      output's latency and the room; a Bluetooth speaker plays later than that), and the gain is held up to it.  The end
+      output's latency and the room; a Bluetooth speaker plays later than that), and the gain is held up to it, by when
+      the audio was captured: a stream behind the ring (noise reduction catching up) sends a reply's end after it was
+      heard (`trace()` in the same test, 2.5 s behind by `HASSMIC_FAKE_TX_LAG`; on a PC only).  The end
       of the request and the Automatic wake sound go by `tts_on` as before.
       `tests/fake_talk_duplex.py` `gain()`: a talker of -27.1 dBFS is at -39 after a reply with one loud moment on
       98bcdb39, at -27.1 with the change.  On a Dot 3 (2026-12-23, release 2026.12.08.160405 against the same release
