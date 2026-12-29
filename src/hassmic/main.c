@@ -1907,18 +1907,24 @@ static void quiet_cancel(void)
 /* Lock held, -D: whether the last core_tts_begin's reply has its Q_STOP, and whether tts_cut put it there and not the
  * client's audio-stop */
 static int reply_ended, reply_ended_here;
+/* Lock held, -D: the Q_STOPs the playback thread has yet to take, and how many of them a cut still covers */
+static int stops_queued, cut_stops;
 
 /* Lock held.  A "stop" or the button cuts the reply: the playback thread drops it up to its audio-stop (Q_STOP), which
  * ends the run.  With -D that may never come: a realtime client keeps one stream open for the whole conversation, for
  * audio-stop would end it, and nothing told it that the Echo cut the reply.  So it went on sending, and every later
  * reply was dropped too, up to that audio-stop.  Now the reply ends here: played tells the client, and its own
  * audio-stop for that reply, if one still comes (crossing the played), ends nothing any more: the button's next run may
- * have begun.  wake_cut can be left from an earlier reply that the client ended with an audio-start in place of an
- * audio-stop (Home Assistant's wake word in it): this Q_STOP is not the one it waits for */
+ * have begun.
+ * A client that sends ahead may have ended one reply and begun the next while the first still plays: the cut is for all
+ * of it, up to the last Q_STOP queued (cut_stops).  By the first one alone, the next reply played over the button's run,
+ * and its own Q_STOP ended that run.  None of these is a stop that wake_cut waits for: the last one ends the run */
 static void tts_cut(void)
 {
     atomic_store(&flush_playback, 1);
-    if (core_duplex && !reply_ended) { wake_cut = 0; core_tts_end(); reply_ended_here = 1; }
+    if (!core_duplex) return;
+    if (!reply_ended) { core_tts_end(); reply_ended_here = 1; }
+    cut_stops = stops_queued; wake_cut = 0;
 }
 
 /* Lock held.  The wake word just heard has had its "stop".  4 s: the engine reports "stop" only in the ~2 s after the
@@ -3209,6 +3215,12 @@ static void *playback_thread(void *arg)
             if (open) { play_close(PLAY_OUT); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
+            if (core_duplex) stops_queued--;
+            if (cut_stops && --cut_stops) {         /* cut with another reply behind it (tts_cut): that one goes too */
+                if (proto->played) proto->played();
+                pthread_mutex_unlock(&core_lock);
+                break;
+            }
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
             if (proto->played) proto->played();      /* also without a client: modules reset their state here */
             if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
@@ -3228,6 +3240,9 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
      * listening(0) for the reply, as -w remote has it, not tried */
     if (!wake_wait && !core_duplex) { atomic_store(&streaming, 0); mic_stopped(); }
     if (state != SPEAKING) speak_media = media;
+    /* -D: no Q_STOP is on its way that a wake word in the reply before (core_remote_wake) could wait for: its client goes
+     * from one reply to the next by audio-start.  Left set, wake_cut kept this reply's Q_STOP from ending the run */
+    if (core_duplex && !stops_queued) wake_cut = 0;
     reply_ended = reply_ended_here = 0;
     core_set_state(SPEAKING);
     q_push(Q_START, media, rate, channels, NULL, 0);
@@ -3239,7 +3254,7 @@ void core_tts_end(void)
 {
     if (core_duplex) {
         if (reply_ended_here) { reply_ended_here = 0; return; }
-        reply_ended = 1;
+        reply_ended = 1; stops_queued++;
     }
     q_push(Q_STOP, 0, 0, 0, NULL, 0);
 }

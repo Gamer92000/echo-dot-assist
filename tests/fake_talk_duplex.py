@@ -138,6 +138,88 @@ async def button():
             print(f"ok   -D: the button cut the reply and a new run began after {asyncio.get_running_loop().time() - t0:.2f}s")
 
 
+async def watch(client, seconds):
+    """The events but the microphone's within seconds, in order, and how many microphone chunks came in the last 0.5 s"""
+    loop, got, mic = asyncio.get_running_loop(), [], []
+    t0 = loop.time()
+    async def read():
+        while True:
+            ev = await client.read_event()
+            assert ev is not None, "connection closed"
+            if AudioChunk.is_type(ev.type): mic.append(loop.time() - t0)
+            else: got.append(ev.type)
+    try: await asyncio.wait_for(read(), seconds)
+    except asyncio.TimeoutError: pass
+    return got, sum(t > seconds - 0.5 for t in mic)
+
+
+async def send(client, ms, stop):
+    """A reply of ms, sent at once, with its audio-stop or without"""
+    await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+    for _ in range(ms // 100):
+        await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 10)).event())
+    if stop: await client.write_event(AudioStop().event())
+
+
+async def ahead(ended):
+    """-D: the button while one reply plays, ended already, and the next is sent, ended too or not: both are cut, each is
+    told played, and the button's run goes on"""
+    with echo("-P", "wyoming", "-D") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await asyncio.sleep(0.2)
+            proc.send_signal(signal.SIGUSR1)
+            while not RunPipeline.is_type((await asyncio.wait_for(client.read_event(), 5)).type): pass
+            await send(client, 1500, True)
+            await send(client, 1500, ended)
+            await watch(client, 0.4)
+            before = os.path.getsize(play)
+            proc.send_signal(signal.SIGUSR2)
+            got, mic = await watch(client, 2.5)                  # longer than the second reply
+            heard = (os.path.getsize(play) - before) // (RATE // 1000 * 2)
+            ok = got == ["played", "played", "run-pipeline"] and mic and heard < 500
+            print(f"{'ok  ' if ok else 'FAIL'} -D, the next reply sent ahead{', ended' if ended else ''}: the button, the client told {got}, {heard} ms heard after it, microphone chunks {mic}")
+            assert ok, "-D: the button did not cut the reply sent ahead, or its run ended"
+
+
+async def earlier():
+    """-D -w remote: a reply that ended still plays when the next, begun without an audio-stop to come, gets the wake word
+    and gives way to a third: the first one's end does not end the request the wake word began"""
+    with echo("-P", "wyoming", "-D", "-w", "remote") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await watch(client, 0.5)
+            await client.write_event(Detection(name="alexa").event())
+            await send(client, 1000, True)
+            await send(client, 300, False)
+            await client.write_event(Detection(name="alexa").event())
+            await send(client, 300, False)
+            got, mic = await watch(client, 2.5)
+            ok = got == ["played"] and mic
+            print(f"{'ok  ' if ok else 'FAIL'} -D -w remote, a wake word while an earlier reply still plays: the client told {got}")
+            assert ok, "-D: an earlier reply's audio-stop ended the wake word's request"
+
+
+async def restarted(press):
+    """-D -w remote: Home Assistant's wake word in a reply that gets no audio-stop, only the next one's audio-start: that
+    one's audio-stop ends the run (the next begins), played out or cut by the button"""
+    with echo("-P", "wyoming", "-D", "-w", "remote") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await watch(client, 0.5)
+            await client.write_event(Detection(name="alexa").event())
+            await send(client, 300, False)
+            await watch(client, 0.5)
+            await client.write_event(Detection(name="alexa").event())
+            await send(client, 1000, True)
+            await watch(client, 0.3)
+            if press: proc.send_signal(signal.SIGUSR2)
+            got, mic = await watch(client, 1.5)
+            ok = got == ["played", "run-pipeline"] and mic
+            print(f"{'ok  ' if ok else 'FAIL'} -D -w remote, a wake word in a reply without audio-stop, the next {'cut by the button' if press else 'played out'}: the client told {got}")
+            assert ok, "-D: the next reply's audio-stop did not end the run"
+
+
 def quiet_talker(path, loud_at):
     """40 s of someone quiet (-50 dBFS in syllables, over a -70 dBFS room), and at loud_at 0.3 s at -15 dBFS: a clap, a
     laugh, or on an Echo turned up its own reply before the echo canceller has settled"""
@@ -321,6 +403,11 @@ async def main():
     await stopped("stop")
     await stopped("button")
     await stopped("button", remote=True)
+    await ahead(ended=False)
+    await ahead(ended=True)
+    await earlier()
+    await restarted(press=False)
+    await restarted(press=True)
     esphome_ignored()
 
 
