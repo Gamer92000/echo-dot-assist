@@ -8297,3 +8297,17 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       APK byte for byte the pinned one, and the Shows' adbd over HTTP as before.  `make unit-setup_space` has an `unzip`
       that only fails.
 - [ ] On Windows: not tried.
+
+## Announcements and media in FLAC (PR #281, 2026-12-29)
+
+- [x] `play_flac` (`proto_esphome.c`): dr_flac on the socket, forward only, one or two channels, seek tables passed over.
+      dr_flac asks again after a short read: past the read limit a reply whose rest came late played whole and then
+      whole again at `TTS_END`, so the first end or failed read ends the stream (`ended`; `fake_ha_esphome.py`, the
+      rest late and never).
+- [x] On an Echo Dot 2 (biscuit, trial build, `play_media` over its API): the build before refused FLAC.  Now 4 s in
+      44.1 kHz stereo, 24 bit, with a cover and a seek table, behind an ID3 tag: 4.2 s each; paced in real time 4.6 s;
+      a stop within 0.1 s; six channels refused; a stall ends after one limit of 15 s and the next file plays.
+- [x] Voice Alarms' own streams (hass_alarm's `stream_builtin` and `stream_ffmpeg`, 15 s each, paced and ramped, sent
+      from the PC) on that Dot, listened to: both fine, the compressed one too.
+- [ ] On an Echo: an announcement through Home Assistant and a streamed reply in FLAC not tried.
+- [ ] A FLAC that ends inside its metadata is reported as played, with nothing heard (dr_flac opens it all the same).
