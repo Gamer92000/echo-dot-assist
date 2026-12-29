@@ -6,7 +6,9 @@
 #   BUILD_ZIG     the zig version it needs for that, if any
 #   SHORT         what the steps call it ("Dot" when not set); LAYER_MB: the size of its layer's download (7)
 #   TOOLS_NOTE, CHECK_NOTE     said in the tools step, and before its `unlock --check`, when set
-#   CHECK_HINT, UNLOCK_HINT    said when gamer-firebreak's check or unlock did not get through, when set
+#   CHECK_HINT    said when gamer-firebreak's check did not get through, when set
+#   STOCK_BOOT    "BUILD SIZE SHA256 PARTITION": the only boot image gamer-firebreak roots on this model, and slot A's
+#                 partition; when set, an unlock that stopped is told apart from one refused for another build
 # and adds what is its own: UNTESTED, STEPS, step_usb, and further NOTES.  Each step_<id> returns non-zero when it did
 # not finish; the runner then offers retry, skip or quit.  A step checks first whether its result is there already, so a
 # rerun (or work done by hand) passes through quietly.
@@ -206,6 +208,58 @@ step_check() {
     return 1
 }
 
+# The wires under load, with TWRP up: LINK_ROUNDS times 16 MB of noise made in the Echo's RAM, read back and compared.
+# `unlock --check` moves too little to tell: on an Echo 4 (2026-12-29) it passed, as did short adb commands, 25 of 25,
+# while longer reads broke off anywhere from 22 KB to 959 MB ("Protocol error" in adb's log, error -71 in the kernel's).
+# A link that only fails now and then can still pass.  Nothing is written but /tmp, which is RAM in TWRP.
+LINK_ROUNDS=16
+link_read() { timeout 20 adb exec-out cat /tmp/hassmic-link 2>> "$LOG" | sha256sum | cut -c1-64; }
+link_holds() {
+    local i sum r=0
+    sum=$(ashell 'head -c 16777216 /dev/urandom > /tmp/hassmic-link && sha256sum /tmp/hassmic-link' 2>> "$LOG" | cut -c1-64)
+    [ ${#sum} = 64 ] || return 1
+    for ((i = 0; i < LINK_ROUNDS; i++)); do [ "$(link_read)" = "$sum" ] || { r=1; break; }; done
+    adb shell rm -f /tmp/hassmic-link > /dev/null 2>&1
+    return $r
+}
+link_advice() {
+    info "Short commands get through such wires, the gigabyte images do not. Cut the $SHORT's power, then: another USB port of the PC"
+    info "(no hub), wires of a few cm with D+ and D- twisted, ground soldered, the joints heated again. Then try again."
+}
+
+# gamer-firebreak reads slot A in one go and refuses to start over where a read broke off ("incomplete backup exists"):
+# its backup.json comes last, so a folder without one is of no use to it.  Moved aside, never deleted.
+backup_aside() {
+    local d to
+    for d in "$FIREBREAK_BACKUPS/$DEVICE"-*; do
+        [ -d "$d" ] && [ ! -e "$d/backup.json" ] && [ -n "$(ls -A "$d")" ] || continue
+        case $d in *.incomplete-*) continue;; esac
+        to=$d.incomplete-$(date +%Y%m%d-%H%M%S)
+        mv "$d" "$to" || return 1
+        warn "A backup that broke off was in the way: moved to $to ($(du -sh "$to" | cut -f1)). Delete it when you like."
+    done
+}
+
+# Why an unlock stopped, asked of the Echo rather than guessed: gamer-firebreak's own words stand above this, and the
+# hint about another build used to follow every failure, a broken link's too.
+unlock_why() {
+    local build size sum part held
+    if adb devices 2> /dev/null | grep -q "[[:space:]]offline"; then
+        warn "The $SHORT is on USB, but adb lost it (\"offline\"): the wires, most likely."
+        link_advice; return
+    fi
+    adb_is recovery && is_dot || return
+    if ! task "Testing the USB link" link_holds; then link_advice; return; fi
+    [ -n "$STOCK_BOOT" ] || return
+    read -r build size sum part <<< "$STOCK_BOOT"
+    held=$(ashell "head -c $size $part | sha256sum" 2> /dev/null | cut -c1-64)
+    [ ${#held} = 64 ] && [ "$held" != "$sum" ] || return
+    warn "Slot A does not hold Fire OS $build's boot image, the only one gamer-firebreak roots here."
+    info "Put stock $build on both slots (TWRP goes, the $SHORT's data stays), and keep the $SHORT off the Wi-Fi:"
+    info "    cd $FIREBREAK && uv run firebreak stock --device $DEVICE"
+    info "Then try this step again. $DDIR/README.md \"The guided setup\" has more."
+}
+
 # gamer-firebreak does the unlock, the backup, the image and every write itself, and asks its own questions (README.md
 # "Unlock and install" says what each is for).  A run that stops is resumed by the same command: it carries on from
 # wherever the Dot is.  A Dot rooted without the layer goes through it too: it is rooted again, with the layer.
@@ -221,6 +275,12 @@ step_unlock() {
             step_layer || return 1
             sha256sum < $LAYER | cut -c1-64 > $UNLOCK_LAYER
         fi
+        backup_aside || return 1
+        # TWRP is up already (a run that stopped): the link can be tried before a gigabyte goes over it
+        if adb_is recovery && is_dot && ! task "Testing the USB link" link_holds; then
+            link_advice
+            ask "Go on over this link anyway?" n || return 1
+        fi
     fi
     info "It asks for the $SHORT's power to be cut and connected again, a few times. Do each when it says so."
     # the serial adb_is found (a phone's, with a stock Dot, which has no adb) is not the Dot's to look for; one given
@@ -228,7 +288,7 @@ step_unlock() {
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL
     live "Unlocking and installing (gamer-firebreak; follow its own prompts)" \
         in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --overlay "$PWD/$LAYER" ||
-        { [ -z "$UNLOCK_HINT" ] || info "$UNLOCK_HINT"; return 1; }
+        { unlock_why; return 1; }
     waitfor "Looking for this port on the $SHORT|This port is on the $SHORT" port_there "" 60 300 && { rm -f $UNLOCK_LAYER; return 0; }
     fail "gamer-firebreak finished, but the $SHORT on USB does not answer with this port on it. Trying again runs it again."
     info "adb says \"unauthorized\"? The $SHORT takes only the PC that rooted it: ~/.android/adbkey is its key."

@@ -2,7 +2,8 @@
 # device.conf loaded and the helpers of scripts/lib/setup.sh).  The same steps, written out: README.md next to this
 # file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5 and Dot 4.
 #
-# UNTESTED=1: this guided form has not run on a real Echo 4 yet (the route it wraps has: README.md "Read this first").
+# UNTESTED=1: it has run on one Echo 4 (2026-12-29), with help from outside it (README.md "The guided setup"); what it says
+# after an unlock that stopped is newer than that run.
 
 UNTESTED=1
 ECHO="Echo 4"
@@ -12,7 +13,8 @@ BUILD_TOOLS="cmake ninja" BUILD_ZIG=0.17.1       # the radio's programs (scripts
 TOOLS_NOTE="gamer-firebreak builds a 1 GB system image on this PC: about 2.5 GB of free memory, and 3.5 GB free in your home folder."
 CHECK_NOTE="It then restarts the Echo by itself and catches it again, about half a minute: leave the power in."
 CHECK_HINT="The wires answer, but the Echo refuses the loader? One on its factory build did, with nothing written: $DDIR/README.md \"Read this first\"."
-UNLOCK_HINT="It stopped because of another Fire OS build in slot A (boot_a)? Nothing was written there: $DDIR/README.md \"The guided setup\" says how to go on."
+# build 8349's boot.img, as gamer-firebreak pins it (the OTA's own, 2026-12-29)
+STOCK_BOOT="8349 10469376 771c93d070a19f33928842779f2dabcc42fa50159f5d0dd7fab7ba17b1a32830 /dev/block/platform/11230000.mmc/by-name/boot_a"
 . scripts/lib/firebreak.sh
 NOTES+=("Never let the Echo update, and do not set it up with the Alexa app: this port is made for the Fire OS build it has now.")
 

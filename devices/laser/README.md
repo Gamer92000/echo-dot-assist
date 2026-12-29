@@ -96,13 +96,24 @@ anything (`unlock --check`), runs gamer-firebreak (which asks its own questions,
 then puts the Echo on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped
 and run again at any point, and `--dry-run` shows the steps without doing any.
 
-**It has not run on a real Echo 4 yet**: the commands are this page's, but the setup around them has only been tried
-with stand-ins. Read [the section above](#read-this-first) before you start it. Where it stops:
+**It has run on one Echo 4, on 2026-12-29, and not without help from outside it.** That Echo came on build 6199 (NS6571)
+and over wires that kept breaking off: gamer-firebreak refused its slot A until `stock` had put 8349 on it, and its backup
+of slot A was made by hand, in pieces, after two tries in one go had broken off. The unlock then went through, the port's
+self test passed and the Echo joined the Wi-Fi. What the setup says and tests since then, below, has only been tried with
+stand-ins. Read [the section above](#read-this-first) before you start it. Where it stops:
 
 - *The loader is refused* while the wires are tried: nothing was written. See the Echo on its factory build
   [above](#read-this-first).
 - *Slot A holds another build's boot image*: nothing was written to slot A, and TWRP is in slot B.
-  [Going back to stock](#going-back-to-stock) puts 8349 on both slots; then try the unlock step again.
+  The setup reads that from the Echo and gives the command: [going back to stock](#going-back-to-stock) puts 8349 on
+  both slots; then try the unlock step again.
+- *The USB link does not hold*: short commands pass over poor wires, `unlock --check` too, and the gigabyte images break
+  off. Once TWRP is up, on a second try or after a stop, the setup reads 256 MB back from the Echo's RAM and compares
+  them. Another USB port of the PC, shorter wires, D+ and D− twisted and a soldered ground are what to change. A link
+  that fails only now and then can pass this and still break off later.
+- *A backup broke off*: gamer-firebreak does not go on over half a backup. The setup moves it aside, to
+  `~/.local/share/firebreak-backups/laser-<serial>.incomplete-<time>`, and the next try makes a new one. It can take up
+  to 1 GB: delete it when you like.
 
 On Windows, gamer-firebreak is run by hand; the setup can then be run for the settings.
 
@@ -309,7 +320,8 @@ This puts the stock 8349 system, boot image and bootloader back on both slots fr
 and compared, and selects slot A. It works from TWRP; from rooted Fire OS, and from an Echo that shows nothing on
 USB, it goes through the preloader's loader and TWRP first. TWRP goes with it: afterwards the Echo is Amazon's own
 on both slots, and the only way back in is the preloader's USB window over the wires. The Echo's data is not touched,
-so this port's files under `/data` stay with nothing to start them. It has run on no Laser. For an Echo 4 rooted by
+so this port's files under `/data` stay with nothing to start them. It ran on an Echo 4 on build 6199 on 2026-12-29: 8349 on
+both slots in about 4 minutes, and the Echo started from it. For an Echo 4 rooted by
 the route gamer-firebreak had before, which wrote slot B and left slot A stock, `firebreak unlock --device laser
 --select-a` selects stock slot A again and writes nothing else.
 

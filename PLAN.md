@@ -7661,8 +7661,21 @@ them), and no Wi-Fi motion.
 - [ ] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
       brownie's setups share, with `unlock --check` before the unlock (on a laser it also rehearses the rescue move: the
       loader's `reboot`, the watchdog, the preloader's window caught again).  The shared steps call the Echo by the model's
-      `SHORT` and say its `TOOLS_NOTE`, `CHECK_NOTE`, `CHECK_HINT` and `UNLOCK_HINT`.  Checked with stand-ins only (`make
-      unit-setup_firebreak`) and in a dry run.  Not yet: any run on an Echo 4, a layer built here.
+      `SHORT` and say its `TOOLS_NOTE`, `CHECK_NOTE` and `CHECK_HINT`.  Checked with stand-ins (`make
+      unit-setup_firebreak`) and in a dry run.
+      **First run on an Echo 4** (2026-12-29, a live Debian 13, adb 34.0.5), on NS6571/6199, U-Boot 2019.04-g0a0a16d: check
+      passed, TWRP went to slot B, then "Recovery command failed or its response was truncated", adb offline.  The wires:
+      `Protocol error` in adb's log on an xHCI and an EHCI port, -71 at one enumeration; `echo` 25 of 25, longer reads
+      broken anywhere from 22 KB to 959 MB.  `boot_a` was not 8349's: `firebreak stock --device laser`, 8 of 8 in 4m04s,
+      booted.  The unlock again: the backup, one `cat` of 1 GB, broke off at 959 and at 90 MB, and the next try refused
+      ("incomplete backup exists").  Backup made by hand in 16 MB pieces, each hashed on the Echo and repeated when it
+      broke (one break), in gamer-firebreak's format; it took it, and unlock and install went through: hassmic
+      2026.12.29.135241, self test passed, on the Wi-Fi.  Also by hand: USB autosuspend off, firebreak's cache on a USB
+      stick, adb reconnected, a wifi.conf there from before.
+      From that run (stand-ins only, not on an Echo): `link_holds` (256 MB read back) with TWRP up before the unlock and
+      after a stop, `unlock_why` in place of `UNLOCK_HINT` (it blamed another build for the broken link), `backup_aside`.
+      Not yet: a run through without help, those three on an Echo, a layer built here, a voice request on that unit.
+      Better in gamer-firebreak itself: a backup read in pieces, and one that broke off started over.
 
 ## Thread and Zigbee — 2026-11-27
 
