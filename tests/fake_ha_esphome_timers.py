@@ -47,8 +47,9 @@ async def main(e):
     proc.send_signal(signal.SIGHUP)                                            # its "stop": the ring and that pipeline end
     await until(lambda: ringing() == (False, "") and stopped)
     check(ringing() == (False, "") and stopped == [True], f'"<wake word>, stop" stops every timer at once and cancels its pipeline: {ringing()}, stops {stopped}')
-    # cancelled, not ended: what Home Assistant still sends of that run (its STT_START) leaves the Echo idle, so the
+    # cancelled, not ended: what Home Assistant still sends of that run (its start, STT_START) leaves the Echo idle, so the
     # next wake word starts a run (ended, the late STT_START put it back to listening with the mic closed)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None); await sync(cli)
     started.clear(); proc.send_signal(signal.SIGUSR1)
     check(await until(started.is_set, 3), "after the dropped run, Home Assistant's late STT_START opens nothing: the next wake word starts a run")

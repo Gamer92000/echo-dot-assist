@@ -114,6 +114,32 @@ async def main():
             ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
             await until(lambda: len(flags) > n + 1)
             check(flags[n:] == [want, 3], f"its own RUN_END ends it ({how}): {flags[n:]}")
+        # the button's run cancelled by the button before its RUN_START came: the wake word stream asked for at once stays,
+        # and the ring does not listen (the cancelled run's STT_START and RUN_END come after that request)
+        n = len(flags); stops.clear()
+        ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
+        ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "z", "continue_conversation": "1"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
+        await until(lambda: len(flags) > n)
+        proc.send_signal(signal.SIGUSR2); await until(lambda: len(flags) > n + 1)
+        check(flags[n:] == [1, 3] and stops == [True], f"the follow-up cancelled: the wake word stage again: {flags[n:]} {stops}")
+        ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_START); ev(Ev.VOICE_ASSISTANT_RUN_END)
+        await sync(cli); await asyncio.sleep(0.3)
+        check(flags[n:] == [1, 3] and stops == [True], f"its late events end nothing: {flags[n:]} {stops}")
+        proc.send_signal(signal.SIGUSR2); await until(lambda: len(flags) > n + 2)       # (listening, the button would cancel)
+        check(flags[n:] == [1, 3, 3] and stops == [True], f"and the Echo is idle, not listening: the button cancels nothing: {flags[n:]} {stops}")
+
+        # the run left had not begun: it sends nothing.  Home Assistant ends the wake word stream itself, much later and with
+        # nothing told, for an announcement that do not disturb drops here: the end is not the left run's, the wake word
+        # stage is asked for again, not a stream to nobody for good; twice, for the count must not make the next one deaf
+        n = len(flags); stops.clear()
+        ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
+        ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "z", "continue_conversation": "1"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
+        await until(lambda: len(flags) > n)
+        proc.send_signal(signal.SIGUSR2); await until(lambda: len(flags) > n + 1)
+        for i in (2, 3):
+            ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_WAKE_WORD_START); await sync(cli); await asyncio.sleep(0.5)
+            ev(Ev.VOICE_ASSISTANT_RUN_END); await until(lambda: len(flags) > n + i, 6)
+            check(flags[n:] == [1] + [3] * i, f"the stream ended by Home Assistant itself: asked for again: {flags[n:]}")
         await cli.disconnect()
     finally:
         proc.terminate(); httpd.shutdown()

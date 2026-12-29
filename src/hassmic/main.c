@@ -4724,6 +4724,7 @@ static void *volume_led_thread(void *arg)
             if (!core_local_wake && state == IDLE && satellite_running && connected && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
             pthread_mutex_unlock(&core_lock);
         }
+        if (proto->tick) { pthread_mutex_lock(&core_lock); if (connected) proto->tick(); pthread_mutex_unlock(&core_lock); }
         ring_tick();
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */

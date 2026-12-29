@@ -82,6 +82,7 @@ struct proto {
     void (*start_wake)(unsigned audio_bytes, const char *phrase, const char *id);   /* phrase, id: the run's wake word */
     int (*wake_audio_wanted)(void);             /* may be NULL: the server asked for the wake word's audio (ESPHome's
                                                  * WAKE_WORD_AUDIO subscription flag) */
+    void (*tick)(void);                         /* may be NULL: every 200 ms while a client is connected */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 

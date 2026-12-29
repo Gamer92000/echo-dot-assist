@@ -7,6 +7,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Say the wake word while the Echo answers and it keeps listening for your next request.** With ESPHome the
   microphone could close again before you had a chance to speak. The same could happen after the action button cut a
   reply, or when Home Assistant asked you a question back, also with the wake word detected in Home Assistant.
+- **Cancel a request with the button and ask again at once: the second request is no longer cut off.** With ESPHome this
+  happened when the first one was cancelled before Home Assistant had answered it.
 
 ## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
 

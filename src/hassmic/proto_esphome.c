@@ -219,6 +219,18 @@ static int tts_expected;                /* lock held: the reply is being fetched
  * replaced reply's and is dropped; a RUN_START, should that end never come, is the new run's.  A run beside a reply
  * (-w remote, core_run_over) is asked for only after the reply's RUN_END: nothing outstanding then */
 static enum { REPLY_NONE, REPLY_OPEN, REPLY_REPLACED } reply_run;   /* lock held */
+/* lock held: runs we left (cancelled, stopped) and replaced before their RUN_START came.  It can still come after the next
+ * request, and nothing in it says whose it is.  Home Assistant ends such a run on our abort: RUN_START, at most the starts
+ * of its stages, RUN_END; one aborted before it began says nothing at all (assist_pipeline/run.py end()).  So with one of
+ * these outstanding a run that ends with nothing told is taken for the one left, and the next RUN_START is waited for, which
+ * follows at once: Home Assistant begins the next run as the old one has ended.  Not for good: it also ends the current run
+ * so itself, for an announcement or a question (assist_satellite/entity.py _cancel_running_pipeline), hours later perhaps
+ * and with nothing played here (do not disturb).  No RUN_START within LEFT_WAIT_MS: that end was the current run's (tick).
+ * Dropped for good, it left -w remote deaf: a stream to nobody, no run asked for (a review) */
+static int runs_left;
+static long long left_until;            /* lock held: now_ms by when the RUN_START is to follow a dropped RUN_END, 0: none dropped */
+enum { LEFT_WAIT_MS = 3000 };
+static int run_seen = 1;                /* lock held: the run asked for last has been heard of (its RUN_START, or what it told) */
 static int tts_streamed;                /* lock held: INTENT_PROGRESS took the reply.  Its TTS_END can come after
                                          * played() cleared tts_expected, even after start_run() asked for a follow-up.
                                          * Keep it until RUN_START unless the fetch failed (media_thread) */
@@ -2099,6 +2111,8 @@ static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
     PB(b, 160);
     if (reply_run == REPLY_OPEN) reply_run = REPLY_REPLACED;
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
+    if (!run_seen) runs_left++;
+    run_seen = 0; left_until = 0;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
@@ -2133,6 +2147,7 @@ static void audio(const void *pcm, size_t len)
 
 static void stop(void)
 {
+    left_until = 0;
     PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a);        /* end of audio */
     send_va(VA_REQUEST, NULL);                                 /* start = false */
 }
@@ -2143,6 +2158,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 
 static void cancel(void)
 {
+    left_until = 0;
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
@@ -2186,6 +2202,24 @@ static void mute_changed(int muted) { (void)muted; send_setting(KEY_MUTE); setti
 static void wake_event(const char *event);
 /* lock held.  What came of a wake word, as Home Assistant said it: its event, and onto the run's wake word's clip (core_wake_clip_outcome) */
 static void wake_result(const char *event) { core_wake_clip_outcome(event); wake_event(event); }
+static void run_ended(void)                                 /* lock held: Home Assistant ended the current run */
+{
+    if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
+    else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+}
+
+/* Lock held, every 200 ms (main.c).  No RUN_START followed a RUN_END taken for a left run's (runs_left): it was the
+ * current run's, which ends now.  Should its RUN_START come yet (a Home Assistant slower than that), it is a cancelled
+ * run's: dropped, and still counted as one left (run_seen 0) */
+static void tick(void)
+{
+    if (!left_until || now_ms() < left_until) return;
+    left_until = 0;
+    if (!core_run_open()) return;
+    cancelled = 1;
+    run_ended();
+}
+
 static void on_event(const unsigned char *p, const unsigned char *end)
 {
     struct pbf f, g; unsigned type = 0; char key[48], val[1024], text[512] = "", said[1024] = "", code[48] = ""; int cont = 0, stream_now = 0;
@@ -2210,11 +2244,17 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (type != EV_RUN_START) return;
     }
     if (type == EV_RUN_START || type == EV_RUN_END) reply_run = REPLY_NONE;     /* (a cancelled run's end too, dropped below) */
+    if (type == EV_RUN_START) run_seen = 1;             /* (also a cancelled run's, dropped below: not outstanding any more) */
     /* Home Assistant may still report the aborted run (what was on the way: intent, TTS, end).  An error after a new
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
-    if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; left_until = 0; }
     if (type == EV_RUN_START) error_ended = tts_streamed = 0;
+    else if (type == EV_RUN_END && run_seen && runs_left) {       /* the run left (or not: tick) */
+        runs_left--; run_seen = 0; cancelled = 2; left_until = now_ms() + LEFT_WAIT_MS; return;
+    }
+    else if (run_seen && runs_left && type == EV_STT_START) return;     /* whose is not known yet; ours listens already */
+    else if (type != EV_STT_START && type != EV_WAKE_START && type != EV_VAD_START) { run_seen = 1; runs_left = 0; }
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -2253,8 +2293,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
-        if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
-        else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+        run_ended();
         break;
     case EV_WAKE_REJECTED:
         /* Home Assistant's wake word check (voice_support) refused the word whose audio opened the run: not a request,
@@ -2862,7 +2901,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; core_link(n > 0, 0); }
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; runs_left = 0; run_seen = 1; left_until = 0; core_link(n > 0, 0); }
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
@@ -3016,4 +3055,4 @@ const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, s
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
                                      plugin_entity, music_changed, phone_changed, keyed, peers, key_refused, start_wake,
-                                     wake_audio_wanted };
+                                     wake_audio_wanted, tick };

@@ -1689,6 +1689,17 @@ Run in this order. Each step says what it proves.
       new run was stopped or a second one asked for). Until that end everything Home Assistant says is the old run's and
       is dropped, an error and a question back too: its `_cancel_running_pipeline` waits for the old run's end before
       the new one starts (read in 2026.12.0). Not tried on an Echo yet
+- [x] ESPHome, a run left before its `RUN_START` (2026-12-29, found in the review of #494). Cancelled, the next asked for
+      at once: the first one's late `RUN_START` ended the wait (`cancelled` 2) as if it were the second's, and its
+      `RUN_END` stopped the second (with `-w remote` its `STT_START` also set the ring listening). No event names its
+      run. Home Assistant 2026.12.0 (`assist_pipeline/run.py`): an aborted run sends `RUN_START`, its stages' starts and
+      `RUN_END`, or nothing if it had not begun. So `runs_left` counts the runs left unseen, and that many that end
+      without a word are dropped. Home Assistant also ends the current run like that, for an announcement
+      (`_cancel_running_pipeline`; with do not disturb nothing plays here): no `RUN_START` within 3 s of a dropped end
+      and it was the current run's (`tick`). The first version had no such limit and left `-w remote` deaf (its review).
+      Known limit: one of them that failed by
+      itself (an `ERROR` in the same moment) still passes for the new run's. PC tests `fake_ha_esphome_buttons.py`,
+      `fake_ha_remote_followup.py`. Not tried on an Echo yet
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
