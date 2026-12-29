@@ -12,6 +12,11 @@ What changed for people using the Echo, newest first. Details and measurements a
   with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
   A backup that broke off no longer blocks the next try; it is moved aside.
 
+## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
+
+- **Alexa timer and Alexa alarm** are available again under Voice → Timers on Echo Shows where the alarms app
+  shortened the filenames of the two tones. No sound upload is needed.
+
 ## 2026-12-29 — A reply that failed at first is fetched again
 
 - **A streamed reply that fails to load while Home Assistant still works on the answer is no longer lost.** If that
@@ -149,6 +154,27 @@ What changed for people using the Echo, newest first. Details and measurements a
 - If you open the settings page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's
   address, it shows the notes of your other Echos only once you are logged in to them.
 
+## 2026-12-26 — Echo Dot 5 with clock: a port, with its clock display
+
+- **The Echo Dot 5th gen with clock (2022, `cheesecake`) has a port.** It is the Echo Dot 5's hardware with a clock
+  display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
+  published in every release from now on ([its page](devices/cheesecake/README.md)). The port runs on three of them, by
+  their owners' reports, and calls itself "Echo Dot 5 with clock" and the end of its Wi-Fi address in Home Assistant
+  (their own builds said "Echo Dot 5": the action's name changes with it).
+  The released layer has not been tried on one yet, and the volume curve is not measured.
+- **The clock display shows the time and running timers, as Amazon's software does.** A timer counts down in minutes
+  and seconds once less than an hour is left. Until then the time stays, and a dot at the top right says that a timer
+  runs. While it rings, 00:00 fades out and in. Home Assistant and the settings page (Lights) get its
+  settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
+  short text on it, such as an outdoor temperature from an automation.
+- **Automatic brightness follows the room as a stock Echo's clock does.** A new setting on the settings page, "Darkest
+  level" (30 % by default), says how dark the clock may get at night. After a restart the clock shows dashes until its
+  time is set, in place of a wrong time.
+- **Echos without a screen keep their time zone over a restart.** Amazon's software forgets it at each start; the Echo now takes
+  the last one until Home Assistant gives it again.
+- **Amazon builds this Echo with one of three LED drivers.** All three are supported, but only one (AW21036) has been
+  tried. If your clock stays dark or shows Amazon's own clock, please open an issue with the log.
+
 ## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
 
 - **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
@@ -166,10 +192,32 @@ What changed for people using the Echo, newest first. Details and measurements a
   each its whole time, so in a home whose router announces IPv6 without a way out, every update check, plugin and TTS file
   waited up to 30 seconds first. Now the first address to answer is taken.
 
+## 2026-12-26 — Realtime agents hear you as well after a reply as before it
+
+- **With `-D` the microphone follows your voice again between the replies.** A realtime agent keeps one audio stream open
+  for the whole conversation, and for as long as that stream was open the Echo did not adjust the microphone's gain, so
+  that what is left of the reply in the microphone is not turned up. One loud moment in a reply turned the microphone
+  down, and it stayed down until the conversation was over. Now the gain stands still only while a reply is heard and
+  0.3 seconds after it. Without `-D` nothing changes.
+
+## 2026-12-26 — "Stop" no longer silences a realtime agent for good
+
+- **With `-D`, "stop" after the wake word and the action button end the reply for the agent too.** They cut the reply on
+  the Echo, but a realtime agent keeps one audio stream open for the whole conversation and was not told. It went on
+  talking, and the Echo dropped everything it said until the conversation was over; the button did not begin a new
+  request either. Now the agent is told that the reply has ended, as after any other reply, the next one is heard, and
+  the button begins its request at once. Without `-D` nothing changes.
+
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
   before.
+
+## 2026-12-25 — Settings page: names for screen readers, and past the menu by key
+
+- **A screen reader now says which sound a switch is for** (Voice › Sounds). It said only "switch" for six of them, and
+  for two on the Plugins pages.
+- **The first press of Tab offers "Skip to content"**, which goes past the menu.
 
 ## 2026-12-25 — Disconnect phones from Home Assistant
 

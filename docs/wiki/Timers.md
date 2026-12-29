@@ -31,6 +31,8 @@ The settings are on the [settings page](Settings-page.md) under **Voice › Time
 - **A timer that ends while the Echo listens or answers** rings once the answer is over, for its whole ringing time.
   Over music, a radio station or other media it rings at once.
 - On an Echo Show, running timers can also show on the screen: see [Timers on screen](Echo-Show.md#timers-on-screen).
+- On an Echo Dot with clock, a running timer counts down on the clock: see
+  [the clock display](Light-ring.md#echo-dot-with-clock-the-clock-display).
 - How loud it rings is the timer volume: with **separate volumes** on, timers have a volume of their own (see
   [Separate volumes](Music-and-volume.md#separate-volumes)); otherwise it is the music volume.
 

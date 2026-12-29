@@ -24,7 +24,7 @@ on that unit on 2026-12-17: first with plain rooted stock in slot A, then with t
 old copies of the port were moved aside and it was restarted, the port ran from the layer's own files, in its own
 domain under enforcing, and reached Home Assistant 63 s after the restart. A voice request has not been made of the
 layer's copy yet. Still to do: phone calls (built from the firmware, not tried) and the rollback. Like the Echo Dot 5's,
-its [guided setup](#the-guided-setup) is new and has not run on a real Echo 4 yet.
+its [guided setup](#the-guided-setup) is new; it has run on one Echo 4, with some help by hand.
 
 - **Storage**: eMMC with A/B slots: `boot_a`/`boot_b`, `uboot_a`/`uboot_b` (the slot's
   loader, loaded by the LK), `system_a`/`system_b` (ext4 system-as-root, 0x3e800000

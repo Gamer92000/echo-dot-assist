@@ -19,7 +19,8 @@ page ([supported Echos](../../README.md#supported-echos)).
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
 README ([README › Install](../../README.md#install)). The [Echo Dot 5](../../devices/cannoli/README.md#the-guided-setup)
 and the [Echo 4](../../devices/laser/README.md#the-guided-setup) have one that is new: the Echo Dot 5's has not run on a
-real one yet, the Echo 4's has run on one, with some help by hand.
+real one yet, the Echo 4's has run on one, with some help by hand. The Echo Dot 5 with clock is installed by hand from
+[its page](../../devices/cheesecake/README.md).
 
 ## Before you start
 
@@ -46,8 +47,8 @@ Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this 
 and boot-root are only ever run by hand, as his XDA thread for the model says, never from an installer or a script.
 So the setup shows you the thread, waits, and checks the Echo afterwards.
 
-The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
-([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 4](../../devices/brownie/README.md),
+The Echo Dot 5 (with or without clock), Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
+([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 5 with clock](../../devices/cheesecake/README.md), [Echo Dot 4](../../devices/brownie/README.md),
 [Echo 4](../../devices/laser/README.md)): ask about it there.
 
 If the unlock gets stuck, or the setup does not see that it went through: see

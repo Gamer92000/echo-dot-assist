@@ -22,7 +22,7 @@ its speaker and microphones. It uses Bluetooth's hands-free profile (HFP).
 | Echo | Status |
 |---|---|
 | Echo Dot 2, Echo Dot 3, Echo Dot 5, Echo Show 5 | works; measured where each model's Bluetooth chip puts a call's audio |
-| Echo 2nd gen, Echo 4, Echo Dot 4, Echo Show 5 2nd gen, Echo Show 8 (1st and 2nd gen) | set up from their firmware, not tried on them yet |
+| Echo 2nd gen, Echo 4, Echo Dot 4, Echo Dot 5 with clock, Echo Show 5 2nd gen, Echo Show 8 (1st and 2nd gen) | set up from their firmware, not tried on them yet |
 | Echo Input | the same, from its firmware; the call plays on its jack or a Bluetooth speaker |
 
 The details for developers: [docs/re-hfp.md](../re-hfp.md); issue
@@ -113,8 +113,8 @@ Assistant: its caller, or `unknown` where the phone gives none. It is empty when
 - Outside a call, the phone's volume does not touch the Echo's.
 
 **Sound.** Wideband (HD voice, 16 kHz) where the phone offers it, which most phones do; narrowband (8 kHz)
-otherwise. Measured on the Echo Dot 2, Dot 3, Dot 5 and Echo Show 5; on the Echo 2nd gen, Echo 4, Echo Dot 4, Echo Input,
-Echo Show 5 2nd gen and Echo Show 8, which have the same Bluetooth chips, not tried yet.
+otherwise. Measured on the Echo Dot 2, Dot 3, Dot 5 and Echo Show 5; on the Echo 2nd gen, Echo 4, Echo Dot 4, Echo Dot 5 with clock,
+Echo Input, Echo Show 5 2nd gen and Echo Show 8, which have the same Bluetooth chips, not tried yet.
 
 ## In Home Assistant
 

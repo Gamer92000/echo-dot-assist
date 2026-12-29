@@ -48,6 +48,7 @@
 #include "improv.h"
 #include "buttons.h"
 #include "ring.h"
+#include "display.h"
 #include "ringlive.h"
 #include "musiclight.h"
 #include "ringdesign.h"
@@ -324,6 +325,12 @@ static uint64_t tx_pos;
 static uint64_t warm_pos, warm_end;                 /* under lock: what of the ring RNNoise has yet to hear first */
 static long long tx_behind_ms;                      /* under lock: since when the stream is behind the ring, 0 not */
 static int tx_far_said;                             /* under lock: this run said it fell TX_FAR behind */
+/* -D: until when the reply's audio so far is heard, the output's latency and the room after it included.  A client that
+ * drives the replies itself keeps one stream open for the conversation (audio-stop ends the run), so tts_on alone says
+ * nothing about its pauses: the talker's gain stood still for all of it, and a peak's cut in it (micgain.h limit_stays)
+ * stayed until the end */
+#define TTS_TAIL_MS 300
+static atomic_llong tts_heard_until;                /* mono_ms */
 static struct micgain mic_gain;                     /* under lock: gain of what the pipeline hears (micgain.h) */
 static int mic_fresh;                               /* under lock: a pipeline started, the gain has not seen it yet */
 static float keyword_db = 1;                        /* under lock: rms of the last wake word, dBFS */
@@ -1898,6 +1905,29 @@ static void quiet_cancel(void)
     quiet_abort = 1;
 }
 
+/* Lock held, -D: whether the last core_tts_begin's reply has its Q_STOP, and whether tts_cut put it there and not the
+ * client's audio-stop */
+static int reply_ended, reply_ended_here;
+/* Lock held, -D: the Q_STOPs the playback thread has yet to take, and how many of them a cut still covers */
+static int stops_queued, cut_stops;
+
+/* Lock held.  A "stop" or the button cuts the reply: the playback thread drops it up to its audio-stop (Q_STOP), which
+ * ends the run.  With -D that may never come: a realtime client keeps one stream open for the whole conversation, for
+ * audio-stop would end it, and nothing told it that the Echo cut the reply.  So it went on sending, and every later
+ * reply was dropped too, up to that audio-stop.  Now the reply ends here: played tells the client, and its own
+ * audio-stop for that reply, if one still comes (crossing the played), ends nothing any more: the button's next run may
+ * have begun.
+ * A client that sends ahead may have ended one reply and begun the next while the first still plays: the cut is for all
+ * of it, up to the last Q_STOP queued (cut_stops).  By the first one alone, the next reply played over the button's run,
+ * and its own Q_STOP ended that run.  None of these is a stop that wake_cut waits for: the last one ends the run */
+static void tts_cut(void)
+{
+    atomic_store(&flush_playback, 1);
+    if (!core_duplex) return;
+    if (!reply_ended) { core_tts_end(); reply_ended_here = 1; }
+    cut_stops = stops_queued; wake_cut = 0;
+}
+
 /* Lock held.  The wake word just heard has had its "stop".  4 s: the engine reports "stop" only in the ~2 s after the
  * wake word, and a round adds at most 1 s */
 static int stop_heard(void) { return heard_ms && stop_ms >= heard_ms && stop_ms - heard_ms < 4000; }
@@ -1976,7 +2006,7 @@ static void trigger(int touch, uint64_t from)
          * cut as stop_word would have cut it, and no run follows */
         LOGT(LOG_REQUESTS, "stop: came during the round, reply cut\n");
         barge_in = 0;
-        atomic_store(&flush_playback, 1);
+        tts_cut();
     } else if (state == SPEAKING && core_duplex && !touch) {
         /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
          * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
@@ -1987,7 +2017,7 @@ static void trigger(int touch, uint64_t from)
         LOGT(LOG_REQUESTS, "barge-in\n");
         wake_cut_ms = mono_ms();
         barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
-        atomic_store(&flush_playback, 1);   /* playback thread drops TTS up to audio-stop, then we restart */
+        tts_cut();                          /* playback thread drops TTS up to audio-stop, then we restart */
     }
     wake_ring_clear();                              /* a trigger may have stopped or cancelled instead of listening */
     pthread_mutex_unlock(&core_lock);
@@ -2077,7 +2107,7 @@ static void stop_word(const unsigned *gen)
         LOGT(LOG_REQUESTS, "stop: reply cut\n");
         barge_in = 0;
         wake_sound_drop();
-        atomic_store(&flush_playback, 1);
+        tts_cut();
     } else if ((state == LISTENING || own) && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         LOGT(LOG_REQUESTS, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */
@@ -2401,14 +2431,18 @@ static int kiosk_score(uint64_t end, int simulated)
  *   micAsr (4 triggers, 2026-09-30), as loud as a quiet talker.  The gain took it for speech and came down for the
  *   command behind it (-32 instead of -26 dBFS in Home Assistant's recording), so it holds still while a sound plays,
  *   and over audio earsup held back across one.  sound: this audio has one in it (sound_in, earsup). */
-static void send_out(const int16_t *pcm, size_t n, int sound)
+static void send_out(const int16_t *pcm, size_t n, int sound, uint64_t at)
 {
     static int16_t out[1024 + MICDENOISE_FRAME];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
-    mic_gain.hold = sound || (core_duplex && atomic_load(&tts_on));
-    micend_run(&mic_end, pcm, n, mic_gain.hold);        /* the level as heard, before the gain; heard_end() acts on it */
-    switch (wakeauto_run(&wake_auto, pcm, n, mic_gain.hold)) {      /* setting wake_sound "auto" */
+    int own = sound || (core_duplex && atomic_load(&tts_on));
+    /* not in the pauses of its stream.  By when this audio was captured, not by now: behind the ring (tx_pump, noise
+     * reduction catching up) the reply's last seconds go out after it was heard, and its trace would be turned up */
+    long long heard = mono_ms() - (long long)(cap_clock() - at) * 1000 / CAP_RATE;
+    mic_gain.hold = own && (sound || heard < atomic_load(&tts_heard_until));
+    micend_run(&mic_end, pcm, n, own);                  /* the level as heard, before the gain; heard_end() acts on it */
+    switch (wakeauto_run(&wake_auto, pcm, n, own)) {    /* setting wake_sound "auto" */
     case WAKEAUTO_PAUSE:
         /* the run listens on (Home Assistant waits 15 s for speech to begin): the sound now, in the pause */
         if (use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
@@ -2488,7 +2522,8 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
         size_t k = n < 1024 ? n : 1024, m;
         const int16_t *p; int held_sound;
         m = earsup_run(pcm, k, at, &p, &held_sound);
-        if (m) send_out(p, m, held_sound || sound_in(at, m));
+        /* m > k: held audio let go, up to this block's end; m < k: this block's start, a sound begins in it */
+        if (m) send_out(p, m, held_sound || sound_in(at, m), m > k ? at + k - m : at);
         pcm += k; n -= k; at += k;
     }
 }
@@ -2514,6 +2549,9 @@ static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONI
 static void tx_pump(size_t block)
 {
     static int16_t piece[1024];
+    static long lag = -1;                           /* tests: HASSMIC_FAKE_TX_LAG, ms the stream stays behind the ring */
+    if (lag < 0) { const char *e = getenv("HASSMIC_FAKE_TX_LAG"); lag = e ? atol(e) * (CAP_RATE / 1000) : 0; if (lag < 0) lag = 0; }
+    uint64_t upto = ring_n > (uint64_t)lag ? ring_n - (uint64_t)lag : 0;
     uint64_t oldest = ring_n > RING_SAMPLES ? ring_n - RING_SAMPLES : 0;
     if (tx_pos < oldest) {                          /* never on a model it was measured on: 4 s behind */
         fprintf(stderr, "mic: %llu ms the ring no longer holds left out\n", (unsigned long long)((oldest - tx_pos) * 1000 / CAP_RATE));
@@ -2532,14 +2570,14 @@ static void tx_pump(size_t block)
     long long t0 = mono_ns();
     /* without noise reduction it is cheap (copies, the gain): all of it at once, as before, so that a thread held up
      * between two pieces (a loaded CI runner) never splits a replay whose end tests find by the block sizes */
-    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < ring_n)) {
+    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < upto)) {
         if (warm_pos < warm_end) {
             size_t o = warm_pos % RING_SAMPLES, k = warm_end - warm_pos < 1024 ? (size_t)(warm_end - warm_pos) : 1024;
             if (k > RING_SAMPLES - o) k = RING_SAMPLES - o;
             denoise_run(ring + o, k, NULL);
             warm_pos += k;
         } else {
-            size_t n = ring_n - tx_pos < 1024 ? (size_t)(ring_n - tx_pos) : 1024;
+            size_t n = upto - tx_pos < 1024 ? (size_t)(upto - tx_pos) : 1024;
             for (size_t i = 0; i < n; i++) piece[i] = ring[(tx_pos + i) % RING_SAMPLES];
             send_mic(piece, n, tx_pos);
             tx_pos += n;
@@ -3147,7 +3185,7 @@ static void *playback_thread(void *arg)
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
-            if (open) { atomic_store(&tts_on, 1); playback_hint(); }
+            if (open) { atomic_store(&tts_heard_until, mono_ms() + TTS_TAIL_MS); atomic_store(&tts_on, 1); playback_hint(); }
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
         case Q_DATA:
@@ -3167,12 +3205,23 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
+            /* before it is written too, with its own length: play_write blocks while the output is full, and a client
+             * may send seconds in one chunk */
+            if (open && play_rate) atomic_store(&tts_heard_until, mono_ms() + play_queued_ms() + TTS_TAIL_MS +
+                                                (long long)it->len * 500 / play_rate / (play_ch ? play_ch : 1));
             if (open && play_write(it->data, it->len) < 0) { play_close(PLAY_CUT); open = 0; }
+            if (open) atomic_store(&tts_heard_until, mono_ms() + play_queued_ms() + TTS_TAIL_MS);
             break;
         case Q_STOP:
             if (open) { play_close(PLAY_OUT); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
+            if (core_duplex) stops_queued--;
+            if (cut_stops && --cut_stops) {         /* cut with another reply behind it (tts_cut): that one goes too */
+                if (proto->played) proto->played();
+                pthread_mutex_unlock(&core_lock);
+                break;
+            }
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
             if (proto->played) proto->played();      /* also without a client: modules reset their state here */
             if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
@@ -3192,13 +3241,24 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
      * listening(0) for the reply, as -w remote has it, not tried */
     if (!wake_wait && !core_duplex) { atomic_store(&streaming, 0); mic_stopped(); }
     if (state != SPEAKING) speak_media = media;
+    /* -D: no Q_STOP is on its way that a wake word in the reply before (core_remote_wake) could wait for: its client goes
+     * from one reply to the next by audio-start.  Left set, wake_cut kept this reply's Q_STOP from ending the run */
+    if (core_duplex && !stops_queued) wake_cut = 0;
+    reply_ended = reply_ended_here = 0;
     core_set_state(SPEAKING);
     q_push(Q_START, media, rate, channels, NULL, 0);
     wake_listen();
 }
 
 void core_tts_data(const void *pcm, size_t len) { if (!atomic_load(&flush_playback)) q_push(Q_DATA, 0, 0, 0, pcm, len); }
-void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
+void core_tts_end(void)
+{
+    if (core_duplex) {
+        if (reply_ended_here) { reply_ended_here = 0; return; }
+        reply_ended = 1; stops_queued++;
+    }
+    q_push(Q_STOP, 0, 0, 0, NULL, 0);
+}
 /* lock held.  cancel() let go of a fetch after its audio began: no Q_STOP of its own follows (one would end the run
  * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
 void core_tts_abandoned(void) { wake_cut = 0; }
@@ -5078,6 +5138,7 @@ static void *term_thread(void *arg)
     while ((r = read(term_pipe[0], &c, 1)) < 0 && errno == EINTR) ;
     pf_shutdown();                      /* (the plugin index's thread asks nothing more; a look of its own cancelled) */
     plugin_shutdown(2000);
+    display_shutdown();                 /* the clock display dark, not a time that stands still */
     term_old(SIGTERM);
     _exit(143);                         /* (a handler before that returned instead of ending: ended all the same) */
 }
@@ -5261,11 +5322,13 @@ int main(int argc, char **argv)
     static const struct improv_hooks improv_hooks = { improv_attention, improv_authorized };
     if (use_bt) improv_start(&improv_hooks);                 /* setup over Bluetooth, when there is no network (improv.c) */
     if (ota_port) ota_start(ota_port);
+    clock_zone_restore();               /* the firmware emptied it at the boot */
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     wakeclip_start();                                   /* its folder tidied before its setting can switch it on */
     { char p[512]; state_file(p, sizeof p, "score_quiet"); scorebias_load(p); }    /* the quiet rooms (scorebias.h) */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
+    display_start();                    /* the clock display, by its settings from the first dot on (display.h) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */
     davs_start();                                             /* Amazon login for artifact downloads (settings page) */
     radio_start();                      /* Thread and Zigbee: what root runs forwarded to Home Assistant (radio.c) */
@@ -5304,6 +5367,7 @@ int main(int argc, char **argv)
     cap_close();
     if (core_local_wake) wake_close(-1);
     ringlive_shutdown();                /* the live ring's frame dark, if it showed */
+    display_shutdown();                /* the clock display's dots off, if it showed */
     ledq_wait(1000);                    /* the Echo Dot 5: that is an unset in ledq's queue, run before we end */
     return 1;
 }

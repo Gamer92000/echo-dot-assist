@@ -106,6 +106,7 @@ TESTS = [
     ("ring-designs", [PY, "tests/fake_web_ring.py"]),
     ("ring-live", [PY, "tests/fake_ha_ring_live.py"]),
     ("ring-live-acs", [PY, "tests/fake_ha_ring_live_acs.py"]),
+    ("clock", [PY, "tests/fake_ha_clock.py"]),
     ("artifacts", [PY, "tests/fake_web_artifacts.py"]),
     ("wyoming", [PY, "tests/fake_ha.py"]),
     ("talk-duplex", [PY, "tests/fake_talk_duplex.py"]),
@@ -136,10 +137,10 @@ DURATIONS = {
     "end-of-request": 49, "esphome-timers": 25, "ota-push": 25, "arbitration": 23, "sounds": 22,
     "plugins-lan": 21, "arb-kiosk": 19, "arb-rounds": 19, "wakesound": 19, "mww": 19, "wake-sound-auto": 19,
     "sendspin": 17, "sendspin-14": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
-    "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 12, "plugins-button": 12, "volumes": 15,
+    "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 78, "plugins-button": 12, "volumes": 15,
     "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25, "clock": 22
 }
 DEFAULT_SECS = 60
 

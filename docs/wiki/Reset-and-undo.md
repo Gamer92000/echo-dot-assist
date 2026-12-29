@@ -57,7 +57,7 @@ Home Assistant or the settings page.
 |---|---|---|
 | **For now** | `adb shell rm /data/local/hassmic/hassmic.conf`, then reboot | A stock, unregistered Echo, which updates itself if it gets internet. |
 | **For good** | `scripts/install-system.sh --uninstall` | The install taken off the system partition. On the Echo Shows this also wipes the Echo's data, which Amazon's apps need to start again: it starts at Amazon's setup. |
-| **All of it** | Reflash the stock firmware from TWRP: step 1 of the model's page | The Echo as it came. The Echo Dot 5 has its own way: [Going back to stock](../../devices/cannoli/README.md#going-back-to-stock). |
+| **All of it** | Reflash the stock firmware from TWRP: step 1 of the model's page | The Echo as it came. The Echo Dot 5 has its own way: [Going back to stock](../../devices/cannoli/README.md#going-back-to-stock), and so has [the one with clock](../../devices/cheesecake/README.md#going-back-to-stock). |
 
 > [!NOTE]
 > Going back to Alexa means letting Amazon update the Echo, and an update may close the hole its unlock used. You

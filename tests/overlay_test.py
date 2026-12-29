@@ -151,6 +151,12 @@ with tempfile.TemporaryDirectory() as t:
               z.read("laser.rules") == read(os.path.join(ROOT, "devices/laser/sepolicy.rules")) and
               z.read("hassmic.rules") == read(os.path.join(ROOT, TREE["hassmic.rules"])) and lm["build"] == "8349",
               "a laser bundle: laser's rules as laser.rules, first in the chain, cannoli's not there, and the build of laser's own FIRMWARE_FILE")
+    d, done = conf_case("cheesecake", read(os.path.join(ROOT, "devices/cheesecake/device.conf")))
+    with zipfile.ZipFile(f"{d}/x.zip") as z:
+        cm = json.loads(z.read("overlay.json"))
+        check(done.returncode == 0 and cm["policy"][0] == {"rules": "cheesecake.rules"} and "cannoli.rules" not in z.namelist() and
+              z.read("cheesecake.rules") == read(os.path.join(ROOT, "devices/cheesecake/sepolicy.rules")) and cm["build"] == "8888",
+              "a cheesecake bundle, its own device.conf: cheesecake's rules, not cannoli's, and Fire OS 8888")
     # the build is the bundle's word: a bundle worked out against another update names that one, whichever the model is
     d, done = conf_case("newer", b"PRODUCT=cannoli\nLAYER=1\nFIRMWARE_FILE=update-kindle-cannoli-NS65751_user_8888_0013759592580.bin   # a comment\n")
     with zipfile.ZipFile(f"{d}/x.zip") as z:

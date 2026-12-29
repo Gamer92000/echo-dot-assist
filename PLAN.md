@@ -1384,6 +1384,10 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] Settings page: names and a way past the menu (2026-12-25). axe found seven switches without a name: six sounds, "Only what
+      runs on this Echo"; the development flag's had none either. "Skip to content" (index.html `#skip`) moves the focus to
+      `<main>` and leaves the address alone, which `route()` reads. Checked with axe and by keyboard in Chrome, not with
+      a screen reader.
 - [x] The pairing hold by the clock (2026-12-25). Both volume keys held 2 s did nothing on an Echo Show 8 1st gen (crown).
       buttons.c looked at the time only when a key event came, so without repeats never during the hold; the reader's
       other holds go by the clock already, and this one does now. With it the Show 8 paired with an Echo 2. That its keys
@@ -2900,6 +2904,10 @@ Run in this order. Each step says what it proves.
       melodic_02 -16.56 LUFS on donut, -16.17 on checkers (another encode); melodic_01 -17.26; the blip's ring cycle
       at peak 6000 -20.81. So the ring's blip went to peak 9850 (`BEEP_PEAK`, -16.5 LUFS; the wake/touch stand-in
       stays 6000), and the page's target is -16.5 (`TS_LUFS`).
+      On the Echo Show 8 (2nd gen), an update can leave the same raw resources under shorter filenames. For the
+      timer and alarm only, if the board's APK entry is missing, `find_sound` looks up the default raw resource by
+      name in `resources.arsc` for both the page and playback. Stored entries only, one package, dense 32-bit offsets
+      and simple string values. `make unit-sounds` puts a qualified resource before the default one.
       Now setting `timer_sound` (timer / alarm / beep / custom, page-only, exported; default stock's timer tone, the
       blip where the firmware has none, `core_timer_sound_default`; a sound without its file is refused, also at
       start, and deleting the chosen upload goes back to the default). The chosen file loops through `play_earcon_while` with `alarm_go`: cut at once
@@ -4532,7 +4540,7 @@ Run in this order. Each step says what it proves.
       first, 2026-12-06 in its own micRaw, flattened above 50 and put even steps' 90 at mixer 50, 20 dB down, issue
       #388).
       Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, cheesecake.
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -5446,6 +5454,45 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+- [x] `-D`: the talker's gain held only while the reply is heard (2026-12-26).  `mic_gain.hold` went by `tts_on`, which
+      lasts from audio-start to audio-stop, and audio-stop ends the run: a client with several replies in one
+      conversation keeps the stream open through all of them, so the hold never ended.  micgain.h's `limit_stays` counts
+      on it ending (what the peak limit took is forgotten then): one loud moment stayed off for the rest of the
+      conversation, and the gain followed nobody in the pauses.  Now the playback thread keeps the time until which the
+      reply is heard (`tts_heard_until`: the chunk being written, the stream's queue, `play_queued_ms`, and 300 ms for the
+      output's latency and the room; a Bluetooth speaker plays later than that), and the gain is held up to it, by when
+      the audio was captured: a stream behind the ring (noise reduction catching up) sends a reply's end after it was
+      heard (`trace()` in the same test, 2.5 s behind by `HASSMIC_FAKE_TX_LAG`; on a PC only).  The end
+      of the request and the Automatic wake sound go by `tts_on` as before.
+      `tests/fake_talk_duplex.py` `gain()`: a talker of -27.1 dBFS is at -39 after a reply with one loud moment on
+      98bcdb39, at -27.1 with the change.  On a Dot 3 (2026-12-23, release 2026.12.08.160405 against the same release
+      with this and the fix for the stop, and opt-in measuring code that was off; blocks A B B A; four recorded voices
+      from a phone 6-7 m away, one stream open per block, 12 replies of 6 s): the same voice after replies at 70 and
+      90 % volume against its first sentence at 50 %, 16 pairs each: median -6.4 dB without (-9.3..-3.4, quieter in all 16),
+      -1.0 dB with it (-5.2..+2.4).  The room's noise goes down with the voice, so this is the level alone: speech to
+      text (Whisper) got no better from it at that distance.
+- [x] `-D`: a "stop" or the button ends the reply for the client too (2026-12-26).  Both set `flush_playback`, which drops
+      the reply up to its audio-stop (Q_STOP): without `-D` that comes with the reply's end, but it ends the run, so a
+      client with several replies in one conversation sends none between them, and nothing told it of the cut.  All it
+      sent was dropped up to that audio-stop, and the button's run, which waits for the Q_STOP, never began (a
+      second press found the reply "already being cut").  Now `tts_cut` queues the Q_STOP itself: `played` goes out, the
+      run is over, the button's begins.  The client's own audio-stop for that reply, crossing the played, is dropped
+      once, or it would end the button's run.  `tests/fake_talk_duplex.py` `stopped()`, both ways: on 98bcdb39 no `played`
+      within 1.5 s; with the change it comes, the next reply plays its 1000 ms, the late audio-stop ends nothing.  Under
+      `-w remote` too, where a `wake_cut` left by a wake word in an earlier reply would have swallowed the Q_STOP.
+      On a Dot 3 (2026-12-26, release 2026.12.08.160405 against the same release with this change alone, blocks A B B A,
+      volume 70 %; a client with one open stream, a second reply of 7 s after each cut): the button (4 each, sent over
+      adb) and "Ziggy, stop" said in the room (4 each).  Without: no `played`, no run at another press, the second reply
+      silent, 8 of 8.  With: `played` and, for the button, the new run 0.34-0.38 s after the PC's command, the second
+      reply heard, 8 of 8.  Heard: the reply found in the Echo's own microphone by cross-correlation, 0.12-0.15 s after
+      it was sent in all 8; without the change nothing over chance.
+      Two more of the same kind, found in review (2026-12-29, PC tests only, the same file's `ahead()`, `earlier()`, `restarted()`):
+      with one reply ended and the next already sent, the cut stopped at the first's Q_STOP, the next played over the
+      button's run and its Q_STOP ended that run; the cut now covers every Q_STOP queued (`cut_stops`), with a `played`
+      each.  And under `-w remote` a `wake_cut` from a reply that got no audio-stop kept the next reply's from ending the
+      run, cut or not: `core_tts_begin` clears it when no Q_STOP is queued.  Open, as before: when the first of two replies
+      sent ahead plays out uncut, its Q_STOP ends the run while the second plays, and the button or a "stop" then finds
+      the Echo idle and does not cut it.
 - [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
       arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
       it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at
@@ -8126,7 +8173,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie, laser); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, cheesecake, brownie, laser); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
@@ -8229,6 +8276,56 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [ ] **On a Dot.**  The wake word from across a room and over loud music, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), Bluetooth audio, the recovery's download.
+
+## Cheesecake port — 2026-12-07
+
+See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli's platform, storage and boot chain
+(`INSTALL=cannoli-ubi`, the layer) on Fire OS 8888, with a display of 107 dots on three LED driver chips.
+
+- [x] **On a clock Dot** (2026-12-07): voice, Home Assistant, the settings page, push updates, adb over Wi-Fi, the
+      display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
+- [ ] **The released layer** (`hassmic-cheesecake-overlay.zip`) put on a clock Dot by `firebreak unlock --device cheesecake
+      --overlay`.
+- [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
+      module loaded on the Echo.
+- [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and
+      AW21036 as stock's `led_display_config.json` does, display.c takes the one that is there, main.sh `display_frame`
+      gives its files.  The device trees' `frame-channel-map` of frame_0..2 is the same for all three, so one map does.
+      The level goes by stock's table (133 steps per driver and cover colour: frame value, brightness, global), where
+      display.c wrote 255 into the frame, a linear brightness and no global value before: at the top a Glacier
+      AW21036 now gets 175 of 255 a dot, stock's most.  Auto kept the light it had (15 % in the dark = level 61) until stock's curve, below.
+      Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
+      again, displayd stopped only once hassmic has the files.  `make unit-display`.
+- [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
+      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; stock's look (below); on the AW21036 whether the look every 5 s for another's writing ever finds one while displayd is
+      down ("something else wrote it" in the log once after the start is
+      displayd's own; "still written over" is not).
+- [x] **Another owner's clock Dots on this version** (2026-12-26, PR #322; which LED driver was not said): the time zone
+      found by itself, timers under and over an hour, the ringing, `clock_show` with text and every icon.  A photo of the
+      board: the nine pads as cannoli's, traced as `docs/img/src/cheesecake-pads.typ`.  A wrong time showed
+      after a restart until the Echo was further up: now dashes until `clock_synced()` and a zone
+      is set (30 s at most).  The Dots' init.puffin.rc empties persist.sys.timezone at every boot: `clock_zone_restore` hands
+      root the last one at the start, on every model.  Not tried on an Echo.
+- [x] **Auto brightness was much too bright in the dark** (same report; about 30 % asked for): the curve was the port
+      author's guess.  Now stock's, over a floor of the owner's (`clock_darkest`, 30; the look not tried on an Echo), from `displayd` (BrightnessManager, 0x3cf00 and 0x3d5c8): step =
+      ln(lux / 5) / (0.053 - 0.0002 x slider), cut to 0..132, the slider 50 until set (0.043); lux from the same HAL,
+      through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against the guess: 5 lux and less 0 / 79 (61 at
+      0 lux), 10 lux 12 / 84, 50 lux 40 / 92, 100 lux 52 / 95, 300 lux 72 / 100; all of it from about 1500 lux.  With
+      auto off the slider is the step itself, x 1.32.
+- [x] **That version on the same owner's clock Dot** (AW21036, cover colour 2, 2026-12-26): dashes 45 s after plugging in, the
+      right time at 65 s; 30 % a good darkest level; less bright than before in a bright room, fine to that owner.  The case's screws
+      are T6, not cannoli's T8.
+- [x] **The time and timers as stock draws them** (2026-12-27; the owner above saw the other font; from `displayd` and
+      its files, not tried on an Echo): the font is `/system/etc/LEDSegmentConfig.json`, digits four dots wide (the "1" three); the colon in
+      the middle column, digits outward from it a column apart; the hour's 0 only in the 24-hour clock.  Timers: a countdown is
+      scheduled for the last 3599999 ms (0x254d6), drawn as minutes and seconds with two digits each (0x27554); no hours
+      anywhere, so `1h23` is gone.  The dot of LED 105 (`TimerIndicator`) is lit while a timer is counted, 106 is the alarms'.  Both were
+      the port's PM and AM: gone, stock has none.  Ringing: `00:00` as an animation without an end (0x27984, times at
+      0x117ee8): 416 ms lit, 617 fading out, 83 dark, 333 fading in, the fades linear in steps of 33 ms (`blendLocked`,
+      0x3fa20); on the digits' group alone (DisplayConfig.json), the timer's dot stays lit, a ringing timer counts until
+      its DeleteAlert.  `clock_show` text in the same font where it fits, else the
+      narrow one (`21.5°C`: 24 columns of 21).
+- [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 
@@ -8343,3 +8440,13 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `tts_expected` set).
 - [ ] A reply fails, a new wake word opens a run, then the old run's `TTS_END` comes: the old reply plays into the new run
       (on the PC; whether Home Assistant still sends it then is not known).
+
+## The settings' list read while it is made (2026-12-29)
+
+Found in the review of PR #488. `settings.c` kept the list of the settings this Echo has in one array, filled in place
+at the first look and again whenever the Show's adaptive colour came or went (athena only; the other models:
+the first look alone). `align_ahead` (the capture thread), `live_names_check`, `core_plugin_event` and `sync_judge` ask
+it without `core_lock`: a setting that is on could read as off meanwhile, and `state_json`'s walk could meet a row that
+was gone, a NULL it did not expect. Never seen on an Echo. Now every asker gets a copy of a finished list.
+`make unit-settings_index` on a PC, four threads and the colour coming and going 1000 times: the old code missed a
+setting that is there at 4-7 % of the looks, the new one at none.
