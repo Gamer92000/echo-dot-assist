@@ -32,6 +32,15 @@ static int on_data(void *arg, const void *d, size_t n)
 static volatile int stop;
 static void *stopper(void *arg) { usleep((useconds_t)(long)arg * 1000); stop = 1; return NULL; }
 
+/* "localhost." is looked up as "localhost": whether the dot resolves without a DNS server is the machine's (systemd-resolved
+ * does it, CI's runners do not), and what http.c makes of the name is what is tested (linked with --wrap=getaddrinfo) */
+int __real_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **out);
+int __wrap_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **out);
+int __wrap_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **out)
+{
+    return __real_getaddrinfo(host && !strcmp(host, "localhost.") ? "localhost" : host, port, hints, out);
+}
+
 static const char *given_up(void *arg) { (void)arg; return stop ? "given up" : NULL; }
 
 int main(int argc, char **argv)

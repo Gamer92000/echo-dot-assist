@@ -634,7 +634,7 @@ unit-hash: build/libmbedtls-host.a
 # http.c and tls.c (issue #236) against Python's servers: TLS 1.3 and 1.2 alone, certificates, bodies, redirects, times
 unit-http: build/libmbedtls-host.a
 	@mkdir -p build
-	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include $(MBEDTLS_INC) tests/unit/http_test.c src/hassmic/http.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/media_ca.c src/hassmic/statefile.c build/libmbedtls-host.a -lpthread -o build/http_test
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include $(MBEDTLS_INC) tests/unit/http_test.c src/hassmic/http.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/media_ca.c src/hassmic/statefile.c build/libmbedtls-host.a -lpthread -Wl,--wrap=getaddrinfo -o build/http_test
 	.venv/bin/python tests/unit/http_test.py build/http_test
 unit-ws: build/libmbedtls-host.a
 	@mkdir -p build
