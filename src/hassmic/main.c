@@ -1415,11 +1415,11 @@ void core_identify(void)
 /* The page's "Play" on its Sounds card: once, at the sounds volume, whatever the wake sound setting says: it was asked for */
 void core_sound_preview(int s) { if (s >= 0 && s < SND_TIMER) sound_queue((enum sound)s); }
 
+void core_dnd_quiet(int on) { if (on != dnd) { dnd = on; fprintf(stderr, "do not disturb: %d\n", on); } }
 int core_dnd(int set)
 {
     if (set >= 0 && set != dnd) {
-        dnd = set;
-        fprintf(stderr, "do not disturb: %d\n", set);
+        core_dnd_quiet(set);
         if (set && satellite_running) { led("-s", "do_not_disturb"); atomic_store(&dnd_clear_at, mono_ms() + 2500); }   /* quiet when restored at start */
     }
     return dnd;
@@ -4070,16 +4070,27 @@ static float vol_db(int v) { return board_vol_db(v); }      /* the Echo's volume
 /* lock held: what volume v should sound like, dB under full: the Echo's curve, or even steps */
 static float want_db(int v) { return !vol_even ? vol_db(v) : v <= 0 ? -INFINITY : EVEN_FLOOR_DB * (100 - v) / 99; }
 
-/* lock held: MainVolume (the Show's index) is the volume, as stock; else ours is kept in state/volume.music */
-static int stream_owns_volume(void) { return !vol_split && !vol_even; }
+/* Night mode has the volume at night_vol, by day it is day_vol (settings.c night_tick; -1: it has not).  A finished
+ * timer rings by the day's all the same: it may be what wakes someone.  Under lock */
+static int night_vol = -1, day_vol = -1;
+static int own_volume(void) { return speaker_mode ? echo_own_volume : core_volume(); }      /* never a Bluetooth speaker's */
+static int at_night(void) { return day_vol >= 0 && (speaker_mode ? echo_own_volume : volume) == night_vol; }   /* and nobody changed it since */
+static int day_volume(void) { return at_night() ? day_vol : own_volume(); }
 
-/* lock held: what a kind (VOL_*) plays at now, its own volume or the music's moved by its offset */
-static int kind_volume(int k) { return kinds[k].linked ? clamp100(core_volume() + kinds[k].offset) : kinds[k].level; }
+/* lock held: MainVolume (the Show's index) is the volume, as stock; else ours is kept in state/volume.music */
+static int stream_owns_volume(void) { return !vol_split && !vol_even && !at_night(); }
+
+/* lock held: the volume a kind (VOL_*) goes by where it has none of its own */
+static int base_volume(int k) { return k == VOL_TIMERS && !speaker_mode ? day_volume() : core_volume(); }
+
+/* lock held: what a kind plays at now, its own volume or the music's moved by its offset */
+static int kind_volume(int k) { return kinds[k].linked ? clamp100(base_volume(k) + kinds[k].offset) : kinds[k].level; }
 
 /* lock held: what everything is turned down from: the volume, or the loudest kind */
 static int loudest(void)
 {
     int v = core_volume();
+    if (!vol_split && base_volume(VOL_TIMERS) > v) v = base_volume(VOL_TIMERS);
     if (vol_split)
         for (int k = 0; k < VOL_KINDS; k++)   /* a call's volume only while one is on: no hidden loud one moves the rest */
             if ((k != VOL_CALLS || atomic_load(&in_call)) && kind_volume(k) > v) v = kind_volume(k);
@@ -4097,7 +4108,7 @@ static int mix_target(void)
 /* lock held: a kind's volume, the volume itself while they are not separate */
 static int kind_now(int k)
 {
-    return vol_split ? kind_volume(k) : core_volume();
+    return vol_split ? kind_volume(k) : base_volume(k);
 }
 
 /* lock held: what audio for volume v is multiplied by: 1 at the mixer's own, 0 at volume 0 */
@@ -4171,9 +4182,9 @@ static void music_volume_write(void)
 int core_separate_volumes(int set)
 {
     if (set >= 0 && (set != 0) != vol_split) {
-        /* on: each starts where everything was on the Echo's own speaker, so nothing jumps (levels after it, from
-         * state/config or an import, then win: settings.c lists them later) */
-        if (set) for (int k = 0; k < VOL_KINDS; k++) kinds[k].level = speaker_mode ? echo_own_volume : core_volume();
+        /* on: each starts where everything was on the Echo's own speaker (by day), so nothing jumps (levels after it,
+         * from state/config or an import, then win: settings.c lists them later) */
+        if (set) for (int k = 0; k < VOL_KINDS; k++) kinds[k].level = day_volume();
         vol_split = set != 0;
         if (!vol_split || speaker_mode == SPEAKER_NONE) music_volume_keep();    /* not a Bluetooth speaker's: core_speaker */
         mix_apply();
@@ -4216,7 +4227,7 @@ int core_kind_linked(int k, int set)
         /* nothing jumps: linked, the offset puts it where it was (the offset spans -100..100, any level from any
          * music volume); apart, its own volume is where it played (a saved or imported offset or volume after it then
          * wins: settings.c lists them later) */
-        int music = speaker_mode ? echo_own_volume : core_volume();         /* never a Bluetooth speaker's */
+        int music = day_volume();
         if (set) kinds[k].offset = clamp_offset(kinds[k].level - music);
         else kinds[k].level = clamp100(music + kinds[k].offset);
         kinds[k].linked = set != 0;
@@ -4273,6 +4284,11 @@ static const char *own_volume_path(void)
     snprintf(p, sizeof p, "%s/volume.speaker", d ? d : "/data/local/hassmic/state");
     return p;
 }
+static void own_volume_keep(int v)           /* lock held */
+{
+    echo_own_volume = v;
+    FILE *f = fopen(own_volume_path(), "w"); if (f) { fprintf(f, "%d\n", v); fclose(f); }
+}
 
 int core_volume(void)
 {
@@ -4282,6 +4298,7 @@ int core_volume(void)
          * setting gone, and the volume moved since is MainVolume's */
         char sv[8], ev[8]; int split = (!settings_peek("separate_volumes", sv, sizeof sv) && !strcmp(sv, "on")) ||
                                        settings_peek("even_volume", ev, sizeof ev) || strcmp(ev, "off");     /* on unless off */
+        if (!settings_night_volume(&night_vol, &day_vol)) split = 1;        /* the mixer is at the day's then */
         FILE *f = fopen(own_volume_path(), "r"), *m = split ? fopen(music_volume_path(), "r") : NULL; int v;
         if (!split && !unlink(music_volume_path())) fprintf(stderr, "volume: state/volume.music left over, the volumes are not separate, the steps not even\n");
         if (f && fscanf(f, "%d", &v) == 1 && v >= 0 && v <= 100) {
@@ -4307,10 +4324,7 @@ void core_speaker(int mode, int pct)
     pthread_mutex_lock(&core_lock);
     int was = core_volume();
     if (mode == speaker_mode) { pthread_mutex_unlock(&core_lock); return; }
-    if (!speaker_mode) {
-        echo_own_volume = was;
-        FILE *f = fopen(own_volume_path(), "w"); if (f) { fprintf(f, "%d\n", was); fclose(f); }
-    }
+    if (!speaker_mode) own_volume_keep(was);
     if (mode == SPEAKER_NONE) { volume = echo_own_volume; if (!stream_owns_volume()) music_volume_keep(); }
     else if (mode == SPEAKER_ABSOLUTE) volume = pct < 0 ? 0 : pct > 100 ? 100 : pct;
     speaker_mode = mode;
@@ -4339,15 +4353,30 @@ static void volume_led(int v, int assistant)
     atomic_store(&vol_clear_at, mono_ms() + 2500);
 }
 
-void core_set_volume(int v)
+static void volume_to(int v)                 /* lock held: no ring */
 {
     volume = clamp100(v);
-    if (!stream_owns_volume() && speaker_mode == SPEAKER_NONE) music_volume_keep();
+    if (speaker_mode == SPEAKER_NONE) music_volume_keep();
     mix_apply();
-    volume_led(volume, 0);
     LOGT(LOG_MUSIC, "volume: %d\n", volume);
     if (connected && proto->volume_changed) proto->volume_changed(volume);
     music_volume_changed(volume);
+}
+
+void core_set_volume(int v) { volume_to(v); volume_led(volume, 0); }
+
+int core_own_volume(int set)
+{
+    if (set >= 0 && speaker_mode) own_volume_keep(clamp100(set));
+    else if (set >= 0) volume_to(set);
+    return own_volume();
+}
+
+void core_night_volume(int night, int day)
+{
+    night_vol = night; day_vol = day;
+    if (speaker_mode == SPEAKER_NONE) music_volume_keep();
+    mix_apply();
 }
 
 /* Speaker equalizer: the mixer's own user EQ (libasp "ASP/UserEq"), which stock set from the Alexa app through PuffinApp.
@@ -4623,9 +4652,11 @@ static void on_volume(int dir)
      * the music; one that follows the music moves with it */
     int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
+    int ring = atomic_load(&alarm_on) && base_volume(VOL_TIMERS) != core_volume();      /* at night a timer rings by the day's */
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
+    else if (ring) { settings_night_day_volume(stepped_volume(day_volume(), dir)); volume_led(day_volume(), 0); }
     else core_set_volume(stepped_volume(core_volume(), dir));
-    int now = k >= 0 ? kind_volume(k) : core_volume();         /* linked: the music moved, the kind with it */
+    int now = k >= 0 ? kind_volume(k) : ring ? day_volume() : core_volume();         /* linked: the music moved, the kind with it */
     /* at 0 as at 10, so a press is still heard where another kind keeps the speaker up (separate volumes;
      * above the loudest, scaled() leaves it at full) */
     atomic_store(&click_q16, (int)lroundf(mix_gain(now > 0 ? now : 10) * 65536));
@@ -4669,6 +4700,7 @@ static void *volume_led_thread(void *arg)
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
         if (tick % 5 == 2) live_names_check();
         if (tick % 50 == 7) { pthread_mutex_lock(&core_lock); settings_log_tick(); pthread_mutex_unlock(&core_lock); }   /* the log's detail, a day */
+        if (tick % 5 == 4) { pthread_mutex_lock(&core_lock); settings_night_tick(); pthread_mutex_unlock(&core_lock); }  /* night mode's times */
         usleep(200000);
     }
     return NULL;

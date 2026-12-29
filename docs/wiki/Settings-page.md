@@ -120,7 +120,7 @@ Echo has its settings: the Screen page only on an Echo Show, Thread & Zigbee onl
 | **Lights** | The light ring's brightness and position, its animations, the ring live from Home Assistant | [Light ring](Light-ring.md) |
 | **Screen** (Echo Show) | What the screen shows, the light band, words and timers on the screen | [Echo Show](Echo-Show.md) |
 | **Music & Bluetooth** | Music Assistant, phones over Bluetooth, a Bluetooth speaker | [Music and volume](Music-and-volume.md), [Bluetooth speaker](Bluetooth-speaker.md) |
-| **Features** | Optional extras, each adding entities to Home Assistant while it is on | [Sensors](Sensors.md), [In Home Assistant](In-Home-Assistant.md) |
+| **Features** | Optional extras, most adding entities to Home Assistant while they are on, and night mode | [Sensors](Sensors.md), [In Home Assistant](In-Home-Assistant.md), [Night mode](Night-mode.md) |
 | **Thread & Zigbee** (Echo 4) | The Echo's Thread and Zigbee radio | [Thread and Zigbee](Thread-and-Zigbee.md) |
 | **Plugins** | Programs by others that run beside the Echo's software, each in a sandbox | [Plugins](Plugins.md) |
 | **Echos** | Every Echo this one knows, and the Echo network | [below](#your-echos), [Several Echos](Several-Echos.md) |

@@ -150,6 +150,17 @@ What changed for people using the Echo, newest first. Details and measurements a
 - These waits now go by the time since the Echo started, which is never corrected. We tried this on a PC with a clock
   that jumps, not on an Echo.
 
+## 2026-12-26 — Night mode
+
+- **New: "Night mode"** (Features page, issue #237, thanks to MineraleYT for the idea and its design). Between two
+  times you choose, the Echo switches Do not disturb on, makes no wake sound and turns its volume down, each only if
+  you want it. It can also dim the light ring and, on an Echo Show, the screen. In the morning everything is as it was
+  before. It is off by default, and works without Home Assistant once the Echo knows the time.
+- **Timers still ring as loud as by day**, and mute is left alone.
+- **What you change during the night stays**, by hand or from Home Assistant.
+- **In Home Assistant**: the switch "Night mode", and the sensor "Night mode active" for automations of your own. More
+  in the wiki: [Night mode](docs/wiki/Night-mode.md).
+
 ## 2026-12-26 — IPv6 that leads nowhere no longer holds connections up
 
 - **A server's next address is tried after a quarter second.** The Echo tried a name's addresses one after another and gave

@@ -17,6 +17,7 @@
 - [Light ring](Light-ring.md)
   - [Your own designs](Light-ring-designs.md)
 - [Sounds](Sounds.md)
+- [Night mode](Night-mode.md)
 - [Echo Show](Echo-Show.md)
   - [Music on the screen](Echo-Show-music.md)
   - [Kiosk Satellite](Kiosk-Satellite.md)

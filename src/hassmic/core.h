@@ -148,8 +148,12 @@ int  core_answer_by_voice(int set);              /* "<wake word>, answer" also a
 int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */
 int  core_bluetooth(int set);                   /* same; -B on the command line: leave the radio to the stock stack */
 int  core_dnd(int set);                          /* same: do not disturb, announcements are dropped (the protocol checks) */
+void core_dnd_quiet(int on);                     /* the same without the ring's pulse (night mode) */
 int  core_volume(void);
 void core_set_volume(int percent);
+int  core_own_volume(int set);                   /* the Echo's own, also while it plays on a Bluetooth speaker; set: the ring
+                                                    does not show it; -1 only reads */
+void core_night_volume(int night, int day);      /* night mode turned it down from day to night: timers ring by day (-1, -1: no more) */
 /* Separate volumes (main.c says how; -1 reads): on/off, and per kind beside the music's (core_volume): its own volume
  * 0..100, whether it follows the music's instead, and by how many points above or below.  Off, all of it is core_volume */
 enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_KINDS };

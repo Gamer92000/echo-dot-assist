@@ -106,6 +106,7 @@ const ICONS = {
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   thermo: '<path d="M14 14.8V4.5a2 2 0 0 0-4 0v10.3a4 4 0 1 0 4 0z"/><path d="M12 10v6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   sparkle: '<path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8z"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   bt: '<path d="M7 7l10 10-5 5V2l5 5L7 17"/>',
@@ -451,6 +452,25 @@ const HELP = {
       return h('p', { class: 'f-model' }, s.model === 'newer' ? 'Model: Amazon\'s newer one, from Amazon.'
         : 'Model: the one in the Echo\'s firmware. Download from Amazon (Models page) gets Amazon\'s newer one (retrained, same sounds).');
     } },
+  night_mode: { icon: 'moon', card: true, ha: ['Night mode', 'Night mode active'],
+    help: 'Between the two times the Echo does what you pick here; in the morning everything is as it was before. What somebody changes during the night, by hand or from Home Assistant, stays, in the morning too. Timers still ring as loud as by day, and mute is left alone. It works without Home Assistant once the Echo knows the time.',
+    status: () => {
+      const n = state.night || {}, from = settingValue('night_from'), until = settingValue('night_until');
+      if (!settingValue('night_mode')) return null;
+      const line = n.active ? `On now, until ${clockTime(until)}.` : from === until ? 'The night starts and ends at the same time, so it never comes.' : `Off now, on from ${clockTime(from)}.`;
+      return h('p', { class: 'f-model' }, n.now < 0 ? 'The Echo does not know the time yet, so everything stays as it is. Home Assistant tells it, or "Time from the internet" (System page).'
+        : `${line} It is ${clockTime(n.now)} on the Echo.`);
+    } },
+  night_from: { parent: 'night_mode' },
+  night_until: { parent: 'night_mode' },
+  night_do_not_disturb: { parent: 'night_mode' },
+  night_wake_sound_off: { parent: 'night_mode' },
+  night_quieter: { parent: 'night_mode', help: 'The volume of everything the Echo plays, but for timers and what plays on a Bluetooth speaker. With separate volumes, voice replies and Echo sounds are turned down to it as well if they are louder; calls keep theirs.' },
+  night_volume: { parent: 'night_mode', when: () => !!settingValue('night_quieter') },
+  night_ring: { parent: 'night_mode', help: 'A fixed brightness instead of the one by day. If "LED auto brightness" is on, the ring gets dim in a dark room by itself.' },
+  night_ring_brightness: { parent: 'night_mode', when: () => !!settingValue('night_ring') },
+  night_screen: { parent: 'night_mode', help: 'A fixed brightness instead of the one by day. If "Adaptive brightness" is on, the screen gets very dark in a dark room by itself.' },
+  night_screen_brightness: { parent: 'night_mode', when: () => !!settingValue('night_screen') },
   plugins_community: { help: 'Official plugins are made by this project, reviewed, and listed as official by the plugin index. Everything else is a community plugin: listed by the index without a review, or installed from a file. Off (the default), the Echo installs none of them and stops those it has, which stay installed. Switching on here asks first. On an Echo whose sandbox lacks its SELinux wall, the page says in full what is missing and how to close the gap in that question and again in the install dialog of every community plugin, which is the step an import, a preset or a copy from another Echo does not skip. Exported and copied to other Echos like any setting: there too, each plugin is installed only with that Echo\'s action button.' },
   plugins: { help: 'A plugin is a program of its own that its author keeps working: another wake word engine, for instance. It runs as a user of its own, under a filter that leaves it no files and no sockets of its own making, and gets only what you accept when you install it. Off: no plugin runs. While on, Home Assistant has an event entity "Plugin" that fires when a plugin is installed, updated or removed on this Echo. While on and a plugin is installed, the Echo asks the plugin index once a day by itself, at a random time, for its list of withdrawn plugins (a request to GitHub Pages that names no plugin and no version), and passes that list to and from the other Echos of its network. Off, it asks nothing. Exported and copied to other Echos like any setting: there it runs only the plugins installed on that Echo, and each install still takes that Echo\'s action button.' },
   wake_events: { icon: 'ear', ha: ['Wake word (event)'], help: 'Home Assistant gets a "Wake word" event each time this Echo hears its wake word. Its type says what came of it: detected (it took it), near_miss (almost: Amazon\'s engine heard something close but did not wake), answered_elsewhere (another Echo or satellite answered it), no_speech (it woke, then nothing was said) and rejected (Home Assistant checked the word and refused it). Count them per room in an automation; a detected followed by no_speech is a false wake. Near misses can come often while the TV or music plays, each an entry in Home Assistant\'s history. microWakeWord has no near misses.' },
@@ -519,6 +539,13 @@ const SUB = {
   speaker_gain: 'For an Echo too quiet at full volume',
   even_volume: 'Each volume step as big as the next',
   volume_button_step: 'How far one press turns the volume',
+  night_mode: 'Quiet at night, by itself',
+  night_do_not_disturb: 'Drops announcements from Home Assistant',
+  night_wake_sound_off: 'Still listens, without the tone',
+  night_quieter: 'Timers still ring as loud as by day',
+  night_ring: 'Every light it shows, also while it listens',
+  night_ring_brightness: 'At 0 it stays dark, also while the microphones are off',
+  night_screen: 'A fixed level while it is night',
   music_duck: 'How far music drops while the assistant listens or speaks',
   timer_stop_from_others: '"Stop" said to another Echo stops a ring here too',
   duck_for_others: 'Music drops here too while another Echo that heard you answers',
@@ -626,6 +653,8 @@ const CHOICE_NAMES = {
 const settingValueIndex = (name) => { const s = state.settings.find((x) => x.name === name); return s ? s.value : -1; };
 const settingValue = (name) => { const s = state.settings.find((x) => x.name === name); return s ? (s.type === 'choice' ? s.choices[s.value] : s.value) : undefined; };
 const label = (s) => { const t = s.label.replace(/ \(experimental\)$/, '').replace(/^Equalizer /, '').replace(' with other Echos', ''); return t[0].toUpperCase() + t.slice(1); };
+const hhmm = (v) => `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+const clockTime = (v) => new Date(2000, 0, 1, Math.floor(v / 60), v % 60).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });     // as this browser writes it
 const fmt = (s, v) => {
   if (s.name === 'timer_ring') return !v ? 'until stopped' : v < 60 ? `${v} s` : `${Math.floor(v / 60)} min${v % 60 ? ` ${v % 60} s` : ''}`;
   if (s.unit === 'dB') return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} dB`;
@@ -1226,6 +1255,11 @@ function control(s, prefix = 's-') {
     r.oninput = paint; r.onchange = () => set(s.name, r.value);
     return { el: h('div', { class: 'slider' }, r, out), update: (x) => { if (!r.matches(':active')) { r.value = x.value; paint(); } } };     // not while dragging
   }
+  if (s.type === 'time') {               // "change" comes with every digit typed: saved once the typing pauses
+    let t = 0;
+    const i = h('input', { type: 'time', id, required: true, onchange: () => { clearTimeout(t); t = setTimeout(() => { t = 0; if (i.value) set(s.name, i.value); }, 800); } });
+    return { el: i, update: (x) => { if (!t && (document.activeElement !== i || !i.value)) i.value = hhmm(x.value); } };
+  }
   const names = CHOICE_NAMES[s.name] || {}, modes = (HELP[s.name] || {}).modes;
   if (modes) {                          // choices worth weighing: a small card each, what each gives and costs one click away
     const cards = s.choices.map((c) => {
@@ -1296,7 +1330,7 @@ function settingRow(s) {
   const status = info.status ? h('div', { class: 'row-status' }) : null;      // under the whole row: what the last change found
   const warns = info.warnings ? h('ul', { class: 'pc row-warn' }) : null;     // what it costs, with the long words
   const more = (info.help && SUB[s.name]) || warns ? moreOf(s.name, info.help && SUB[s.name] ? h('p', {}, act(info.help)) : null, warns) : null;
-  const row = h('div', { class: 'row' + (info.modes ? ' wide' : s.type === 'bool' ? '' : ' val') },
+  const row = h('div', { class: 'row' + (info.modes ? ' wide' : ['bool', 'time'].includes(s.type) ? '' : ' val') },
     h('div', { class: 'row-t' },
       h('div', { class: 'row-label' }, h('label', { for: 's-' + s.name }, label(s)), info.ha === true ? haMark() : null,
         info.tag ? h('span', { class: 'badge' + (info.tag === 'Experimental' ? ' warn' : '') }, info.tag) : null, more ? more.btn : null, saved),
@@ -1321,12 +1355,14 @@ function settingRow(s) {
   return row;
 }
 
+// a feature, or one with its card among them whose entities stay in Home Assistant
+const hasCard = (s) => s.feature || (HELP[s.name] || {}).card;
 function featureCard(s, children) {
   const info = HELP[s.name] || {}, c = control(s), saved = h('span', { class: 'saved' }, 'Saved');
   const kids = children.map((k) => { const r = settingRow(k); r.classList.add('f-child'); return r; });
   const status = h('div');
   const more = moreOf(s.name, info.help ? h('p', {}, act(info.help)) : null,
-    info.ha ? h('div', { class: 'f-ha' }, icon('ha'), h('span', {}, 'In Home Assistant while on: ', info.ha.map((n, i) => [i ? ', ' : '', h('b', {}, n)]))) : null);
+    info.ha ? h('div', { class: 'f-ha' }, icon('ha'), h('span', {}, s.feature ? 'In Home Assistant while on: ' : 'In Home Assistant: ', info.ha.map((n, i) => [i ? ', ' : '', h('b', {}, n)]))) : null);
   const card = h('article', { class: 'feature' },
     h('div', { class: 'f-head' }, h('span', { class: 'f-icon' }, icon(info.icon || 'sparkle')),
       h('div', { class: 'f-text' }, h('div', { class: 'f-title' }, h('label', { for: 's-' + s.name }, label(s)), info.tag ? h('span', { class: 'badge warn' }, info.tag) : null, more.btn, saved),
@@ -1445,8 +1481,8 @@ const PAGE_BUILD = {
       ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean)));
   },
   features: (el, list) => {
-    const cards = list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => (HELP[k.name] || {}).parent === s.name)));
-    const loose = list.filter((x) => !x.feature && !(HELP[x.name] || {}).parent);
+    const cards = list.filter(hasCard).map((s) => featureCard(s, list.filter((k) => (HELP[k.name] || {}).parent === s.name)));
+    const loose = list.filter((x) => !hasCard(x) && !(HELP[x.name] || {}).parent);
     if (loose.length) cards.push(titled(null, loose.map(settingRow)));
     el.append(flow(cards, 360));
   },
@@ -1888,7 +1924,7 @@ function buildOverview(el) {
 
 // Every feature with its switch: what is on, at a glance
 function featureList() {
-  const list = state.settings.filter((s) => s.feature && (HELP[s.name] || {}).icon);
+  const list = state.settings.filter((s) => hasCard(s) && (HELP[s.name] || {}).icon);
   if (!list.length) return null;
   return h('div', { class: 'card' }, h('div', { class: 'sub-head' }, 'Features'), h('div', { class: 'minis' }, list.map((s) => {
     const c = control(s, 'q-'); quick.push({ name: s.name, update: c.update });
@@ -2753,6 +2789,7 @@ function pretty(name, raw) {
   const s = metaOf(name);
   if (!s) return raw;
   if (s.type === 'bool') return raw === 'on' ? 'On' : 'Off';
+  if (s.type === 'time') return raw;
   if (s.type === 'choice') return act((CHOICE_NAMES[name] || {})[raw] || raw);
   return fmt(s, +raw);
 }
@@ -2884,7 +2921,7 @@ async function applySettings() {
   const cols = mxCols(), ch = hmmatrix.changes(mx.plan, cols, mxVal, mxTakes, mx.locked), by = new Map();
   mx.busy = true; mx.notes = []; renderSync();
   for (const c of ch) {
-    if (!by.has(c.to.key)) by.set(c.to.key, { to: c.to, lines: [], ring: new Map(), restart: false });
+    if (!by.has(c.to.key)) by.set(c.to.key, { to: c.to, lines: ['# hassmic settings, copied\n'], ring: new Map(), restart: false });
     const x = by.get(c.to.key);
     if (c.row.startsWith('ring:')) { if (!x.ring.has(c.from)) x.ring.set(c.from, []); x.ring.get(c.from).push(c.row); }
     else {
@@ -2898,7 +2935,7 @@ async function applySettings() {
     try {
       const was = restart ? await startOf(to.e) : null;
       let restarts = restart;
-      if (lines.length) {
+      if (lines.length > 1) {              // (its first says what they are: settings.h SETTINGS_COPY_HEAD)
         const r = (await to.e.call('POST', '/api/set', lines.join(''))).json();
         // what that model has not got (Bluetooth, Wi-Fi motion) is no error worth showing
         const errs = r.errors.split('\n').filter((x) => x && !x.includes('no such setting'));

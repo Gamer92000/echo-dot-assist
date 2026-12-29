@@ -133,6 +133,9 @@ static int log_words_v;                                 /* log_words as stored: 
  * a switch and once more when the clock comes: not per tick, /data is flash */
 static struct { char boot[48]; long long boot_ms, wall; int read, mine; } until;
 static int settings_write(void);                 /* settings_save's, 0 written */
+/* night_mode .. night_screen_brightness, in the table's order.  Ring and screen as by day unless asked: their automatic
+ * brightness goes darker in a dark room than most fixed levels */
+static int night_set[] = { 0, 22 * 60, 7 * 60, 1, 1, 1, 20, 0, 5, 0, 10 };
 
 static long long detail_ms(void) { const char *e = getenv("HASSMIC_LOG_DETAIL_MS"); return e ? atoll(e) : 24LL * 3600 * 1000; }  /* tests */
 static long long boottime_ms(void) { struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
@@ -242,6 +245,7 @@ enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, 
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
           VOL_EVEN, VOL_STEP, BT_NOTE_NAME,
+          NIGHT_MODE, NIGHT_FROM, NIGHT_UNTIL, NIGHT_DND, NIGHT_WAKE, NIGHT_VOL, NIGHT_VOL_AT, NIGHT_RING, NIGHT_RING_AT, NIGHT_SCREEN, NIGHT_SCREEN_AT,
           LOG_WORDS, LOG_REQ, LOG_ARB, LOG_MUS, LOG_BT, LOG_NET, LOG_PLUG, LOG_LIGHT, NSET };
 
 /* Features ("Features" group, feature = 1): Home Assistant lists their entities only while they are on (proto_esphome.c
@@ -464,6 +468,19 @@ static const struct setting table[NSET] = {
     [CALL_LINK]   = { "call_volume_linked", "Calls follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [CALL_LEVEL]  = { "call_volume", "Call volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [CALL_OFFSET] = { "call_volume_offset", "Calls above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
+    /* night_tick below (issue #237).  No feature (feature = 0) though its card is among them: Home Assistant always has
+     * the switch, to switch it on with, and switching it must not close the links */
+    [NIGHT_MODE]  = { "night_mode", "Night mode", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
+    [NIGHT_FROM]  = { "night_from", "Night starts at", "Features", NULL, S_TIME, 0, 1439, 1, 0 },
+    [NIGHT_UNTIL] = { "night_until", "Night ends at", "Features", NULL, S_TIME, 0, 1439, 1, 0 },
+    [NIGHT_DND]   = { "night_do_not_disturb", "Do not disturb at night", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
+    [NIGHT_WAKE]  = { "night_wake_sound_off", "No wake sound at night", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
+    [NIGHT_VOL]   = { "night_quieter", "Quieter at night", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
+    [NIGHT_VOL_AT] = { "night_volume", "Volume at night", "Features", "%", S_INT, 0, 100, 1, 0 },
+    [NIGHT_RING]  = { "night_ring", "Dim the ring at night", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
+    [NIGHT_RING_AT] = { "night_ring_brightness", "Ring brightness at night", "Features", "%", S_INT, 0, 100, 1, 0 },
+    [NIGHT_SCREEN] = { "night_screen", "Dim the screen at night", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
+    [NIGHT_SCREEN_AT] = { "night_screen_brightness", "Screen brightness at night", "Features", "%", S_INT, 1, 100, 1, 0 },
     /* What boot.log keeps (logread.h, issue #363).  The words: off by default, so what was said and answered is not
      * kept on the Echo; exported, a household's choice.  The detail of each topic: off, and off again detail_ms() (a day)
      * after the last was switched on (settings_log_tick): a switch left on from one evening's trouble wrote the flash for
@@ -504,7 +521,7 @@ static int present(enum id i)
     case KIOSK_NET: case KIOSK_MIC: case KIOSK_CAM: case KIOSK_DLNA: return board.kiosk;
     case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
     case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
-    case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
+    case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: case NIGHT_SCREEN: case NIGHT_SCREEN_AT: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
@@ -674,6 +691,8 @@ int settings_get(const struct setting *s)
     case VOL_SPLIT: return core_separate_volumes(-1);
     case VOL_EVEN: return core_even_volume(-1);
     case VOL_STEP: return core_volume_step(-1);
+    case NIGHT_MODE: case NIGHT_FROM: case NIGHT_UNTIL: case NIGHT_DND: case NIGHT_WAKE: case NIGHT_VOL: case NIGHT_VOL_AT:
+    case NIGHT_RING: case NIGHT_RING_AT: case NIGHT_SCREEN: case NIGHT_SCREEN_AT: return night_set[s - table - NIGHT_MODE];
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: return core_kind_linked((int)(s - table - ASSIST_LINK) / 3, -1);
     case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: return core_kind_volume((int)(s - table - ASSIST_LINK) / 3, -1);
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: return core_kind_offset((int)(s - table - ASSIST_LINK) / 3);
@@ -790,6 +809,8 @@ static void put(enum id i, int v)
     case VOL_SPLIT: core_separate_volumes(v); break;
     case VOL_EVEN: core_even_volume(v); break;
     case VOL_STEP: core_volume_step(v); break;
+    case NIGHT_MODE: case NIGHT_FROM: case NIGHT_UNTIL: case NIGHT_DND: case NIGHT_WAKE: case NIGHT_VOL: case NIGHT_VOL_AT:
+    case NIGHT_RING: case NIGHT_RING_AT: case NIGHT_SCREEN: case NIGHT_SCREEN_AT: night_set[i - NIGHT_MODE] = v; break;
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: core_kind_linked((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: core_kind_volume((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: core_set_kind_offset((i - ASSIST_LINK) / 3, v); break;
@@ -833,6 +854,11 @@ static int parse(const struct setting *s, const char *v, int *out)
         n = strtol(v, &end, 10);
         if (!*v || *end || n < settings_min(s) || n > settings_max(s)) return -1;
         *out = (int)n; return 0;
+    case S_TIME: {
+        int h = -1, m = -1, k = 0;
+        if (sscanf(v, "%2d:%2d%n", &h, &m, &k) != 2 || v[k] || h < 0 || h > 23 || m < 0 || m > 59) return -1;
+        *out = h * 60 + m; return 0;
+    }
     case S_CHOICE:
         for (int i = 0, k = settings_choices(s, &names); i < k; i++) if (!strcasecmp(v, names[i])) { *out = i; return 0; }
         if (s - table == WAKE_SOUND) {      /* a switch's other words, as S_BOOL took them before it had three values */
@@ -846,12 +872,159 @@ static int parse(const struct setting *s, const char *v, int *out)
     return -1;
 }
 
-static size_t format(const struct setting *s, char *out, size_t cap)
+static size_t format(const struct setting *s, int v, char *out, size_t cap)
 {
-    const char *const *names; int v = settings_get(s);
+    const char *const *names;
+    if (s->type == S_TIME) return (size_t)snprintf(out, cap, "%02d:%02d", v / 60, v % 60);
     if (s->type == S_BOOL) return (size_t)snprintf(out, cap, "%s", v ? "on" : "off");
     if (s->type == S_CHOICE) { int k = settings_choices(s, &names); return (size_t)snprintf(out, cap, "%s", v >= 0 && v < k ? names[v] : ""); }
     return (size_t)snprintf(out, cap, "%d", v);
+}
+
+/* ---------------------------------------------------------------- night mode (issue #237)
+ * From night_from to night_until, by the Echo's local time, some settings have another value, each if its owner wants it;
+ * afterwards they are back where they were, but for what somebody changed meanwhile.  The night's values go where the
+ * day's do, through the settings' own setters: root (the screen's backlight), the mixer, ledcontroller and Home
+ * Assistant each read them there, none of them has to know of a night.  state/night keeps the day's beside them, from
+ * before the first of them changes until they are back, so neither a restart nor a crash takes one for the other.
+ * Changed by hand is what no longer has the value the night gave it, however it was changed: a volume that Music
+ * Assistant raises for an announcement and puts back is the night's again.
+ * While the clock is not set (after a power cut, until Home Assistant or NTP says) everything stays as it is. */
+static struct { enum id id, on, with; int held, day, night, lifted; } nights[] = {   /* with: changed by hand as one */
+    { .id = DND, .on = NIGHT_DND, .with = DND }, { .id = WAKE_SOUND, .on = NIGHT_WAKE, .with = WAKE_SOUND },
+    { .id = VOLUME, .on = NIGHT_VOL, .with = VOLUME },
+    /* replies and sounds with a volume of their own: no louder than the night's.  Not timers' and calls' */
+    { .id = ASSIST_LEVEL, .on = NIGHT_VOL, .with = ASSIST_LEVEL }, { .id = SOUNDS_LEVEL, .on = NIGHT_VOL, .with = SOUNDS_LEVEL },
+    /* the level before the switch, since setting it switches auto off */
+    { .id = LED_LEVEL, .on = NIGHT_RING, .with = LED_LEVEL }, { .id = LED_AUTO, .on = NIGHT_RING, .with = LED_LEVEL },
+    { .id = SCR_LEVEL, .on = NIGHT_SCREEN, .with = SCR_LEVEL }, { .id = SCR_AUTO, .on = NIGHT_SCREEN, .with = SCR_LEVEL },
+};
+#define NIGHTS ((int)(sizeof nights / sizeof *nights))
+static int loaded, night_active, importing;
+
+static int night_get(int k) { return nights[k].id == VOLUME ? core_own_volume(-1) : settings_get(&table[nights[k].id]); }
+static void night_put(int k, int v)                     /* without the ring's volume steps or its pulse: people sleep */
+{
+    if (nights[k].id == VOLUME) core_own_volume(v);
+    else if (nights[k].id == DND) core_dnd_quiet(v);
+    else put(nights[k].id, v);
+}
+static int night_wants(int k)
+{
+    enum id i = nights[k].id;
+    return night_set[nights[k].on - NIGHT_MODE] && present(i) &&
+           ((i != ASSIST_LEVEL && i != SOUNDS_LEVEL) || (core_separate_volumes(-1) && !core_kind_linked((i - ASSIST_LINK) / 3, -1)));
+}
+static int night_value(int k)
+{
+    int v = night_set[NIGHT_VOL_AT - NIGHT_MODE];
+    switch (nights[k].id) {
+    case DND: return 1;
+    case VOLUME: return v;
+    case ASSIST_LEVEL: case SOUNDS_LEVEL: return nights[k].day < v ? nights[k].day : v;
+    case LED_LEVEL: return night_set[NIGHT_RING_AT - NIGHT_MODE];
+    case SCR_LEVEL: return night_set[NIGHT_SCREEN_AT - NIGHT_MODE];
+    default: return 0;                                  /* the wake sound and the automatic brightnesses: off */
+    }
+}
+static int by_hand(int k)
+{
+    for (int j = 0; j < NIGHTS; j++)
+        if (nights[j].with == nights[k].with && nights[j].held && !nights[j].lifted && night_get(j) != nights[j].night) return 1;
+    return 0;
+}
+/* what a setting is by day: what an export and a copy to another Echo say */
+static int by_day(enum id i)
+{
+    for (int k = 0; k < NIGHTS; k++) if (nights[k].id == i && nights[k].held && !by_hand(k)) return nights[k].day;
+    return settings_get(&table[i]);
+}
+
+/* state/night, there while it is night: "<setting> <by day> <at night>" lines */
+static void night_write(void)
+{
+    char p[300], t[512]; size_t n = (size_t)snprintf(t, sizeof t, "# night mode: <setting> <by day> <now>\n");
+    path(p, sizeof p, "night");
+    for (int k = 0; k < NIGHTS; k++) if (nights[k].held)
+        n += (size_t)snprintf(t + n, sizeof t - n, "%s %d %d\n", table[nights[k].id].name, nights[k].day, nights[k].night);
+    if (statefile_write(p, 0666, t, n)) fprintf(stderr, "night mode: cannot write %s\n", p);
+}
+static int night_read(enum id only, int *night, int *day)       /* NSET: all of them, into nights */
+{
+    char p[300], line[120], name[64]; int d, v, r = -1; path(p, sizeof p, "night");
+    FILE *f = fopen(p, "r"); if (!f) return -1;
+    if (only == NSET) r = 0;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, "%63s %d %d", name, &d, &v) == 3)
+        for (int k = 0; k < NIGHTS; k++) if (!strcmp(table[nights[k].id].name, name)) {
+            if (only == NSET) { nights[k].held = 1; nights[k].day = d; nights[k].night = v; }
+            else if (nights[k].id == only) { *day = d; *night = v; r = 0; }
+        }
+    fclose(f);
+    return r;
+}
+int settings_night_volume(int *night, int *day) { return night_read(VOLUME, night, day); }
+
+int settings_night_active(void) { return night_active; }
+int settings_night_minute(void)
+{
+    const char *e = getenv("HASSMIC_NIGHT_CLOCK"); time_t t = time(NULL); struct tm tm; long long at;       /* tests: a file with the time in it */
+    if (!clock_synced()) return -1;
+    if (e) { FILE *f = fopen(e, "r"); if (!f) return -1; if (fscanf(f, "%lld", &at) == 1) t = (time_t)at; fclose(f); }
+    tzset();                                            /* the zone as root has it now: bionic reads it here only */
+    return localtime_r(&t, &tm) ? tm.tm_hour * 60 + tm.tm_min : -1;
+}
+/* From after until: over midnight.  The same: never */
+static int night_now(void)
+{
+    int m = settings_night_minute(), from = night_set[NIGHT_FROM - NIGHT_MODE], until = night_set[NIGHT_UNTIL - NIGHT_MODE];
+    if (!night_set[0]) return 0;
+    if (m < 0) return night_active;
+    return from <= until ? m >= from && m < until : m >= from || m < until;
+}
+
+/* The day's values in place again for a moment, for what is worked out from them (switching which volumes follow the
+ * music, an import); the next tick lays the night's over what they are then.  Not Do not disturb and the volume: neither
+ * depends on that, and Home Assistant would see them come and go */
+static void night_lift(void)
+{
+    int up[NIGHTS];
+    for (int k = 0; k < NIGHTS; k++) up[k] = nights[k].held && nights[k].id != DND && nights[k].id != VOLUME && !by_hand(k);
+    for (int k = 0; k < NIGHTS; k++) if (up[k]) { nights[k].lifted = 1; night_put(k, nights[k].day); }
+}
+
+void settings_night_tick(void)
+{
+    if (!loaded || importing) return;
+    int now = night_now(), want[NIGHTS], back[NIGHTS], change = now != night_active;
+    for (int k = 0; k < NIGHTS; k++) {
+        want[k] = now && night_wants(k);
+        back[k] = nights[k].held && !want[k] && !nights[k].lifted && !by_hand(k);
+        if (want[k] && (!nights[k].held || nights[k].lifted)) nights[k].day = night_get(k);
+        /* new, lifted, or its value for the night changed: that goes for this night too */
+        want[k] = want[k] && (!nights[k].held || nights[k].lifted || night_value(k) != nights[k].night);
+        change |= want[k] || (nights[k].held && !(now && night_wants(k)));
+    }
+    if (!change) return;
+    if (now != night_active) fprintf(stderr, "night mode: %s\n", now ? "on" : "over");
+    for (int k = 0; k < NIGHTS; k++) if (want[k]) { nights[k].held = 1; nights[k].lifted = 0; nights[k].night = night_value(k); }
+    if (now) night_write();                             /* first: from here on the day's values are only there */
+    for (int k = 0; k < NIGHTS; k++) {
+        if (want[k]) night_put(k, nights[k].night);
+        else if (back[k]) night_put(k, nights[k].day);
+        if (!(now && night_wants(k))) nights[k].held = nights[k].lifted = 0;
+        if (nights[k].id == VOLUME) core_night_volume(nights[k].held ? nights[k].night : -1, nights[k].held ? nights[k].day : -1);
+    }
+    night_active = now;
+    int bad = settings_write();
+    if (now) night_write();
+    else if (!bad) { char p[300]; path(p, sizeof p, "night"); unlink(p); }
+    core_settings_changed();
+}
+
+void settings_night_day_volume(int v)
+{
+    for (int k = 0; k < NIGHTS; k++) if (nights[k].id == VOLUME && nights[k].held) { nights[k].day = v; core_night_volume(nights[k].night, v); }
+    night_write();
 }
 
 /* ---------------------------------------------------------------- file */
@@ -893,7 +1066,7 @@ static int settings_write(void)
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
-        } else { if (!present(i)) continue; format(&table[i], v, sizeof v); }
+        } else { if (!present(i)) continue; format(&table[i], settings_get(&table[i]), v, sizeof v); }
         fprintf(s.f, "%s=%s\n", table[i].name, v);
     }
     if (statefile_commit(&s)) { fprintf(stderr, "settings: cannot write %s\n", p); return -1; }
@@ -955,9 +1128,10 @@ static int peek_in(const char *rel, const char *name, const struct setting *s, c
 
 void settings_load(void)
 {
-    static int loaded; char p[300], line[160]; FILE *f; int led_auto = 1, led_level = -1;
+    char p[300], line[160]; FILE *f; int led_auto = 1, led_level = -1;
     if (loaded) return;
     loaded = 1;
+    night_active = !night_read(NSET, NULL, NULL);       /* went away in the night: settings_night_tick goes on from there */
     path(p, sizeof p, "config");
     if (!(f = fopen(p, "r"))) {
         /* an Echo from before features: what it showed in Home Assistant stays (the speaker if one played) */
@@ -1080,7 +1254,9 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
      * folder first, before it is refused; P4 of a review of 7be9343) */
     if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
     int was = settings_get(s);
+    if (switches((int)(s - table)) && !importing) night_lift();
     put((enum id)(s - table), v);
+    if (importing) for (int k = 0; k < NIGHTS; k++) if (nights[k].id == s - table) nights[k].day = v;
     if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
     if (s - table == TIMER_SOUND && settings_get(s) != v) {
         snprintf(err, errsz, "%s: %s", name, v == TIMER_SOUND_CUSTOM ? "no sound of its own on this Echo: upload one on its page first"
@@ -1092,7 +1268,8 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
         char p[300]; path(p, sizeof p, "adaptive-colour-request");
         if (statefile_write(p, 0666, "", 0)) { snprintf(err, errsz, "%s: could not ask root to apply the setting", name); return -1; }
     }
-    core_settings_changed();
+    settings_night_tick();                              /* its own settings at once; the night's over what was lifted */
+    if (!importing) core_settings_changed();
     if (s->feature && was != v) core_entities_changed();          /* Home Assistant reads the list again */
     return 0;
 }
@@ -1108,9 +1285,9 @@ size_t settings_text(char *out, size_t cap, int export_only)
         if (export_only && (ids[i] == PLUGINS || ids[i] == COMMUNITY) != !pass) continue;
         if (export_only && !s->export_) continue;
         /* a level fixes it (auto off): with auto on, the level is only what the room made it */
-        if (export_only && ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
+        if (export_only && ids[i] == LED_LEVEL && present(LED_AUTO) && by_day(LED_AUTO)) continue;
         if (export_only && ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
-        else format(s, v, sizeof v);
+        else format(s, export_only ? by_day(ids[i]) : settings_get(s), v, sizeof v);
         n += (size_t)snprintf(out + n, cap - n, "%s=%s\n", s->name, v);
         /* the switch's server right after it: not a row of the table (a name, not a value of a kind), exported with it
          * (sntp.c; empty: the default) */
@@ -1164,6 +1341,8 @@ int settings_apply_text(const char *text, char *err, size_t errsz)
 {
     int applied = 0; size_t en = 0;
     if (errsz) err[0] = 0;
+    importing = text_line(text, SETTINGS_EXPORT_HEAD) || text_line(text, SETTINGS_COPY_HEAD);
+    if (importing) night_lift();
     for (int pass = 0; pass < RANKS; pass++) for (const char *p = text; *p; ) {
         char line[SETTINGS_LINE_MAX], *eq, *v; size_t l = strcspn(p, "\n");
         snprintf(line, sizeof line, "%.*s", (int)(l < sizeof line - 1 ? l : sizeof line - 1), p);
@@ -1190,6 +1369,7 @@ int settings_apply_text(const char *text, char *err, size_t errsz)
      * as settings_load does for a config of then.  A wake_sound line sent alone (the page's switch, Compare & copy's
      * changed rows) has no export's first line, and a newer export lists the four */
     if (export_from_before_switches(text)) { int n = wake_sound_was_all(); if (n) { applied += n; settings_save(); } }
+    if (importing) { importing = 0; settings_night_tick(); core_settings_changed(); }
     return applied;
 }
 
