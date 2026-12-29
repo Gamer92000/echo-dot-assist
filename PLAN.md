@@ -7658,6 +7658,11 @@ them), and no Wi-Fi motion.
       `/proc` entries, 16 `ifconfig`/`iwpriv` ioctls from su.  No `!!` line in that boot's log.
 - [ ] From the layer: a voice request, setup from a phone on a unit without a setup, the settings page's Amazon
       downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
+- [ ] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
+      brownie's setups share, with `unlock --check` before the unlock (on a laser it also rehearses the rescue move: the
+      loader's `reboot`, the watchdog, the preloader's window caught again).  The shared steps call the Echo by the model's
+      `SHORT` and say its `TOOLS_NOTE`, `CHECK_NOTE`, `CHECK_HINT` and `UNLOCK_HINT`.  Checked with stand-ins only (`make
+      unit-setup_firebreak`) and in a dry run.  Not yet: any run on an Echo 4, a layer built here.
 
 ## Thread and Zigbee — 2026-11-27
 

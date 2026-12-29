@@ -1,6 +1,6 @@
 #!/bin/bash
-# The guided setup of the Dots gamer-firebreak roots (scripts/lib/firebreak.sh, devices/<codename>/setup.sh: cannoli,
-# brownie; setup_firebreak_test.sh <codename>), its real steps with stand-ins for adb, gamer-firebreak,
+# The guided setup of the Echos gamer-firebreak roots (scripts/lib/firebreak.sh, devices/<codename>/setup.sh: cannoli,
+# brownie, laser; setup_firebreak_test.sh <codename>), its real steps with stand-ins for adb, gamer-firebreak,
 # GitHub, sudo and the prompts: nothing here needs an Echo or the network, and nothing is installed.  What went wrong
 # in its first version (PR #431): a dry run that failed, any rooted Dot taken for one with the port, a fixed address
 # asked for before the Dot had a network, a layer that broke off kept as the layer.
@@ -93,7 +93,7 @@ run step_unlock; [ $RC = 0 ] && ! called "uv run"; ok_ $? "unlock: the port is o
 reset; mkdir -p $FW; echo l > $LAYER; FB_PORT=1; run step_unlock
 [ $RC = 0 ] && called "uv run firebreak unlock --device $DEVICE --overlay .*$LAYER_NAME serial=none"; ok_ $? "unlock: rooted without the port: gamer-firebreak runs, with the layer and no serial of ours"
 reset; mkdir -p $FW; echo l > $LAYER; run step_unlock; [ $RC = 1 ] && said "does not answer with this port"; ok_ $? "unlock: no port afterwards: fails"
-reset; mkdir -p $FW; echo l > $LAYER; FB_EXIT=3; run step_unlock; [ $RC != 0 ]; ok_ $? "unlock: gamer-firebreak failed: fails"
+reset; mkdir -p $FW; echo l > $LAYER; FB_EXIT=3; run step_unlock; [ $RC != 0 ] && { [ -z "$UNLOCK_HINT" ] || said "boot_a"; }; ok_ $? "unlock: gamer-firebreak failed: fails, with the model's hint"
 reset; FB_PORT=1; run step_unlock; [ $RC = 0 ] && cmp -s $LAYER $Q/served && called "uv run"; ok_ $? "unlock: no layer (the step passed over, or the file gone): fetched first"
 reset; FB_PORT=1; mkdir -p $FW; cp $Q/old $LAYER; run step_unlock; [ $RC = 0 ] && cmp -s $LAYER $Q/served; ok_ $? "unlock: a layer from weeks ago: the newest one goes on"
 reset; mkdir -p $FW; cp $Q/old $LAYER; sum $Q/old > $Q/unlock.layer; FB_EXIT=3; run step_unlock; r=$RC; FB_EXIT=; FB_PORT=1; run step_unlock
@@ -112,18 +112,23 @@ reset; touch $Q/port; PROD=donut; ! port_there; ok_ $? "port_there: no for anoth
 
 # --- the wiring is shown unless the Dot itself is there
 reset; run step_usb; [ $RC = 0 ] && ! said TODO; ok_ $? "usb: the Dot is there: nothing to wire"
-reset; PROD=oriole; run step_usb; [ $RC = 0 ] && said "TODO Open the Dot"; ok_ $? "usb: a phone on adb: the wiring is shown"
-reset; STATE_ADB=; run step_usb; said "TODO Open the Dot"; ok_ $? "usb: nothing on adb (a stock Dot): the wiring is shown"
+reset; PROD=oriole; run step_usb; [ $RC = 0 ] && said "TODO Open the $SHORT"; ok_ $? "usb: a phone on adb: the wiring is shown"
+reset; STATE_ADB=; run step_usb; said "TODO Open the $SHORT"; ok_ $? "usb: nothing on adb (a stock Dot): the wiring is shown"
 
-# --- the wires tried (the Echo Dot 4's setup): nothing written, not asked of a Dot that answers already
+# --- the wires tried (a step of the Echo Dot 4's and the Echo 4's setup): nothing written, not asked of a Dot that answers already
 if declare -F step_check > /dev/null; then
     reset; STATE_ADB=; run step_check
     [ $RC = 0 ] && called "uv run firebreak unlock --device $DEVICE --check serial=none" && ! called overlay; ok_ $? "check: gamer-firebreak's --check, no layer, no serial of ours"
     reset; run step_check; [ $RC = 0 ] && ! called "uv run"; ok_ $? "check: the Dot is on adb: passed over"
     reset; PROD=oriole; run step_check; called "uv run"; ok_ $? "check: a phone on adb is not the Dot"
-    reset; STATE_ADB=; FB_EXIT=1; run step_check; [ $RC = 1 ] && said "solder joints"; ok_ $? "check: no answer: fails, says what to look at"
+    reset; STATE_ADB=; FB_EXIT=1; run step_check; [ $RC = 1 ] && said "solder joints" && { [ -z "$CHECK_HINT" ] || said "refuses the loader"; }; ok_ $? "check: no answer: fails, says what to look at"
 fi
 for s in $(printf '%s\n' "$STEPS" | sed -n 's/|.*//p'); do declare -F step_$s > /dev/null || { echo "FAIL step $s has no function"; fail=1; }; done
+# what is said is about this model: "Dot" only where it is one
+if [ "$SHORT" != Dot ]; then
+    ! printf '%s\n' "${NOTES[@]}" "$STEPS" | grep -w Dot && ! declare -f $(declare -F | awk '$3 ~ /^(step_|wifi_|layer_)/ { print $3 }') | grep -v SHORT | grep -w Dot
+    ok_ $? "the steps do not call the $ECHO a Dot"
+fi
 printf '%s\n' "${NOTES[@]}" | grep -q "adbkey"; ok_ $? "last screen: the adb key the Dot is locked to is named"
 
 # --- the install: Wi-Fi first, then what needs an address
@@ -159,6 +164,11 @@ wifi; PASS=; ANSWER="ok 00 192.168.1.40 1"; ask() { return 0; }; run step_instal
 
 # --- a layer of one's own
 reset; PICK=1; run step_tools; [ "$(cat $Q/setup.build)" = source ] && [ "$BUILD_MODE" = source ] && [ "${LAYER##*/}" = hassmic-$DEVICE-mine.zip ] && said "TOOLS .* make cc unzip bc xz${BUILD_TOOLS:+ $BUILD_TOOLS}"; ok_ $? "own build: asked, kept for the next run"
+if [ -n "$BUILD_ZIG" ]; then
+    _have() { [ "$1" != zig ]; }; run step_tools; [ $RC = 1 ] && said "missing: zig $BUILD_ZIG"; ok_ $? "own build: no zig: says so before anything is built"
+    _have() { :; }
+    run step_tools; ! said "missing: zig"; ok_ $? "own build: zig there: goes on"
+fi
 run step_tools; ! said MENU && [ "$BUILD_MODE" = source ]; ok_ $? "own build: not asked again"
 ( cd "$top"; WINDOWS=1; . $DDIR/setup.sh; [ "$BUILD_MODE" = prebuilt ] ); ok_ $? "own build: never on Windows, whatever was kept"
 mkdir -p $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin scripts; printf '#!/bin/sh\n' > $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang; chmod +x $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang

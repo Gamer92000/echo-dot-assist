@@ -1,8 +1,12 @@
-# The guided setup of the Dots that gamer-firebreak (https://github.com/Gamer92000/gamer-firebreak) roots: the Echo Dot 5
-# (cannoli) and the Echo Dot 4 (brownie).  Their devices/<codename>/setup.sh sources this (bash, from the repository
-# root, with device.conf loaded and the helpers of scripts/lib/setup.sh), after setting
+# The guided setup of the Echos that gamer-firebreak (https://github.com/Gamer92000/gamer-firebreak) roots: the Echo Dot 5
+# (cannoli), the Echo Dot 4 (brownie) and the Echo 4 (laser).  Their devices/<codename>/setup.sh sources this (bash,
+# from the repository root, with device.conf loaded and the helpers of scripts/lib/setup.sh), after setting
 #   ECHO          the model in a sentence ("Echo Dot 5")
-#   BUILD_TOOLS   what building its kernel module needs on the PC beside make, cc, unzip, bc and xz
+#   BUILD_TOOLS   what building it needs on the PC beside make, cc, unzip, bc and xz
+#   BUILD_ZIG     the zig version it needs for that, if any
+#   SHORT         what the steps call it ("Dot" when not set); LAYER_MB: the size of its layer's download (7)
+#   TOOLS_NOTE, CHECK_NOTE     said in the tools step, and before its `unlock --check`, when set
+#   CHECK_HINT, UNLOCK_HINT    said when gamer-firebreak's check or unlock did not get through, when set
 # and adds what is its own: UNTESTED, STEPS, step_usb, and further NOTES.  Each step_<id> returns non-zero when it did
 # not finish; the runner then offers retry, skip or quit.  A step checks first whether its result is there already, so a
 # rerun (or work done by hand) passes through quietly.
@@ -15,6 +19,7 @@
 # waits for it, puts it on the Wi-Fi (typed here or given from a phone), and takes the usual settings.  The layer is the
 # newest release's or built here, as asked.
 
+SHORT=${SHORT:-Dot} LAYER_MB=${LAYER_MB:-7}
 FIREBREAK=../gamer-firebreak
 FIREBREAK_URL=https://github.com/Gamer92000/gamer-firebreak
 FIREBREAK_BACKUPS=${XDG_DATA_HOME:-$HOME/.local/share}/firebreak-backups
@@ -29,8 +34,8 @@ WIFI_WAIT=900                        # seconds for the Wi-Fi from a phone: the a
 ROOTED_SKIP=
 NOTES=(
     ""                               # the updates: layer_from
-    "Keep the USB wires soldered: they are the way back in if the Dot ever stops starting ($DDIR/README.md)."
-    "adb over USB takes this PC only: keep a copy of ~/.android/adbkey, and of gamer-firebreak's backup of this Dot ($FIREBREAK_BACKUPS)."
+    "Keep the USB wires soldered: they are the way back in if the $SHORT ever stops starting ($DDIR/README.md)."
+    "adb over USB takes this PC only: keep a copy of ~/.android/adbkey, and of gamer-firebreak's backup of this $SHORT ($FIREBREAK_BACKUPS)."
     "Going back to stock: $DDIR/README.md \"Going back to stock\"."
 )
 
@@ -69,16 +74,22 @@ step_tools() {
     local m
     [ -f $OUT/setup.build ] || layer_from prebuilt          # --restart took the last Dot's choice away
     _have adb && _have curl && _have python3 || need_tools adb curl python3 || return 1
-    port_there && { ok "the port is on the Dot already: nothing else needed"; return 0; }
+    port_there && { ok "the port is on the $SHORT already: nothing else needed"; return 0; }
     [ -z "$WINDOWS" ] || { unlock_elsewhere; return 1; }
     if [ ! -f $OUT/setup.build ]; then
-        info "What goes onto the Dot: a release of this project, or what is in this folder."
+        info "What goes onto the $SHORT: a release of this project, or what is in this folder."
         menu m "Use the newest release (recommended): nothing to compile" "Build it here (Android NDK, 1 GB, and a compiler)"
         [ "$m" = 0 ] && m=prebuilt || m=source
         layer_from $m
         [ -n "$DRY" ] || echo $m > $OUT/setup.build
     fi
     need_tools adb curl fastboot python3 git sha256sum $([ "$BUILD_MODE" = prebuilt ] || echo make cc unzip bc xz $BUILD_TOOLS) || return 1
+    # no distribution has the version the build wants, so not one of need_tools' packages
+    if [ "$BUILD_MODE" = source ] && [ -n "$BUILD_ZIG" ] && [ -z "$DRY" ] && ! _have zig; then
+        fail "missing: zig $BUILD_ZIG. Take it from ziglang.org, put it on the PATH, then try again."
+        info "Or use the newest release instead: scripts/setup.sh $DEVICE --restart asks again."
+        return 1
+    fi
     if command -v uv > /dev/null; then ok "uv"; else
         info "uv runs gamer-firebreak (in a Python environment of its own)."
         ask "Install uv (astral.sh's installer, into ~/.local/bin)?" || return 1
@@ -89,9 +100,10 @@ step_tools() {
     # a live USB session's home is RAM: the backup and the adb key would go with it
     case $(df -PT "$HOME" 2> /dev/null | awk 'NR == 2 { print $2 }') in
     overlay|tmpfs|aufs)
-        warn "Your home folder looks like a live session's, kept in RAM: gamer-firebreak's backup of the Dot and this PC's adb key are lost at shutdown."
+        warn "Your home folder looks like a live session's, kept in RAM: gamer-firebreak's backup of the $SHORT and this PC's adb key are lost at shutdown."
         info "Before you switch the PC off, copy $FIREBREAK_BACKUPS and ~/.android to a real drive.";;
     esac
+    [ -z "$TOOLS_NOTE" ] || info "$TOOLS_NOTE"
     space_ahead 50   # the layer and gamer-firebreak's checkout; what that downloads and backs up goes to your home folder
 }
 
@@ -99,7 +111,7 @@ step_tools() {
 # "Prepare the host").  The rules' uaccess is enough for whoever sits at the PC; over ssh their group plugdev counts,
 # from the next login on.
 step_firebreak() {
-    port_there && { ok "not needed: the port is on the Dot already"; return 0; }
+    port_there && { ok "not needed: the port is on the $SHORT already"; return 0; }
     if [ -d $FIREBREAK/.git ]; then
         task "Updating gamer-firebreak" in_dir $FIREBREAK git pull --ff-only || return 1
     else
@@ -155,12 +167,12 @@ layer_pack() {
 # an earlier Dot is replaced once a release has a newer one.
 step_layer() {
     local found url sum
-    port_there && { ok "not needed: the port is on the Dot already"; return 0; }
+    port_there && { ok "not needed: the port is on the $SHORT already"; return 0; }
     if [ "$BUILD_MODE" = source ]; then
         [ -n "$DRY" ] || { rm -f $UNLOCK_LAYER; mkdir -p $FW; }
         layer_build; return
     fi
-    if [ -n "$DRY" ]; then task "Downloading $LAYER_NAME (7 MB)" curl -fsSL -o $LAYER "<the newest release's, $UPDATE_REPO>"; return 0; fi
+    if [ -n "$DRY" ]; then task "Downloading $LAYER_NAME ($LAYER_MB MB)" curl -fsSL -o $LAYER "<the newest release's, $UPDATE_REPO>"; return 0; fi
     rm -f $UNLOCK_LAYER; mkdir -p $FW
     found=$(curl -fsS --max-time 20 "https://api.github.com/repos/$UPDATE_REPO/releases?per_page=1" 2>> "$LOG" | python3 -c '
 import json, sys
@@ -175,9 +187,23 @@ for a in json.load(sys.stdin)[0]["assets"]:
         return 1
     fi
     [ -s $LAYER ] && _good $LAYER $sum && { ok "$LAYER_NAME, the newest release's"; return 0; }
-    task "Downloading $LAYER_NAME (7 MB)" curl -fsSL -o $LAYER.part "$url" || { rm -f $LAYER.part; return 1; }
+    task "Downloading $LAYER_NAME ($LAYER_MB MB)" curl -fsSL -o $LAYER.part "$url" || { rm -f $LAYER.part; return 1; }
     _good $LAYER.part $sum || { rm -f $LAYER.part; fail "$LAYER_NAME did not arrive as GitHub lists it: try again"; return 1; }
     mv $LAYER.part $LAYER
+}
+
+# gamer-firebreak's own try: its loader into the Echo's RAM, a few questions to it, nothing written.  A bad joint shows
+# here rather than in the unlock.  A model has it by naming `check` in its STEPS
+step_check() {
+    [ -z "$DRY" ] && { adb_is recovery || adb_is device; } && is_dot && { ok "the $SHORT is on adb: the wires work"; return 0; }
+    info "One power cycle, when gamer-firebreak asks for it: the $SHORT answers for about a second after power-on."
+    [ -z "$CHECK_NOTE" ] || info "$CHECK_NOTE"
+    [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL       # a phone's (step_unlock)
+    live "Trying the wires (gamer-firebreak; follow its own prompts)" \
+        in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --check && return 0
+    info "It \"did not answer\"? Try again first; then another USB port, then the solder joints (D+ and D- swapped?)."
+    [ -z "$CHECK_HINT" ] || info "$CHECK_HINT"
+    return 1
 }
 
 # gamer-firebreak does the unlock, the backup, the image and every write itself, and asks its own questions (README.md
@@ -196,15 +222,16 @@ step_unlock() {
             sha256sum < $LAYER | cut -c1-64 > $UNLOCK_LAYER
         fi
     fi
-    info "It asks for the Dot's power to be cut and connected again, a few times. Do each when it says so."
+    info "It asks for the $SHORT's power to be cut and connected again, a few times. Do each when it says so."
     # the serial adb_is found (a phone's, with a stock Dot, which has no adb) is not the Dot's to look for; one given
     # by the person stays
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL
     live "Unlocking and installing (gamer-firebreak; follow its own prompts)" \
-        in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --overlay "$PWD/$LAYER" || return 1
-    waitfor "Looking for this port on the Dot|This port is on the Dot" port_there "" 60 300 && { rm -f $UNLOCK_LAYER; return 0; }
-    fail "gamer-firebreak finished, but the Dot on USB does not answer with this port on it. Trying again runs it again."
-    info "adb says \"unauthorized\"? The Dot takes only the PC that rooted it: ~/.android/adbkey is its key."
+        in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --overlay "$PWD/$LAYER" ||
+        { [ -z "$UNLOCK_HINT" ] || info "$UNLOCK_HINT"; return 1; }
+    waitfor "Looking for this port on the $SHORT|This port is on the $SHORT" port_there "" 60 300 && { rm -f $UNLOCK_LAYER; return 0; }
+    fail "gamer-firebreak finished, but the $SHORT on USB does not answer with this port on it. Trying again runs it again."
+    info "adb says \"unauthorized\"? The $SHORT takes only the PC that rooted it: ~/.android/adbkey is its key."
     return 1
 }
 
@@ -239,21 +266,21 @@ PY
         ) 2>&1 ) || { rm -f $f; fail "$why"; wifi_forget; return 1; }
         [ -z "$WINDOWS" ] || f=$(cygpath -m "$f")
     fi
-    task "Handing the Wi-Fi to the Dot" wifi_hand "$f" $on; r=$?
+    task "Handing the Wi-Fi to the $SHORT" wifi_hand "$f" $on; r=$?
     rm -f "$f"
     [ $r = 0 ] || { [ -n "$DRY" ] || adb shell rm -f $on.new; wifi_forget; return 1; }
     WIFI_R=
-    waitfor "Joining the Wi-Fi|The Dot answered" "wifi_look $id" "" 60 180 || { wifi_forget; return 1; }
+    waitfor "Joining the Wi-Fi|The $SHORT answered" "wifi_look $id" "" 60 180 || { wifi_forget; return 1; }
     [ -n "$DRY" ] && return 0
     set -- $WIFI_R
-    [ "$2" = ok ] && { ok "The Dot is on your Wi-Fi"; return 0; }
+    [ "$2" = ok ] && { ok "The $SHORT is on your Wi-Fi"; return 0; }
     case $4 in
-    notfound) fail "The Dot could not find that network: out of reach, or the name is not exactly right (capitals count).";;
-    noassoc) fail "The network did not let the Dot in: a router that takes only WPA3, or only devices it knows, refuses it.";;
+    notfound) fail "The $SHORT could not find that network: out of reach, or the name is not exactly right (capitals count).";;
+    noassoc) fail "The network did not let the $SHORT in: a router that takes only WPA3, or only devices it knows, refuses it.";;
     wrongkey) fail "The password was not accepted: almost always a typing mistake.";;
-    noaddress) fail "The Dot got onto the network, but no address from it (DHCP).";;
-    nogateway) fail "The Dot got an address, but the router did not answer.";;
-    *) fail "The Dot could not join the network ($4).";;
+    noaddress) fail "The $SHORT got onto the network, but no address from it (DHCP).";;
+    nogateway) fail "The $SHORT got an address, but the router did not answer.";;
+    *) fail "The $SHORT could not join the network ($4).";;
     esac
     wifi_forget
     return 1
@@ -263,11 +290,11 @@ wifi_forget() {
     if [ -n "$WIFI_NEW" ]; then rm -f secrets/wifi.conf; else info "These details came from secrets/wifi.conf: correct or delete it to type them anew."; fi
 }
 wifi_phone() {
-    tell "Put the Dot on your Wi-Fi, from your phone" \
+    tell "Put the $SHORT on your Wi-Fi, from your phone" \
         "In the Home Assistant app: Settings → Devices & services → Add device. Pick the Echo, then your Wi-Fi," \
         "and type its password. The Echo offers this once it has been without a network for 20 seconds." \
         "${DIM}Not listed? Bluetooth on, and the phone next to the Echo. More: the wiki, \"Setting up from a phone\".$N"
-    waitfor "Waiting for the Dot to join your Wi-Fi|The Dot is on your Wi-Fi" '[ -n "$(echo_ip)" ]' "" 60 $WIFI_WAIT
+    waitfor "Waiting for the $SHORT to join your Wi-Fi|The $SHORT is on your Wi-Fi" '[ -n "$(echo_ip)" ]' "" 60 $WIFI_WAIT
 }
 
 # This mirrors install_satellite (scripts/lib/setup.sh) without scripts/install-system.sh, which INSTALL=cannoli-ubi
@@ -283,7 +310,7 @@ step_install() {
         warn "$PRESET: not a settings export (name=value lines)"
         prompt PRESET "Settings file (Enter for none)" ""
     done
-    wait_adb device "Nothing yet? Is the Dot's own power in, and its USB cable? Else cut the power for 5 s and connect it again." || return 1
+    wait_adb device "Nothing yet? Is the $SHORT's own power in, and its USB cable? Else cut the power for 5 s and connect it again." || return 1
     if [ -z "$DRY" ] && ! port_there; then
         fail "What is on USB is no $ECHO with this port on it. Unplug any other device; for the steps before this one: scripts/setup.sh $DEVICE --restart"
         return 1
@@ -293,7 +320,7 @@ step_install() {
         task "Checking it stays up" stays_up ||
         { [ -n "$DRY" ] || { info "end of its log:"; ashell tail -8 /data/local/hassmic/boot.log | sed 's/^/    /'; }; return 1; }
     if [ -n "$DRY" ] || [ -z "$(echo_ip)" ]; then
-        info "The Dot is not on your Wi-Fi yet."
+        info "The $SHORT is not on your Wi-Fi yet."
         menu w "Type the Wi-Fi's name and password here" "Give it from your phone (Home Assistant app, Bluetooth)"
         # not there: "try again" asks anew, with the other way beside it
         if [ "$w" = 0 ]; then wifi_pc; else wifi_phone; fi || return 1

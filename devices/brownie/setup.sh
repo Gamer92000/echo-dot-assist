@@ -1,6 +1,6 @@
 # Guided installation for the Echo Dot 4th gen (brownie), run by scripts/setup.sh (bash, from the repository root,
 # with device.conf loaded and the helpers of scripts/lib/setup.sh).  The same steps, written out: README.md next to
-# this file.  Everything but the wiring and its check is scripts/lib/firebreak.sh's, shared with the Echo Dot 5.
+# this file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5 and the Echo 4.
 #
 # A guided setup with this order of steps installed two Echo Dot 4s (PR #456, 2026-12-25 and 28).  Since then the steps
 # are the shared ones: the same gamer-firebreak command, another way to the layer and to the Wi-Fi.
@@ -38,16 +38,4 @@ step_usb() {
         "" \
         "Insulate the joints, route the wires out, put the screws back, stick the foot loosely back on." \
         "Leave the Dot's own power cable OUT for now: the next step says when to plug it in. Plug the USB end into this PC."
-}
-
-# gamer-firebreak's own try: its loader into the Dot's RAM, a few questions to it, nothing written.  A bad joint shows
-# here rather than in the unlock
-step_check() {
-    [ -z "$DRY" ] && { adb_is recovery || adb_is device; } && is_dot && { ok "the Dot is on adb: the wires work"; return 0; }
-    info "One power cycle, when gamer-firebreak asks for it: the Dot answers for under a second after power-on."
-    [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL       # a phone's (step_unlock)
-    live "Trying the wires (gamer-firebreak; follow its own prompts)" \
-        in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --check && return 0
-    info "It \"did not answer\"? Try again first; then another USB port, then the solder joints (D+ and D- swapped?)."
-    return 1
 }

@@ -282,6 +282,7 @@ _pkg() {
     *:qemu-arm) echo qemu-user;;                    # Ubuntu 26.04 has no qemu-user-static any more
     *:sha256sum) echo coreutils;;
     apt:xz) echo xz-utils;;
+    apt:ninja|dnf:ninja) echo ninja-build;;
     *) echo "$1";;
     esac
 }

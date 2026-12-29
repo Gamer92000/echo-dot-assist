@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-29 — A guided setup for the Echo 4
+
+- **`scripts/setup.sh laser` goes through the whole install of an Echo 4 with you**, on Linux: gamer-firebreak and its USB
+  rules, the newest release's layer, the wiring, a try of the wires that writes nothing, the unlock, then your Wi-Fi and
+  settings. Until now it stopped and pointed to [the Echo 4's page](devices/laser/README.md#the-guided-setup).
+  It is new and has not run on a real Echo 4 yet; the commands it runs are the ones that page had before.
+
 ## 2026-12-29 — A reply that failed at first is fetched again
 
 - **A streamed reply that fails to load while Home Assistant still works on the answer is no longer lost.** If that
