@@ -324,6 +324,12 @@ static uint64_t tx_pos;
 static uint64_t warm_pos, warm_end;                 /* under lock: what of the ring RNNoise has yet to hear first */
 static long long tx_behind_ms;                      /* under lock: since when the stream is behind the ring, 0 not */
 static int tx_far_said;                             /* under lock: this run said it fell TX_FAR behind */
+/* -D: until when the reply's audio so far is heard, the output's latency and the room after it included.  A client that
+ * drives the replies itself keeps one stream open for the conversation (audio-stop ends the run), so tts_on alone says
+ * nothing about its pauses: the talker's gain stood still for all of it, and a peak's cut in it (micgain.h limit_stays)
+ * stayed until the end */
+#define TTS_TAIL_MS 300
+static atomic_llong tts_heard_until;                /* mono_ms */
 static struct micgain mic_gain;                     /* under lock: gain of what the pipeline hears (micgain.h) */
 static int mic_fresh;                               /* under lock: a pipeline started, the gain has not seen it yet */
 static float keyword_db = 1;                        /* under lock: rms of the last wake word, dBFS */
@@ -2401,14 +2407,18 @@ static int kiosk_score(uint64_t end, int simulated)
  *   micAsr (4 triggers, 2026-09-30), as loud as a quiet talker.  The gain took it for speech and came down for the
  *   command behind it (-32 instead of -26 dBFS in Home Assistant's recording), so it holds still while a sound plays,
  *   and over audio earsup held back across one.  sound: this audio has one in it (sound_in, earsup). */
-static void send_out(const int16_t *pcm, size_t n, int sound)
+static void send_out(const int16_t *pcm, size_t n, int sound, uint64_t at)
 {
     static int16_t out[1024 + MICDENOISE_FRAME];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
-    mic_gain.hold = sound || (core_duplex && atomic_load(&tts_on));
-    micend_run(&mic_end, pcm, n, mic_gain.hold);        /* the level as heard, before the gain; heard_end() acts on it */
-    switch (wakeauto_run(&wake_auto, pcm, n, mic_gain.hold)) {      /* setting wake_sound "auto" */
+    int own = sound || (core_duplex && atomic_load(&tts_on));
+    /* not in the pauses of its stream.  By when this audio was captured, not by now: behind the ring (tx_pump, noise
+     * reduction catching up) the reply's last seconds go out after it was heard, and its trace would be turned up */
+    long long heard = mono_ms() - (long long)(cap_clock() - at) * 1000 / CAP_RATE;
+    mic_gain.hold = own && (sound || heard < atomic_load(&tts_heard_until));
+    micend_run(&mic_end, pcm, n, own);                  /* the level as heard, before the gain; heard_end() acts on it */
+    switch (wakeauto_run(&wake_auto, pcm, n, own)) {    /* setting wake_sound "auto" */
     case WAKEAUTO_PAUSE:
         /* the run listens on (Home Assistant waits 15 s for speech to begin): the sound now, in the pause */
         if (use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
@@ -2488,7 +2498,8 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
         size_t k = n < 1024 ? n : 1024, m;
         const int16_t *p; int held_sound;
         m = earsup_run(pcm, k, at, &p, &held_sound);
-        if (m) send_out(p, m, held_sound || sound_in(at, m));
+        /* m > k: held audio let go, up to this block's end; m < k: this block's start, a sound begins in it */
+        if (m) send_out(p, m, held_sound || sound_in(at, m), m > k ? at + k - m : at);
         pcm += k; n -= k; at += k;
     }
 }
@@ -2514,6 +2525,9 @@ static long long mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONI
 static void tx_pump(size_t block)
 {
     static int16_t piece[1024];
+    static long lag = -1;                           /* tests: HASSMIC_FAKE_TX_LAG, ms the stream stays behind the ring */
+    if (lag < 0) { const char *e = getenv("HASSMIC_FAKE_TX_LAG"); lag = e ? atol(e) * (CAP_RATE / 1000) : 0; if (lag < 0) lag = 0; }
+    uint64_t upto = ring_n > (uint64_t)lag ? ring_n - (uint64_t)lag : 0;
     uint64_t oldest = ring_n > RING_SAMPLES ? ring_n - RING_SAMPLES : 0;
     if (tx_pos < oldest) {                          /* never on a model it was measured on: 4 s behind */
         fprintf(stderr, "mic: %llu ms the ring no longer holds left out\n", (unsigned long long)((oldest - tx_pos) * 1000 / CAP_RATE));
@@ -2532,14 +2546,14 @@ static void tx_pump(size_t block)
     long long t0 = mono_ns();
     /* without noise reduction it is cheap (copies, the gain): all of it at once, as before, so that a thread held up
      * between two pieces (a loaded CI runner) never splits a replay whose end tests find by the block sizes */
-    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < ring_n)) {
+    while ((tx_credit_ns > 0 || !mic_denoise) && !mic_end.ended && (warm_pos < warm_end || tx_pos < upto)) {
         if (warm_pos < warm_end) {
             size_t o = warm_pos % RING_SAMPLES, k = warm_end - warm_pos < 1024 ? (size_t)(warm_end - warm_pos) : 1024;
             if (k > RING_SAMPLES - o) k = RING_SAMPLES - o;
             denoise_run(ring + o, k, NULL);
             warm_pos += k;
         } else {
-            size_t n = ring_n - tx_pos < 1024 ? (size_t)(ring_n - tx_pos) : 1024;
+            size_t n = upto - tx_pos < 1024 ? (size_t)(upto - tx_pos) : 1024;
             for (size_t i = 0; i < n; i++) piece[i] = ring[(tx_pos + i) % RING_SAMPLES];
             send_mic(piece, n, tx_pos);
             tx_pos += n;
@@ -3147,7 +3161,7 @@ static void *playback_thread(void *arg)
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
-            if (open) { atomic_store(&tts_on, 1); playback_hint(); }
+            if (open) { atomic_store(&tts_heard_until, mono_ms() + TTS_TAIL_MS); atomic_store(&tts_on, 1); playback_hint(); }
             if (!open) fprintf(stderr, "play: open %u Hz x%u failed\n", it->rate, it->ch);
             break;
         case Q_DATA:
@@ -3167,7 +3181,12 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
+            /* before it is written too, with its own length: play_write blocks while the output is full, and a client
+             * may send seconds in one chunk */
+            if (open && play_rate) atomic_store(&tts_heard_until, mono_ms() + play_queued_ms() + TTS_TAIL_MS +
+                                                (long long)it->len * 500 / play_rate / (play_ch ? play_ch : 1));
             if (open && play_write(it->data, it->len) < 0) { play_close(PLAY_CUT); open = 0; }
+            if (open) atomic_store(&tts_heard_until, mono_ms() + play_queued_ms() + TTS_TAIL_MS);
             break;
         case Q_STOP:
             if (open) { play_close(PLAY_OUT); open = 0; }

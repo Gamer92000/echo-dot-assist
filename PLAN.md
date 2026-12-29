@@ -5450,6 +5450,23 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+- [x] `-D`: the talker's gain held only while the reply is heard (2026-12-26).  `mic_gain.hold` went by `tts_on`, which
+      lasts from audio-start to audio-stop, and audio-stop ends the run: a client with several replies in one
+      conversation keeps the stream open through all of them, so the hold never ended.  micgain.h's `limit_stays` counts
+      on it ending (what the peak limit took is forgotten then): one loud moment stayed off for the rest of the
+      conversation, and the gain followed nobody in the pauses.  Now the playback thread keeps the time until which the
+      reply is heard (`tts_heard_until`: the chunk being written, the stream's queue, `play_queued_ms`, and 300 ms for the
+      output's latency and the room; a Bluetooth speaker plays later than that), and the gain is held up to it, by when
+      the audio was captured: a stream behind the ring (noise reduction catching up) sends a reply's end after it was
+      heard (`trace()` in the same test, 2.5 s behind by `HASSMIC_FAKE_TX_LAG`; on a PC only).  The end
+      of the request and the Automatic wake sound go by `tts_on` as before.
+      `tests/fake_talk_duplex.py` `gain()`: a talker of -27.1 dBFS is at -39 after a reply with one loud moment on
+      98bcdb39, at -27.1 with the change.  On a Dot 3 (2026-12-23, release 2026.12.08.160405 against the same release
+      with this and the fix for the stop, and opt-in measuring code that was off; blocks A B B A; four recorded voices
+      from a phone 6-7 m away, one stream open per block, 12 replies of 6 s): the same voice after replies at 70 and
+      90 % volume against its first sentence at 50 %, 16 pairs each: median -6.4 dB without (-9.3..-3.4, quieter in all 16),
+      -1.0 dB with it (-5.2..+2.4).  The room's noise goes down with the voice, so this is the level alone: speech to
+      text (Whisper) got no better from it at that distance.
 - [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
       arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
       it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at

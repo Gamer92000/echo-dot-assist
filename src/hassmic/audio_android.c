@@ -1178,6 +1178,7 @@ static void s_close(struct pstream *s, int drain)
 int  play_open(unsigned rate, unsigned channels) { return s_open(&voice, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int  play_write(const void *data, size_t len) { return s_write(&voice, data, len); }
 void play_close(enum play_end how) { s_close(&voice, how != PLAY_CUT); }     /* TAIL_MS is in every drain */
+int  play_queued_ms(void) { return (int)(s_queued_us(&voice) / 1000); }
 
 int       music_open(unsigned rate, unsigned channels) { return s_open(&music, rate, channels, SL_ANDROID_STREAM_MEDIA); }
 int       music_write(const void *data, size_t len) { return s_write(&music, data, len); }
