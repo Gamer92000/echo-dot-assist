@@ -53,6 +53,7 @@ TESTS = [
     ("log-detail", [PY, "tests/fake_log_detail.py"]),
     ("esphome-buttons", [PY, "tests/fake_ha_esphome_buttons.py"]),
     ("esphome-timers", [PY, "tests/fake_ha_esphome_timers.py"]),
+    ("timer-ring-light", [PY, "tests/fake_timer_ring_light.py"]),
     ("end-of-request", [PY, "tests/fake_ha_end.py"]),
     ("wakealign", [PY, "tests/fake_ha_wakealign.py"]),
     ("sendspin", [PY, "tests/fake_ma_sendspin.py"]),
