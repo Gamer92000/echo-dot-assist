@@ -149,6 +149,59 @@ async def main(e):
     await until(lambda: ringing() == (True, "90 s"))
     t0 = time.monotonic(); await until(lambda: ringing() == (False, ""), 5)
     check(ringing() == (False, "") and time.monotonic() - t0 < 3, f"rings out after the ring time: {time.monotonic() - t0:.1f} s")
+
+    # A timer that ends while the Echo answers waits with its sound: the ring's time begins when it is heard, not before
+    rings = lambda log=None: sum(int(p) > 6000 for p in re.findall(r"earcon: 5760 samples @ 48000 Hz, peak (\d+)", echo_log() if log is None else log))    # (the wake sound's stand-in: 6000)
+    async def answer(s):
+        """a reply of S seconds, begun"""
+        started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+        n = os.path.getsize(play)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{e.HTTP_PORT}/long.wav?s={s}"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        await until(lambda: os.path.getsize(play) > n)
+    finish = lambda id, name: cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, id, name, 60, 0, False)
+    idle = lambda: echo_log().count("speaking -> idle")
+    n, i = rings(), idle(); await answer(3); finish("u1", "tea")
+    await until(lambda: idle() > i, 8)
+    # by the log's order: the ring begins within 20 ms of the answer's end, before or after the wait above looks again
+    early = rings(echo_log().rpartition("speaking -> idle")[0]) - n
+    check(early == 0 and ringing() == (True, "tea"), f"a timer that ends in an answer longer than its ring time makes no sound in it, and counts as ringing: {early}, {ringing()}")
+    t0 = time.monotonic(); await until(lambda: rings() > n, 2)
+    check(rings() > n, "it rings once the answer is over")
+    await until(lambda: ringing() == (False, ""), 5)
+    check(rings() > n and ringing() == (False, "") and 0.8 < time.monotonic() - t0 < 3, f"for its ring time: {time.monotonic() - t0:.1f} s")
+
+    i = idle(); await answer(3); finish("u2", "tea"); await until(lambda: ringing()[0])
+    n = rings(); cli.button_command(by["stop_ringing"].key); await until(lambda: idle() > i, 8); await asyncio.sleep(0.5)
+    check(rings() == n and ringing() == (False, ""), f"one stopped during the answer stays stopped: {rings() - n}, {ringing()}")
+
+    # Home Assistant's media is no answer: a radio plays for hours, and the ring sounds over it at once
+    n, i, size = rings(), idle(), os.path.getsize(play)
+    cli.media_player_command(mp[0].key, media_url=f"http://127.0.0.1:{e.HTTP_PORT}/long.wav?s=6")
+    await until(lambda: os.path.getsize(play) > size); finish("m1", "tea"); await until(lambda: rings() > n, 2)
+    check(rings() > n and idle() == i, f"a timer that ends while media plays rings over it: {rings() - n}")
+    await until(lambda: ringing() == (False, ""), 4)
+    check(ringing() == (False, "") and idle() == i, f"and rings out before the media is over: {ringing()}")
+    await until(lambda: idle() > i, 8)
+
+    page.set(timer_ring=2); n = rings(); finish("u3", "tea"); await until(lambda: rings() > n)
+    i = idle(); await answer(3); await until(lambda: ringing() == (False, ""), 3.5)
+    check(ringing() == (False, "") and idle() == i, f"a ring heard before the answer gets no more time by it: {ringing()}")
+    n = rings(); await until(lambda: idle() > i, 8); await asyncio.sleep(0.5)
+    check(rings() == n, "and does not come back after it")
+
+    n = rings(); finish("u4", "tea"); await until(lambda: rings() > n)
+    i = idle(); await answer(3); finish("u5", "eggs"); await until(lambda: idle() > i, 8); n = rings()
+    await until(lambda: rings() > n, 2)
+    check(rings() > n and ringing() == (True, "tea, eggs"), f"a second timer that ends in the answer rings after it, with the first: {ringing()}")
+    await until(lambda: ringing() == (False, ""), 5); check(ringing() == (False, ""), "and they ring out")
+
+    page.set(timer_ring=0); i = idle(); await answer(3); finish("u6", "tea"); await until(lambda: idle() > i, 8); n = rings()
+    await until(lambda: rings() >= n + 6, 5)
+    check(rings() >= n + 6 and ringing() == (True, "tea"), "ring time 0: it rings after the answer until it is stopped")
+    cli.button_command(by["stop_ringing"].key); await until(lambda: ringing() == (False, ""))
+    check(ringing() == (False, ""), "and the stop ends it")
     page.set(timer_ring=60)
 
     # cleared first: still set from the run before, the wait returned at once and the error reached an idle Echo (CI)
@@ -406,12 +459,16 @@ async def main(e):
     check(isinstance(lux, SensorInfo) and lux.device_class == "illuminance" and lux.unit_of_measurement == "lx" and int(lux.state_class) == 1
           and conf().get("light_sensor") == "on", "light sensor switched on on the page: illuminance listed, kept in the settings file")
     await until(lambda: last3(lux.key, SensorState) is not None)
-    with open(env["HASSMIC_LUX"], "w") as f: f.write("68\n")                # flicker: not sent
-    await asyncio.sleep(1.5)                                               # the sensor is read once a second
-    with open(env["HASSMIC_LUX"], "w") as f: f.write("150\n")
+    def lux_to(v):
+        with open(env["HASSMIC_LUX"], "w") as f: f.write(f"{v}\n")
+    # flicker of 12 % (a 24-27 lx room sent every swing, forum 2026-12-23) and a lone 0 for a second: neither goes out
+    # (luxfilt.h: the median of 5 s, then 20 %, at least 2 lx); the sensor is read once a second
+    for v in (75, 67, 75, 67): lux_to(v); await asyncio.sleep(1.1)
+    lux_to(0); await asyncio.sleep(1.1); lux_to(67); await asyncio.sleep(2.2)
+    lux_to(150)
     await until(lambda: last3(lux.key, SensorState) == 150)
     sent = [x.state for x in st3 if isinstance(x, SensorState) and x.key == lux.key]
-    check(sent == [67, 150], f"illuminance from the sensor file, sent on a real change, not on flicker: {sent}")
+    check(sent == [67, 150], f"illuminance from the sensor file, sent on a real change, not on flicker or a lone 0: {sent}")
 
     # The Echo Show's backlight (issue #126): stock's "Adaptive brightness", the level without it, the curve's adjustment
     # with it.  Into state/config, which root's main.sh backlight sets as Android's settings (tests/unit/backlight_test.py)

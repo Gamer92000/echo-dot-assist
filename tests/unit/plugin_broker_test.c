@@ -579,6 +579,13 @@ int main(void)
       CHECK(plugs[0].state == P_DEAD && !plugs[0].want && plugs[0].withdrawn && strstr(plugs[0].why, "community plugins are switched off"), "the plugin from a file is not started, and its card says why");
       plugin_community(1); community_due = 0; plugin_withdrawn_changed();
       CHECK(plugs[0].state == P_SPAWNING && !plugs[0].withdrawn, "on again: the rescan starts it");
+      /* plugins and community plugins off, and both on again before its process is gone and the broker has looked */
+      plugin_community(0); plugs[0].want = 0; h_stop(&plugs[0]);
+      { const struct ps_plugin *list; ps_lock(); ps_scan(&list); ps_unlock(); }
+      start(H_ID);                                      /* (plugins on: as start_all; community plugins are off still) */
+      CHECK(plugs[0].state == P_STOPPING && !plugs[0].want, "(asked for on its way out, while community plugins are off)");
+      plugin_community(1); community_due = 0; plugin_withdrawn_changed();
+      CHECK(plugs[0].want, "community plugins on before it is gone: it starts again then (it stayed stopped)");
       plugs[0].state = P_DEAD; plugs[0].slot = -1; go = g; }
     h_skew_ms += 61000; fall(F_SEGV_CORE); fall_begin();
     CHECK(!core_held[0] && core_count == 1 && cores() == 1, "one more than a minute later: the old ones are forgotten, nobody waits");
@@ -625,6 +632,43 @@ int main(void)
     CHECK(!falls && !falls_off && count() == -1, "switched on again: the count is gone");
     start(H_ID);
     CHECK(plugs[0].state == P_SPAWNING, "and the plugin starts");
+
+    /* switched off and on again before its process is gone: the owner's doing, not a crash of its own, however often */
+    { struct plug *x = plug_of(H_ID); int g = go; struct plugrun_msg gone = { PLUGRUN_EXITED, 0, 0, 0, 0, 0 }; int ok[4] = { 1, 1, 1, 1 }, own = 1; go = 1;
+      for (int way = 0; way < 4; way++) {
+          x->ncrash = x->off = 0;
+          for (int k = 0; k < CRASHES_MAX + 1; k++) {
+              x->state = P_RUN; x->slot = 0; x->want = 1; x->waits = x->lost = x->killed = x->withdrawn = 0; x->why[0] = 0; x->next_start = 0;
+              if (way == 0) { plugin_feature(0); plugin_feature(1); start(H_ID); }
+              else if (way == 1) { plugin_community(0); community_due = 0; plugin_withdrawn_changed(); plugin_community(1); community_due = 0; plugin_withdrawn_changed(); }
+              else if (way == 2) { plugin_enable(H_ID, 0); plugin_enable(H_ID, 1); }
+              /* on its way out for an update, and refused before it is gone: a reason that came after the stop */
+              else { plugin_restart(H_ID, "test"); plugin_community(0); community_due = 0; plugin_withdrawn_changed(); }
+              ok[way] &= x->state == P_STOPPING && x->want;
+              launcher_message(&gone);
+              ok[way] &= x->state == P_DEAD && !x->ncrash && !x->off && x->want && x->next_start && x->next_start - now_ms() <= 100;
+              if (way == 3) { plugin_community(1); community_due = 0; }
+          }
+      }
+      CHECK(ok[0], "plugins switched off and on again six times, each before it was gone: no crash counted, never switched off, started again at once");
+      CHECK(ok[1], "... community plugins off and on: the same");
+      CHECK(ok[2], "... its own switch off and on: the same");
+      CHECK(ok[3], "... refused while it is on its way out for a restart: no crash either");
+      /* what it did itself counts as before, five times switch it off; not once it is not wanted any more */
+      x->ncrash = x->off = 0;
+      for (int k = 0; k < CRASHES_MAX; k++) {
+          x->state = P_RUN; x->slot = 0; x->want = 1; x->waits = x->lost = x->killed = x->withdrawn = 0; x->why[0] = 0;
+          pthread_mutex_lock(&bl); stop(x, "it stopped answering"); pthread_mutex_unlock(&bl);
+          launcher_message(&gone);
+          own &= x->ncrash == k + 1 && x->off == (k == CRASHES_MAX - 1);
+      }
+      CHECK(own && !x->want, "stopped five times for what it did: five crashes, switched off");
+      x->ncrash = x->off = 0; x->state = P_RUN; x->slot = 0; x->want = 1; x->why[0] = 0;
+      pthread_mutex_lock(&bl); stop(x, "it stopped answering"); pthread_mutex_unlock(&bl);
+      plugin_enable(H_ID, 0); launcher_message(&gone);
+      CHECK(!x->ncrash && !x->next_start && x->state == P_DEAD, "... and switched off before it is gone: nothing counted, no start again");
+      plugin_enable(H_ID, 1);
+      x->state = P_DEAD; x->slot = -1; x->ncrash = x->off = 0; go = g; }
 
     /* ---- places: RUN_MAX at once and run_mem MB of their memory limits, a plugin without one waits for one (and
      * starts when one is free, the oldest first), and the wake word engine's plugin always has one */
@@ -1215,12 +1259,13 @@ int main(void)
         CHECK(!wrong, "net.lan, net.internet: the broker refuses before any lookup or socket what the entry does not allow (no address, a name for net.lan, outside the network, loopback, multicast, a port not listed, port 0 of two, 5555 under \"any\", DNS's ports for net.lan, the network for net.internet, an entry or a kind it has not)");
         /* what passes the broker goes to a worker, which holds every address to pnet_address_ok: loopback by name for
          * net.internet (the lookup is its), refused there; and a plugin that hears requests has the worker's lines
-         * private (where it connects is its own choice) */
+         * private (where it connects is its own choice).  Asked of a worker: by net_next, which only
+         * a request handed to one moves; net_pending is 0 again once a quick worker answered */
         snprintf(logq, sizeof logq, "%s/lan.log", h_dir); freopen(logq, "w", stderr); setvbuf(stderr, NULL, _IONBF, 0);
         p->caps |= PM_CAPBIT(PM_CAP_REQUEST_AUDIO);
         { struct pm_connect c = { PM_CAP_NET_INTERNET, 0, pm_s("127.0.0.1"), 443 };
-          SEND(pm_put_connect, 230, &c);
-          CHECK(p->net_pending == 1, "net.internet to a name or address: asked of a worker");
+          int asked = p->net_next; SEND(pm_put_connect, 230, &c);
+          CHECK(p->net_next != asked, "net.internet to a name or address: asked of a worker");
           for (int i = 0; i < 100 && (r = recv(h_peer, b, sizeof b, MSG_DONTWAIT)) <= 0; i++) usleep(20000);
           CHECK(r > 0 && !pm_head(b, (size_t)r, &h, &body, &bl) && h.type == PM_ERR && h.id == 230 && !pm_get_err(body, bl, &e) && e.code == PM_ERR_DENIED && !p->net_pending,
                 "... loopback: refused by the worker (DENIED)");
@@ -1228,8 +1273,8 @@ int main(void)
                 "the worker's line about a plugin that hears requests: private"); }
         p->caps &= ~(PM_CAPBIT(PM_CAP_REQUEST_AUDIO));
         { struct pm_connect c = { PM_CAP_NET_LAN, 1, pm_s("169.254.0.1"), 5353 };
-          SEND(pm_put_connect, 231, &c);
-          CHECK(p->net_pending == 1, "net.lan to a link-local address at any port of an \"any\" entry: asked of a worker");
+          int asked = p->net_next; SEND(pm_put_connect, 231, &c);
+          CHECK(p->net_next != asked, "net.lan to a link-local address at any port of an \"any\" entry: asked of a worker");
           for (int i = 0; i < 600 && (r = recv(h_peer, b, sizeof b, MSG_DONTWAIT)) <= 0; i++) usleep(20000);
           CHECK(r > 0 && !pm_head(b, (size_t)r, &h, &body, &bl) && h.id == 231 && !p->net_pending, "... answered (a socket, or why not), nothing left pending"); }
         freopen("/dev/null", "w", stderr);

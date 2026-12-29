@@ -34,7 +34,8 @@ A press:
   page](Settings-page.md#logging-in), or a phone [setting up the Wi-Fi](Setting-up-from-a-phone.md);
 - **answers a call** that rings, [Drop In](Drop-In.md) or a [phone call](Phone-calls.md), and ends one that runs.
 
-Held: the ring warns at 5 seconds, and at 10 seconds the Echo does a [factory reset](Reset-and-undo.md#factory-reset).
+Held: the ring warns at 5 seconds, and at 10 seconds the Echo does a [factory reset](Reset-and-undo.md#factory-reset). You can
+[switch that off](#no-factory-reset-by-the-button).
 
 ### Double and triple press
 
@@ -43,7 +44,7 @@ action button, so not there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/settings/card-voice--action-button-dark.png">
-  <img alt="The Action button card on the settings page's Voice page: the switch Double and triple press of the action button, off, with the line Press twice for next, three times for previous." src="img/settings/card-voice--action-button-light.png">
+  <img alt="The Action button card on the settings page's Voice page: the switch Double and triple press of the action button, off, and the switch Factory reset by holding the action button, on." src="img/settings/card-voice--action-button-light.png">
 </picture>
 
 - **Press twice** to skip to the next track, **three times** to go back to the previous one, for Music Assistant and
@@ -54,10 +55,27 @@ action button, so not there.
   pauses, that much later.
 - Home Assistant's **Button** event fires for whatever acts as a single press, never for a skip.
 
+### No factory reset by the button
+
+**Voice › Action button › Factory reset by holding the action button**, on by default. Switch it off where children or
+guests can reach the Echo. The Echo Shows have no action button, so not there.
+
+- Holding the button then shows no warning and resets nothing, however long.
+- Amazon's own reset, which comes at 21 seconds, is stopped too. Give the switch about 10 seconds to take effect.
+- Short presses and the `action_hold` event in Home Assistant work as before.
+- You can still reset the Echo from Home Assistant or the settings page: [Factory
+  reset](Reset-and-undo.md#factory-reset).
+
+> [!NOTE]
+> An Echo that lost its Wi-Fi cannot be reached from Home Assistant or the settings page, and with this off the button
+> cannot reset it either. After ten minutes without a network you can still give it a new one [from a
+> phone](Setting-up-from-a-phone.md), with a short press of the button.
+
 ## The volume buttons
 
 - **A press** turns the volume up or down by 10 points, from the nearest ten (at 43, a press up goes to 50), and the
-  ring shows the level. While the Echo plays on a
+  ring shows the level. Another step, from 1 to 20 points: **Sound › Speaker › Volume button step** on the
+  [settings page](Settings-page.md). While the Echo plays on a
   [Bluetooth speaker](Bluetooth-speaker.md), they set the speaker's volume. More on volumes:
   [Music and volume](Music-and-volume.md).
 - **Both held together for 2 seconds** pair two Echos, so they can share wake words without Home Assistant's help:
@@ -86,7 +104,8 @@ The event entity **Button** fires for each press and each 1-second hold, besides
 
 - **A press counts when you let go within the second**, so a hold never fires both.
 - **A hold is Home Assistant's alone.** The volume steps, and the action button acts, only for a press let go within
-  the second. Held on, the action button still warns at 5 seconds and resets the Echo at 10.
+  the second. Held on, the action button still warns at 5 seconds and resets the Echo at 10, unless you
+  [switched that off](#no-factory-reset-by-the-button).
 - **Nothing fires** for both volume buttons held (that pairs Echos), or for the press that lets in a browser or a
   phone setting up the Wi-Fi.
 - **One exception for `action_hold`:** when a plugin was copied to this Echo from another one, the settings page

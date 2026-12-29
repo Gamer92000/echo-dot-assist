@@ -117,7 +117,7 @@ static int connect_as(struct ws *w, const char *host, int port, const char *path
     if (fd < 0) { if (err) snprintf(err, cap, "%s:%d does not answer", host, port); return -1; }
     if (secure) {
         char e[300];
-        if (!(t = tls_open(fd, host, verify, tls_now_ms() + 10000, NULL, e, sizeof e))) { if (err) snprintf(err, cap, "%s", e); close(fd); return -1; }
+        if (!(t = tls_open(fd, host, verify, NULL, tls_now_ms() + 10000, NULL, e, sizeof e))) { if (err) snprintf(err, cap, "%s", e); close(fd); return -1; }
     }
     ws_random(nonce, sizeof nonce); b64_encode(nonce, 16, key, 0, 1);
     int v6 = strchr(host, ':') != NULL;                         /* Host: [v6]:port */

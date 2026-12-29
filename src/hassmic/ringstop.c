@@ -65,7 +65,9 @@ static long long mono_ms(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-static int ours(void) { return arb_running() && arb_mode(-1) == ARB_HASSMIC && arb_peers() > 0; }   /* not under rs: arb's lock */
+/* Any member, not only those in rounds: one that rings with its microphones switched off by the button hears no "stop"
+ * itself, and one with arbitration off may be a room away as well.  Not under rs: arb's lock */
+static int ours(void) { return arb_running() && arb_mode(-1) == ARB_HASSMIC && arb_heard() > 0; }
 
 static void wake_loop(void) { if (atomic_load(&started)) pthread_cond_signal(&cv); }     /* rs held */
 

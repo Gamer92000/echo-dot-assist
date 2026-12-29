@@ -166,6 +166,9 @@ speech detector helps as well: a kettle or a door as loud as your voice does not
 - **Start with Relaxed.** If you turn away or drop your voice a lot in the middle of a sentence, the request may end
   too soon.
 - A voice as loud as yours counts as yours.
+- If you say the wake word again while the Echo still listens, the request stays open for what you say next.
+  Said softly, this works mostly with Relaxed: the shorter pauses are often over before the word is recognised, and the
+  Echo then starts a new request instead.
 - Home Assistant's own end (its "Finished speaking detection") still applies: a request never runs longer than
   without the setting.
 - With **Requests and wake words in detail** on, the log says `end of request: heard here (talker -41.2 dBFS, ...)`

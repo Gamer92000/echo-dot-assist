@@ -37,6 +37,9 @@
 /* out_left (tls_write): whether the record a write left pending is still pending, which no public function says */
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "mbedtls/error.h"
+#include "mbedtls/oid.h"
+#include "mbedtls/pem.h"
+#include "mbedtls/sha256.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
@@ -121,6 +124,80 @@ static mbedtls_x509_crt *ca_chain(void)
     return r;
 }
 
+void tls_ca_free(mbedtls_x509_crt *ca)
+{
+    if (ca) { mbedtls_x509_crt_free(ca); free(ca); }
+}
+
+/* What mbedTLS has no parser for: refused as without this callback where critical; the rest it would pass over without a
+ * word, and a CA with Name Constraints then be trusted beyond what it says of itself.
+ * No mbedTLS release reads Name Constraints (3.6.8 and 4.3.0 looked at, 2026-12-29).  An open pull request upstream
+ * reads and enforces them: https://github.com/Mbed-TLS/mbedtls/pull/11027 (for its issue 8759), against `development`,
+ * not 3.6.  Once a release we can take has it, the refusal here and in tls_ca_parse goes. */
+struct exts { int limited, critical; };
+static int ca_ext(void *arg, const mbedtls_x509_crt *crt, const mbedtls_x509_buf *oid, int critical, const unsigned char *p, const unsigned char *end)
+{
+    struct exts *x = arg; (void)crt; (void)p; (void)end;
+    if (!MBEDTLS_OID_CMP(MBEDTLS_OID_NAME_CONSTRAINTS, oid)) x->limited = 1;
+    else if (critical) x->critical = 1;
+    return -1;
+}
+
+mbedtls_x509_crt *tls_ca_parse(const char *pem, char fingerprint[65], const char **why)
+{
+    const char begin[] = "-----BEGIN CERTIFICATE-----", end[] = "-----END CERTIFICATE-----";
+    size_t used = 0, len = 0;
+    unsigned char sum[32];
+    mbedtls_pem_context ctx;
+    mbedtls_x509_crt *ca = NULL;
+    struct exts x = { 0, 0 };
+    int rc, ok = 0;
+    *why = "Not one certificate in PEM format, with nothing before or after it.";
+    pthread_once(&psa_once, psa_start);
+    if (psa_rc != PSA_SUCCESS) { *why = "The Echo's cryptography did not start."; return NULL; }
+    if (strncmp(pem, begin, sizeof begin - 1)) return NULL;
+    /* A bundle or a private key next to the certificate must never become part of the saved setting. */
+    mbedtls_pem_init(&ctx);
+    if (mbedtls_pem_read_buffer(&ctx, begin, end, (const unsigned char *)pem, NULL, 0, &used) ||
+        pem[used + strspn(pem + used, "\r\n")]) goto done;
+    const unsigned char *der = mbedtls_pem_get_buffer(&ctx, &len);
+    if (!der || !(ca = malloc(sizeof *ca))) { *why = "The Echo is out of memory."; goto done; }
+    mbedtls_x509_crt_init(ca);
+    rc = mbedtls_x509_crt_parse_der_with_ext_cb(ca, der, len, 1, ca_ext, &x);
+    if (x.limited) { *why = "This CA is limited by Name Constraints, which the Echo cannot check."; goto done; }
+    if (rc) {
+        /* (mbedTLS adds a low-level code to some of its high-level ones: only the latter's bits) */
+        int high = -(-rc & 0xff80);
+        *why = x.critical ? "This CA has a critical extension the Echo does not support."
+             : high == MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG || high == MBEDTLS_ERR_PK_UNKNOWN_PK_ALG || high == MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE
+                 ? "This CA's kind of key or signature is not supported (Ed25519, for example). RSA and the NIST curves P-256, P-384 and P-521 are."
+             : "The certificate cannot be read.";
+        goto done;
+    }
+    if (ca->raw.len != len) { *why = "The certificate cannot be read."; goto done; }
+    if (!mbedtls_x509_crt_get_ca_istrue(ca) || mbedtls_x509_crt_check_key_usage(ca, MBEDTLS_X509_KU_KEY_CERT_SIGN))
+        { *why = "This is not a CA certificate but a server's, or one that may not sign others."; goto done; }
+    if (mbedtls_sha256(der, len, sum, 0)) { *why = "The Echo could not make the fingerprint."; goto done; }
+    for (size_t i = 0; i < sizeof sum; i++) snprintf(fingerprint + 2 * i, 3, "%02x", sum[i]);
+    ok = 1;
+done:
+    mbedtls_pem_free(&ctx);
+    if (!ok) { tls_ca_free(ca); return NULL; }
+    *why = NULL;
+    return ca;
+}
+
+const char *tls_ca_unusable(mbedtls_x509_crt *ca)
+{
+    uint32_t f = 0;
+    /* Against itself, by the profile the handshakes use.  An intermediate CA is no root of its own and gets
+     * NOT_TRUSTED here, and a clock not set yet (1970) says FUTURE: neither is held against it. */
+    mbedtls_x509_crt_verify(ca, ca, NULL, NULL, &f, NULL, NULL);
+    if (f & MBEDTLS_X509_BADCERT_EXPIRED) return "This CA certificate has expired.";
+    if (f & (MBEDTLS_X509_BADCERT_BAD_KEY | MBEDTLS_X509_BADCERT_BAD_PK)) return "This CA's key is too weak: RSA needs 2048 bits or more.";
+    return NULL;
+}
+
 /* ---------------------------------------------------------------- one connection */
 
 struct tls {
@@ -181,15 +258,16 @@ static int is_address(const char *h)
     return inet_pton(AF_INET, h, b) == 1 || inet_pton(AF_INET6, h, b) == 1;
 }
 
-struct tls *tls_open(int fd, const char *host, int verify, long long deadline_ms, const volatile int *stop, char *err, size_t cap)
+struct tls *tls_open(int fd, const char *host, int verify, mbedtls_x509_crt *ca,
+                     long long deadline_ms, const volatile int *stop, char *err, size_t cap)
 {
-    struct tls *t; int rc; mbedtls_x509_crt *ca = NULL;
+    struct tls *t; int rc;
     /* An address has no name to send (RFC 6066 3: no literal addresses in SNI) and mbedTLS checks the name only
      * where one was set, so an address's certificate is checked here after the handshake, against its IP entries */
     int addr = is_address(host);
     pthread_once(&psa_once, psa_start);
     if (psa_rc != PSA_SUCCESS) { snprintf(err, cap, "TLS: PSA crypto did not start (%d)", (int)psa_rc); return NULL; }
-    if (verify && !(ca = ca_chain())) { snprintf(err, cap, "TLS: no CA certificates to check %s against", host); return NULL; }
+    if (verify && !ca && !(ca = ca_chain())) { snprintf(err, cap, "TLS: no CA certificates to check %s against", host); return NULL; }
     if (!(t = calloc(1, sizeof *t))) { snprintf(err, cap, "TLS: out of memory"); return NULL; }
     t->fd = fd;
     pthread_mutex_init(&t->m, NULL);

@@ -47,6 +47,8 @@ TESTS = [
     ("radio", [PY, "tests/fake_radio.py"]),
     ("zigbee", [PY, "tests/fake_zigbee.py"]),
     ("zigbee-z2m", [PY, "tests/fake_zigbee_z2m.py"]),
+    ("zigbee-choice", [PY, "tests/fake_zigbee_choice.py"]),
+    ("zigbee-rejoin", [PY, "tests/fake_zigbee_rejoin.py"]),
     ("esphome", [PY, "tests/fake_ha_esphome.py"]),
     ("log-detail", [PY, "tests/fake_log_detail.py"]),
     ("esphome-buttons", [PY, "tests/fake_ha_esphome_buttons.py"]),
@@ -58,6 +60,7 @@ TESTS = [
     ("sendspin-14", [PY, "tests/fake_ma_sendspin.py", "--v14"]),
     ("wifi", [PY, "tests/fake_web_wifi.py"]),
     ("time", [PY, "tests/fake_web_time.py"]),
+    ("clock-step", [PY, "tests/fake_clock_step.py"]),
     ("wifi-join", [PY, "tests/fake_wifi_join.py"]),
     ("wifi-roam", [PY, "tests/fake_wifi_roam.py"]),
     ("volumes", [PY, "tests/fake_ha_volumes.py"]),
@@ -87,6 +90,7 @@ TESTS = [
     ("plugins-community", [PY, "tests/fake_plugins_community.py"]),
     ("mww-migrate", [PY, "tests/fake_mww_migrate.py"]),
     ("web", [PY, "tests/fake_web.py"]),
+    ("web-conns", [PY, "tests/fake_web_conns.py"]),
     ("update", [PY, "tests/fake_ha_update.py"]),
     ("sources", [PY, "tests/fake_ha_sources.py"]),
     ("wakesound", [PY, "tests/fake_ha_wakesound.py"]),
@@ -125,17 +129,17 @@ RETRY_MAX = 4           # more failing at once than load makes (at most 2 a run 
 DURATIONS = {
     "plugins-request": 216, "improv": 196, "plugins": 191, "plugins-sync": 149, "web": 137, "plugins-selftest": 98,
     "screen": 96, "plugins-net": 95, "wifi": 87, "zigbee-z2m": 87, "plugins-call": 82, "plugins-fetch": 82,
-    "arb-window": 80, "zigbee": 78, "screen-9": 77, "wifi-roam": 73, "ma-api": 69, "ota-port": 68,
+    "arb-window": 80, "zigbee": 78, "zigbee-choice": 32, "zigbee-rejoin": 63, "screen-9": 77, "wifi-roam": 73, "ma-api": 69, "ota-port": 68,
     "plugins-community": 61, "esphome": 58, "sources": 58, "screen-words": 57, "dropin": 56, "remote-retry": 55,
     "wifi-join": 54, "arb-duck": 54, "esphome-features": 51, "arb-ringstop": 49, "plugins-race": 47, "plugins-music": 46,
-    "mww-migrate": 42, "wakealign": 40, "ring-live": 38, "stop-word": 35, "bt-reconnect": 35, "hfp": 34, "bt-chime": 32,
-    "end-of-request": 25, "esphome-timers": 25, "ota-push": 25, "arbitration": 23, "sounds": 22,
+    "mww-migrate": 42, "wakealign": 40, "ring-live": 50, "stop-word": 35, "bt-reconnect": 42, "hfp": 34, "bt-chime": 32,
+    "end-of-request": 49, "esphome-timers": 25, "ota-push": 25, "arbitration": 23, "sounds": 22,
     "plugins-lan": 21, "arb-kiosk": 19, "arb-rounds": 19, "wakesound": 19, "mww": 19, "wake-sound-auto": 19,
     "sendspin": 17, "sendspin-14": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
-    "sendspin-9": 15, "timer-sound": 13, "radio": 13, "talk-duplex": 12, "plugins-button": 12, "volumes": 12,
-    "plugins-listen": 11, "arb-join": 10, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
-    "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 3, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24
+    "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 12, "plugins-button": 12, "volumes": 15,
+    "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
+    "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25
 }
 DEFAULT_SECS = 60
 

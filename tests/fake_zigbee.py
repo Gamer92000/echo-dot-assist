@@ -148,6 +148,22 @@ def deconz_frame(seq, cmd, payload):
     return bytes(o + b"\xc0")
 
 
+def key_frames(pcap):
+    """the frames of the pcap that carry a sealed transport key unsecured at the NWK layer (a joiner's network key),
+    whatever their addressing"""
+    b = open(pcap, "rb").read(); i = 24; out = []
+    while i + 16 <= len(b):
+        n = struct.unpack_from("<I", b, i + 8)[0]; f = b[i + 16:i + 16 + n]; i += 16 + n
+        if len(f) < 20 or f[0] & 7 != 1: continue
+        fcf = f[0] | f[1] << 8
+        k = 5 + {2: 2, 3: 8}.get(fcf >> 10 & 3, 0) + (0 if fcf & 0x40 else 2) + {2: 2, 3: 8}.get(fcf >> 14 & 3, 0)
+        nf = f[k] | f[k + 1] << 8
+        if nf & 0x023F != 0x0008: continue                  # NWK data, protocol 2, no security
+        k += 8 + (8 if nf & 0x0800 else 0) + (8 if nf & 0x1000 else 0)
+        if f[k] == 0x21 and f[k + 2] == 0x30: out.append(f)     # an APS command under the key-transport key
+    return out
+
+
 async def main():
     tmp = tempfile.mkdtemp(prefix="zb")
     logs = os.path.join(ROOT, "build", "test-logs"); os.makedirs(logs, exist_ok=True)
@@ -195,6 +211,12 @@ async def main():
         check("the network key from" in rt, "R took the network key from the trust center")
         await until(lambda: "confirmed our link key" in R.text(), 15)
         check("confirmed our link key" in R.text(), "R asked for a link key of its own and the trust center confirmed it")
+
+        check("trust center (under the key-load key)" in R.text(), "that key came under the key-load key, as the spec has link keys (devices that hold to it take no other)")
+
+        keys = key_frames(os.path.join(logs, "zigbee.pcap"))
+        check(keys and all(k[:2] == b"\x61\x88" and k[5:7] == k[11:13] and k[9:11] == b"\x08\x00" and k[15] == 30 for k in keys),
+              f"the network key went to R by its short address, no EUI-64 in the NWK header, radius 30, as in a capture of another coordinator (issue #427): {[k[:17].hex() for k in keys]}")
 
         # APS fragmentation: an answer and a request longer than a frame holds (82 bytes of data)
         if r:

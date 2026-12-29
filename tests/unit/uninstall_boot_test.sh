@@ -93,4 +93,24 @@ echo nothing > $Q/state; : > $Q/log
 PATH=$Q/bin:$PATH DEVICE=cronos sh scripts/install-boot.sh --uninstall --yes < /dev/null > $Q/out 2>&1; r=$?
 [ $r != 0 ] && ! has "twrp" && ! has "reboot"
 ok_ $? "no Echo on adb: nothing done"
+
+# scripts/install-system.sh --uninstall (the Dots), from a folder fetched anew (a live USB stick after a restart): it
+# has built nothing, and takes otatool from the Echo.  adb here fails on a push of a file that is not there, as adb does
+mkdir $Q/new $Q/stage; ln -s $PWD/scripts $PWD/devices $PWD/keys $PWD/wakealign $Q/new/
+cat > $Q/bin/adb << 'ADB'
+#!/bin/bash
+Q=${0%/bin/adb}
+case "$*" in
+get-state) echo device;;
+"shell getprop ro.product.device") echo biscuit_puffin;;
+push*) shift; while [ $# -gt 1 ]; do [ -f "$1" ] || { echo "adb: error: cannot stat '$1'" >&2; exit 1; }; cp "$1" $Q/stage/; shift; done;;
+"shell cp /system/hassmic/otatool "*) : > $Q/stage/otatool;;
+*"sysinstall.sh uninstall"*) [ ! -f $Q/stage/otatool ] || [ ! -f $Q/stage/sysinstall.sh ] || : > $Q/stage/ok;;
+*"[ -f /data/local/tmp/hm-install/ok ]"*) [ -f $Q/stage/ok ];;
+reboot) : > $Q/rebooted;;
+esac
+ADB
+( cd $Q/new && PATH=$Q/bin:$PATH DEVICE=biscuit sh scripts/install-system.sh --uninstall ) < /dev/null > $Q/out 2>&1; r=$?
+[ $r = 0 ] && [ -f $Q/rebooted ] && grep -q "uninstall done" $Q/out
+ok_ $? "a Dot, from a folder fetched anew: taken off with the Echo's own otatool"
 exit $fail

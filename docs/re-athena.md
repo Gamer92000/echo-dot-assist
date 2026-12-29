@@ -199,8 +199,9 @@ conversion was fitted to: ams' DN40 formula for the part with the glass in front
 comes from it. **Needs more work** (2026-10-14): under a lamp held close to the sensor the value jumped between
 ~100, 66000, 7000 and 2000 lx. Suspects: the sensor's auto gain (64/16/4) and 700 ms integration changing between two
 reads of the channels (hassmic reads six attributes one after the other, so gain, time and counts can come from different
-cycles), and saturation of the 16-bit channels at bright light. Not yet looked into; the fit was only checked in steady
-light. The LED ring's auto brightness does not exist here (the band, `core_led_has_auto`).
+cycles), and saturation of the 16-bit channels at bright light. Since 2026-12-23 hassmic reads gain, time and clear
+before and after the colours and reads again when they differ, and drops a reading with a channel at 65535
+(`lux.h` `lux_tcs3400_checked`); not tried on the Echo yet, the fit still only checked in steady light. The LED ring's auto brightness does not exist here (the band, `core_led_has_auto`).
 
 ## Speaker amplifier (2026-10-15)
 

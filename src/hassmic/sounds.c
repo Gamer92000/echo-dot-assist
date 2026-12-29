@@ -182,7 +182,8 @@ done:
 /* Fire OS may shorten res/raw/foo.mp3 to res/XY.mp3. Resolve only the two
  * alarm app sounds, by raw resource key, not by filename or zip order.
  * Android ResourceTypes.h: stored table, dense 32-bit offsets, simple
- * string values. Unsupported layouts fall back to the built-in beep. */
+ * string values. In any other layout the tone counts as missing, as without
+ * this lookup. */
 static size_t chunk_size(const unsigned char *p, size_t left, unsigned type, unsigned min)
 {
     if (left < min || le16(p) != type) return 0;

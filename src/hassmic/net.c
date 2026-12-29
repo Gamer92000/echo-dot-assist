@@ -3,6 +3,7 @@
 #endif
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -16,6 +17,7 @@
 #include <sys/fsuid.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 #include "logread.h"
 #include "net.h"
@@ -182,6 +184,70 @@ int net_socket(int family, int type, int protocol)
     return fd;
 }
 
+/* The address after LAST: the other family's next where there is one, as RFC 8305 (4) orders them: with IPv6 dead, a
+ * name of four IPv6 addresses gets to its first IPv4 one second, not fifth */
+static const struct addrinfo *next_address(const struct addrinfo *list, unsigned long long begun, int last, int *at)
+{
+    const struct addrinfo *any = NULL; int i = 0;
+    for (const struct addrinfo *p = list; p && i < 64; p = p->ai_next, i++) {
+        if (begun >> i & 1) continue;
+        if (p->ai_family != last) { *at = i; return p; }
+        if (!any) { any = p; *at = i; }
+    }
+    return any;
+}
+
+static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+
+#define NEXT_MS 250                     /* RFC 8305 (5): how long an address is waited for alone */
+#define AT_ONCE 6
+
+int net_first(const struct addrinfo *list, const struct net_try *t, char *why, size_t cap)
+{
+    struct { int fd; const struct addrinfo *a; long long until; } on[AT_ONCE];
+    int n = 0, won = -1, last = AF_UNSPEC, at = 0; unsigned long long begun = 0; long long next = 0; char e[80];
+    const char *over = NULL;
+    while (won < 0 && !over) {
+        long long now = mono_ms(), wake = now + NEXT_MS;            /* (also how often OVER is asked) */
+        const struct addrinfo *p = n < AT_ONCE ? next_address(list, begun, last, &at) : NULL;
+        if (!p && !n) break;
+        if (p && (!n || now >= next)) {                             /* none under way, or they have had their time alone */
+            begun |= 1ull << at; last = p->ai_family;
+            int fd = t->lan ? socket(p->ai_family, SOCK_STREAM | SOCK_CLOEXEC, 0) : net_socket(p->ai_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (fd >= 0) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+            if (fd < 0) { snprintf(e, sizeof e, "socket: %s", strerror(errno)); net_why_add(why, cap, p->ai_addr, e); continue; }
+            if (connect(fd, p->ai_addr, p->ai_addrlen) && errno != EINPROGRESS) {
+                snprintf(e, sizeof e, "connect: %s", strerror(errno)); net_why_add(why, cap, p->ai_addr, e); close(fd); continue;
+            }
+            on[n].fd = fd; on[n].a = p; on[n++].until = now + t->timeout_s * 1000LL;
+            next = now + NEXT_MS;
+        }
+        struct pollfd pf[AT_ONCE];
+        if (p && next < wake) wake = next;
+        for (int i = 0; i < n; i++) {
+            pf[i] = (struct pollfd){ .fd = on[i].fd, .events = POLLOUT };
+            if (on[i].until < wake) wake = on[i].until;
+        }
+        if (poll(pf, (nfds_t)n, wake > now ? (int)(wake - now) : 0) < 0) for (int i = 0; i < n; i++) pf[i].revents = 0;   /* a signal */
+        now = mono_ms();
+        for (int i = n - 1; i >= 0 && won < 0; i--) {
+            int err = 0; socklen_t el = sizeof err;
+            if (pf[i].revents) {
+                if (getsockopt(on[i].fd, SOL_SOCKET, SO_ERROR, &err, &el)) err = errno;
+                if (!err) won = on[i].fd;
+                else snprintf(e, sizeof e, "connect: %s", strerror(err));
+            }
+            else if (now >= on[i].until) snprintf(e, sizeof e, "connect: no answer within %d s", t->timeout_s);
+            else continue;
+            if (won < 0) { net_why_add(why, cap, on[i].a->ai_addr, e); close(on[i].fd); next = now; }     /* failed: the next at once */
+            on[i] = on[--n];
+        }
+        if (won < 0 && t->over) over = t->over(t->arg);
+    }
+    for (int i = 0; i < n; i++) { if (over) net_why_add(why, cap, on[i].a->ai_addr, over); close(on[i].fd); }
+    return won;
+}
+
 int net_connect(const char *host, const char *port, int timeout_s)
 {
     struct addrinfo hints = { 0 }, *ai = NULL, local = { 0 }, *list = NULL; struct sockaddr_in sin = { 0 };
@@ -200,22 +266,18 @@ int net_connect(const char *host, const char *port, int timeout_s)
         if (getaddrinfo(host, port, &hints, &ai)) { log_private("net: cannot resolve %s", host); return -1; }
         list = ai;
     }
-    int fd = -1; char why[400] = "", e[80];
-    for (struct addrinfo *p = list; p && fd < 0; p = p->ai_next) {
-        struct timeval tv = { timeout_s, 0 };           /* connect() obeys the send timeout */
-        if ((fd = net_socket(p->ai_family, SOCK_STREAM, 0)) < 0) { net_why_add(why, sizeof why, p->ai_addr, strerror(errno)); continue; }
+    char why[400] = "";
+    int fd = net_first(list, &(struct net_try){ .timeout_s = timeout_s }, why, sizeof why);
+    if (fd >= 0) {
+        struct timeval tv = { timeout_s, 0 };
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        if (connect(fd, p->ai_addr, p->ai_addrlen)) {
-            /* the send timeout ran out: EINPROGRESS (or EAGAIN on older kernels) */
-            if (errno == EINPROGRESS || errno == EAGAIN) snprintf(e, sizeof e, "no answer within %d s", timeout_s);
-            else snprintf(e, sizeof e, "%s", strerror(errno));
-            net_why_add(why, sizeof why, p->ai_addr, e);
-            close(fd); fd = -1;
-        }
     }
     if (ai) freeaddrinfo(ai);
-    /* each address tried and what it answered (issue #378).  Not the egress lock: hassmic's own sockets (net_socket)
-     * reach any address, and a refusal there would read "Operation not permitted" */
+    /* each address tried and what it answered (issue #378).  The egress lock lets hassmic's own sockets
+     * (net_socket) reach any address; if it ever dropped one, a TCP connect would read "no answer within", the same as a
+     * router that drops it: the kernel ignores the DROP's EPERM on a SYN and sends it again (measured on a PC, issue
+     * #430).  What tells them apart is the packet count of lockdown.sh's rule for group 3990 (iptables -vnL hassmic_out) */
     if (fd < 0) log_private("net: cannot connect to %s:%s: %-s", host, port, why[0] ? why : "no address");
     return fd;
 }

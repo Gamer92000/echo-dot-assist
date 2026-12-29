@@ -17,15 +17,18 @@ The times are the Echo's divided by HASSMIC_RECONNECT_SCALE.
   - a restart: both paged again (state/bt_sources);
   - the phone's user disconnects (0x13), the box closes its profiles and then goes out of range: neither paged again,
     state/bt_sources says so;
+  - Home Assistant's "Disconnect phones" (a2dp_leave): phone and box disconnected, still paired, neither paged again,
+    also a box whose page is out just then, and one whose answer to the Echo's AVDTP request comes after the press;
   - the box alone: it configures its stream itself and the Echo leaves that to it; lost again and again within a
     second, each call back later (no tight loop), lost after holding: called back at once;
   - the phone opens AVDTP while the Echo's request waits (the phone's channel wins, the Echo closes its own once
     answered); its gateway refuses the hands-free DLC (DM): said, RFCOMM's channel closed;
   - the setting off: nothing paged; a device that forgot its key (0x06): forgotten here too."""
-import os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time
+import asyncio, os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from aioesphomeapi import APIClient
 from fake_hfp import Phone, check, wait, fcs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,6 +50,7 @@ class Chip(Phone):
         self.devlist = []
         super().__init__(addr=bytes(6), handle=0x0fff, name="chip")
         self.pages = []                                                          # (address, time)
+        self.page_hold = None                                                    # an Event: a page is out until it is set
 
     def command(self, op, par):
         if op == 0x0411 or op == 0x0413:                                         # (status first, as Phone does it)
@@ -62,6 +66,7 @@ class Chip(Phone):
             self.pages.append((par[:6], time.time()))
             def complete():
                 time.sleep(0.05)
+                if self.page_hold: self.page_hold.wait(15)
                 if d and d.present and not d.linked:
                     d.linked = True
                     self.event(0x03, bytes([0]) + struct.pack("<H", d.handle) + d.addr + bytes([1, 0]))
@@ -69,24 +74,29 @@ class Chip(Phone):
             threading.Thread(target=complete, daemon=True).start()
         elif op == 0x0406:
             h = struct.unpack("<H", par[:2])[0]; d = self.devs.get(h)
-            if d: d.drop(0x16)
+            if d and d.late:                                                     # its answer first, then the link's end
+                def end(p=d.late):
+                    d.av_late = False; d.sig_in(p); time.sleep(0.3); d.drop(0x16)
+                threading.Thread(target=end, daemon=True).start()
+            elif d: d.drop(0x16)
 
 
 class Dev(Phone):
     """a paired source behind the chip.  ROLE: "android" configures its stream itself once the Echo opened AVDTP's
     signalling channel; "quiet" waits to be configured.  GATEWAY: a hands-free audio gateway (SDP, RFCOMM, AT).
     COLLIDE: it opens AVDTP's signalling channel itself while the Echo's request for one waits for its answer.
-    RF_REFUSE: its gateway refuses the hands-free DLC (DM)"""
+    RF_REFUSE: its gateway refuses the hands-free DLC (DM).
+    AV_LATE: it answers the Echo's AVDTP request only once the Echo ends the link"""
     def __init__(self, chip, addr, handle, cod, name, role, gateway):
         super().__init__(ctl=chip, addr=addr, handle=handle, cod=cod, name=name)
         chip.devlist.append(self)
         self.role, self.gateway = role, gateway
-        self.present = self.linked = False; self.auth_status = 0; self.collide = self.rf_refuse = False
+        self.present = self.linked = False; self.auth_status = 0; self.collide = self.rf_refuse = self.av_late = False
         self.ev = queue.Queue(); self.reset()
 
     def reset(self):
         self.ch = {}; self.frames = []; self.at_lines = []; self.av_set = []; self.configured_by_echo = False; self.slc_done = False; self.rf_cid = None
-        self.sig = queue.Queue(); self.opens = []; self.closes = []; self.collided = False; self.own_av = None
+        self.sig = queue.Queue(); self.opens = []; self.closes = []; self.collided = False; self.own_av = None; self.late = None
 
     def drop(self, reason):
         if not self.linked: return
@@ -105,6 +115,7 @@ class Dev(Phone):
             code, ident, ln = p[0], p[1], p[2] | p[3] << 8
             d, p = p[4:4 + ln], p[4 + ln:]
             if code == 0x02:                                                     # the Echo opens a channel
+                if self.av_late and d[:2] == b"\x19\x00": self.late = bytes([code, ident]) + struct.pack("<H", ln) + d; continue
                 psm, scid = struct.unpack("<HH", d[:4]); our = self.next_cid; self.next_cid += 1
                 self.ch[our] = dict(psm=psm, dcid=scid, q=queue.Queue())
                 self.opens.append((psm, our))
@@ -275,6 +286,15 @@ def pages_of(chip, dev, since=0): return [t for a, t in list(chip.pages) if a ==
 def text(log): return open(log, errors="replace").read()
 
 
+def press(oid):
+    """Home Assistant presses one of the Echo's buttons"""
+    async def go():
+        cli = APIClient("127.0.0.1", PORT, None); await asyncio.wait_for(cli.connect(login=True), 5)
+        key = next(e.key for e in (await cli.list_entities_services())[0] if e.object_id == oid)
+        cli.button_command(key); await cli.device_info(); await cli.disconnect()
+    asyncio.run(go())
+
+
 def ev_wait(dev, kind, what=None, secs=5):
     end = time.time() + secs
     while time.time() < end:
@@ -361,6 +381,51 @@ def main():
         t0 = time.time(); box.drop(0x08)
         time.sleep(1.5)
         check(not pages_of(chip, box, t0), "then out of range: not called back")
+    finally:
+        stop(proc)
+
+    # Home Assistant's "Disconnect phones": both let go as if their users had
+    both = f"{PHONE[::-1].hex()} 5a020c 1 1 1\n{BOX[::-1].hex()} 240424 1 1 0\n"
+    with open(os.path.join(state, "bt_sources"), "w") as f: f.write(both)
+    proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n")
+    phone.present = box.present = True
+    try:
+        check(wait(lambda: phone.linked and box.linked, 5), "both called back")
+        t0 = time.time(); press("disconnect_phones")
+        check(wait(lambda: not phone.linked and not box.linked, 3), "Disconnect phones: both disconnected")
+        time.sleep(1.5)
+        check(not pages_of(chip, phone, t0) and not pages_of(chip, box, t0), "neither called back")
+        check([v[1] for v in sources(state).values()] == ["0", "0"], f"state/bt_sources: neither wanted ({sources(state)})")
+        check(all(a[::-1].hex() in open(os.path.join(state, "bt_keys")).read() for a in (PHONE, BOX)), "both still paired")
+    finally:
+        stop(proc)
+
+    # pressed while the box's page is out
+    with open(os.path.join(state, "bt_sources"), "w") as f: f.write(f"{BOX[::-1].hex()} 240424 1 1 0\n")
+    proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n")
+    box.present = True; chip.page_hold = threading.Event()
+    try:
+        check(wait(lambda: pages_of(chip, box), 5) and not box.linked, "the box being called")
+        press("disconnect_phones")
+        check(wait(lambda: "left (disconnected here)" in text(log), 5) and not box.linked, "(pressed before it answered)")
+        chip.page_hold.set()
+        check(wait(lambda: "0a0b0c0d0e0f disconnected" in text(log), 4) and not box.linked, "it answers: disconnected again")
+        time.sleep(1)
+        check(len(pages_of(chip, box)) == 1, "and not called back")
+    finally:
+        stop(proc)
+
+    # pressed while the box's answer to the Echo's AVDTP request is on its way: it comes before the link's end
+    with open(os.path.join(state, "bt_sources"), "w") as f: f.write(f"{BOX[::-1].hex()} 240424 1 1 0\n")
+    proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n")
+    box.present = box.av_late = True
+    try:
+        check(wait(lambda: box.late, 5), "the box asked for AVDTP, no answer yet")
+        press("disconnect_phones")
+        check(wait(lambda: "0a0b0c0d0e0f disconnected" in text(log), 4), "it answers, then the link ends")
+        time.sleep(1.5)
+        check(len(pages_of(chip, box)) == 1 and not box.linked, "not called back all the same")
+        check([v[1] for v in sources(state).values()] == ["0"], f"state/bt_sources: not wanted ({sources(state)})")
     finally:
         stop(proc)
 

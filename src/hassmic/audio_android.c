@@ -22,6 +22,7 @@
 #include "btout.h"
 #include "statefile.h"
 #include "logread.h"
+#include "monocond.h"
 #include "tsguard.h"
 #include <stdatomic.h>
 #include <sys/system_properties.h>
@@ -60,13 +61,6 @@ static void engine_init(void)
 
 static int engine_ok(void) { pthread_once(&engine_once, engine_init); return engine != NULL; }
 
-static void deadline(struct timespec *ts, long ms)
-{
-    clock_gettime(CLOCK_REALTIME, ts);
-    ts->tv_sec += ms / 1000; ts->tv_nsec += (ms % 1000) * 1000000;
-    if (ts->tv_nsec >= 1000000000) { ts->tv_sec++; ts->tv_nsec -= 1000000000; }
-}
-
 static long long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 
 /* --- capture: a ring of CAP_NBUF blocks, all queued at start.  The buffer queue fills them in the order they were
@@ -81,7 +75,7 @@ static SLRecordItf rec;
 static SLAndroidSimpleBufferQueueItf rec_q;
 static short cap_buf[CAP_NBUF][CAP_BLOCK];
 static pthread_mutex_t cap_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cap_cond = PTHREAD_COND_INITIALIZER;
+MONO_COND(cap_cond)
 static unsigned cap_filled, cap_taken;
 static int cap_held;
 static long long cap_full_ms;           /* when the last free block was filled (cap_lock): from then on audio is lost */
@@ -382,7 +376,7 @@ int cap_read(const void **data)
         (*rec_q)->Enqueue(rec_q, cap_buf[cap_taken % CAP_NBUF], sizeof cap_buf[0]);
         cap_taken++; cap_held = 0;
     }
-    struct timespec ts; deadline(&ts, 1500);
+    struct timespec ts = mono_in(1500);
     int rc = 0;
     while (cap_filled == cap_taken && rc != ETIMEDOUT) rc = pthread_cond_timedwait(&cap_cond, &cap_lock, &ts);
     if (cap_filled == cap_taken) {
@@ -461,12 +455,17 @@ struct pstream {
     long long prev_behind, prev_waking;         /* the guess before this stream set it: put back if it is refused */
     int prev_known, set_guess;
 };
-static struct pstream voice = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &tts_q16 },
-                      music = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16, .timed = 1 },
-                      earcon = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER },
-                      voip = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &call_q16 },
-                      bt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16 },
-                      plug = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .gain = &music_q16 };
+static struct pstream voice = { .lock = PTHREAD_MUTEX_INITIALIZER, .gain = &tts_q16 },
+                      music = { .lock = PTHREAD_MUTEX_INITIALIZER, .gain = &music_q16, .timed = 1 },
+                      earcon = { .lock = PTHREAD_MUTEX_INITIALIZER },
+                      voip = { .lock = PTHREAD_MUTEX_INITIALIZER, .gain = &call_q16 },
+                      bt = { .lock = PTHREAD_MUTEX_INITIALIZER, .gain = &music_q16 },
+                      plug = { .lock = PTHREAD_MUTEX_INITIALIZER, .gain = &music_q16 };
+__attribute__((constructor)) static void streams_mono(void)
+{
+    struct pstream *all[] = { &voice, &music, &earcon, &voip, &bt, &plug };
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) mono_cond(&all[i]->cond);
+}
 
 /* --- volume: Android's own, the music stream's index (0..its maximum, 30 on the Show), set through IAudioService with
  * the firmware's service tool as the front end is reached (afe_parcel.c): setStreamVolume(stream, index, flags,
@@ -1113,7 +1112,7 @@ static int s_write(struct pstream *s, const void *data, size_t len)
         size_t n = len < s->slot ? len : s->slot;
         pthread_mutex_lock(&s->lock);
         while (s->busy == PLAY_NBUF) {
-            struct timespec ts; deadline(&ts, 2000);
+            struct timespec ts = mono_in(2000);
             if (pthread_cond_timedwait(&s->cond, &s->lock, &ts) == ETIMEDOUT) {
                 pthread_mutex_unlock(&s->lock);
                 fprintf(stderr, "audio: player does not consume\n");
@@ -1161,7 +1160,7 @@ static void s_close(struct pstream *s, int drain)
     if (drain) {
         /* the queue running empty means AudioTrack has it all; then what AudioTrack and the HAL still hold (TAIL_MS) */
         pthread_mutex_lock(&s->lock);
-        struct timespec ts; deadline(&ts, 5000);
+        struct timespec ts = mono_in(5000);
         int rc = 0;
         while (s->busy && rc != ETIMEDOUT) rc = pthread_cond_timedwait(&s->cond, &s->lock, &ts);
         pthread_mutex_unlock(&s->lock);

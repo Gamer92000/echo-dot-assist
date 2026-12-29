@@ -36,7 +36,15 @@ async def main():
     check(json.loads(req(b.web, "POST", "/api/vouch/login", body)[2])["login"] == "refused" and zb.state() is None,
           "a voucher made out for another Echo, or for a nonce handed to another browser: refused")
     n = json.loads(req(b.web, "POST", "/api/vouch/nonce", zb.pub.hex().encode())[2])["nonce"]
-    check(zb.through(z, nonce=n) == "approved" and zb.through(z, nonce=n) == "refused", "a nonce counts once")
+    # anybody may ask for nonces and send vouchers, a web site open at home too: neither may cost the owner's page its own
+    for i in range(40): req(b.web, "POST", "/api/vouch/nonce", (b"%02x" % i) * 32)
+    for i in range(40): req(b.web, "POST", "/api/vouch/login", b"%s %s %s %s x" % (b"ab" * 32, b"cd" * 16, b"ef" * 16, b"made-up words".hex().encode()))
+    lines = [l for l in open(b.log, errors="replace") if "login through" in l]
+    check(len([l for l in lines if "refused" in l]) == 1 and not any("made-up words" in l for l in lines), f"vouchers refused by the dozen: one line, none of their words: {lines}")
+    check(xb.through(x, nonce=n) == "refused", "a nonce is its browser's alone")
+    check(zb.through(z, nonce=n) == "approved" and zb.through(z, nonce=n) == "refused", "a nonce counts once, and 40 others asked for meanwhile take it from nobody")
+    more = [zb.through(z) for _ in range(31)]               # xb's and zb's took two of the 32 places
+    check(more == ["approved"] * 30 + ["refused"] and zb.through(z, nonce=n) == "refused", f"...nor once more after many other logins: a used one keeps its place while it is good: {more}")
 
     # both hear it, the one that heard it better answers, the other stays quiet
     sn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)                 # listens in on the claims
@@ -114,5 +122,26 @@ async def main():
     await a.arbitrate(True)
     ok = await until(lambda: b.st("arbitration_peers") == 1, 5)
     check(ok and "takes part in rounds again" in a.text(), "arbitration on again: counted at once")
+
+    # muted: it claims nothing, so nobody waits for it
+    a.page.set(mute="on"); ok = await until(lambda: b.st("arbitration_peers") == 0, 5)
+    m = b.page.state()["arbitration"]["members"][0]
+    check(m["arbitrates"] and m["muted"], f"  and shown as muted, not as arbitration off: {m}")
+    nb, asked = len(b.starts), b.text().count("no other Echo to ask")
+    b.wake(); await asyncio.sleep(1)
+    check(ok and len(b.starts) == nb + 1 and b.text().count("no other Echo to ask") > asked, "the other Echo muted: known at once, not waited for")
+    b.end_pipeline()
+    # said three times (Wi-Fi drops broadcasts): a member that missed it would not wait for this Echo, and both answer
+    sn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sn.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); sn.bind(("", ARB)); sn.setblocking(False)
+    a.page.set(mute="off"); t0 = time.monotonic(); said = []
+    while time.monotonic() - t0 < 1:
+        try: p = sn.recv(512)
+        except BlockingIOError: await asyncio.sleep(0.005); continue
+        # "HMA1", type 1, key, network, node, counter, [flags], MAC: without the flags byte it takes part
+        if p[4] == 1 and p[5:37] == a.pub() and len(p) == 5 + 32 + 8 + 1 + p[45] + 8 + 16: said.append(round(time.monotonic() - t0, 2))
+    sn.close()
+    check(len(said) >= 3, f"its microphones on again: said three times (s after): {said}")
+    check(await until(lambda: b.st("arbitration_peers") == 1 and not b.page.state()["arbitration"]["members"][0]["muted"], 5), "  and counted at once")
 
 run(main, (a, b))

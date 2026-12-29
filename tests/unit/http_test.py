@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 BIN = sys.argv[1]
@@ -33,13 +33,14 @@ now = datetime.datetime.now(datetime.timezone.utc)
 def name(cn): return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
 
 
-def cert(subject, key, issuer, issuer_key, ca=False, san=None, days=(1, 30), eku=None):
+def cert(subject, key, issuer, issuer_key, ca=False, san=None, days=(1, 30), eku=None, constraints=None, critical=True, md=hashes.SHA256()):
     b = (x509.CertificateBuilder().subject_name(name(subject)).issuer_name(issuer).public_key(key.public_key())
          .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=days[0]))
          .not_valid_after(now + datetime.timedelta(days=days[1])).add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True))
     if san: b = b.add_extension(x509.SubjectAlternativeName(san), critical=False)
     if eku: b = b.add_extension(x509.ExtendedKeyUsage(eku), critical=False)
-    return b.sign(issuer_key, hashes.SHA256())
+    if constraints: b = b.add_extension(constraints, critical=critical)
+    return b.sign(issuer_key, md)
 
 
 def pem(path, *objs):
@@ -130,6 +131,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/to/") or p.startswith("/to7/"):    # /to/<port>/<scheme>: a redirect to another server (to7: 307)
             _, kind, port, scheme = p.split("/")
             return self.send(302 if kind == "to" else 307, headers=[("Location", f"{scheme}://127.0.0.1:{port}/echo")])
+        if p == "/away": return self.send(302, headers=[("Location", f"https://127.0.0.1:{s13}/back/{self.server.server_address[1]}")])
+        if p.startswith("/back/"): return self.send(302, headers=[("Location", f"https://localhost:{p[6:]}/echo")])
         if p == "/same": return self.send(302, headers=[("Location", "/echo")])
         if p == "/continue":
             self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n"); return self.send(200, b"after 100")
@@ -147,8 +150,11 @@ class Quiet(ThreadingHTTPServer):
     def handle_error(self, request, client_address): pass     # the client ending a body early is a case here
 
 
-def serve(chain=None, tls=None):
-    h = Quiet(("127.0.0.1", 0), H)
+class Quiet6(Quiet): address_family = socket.AF_INET6
+
+
+def serve(chain=None, tls=None, host="127.0.0.1"):
+    h = (Quiet6 if ":" in host else Quiet)((host, 0), H)
     if chain:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(chain)
         if tls == "1.3": ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -167,6 +173,7 @@ out = os.path.join(d, "out")
 
 def run(*args, env_ca=True):
     env = dict(os.environ)
+    env["HASSMIC_STATE"] = d
     if env_ca: env["HASSMIC_CA_FILE"] = CA
     r = subprocess.run([BIN, "-o", out, *args], capture_output=True, text=True, env=env, timeout=60)
     line = [l for l in r.stdout.splitlines() if l.startswith("rc=")]
@@ -208,6 +215,85 @@ r = run(f"http://127.0.0.1:{s13}/", "-t", "5")
 check(r["rc"] == -1, f"plain HTTP to a TLS port: a failure, not a hang ({r['err']})")
 r = run(f"https://127.0.0.1:{plain}/", "-t", "5")
 check(r["rc"] == -1 and "handshake" in r["err"].lower(), f"TLS to a plain port: the handshake fails ({r['err']})")
+
+# A private media authority alongside the test's "system" CA (issue #490).
+local_key = ec.generate_private_key(ec.SECP256R1())
+local = cert("media CA", local_key, name("media CA"), local_key, ca=True)
+local_pem = local.public_bytes(serialization.Encoding.PEM)
+local_fp = local.fingerprint(hashes.SHA256()).hex()
+limited = cert("limited", local_key, name("limited"), local_key, ca=True,
+               constraints=x509.NameConstraints([x509.DNSName("localhost")], None))
+leaf = cert("localhost", k_name, local.subject, local_key, san=[x509.DNSName("localhost"), *IP])
+local_chain = pem(os.path.join(d, "local.pem"), leaf, k_name)
+media13, media12 = serve(local_chain, "1.3"), serve(local_chain, "1.2")
+media_url = f"https://localhost:{media13}"
+
+
+def setting(data, action="save"):
+    p = subprocess.run([BIN, action], input=data, capture_output=True, env=dict(os.environ, HASSMIC_STATE=d), timeout=10)
+    if p.returncode not in (0, 1) or p.stderr:
+        raise AssertionError(f"media CA {action}: {p.returncode}, {p.stderr[:400]}")
+    return p.returncode, p.stdout.decode().strip()
+
+
+def origin(port, host="localhost"):
+    return f"{host}\n{port}\n".encode()
+
+
+entry = origin(media13, "LOCALHOST") + local_pem
+check(setting(entry, "preview") == (0, local_fp) and run("-M", media_url)["rc"] == -1, "preview only: fingerprint without trust")
+check(setting(entry) == (0, local_fp) and ok(run("-M", media_url)), "TLS 1.3: saved media CA by DNS name")
+check(run(media_url)["rc"] == -1, "no private CA for a non-media request to the same origin")
+check(run("-M", f"https://127.0.0.1:{media13}")["rc"] == -1, "same certificate and port, different host")
+check(run("-M", f"https://localhost:{media12}")["rc"] == -1, "same certificate and host, different port")
+check(ok(run("-M", f"https://127.0.0.1:{s13}")), "the system CA still works for other media")
+check(ok(run("-M", "-n", "2", media_url + "/same")), "same origin redirect keeps the media CA")
+check(ok(run("-M", "-n", "2", media_url + f"/to/{s13}/https")), "redirect to system-trusted media")
+check(run("-M", "-k", "-n", "2", media_url + f"/to/{media12}/https")["rc"] == -1, "no local trust after leaving the origin")
+r = run("-M", "-n", "3", media_url + "/away")
+check(r["rc"] == -1 and "does not check out" in r["err"], f"sent away and back again: the CA stays dropped ({r['err']})")
+r = run("-M", "-k", f"https://localhost.:{media13}")
+check(r["rc"] == -1 and "does not check out" in r["err"], f"the name with a dot at its end is that address too: checked with checks off ({r['err']})")
+try: v6 = serve(local_chain, host="::1")
+except OSError: v6 = None; print("skip an IPv6 address: none on this machine")
+if v6:
+    check(setting(origin(v6, "::1") + ca.public_bytes(serialization.Encoding.PEM))[0] == 0, "an IPv6 address")
+    r = run("-M", "-k", f"https://[0:0:0::1]:{v6}")
+    check(r["rc"] == -1 and "does not check out" in r["err"], f"... spelled another way: checked with checks off ({r['err']})")
+check(setting(entry)[0] == 0, "back to the name")
+check(run("-M", "-n", "2", media_url + f"/to/{plain}/http")["rc"] == -1, "no downgrade of local media to HTTP")
+key_pem = local_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+for reason, bad in (("bundle", local_pem * 2), ("private key", local_pem + key_pem),
+                    ("leaf", leaf.public_bytes(serialization.Encoding.PEM)), ("critical Name Constraints", limited.public_bytes(serialization.Encoding.PEM)),
+                    ("embedded NUL", local_pem + b"\0extra"), ("oversize", b"x" * 16384)):
+    check(setting(origin(media13) + bad)[0] == 1, f"refuse media CA: {reason}")
+# each refusal says its own reason, and what no handshake could use is refused as it is imported
+k_ed, k_weak = ed25519.Ed25519PrivateKey.generate(), rsa.generate_private_key(65537, 1024)
+soft = cert("soft", local_key, name("soft"), local_key, ca=True, critical=False, constraints=x509.NameConstraints([x509.DNSName("localhost")], None))
+past = cert("media CA", local_key, name("media CA"), local_key, ca=True, days=(30, -1))
+odd = cert("odd", local_key, name("odd"), local_key, ca=True, constraints=x509.UnrecognizedExtension(x509.ObjectIdentifier("1.3.6.1.4.1.99999.1"), b"\x05\x00"))
+mid = cert("mid", k_name, local.subject, local_key, ca=True)
+for c, reason in ((limited, "Name Constraints"), (odd, "critical extension"), (soft, "Name Constraints"), (past, "expired"), (leaf, "not a CA"),
+                  (cert("ed", k_ed, name("ed"), k_ed, ca=True, md=None), "not supported"), (cert("weak", k_weak, name("weak"), k_weak, ca=True), "too weak")):
+    rc, said = setting(origin(media13) + c.public_bytes(serialization.Encoding.PEM), "preview")
+    check(rc == 1 and reason in said, f"refused, with its reason: {said}")
+check(setting(origin(media13) + mid.public_bytes(serialization.Encoding.PEM), "preview")[0] == 0, "an intermediate CA may be the one trusted")
+for host, port in (("*.example", 443), ("localhost/path", 443), ("", 443), ("localhost", 0), ("localhost", 65536)):
+    check(setting(origin(port, host) + local_pem)[0] == 1, f"refuse invalid origin {host}:{port}")
+check(ok(run("-M", media_url)), "invalid imports left the previous CA intact")
+check(setting(origin(media12, "127.0.0.1") + local_pem)[0] == 0 and ok(run("-M", f"https://127.0.0.1:{media12}"))
+      and run("-M", media_url)["rc"] == -1, "TLS 1.2: replace the origin with an IP address")
+check(setting(origin(sname) + local_pem)[0] == 0 and run("-M", "-k", f"https://localhost:{sname}")["rc"] == -1,
+      "local origin always checked against its own authority")
+for port, host, reason in ((sother, "localhost", "CN"), (sold, "127.0.0.1", "expired"), (sclient_ip, "127.0.0.1", "does not check out")):
+    check(setting(origin(port, host) + ca.public_bytes(serialization.Encoding.PEM))[0] == 0 and
+          reason in run("-M", f"https://{host}:{port}")["err"], f"media CA retains certificate checks: {reason}")
+# a saved CA that has expired since: read all the same, so only its own address fails, and the reason is the certificate's
+with open(os.path.join(d, "media_ca"), "wb") as f: f.write(origin(media13) + past.public_bytes(serialization.Encoding.PEM))
+check("expired" in run("-M", media_url)["err"] and ok(run("-M", f"https://127.0.0.1:{s13}")), "a saved CA expired: its address refused, other media goes on")
+with open(os.path.join(d, "media_ca"), "wb") as f: f.write(b"x")
+check("Replace or remove" in run("-M", f"https://127.0.0.1:{s13}")["err"], "a saved setting that cannot be read stops HTTPS media, and says what to do")
+check(setting(entry)[0] == 0 and setting(b"remove")[0] == 0 and run("-M", media_url)["rc"] == -1, "remove media CA")
 
 # bodies
 r = run(f"https://127.0.0.1:{s13}/chunked")
@@ -319,6 +405,34 @@ if names >= {"127.0.0.1", "::1"}:
           and "127.0.0.1" not in r["err"] and "::1" not in r["err"],
           f"a name of two addresses, both failing: each one's failure, no address ({r['err']})")
 else: check(True, f"(localhost is {sorted(names)} here: the two-address case left out)")
+
+# several addresses: one that says nothing holds the next up for a quarter second, not for its whole time (RFC 8305).
+# A listener whose queue is full drops what comes, as a network does that leads nowhere
+v6 = socket.has_ipv6 and os.path.exists("/proc/net/if_inet6") and "::1" in {i[4][0] for i in socket.getaddrinfo("::1", 1)}
+mute, held = [], []
+one = socket.socket(); one.bind(("127.0.0.9", 0)); one.listen(5); rport = one.getsockname()[1]
+def deaf(a):
+    s = socket.socket(socket.AF_INET6 if ":" in a else socket.AF_INET); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((a, rport)); s.listen(0); mute.append(s)
+    for _ in range(4): c = socket.socket(s.family); c.setblocking(False); c.connect_ex((a, rport)); held.append(c)
+for a in ("127.0.0.2", "127.0.0.3"): deaf(a)
+time.sleep(0.1)
+def first(*addrs, over=0):
+    t = time.time(); o = subprocess.run([BIN, "first", str(rport), str(over), *addrs], capture_output=True, text=True, timeout=30)
+    got, _, why = o.stdout.strip().partition("|"); return got, why, time.time() - t
+got, why, dt = first("127.0.0.9", "127.0.0.2"); check(got == "127.0.0.9" and not why and dt < 0.2, f"the first address answers: it is taken at once ({got}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.9"); check(got == "127.0.0.9" and 0.2 < dt < 0.6, f"the first says nothing: the second after a quarter second ({got}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.3", "127.0.0.9"); check(got == "127.0.0.9" and 0.4 < dt < 0.9, f"two say nothing: the third after half a second ({got}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.8", "127.0.0.9"); check(got == "127.0.0.9" and "refused" in why and dt < 0.2, f"the first refuses: the second at once ({got}, {why}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.8", "127.0.0.3"); check(got == "none" and why.count("no answer within 2 s") == 2 and why.count("refused") == 1 and 2 <= dt < 3, f"none answers: each one's failure, side by side in time ({why}, {dt:.2f} s)")
+got, why, dt = first("127.0.0.2", "127.0.0.3", over=600); check(got == "none" and why.count("given up") == 2 and dt < 1.2, f"given up while both are waited for ({why}, {dt:.2f} s)")
+if v6:
+    try: deaf("::1"); time.sleep(0.1)
+    except OSError as e: check(True, f"(no ::1 here: {e})")
+    else:
+        got, why, dt = first("::1", "::1", "::1", "::1", "127.0.0.9")
+        check(got == "127.0.0.9" and 0.2 < dt < 0.6, f"four dead IPv6 addresses: the IPv4 one is second, not fifth ({got}, {dt:.2f} s)")
+for s in mute + held + [one]: s.close()
 
 # a server that never answers the handshake: the connection's time
 silent = socket.socket(); silent.bind(("127.0.0.1", 0)); silent.listen(5)

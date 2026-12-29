@@ -31,7 +31,8 @@ BUILD_TIME := $(shell LC_ALL=C git log -1 --format=%cd --date=format:'%b %e %Y %
 # Assistant compares it as numbers.  A build CI publishes (RELEASE=1) reports just that; any other reports
 # VERSION+BUILD (git describe), which online updates take for that version.
 VERSION := $(shell TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y.%m.%d.%H%M%S 2>/dev/null || echo 0)
-# The same time in seconds: the build's own idea of "now" before an Echo's clock is set (plugin_index.c pi_floor)
+# The same time in seconds: the build's own idea of "now" before an Echo's clock is set (plugin_index.c pi_floor).
+# Whatever else of the commit goes into hassmic must be fixed in scripts/content-id.sh too
 BUILD_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 # Where online updates look (UPDATE_REPO): this project's releases, or a fork's own (scripts/fork-release.sh)
 include keys/release.conf
@@ -203,7 +204,7 @@ $(OUT)/ktree/.config: $(KCONFIG)
 	@mkdir -p $(OUT)/ktree
 	sed -i '/GCC_VERSION >= 40800 && GCC_VERSION < 40803/,/^#endif/d' $(KSRC)/arch/arm/kernel/asm-offsets.c
 	cp $< $@
-	$(KMAKE) -C $(KSRC) O=$(CURDIR)/$(OUT)/ktree olddefconfig modules_prepare
+	$(KMAKE) -C $(KSRC) O=$(CURDIR)/$(OUT)/ktree olddefconfig modules_prepare || { rm -f $@; exit 1; }   # else the next make takes it for done
 else
 # the fragment last: of two lines for one option, the later counts
 $(OUT)/ktree/.config: $(KFRAG)
@@ -214,13 +215,16 @@ $(OUT)/ktree/.config: $(KFRAG)
 endif
 
 # Module.symvers: the kernel's own CRCs where it has CONFIG_MODVERSIONS (athena, cannoli: tools/kcrc.py), for modpost;
-# copied at every build of the module, so a changed list reaches it.  KMOD_INIT: where a kernel whose struct module is
-# not kernel.org's reads the init pointer (cannoli: Android's common kernel), tools/kmod-init.py
+# copied once for all modules, since two copies at the same time can fail, and again when the list changes.  KMOD_INIT:
+# where a kernel whose struct module is not kernel.org's reads the init pointer (cannoli: Android's common kernel),
+# tools/kmod-init.py
+$(OUT)/ktree/Module.symvers: devices/$(DEVICE)/Module.symvers $(OUT)/ktree/.config
+	cp $< $@
+
 $(foreach k,$(KMODS),$(OUT)/$(k).ko): $(OUT)/%.ko: src/kmod/%.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/ktree/.config \
-                   $(wildcard devices/$(DEVICE)/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
+                   $(if $(wildcard devices/$(DEVICE)/Module.symvers),$(OUT)/ktree/Module.symvers) $(if $(KMOD_INIT),tools/kmod-init.py)
 	@mkdir -p $(OUT)/kmod-$*
 	cp src/kmod/$*.c src/kmod/Kbuild $(wildcard src/kmod/*.h) $(OUT)/kmod-$*/
-	$(if $(wildcard devices/$(DEVICE)/Module.symvers),cp devices/$(DEVICE)/Module.symvers $(OUT)/ktree/Module.symvers)
 	$(KMAKE) -C $(OUT)/ktree M=$(CURDIR)/$(OUT)/kmod-$* HM_KMOD=$* modules 2>&1 | grep -v -e 'Module.symvers' -e 'no dependencies and modversions' || true
 	$(if $(KMOD_INIT),python3 tools/kmod-init.py $(OUT)/kmod-$*/$*.ko $(KMOD_INIT))
 	cp $(OUT)/kmod-$*/$*.ko $@
@@ -243,7 +247,7 @@ $(OUT)/mixcap $(OUT)/mixplay: $(OUT)/%: src/tools/%.c src/include/mixer_api.h sr
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(STOCK)/libmixerAPI.so
 
 # the Android models' mixplay: OpenSL ES on the music stream, as audio_android.c plays
-$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h
+$(OUT)/slplay: src/tools/slplay.c $(BOARD) src/hassmic/volcurve.c src/hassmic/board.h src/hassmic/monocond.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -Isrc/hassmic $< $(BOARD) src/hassmic/volcurve.c -o $@ $(LDFLAGS) -lOpenSLES -lm
 
@@ -417,6 +421,7 @@ build/libmbedtls-host.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,build/mbedtls-hos
 	rm -f $@; ar rcsD $@ $^
 HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/proto_wyoming.c src/hassmic/proto_esphome.c src/hassmic/buttons.c $(RING) $(SCREEN) src/hassmic/ringdesign.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ledq.c \
            src/hassmic/sendspin.c src/hassmic/mass.c src/hassmic/json.c src/hassmic/arb.c src/hassmic/dropin.c src/hassmic/call.c src/hassmic/duck.c src/hassmic/ringstop.c src/hassmic/ble.c src/hassmic/ble_crypto.c src/hassmic/a2dp.c src/hassmic/a2dp_codecs.c src/hassmic/hfp.c src/hassmic/scoaudio.c src/hassmic/cvsd.c src/hassmic/msbc.c src/hassmic/sbc.c src/hassmic/btout.c src/hassmic/ota.c src/hassmic/update.c src/hassmic/sources.c src/hassmic/tls.c src/hassmic/http.c src/hassmic/https.c src/hassmic/adbwifi.c src/hassmic/radio.c src/hassmic/wifi.c src/hassmic/netaddr.c src/hassmic/improv.c src/hassmic/wifimotion.c src/hassmic/wifirssi.c src/hassmic/ultrasound.c src/hassmic/ambtemp.c src/hassmic/jack.c src/hassmic/spkgain.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.c src/hassmic/hash.c src/hassmic/sounds.c src/hassmic/soundpack.c src/hassmic/wakeclip.c src/hassmic/micgain.c src/hassmic/micend.c src/hassmic/wakeauto.c src/hassmic/afemeta.c src/hassmic/wordtail.c src/hassmic/scorebias.c src/hassmic/stopcheck.c src/hassmic/wakealign.c src/hassmic/micdenoise.c src/hassmic/earsup.c src/hassmic/settings.c src/hassmic/web.c src/hassmic/artifacts.c src/hassmic/dha.c src/hassmic/afe_parcel.c src/hassmic/davs.c src/hassmic/diag.c src/hassmic/clock.c src/hassmic/sntp.c src/hassmic/tz.c src/hassmic/apcountry.c src/hassmic/geo.c build/geo_data.c src/hassmic/statefile.c src/hassmic/volcurve.c src/hassmic/resample.c build/web_assets.c \
+           src/hassmic/media_ca.c \
            src/hassmic/wake.c src/hassmic/wake_mww.c src/hassmic/mww_features.c src/hassmic/mww_model.c src/hassmic/mww_store.c \
            src/hassmic/plugin.c src/hassmic/plugin_store.c src/hassmic/plugin_fetch.c src/hassmic/plugin_index.c src/hassmic/plugin_net.c src/hassmic/logread.c \
            src/third_party/monocypher.c src/third_party/freeaptx.c $(RNNOISE)
@@ -502,9 +507,14 @@ build/testbutton: tests/plugins/testbutton.c sdk/hmplugin.c sdk/hassmic_plugin.h
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -static -Isdk tests/plugins/testbutton.c sdk/hmplugin.c -o $@
 
+# the time of day put back or forward under hassmic (tests/fake_clock_step.py)
+build/clockstep.so: tests/clockstep.c
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -shared -fPIC $< -o $@ -ldl
+
 # What tests/run.py needs built (CI's test job builds exactly this: a stand-in plugin left out of a list of its own
 # there failed five tests on the runner only, where a PC had it from an earlier make host)
-HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton build/testlisten build/testptp
+HOST_TESTS := build/hassmic-host build/hassmic-host-screen build/otatool-host build/plugrun-host build/rcpbridge-host build/zigbeed-host build/testwake build/testnet build/testmusic build/testcall build/testreq build/testbutton build/testlisten build/testptp build/clockstep.so
 host-tests: $(HOST_TESTS)
 host: $(HOST_TESTS) $(OUT)/hassmic-qemu
 
@@ -515,10 +525,12 @@ export HASSMIC_LOG_TOPICS = all
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
-	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink alexaoff trial \
-	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall netio \
+	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
+	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
+UNIT_TESTS += setup_firebreak
+unit: unit-setup_firebreak
 unit-list:                              # CI splits make unit by these
 	@echo $(UNIT_TESTS)
 # zigbeed's cryptography (src/zigbee/crypto.c) against Python's AES-CCM and an MMO hash of its own, and the install
@@ -622,7 +634,7 @@ unit-hash: build/libmbedtls-host.a
 # http.c and tls.c (issue #236) against Python's servers: TLS 1.3 and 1.2 alone, certificates, bodies, redirects, times
 unit-http: build/libmbedtls-host.a
 	@mkdir -p build
-	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include $(MBEDTLS_INC) tests/unit/http_test.c src/hassmic/http.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c build/libmbedtls-host.a -lpthread -o build/http_test
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/hassmic -Isrc/include $(MBEDTLS_INC) tests/unit/http_test.c src/hassmic/http.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/media_ca.c src/hassmic/statefile.c build/libmbedtls-host.a -lpthread -Wl,--wrap=getaddrinfo -o build/http_test
 	.venv/bin/python tests/unit/http_test.py build/http_test
 unit-ws: build/libmbedtls-host.a
 	@mkdir -p build
@@ -727,8 +739,14 @@ unit-backlight:
 unit-avahi:
 	.venv/bin/python tests/unit/avahi_test.py
 # a Wi-Fi link up that carries nothing back, joined again (issue #367): main.sh hass_link
-unit-hasslink:
+unit-hasslink: build/otatool-host
 	.venv/bin/python tests/unit/hasslink_test.py
+# Amazon's own factory reset stopped while the button's hold resets nothing (issue #429): main.sh stock_reset
+unit-stockreset:
+	.venv/bin/python tests/unit/stockreset_test.py
+# ledcontroller started one at a time and again when it ended (issue #424): main.sh ledc_*, libhmled.so's aceLedMgr_init
+unit-ledc:
+	.venv/bin/python tests/unit/ledc_test.py
 unit-alexaoff:
 	.venv/bin/python tests/unit/alexaoff_test.py
 # main.sh's test binary in /data: only until something newer is installed (issue #251)
@@ -749,16 +767,26 @@ unit-web_rows:
 # the warning in full in the install dialog of a plugin that is not official where the sandbox misses a wall (hmwall)
 unit-web_wall:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_wall_test.py; else echo "web wall: node missing, skipped"; fi
+# the page's text colours on their backgrounds, 4.5:1 at least
+unit-web_contrast:
+	python3 tests/unit/web_contrast_test.py
 unit-web_peer_labels:
 	if command -v node >/dev/null; then node tests/unit/web_peer_labels_test.js; else echo "web peer labels: node missing, skipped"; fi
 # the page's timer sound level (web/loudness.js) against BS.1770, and main.c's ring beep at Alexa's level
 unit-web_loudness:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_loudness_test.py; elif [ -n "$$CI" ]; then echo "web loudness: node missing"; exit 1; else echo "web loudness: node missing, skipped"; fi
+# the guided setup of the Echo Dot 5 and Dot 4: every step against stand-ins for adb, gamer-firebreak, GitHub and sudo
+unit-setup_firebreak:
+	bash tests/unit/setup_firebreak_test.sh cannoli
+	bash tests/unit/setup_firebreak_test.sh brownie
 unit-setup_wipe:
 	bash tests/unit/setup_wipe_test.sh
 # the guided setup's fixed address (issue #191): its checks against the page's, and fixed_set against stand-ins
 unit-setup_fixed:
 	bash tests/unit/setup_fixed_test.sh
+# the guided setup in a folder with a space in its path (a Windows user "Anna Smith")
+unit-setup_space:
+	bash tests/unit/setup_space_test.sh
 # a fork's own releases (scripts/fork-release.sh, keys/release.conf, secrets/fork.conf), against a stand-in gh
 unit-fork_release:
 	bash tests/unit/fork_release_test.sh

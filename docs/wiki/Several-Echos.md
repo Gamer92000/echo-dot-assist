@@ -61,7 +61,8 @@ turns this Echo's part in it on or off; the other rows show while it is on.
 | **Arbitration mode** | Echo network | **Kiosk Satellite** to share wake words with Kiosk Satellite tablets: [below](#together-with-kiosk-satellite-tablets). |
 | **Kiosk Satellite loudness offset** | 0 dB | Kiosk Satellite mode only: [below](#together-with-kiosk-satellite-tablets). |
 
-While it is on, Home Assistant has a sensor **Arbitration peers**: how many other Echos this one sees in its network.
+While it is on, Home Assistant has a sensor **Arbitration peers**: how many other Echos in its network take part right now.
+A muted Echo does not count.
 With **Features › Wake word events** on, a wake word that another Echo or satellite answered fires the "Wake word"
 event with the type `answered_elsewhere`.
 
@@ -71,7 +72,7 @@ another Echo that heard you answers: see [With several Echos](Music-and-volume.m
 ## How long they wait
 
 An Echo decides **as soon as every other Echo's claim is in**. Only when one did not hear you does it wait out its
-full wait, its **window**.
+full wait, its **window**. It does not wait for an Echo whose microphones are off.
 
 It learns the window from your network: how late the other Echos' claims reach it. The window is the time that 95 %
 of the last 64 claims took, plus 50 ms, kept between 0.15 and 1 second. Until it has measured ten claims, it waits

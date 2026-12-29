@@ -2,10 +2,258 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## Unreleased
+## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
 
 - **Alexa timer and Alexa alarm** are available again under Voice → Timers on Echo Shows where the alarms app
   shortened the filenames of the two tones. No sound upload is needed.
+
+## 2026-12-29 — A reply that failed at first is fetched again
+
+- **A streamed reply that fails to load while Home Assistant still works on the answer is no longer lost.** If that
+  happened before any of it played, the Echo stayed silent. It now asks for the reply again once the answer is complete.
+- **The wake word and the action button also cancel a reply that is being fetched a second time.** Before, it could start
+  playing into your next request.
+
+## 2026-12-29 — Announcements in FLAC
+
+- **Home Assistant's announcements in FLAC play** (they were refused: only WAV and MP3 did), as Voice PE plays them.
+  Voice Alarms (hass_alarm) rings its alarms that way, streamed as they play, so its alarms and reminders now ring on
+  the Echo too.
+- FLAC and MP3 with an ID3 tag in front play (the tag is skipped); a FLAC that says it has more than two channels is
+  refused at once, and a FLAC's seek table (of no use on a stream) no longer costs the Echo memory.
+
+## 2026-12-28 — A local certificate authority for Home Assistant media
+
+- **Keep HTTPS checks on when you run your own certificate authority.** Under **System › Home Assistant media**,
+  import its public certificate and give the HTTPS address Home Assistant uses for replies and announcements.
+  The Echo trusts that authority only for media from that host and port. See
+  [Home Assistant on HTTPS](docs/wiki/Music-and-volume.md#home-assistant-on-https) for supported certificates (#490).
+
+## 2026-12-28 — Settings page: a web site can no longer simply ask for a login
+
+- **Security: a web site open in a browser on your network could ask an Echo for a login.** The ring showed the usual login,
+  and if somebody then pressed the action button, that site was let into the settings. The Echo now refuses such a request,
+  and the ring stays off. Nobody got in without a press. Reported by dmetelenko (GHSA-cwx7-fxfw-cr5f).
+  One trick is left: a site that makes its own name lead to the Echo's address (DNS rebinding) can still ask. So press
+  only when you asked for a login yourself.
+- **"Log in" on the Echos page tells you to press the other Echo's button only once that Echo waits for it.** Before, a press
+  could have served something else that waited there.
+- **If you ever pressed the button for a login you had not asked for**, open the System page of **every** Echo, not only that
+  one: a browser let in on one Echo can get into the others of its network. Remove every browser but "This browser", then
+  go through all Echos once more, and log your other browsers in again. The names in the list prove nothing: whoever logs
+  in chooses them.
+- **A web site can no longer get in the way of "Log in through" another Echo, or fill the Echo's log.** It could make such a
+  login fail, and write lines of its own words into the log. It got in by neither.
+- **If you open the page through a reverse proxy over plain HTTP**, the proxy must pass the `Host` header on, or a new login
+  is refused. Browsers already logged in stay so. From a page opened under an internet name of your own (also `fritz.box`),
+  you cannot log in to another Echo any more: open that Echo's page at its IP address.
+
+## 2026-12-28 — Echo Dot 4: a guided setup
+
+- **`scripts/setup.sh brownie` now guides you through installing an Echo Dot 4.** It installs gamer-firebreak, shows where
+  to solder, tries the wires without writing anything, runs gamer-firebreak, and takes your settings. You choose whether
+  the newest release goes onto the Dot or a build of your own, and whether you type the Wi-Fi on the PC or give it from
+  your phone. Two people installed theirs with its first version. Installing by hand works as before.
+- **The basic functions have been tried on an Echo Dot 4 and work**, voice included: the wake word, also while it plays
+  music, and the reply.
+- **The setup of the Echo Dot 5 and Dot 4 now tells you to keep a copy of `~/.android/adbkey`**: the Dot takes adb over USB
+  only from the PC that rooted it.
+
+## 2026-12-28 — The wake word said again keeps the request open
+
+- **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
+  softly or from further away, the request could end a moment later, and what you said after it was lost. Now what you
+  say after it counts even if it is as soft: the Echo ends the request only after hearing you clearly again; until then
+  Home Assistant decides, as without the setting. This helps mostly with "Relaxed": the shorter pauses of "Normal" and
+  "Aggressive" are often over before a soft wake word is recognised, and the Echo then starts a new request, as before.
+
+## 2026-12-28 — A timer that ends during a long answer is heard
+
+- **A timer that ends while the Echo answers or listens now rings for its whole time afterwards.** The ring's time ran while its
+  sound waited, so with a short ring time or a long answer it was over before anybody heard it. "Timer ringing" in Home
+  Assistant is on while the sound waits too, so it can be on for longer than the ring time.
+- **A timer that ends while Home Assistant plays media on the Echo (a radio station, for example) rings over it.** It was
+  silent until the media ended.
+
+## 2026-12-28 — The setup needs no unzip with the release build
+
+- **On Windows the setup of an Echo Dot 2, Echo Dot 3, Echo 2 or Echo Input no longer stops at a missing `unzip`** (issue
+  #474). Not every Git for Windows has it. Python, which the setup needs anyway, does its work now, on Linux too. Building
+  on your own PC still needs `unzip`, and so do the Echo Shows.
+
+## 2026-12-28 — Setup on Windows works with Python before 3.13
+
+- **The setup no longer stops at "Build" on Windows with Python 3.12 or older** (issue #474). It could not unpack the release
+  and said that the bundle "does not verify", although its signature was good.
+
+## 2026-12-28 — Light ring live: a picture written over right away comes back
+
+- **A still picture on the live light ring no longer stays away when something else lights or darkens the ring just as it
+  is shown.** The Echo took what it read back a moment later for its own picture. It now writes it once more to be sure.
+
+## 2026-12-28 — The light ring blinks again with "Light ring live" on
+
+- **With "Light ring live" on, the light "Light ring" flashes and blinks as Home Assistant asks.** Its flash and its
+  effect "Blink" showed one blink at most, and then the ring stayed dark.
+  A flash also begins at once now, not up to a second late.
+
+## 2026-12-28 — Plugins switched off and on again quickly stay on
+
+- **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
+  minutes switched off a plugin that had nothing wrong with it. It now also starts again at once instead of a second later.
+
+## 2026-12-27 — Uninstalling works from a fresh copy of the project
+
+- **`scripts/install-system.sh --uninstall` takes hassmic off a Dot from a folder where nothing was built yet**, say
+  after you cloned the project again. It stopped because `otatool` was missing there. It now takes the Echo's own.
+
+## 2026-12-27 — The guided setup runs in a folder with a space in its path
+
+- **A Windows user called "Anna Smith" can run the setup from their own folder.** It stopped at once in any folder with a
+  space in its path. Only a build on your own PC still needs a path without one, and the setup says so when you choose it.
+
+## 2026-12-27 — The press that ends a ring lets nobody in
+
+- **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by
+  that press, and the ring went on. Now the press ends the ring, that browser is refused, and it gets in with a press of its own.
+  The same when the ring or the call ends by itself and your press comes a moment late.
+
+## 2026-12-27 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
+
+- **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a
+  stuck link (#367) and joined the Wi-Fi again, up to once an hour. It concerned the Echo Dots, the Echo 2 and the Echo 4.
+
+## 2026-12-27 — The settings page stays reachable when connections hang
+
+- **Connections that send nothing, or only a byte now and then, no longer keep the settings page away.** The Echo serves
+  eight at a time, and hanging ones could hold all of them. Each request now has a time limit, long enough for a big file
+  over bad Wi-Fi, and when all eight are taken, the one whose time is up first makes room.
+
+## 2026-12-27 — Several Echos: a muted one no longer slows down the others
+
+- **Nobody waits for a muted Echo any more.** An Echo whose microphones are off answers no wake word, but the
+  others still waited for its word on who answers, up to half a second. It now tells them when its microphones go off and when
+  they are back on. The Echos page shows it as "Muted".
+
+## 2026-12-27 — The Echo tells less before you log in
+
+- **The software version is only told after login, and other web pages get less.** Before a login the Echo has to say
+  who it is, so that the login page works. Any web page open in your browser could read that too, with the note
+  ("Kitchen"), the model and the list of your Echos. It now gets only the name and what a login needs, and can no
+  longer read the page's files, which give the version away too.
+- If you open the settings page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's
+  address, it shows the notes of your other Echos only once you are logged in to them.
+
+## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
+
+- **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
+  Several waits went by that clock. Put back by 20 minutes, a moving effect of the live light ring, the light band and
+  screen of an Echo Show, and the next try to reach Music Assistant stood still for those 20 minutes. The next look for
+  updates came late too.
+- **Put forward by more than half a minute, it ended a request that was just being answered.** The log said "pipeline
+  timeout".
+- These waits now go by the time since the Echo started, which is never corrected. We tried this on a PC with a clock
+  that jumps, not on an Echo.
+
+## 2026-12-26 — IPv6 that leads nowhere no longer holds connections up
+
+- **A server's next address is tried after a quarter second.** The Echo tried a name's addresses one after another and gave
+  each its whole time, so in a home whose router announces IPv6 without a way out, every update check, plugin and TTS file
+  waited up to 30 seconds first. Now the first address to answer is taken.
+
+## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
+
+- **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
+  before.
+
+## 2026-12-25 — Disconnect phones from Home Assistant
+
+- **New button in Home Assistant: "Disconnect phones".** It disconnects every phone, tablet or TV box connected to the
+  Echo over Bluetooth, without touching the phone. They stay paired, and the Echo does not call them back: pick the Echo
+  on the phone to connect again. A Bluetooth speaker the Echo plays on stays connected.
+
+## 2026-12-25 — Settings page: small grey text is easier to read
+
+- **The page's light grey text is darker, and in the dark theme lighter.** Group names in the menu, the lines under
+  names and values, and the footer now have the contrast the accessibility guidelines (WCAG AA) ask for. In the light
+  theme the blue of links is a touch darker, and so is the grey of descriptions, so the two greys still differ.
+
+## 2026-12-25 — Choose how far a volume button turns the volume
+
+- **New setting: "Volume button step"** (Sound › Speaker, issue #425): how far one press of a volume button turns the
+  volume, from 1 to 20 points. The default is 10, as before. It also counts for calls, voice replies and timers that
+  have a volume of their own.
+
+## 2026-12-25 — The reset by the action button can be switched off
+
+- **New switch: "Factory reset by holding the action button"** (Voice › Action button, issue #429). It is on by default,
+  so nothing changes by itself. Off, holding the button shows no warning and resets nothing: for Echos that children or
+  guests can reach. Short presses and Home Assistant's "Button" event stay as they are, and you can still reset the
+  Echo from Home Assistant or the settings page. The Echo Shows have no action button, so not there.
+- **Amazon's own reset at 21 seconds is stopped with it.** Otherwise a longer hold would have wiped the whole Echo. We
+  tried it on an Echo Dot 2: held for about 30 seconds, nothing happened, also right after a restart. After you switch
+  the reset on again, Amazon's comes back with the next restart of the Echo.
+
+## 2026-12-25 — Echo 4: Zigbee devices that stay at "still joining"
+
+- **The Zigbee coordinator now sends devices the network's key the way another coordinator does** (issue #427).
+  Sonoff's ZBMINIR2 asked to join again every ten seconds and never got onto the network. The Echo addressed the
+  message with the key differently from the coordinator we compared it with, and such devices may ignore that. A key
+  that is not acknowledged is now also sent again. We could not test it with such a device: if yours still does not
+  pair, please send the log's `zigbee:` lines.
+- **The log says whether a device acknowledged that message.**
+- **Battery devices that lost the network's key can get back on the network.** A sensor or button that asked to come
+  back without the key got only the key, not the answer to its request that belongs before it. This applied to the
+  Echo as coordinator and, most of the time, as router. It works for devices that have a confirmed key of their own,
+  and for others while joining is open. We found it while looking into the issue above and reproduced it in a
+  simulation; we have not tried it with a real sensor.
+- **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
+  took a forged request in the device's name, and the device then missed its messages. An independent review found it.
+
+## 2026-12-25 — Echo Dot 5: a guided setup
+
+- **`scripts/setup.sh cannoli` now guides you through installing an Echo Dot 5.** It installs gamer-firebreak, shows
+  where to solder, runs gamer-firebreak, and takes your settings. You choose whether the newest release goes onto the Dot
+  or a build of your own, and whether you type the Wi-Fi on the PC or give it from your phone. It has
+  not run on a real Echo Dot 5 yet: read the model's page first, and tell us how it went. Installing by hand works as
+  before.
+
+## 2026-12-24 — Echo 4: Zigbee joins that got stuck
+
+- **A Zigbee router joins the network you pick, also after a failed try** (issue #426). When a network let the Echo in
+  but never sent its key, the Echo kept looking for that network only. Picking another one on the page did not help,
+  nor did a restart. Now every try starts fresh, picking another network takes effect at once, and with no network
+  picked the Echo tries every other open one before it goes back to one that failed. An Echo that is stuck now gets free with this update.
+  Thanks to the reporter, who found the cause.
+- **New: "Look again"** on the Thread & Zigbee page, while the router looks for a network: it starts the search over.
+- **The Zigbee coordinator hands devices their own key the way the standard asks.** It used the wrong one of two
+  sealing methods for it, which strict Zigbee 3.0 devices may refuse. This may be why some devices seemed to pair but
+  never showed up in ZHA (reported in issue #389). We could not test it with such a device: if yours still does not
+  pair, please open an issue with the log's `zigbee:` lines.
+- **The page counts a Zigbee device only once it is really on the network.** One that has only asked to join is shown
+  as "still joining". It counted as a known device before, though Home Assistant had never heard of it.
+
+## 2026-12-24 — Echo Dot 5: a ring that stays dark after a start is started again
+
+- **An Echo Dot 5 whose light ring did not start is now helped by itself** (issue #424). On one Echo, once, the
+  ring did not start after a power-up. It then stayed dark until the Echo was restarted, while Home Assistant showed the light as on. Now Amazon's ring program is ended when that happens and
+  started again, up to two more times. If that does not help either, Amazon's own copy of it runs, and the log says to
+  restart the Echo. Whether starting it again is enough in every such case is not known yet: the fault is rare and we
+  could not cause it here. If your ring stays dark, please send the log's `light ring` lines.
+- **A fixed LED brightness is kept when the ring program starts again.** It went back to automatic brightness before.
+  (Not where Amazon's own copy had to take over.)
+- **The ring program is only started once the one before it has ended.** Two at once may have caused the fault.
+
+## 2026-12-23 — Illuminance no longer floods Home Assistant's history
+
+- **The light sensor's "Illuminance" sends far fewer values** (forum). In a dim room its reading flickers by a few lux,
+  and every flicker of more than 10 % went to Home Assistant, every few seconds. Single wrong readings of 0 lx went
+  out too. Now the reading is smoothed over 5 seconds, so a single wrong one never gets out, and a new value is sent
+  only when the light changes by a fifth (at least 2 lx). Smaller changes go out every 10 minutes at most. A light
+  switched on still shows within about 3 seconds.
+- **On the Echo Show 8 (2nd gen), readings taken while the sensor changed its range are thrown away.** These gave
+  values that were far off, or 0 lx.
+- **The light sensor is only read while the "Light sensor" feature is on.**
 
 ## 2026-12-21 — Music on the Echo Shows no longer cuts out over a bad timestamp
 

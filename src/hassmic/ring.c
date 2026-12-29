@@ -1109,13 +1109,11 @@ static void quantize(const struct ring_light *l, struct colour *c)
 static pthread_mutex_t shim_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int shim_conns;               /* connections made and lost: a new one is a new ledcontroller, nothing of ours set */
 static int fd = -1;                         /* to the shim, kept; under shim_lock */
-static int shim_update(const char *slot, const char *text, int *conn)   /* *conn: the connection it went on */
+static int shim_ask(const void *msg, size_t n, int tries, int *conn)   /* *conn: the connection it went on */
 {
-    struct buf m = { 0 }; int ends, rc = -1;
-    bcat(&m, slot, strlen(slot) + 1);
-    if (acs_encode(&m, text, &ends)) { free(m.p); return -1003; }
+    int rc = -1;
     pthread_mutex_lock(&shim_lock);
-    for (int attempt = 0; attempt < 2 && rc == -1; attempt++) {
+    for (int attempt = 0; attempt < tries && rc == -1; attempt++) {
         if (fd < 0) {
             const char *e = getenv("HASSMIC_LED_SHIM"), *nm = e ? e : "hassmic-led";
             struct sockaddr_un u = { .sun_family = AF_UNIX }; struct timeval tv = { 1, 0 };
@@ -1128,13 +1126,39 @@ static int shim_update(const char *slot, const char *text, int *conn)   /* *conn
             shim_conns++;
         }
         char r[16]; ssize_t k;
-        if (send(fd, m.p, m.n, MSG_NOSIGNAL) == (ssize_t)m.n && (k = recv(fd, r, sizeof r - 1, 0)) > 0) { r[k] = 0; rc = atoi(r); if (!rc && r[0] != '0') rc = -1; }
+        if (send(fd, msg, n, MSG_NOSIGNAL) == (ssize_t)n && (k = recv(fd, r, sizeof r - 1, 0)) > 0) { r[k] = 0; rc = atoi(r); if (!rc && r[0] != '0') rc = -1; }
         else { close(fd); fd = -1; }
     }
     *conn = shim_conns;                     /* read here: another thread's reconnect after the unlock is not this one */
     pthread_mutex_unlock(&shim_lock);
+    return rc;
+}
+
+static int shim_update(const char *slot, const char *text, int *conn)
+{
+    struct buf m = { 0 }; int ends, rc = -1003;
+    bcat(&m, slot, strlen(slot) + 1);
+    if (!acs_encode(&m, text, &ends)) rc = shim_ask(m.p, m.n, 2, conn);
     free(m.p);
     return rc;
+}
+
+/* A ledcontroller started again has auto brightness on, whatever was set (main.c, "LED brightness"), and root starts one
+ * again whenever it ended (main.sh ledc_watch, issue #424).  So every new connection whose LED manager answers ("?up",
+ * ledshim.c; -25 while it is not initialised; -1001 from a shim of before "?up", which an update leaves running) has main.c set a fixed level again (reloaded_fn), and once more 10 s later:
+ * one sent while ledcontroller is not yet taking them is lost.  Asked for every 5 s until then also with nothing of ours
+ * drawn, which keeps a connection whose end says that ledcontroller went.  ring_tick's thread, no lock held */
+static void level_check(long long now)
+{
+    static int told = -1; static long long next, again;
+    int conn = 0;
+    if (again && now >= again) { again = 0; if (reloaded_fn) reloaded_fn(0); }
+    if (told == shim_conns || now < next) return;
+    next = now + 5000;
+    int rc = shim_ask("?up", 4, 1, &conn);
+    if (rc && rc != -1001) return;
+    told = conn; again = now + 10000;
+    if (reloaded_fn) reloaded_fn(0);
 }
 
 /* lock held: ledcontroller ended (root's watcher starts it again): its end of the connection hung up (the shim keeps a
@@ -1194,7 +1218,9 @@ static void light_apply_acs(long long now, const struct ring_light *l, int flash
     snprintf(slot, sizeof slot, "hassmic_light_%c", strcmp(light_shown, "hassmic_light_a") ? 'a' : 'b');
     int conn, rc = shim_update(slot, t.p, &conn);
     if (rc) {
-        if (!said++) fprintf(stderr, "light ring: the LED manager took no animation (%d): ledcontroller without libhmled.so?\n", rc);
+        if (!said++) fprintf(stderr, "light ring: the LED manager took no animation (%d)%s\n", rc,
+                             rc == -1 ? ": no answer from ledcontroller with libhmled.so" :
+                             rc == -25 ? ": it did not start in ledcontroller" : "");
         return;
     }
     said = 0;
@@ -1481,7 +1507,9 @@ void ring_tick(void)
         if (light_shown[0] && frames == 1) run("-s", light_shown);
         if (live_on) run("-s", LIVE_SLOT);
     }
+    int acs = acs_set;
     pthread_mutex_unlock(&lock);
+    if (acs) level_check(now);
 }
 
 void ring_reload(void)

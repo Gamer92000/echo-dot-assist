@@ -712,11 +712,14 @@ dhcp_nudge() {
 # another host: as reach_check reads them; such a link on a dead network is gone within ~25 to 60 s, main.c's keepalive
 # and TCP_USER_TIMEOUT on every link it accepts, so one that stands is live) has been seen for 5 minutes, the Echo pings the gateway and the address Home Assistant last
 # came from, then the hosts of up to three other TCP links (private ones only: root reaches nothing else,
-# lockdown.sh).  Nothing answers: wpa_cli disconnect, then
-# reconnect (a new authentication and association, as at boot; dhcpcd keeps the address).  Anything answers: the
-# Echo's own link works and a new association cannot help (Home Assistant restarting or gone, its host off, a gateway
-# that ignores ping): left alone.  Again after 10, 20, 40, then every 60 minutes while it lasts, so an Echo cut off
-# from a network that never answers joins again once an hour (a 2 to 4 s gap).  By the clock, not by looks: a look
+# lockdown.sh).  One that ignores ping is asked by ARP (otatool arp): that it must answer, and the answer comes to this
+# Echo alone, which is what the stuck link did not bring.  Without it an Echo whose Home Assistant is
+# off, behind such a router, left the Wi-Fi once an hour for good.  No use here: an answer from the internet (it
+# proves the same way, to the router and back, but an Echo nobody talks to has none), or /proc/net/arp (otatool.c).
+# Nothing answers: wpa_cli disconnect, then reconnect (a new authentication and association, as at boot; dhcpcd keeps
+# the address).  Anything answers: the Echo's own link works and a new association cannot help (Home Assistant
+# restarting or gone, its host off): left alone.  Again after 10, 20, 40, then every 60 minutes while it lasts, so an
+# Echo cut off joins again once an hour (a 2 to 4 s gap).  By the clock, not by looks: a look
 # is 10 s plus the rest of netwatch's work (a roaming scan, am).  A look without the guards (no address, not
 # associated: the rejoin's own gap included) puts the next check 5 minutes after the link is back, never sooner,
 # and keeps the backoff: only a Home Assistant link resets it.  Only once set up (state/adopted), only where netwatch
@@ -779,7 +782,7 @@ hass_link() {
         hl_private $g || continue
         case " $asked " in *" $g "*) continue;; esac
         asked="$asked $g"
-        ping -c 2 -W 2 $g > /dev/null 2>&1 && { answered=$g; break; }
+        { ping -c 2 -W 2 $g || $D/otatool arp $WLAN $g; } > /dev/null 2>&1 && { answered=$g; break; }
     done
     if [ -z "$asked" ]; then
         [ -n "$hl_said" ] || echo "netwatch: no Home Assistant for a while, and no address on the network to ask: left alone"
@@ -1015,6 +1018,28 @@ ota_nonce() {
     [ ${#n} = 32 ] || n=-
     echo $n
 }
+# >>> stockreset (tests/unit/stockreset_test.py)
+# Amazon's factory reset by the action button held 21 s (acebuttond tells of it, device.conf STOCK_RESET_SERVICES carry
+# it out: all of /data goes, hassmic.conf included, and the Echo is a stock one).  hassmic's own at 10 s comes before it;
+# with the setting button_reset off (issue #429) nothing does, so what carries it out is stopped, looked at every 10 s
+# (class late_start brings factory-reset up after the first looks).  Switched on again, they come back with the next
+# boot only: started at once, during a hold that began with the setting off (buttons.c gives that one no reset of ours),
+# they would hear its 21 s and wipe the Echo; and with the setting on ours at 10 s comes first anyway.
+# acebuttond itself stays: the mixer has the mute state from it.
+stock_reset() {
+    [ -n "$STOCK_RESET_SERVICES" ] || return 0
+    local l s v=on now=
+    while IFS= read -r l || [ -n "$l" ]; do case $l in button_reset=off) v=off;; button_reset=*) v=on;; esac; done 2>/dev/null < $(cfg)
+    [ $v = off ] || return 0
+    for s in $STOCK_RESET_SERVICES; do
+        case "$(getprop init.svc.$s)" in running|restarting) stop $s; now="$now $s";; esac
+    done
+    # a NEO app started before that may outlive neo-init: whatever is left of the reset's own user (only the two are).
+    # The Echos' toybox takes the signal as -l KILL and knows no -KILL
+    pkill -l KILL -u factory_reset
+    [ -z "$now" ] || echo "button: factory reset by holding it is off, Amazon's stopped too until the next boot:$now"
+}
+# <<< stockreset
 ota_watch() {
     IN=/data/local/hassmic/state/ota
     # The answer is written and chowned in root's own folder and only then renamed into state/ota: in the daemon's
@@ -1026,8 +1051,11 @@ ota_watch() {
     # now) and uses names relative to it from then on; the bundle and its signature are moved into root's own folder
     # before they are read (no FIFO that holds this loop, nothing swapped between the check and the install).
     RES=$OTA/result.tmp INB=$OTA/in INREAL=$(cd -P /data/local/hassmic/state && pwd -P)/ota inbad=
+    srn=0
     while sleep 2; do
         healthy
+        [ $srn != 0 ] || stock_reset 2>&1 | stamped
+        srn=$(((srn + 1) % 5))
         # artifacts another Echo's page copied here (src/hassmic/artifacts.c): into the models folders, which are root's
         if [ -f /data/local/hassmic/state/artifacts/request ]; then
             if out=$(DAEMON_USER=$DAEMON_USER READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" \
@@ -1216,6 +1244,7 @@ trial_check() {
 trial_check >> $LOG 2>&1
 BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
 # <<< trial
+# >>> ledc
 # ledcontroller with libhmled.so (the Echo Dot 5, where the build brings it: src/ledshim/ledshim.c says why): root runs
 # ledcontroller itself in place of init's service, with the shim preloaded.  Its binary carries a file capability
 # (CAP_WAKE_ALARM), and exec of such a file marks the process secure: the linker then ignores LD_PRELOAD.  So a copy
@@ -1224,17 +1253,43 @@ BIN=$D/hassmic; [ -x $TRIAL ] && BIN=$TRIAL
 # that leaves the exec as it is).  Without it every pattern's start logged "PowerServiceTimer: Error while creating
 # alarm timer" and the ring kept one frame of the first pattern for good, patterns piling up as active (a Dot 5 whose
 # SCP runs 8349's image, 2026-11-30).  One LED manager session at a time: init's
-# is stopped first.  ledc_watch (netwatch) starts it again when it died or init's came back.
+# is stopped first, and gone before ours starts (issue #424: `stop` and kill only ask, and the SCP serves one client; an
+# LED manager whose init failed stayed dark until a reboot; an overlap is the suspected cause, not a proven one).  ledc_watch (netwatch) starts it again when it died, which
+# is also what libhmled.so makes of a failed init, or when init's came back.
 LEDC=/data/local/hassmic/ledcontroller-hm
 ledc_ours() { [ -f $D/libhmled.so ] && [ -x /system/bin/ledcontroller ]; }
+ledc_gone() {       # program, tenths of a second: waits until none of it runs
+    local i=0
+    while [ -n "$(pidof $1)" ]; do [ $i -lt $2 ] || return 1; sleep 0.1; i=$((i + 1)); done
+}
+# "missing": only where ours does not run already.  The satellite's start and netwatch are two processes: one at a time
+# (flock; without it as before), until ours is there, or the second would end the first's in the middle of its init.
+# The lock's descriptor is not ledcontroller's (9>&-): it would hold it for as long as it runs.
 ledc_start() {
+    {
+        flock 9 2>/dev/null
+        [ "$1" = missing ] && [ -n "$(pidof ledcontroller-hm)" ] && [ "$(getprop init.svc.ledcontroller)" != running ] && return 0
+        ledc_run
+    } 9> $LEDC.lock
+}
+ledc_run() {
+    local p i=0
     stop ledcontroller
     for p in $(pidof ledcontroller-hm); do kill $p; done
+    ledc_gone ledcontroller-hm 50 || { for p in $(pidof ledcontroller-hm); do kill -9 $p; done; ledc_gone ledcontroller-hm 20; } ||
+        echo "light ring: the ledcontroller before does not end"
+    ledc_gone ledcontroller 50 || echo "light ring: init's ledcontroller does not end"
     cmp -s /system/bin/ledcontroller $LEDC 2>/dev/null ||
         { cp /system/bin/ledcontroller $LEDC.new && chmod 755 $LEDC.new && mv $LEDC.new $LEDC; } ||
         { echo "light ring: cannot copy ledcontroller, init's runs (no light from Home Assistant)"; start ledcontroller; return 1; }
     setsid $D/runas -C WAKE_ALARM ledcontroller aipc,dbus,als env LD_PRELOAD=$D/libhmled.so HASSMIC_LED_UID=$(id -u $DAEMON_USER) $LEDC \
-        < /dev/null > /dev/null 2>&1 &
+        < /dev/null > /dev/null 2>&1 9>&- &
+    while [ -z "$(pidof ledcontroller-hm)" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+}
+# why ours ended, as far as libhmled.so said (logcat has its own time on the line: it may be an older one's)
+ledc_why() {
+    local t=; command -v timeout > /dev/null && t="timeout 5"
+    $t logcat -d -s hassmic-led:E 2>/dev/null | grep aceLedMgr_init | tail -n 1
 }
 ledc_restart() { if ledc_ours; then ledc_start; else stop ledcontroller; start ledcontroller; fi; }
 # Not while leds() holds its lock (it restarts ledcontroller itself; two LED managers would fight for the session); a
@@ -1244,15 +1299,18 @@ ledc_died=0 ledc_since=0
 ledc_watch() {
     ledc_ours && [ $ledc_died -lt 3 ] && ! ledlock_live || return 0
     [ -n "$(pidof ledcontroller-hm)" ] && [ "$(getprop init.svc.ledcontroller)" != running ] && return 0
+    local now why
     if [ -z "$(pidof ledcontroller-hm)" ]; then
+        why=$(ledc_why); [ -z "$why" ] || echo "light ring: libhmled.so's last word on a failed start (maybe an earlier one): $why"
         now=$(cut -d. -f1 /proc/uptime)
         [ $((now - ledc_since)) -lt 600 ] || ledc_died=0
         ledc_since=$now ledc_died=$((ledc_died + 1))
-        [ $ledc_died -lt 3 ] || { echo "light ring: ledcontroller with libhmled.so died 3 times, init's runs"; stop ledcontroller; start ledcontroller; return 0; }
+        [ $ledc_died -lt 3 ] || { echo "light ring: ledcontroller with libhmled.so died 3 times, init's runs; if the ring stays dark, restart the Echo"; stop ledcontroller; start ledcontroller; return 0; }
     fi
-    echo "light ring: $([ -n "$(pidof ledcontroller-hm)" ] && echo "init's ledcontroller ran again" || echo "ledcontroller with libhmled.so was gone"), started ours"
-    ledc_start
+    echo "light ring: $([ -n "$(pidof ledcontroller-hm)" ] && echo "init's ledcontroller ran again" || echo "ledcontroller with libhmled.so was gone"), starting ours"
+    ledc_start missing
 }
+# <<< ledc
 
 LEDNEW=/data/local/hassmic/leds.new
 LEDLOCK=/data/local/hassmic/leds.lock
@@ -1653,7 +1711,7 @@ satellite)
         [ -f $D/artifact-install.sh ] && READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" sh $D/artifact-install.sh migrate /data/local/hassmic/state /data/local/hassmic
         leds                              # before alexa-off.sh: a ledcontroller that started again may want Alexa back
         led_frame
-        ledc_ours && [ -z "$(pidof ledcontroller-hm)" ] && { echo "light ring: ledcontroller with libhmled.so"; ledc_start; }
+        ledc_ours && [ -z "$(pidof ledcontroller-hm)" ] && { echo "light ring: ledcontroller with libhmled.so"; ledc_start missing; }
         sh $D/alexa-off.sh; quiet
         # Android models: with the screen off Android lets the SoC suspend once no wake lock is held (autosleep), and the
         # satellite must keep listening: a kernel wake lock of root's, for as long as the satellite runs

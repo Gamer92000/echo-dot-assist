@@ -14,7 +14,8 @@ as a client of the RCP like our Thread border router.
   (`radio.c`) and announces `_zigbee-coordinator._tcp` with `radio_type=deconz`, so ZHA discovers it. The network
   runs on after the first start whether a host is connected or not.
 - **Router** (`-r router`): joins the network the owner chose on the page from those it heard (`prefer`), or the
-  first that lets it (an open permit joining, Zigbee PRO, router capacity), and extends it: relays, takes children,
+  first that lets it (an open permit joining, Zigbee PRO, router capacity; those
+  that let it associate and gave no key come after the others at the next tries), and extends it: relays, takes children,
   holds broadcasts for its sleepy children, answers its ZDO and a ZCL Basic cluster ("hassmic", "Echo 4 Zigbee
   router"), so ZHA and Zigbee2MQTT interview it as any router; and a Green Power basic proxy (below).
 - **End device** (`-r enddevice`, tests only): a sleepy end device that polls every second (at once again while its
@@ -42,11 +43,21 @@ Who can do what, and what keeps them from more (two reviews, 2026-11-27; their f
   - An unsecured rejoin (trust center rejoin) in a known device's name changes nothing of that device's entry
     (address, capability, child, its keys): the device is told the address it has, gets the network key only
     sealed with a key of its own that is proven (verified) or never was on the air (an install code's), and takes
-    its place as our child only once a secured frame of its own comes. A stranger's rejoin counts only while
-    joining is open, as an association does.
-  - Frames to joiners and rejoiners not yet proven (association and rejoin responses, their keys) take at most four
-    of the indirect queue's places, one per EUI-64; at most 16 such joiners are known at once, each forgotten after
-    60 s unless it proves the network key, and none saved.
+    its place as our child only once a secured frame of its own comes to us alone; a capability known stays. A
+    stranger's rejoin counts only while joining is open, as an association does.
+  - "To us alone" is the MAC header's word, which nothing authenticates: someone who records a frame another
+    router's end device sends its parent (a device announce; any frame, after a rejoin forged in its name) and sends
+    it to us before we have seen it has us take that device for our child. We then hold its frames for polls that go
+    to its real parent: it is not reached through us until it was not heard for its timeout and 30 s (286 s by
+    default) or its parent reports it. Nothing in the frame says who its parent is, so this is not prevented.
+  - Frames to joiners and rejoiners not yet proven (association and rejoin responses, their keys) take at most
+    sixteen of the indirect queue's 32 places: four responses, eight keys, four refusals, one of each per EUI-64; a
+    refusal replaces neither of the others, and a device whose response finds no place is sent no key. A device's own
+    frames are passed over for them once, and once more while half their time is left: rejoins forged before every
+    poll can still cost a device that polls every 4 s or less often some of its own frames, and one that polls every
+    8 s or less often all of them. Unsecured rejoins of at most eight devices are answered in 2 s (someone who keeps
+    eight going keeps others' unanswered meanwhile). At most 16 joiners are known at once, each
+    forgotten after 60 s unless it proves the network key, and none saved.
   - A frame that fails its MIC keeps no neighbor alive. A beacon moves the PAN ID only after three over 30 s, once
     an hour at most.
   - Green Power: a paired switch's frames count only at its pairing's security level and kind of key, checked
@@ -103,6 +114,12 @@ pending, energy scans one channel at a time as Amazon's, a pcap of everything):
   coordinator (a router joins and is interviewed and read); and its own stack, zigbee-on-host (written by others),
   as the trust center that zigbeed's router joins (its own link key confirmed), with an end device that hears only
   our router joining through it, interviewed and read through it.
+- `tests/fake_zigbee_choice.py`: which network a router joins: another chosen after one that never gave its key, or
+  while it waits for that key; none chosen; the state an Echo stuck on the first had saved (issue #426).
+- `tests/fake_zigbee_rejoin.py`: sleepy devices that rejoin without the network key, scripted frame by frame: the
+  response, then the key, each at its poll; a repeated request, another address, an address taken meanwhile, through
+  a router, four at once; an awake device slow to take its new address, or that never does; and what someone without
+  a key does with forged rejoins and associations (a child dropped, starved, its capability changed, places taken).
 - `tests/fake_radio.py`: the whole chain through hassmic: the page's settings, the port forwarded to Home
   Assistant's address only, zigpy forming the network through it, the mDNS service, permit joining from the page.
 - `make unit-zb_crypto`: CCM* against Python's AES-CCM (300 cases), HMAC-MMO against an MMO of its own, the install
@@ -122,7 +139,8 @@ unit; Amazon's RCP reports the driver's raw levels).
 
 ## What it does not do (yet)
 
-- No Zigbee device of a manufacturer has joined it yet: every join above is zigbeed's own or zigbee-on-host's, and
+- No Zigbee device of a manufacturer has joined it yet (Sonoff's ZBMINIR2 tried and got no further than its
+  association, issue #427): every join above is zigbeed's own or zigbee-on-host's, and
   the Green Power switch is zigpy's own frames. Real devices (a bulb, a sensor, a Friends of Hue switch) are the next
   test.
 - Green Power: no bidirectional commissioning through the proxy (it never transmits to a GPD: a GPD that needs a
