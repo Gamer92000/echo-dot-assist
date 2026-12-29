@@ -19,7 +19,7 @@ page ([supported Echos](../../README.md#supported-echos)).
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
 README ([README › Install](../../README.md#install)). The [Echo Dot 5](../../devices/cannoli/README.md#the-guided-setup)
 and the [Echo 4](../../devices/laser/README.md#the-guided-setup) have one that is new: the Echo Dot 5's has not run on a
-real one yet, the Echo 4's has run on one, with some help by hand. The Echo Dot 5 with clock is installed by hand from
+real one yet, the Echo 4's has run on two, the second without help. The Echo Dot 5 with clock is installed by hand from
 [its page](../../devices/cheesecake/README.md).
 
 ## Before you start

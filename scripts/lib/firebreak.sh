@@ -232,8 +232,8 @@ link_read() { timeout 20 adb exec-out cat /tmp/hassmic-link 2>> "$LOG" | sha256s
 link_holds() {
     local i sum r=0
     sum=$(adb_60 shell 'head -c 16777216 /dev/urandom > /tmp/hassmic-link && sha256sum /tmp/hassmic-link' 2>> "$LOG" | cut -c1-64)
-    [ ${#sum} = 64 ] || return 1
-    for ((i = 0; i < LINK_ROUNDS; i++)); do [ "$(link_read)" = "$sum" ] || { r=1; break; }; done
+    [ ${#sum} = 64 ] || r=1
+    for ((i = 0; r == 0 && i < LINK_ROUNDS; i++)); do [ "$(link_read)" = "$sum" ] || { r=1; break; }; done
     adb_60 shell rm -f /tmp/hassmic-link > /dev/null 2>&1
     return $r
 }

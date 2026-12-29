@@ -24,7 +24,7 @@ on that unit on 2026-12-17: first with plain rooted stock in slot A, then with t
 old copies of the port were moved aside and it was restarted, the port ran from the layer's own files, in its own
 domain under enforcing, and reached Home Assistant 63 s after the restart. A voice request has not been made of the
 layer's copy yet. Still to do: phone calls (built from the firmware, not tried) and the rollback. Like the Echo Dot 5's,
-its [guided setup](#the-guided-setup) is new; it has run on one Echo 4, with some help by hand.
+its [guided setup](#the-guided-setup) is new; it has run on two Echo 4s, the second without help.
 
 - **Storage**: eMMC with A/B slots: `boot_a`/`boot_b`, `uboot_a`/`uboot_b` (the slot's
   loader, loaded by the LK), `system_a`/`system_b` (ext4 system-as-root, 0x3e800000
@@ -96,11 +96,13 @@ anything (`unlock --check`), runs gamer-firebreak (which asks its own questions,
 then puts the Echo on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped
 and run again at any point, and `--dry-run` shows the steps without doing any.
 
-**It has run on one Echo 4, on 2026-12-29, and not without help from outside it.** That Echo came on build 6199 (NS6571)
+**It has run on two Echo 4s, on 2026-12-29: the second went through without help**, on build 8349 already, the unlock step
+in 11 minutes. The first needed help from outside the setup. That Echo came on build 6199 (NS6571)
 and over wires that kept breaking off: gamer-firebreak refused its slot A until `stock` had put 8349 on it, and its backup
 of slot A was made by hand, in pieces, after two tries in one go had broken off. The unlock then went through, the port's
-self test passed and the Echo joined the Wi-Fi. What the setup says and tests since then, below, has only been tried with
-stand-ins. Read [the section above](#read-this-first) before you start it. Where it stops:
+self test passed and the Echo joined the Wi-Fi, as on the second. What the setup says and tests since then when an unlock
+stops, below, has only been tried with stand-ins: on the second Echo nothing stopped. Voice, sound and the buttons have not
+been tried on either. Read [the section above](#read-this-first) before you start it. Where it stops:
 
 - *The loader is refused* while the wires are tried: nothing was written. See the Echo on its factory build
   [above](#read-this-first).

@@ -7722,7 +7722,15 @@ them), and no Wi-Fi motion.
       From that run (stand-ins only, not on an Echo): `link_holds` (256 MB read back) with TWRP up before the unlock and
       after a stop, `unlock_why` in place of `UNLOCK_HINT` (it blamed another build for the broken link), `backup_aside`.
       Added after it: `usb_awake` (offers USB autosuspend off, by hand in that run), and an end to every adb call of the link
-      test.  Not yet: a run through without help, any of these on an Echo, a layer built here, a voice request on that unit.
+      test.
+      **Second run, on another Echo 4** (2026-12-29, the same PC, setup at 65eb7383): through without help, 7 of 7, on 8349
+      already, so no `stock`.  The unlock step took 10m56s: the backup in one stream 182 s, the image 228 s (firebreak's
+      cache on a slow USB stick), slot A 87 s; no adb protocol errors.  The wires' try failed once, the USB cable not
+      plugged in, and passed when repeated.  hassmic 2026.12.29.170005, self test passed, on the Wi-Fi.  Set beforehand:
+      autosuspend off, a wifi.conf, sleep blocked.  Nothing stopped, so the link test, `unlock_why` and `backup_aside`
+      did not run.
+      Not yet: any of these on an Echo, `usb_awake`'s question, the Wi-Fi typed in, a layer built here; on either unit
+      voice, sound, the buttons and Home Assistant.
       Better in gamer-firebreak itself: a backup read in pieces, and one that broke off started over.
 
 ## Thread and Zigbee — 2026-11-27

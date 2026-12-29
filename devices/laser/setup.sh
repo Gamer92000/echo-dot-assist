@@ -2,8 +2,8 @@
 # device.conf loaded and the helpers of scripts/lib/setup.sh).  The same steps, written out: README.md next to this
 # file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5 and Dot 4.
 #
-# UNTESTED=1: it has run on one Echo 4 (2026-12-29), with help from outside it (README.md "The guided setup"); what it says
-# after an unlock that stopped is newer than that run.
+# UNTESTED=1: it has run on two Echo 4s (2026-12-29), the second without help (README.md "The guided setup"), but nobody
+# has spoken to either yet, and what it says after an unlock that stopped has not run on an Echo.
 
 UNTESTED=1
 ECHO="Echo 4"

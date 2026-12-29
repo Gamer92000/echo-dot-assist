@@ -115,7 +115,7 @@ twrp() { reset; STATE_ADB=recovery; BREAKS=; ask() { return 1; }; }
 twrp; FB_EXIT=3; run step_unlock; [ $RC = 1 ] && called "uv run" && [ $(wc -l < $Q/reads) = $((2 * LINK_ROUNDS)) ] && called "rm -f /tmp/hassmic-link"; ok_ $? "unlock: TWRP up: the link is tried before and after, its file removed"
 twrp; BREAKS=3; run step_unlock; [ $RC = 1 ] && ! called "uv run" && said "D+ and D- twisted"; ok_ $? "unlock: TWRP up over a link that breaks: not started, says what to do"
 twrp; BREAKS=3; ask() { return 0; }; FB_EXIT=3; run step_unlock; called "uv run" && ! said "firebreak stock"; ok_ $? "unlock: gone on over it all the same: the link is blamed, no other build"
-twrp; NOLINK=1; run step_unlock; [ $RC = 1 ] && ! called "uv run"; ok_ $? "unlock: no noise to be had from the Echo: not taken for a good link"
+twrp; NOLINK=1; run step_unlock; [ $RC = 1 ] && ! called "uv run" && [ ! -e $Q/reads ] && called "rm -f /tmp/hassmic-link"; ok_ $? "unlock: no noise to be had from the Echo: not taken for a good link, nothing left there"
 twrp; STATE_ADB=device OFFLINE=1 FB_EXIT=3; run step_unlock; [ $RC = 1 ] && said "adb lost it" && ! said "firebreak stock"; ok_ $? "unlock: offline afterwards: the wires"
 twrp; PROD=oriole FB_EXIT=3; run step_unlock; [ ! -e $Q/reads ]; ok_ $? "unlock: a phone in recovery is not tested"
 if [ -n "$STOCK_BOOT" ]; then
