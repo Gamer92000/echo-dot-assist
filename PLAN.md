@@ -7705,7 +7705,7 @@ them), and no Wi-Fi motion.
       `/proc` entries, 16 `ifconfig`/`iwpriv` ioctls from su.  No `!!` line in that boot's log.
 - [ ] From the layer: a voice request, setup from a phone on a unit without a setup, the settings page's Amazon
       downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
-- [ ] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
+- [x] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
       brownie's setups share, with `unlock --check` before the unlock (on a laser it also rehearses the rescue move: the
       loader's `reboot`, the watchdog, the preloader's window caught again).  The shared steps call the Echo by the model's
       `SHORT` and say its `TOOLS_NOTE`, `CHECK_NOTE` and `CHECK_HINT`.  Checked with stand-ins (`make
@@ -7729,8 +7729,9 @@ them), and no Wi-Fi motion.
       plugged in, and passed when repeated.  hassmic 2026.12.29.170005, self test passed, on the Wi-Fi.  Set beforehand:
       autosuspend off, a wifi.conf, sleep blocked.  Nothing stopped, so the link test, `unlock_why` and `backup_aside`
       did not run.
-      Not yet: any of these on an Echo, `usb_awake`'s question, the Wi-Fi typed in, a layer built here; on either unit
-      voice, sound, the buttons and Home Assistant.
+      Not yet: any of these on an Echo, `usb_awake`'s question, the Wi-Fi typed in, a layer built here.
+      **Voice, sound, volume, buttons, the ring and Home Assistant** tried by the owner of those units afterwards and
+      working (reported 2026-12-29).
       Better in gamer-firebreak itself: a backup read in pieces, and one that broke off started over.
 
 ## Thread and Zigbee — 2026-11-27
