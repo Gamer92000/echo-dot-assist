@@ -335,6 +335,13 @@ The release job's fetch prunes the tags (`--prune --prune-tags`), so a tag delet
 Echos that installed that release keep it; a plugin built against its SDK names a version no later build carries
 the same way, which is why it is the newer (or the beta) of the two that goes.
 
+**The Echo 4's radio programs in CI.** `otbr-agent` (twice), `ot-ctl` and `gprcp` are most of laser's build and rarely
+change, so its build job keeps the finished programs in the Actions cache, keyed on all they are made of: the two
+scripts, `src/gprcp/`, the NDK, zig (`ZIG_VERSION`, `ZIG_SHA256` in `build.yml`) and make's own commands for them. Any
+of these changed, or the cache gone (GitHub drops one unused for 7 days), they are built as before. Something new that
+goes into them must go into that key too (the step "Radio pins"). To build them anew all the same, delete the cache:
+`gh cache list --key radio-laser`, `gh cache delete <key>`.
+
 **The tests in CI.** One job, `prepare`, gets the packages the tests need (libopus, sbc-tools, mksh, netcat; their
 files under `ci-root/`, kept in the Actions cache per runner image, so apt runs only when GitHub's image is new),
 builds `make host-tests` against them and hands both on as one artifact (`tests-env`: `build/` and `ci-root/`, which
