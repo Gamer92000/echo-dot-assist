@@ -260,20 +260,31 @@ async def main(e):
     await sync(cli)
 
     # A reply that asks a follow-up question (continue_conversation) must still be interruptible by the wake word:
-    # the reply is cut and the new pipeline starts at once, not after the full second of audio.
+    # the reply is cut and the new pipeline starts at once.
     before = os.path.getsize(play); finished.clear(); started.clear()
     proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-    await until(lambda: os.path.getsize(play) > before); started.clear()
+    check(await until(lambda: os.path.getsize(play) > before), "reply playing before the wake word")
+    started.clear(); stopped.clear()
     t0 = asyncio.get_running_loop().time(); proc.send_signal(signal.SIGUSR1)       # "Alexa" while it talks
     await asyncio.wait_for(started.wait(), 5); dt = asyncio.get_running_loop().time() - t0
     played = (os.path.getsize(play) - before) / 96000
     check(dt < 1.0 and played < 2.0, f"wake word interrupts a continue-conversation reply: new pipeline after {dt:.2f} s, {played:.2f} s of 3 s played")
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+
+    # The reply's RUN_END can arrive between the next request and its RUN_START (#493). STT_START alone can light
+    # the ring again even with the microphone closed, so wait for live blocks after the lead-in and replay.
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    await sync(cli); chunks.clear()
+    await until(lambda: stopped or chunks.count(1600) >= 3)
+    check(not stopped and chunks.count(1600) >= 3, f"still listening after the old RUN_END: stops {stopped}, live blocks {chunks.count(1600)}")
+    stopped.clear(); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
+    check(stopped == [False, True], f"the new run's own RUN_END stops the microphone: {stopped}")
 
     # "Stop" (SIGHUP here), the second keyword of the wake word model: ends what makes noise, never starts a pipeline.
     started.clear(); proc.send_signal(signal.SIGHUP); await asyncio.sleep(0.6)
@@ -286,6 +297,12 @@ async def main(e):
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         n = os.path.getsize(play); await until(lambda: os.path.getsize(play) > n); started.clear()
+
+    # This time the reply's RUN_END came before the interruption. The next one counts even without RUN_START.
+    await reply_3s(); stopped.clear()
+    e.wake(); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+    check(stopped == [False, True], f"no old RUN_END outstanding: stops {stopped}")
 
     before = os.path.getsize(play); started.clear(); await reply_3s()
     proc.send_signal(signal.SIGHUP); await settled(play)
@@ -325,9 +342,9 @@ async def main(e):
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
         return before, n
 
-    def tts_end(url, follow=False):
+    def tts_end(url):
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": url})
-        if not follow: cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
 
     url = http + "/stream.wav"
     before, _ = await stream(url)
@@ -338,7 +355,7 @@ async def main(e):
     check(early > 0 and os.path.getsize(play) - before == 48000 and finished == [True],
           f"streaming reply starts at INTENT_PROGRESS and plays once: early={early}, total={os.path.getsize(play) - before}, finished={finished}")
 
-    # The same URL again in a new run, a stop, a follow-up (the old RUN_END omitted: it would end the follow-up).
+    # The same URL again in a new run, a stop, a follow-up.
     # A second fetch would report PLAYING as TTS_END is handled, before sync returns
     for how in ("finish", "stop", "HTTPS follow-up"):
         follow = how == "HTTPS follow-up"
@@ -353,7 +370,8 @@ async def main(e):
             await asyncio.wait_for(started.wait(), 5)
         check(await until(lambda: finished == [True]), f"stream finished before TTS_END ({how})")
         got = os.path.getsize(play) - before; n = len(states)
-        tts_end(url, follow); await sync(cli)
+        stopped.clear(); tts_end(url); await sync(cli)
+        if follow: check(not stopped, f"the old RUN_END leaves the follow-up listening: stops {stopped}")
         played = 0 < got < 288000 if how == "stop" else got == 48000
         check(played and 2 not in player_states(n) and fetches[path] == 1 and finished == [True] and os.path.getsize(play) - before == got,
               f"late TTS_END ({how}): {got} bytes, fetches={fetches[path]}, finished={finished}")

@@ -210,6 +210,9 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+/* With a local wake word playback can finish or be cut before the reply's RUN_END (#493). If we have
+ * already asked for another run, that end belongs to the reply until Home Assistant sends RUN_START. */
+static enum { REPLY_NONE, REPLY_OPEN, REPLY_REPLACED } reply_run;   /* lock held */
 static int tts_streamed;                /* lock held: INTENT_PROGRESS took the reply.  Its TTS_END can come after
                                          * played() cleared tts_expected, even after start_run() asked for a follow-up.
                                          * Keep it until RUN_START unless the fetch failed (media_thread) */
@@ -2022,6 +2025,7 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
 {
     PB(b, 160);
+    if (reply_run == REPLY_OPEN) reply_run = REPLY_REPLACED;
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
@@ -2131,7 +2135,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     /* Home Assistant may still report the aborted run (what was on the way: intent, TTS, end).  An error after a new
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
-    if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; reply_run = REPLY_NONE; }
     if (type == EV_RUN_START) error_ended = tts_streamed = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
@@ -2161,6 +2165,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             tts_expected = 1; core_mic_off();
             /* Busy: leave it to TTS_END if the other media has finished by then */
             if (media_start("", tts_url, 1, 0, 1, 0) == 0) {
+                if (core_local_wake) reply_run = REPLY_OPEN;
                 tts_streamed = type == EV_INTENT_PROGRESS;
                 /* the second fetch of a reply whose first failed: that one ended the pipeline.  Idle, a wake word or the
                  * button would start a run beside the fetch (main.c trigger) and the reply play into it; thinking, they
@@ -2170,6 +2175,8 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
         break;
     case EV_RUN_END:
+        if (reply_run == REPLY_REPLACED) { reply_run = REPLY_NONE; break; }
+        reply_run = REPLY_NONE;
         if (error_ended) { error_ended = 0; break; }
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
@@ -2606,7 +2613,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
          * still sends for it is dropped (cancelled: until the next run's RUN_START), a reply not begun too (one that plays
          * goes on, as before).  One request lost, not two.  With no run open nothing goes out and nothing is dropped:
          * an idle unsubscribe leaves the next run's events alone (they need not open with a RUN_START) */
-        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; core_link(1, 0); if (open) cancelled = 1; }
+        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; core_link(1, 0); if (open) cancelled = 1; }
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         if (sub) core_link(1, 1);
@@ -2772,7 +2779,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; core_link(n > 0, 0); }
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; core_link(n > 0, 0); }
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
