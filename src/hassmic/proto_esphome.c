@@ -1599,9 +1599,9 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
 
 /* FLAC: what Home Assistant's Voice PE decodes besides MP3, so integrations announce in it (Voice Alarms streams its
  * alarm as FLAC paced in real time, wav is refused there).  dr_flac (sendspin.c has its implementation) reads the
- * socket through these: a read waits for the bytes asked for or the end (a paced stream: one FLAC frame's worth), a
- * seek is only ever forward (metadata blocks skipped by reading past them), the header's first bytes come from the
- * sniff in play_url.
+ * socket through these: a read waits for the bytes asked for or the end (dr_flac's 4096: under a frame of an
+ * uncompressed stream, seconds of a compressed silence), a seek is only ever forward (metadata blocks skipped by
+ * reading past them), the header's first bytes come from the sniff in play_url.
  *
  * The metadata blocks' headers are read here as they pass, before dr_flac sees them: a SEEKTABLE is handed on as
  * PADDING (its type byte rewritten), since dr_flac allocates room for every seek point of one (a 16 MB block: ~22 MB)
@@ -1609,7 +1609,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
  * stream there (dr_flac would size its buffers for eight), as anything else we would not play. */
 struct flac_src {
     struct media_job *job; int fd; const unsigned char *head; size_t have, used; long long pos;
-    long long next, ch_at; unsigned char hdr[4]; int refused, seektable;   /* next: the next block header's place */
+    long long next, ch_at; unsigned char hdr[4]; int refused, ended, seektable;   /* next: the next block header's place */
 };
 static int flac_look(struct flac_src *f, unsigned char *b, long long at)    /* one byte at stream offset at; 0: refused */
 {
@@ -1634,8 +1634,12 @@ static size_t flac_read(void *u, void *out, size_t n)
     if (f->refused) return 0;
     while (got < n && f->used < f->have) ((unsigned char *)out)[got++] = f->head[f->used++];
     /* body_read: a signal is no end, and a stall past the read limit marks the job failed, so a streamed reply is
-     * fetched again at TTS_END */
-    while (got < n) { ssize_t r = body_read(f->job, f->fd, (unsigned char *)out + got, n - got); if (r <= 0) break; got += (size_t)r; }
+     * fetched again at TTS_END.  ended: dr_flac asks again after a short read, and what came late would play now and
+     * once more with that second fetch */
+    while (got < n && !f->ended) {
+        ssize_t r = body_read(f->job, f->fd, (unsigned char *)out + got, n - got);
+        if (r <= 0) f->ended = 1; else got += (size_t)r;
+    }
     for (size_t i = 0; i < got; i++)
         if (!flac_look(f, (unsigned char *)out + i, f->pos + (long long)i)) { f->refused = 1; return 0; }
     f->pos += (long long)got;
@@ -1653,7 +1657,7 @@ static drflac_bool32 flac_tell(void *u, drflac_int64 *at) { *at = ((struct flac_
 
 static int play_flac(struct media_job *job, int fd, const unsigned char *head, size_t have)
 {
-    struct flac_src src = { job, fd, head, have, 0, 0, 4, -1, { 0 }, 0, 0 };
+    struct flac_src src = { job, fd, head, have, 0, 0, 4, -1, { 0 }, 0, 0, 0 };
     drflac *f = drflac_open(flac_read, flac_seek, flac_tell, &src, NULL);
     if (!f) { if (!src.refused) fprintf(stderr, "media: not a FLAC stream it can read\n"); return -1; }
     unsigned rate = f->sampleRate, ch = f->channels; int began = 0;
