@@ -120,6 +120,8 @@ void play_close(enum play_end how)
     for (int t = 0; how == PLAY_OUT && t < PLAY_TAIL_MS && !core_tts_flushing(); t += PLAY_STEP_MS) usleep(PLAY_STEP_MS * 1000);
 }
 
+int play_queued_ms(void) { return play && play_per_s ? (int)((long long)MixerGetNumBytes(play) * 500 / play_per_s) : 0; }
+
 /* Music streams (Sendspin, Bluetooth speaker).  The queue is modelled: bytes written minus bytes that real time has
  * consumed since the stream started draining (at the sample rate; MixerGetBufPlay blocks once its ring is full).  The
  * music streams' model is steered towards MixerGetNumBytes (mixsteer.h, issue #225): what the model alone would never

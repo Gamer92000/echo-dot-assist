@@ -14,6 +14,7 @@
 #define _GNU_SOURCE                     /* pipe2 on glibc */
 #endif
 #include "ledq.h"
+#include "monocond.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -31,7 +32,8 @@ static char path[128], fake[256];
 static void (*child_fn)(void);
 static int timeout = LEDQ_TIMEOUT_MS, started;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t more = PTHREAD_COND_INITIALIZER, done = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t more = PTHREAD_COND_INITIALIZER;
+MONO_COND(done)
 
 /* the arguments of NC calls, space-separated, as far as they fit */
 static const char *text(const struct call *c, int nc, char *buf, size_t n)
@@ -163,10 +165,7 @@ void ledq_run(const char *op, const char *pattern)
 
 int ledq_wait(int ms)
 {
-    struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += ms / 1000; until.tv_nsec += (ms % 1000) * 1000000L;
-    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    struct timespec until = mono_in(ms);
     int r = 0, busy;
     pthread_mutex_lock(&lock);
     while ((len || running) && !r) r = pthread_cond_timedwait(&done, &lock, &until);

@@ -51,7 +51,7 @@ Options for `ARGS`, several separated by spaces (`ARGS="-E -L"`):
 | `-m <pryon.manifest>` | The wake word model to start with (the path of an Amazon model's `pryon.manifest`), until one is picked in Home Assistant. |
 | `-w remote` | The wake word is heard by Home Assistant, not by the Echo: the Echo streams the microphone to it all the time. The same as the engine "Home Assistant" on the settings page, which then cannot change the engine. |
 | `-E` | None of the Echo's own sounds: the wake sound, and the tones of the action button, the microphones, the volume and Bluetooth. Identify and calls still sound. |
-| `-D` | Wyoming only: the microphone keeps streaming while a reply plays, for a realtime agent (such as hermes-talk's Echo surface). The echo canceller keeps the reply out. A wake word during the reply, the Echo's or Home Assistant's (`-w remote`), leaves the reply to that agent. |
+| `-D` | Wyoming only: the microphone keeps streaming while a reply plays, for a realtime agent (such as hermes-talk's Echo surface). The echo canceller keeps the reply out. A wake word during the reply, the Echo's or Home Assistant's (`-w remote`), leaves the reply to that agent. "Stop" after the wake word and the action button end the reply, and the agent is told (`played`): its next reply is heard once it sends a new `audio-start`. |
 | `-L` | Leave the light ring alone. |
 | `-V` | Leave the volume buttons alone. |
 | `-z 0` | No Sendspin player (Music Assistant). |
@@ -143,9 +143,10 @@ Home Assistant shows the Echo's firmware as, for example, "2026.12.03.091530 (ES
 
 ## Echo Dot 5 development
 
-The Echo Dot 5 (cannoli) is installed by hand, not by the guided setup: gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak), roots it with this project's
-layer baked in, as [its page](../../devices/cannoli/README.md) says. The Echo Dot 5 with clock, the Echo Dot 4 and the Echo 4 go the same way
-from their pages ([Echo Dot 5 with clock](../../devices/cheesecake/README.md), [Echo Dot 4](../../devices/brownie/README.md), [Echo 4](../../devices/laser/README.md)). The work
+The Echo Dot 5 (cannoli) is installed another way than the other Dots: gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak), roots it with this project's
+layer baked in, as [its page](../../devices/cannoli/README.md) says. The guided setup for it is new and has not run on a real Echo
+Dot 5 yet. The Echo Dot 4 goes the same way, with the same guided setup ([its page](../../devices/brownie/README.md)), and the Echo Dot 5 with clock
+and the Echo 4 by hand, from their pages ([Echo Dot 5 with clock](../../devices/cheesecake/README.md), [Echo 4](../../devices/laser/README.md)). The work
 still open on them is tracked in [PLAN.md](../../PLAN.md).
 
 ## When something goes wrong

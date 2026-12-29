@@ -93,6 +93,9 @@ How the Echo shares the button:
   to a minute and a half.
 - **A phone setting up Wi-Fi over Bluetooth** goes first: while it waits, a press is the phone's
   ([Setting up from a phone](Setting-up-from-a-phone.md)). A login that was waiting ends, and its page asks again.
+- **A ringing timer or a call** goes first too: the press ends the ring, or answers or ends the call, and lets no
+  browser in. A login that was waiting ends, and its page asks again. Press once more for the login when the page says
+  it waits.
 - **Closing Debug access** ("Close now") in one browser does not cancel another browser's request to open it.
 
 When the button is not yours, the login page says so and keeps asking by itself for up to five minutes: leave it
@@ -142,7 +145,9 @@ and what to do. What the Echo network is: [Several Echos](Several-Echos.md).
 
 The page talks to your other Echos directly, at their own addresses on port 28931, even when you opened it through a
 reverse proxy. That works over plain HTTP only: a page that came through an HTTPS proxy may not call them (the
-browser blocks it). Open `http://<echo-ip>:28931` for those.
+browser blocks it). Open `http://<echo-ip>:28931` for those, and also to log in to another Echo when you opened the
+page under an internet name of your own: an Echo takes a login only from its own page or from one at a home network
+address or name (such as `echo.lan`).
 
 ### Jumping to another Echo
 
@@ -166,6 +171,8 @@ it.
   login page, so you know which Echo's button to press.
 - Other Echos use it in "Log in through…" buttons, arbitration and pairing warnings, and [Drop In](Drop-In.md)
   labels, including the caller on an Echo Show. With no note, they use the fixed name when available.
+- If you open the page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's address (such
+  as Tailscale's 100.x.x.x), it shows another Echo's note only once you are logged in to that Echo.
 - You can also use it as the [Bluetooth discovery name](Music-from-a-phone.md#pairing-a-phone). This is off by default.
 - Up to 80 bytes, one line.
 - Anyone on your network can read it, as they can read the name.
@@ -289,6 +296,7 @@ each.
 | This Echo › **Online updates** | Off, Beta or Release | [Updates](Updates.md) |
 | This Echo › **Check HTTPS certificates** | For a Home Assistant on HTTPS | [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | **Time** | Who sets the clock | [Time and time zone](In-Home-Assistant.md#time-and-time-zone) |
+| **Home Assistant media** | A certificate authority of your own, for Home Assistant on HTTPS | [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | **Where software comes from** | Update server and plugin index | [Updates](Updates.md#where-software-comes-from) |
 | When something is wrong › **Log** | What the Echo did | [below](#the-log) |
 | When something is wrong › **Debug access** | adb over Wi-Fi for 30 minutes | [adb over Wi-Fi](Advanced.md#adb-over-wi-fi) |
@@ -381,6 +389,12 @@ another of your Echos then.
 ### "The button was not pressed within a minute"
 
 The login ran out. Press **Ask the Echo** again, wait for "Waiting… press the action button", then press.
+
+### "The Echo takes a login only from its own page"
+
+The Echo could not tell that the page is its own, so it did not ask for the button. This keeps web sites from asking
+for a login. Open `http://<echo-ip>:28931` and log in there. If you use a reverse proxy over plain HTTP, set it to pass
+the `Host` header on (nginx: `proxy_set_header Host $host;`).
 
 ### The second browser has to wait
 

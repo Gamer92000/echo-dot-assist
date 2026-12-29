@@ -4,6 +4,6 @@
   "type": "module",
   "description": "Screenshots of the settings page for the wiki (tools/wikishots/shots.mjs)",
   "dependencies": {
-    "puppeteer-core": "24.x"
+    "puppeteer-core": "26.x"
   }
 }

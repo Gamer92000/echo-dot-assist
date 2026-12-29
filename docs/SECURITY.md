@@ -31,7 +31,10 @@ Put the Echo on a network without internet as a second layer.
   1.2 and 1.3, `src/third_party/mbedtls`; not the firmware's 2016 BoringSSL any more, issue #236). Certificates are
   checked against the authorities the firmware came with (`/system/etc/security/cacerts`): never updated, so a
   server whose chain ends in a newer root is refused. "Check HTTPS certificates" off takes any certificate for
-  media and Music Assistant only; updates, plugins and Amazon are always checked. A redirect to another server
+  media and Music Assistant only; updates, plugins and Amazon are always checked. A CA of the owner's
+  (`state/media_ca`, imported on the settings page by any approved browser) counts for media that starts at the one
+  host and port it was given for, and for nothing else: there it alone counts, checked also with that setting off,
+  never followed to plain HTTP, and dropped once a redirect leaves that address. A redirect to another server
   carries none of the request's own headers (Amazon's tokens, Music Assistant's).
 
 ## Settings page
@@ -41,6 +44,19 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
 - It never shows a secret (API key, Sendspin token, network keys).
 - A browser gets in only by a press of the Echo's action button while its login waits (or through another Echo of
   the same network it is approved on).
+- Before a login the Echo says who it is (`/api/hello`): name, note, model and the Echos of its network, never the
+  software version. A web page from anywhere else, open in your browser, gets only the name, the key and what else a
+  login takes, and cannot read the settings page's own files, which would give the build away; a page at a private
+  address or a `.local` name counts as one at home.
+  Not covered: a web site that makes its own name lead to the Echo's address (DNS rebinding) passes for the Echo's own
+  page: it reads what the login page does, and the page's files, so it can tell the build. A program on your network
+  can do both anyway. Either can also ask for a login; neither gets one without the press.
+- **A web site cannot ask for a login.** The Echo takes one only from its own page (under any name), from a page at a
+  private address or a name only a home network has (`.local`, `.lan`, `.internal`, `.home.arpa`, one without a dot), as
+  another Echo's is, and from programs, which are on your network. Until
+  2026-12-28 any web site open in a browser at home could ask: the ring showed the usual login, and a press let the
+  site in (GHSA-cwx7-fxfw-cr5f). The exception is DNS rebinding, above: such a site passes for the Echo's own page. So
+  press only when you asked for a login yourself.
 - **One thing waits for the button at a time, and a press is not turned from the wait it was armed for to
   another.** The same button lets a browser in, opens adb, accepts a plugin and (held for a second, not
   pressed) takes the note of a copied plugin off. Whatever waits for it was armed by one request, the ring shows
@@ -63,6 +79,12 @@ Plain HTTP: an Echo has no certificate a browser accepts. So:
     above: a press that comes late, or twice, finds nothing of his. While a phone's setup over Bluetooth waits for
     the button, the same; and a login that was already waiting when the phone's wait began is not approved by the
     press either: that press is the phone's, the login ends and its page asks again.
+  - *cannot* be approved by the press that ends a timer's or an alarm's ring or a call. That press is for what rang:
+    it lets no browser in and serves no other wait, a login that waited beside it ends, and its page asks again.
+    The login also ends when the ring or the call ends without a press, and a press in the 2 seconds after that
+    end lets nobody in either (what an approved browser asked for is served by it).
+    (Until 2026-12-26 the press approved the login and the ring went on: whoever knew when an alarm rings, or could
+    make the Echo ring, had a browser of his own let in by the press on the ring.)
   - *cannot* get the press that was on its way to another browser's login. Two browsers that are both not
     approved yet look alike to the Echo, so when a second one asks while the first one's login waits, the login is
     **contested**: the ring goes dark, the press approves nobody (it is an ordinary press), both pages say so, and

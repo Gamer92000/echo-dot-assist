@@ -70,7 +70,9 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1200, height: 820, deviceScaleFactor: 1 });
   const theme = (t) => page.evaluate((t) => { localStorage.setItem('hm.theme', JSON.stringify(t)); document.documentElement.dataset.theme = t; }, t);
-  await page.goto(`http://127.0.0.1:${WEB}/`, { waitUntil: 'networkidle0' });
+  // 'load', not 'networkidle0': in Chrome the page never counts as idle, and goto gave up after 30 s (Chrome 159)
+  await page.goto(`http://127.0.0.1:${WEB}/`, { waitUntil: 'load' });
+  await page.waitForSelector('.login-card #ask', { visible: true, timeout: 10000 });
   const card = async (name) => { for (const t of ['light', 'dark']) { await theme(t); await (await page.$('.login-card')).screenshot({ path: `${OUT}/${name}-${t}.png` }); } };
   await card('login');
   await page.click('#ask');
@@ -82,8 +84,8 @@ try {
   for (const t of ['light', 'dark']) {
     await theme(t);
     for (const id of PAGES) {
-      await page.goto(`http://127.0.0.1:${WEB}/#/${id}`, { waitUntil: 'networkidle0' });
-      await sleep(800);
+      await page.goto(`http://127.0.0.1:${WEB}/#/${id}`, { waitUntil: 'load' });
+      await sleep(1300);                                                // drawn, with what the page asks the Echo for
       const pid = id.replace('/', '-');
       await page.screenshot({ path: `${OUT}/page-${pid}-${t}.png` });
       const seen = {};

@@ -34,6 +34,8 @@ concurrency:
 env:
   NDK_URL: https://dl.google.com/android/repository/android-ndk-r21e-linux-x86_64.zip
   NDK_SHA256: ad7ce5467e18d40050dc51b8e7affc3e635c85bd8c59be62de32352328ed467e
+  ZIG_VERSION: 0.17.1               # the Echo 4's radio program (scripts/gprcp-build.sh)
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 
 jobs:
   version:
@@ -161,29 +163,61 @@ jobs:
         if: matrix.ksrc && steps.kernel.outputs.cache-hit != 'true'
         run: make -s kernel-tools DEVICE=${{ matrix.device }} STUBS=1
 
-      # Our own Thread border router where the model has the radio (device.mk THREAD := 1, the Echo 4): upstream's
-      # ot-br-posix from pinned archives (scripts/otbr-build.sh), cmake and ninja; the archives kept by their pins
-      - name: Thread pins
-        id: thread
+      # The radio's programs where the model has one (device.mk THREAD := 1, the Echo 4): our Thread border router twice
+      # and ot-ctl (scripts/otbr-build.sh), our RCP (scripts/gprcp-build.sh).  Most of that model's build (4 minutes of
+      # 5, 2026-12-29), and nothing in them changes from commit to commit, so the finished programs are kept, keyed on
+      # all they are made of: the two scripts (sources by checksum), src/gprcp, the NDK, zig, and make's own commands
+      # (the target and flags).  A cache a pull request writes is only its own: main and release never read it.
+      - name: Radio pins
+        id: radio
         run: |
-          grep -q '^THREAD *:= *1' devices/${{ matrix.device }}/device.mk || exit 0
+          d=${{ matrix.device }}
+          grep -q '^THREAD *:= *1' devices/$d/device.mk || exit 0
+          cmds=$(make -s -n DEVICE=$d STUBS=1 RELEASE=1 build/$d/otbr-agent build/$d/ot-ctl build/$d/otbr-agent-csl build/$d/gprcp)
+          files=$(git ls-files -s scripts/otbr-build.sh scripts/gprcp-build.sh src/gprcp)
+          [ -n "$cmds" ] && [ -n "$files" ]
           echo "on=1" >> "$GITHUB_OUTPUT"
-          echo "key=$(sed -n '/^SOURCES="/,/^"/p' scripts/otbr-build.sh scripts/gprcp-build.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
-          # gprcp (our own RCP, scripts/gprcp-build.sh) is a static musl program by zig: this zig, pinned
-          z=zig-x86_64-linux-0.17.1
-          curl -fsSL --retry 3 -o /tmp/$z.tar.xz https://ziglang.org/download/0.17.1/$z.tar.xz
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/$z.tar.xz" | sha256sum -c -
-          tar -xJf /tmp/$z.tar.xz -C "$HOME" && echo "$HOME/$z" >> "$GITHUB_PATH"
-      - name: Thread sources cache
-        if: steps.thread.outputs.on && !env.ACT
+          echo "key=$(echo "$cmds $files $NDK_SHA256 $ZIG_SHA256" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "sources=$( (sed -n '/^SOURCES="/,/^"/p' scripts/otbr-build.sh scripts/gprcp-build.sh; echo "$ZIG_SHA256") | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Radio programs cache
+        if: steps.radio.outputs.on && !env.ACT
+        id: radiobin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: |
+            build/${{ matrix.device }}/otbr-agent
+            build/${{ matrix.device }}/otbr-agent-csl
+            build/${{ matrix.device }}/ot-ctl
+            build/${{ matrix.device }}/gprcp
+          key: radio-${{ matrix.device }}-${{ steps.radio.outputs.key }}
+      # they come back with the time they were built, older than the checkout: make would build them again
+      - name: Radio programs from the cache
+        if: steps.radiobin.outputs.cache-hit == 'true'
+        run: cd build/${{ matrix.device }} && touch -c otbr-agent otbr-agent-csl ot-ctl gprcp && ls -l otbr-agent otbr-agent-csl ot-ctl gprcp
+      # what building them takes: the pinned archives and zig (ziglang.org took 5 minutes for it once).  Restored on
+      # every run, a hit above too: GitHub drops a cache unused for 7 days, and it would be gone when it is needed
+      - name: Radio sources cache
+        if: steps.radio.outputs.on && !env.ACT
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: |
             toolchain/src/otbr/*.tar.gz
             toolchain/src/gp712/*.gz
             toolchain/src/gp712/*.a
-          key: otbr-${{ steps.thread.outputs.key }}
+            toolchain/src/zig/*.tar.xz
+          key: radio-sources-${{ steps.radio.outputs.sources }}
+      - name: Radio build tools
+        if: steps.radio.outputs.on && steps.radiobin.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja > /dev/null || { sudo apt-get update && sudo apt-get install -y ninja-build; }
+          # gprcp is a static musl program by zig: this zig, pinned
+          z=zig-x86_64-linux-$ZIG_VERSION a=toolchain/src/zig/zig-x86_64-linux-$ZIG_VERSION.tar.xz
+          mkdir -p toolchain/src/zig
+          if ! echo "$ZIG_SHA256  $a" | sha256sum -c - > /dev/null 2>&1; then
+              curl -fsSL --retry 3 -o $a https://ziglang.org/download/$ZIG_VERSION/$z.tar.xz
+              echo "$ZIG_SHA256  $a" | sha256sum -c -
+          fi
+          tar -xJf $a -C "$HOME" && echo "$HOME/$z" >> "$GITHUB_PATH"
 
       - name: Build
         run: |
@@ -570,7 +604,7 @@ jobs:
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
               echo "Echo Dot 5th gen rooted with gamer-firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
               echo "Echo Dot 5th gen with clock rooted with gamer-firebreak (the port runs on three of them, by their owners' reports; this release's layer not yet tried on one): hassmic-cheesecake-overlay.zip, for \`firebreak unlock --device cheesecake --overlay\` (devices/cheesecake/README.md)."
-              echo "Echo Dot 4th gen rooted with gamer-firebreak (runs on one Echo Dot 4, rooted from stock by that command and set up from a phone into Home Assistant; voice not tried there yet): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
+              echo "Echo Dot 4th gen rooted with gamer-firebreak (scripts/setup.sh brownie does it with you): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
               echo "Echo 4th gen rooted with gamer-firebreak (the port runs on one Echo 4: installed from a baked image, and on 2026-12-17 rooted again with this layer, from which the port ran and reached Home Assistant; voice not yet tried from the layer): hassmic-laser-overlay.zip, for \`firebreak unlock --device laser --overlay\` (devices/laser/README.md)."
           } > notes.md
           cat notes.md; ls -l dist

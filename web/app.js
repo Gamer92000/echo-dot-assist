@@ -247,7 +247,7 @@ const HELP = {
   wake_sound_removal: { tag: 'Experimental', help: 'Takes the wake sound back out of what speech-to-text hears, so you can speak straight on without waiting for the tone. The Echo\'s own echo canceller leaves part of it in, about as loud as a quiet voice. Each time, the Echo finds the tone in the microphone and turns down only its few pitches. Your first second of speech then reaches Home Assistant all at once, a moment later. The log says how much was taken off each time.' },
   mute: { ha: true, help: 'Stops listening for the wake word, as the switch in Home Assistant does. The mic-off button on the Echo is a separate, hardware mute: only the button can lift it.' },
   do_not_disturb: { ha: true, help: 'Drops announcements from Home Assistant while on. The ring pulses purple when you switch it on.' },
-  timer_ring: { step: 10, help: 'How long a finished timer rings before it gives up. All the way left: until someone stops it ("<wake word>, stop", the action button, or "Stop ringing" in Home Assistant; the wake word alone only pauses it while you talk). Home Assistant\'s "Timer ringing" stays on just as long, so an automation can tell when nobody heard it. Default 1 min.' },
+  timer_ring: { step: 10, help: 'How long a finished timer rings before it gives up. All the way left: until someone stops it ("<wake word>, stop", the action button, or "Stop ringing" in Home Assistant; the wake word alone only pauses it while you talk). The time starts with the sound: a timer that ends while the Echo answers rings after the answer. Home Assistant\'s "Timer ringing" is on from the timer\'s end until the ring is over, so an automation can tell when nobody heard it. Default 1 min.' },
   timer_sound: { help: 'What a finished timer plays. Alexa timer and Alexa alarm: Amazon\'s own tones from the Echo\'s firmware, the ones a stock Echo rings with. Beep: a short triple beep, just as loud. Your own: a sound you upload here (MP3, WAV, OGG, or whatever else this browser plays), its first 30 seconds, played over and over; the page measures how loud it is and offers to bring it to Alexa\'s level, so one timer volume suits them all. Each Echo keeps its own, at the timer volume, and every way of stopping a ring stops it. Default Alexa timer (Beep where the firmware has no such tone).',
     unavailable: (c) => c !== 'beep' && c !== 'custom' && !((state.timer_sound || {}).present || []).includes(c),
     before: (c) => c !== 'custom' || (state.timer_sound || {}).custom_ms > 0 || (timerSoundBox().file.click(), false),
@@ -293,7 +293,7 @@ const HELP = {
   bluetooth_announcements: { help: 'Says "Connected to …" and "Disconnected from …" when a phone connects or leaves, in your voice assistant\'s voice, after the chime. Only the words: the chimes are sounds of their own ("Bluetooth connected" and "Bluetooth disconnected" under Sounds), so switching this off keeps them, and they can be off with the words on. Home Assistant speaks the words, and only once "Allow the device to perform Home Assistant actions" is ticked in this Echo\'s ESPHome options (Settings → Devices & services → ESPHome → the Echo → Configure); without it there is the chime only.' },
   bluetooth_announcement_language: { help: 'The language of those sentences. Home Assistant does not tell the Echo which language your voice assistant speaks, so pick the one that matches its voice.' },
   sendspin_unpaired: { help: 'Lets any Music Assistant server on the network play here without pairing. Off: only a server given this Echo\'s "Sendspin pairing token" (a diagnostic entity in Home Assistant) may play.' },
-  https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Plain http:// addresses are not affected.' },
+  https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Media from the address set under Home Assistant media is always checked against its own CA. Plain http:// addresses are not affected.' },
   log_words: { help: "Whether the log keeps what was said to the Echo and what it answered, and the other words and names people give (timers, Wi-Fi networks, Bluetooth devices, light ring designs, the addresses of what it plays). Off (the default): such a line says only how long the text was, \"transcript: (23 characters, not logged)\", so you can still see when the Echo was spoken to, but not what was said. The log stays on the Echo for days, across restarts. On: written whole, which helps when a request is understood wrong. Lines with the same words that a part's detail adds (below) follow this switch as well. In the settings file: a choice for the household." },
   log_requests: { help: "Every step of a request: the wake word's level and score, where the request starts, the microphone's gain, whisper detection, the end of the request, sounds played, the states the Echo goes through, stop and barge-in. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
   log_arbitration: { help: "How Echos decide which one answers (every round, claim and score), the network of Echos, Drop In's signalling and call audio (a plugin's call: under Plugins), ducking for other Echos. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
@@ -798,6 +798,7 @@ function loginRefused(a, kept) {
   const s = kept ? ` This page asks again by itself${t ? ` (about ${t})` : ''}: leave it open.` : t ? ` Try again in ${t}.` : ' Try again.';
   if (a && a.why === 'contested') return 'Not approved: another browser asked to log in at the same time, so the Echo lets neither in and the button does nothing for a login just now. Do not press. If the other one is not yours, somebody else on your network is asking.' + s;
   if (a && a.why === 'busy') return 'Not asked yet: something else waits for the action button of this Echo, or did a moment ago. Do not press for this login.' + s;
+  if (a && a.why === 'origin') return 'Not asked: the Echo takes a login only from its own page or another Echo\'s, and cannot tell that this page is one. Open the Echo\'s page at its IP address, http://<echo-ip>:28931, and log in there.';
   if (a && a.why === 'rate') return 'Not asked: too many requests to log in came to this Echo.' + s;
   return 'Not approved: the button was not pressed within a minute. Try again.';
 }
@@ -840,8 +841,10 @@ async function identify(e, name) {
 
 async function load() {
   state = await (await echo.call('GET', '/api/state')).json();
-  // updated meanwhile (online update, push): this page is the old version's, its header the old number
-  if (state.device.version !== echo.hello.version) { location.reload(); return; }
+  // updated meanwhile (online update, push): this page is the old version's, its header the old number.  Hello does not
+  // tell the version: until the first state has, another start than hello's may be an update
+  if (echo.hello.version ? state.device.version !== echo.hello.version : state.device.start !== echo.hello.start) { location.reload(); return; }
+  echo.hello.version = state.device.version;
   echo.hello.start = state.device.start;          // restarted meanwhile (Home Assistant's button): waitBack's baseline
   if (state.device.name !== echo.hello.name || state.device.node !== echo.hello.node || (state.device.note || '') !== (echo.hello.note || '')) {
     // renamed (hassmic.conf NAME), or the note changed in another browser
@@ -1067,7 +1070,7 @@ const SOUND_GROUPS = [['Voice', 'wake', 'touch'], ['Microphone', 'mics_off', 'mi
 // Wake sound card above (Off / On / Automatic); off and on again here comes back to the one it was
 let wakeOnMode = 'on';
 function wakeSwitch() {
-  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Wake sound', onchange: () => set('wake_sound', i.checked ? wakeOnMode : 'off') });
+  const i = h('input', { type: 'checkbox', role: 'switch', onchange: () => set('wake_sound', i.checked ? wakeOnMode : 'off') });
   return { el: h('label', { class: 'switch' }, i, h('span')), update: (x) => {
     const v = x.choices[x.value]; if (v !== 'off') wakeOnMode = v; i.checked = v !== 'off'; } };
 }
@@ -1077,6 +1080,7 @@ function soundTile(snd) {
   const [name, when] = SOUNDS[snd.id] || [snd.id, ''];
   const st = state.settings.find((x) => x.name === SOUND_SWITCH[snd.id]);
   const sw = !st ? null : st.name === 'wake_sound' ? wakeSwitch() : control(st);
+  if (sw) sw.el.querySelector('input').setAttribute('aria-label', name);       // the name is on the tile's face, no label of the switch's
   const info = (st && HELP[st.name]) || {}, saved = h('span', { class: 'saved' }, 'Saved');
   const help = st && st.name === 'wake_sound' ? WAKE_TILE_HELP : info.help || when, more = moreOf('snd ' + snd.id, h('p', {}, act(help)));         // no hover on a phone: not a tooltip
   const file = h('input', { type: 'file', accept: 'audio/*', class: 'hidden', onchange: () => {
@@ -1528,6 +1532,7 @@ function route() {
   renderAttention();
 }
 window.addEventListener('hashchange', route);
+$('skip').onclick = (e) => { e.preventDefault(); $('main').focus(); };        // no #main in the address: that is the page's
 
 // To a setting, or to what holds it while it is hidden (a feature's child with the feature off), and mark it a moment
 function reveal(key) {
@@ -1648,6 +1653,7 @@ const FINDABLE = [
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
   ['Debug access', 'system', 'debug', 'adb root shell'],
+  ['Home Assistant media CA', 'system', 'media-ca', 'https tls certificate authority ca local root self-signed pem import'],
   ['Where software comes from', 'system', 'sources', 'sources update server forgejo gitea github mirror fork plugin index url signing key signature check'],
   ['Note', 'system', 'note', 'description location room label where which echo'],
   ['Restart', 'system', 'restart', 'reboot'],
@@ -2594,7 +2600,7 @@ async function probe(base) {
       ({ values: d.values, ring: d.ring } = await valuesOf(d.echo)); d.logged = true;
       rediff(d);
       // what its settings are (another model has some this one has not) and how it is doing
-      try { d.state = (await d.echo.call('GET', '/api/state')).json(); } catch (e) { d.state = null; }
+      try { d.state = (await d.echo.call('GET', '/api/state')).json(); Object.assign(d.echo.hello, d.state.device); } catch (e) { d.state = null; }    // hello says less to a page under another name (web.c hello_for)
       try { d.arts = (await d.echo.call('GET', '/api/artifacts')).json(); } catch (e) { d.arts = null; }
     };
     try { await read(); } catch (e) {
@@ -2680,7 +2686,7 @@ function drawDevices() {
     else if (r && r.member && r.mode === 'kiosk') meta.push(h('span', { class: 'badge', title: 'It settles wake words the Kiosk Satellite way' }, 'Kiosk Satellite mode'));
     if (r && r.member && r.muted) meta.push(h('span', { class: 'badge', title: 'It answers no wake word, so the other Echos do not wait for it' }, 'Muted'));
     const login = d.echo && d.logged && !d.error ? h('div', { class: 'echo-acts' }, idButton(d.echo, name))
-      : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in') : null;
+      : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking === 'press' ? 'Press its button…' : d.asking ? 'Asking…' : 'Log in') : null;
     devBox.append(h('div', { class: 'echo' }, h('span', { class: 'mini-puck' + (r && r.member ? ' on' : '') }),
       h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, name), noteOf(d) ? h('div', { class: 'echo-note' }, noteOf(d)) : null, h('div', { class: 'echo-addr' }, shortAddr(base))),
         h('div', { class: 'echo-meta' }, meta), login, dropButton(r, r ? peerLabel(r.node) : name, d.echo && d.echo.hello)),
@@ -2724,13 +2730,14 @@ const idButton = (e, name) => h('button', { class: 'small', 'data-k': 'id ' + e.
 
 async function loginOther(d) {
   d.asking = true; renderDevices();
-  toast(act(`Press the action button on ${d.echo.hello.name}`, d.echo.hello));
   try {
     for (let i = 0; i < 70; i++) {
       let s;
       try { s = await d.echo.login(); } catch (e) { break; }
       if (s === 'approved') { d.asking = false; await refreshDevices(); toast(`Logged in to ${d.echo.hello.name}`); return; }
       if (s === 'refused') { toast(`${d.echo.hello.name}: ${loginRefused(d.echo.asked)}`); return; }
+      // 'waiting', the Echo's word that the press is this login's: before it the button may be another wait's
+      if (d.asking !== 'press') { d.asking = 'press'; renderDevices(); toast(act(`Press the action button on ${d.echo.hello.name}`, d.echo.hello)); }
       await new Promise((r) => setTimeout(r, 1000));
     }
     toast(`${d.echo.hello.name}: not approved`);
@@ -2835,12 +2842,12 @@ function drawSync() {
   const diff = names.filter((n) => hmmatrix.distinct(n, cols, mxVal) > 1);
   const grouped = grouping(cols.length);
   const sig = JSON.stringify([cols.map((c) => [c.key, c.name, c.sub, [...c.values]]), mx.only, grouped, mx.q, mx.busy, mx.notes, [...mx.locked], [...mx.plan].map(([n, p]) => [n, p.from, [...p.skip]]),
-    wait.map((d) => [d.echo.base, !!d.asking]), bad.map((d) => [d.ip, d.error]), known.map((d) => !!d.state)]);
+    wait.map((d) => [d.echo.base, d.asking || false]), bad.map((d) => [d.ip, d.error]), known.map((d) => !!d.state)]);
   markCompare(cols.length > 1 ? diff.length : 0);
   if (sig === mx.sig) return;
   mx.sig = sig;
   const missing = [...wait.map((d) => h('div', { class: 'mx-out' }, h('span', { class: 'mini-puck' }), h('span', { class: 'grow' }, h('b', {}, d.echo.hello.name), ' is not logged in here'),
-      h('button', { class: 'small primary', 'data-k': 'log ' + d.echo.base, disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in'))),
+      h('button', { class: 'small primary', 'data-k': 'log ' + d.echo.base, disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking === 'press' ? 'Press its button…' : d.asking ? 'Asking…' : 'Log in'))),
     ...bad.map((d) => h('div', { class: 'mx-out' }, h('span', { class: 'mini-puck' }), h('span', { class: 'grow' }, h('b', {}, d.ip), ': ', d.error, d.hint ? `. ${d.hint}` : '')))];
   const notes = mx.notes.length ? [callout('warn', mx.notes.map((t) => h('p', {}, t)), h('button', { class: 'link', onclick: () => { mx.notes = []; renderSync(); } }, 'Dismiss'))] : [];
   const tools = syncBox.querySelector('.mx-tools');
@@ -4117,6 +4124,64 @@ function addressDialog() {
   }
 }
 
+function mediaCaRow() {
+  const file = h('input', { type: 'file', accept: '.pem,.crt', class: 'hidden' });
+  const status = h('p', { class: 'help', style: 'overflow-wrap:anywhere' }, 'Reading…');
+  const pick = h('button', { disabled: true, onclick: () => file.click() }, 'Import…');
+  const remove = h('button', { disabled: true, class: 'danger' }, 'Remove…');
+  const path = '/api/media-ca';
+  let origin = '';
+  function show(ca) {
+    const host = ca.host.includes(':') ? `[${ca.host}]` : ca.host;
+    origin = host ? `https://${host}:${ca.port}` : '';
+    status.textContent = origin ? `${origin} · SHA-256: ${ca.sha256}` : 'Using the system authorities.';
+    pick.textContent = origin ? 'Replace…' : 'Import…';
+    remove.disabled = !origin;
+  }
+  async function change(action) {
+    const disabled = remove.disabled;
+    pick.disabled = remove.disabled = true;
+    try {
+      const body = await action();
+      if (body) { show((await echo.call('POST', path, body)).json()); return; }
+    } catch (e) { toast(errText(e)); }
+    finally { pick.disabled = false; file.value = ''; }
+    remove.disabled = disabled;
+  }
+  file.onchange = () => change(async () => {
+    const f = file.files[0]; if (!f) return;
+    if (f.size > 16384) throw new Error('Choose a single PEM file under 16 KiB.');
+    // The page is plain HTTP: a private key never leaves the browser, not even for the preview. Of the rest only the
+    // certificate is sent, without the text that openssl and easy-rsa put before it.
+    const text = await f.text(), begins = text.match(/-----BEGIN [^-]*-----/g) || [];
+    if (begins.some((b) => /PRIVATE KEY/.test(b))) throw new Error('This file has a private key in it. Choose the CA\'s public certificate alone.');
+    if (begins.filter((b) => /CERTIFICATE/.test(b)).length > 1) throw new Error('This file has more than one certificate in it. Choose the CA\'s alone.');
+    const pem = (text.match(/-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END CERTIFICATE-----/) || [])[0];
+    if (!pem) throw new Error('Choose a CA certificate in PEM format (it begins with -----BEGIN CERTIFICATE-----).');
+    const address = await ask({ title: 'Home Assistant media', input: { label: 'HTTPS address including the port', value: origin || 'https://', max: 270 },
+      check: (v) => {
+        try { if (/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d+)?\/?$/i.test(v) && new URL(v).port !== '0') return null; } catch (e) { /* invalid URL */ }
+        return 'Enter the HTTPS address without a path, user or password.';
+      } });
+    if (!address) return;
+    const u = new URL(address);
+    const body = `${u.hostname.replace(/^\[|\]$/g, '')}\n${u.port || '443'}\n${pem}\n`;
+    if (enc.encode(body).length > 16384) throw new Error('The address and certificate together exceed 16 KiB.');
+    const ca = (await echo.call('POST', path + '/check', body)).json();
+    return await ask({ title: `Trust this CA for ${u.origin}?`, ok: 'Trust for media',
+      body: ['Check this SHA-256 fingerprint against the one from your CA. This replaces any previous media CA.',
+        h('code', { style: 'overflow-wrap:anywhere' }, ca.sha256)] }) ? body : null;
+  });
+  remove.onclick = () => change(async () => await ask({ title: 'Remove the local CA?', danger: true, ok: 'Remove',
+    body: 'New media requests will use the usual HTTPS settings again.' }) ? 'remove' : null);
+  echo.call('GET', path).then((r) => show(r.json())).catch((e) => {
+    status.textContent = errText(e); remove.disabled = false;
+  }).finally(() => { pick.disabled = false; });
+  return infoRow('Home Assistant media CA', 'One HTTPS address for replies, announcements and playback',
+    'For a Home Assistant whose certificate your own authority (CA) signed. The Echo always checks this address against the imported authority. Keep Check HTTPS certificates on for other servers. This CA stays on this Echo and is left out of settings exports.',
+    [pick, remove, file], h('div', { class: 'row-x' }, status));
+}
+
 function buildSystem(el, list) {
   timePaints.length = 0;
   const file = h('input', { type: 'file', accept: '.conf,.txt,text/plain', class: 'hidden' });
@@ -4139,6 +4204,7 @@ function buildSystem(el, list) {
       state.wifi !== undefined ? named('address', addressRow()) : null,
       list.filter((s) => s.group === 'System' && (!s.name.startsWith('kiosk_') || state.kiosk_app) && s.name !== 'internet_time').map(settingRow)),
     titled('Time', named('clock', clockRow()), list.filter((s) => s.name === 'internet_time').map(settingRow), named('time-server', timeServerRow())),
+    titled('Home Assistant media', named('media-ca', mediaCaRow())),
     titled('Where software comes from', named('sources', sourcesBox)),
     titled('When something is wrong', named('log', logRow()),
       named('debug', infoRow('Debug access', 'A root shell over Wi-Fi for 30 minutes', act('Opens adb over Wi-Fi for 30 minutes: a root shell on this Echo for anyone on your network while it is open. Only for troubleshooting. Opening needs a press of the action button, even from an approved browser.'), adbBox)),

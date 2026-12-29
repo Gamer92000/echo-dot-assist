@@ -25,6 +25,7 @@
  */
 #include "logread.h"
 #include "davs.h"
+#include "monocond.h"
 #include "artifacts.h"
 #include "core.h"
 #include "dha.h"
@@ -57,7 +58,7 @@ enum { C_NONE, C_LOGIN, C_LOGOUT, C_FETCH, C_CANCEL };        /* the one command
 enum { D_NONE, D_WAITING, D_ON, D_BUSY };                     /* what the page sees */
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+MONO_COND(cond)
 static int cmd;                                               /* lk: C_* */
 static char cmd_dom[8], cmd_key[32], cmd_loc[8];              /* lk */
 static unsigned gen;                                          /* lk: a newer command aborts a running login wait */
@@ -66,7 +67,7 @@ static int state = D_NONE;                                   /* lk */
 static char domain[8] = "de";                                /* lk: which Amazon the registration is on */
 static char login_domain[8];                                 /* lk: which one a waiting login is on (domain once it works) */
 static char pub_code[16], priv_code[64], sst[1200];          /* lk: the login that waits (the private code never leaves) */
-static long long code_until;                                 /* lk: unix s */
+static long long code_until;                                 /* lk: mono_s */
 static char device_name[64], marketplace[32];                /* lk: what Amazon says this Echo is registered as */
 static char busy_what[64], error_text[256], done_id[80];     /* lk */
 static int progress_pct;                                     /* lk */
@@ -81,6 +82,7 @@ static char refused[200] = " ";
 static char idme_serial[64], idme_type[24], idme_mac[32], idme_secret[32];
 static int dha_ok;
 
+static long long mono_s(void) { return mono_in(0).tv_sec; }
 static const char *env_or(const char *e, const char *d) { const char *v = getenv(e); return v ? v : d; }
 static const char *state_dir(void) { return env_or("HASSMIC_STATE", "/data/local/hassmic/state"); }
 
@@ -427,7 +429,7 @@ static void login_run(unsigned mine, const char *dom)
     long code;
     int every = 5;
     long long expires = 600;
-    time_t until;
+    long long until;                                          /* mono_s */
     struct sink out = { ans, 0, sizeof ans - 1 };
 
     snprintf(body, sizeof body, "{\"code_data\":{\"domain\":\"Device\",\"device_serial\":\"%s\",\"device_type\":\"%s\"}}",
@@ -451,7 +453,7 @@ static void login_run(unsigned mine, const char *dom)
     if (json_find(ans, ans + strlen(ans), "expires_in", v, sizeof v) && atoll(v) >= 15 && atoll(v) <= 3600)
         expires = atoll(v);
 
-    until = time(NULL) + expires;
+    until = mono_s() + expires;
     pthread_mutex_lock(&lk);
     state = D_WAITING;
     error_text[0] = 0;
@@ -460,13 +462,11 @@ static void login_run(unsigned mine, const char *dom)
     pthread_mutex_unlock(&lk);
     log_private("davs: login code %s shown, %lld s to enter it", pub_code, expires);                   /* (a live login code: a secret while it lasts) */
 
-    while (time(NULL) < until)
+    while (mono_s() < until)
     {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_sec += every;
+        struct timespec ts = mono_in(every * 1000L);
         pthread_mutex_lock(&lk);
-        while (gen == mine && time(NULL) < until)
+        while (gen == mine && mono_s() < until)
         {
             if (pthread_cond_timedwait(&cond, &lk, &ts) != ETIMEDOUT) continue;
             break;
@@ -1083,7 +1083,7 @@ size_t davs_status_json(char *out, size_t cap)
     jesc(dn, sizeof dn, device_name);
     jesc(w, sizeof w, busy_what);
     jesc(di, sizeof di, done_id);
-    left = state == D_WAITING ? code_until - time(NULL) : 0;
+    left = state == D_WAITING ? code_until - mono_s() : 0;
     if (left < 0) left = 0;
     n = (size_t)snprintf(out, cap, "{\"state\":\"%s\",\"dha\":%s,\"domain\":\"%s\",\"code\":\"%s\","
             "\"url\":\"https://www.amazon.%s/code\",\"left_s\":%lld,\"device\":\"%s\",\"busy\":\"%s\","

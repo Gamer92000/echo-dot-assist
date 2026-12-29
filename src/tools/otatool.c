@@ -10,6 +10,7 @@
  *   otatool plugin  HOST PORT SECRET PACKAGE            an official plugin's .hmp to it (scripts/ota-push.sh --plugin)
  *   otatool remount rw|ro PATH                          remount the file system PATH lives on (device, root)
  *   otatool chgrp   GID PATH                            a file's group by number (device, root: main.sh's light ring live)
+ *   otatool arp     INTERFACE ADDRESS                   exit 0 if ADDRESS answers ARP there (device, root: main.sh's hass_link)
  *
  * The device runs "install" as root from the read-only system partition, with the public key from there, so whatever
  * downloaded the bundle (an unprivileged, network-facing process) cannot get anything installed that the owner of
@@ -20,7 +21,13 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <net/if.h>
+#include <net/if_arp.h>
 #include <netdb.h>
+#include <linux/if_ether.h>
+#include <netpacket/packet.h>
+#include <arpa/inet.h>
+#include <poll.h>
 #include <stdint.h>
 #include <signal.h>
 #include <stdio.h>
@@ -31,6 +38,7 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "../third_party/monocypher.h"
 #include "../include/edkey.h"
@@ -255,6 +263,34 @@ static int chgrp(const char *gid_s, const char *path)
     return 0;
 }
 
+/* Does ADDRESS answer on IFACE's own network?  Asked three times, a second each.  A host may drop pings, but whoever wants
+ * to talk to anyone answers this.  Only an answer sent to this Echo alone counts: a link can go on bringing broadcasts,
+ * other hosts' own questions among them, and nothing else (issue #367).  The kernel's table (/proc/net/arp) does not tell
+ * the two apart, and keeps an entry for a while after the link died */
+static int arp(const char *iface, const char *address)
+{
+    struct ask { struct arphdr h; uint8_t from_hw[ETH_ALEN], from[4], to_hw[ETH_ALEN], to[4]; } q, a;        /* (bionic has no struct ether_arp) */
+    struct ifreq hw, ip; struct in_addr to;
+    struct sockaddr_ll all = { .sll_family = AF_PACKET, .sll_protocol = htons(ETH_P_ARP), .sll_ifindex = (int)if_nametoindex(iface), .sll_halen = ETH_ALEN }, from;
+    int fd = socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, htons(ETH_P_ARP)), in = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    memset(&q, 0, sizeof q); memset(&hw, 0, sizeof hw); snprintf(hw.ifr_name, sizeof hw.ifr_name, "%s", iface); ip = hw;
+    if (fd < 0 || in < 0 || !all.sll_ifindex || inet_pton(AF_INET, address, &to) != 1 || ioctl(in, SIOCGIFHWADDR, &hw) || ioctl(in, SIOCGIFADDR, &ip) || bind(fd, (struct sockaddr *)&all, sizeof all)) {
+        fprintf(stderr, "otatool: arp %s %s: %s\n", iface, address, strerror(errno)); return 2; }
+    memset(all.sll_addr, 0xff, ETH_ALEN);
+    q.h.ar_hrd = htons(ARPHRD_ETHER); q.h.ar_pro = htons(ETH_P_IP); q.h.ar_hln = ETH_ALEN; q.h.ar_pln = 4; q.h.ar_op = htons(ARPOP_REQUEST);
+    memcpy(q.from_hw, hw.ifr_hwaddr.sa_data, ETH_ALEN); memcpy(q.from, &((struct sockaddr_in *)&ip.ifr_addr)->sin_addr, 4); memcpy(q.to, &to, 4);
+    for (int i = 0; i < 3; i++) {
+        struct timespec t; long left = 1000; clock_gettime(CLOCK_MONOTONIC, &t); long long end = t.tv_sec * 1000LL + t.tv_nsec / 1000000 + left;
+        if (sendto(fd, &q, sizeof q, 0, (struct sockaddr *)&all, sizeof all) < 0) fprintf(stderr, "otatool: arp: %s\n", strerror(errno));
+        while (left > 0 && poll(&(struct pollfd){ .fd = fd, .events = POLLIN }, 1, (int)left) > 0) {
+            socklen_t l = sizeof from; ssize_t n = recvfrom(fd, &a, sizeof a, 0, (struct sockaddr *)&from, &l);
+            if (n >= (ssize_t)sizeof a && from.sll_pkttype == PACKET_HOST && a.h.ar_op == htons(ARPOP_REPLY) && !memcmp(a.from, &to, 4) && !memcmp(a.to_hw, q.from_hw, ETH_ALEN)) return 0;
+            clock_gettime(CLOCK_MONOTONIC, &t); left = (long)(end - t.tv_sec * 1000LL - t.tv_nsec / 1000000);
+        }
+    }
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "keygen")) return keygen(argv[2], argv[3]);
@@ -266,6 +302,7 @@ int main(int argc, char **argv)
     if (argc == 6 && !strcmp(argv[1], "plugin")) return plugin(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 4 && !strcmp(argv[1], "remount")) return remount(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "chgrp")) return chgrp(argv[2], argv[3]);
-    fprintf(stderr, "usage: otatool keygen SECRET PUBLIC | push HOST PORT BUNDLE SIG | adb HOST PORT SECRET | plugin HOST PORT SECRET PACKAGE | pack SECRET VERSION OUT FILE[:MODE]... | verify PUBLIC BUNDLE SIG | install PUBLIC BUNDLE SIG DESTDIR | remount rw|ro PATH | chgrp GID PATH\n");
+    if (argc == 4 && !strcmp(argv[1], "arp")) return arp(argv[2], argv[3]);
+    fprintf(stderr, "usage: otatool keygen SECRET PUBLIC | push HOST PORT BUNDLE SIG | adb HOST PORT SECRET | plugin HOST PORT SECRET PACKAGE | pack SECRET VERSION OUT FILE[:MODE]... | verify PUBLIC BUNDLE SIG | install PUBLIC BUNDLE SIG DESTDIR | remount rw|ro PATH | chgrp GID PATH | arp INTERFACE ADDRESS\n");
     return 2;
 }

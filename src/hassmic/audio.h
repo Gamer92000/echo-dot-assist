@@ -22,6 +22,9 @@ void audio_tts_gain(float gain);                    /* as audio_music_gain (belo
  * meanwhile (core_tts_flushing) ends the wait and drops the rest.  Not with core_lock held */
 enum play_end { PLAY_CUT, PLAY_NEXT, PLAY_OUT };
 void play_close(enum play_end how);
+/* ms of the voice stream the backend has taken and not yet played; what the output holds behind that (tens of ms) is
+ * not in it.  The thread that writes the stream only */
+int  play_queued_ms(void);
 
 /* Second, independent playback stream for music (Sendspin); mixes with the voice stream.  One at a time.
  * music_write blocks while the device buffer is full; music_queued_us is how much written audio has not played yet. */

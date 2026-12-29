@@ -33,7 +33,7 @@ part they need, as the table says).
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |
 | **Clock display**, **Clock brightness**, **Clock auto brightness**, **Clock face**, **12-hour clock**, **Timers on the clock**, the action `clock_show` | Echo Dot with clock only: what its display shows and how bright it is. See [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). |
 | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment** | Echo Show only: the screen's backlight. See [Echo Show](Echo-Show.md#brightness). |
-| **Timer ringing**, **Ringing timers** | On while a finished timer rings; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
+| **Timer ringing**, **Ringing timers** | On from a timer's end until its ring is over; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
 | **Stop ringing** | A button: ends a ringing timer and nothing else. |
 | **Next timer**, **Next timer name**, **Next timer length** | The running timer that ends first: when it ends (a timestamp), its name, and the length it was set for (in seconds). Unknown while no timer runs. |
 | **Button** | An event for each press and each 1-second hold of the action button and the volume buttons. See [Buttons](Buttons.md). |

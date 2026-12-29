@@ -123,6 +123,31 @@ async def main():
         n = e.count(TIMER); await asyncio.sleep(1.5)
         check(e.count(TIMER) == n, "and it does not come back")
 
+        # a browser that nobody knows asks to be let in while it rings: the press is the ring's, and lets nobody in
+        n, offs, stranger = e.count(TIMER), e.count("alarm: off"), Browser(WEB)
+        c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t4", "rice", 60, 0, False)
+        await until(lambda: e.count(TIMER) > n)
+        a = stranger.ask(); check(a == {"login": "waiting"}, f"a login waits for the button while a timer rings: {a}")
+        e.proc.send_signal(signal.SIGUSR2)
+        check(await until(lambda: e.count("alarm: off") > offs, 2), "the press ends the ring")
+        a = stranger.ask(); check(a["login"] == "refused" and a["why"] == "busy" and stranger.call("GET", "/api/state")[0] == 401, f"and lets no browser in: {a}")
+
+        # ... nor does the press that comes a moment after the ring ended without one
+        await asyncio.sleep(1); stranger = Browser(WEB)
+        c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t5", "rice", 60, 0, False)
+        check(await until(lambda: e.count(r"alarm: rice rings") >= 2), "the timer rings again")
+        a = stranger.ask(); check(a == {"login": "waiting"}, f"a login waits beside it: {a}")
+        c.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_CANCELLED, "t5", "rice", 60, 0, False)
+        check(await until(lambda: e.count("is over: the login is ended") == 1, 2), "the ring ends without a press, and the login with it")
+        a = stranger.ask(); check(a["login"] == "refused" and a["why"] == "busy", f"its page is told: {a}")
+        await asyncio.sleep(0.5); a = stranger.ask()
+        check(a == {"login": "waiting"}, f"asked again after the quiet time, it waits: {a}")
+        n = e.count("the press was for what rang"); e.proc.send_signal(signal.SIGUSR2)
+        check(await until(lambda: e.count("the press was for what rang") > n, 2) and stranger.call("GET", "/api/state")[0] == 401, "a press right after the ring lets nobody in")
+        await asyncio.sleep(0.3); c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)      # (that press went to the assistant: its run is over)
+        await asyncio.sleep(2)
+        check(stranger.login_with_button(e.proc), "a press of its own does")
+
         # the beep: three blips a round, as loud as Alexa's tone
         r = page.set(timer_sound="beep")
         check(r.get("applied") == 1 and e.config().get("timer_sound") == "beep", f"the beep chosen and saved: {r}, {e.config().get('timer_sound')}")

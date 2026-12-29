@@ -10,6 +10,7 @@
 #include "musiclight.h"
 #include "ring.h"
 #include "board.h"
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +38,8 @@ int ring_band_rows(int set) { (void)set; return -1; }
 /* ring.c's light, as Home Assistant set it: the bottom layer while the live ring draws it */
 static struct ring_light light = { .brightness = 1, .color_brightness = 1, .r = 1, .g = 1, .b = 1, .fill = 100 };
 static int flashing, light_live;
-int ring_light_now(struct ring_light *l) { *l = light; return flashing; }
+static volatile int rounds;                           /* the writer asks once a round while "Light ring live" is on */
+int ring_light_now(struct ring_light *l) { rounds++; *l = light; return flashing; }
 void ring_light_live(int on) { light_live = on; }
 int ring_live_acs(void) { return 0; }                 /* the frame file here; the Echo Dot 5's slot: fake_ha_ring_acs.py */
 int ring_live_put(const char *rgb) { (void)rgb; return -1; }
@@ -56,17 +58,31 @@ static void changed_fn(void) { changes++; }
 static char dir[256], frame[300];
 static void msleep(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000L }; nanosleep(&t, NULL); }
 /* 1: three frames since W0; waited for, as a busy computer only makes it slower */
-static int moves(int w0) { int i = 0; while (ringlive_writes() - w0 < 3 && i++ < 500) msleep(10); return i < 500; }
+static int moves(int w0) { int i = 0; while (ringlive_writes() - w0 < 3 && i++ < 300) msleep(10); return i < 300; }
 static void put(const char *file, const char *text) { FILE *f = fopen(file, "w"); fputs(text, f); fclose(f); }
 static void get(char *out, size_t cap) { FILE *f = fopen(frame, "r"); size_t k = f ? fread(out, 1, cap - 1, f) : 0; if (f) fclose(f); out[k] = 0; }
 /* 1: the frame ends in LED (six digits and the newline), as soon as it does: waited for, not slept, as the writer runs late under load */
 static int shows(const char *led)
 {
     char t[300];
-    for (int i = 0; i < 200; i++) { get(t, sizeof t); if (strlen(t) == 73 && !strcmp(t + 66, led)) { msleep(20); return 1; } msleep(10); }
+    for (int i = 0; i < 300; i++) { get(t, sizeof t); if (strlen(t) == 73 && !strcmp(t + 66, led)) { msleep(20); return 1; } msleep(10); }
     return 0;
 }
+/* waits until COND holds, the frame read into main's t before each look; 1 as soon as it does, 0 after 3 s.  For what is to
+ * come: a fixed sleep before a look was too short on CI's busy machines (150 ms, 2026-12-28).  Less than the writer's
+ * BACKOFF_MS (5 s), here as in moves() and shows(): one that backs off for no reason must not pass as a slow one */
+#define WAIT(cond) ({ int i_ = 0, ok_; while (!(ok_ = (get(t, sizeof t), (cond))) && i_++ < 300) msleep(10); ok_; })
+static long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static const char *dark = "000000000000000000000000000000000000000000000000000000000000000000000000\n";
+/* ringlive.c's frame lands with a rename: with LAND set, ledcontroller's dark one lands right after it, before ours is
+ * read back */
+static volatile int land;
+int rename(const char *from, const char *to)
+{
+    int rc = renameat(AT_FDCWD, from, AT_FDCWD, to);
+    if (land && !strcmp(to, frame)) { land = 0; put(frame, dark); }
+    return rc;
+}
 
 /* led_mute_ring_config.json's shape: black's pwm as donut's at the measured levels, white's lower */
 static void table(const char *file, int entries)
@@ -328,16 +344,16 @@ int main(void)
     check(ringlive_start(hold_fn, level_fn, changed_fn) == 0 && ringlive_available(), "started again in the same boot");
     msleep(150); get(t, sizeof t);
     check(!strcmp(t, left), "  the ring left until the Echo's own state is known");
-    hold = 1; ringlive_begin(); msleep(150); get(t, sizeof t);
-    check(!strcmp(t, left) && access(marker, F_OK), "  muted or the Echo's own showing then: left to it, the marker gone");
+    hold = 1; ringlive_begin();
+    check(WAIT(access(marker, F_OK)) && !strcmp(t, left), "  muted or the Echo's own showing then: left to it, the marker gone");
     hold = 0; put(marker, "boot-2\n");
-    ringlive_start(hold_fn, level_fn, changed_fn); ringlive_begin(); msleep(150); get(t, sizeof t);
-    check(!strcmp(t, dark) && access(marker, F_OK), "  else what a crash left on the ring (a frozen effect too) is dark again, the marker gone");
+    ringlive_start(hold_fn, level_fn, changed_fn); ringlive_begin();
+    check(WAIT(!strcmp(t, dark) && access(marker, F_OK)), "  else what a crash left on the ring (a frozen effect too) is dark again, the marker gone");
 
     char c[12][16] = { "#0000ff", "", "ff0000" }, e[120];
     check(ringlive_frame(c, 3, 1, 0, e, sizeof e) == 0 && ringlive_active(), "a frame from Home Assistant");
     /* waited for, not slept: the first frame of a run comes after the marker's fsyncs (a busy disk: hundreds of ms) */
-    for (int i = 0; i < 200; i++) { msleep(10); get(t, sizeof t); if (strcmp(t, dark)) break; }
+    WAIT(strcmp(t, dark));
     /* LED 1 = the fill's start, LED 11 of the driver; LED 3 = driver's 1 */
     check(strlen(t) == 73 && !strcmp(t + 66, "0000FD\n") && !strncmp(t + 6, "FD0000", 6),
           "written: LED 1 (blue) on the driver's 11, LED 3 (red) on its 1, at level 100's most");
@@ -347,7 +363,7 @@ int main(void)
     level = 100; shows("0000FD\n");
 
     /* the Echo's own pattern: hands off, then ours again */
-    hold = 1; msleep(100); int w0 = ringlive_writes();
+    hold = 1; msleep(300); int w0 = ringlive_writes();       /* a write under way is counted after its frame is there */
     put(frame, "00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF\n");     /* ledcontroller's */
     msleep(500); get(t, sizeof t);
     check(ringlive_writes() == w0 && !strncmp(t, "00FFFF", 6), "while the Echo's own shows: not one write");
@@ -362,16 +378,21 @@ int main(void)
     check(ringlive_writes() == w0, "between ringlive_yield and its end: not one write");
     hold = 1; ringlive_yield_end(); msleep(300);
     check(ringlive_writes() == w0, "  its end with the pattern shown: still none");
-    hold = 0; check(shows("00FD00\n") && ringlive_writes() > w0, "  the pattern gone: ours back");
+    /* the count waited for too: raised after the frame is there to be read */
+    hold = 0; check(shows("00FD00\n") && WAIT(ringlive_writes() > w0), "  the pattern gone: ours back");
     /* nested (the mute's yield around led()'s own): only the outer end lets ours back, and the count comes back to 0 */
     ringlive_yield(); ringlive_yield(); w0 = ringlive_writes();
     put(frame, dark); ringlive_frame(c, 3, 1, 0, e, sizeof e); ringlive_yield_end(); msleep(400);
     check(ringlive_writes() == w0, "nested yields: the inner end lets nothing through");
-    ringlive_yield_end(); check(shows("0000FD\n") && ringlive_writes() > w0, "  the outer end: ours back");
+    ringlive_yield_end(); check(shows("0000FD\n") && WAIT(ringlive_writes() > w0), "  the outer end: ours back");
     ringlive_frame(c, 3, 1, 0, e, sizeof e); msleep(300);
 
     /* ledcontroller writes over ours without hassmic knowing: put back within a check */
     put(frame, dark); check(shows("0000FD\n"), "written over: put back");
+    level = 50; shows("0000B1\n"); land = 1; level = 100;
+    for (int i = 0; i < 500 && land; i++) msleep(10);
+    check(!land && shows("0000FD\n"), "written over before it was read back: put back too");
+    msleep(1000); w0 = ringlive_writes(); msleep(1000); check(ringlive_writes() == w0, "  and then left alone: not one more write");
     w0 = ringlive_writes();
     for (int k = 0; k < 12; k++) { put(frame, dark); msleep(60); }      /* something animates: no fight for ever */
     msleep(300); int w1 = ringlive_writes();
@@ -400,26 +421,27 @@ int main(void)
 
     /* a design of the library, as drawn (LED k = the driver's k), by name */
     snprintf(p, sizeof p, "%s/state/ring/1", dir);
-    put(p, "name Sunrise\nleds 12\nloop once\n500:FF8000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n");
+    put(p, "name Sunrise\nleds 12\nloop once\n1500:FF8000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000\n");
+    long long d0 = ms_now();
     check(ringlive_design("sunrise", 0, 1, e, sizeof e) == 0, "the design \"Sunrise\" by name");
-    msleep(150); get(t, sizeof t);
-    check(!strncmp(t, "FD3700", 6), "  its first LED on the driver's first, FF8000 through gamma and pwm");
+    check(WAIT(!strncmp(t, "FD3700", 6)), "  its first LED on the driver's first, FF8000 through gamma and pwm");
     check(ringlive_design("Nothing", 0, 1, e, sizeof e) == -1, "  a name not in the library refused");
-    msleep(600); ringlive_playing(nm, sizeof nm); check(!nm[0], "  once: over");
+    int over = WAIT((ringlive_playing(nm, sizeof nm), !nm[0])); long long took = ms_now() - d0;
+    snprintf(w, sizeof w, "  once: over after %lld ms (1500, not twice that)", took); check(over && took >= 1450 && took < 2900, w);
+    msleep(100);                                        /* its end said (changed_fn) before the count begins anew */
 
     /* a timeout */
     changes = 0;
     char c2[12][16] = { "ffffff" };
-    ringlive_frame(c2, 1, 1, 1, e, sizeof e);
-    msleep(1400); struct live_led l; ringlive_led_get(0, &l);
-    check(!l.on && changes > 0 && !ringlive_active(), "a frame's timeout: dark after it, said");
-    msleep(300); get(t, sizeof t);
-    check(!strcmp(t, dark), "nothing left: the dark frame, the ring ledcontroller's again");
+    d0 = ms_now(); ringlive_frame(c2, 1, 1, 1, e, sizeof e);
+    struct live_led l;
+    over = WAIT((ringlive_led_get(0, &l), !l.on && changes > 0 && !ringlive_active())); took = ms_now() - d0;
+    snprintf(w, sizeof w, "a frame's timeout: dark after it, said (%lld ms, 1000 asked)", took); check(over && took >= 950 && took < 2900, w);
+    check(WAIT(!strcmp(t, dark)), "nothing left: the dark frame, the ring ledcontroller's again");
     char b0[12][16] = { "ff0000", "00ff00" };
     check(ringlive_frame(b0, 2, 0, 0, e, sizeof e) == 0, "a frame at brightness 0");
-    msleep(200); get(t, sizeof t); ringlive_led_get(0, &l);
-    check(!strcmp(t, dark) && !l.on && !ringlive_active(), "  dark, its LEDs off (not at their colour's own level)");
-    w0 = ringlive_writes(); put(frame, "00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF\n");
+    check(WAIT((ringlive_led_get(0, &l), !strcmp(t, dark) && !l.on && !ringlive_active())), "  dark, its LEDs off (not at their colour's own level)");
+    msleep(200); w0 = ringlive_writes(); put(frame, "00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF\n");
     msleep(600); check(ringlive_writes() == w0, "handed back: ledcontroller's frames left alone");
     /* a fade to dark whose last frames already read 00 (a dim LED: truncated to nothing before the fade ends): the
      * dark frame is then what was written last, and the ring must still be handed back (the Dot 2, 2026-11-13: it
@@ -437,13 +459,12 @@ int main(void)
     ringlive_enable(1); check(ringlive_enabled() && light_live, "on: ring.c told to leave the light to us");
     light.on = 1; light.r = 0; light.g = 1; light.b = 0; light.fill = 50;
     /* waited for, not slept: 250 ms was too short under make -j unit's load */
-    for (int i = 0; i < 100; i++) { msleep(20); get(t, sizeof t); if (!strncmp(t + 66, "00FD00", 6) && !strncmp(t + 24, "00FD00", 6)) break; }
+    WAIT(!strncmp(t + 66, "00FD00", 6) && !strncmp(t + 24, "00FD00", 6));
     /* fill 50 %: 6 LEDs from the fill's start (driver's 11, 0, 1 .. 4) green at FD */
     check(!strncmp(t + 66, "00FD00", 6) && !strncmp(t, "00FD00", 6) && !strncmp(t + 24, "00FD00", 6) && !strncmp(t + 30, "000000", 6),
           "the light at 50 %: green on the fill's 6 LEDs, the rest dark");
     struct live_led one = { 1, 1, 1, 0, 0 }; ringlive_led_set(1, &one);       /* LED 2 = the driver's 0 */
-    msleep(150); get(t, sizeof t);
-    check(!strncmp(t, "FD0000", 6) && !strncmp(t + 66, "00FD00", 6), "an LED light over it: red on its LED, the light around");
+    check(WAIT(!strncmp(t, "FD0000", 6) && !strncmp(t + 66, "00FD00", 6)), "an LED light over it: red on its LED, the light around");
     one.on = 0; ringlive_led_set(1, &one);
     /* a fade: the light off over 1 s, through the levels in between, then dark and handed back.  Watched, not
      * sampled at 200 ms: under make -j unit on CI's 4 cores the writer was seen at half its rate (15 frames a second)
@@ -464,14 +485,33 @@ int main(void)
     light.on = 1; light.effect = RING_E_RAINBOW; light.fill = 100;
     msleep(200); w0 = ringlive_writes(); msleep(1000); rate = ringlive_writes() - w0;
     snprintf(w, sizeof w, "an effect moves on its own: %d frames in 1 s (at most %d)", rate, RINGLIVE_FPS); check(rate <= RINGLIVE_FPS + 1 && moves(w0), w);
-    flashing = 1; light.r = 1; light.g = 0; light.b = 0; msleep(1100);
-    flashing = 0; light.effect = RING_E_NONE;
+    /* Home Assistant's flash and the effect "Blink", half a second lit, half a second dark: lit again after the dark
+     * half (the writer slept a second there, a whole period, and woke in the dark every time), the ring ours all along.
+     * flashing last: the light never neither flashing nor on for a moment on the way to "Blink" */
+    char red[80] = ""; for (int j = 0; j < 12; j++) strcat(red, "FD0000");
+    strcat(red, "\n");
+    light.r = 1; light.g = 0; light.b = 0;
+    for (int k = 0; k < 2; k++) {
+        light.effect = k ? RING_E_BLINK : RING_E_NONE; light.on = k; flashing = !k;     /* a flash: the light itself off */
+        int lit = WAIT(!strcmp(t, red)), off = WAIT(!strcmp(t, dark)), ours = ringlive_active(), again = WAIT(!strcmp(t, red));
+        snprintf(w, sizeof w, "%s: lit (%d), dark (%d), lit again (%d)", k ? "\"Blink\"" : "a flash", lit, off, again);
+        check(lit && off && again, w);
+        check(ours, "  ours in its dark half too: not handed back at every blink");
+    }
+    /* a Blink that can never light is nothing of ours: no writes, and the writer looks once a second, not five times */
+    light.brightness = 0;
+    check(WAIT(!strcmp(t, dark) && !ringlive_active()), "  at brightness 0: dark, not ours");
+    msleep(300); w0 = ringlive_writes(); int r0 = rounds; msleep(1500); int looks = rounds - r0;
+    snprintf(w, sizeof w, "  an idle ring: not one write, %d looks in 1.5 s (at most 2)", looks);
+    check(ringlive_writes() == w0 && looks <= 2, w);
+    light.brightness = 1; light.effect = RING_E_NONE;
     /* off: everything off, ring.c's palette back */
-    ringlive_enable(0); msleep(300); get(t, sizeof t);
-    check(!ringlive_enabled() && !light_live && !strcmp(t, dark), "\"Light ring live\" off: dark, the palette's light back");
+    int lit = WAIT(!strncmp(t, "FD0000", 6)); msleep(20);        /* lit first: dark already would prove nothing */
+    ringlive_enable(0);
+    check(lit && WAIT(!strcmp(t, dark)) && !ringlive_enabled() && !light_live, "\"Light ring live\" off: dark, the palette's light back");
     /* the end: ours on the ring, then hassmic stops: the dark frame */
-    ringlive_enable(1); light.on = 1; light.r = light.g = light.b = 1; msleep(250); get(t, sizeof t);
-    check(!strncmp(t, "FDFDFD", 6), "white on");
+    ringlive_enable(1); light.on = 1; light.r = light.g = light.b = 1;
+    check(WAIT(!strncmp(t, "FDFDFD", 6)), "white on");
     struct stat ms1; check(!stat(marker, &ms1) && ms1.st_ino == ms0.st_ino && ms1.st_mtime == ms0.st_mtime,
                            "the marker written once in all of it (frames, effects, fades, levels): /data is flash");
     ringlive_shutdown(); get(t, sizeof t);

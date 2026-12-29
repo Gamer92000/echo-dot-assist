@@ -37,7 +37,7 @@ step_tools() {
     command -v curl > /dev/null || need_tools curl || return 1
     build_mode || return 1
     # python3 for otatool.py; what the unlock needs on this PC is the XDA thread's to say (step_unlock)
-    if [ "$BUILD_MODE" = prebuilt ]; then need_tools adb python3 unzip curl sha256sum || return 1; return 0; fi
+    if [ "$BUILD_MODE" = prebuilt ]; then need_tools adb python3 curl sha256sum || return 1; return 0; fi
     need_tools adb python3 make cc unzip debugfs curl sha256sum bc xz || return 1
     space_ahead 3000
 }

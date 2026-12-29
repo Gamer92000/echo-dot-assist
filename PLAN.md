@@ -418,6 +418,11 @@ Run in this order. Each step says what it proves.
       setup. Setting `duck_for_others` (on) gates the receiving side and the round's own duck. `duck_active()` replaces
       `core_state() != IDLE` in sendspin.c and a2dp.c. `tests/fake_ha_arbitration_duck.py` (each fix checked by
       undoing it). **Open:** not tried on two Echos with real music.
+- [x] The page's eight connections (web.c `conns`, 2026-12-26): each `recv` had 10 s and the request as a whole no limit, so
+      eight silent connections kept every browser out, and one that sent a byte now and then stayed for good.  Now 10 s
+      for the head, 10 s and its size at 4 kB/s for the body, and with all places taken the connection whose time is up
+      first goes for the newcomer.  `tests/fake_web_conns.py`: silent, dripping, opened ahead, a slow phone and upload.
+      Open: a client that asks and reads its answer slowly still holds its place (10 s for each `send`).
 - [x] A note per Echo and the other Echos from its name (issue #153, 2026-11-11): the name is fixed (model + MAC end), so
       Echos of one model differ by six hex digits. `web.c`: `state/note` (one line, control characters as spaces,
       trimmed, 80 bytes cut before a split character; empty removes the file), `note` in `/api/hello` (unsigned like
@@ -436,6 +441,23 @@ Run in this order. Each step says what it proves.
       inquiry response and Improv scan response use the note. Edits apply without restarting; turning it off or
       clearing the note restores the fixed name. `tests/unit/web_peer_labels_test.js`; `tests/fake_improv.py` (simulated
       controller, including UTF-8 shortening in the scan response).
+- [x] `/api/hello` says less (web.c `hello_for`, 2026-12-26): it answers anybody, web pages too, and told the version and
+      the Echos of the network.  Who needs what before a login: the login page all but the version; the Echos page of
+      another Echo key, name, node, `start`, the note and, looking for an Echo at a new address, the members; the Show
+      note and name; `setup.sh` only an answer; Home Assistant nothing.  So the version comes with the state, and a page
+      that is not at a private address or a `.local` name gets name, node, key, `start` and port.  `tests/fake_web.py`.
+      The page's own files (`respond_file`) go without CORS and with `Cross-Origin-Resource-Policy: same-origin`: public
+      in the repository, they told a web page the build.  Left open: DNS rebinding (no Origin; docs/SECURITY.md).
+      Open: a page behind a proxy is such a page too: no notes of Echos it is not logged in to, and no way to find an
+      Echo at the address its router newly gave it (a fixed one the page knows, and asks there).
+- [x] A login only from the Echos' own pages (web.c `login_from`, 2026-12-28, GHSA-cwx7-fxfw-cr5f): `POST /api/login` was
+      taken from any web site's page.  Now 403 `why` "origin" ahead of `login_ask` (nothing armed, no contest), unless
+      there is no Origin, it is a private address or a home's name (`home_name`), `Sec-Fetch-Site` is same-origin, or Origin's host
+      is Host's (the port too where it is ours).  A proxy over plain HTTP must hand on Host; a page under a public name cannot log in to other
+      Echos.  Left open: DNS rebinding.  `/api/vouch/nonce` and `/login` stay open to any page (a page under a public name
+      gets into the members by them), so they keep nothing for strangers: the nonce carries its time and a MAC
+      (`nonce_make`; eight places were pushed out by anyone), refusals are logged once a minute without their words.
+      `tests/fake_web.py`, `tests/fake_ha_arbitration_rounds.py`.
 - [~] Ducking depth and multi press (2026-11-08): `DUCK` (a sixth, -15.6 dB) was fixed; the setting `music_duck` (0..60 dB, default 16,
       about the old 15.6) is the target of `music_duck()`'s glide in sendspin.c and a2dp.c, read through `settings_duck_gain()` (any thread).
       Reason: over a loud audiobook 15.6 dB left too little voice for STT. Setting `multi_press` (off): the action button pressed
@@ -1362,6 +1384,10 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] Settings page: names and a way past the menu (2026-12-25). axe found seven switches without a name: six sounds, "Only what
+      runs on this Echo"; the development flag's had none either. "Skip to content" (index.html `#skip`) moves the focus to
+      `<main>` and leaves the address alone, which `route()` reads. Checked with axe and by keyboard in Chrome, not with
+      a screen reader.
 - [x] The pairing hold by the clock (2026-12-25). Both volume keys held 2 s did nothing on an Echo Show 8 1st gen (crown).
       buttons.c looked at the time only when a key event came, so without repeats never during the hold; the reader's
       other holds go by the clock already, and this one does now. With it the Show 8 paired with an Echo 2. That its keys
@@ -1666,6 +1692,11 @@ Run in this order. Each step says what it proves.
       margin do not feed the gain either (`micgain` `talker_min_db`). Voiced frames peak ~5 dB over their rms, so others
       are left out from ~17/14/11 dB under; a command 6 dB quieter than its keyword still counts. Our own sounds stop the
       clock (`mic_gain.hold`). HA's VAD stays on: only ever sooner.
+      The wake word again while the request is open (#487, 2026-12-28; main.c `trigger`): the pause begins anew; where the
+      talker was not heard since that word began (said too softly, and so likely the command after it), the 300 ms of
+      talker too. `trigger` runs only once the word was detected (and its round is over), and a soft word does not stop
+      the pause: aggressive's 0.45 s is over before a word of ~0.6 s is, normal's 0.7 s nearly so; the run is THINKING
+      then, cancelled and begun anew as before. Not tried on an Echo.
       Ending: `VoiceAssistantAudio end=true` only (`proto->end`, `end_audio`): aioesphomeapi maps it to
       `handle_stop(False)` -> HA `_stop_pipeline` (audio queue closed, STT goes on); `VoiceAssistantRequest start=false`,
       which `stop()` also sends, is `handle_stop(True)` -> `_abort_pipeline` (task cancelled). Wyoming: none.
@@ -2873,6 +2904,10 @@ Run in this order. Each step says what it proves.
       melodic_02 -16.56 LUFS on donut, -16.17 on checkers (another encode); melodic_01 -17.26; the blip's ring cycle
       at peak 6000 -20.81. So the ring's blip went to peak 9850 (`BEEP_PEAK`, -16.5 LUFS; the wake/touch stand-in
       stays 6000), and the page's target is -16.5 (`TS_LUFS`).
+      On the Echo Show 8 (2nd gen), an update can leave the same raw resources under shorter filenames. For the
+      timer and alarm only, if the board's APK entry is missing, `find_sound` looks up the default raw resource by
+      name in `resources.arsc` for both the page and playback. Stored entries only, one package, dense 32-bit offsets
+      and simple string values. `make unit-sounds` puts a qualified resource before the default one.
       Now setting `timer_sound` (timer / alarm / beep / custom, page-only, exported; default stock's timer tone, the
       blip where the firmware has none, `core_timer_sound_default`; a sound without its file is refused, also at
       start, and deleting the chosen upload goes back to the default). The chosen file loops through `play_earcon_while` with `alarm_go`: cut at once
@@ -3277,6 +3312,21 @@ Run in this order. Each step says what it proves.
         light's FD under `make -j unit` (4 cores; the writer stalled 200 ms or more there, not explained; the same run's
         effect counted 15 frames in 1 s): it now watches the frames for a value in between and for dark no sooner than
         300 ms (a load only makes it later).
+      - Home Assistant's flash of "Light ring" and its effect "Blink" stayed dark (2026-12-28): in the dark half nothing
+        lit was the ring's end for the writer, which handed it back and slept 1 s, their whole period, so it woke in the
+        dark half every time.  A light that flashes or runs an effect with something to show now counts as ours in its
+        dark moments too (`light_moves`, as an animation's dark frames already did): no hand-back and no log line a
+        blink, and SIGTERM and the Echo's own patterns find it as any light of ours.  An idle ring, a Blink at
+        brightness 0 included, still has the writer look once a second.  `ringlive_test.c`: both lit, dark and lit
+        again (never lit again on the old code, the writer slowed by 220 ms a frame too), and the idle looks counted.
+        A change of the light also wakes the writer now (`light_set` in proto_esphome.c): asleep for its second, it lost
+        up to half of what a 2 s flash has lit (`fake_ha_ring_live.py`: 0.99 s lit, 0.60 s without the wake).
+        On the PC only, not tried on an Echo.
+- [x] Light ring live, written over right after its write (2026-12-27): what is read back after a frame is what later looks
+      are compared with, so a frame of ledcontroller's that landed between the two was taken for ours and stayed, for a
+      picture that stands still.  What reads back is scaled by the unit's calibration, so it cannot be compared with
+      what was written: the same frame is written once more at the next check (200 ms), until it reads the same twice.
+      One write more per still picture.  `make unit-ringlive` lands a frame there every time.  Not seen on an Echo.
 - [ ] Idea (the user, 2026-11-12): the Echo's own patterns overridden from Home Assistant, e.g. "Thinking" red when
       the speaker is recognised as one person, green as another.  The live ring would draw the slot itself (a design
       of the library, or stock's look in another colour), at once, mid-request.  An action `light_ring_override` (slot,
@@ -3637,8 +3687,12 @@ Run in this order. Each step says what it proves.
       (a netwatch ended in the 2 s left wpa_supplicant's `disconnected` flag set: offline with the address kept, which
       no other look sees; RECONNECT is a no-op without that flag). hassmic's port from ARGS' `-p` besides the defaults.
       Models with `WIFI_SERVICE` only. `make unit-hasslink` (bash for mksh; the helpers checked under donut's mksh
-      in qemu). Not issue #251 (an Echo 2 with pings answered seconds late, closed). Open (device): the stuck state
-      itself on our side, and a rejoin seen ending it in this build.
+      in qemu). Not issue #251 (an Echo 2 with pings answered seconds late, closed). Since 2026-12-27 (#460) a host that
+      does not answer ping is asked by ARP (`otatool arp`: three times, a second each; only a reply sent to this Echo
+      alone counts, as broadcasts still arrived on the stuck link): behind a router that ignores ping, with Home
+      Assistant off, the Echo joined the Wi-Fi again up to once an hour. Checked between two network namespaces. Open
+      (device): the stuck state itself on our side, a rejoin seen ending it in this build, and `otatool arp` on an
+      Echo, behind such a router.
 - [~] IPv6 address stored as host after a reboot (2026-12-18, GitHub issue #386; Dot 5 x2, Dot 3, Show 8 2nd gen on a
       network with a SLAAC ULA): every model's stock `avahi-daemon.conf` (avahi 0.6.31, all eleven alike) has
       `use-ipv6=yes`; captures of the reporter's: avahi announced `_esphomelib` with the ULA as the only routable
@@ -3808,6 +3862,12 @@ Run in this order. Each step says what it proves.
       off): the wiki says what that needs (the port the router forwards, NAT loopback, the ways around).  `unit-http`:
       the kinds of 15 addresses, one refused, localhost's two.  Not done: reaching HA's own address when its external
       one fails (the port behind the router's is unknown).
+      The next address after a quarter second (2026-12-26, PR #459): both loops gave each address its whole time to
+      connect (4 to 30 s), so IPv6 announced by the router and leading nowhere held every connection up, once per
+      IPv6 address.  net.c `net_first` for both now (RFC 8305): the next address 250 ms after the last one began, at
+      once after a failure, IPv6 and IPv4 in turn, 6 under way at most, the first to connect wins.  `unit-http`
+      (listeners on the loopback with a full queue): one dead address before a live one 0.27 s, two 0.52 s, four dead
+      IPv6 ones before an IPv4 one 0.27 s.  Not tried on an Echo.
 - [~] TLS 1.3 (issue #236, 2026-11-26; HA's SSL profile "Modern v6", TLS 1.3 alone: "SSL connect error" for every
       reply's audio, "Intermediate v6" worked).  Every firmware's libcurl runs on its Android's BoringSSL: libssl.so of
       donut, biscuit, radar, cannoli, checkers, cronos, crown, cupcake (Android 7, libcurl 7.50.1) has no TLS 1.3 code
@@ -3846,6 +3906,17 @@ Run in this order. Each step says what it proves.
       3 s, 3 MB POSTed to a server that reads late).
       Open: on an Echo, Amazon's login and download (davs.c) with the new client, an online update, a real HA on
       "Modern".
+- [~] Local CA for Home Assistant media (#490). `media_ca.c` keeps one host, port and public CA in `state/media_ca`,
+      outside settings exports. Any approved browser previews the fingerprint and saves or removes it (it can
+      switch the check off altogether too). An import refuses a CA that is expired,
+      too weak or has Name Constraints. `https.c` borrows one snapshot per transfer; `http.c` drops the CA on a
+      change of origin and refuses a downgrade. No change to system trust or to mbedTLS's handling of critical extensions.
+      PC: `unit-http` with separate local and system roots and two TLS versions, `fake_web.py` for the signed API,
+      `fake_ha_esphome.py` for announcements.
+      Open: run the import and playback on an Echo. The fixed local build in #490 predates the settings page change.
+      Open: CAs with Name Constraints (the one in #490) are refused until mbedTLS enforces them:
+      https://github.com/Mbed-TLS/mbedtls/pull/11027, not merged and not for 3.6 (2026-12-29). Then drop the refusal
+      in `tls.c` (`ca_ext`, `tls_ca_parse`) and its words in the wiki.
 - [x] Frozen at the first wake word after 18.6 h (2026-10-13, GitHub issue #31; Echo Dot 3 on 2026.10.12.210015, up
       ~24 h): wake word, wake sound, listening ring, then nothing; buttons dead (action logged, not acted on), no
       pipeline timeout, power cycle needed. HA ran a whole pipeline meanwhile. The log's last hassmic lines: `whisper:
@@ -5133,6 +5204,16 @@ Run in this order. Each step says what it proves.
       `$STAGE/ok`: `on_echo` reads an answer.  `tests/unit/uninstall_boot_test.sh` (14 cases; the TWRP probe and the
       5 min bound each fail it when broken).  Open: athena and cupcake (`install-system.sh`, STOCK_APPS_OUT too) only
       print that a wipe is needed; whether their uninstall shows the same crashes is not seen.
+- [x] The Dots' uninstall from a folder that has built nothing (2026-12-27): `install-system.sh --uninstall` pushed
+      `$OUT/otatool`, and adb ends at a file that is not there.  Now the Echo's own from `/system/hassmic` first, as
+      `install-boot.sh` takes it, and the folder's over it where there is one (`make unit-uninstall_boot`).  Open: not
+      run on a Dot.
+- [x] The guided setup in a path with a space (2026-12-27): it stopped before its first step, for make's sake, also with
+      the release build, which compiles nothing. Now only a build here stops (`build_path_ok`, asked by
+      `build_mode_set`, by `build_binaries` before make and by setup.sh where the tools step was passed over), a build
+      chosen on Linux does not count on Windows, and the progress file is quoted where setup.sh uses it. `make
+      unit-setup_space`: a dry run to the last step, the progress file, the release fetched, checked and packed for an
+      update, a build refused, however it was chosen. Open: not run with an Echo.
 - [x] Echo Shows' screen UI from the system partition (issue #122, PR #123, 2026-11-04, M0ebiu5's cronos, main at
       5fb7c70): installed by the guided setup, the UI's app_process died at every start and hassmic started it again;
       only the band showed.  logcat: `UnsatisfiedLinkError: dlopen failed: library "/system/hassmic/libhmui.so" needed
@@ -5373,6 +5454,45 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+- [x] `-D`: the talker's gain held only while the reply is heard (2026-12-26).  `mic_gain.hold` went by `tts_on`, which
+      lasts from audio-start to audio-stop, and audio-stop ends the run: a client with several replies in one
+      conversation keeps the stream open through all of them, so the hold never ended.  micgain.h's `limit_stays` counts
+      on it ending (what the peak limit took is forgotten then): one loud moment stayed off for the rest of the
+      conversation, and the gain followed nobody in the pauses.  Now the playback thread keeps the time until which the
+      reply is heard (`tts_heard_until`: the chunk being written, the stream's queue, `play_queued_ms`, and 300 ms for the
+      output's latency and the room; a Bluetooth speaker plays later than that), and the gain is held up to it, by when
+      the audio was captured: a stream behind the ring (noise reduction catching up) sends a reply's end after it was
+      heard (`trace()` in the same test, 2.5 s behind by `HASSMIC_FAKE_TX_LAG`; on a PC only).  The end
+      of the request and the Automatic wake sound go by `tts_on` as before.
+      `tests/fake_talk_duplex.py` `gain()`: a talker of -27.1 dBFS is at -39 after a reply with one loud moment on
+      98bcdb39, at -27.1 with the change.  On a Dot 3 (2026-12-23, release 2026.12.08.160405 against the same release
+      with this and the fix for the stop, and opt-in measuring code that was off; blocks A B B A; four recorded voices
+      from a phone 6-7 m away, one stream open per block, 12 replies of 6 s): the same voice after replies at 70 and
+      90 % volume against its first sentence at 50 %, 16 pairs each: median -6.4 dB without (-9.3..-3.4, quieter in all 16),
+      -1.0 dB with it (-5.2..+2.4).  The room's noise goes down with the voice, so this is the level alone: speech to
+      text (Whisper) got no better from it at that distance.
+- [x] `-D`: a "stop" or the button ends the reply for the client too (2026-12-26).  Both set `flush_playback`, which drops
+      the reply up to its audio-stop (Q_STOP): without `-D` that comes with the reply's end, but it ends the run, so a
+      client with several replies in one conversation sends none between them, and nothing told it of the cut.  All it
+      sent was dropped up to that audio-stop, and the button's run, which waits for the Q_STOP, never began (a
+      second press found the reply "already being cut").  Now `tts_cut` queues the Q_STOP itself: `played` goes out, the
+      run is over, the button's begins.  The client's own audio-stop for that reply, crossing the played, is dropped
+      once, or it would end the button's run.  `tests/fake_talk_duplex.py` `stopped()`, both ways: on 98bcdb39 no `played`
+      within 1.5 s; with the change it comes, the next reply plays its 1000 ms, the late audio-stop ends nothing.  Under
+      `-w remote` too, where a `wake_cut` left by a wake word in an earlier reply would have swallowed the Q_STOP.
+      On a Dot 3 (2026-12-26, release 2026.12.08.160405 against the same release with this change alone, blocks A B B A,
+      volume 70 %; a client with one open stream, a second reply of 7 s after each cut): the button (4 each, sent over
+      adb) and "Ziggy, stop" said in the room (4 each).  Without: no `played`, no run at another press, the second reply
+      silent, 8 of 8.  With: `played` and, for the button, the new run 0.34-0.38 s after the PC's command, the second
+      reply heard, 8 of 8.  Heard: the reply found in the Echo's own microphone by cross-correlation, 0.12-0.15 s after
+      it was sent in all 8; without the change nothing over chance.
+      Two more of the same kind, found in review (2026-12-29, PC tests only, the same file's `ahead()`, `earlier()`, `restarted()`):
+      with one reply ended and the next already sent, the cut stopped at the first's Q_STOP, the next played over the
+      button's run and its Q_STOP ended that run; the cut now covers every Q_STOP queued (`cut_stops`), with a `played`
+      each.  And under `-w remote` a `wake_cut` from a reply that got no audio-stop kept the next reply's from ending the
+      run, cut or not: `core_tts_begin` clears it when no Q_STOP is queued.  Open, as before: when the first of two replies
+      sent ahead plays out uncut, its Q_STOP ends the run while the second plays, and the button or a "stop" then finds
+      the Echo idle and does not cut it.
 - [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
       arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
       it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at
@@ -5844,6 +5964,14 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       2026.11.26.115857 with 75 files, `init.rc` importing `/init.firebreak.rc` and `/init.hassmic.rc`, and the port answering a
       voice request ten minutes after the boot.  The route has run on one Dot from end to end; the other Dots, an older unit's
       firmware upgrade and bootloader step, and `stock`'s slot B have not been seen.
+
+- [ ] **A guided setup (PR #431, 2026-12-25).**  `devices/cannoli/setup.sh`: gamer-firebreak's checkout and udev rules, the
+      newest release's layer (held to the SHA-256 GitHub lists), the wiring, `firebreak unlock --overlay` on the person's own
+      terminal, then the satellite, the Wi-Fi, preset and fixed address.  Asked: the release's layer or one built here
+      (`port-bundle.sh` with `STUBS=1`, `overlay.py pack`, the owner's key in it); the Wi-Fi typed on the PC (root's
+      `wifi.sh join` by the settings page's request, over adb) or from a phone.  No `ROOTED_SKIP`: root alone does not
+      say the port is there (`port_there`: the model and `/system/hassmic/VERSION`), and a Dot rooted without the layer goes through
+      gamer-firebreak again.  Checked with stand-ins only (`make unit-setup_firebreak`).  Not yet: any run on a Dot.
 
 ## Plugins — 2026-11-18
 
@@ -8116,10 +8244,20 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       -22.56/-23.66/-23.64, 20 cm -23.51/-23.39/-22.76), std 0.07-0.11 a run; brownie's music_latency_ms 47.  A
       session before it with 30 s of stream first: each run slid from -35 to -24 ms, an exponential of tau 19-21 s
       (rms 0.02-0.08 ms): mixsteer's glide onto the count, still under way at the first chirp (~-14 ms of it left).
-- [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
-      use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
+- [x] **Guided setup** (PR #456, 2026-12-25 to 28): `devices/brownie/setup.sh` on `scripts/lib/firebreak.sh`, the steps it
+      shares with cannoli's, and one of its own, `unlock --check` (the wires tried, nothing written).  Its first
+      version, with the same order of steps, a pinned gamer-firebreak (73b402c) and the layer packed on the PC from the
+      release's signed bundle (byte-identical to the published one, 2026.12.25.032604), installed two Echo Dot 4s:
+      the author's, from Arch Linux, and one other person's (reported on the PR).  `make unit-setup_firebreak`.  Not
+      yet on a Dot in the shared form: the published layer fetched, a layer built here, the Wi-Fi typed on the PC.
+- [x] **On that second Dot: voice** (2026-12-26, read from Home Assistant).  "Alexa" from another Echo in the same room:
+      heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
+      played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the
+      microphones' switch entity and Music Assistant playback taken and reported back; no disconnect from Home Assistant in the 20 h read.
+- [x] **On a Dot: the basic functions** tried by the maintainer and working (reported 2026-12-28).
+- [ ] **On a Dot.**  The wake word from across a room and over loud music, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
-      mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+      mSBC (cannoli's taken), Bluetooth audio, the recovery's download.
 
 ## Cheesecake port — 2026-12-07
 
@@ -8192,3 +8330,105 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       the switch, once 58 s after a power cycle (stopped at 17 s).  The second, from logcat: acebuttond sent `hold` at 5 s
       and `holdFr` at 21 s, let go after ~32 s; no warning, no reset, no reboot, `fr_service` never started.
 - [ ] Whether anything on donut or biscuit misses the neo services over days.
+
+## The clock corrected while hassmic runs (2026-12-26)
+
+- [x] Lengths of time measured by the time of day.  A condition from PTHREAD_COND_INITIALIZER waits until a time of day:
+      bionic of 7.1.2 and 9 (pthread_cond.cpp, bionic_futex.h) hands FUTEX_WAIT_BITSET the absolute time with
+      FUTEX_CLOCK_REALTIME, as glibc does.  Put back meanwhile, the wait lasts that much longer; put forward, it is over at
+      once.  Now by CLOCK_MONOTONIC (monocond.h) in a2dp, audio_android, btout, davs, ledq, mass, plugin, plugin_fetch,
+      ringlive, ring_band, screen, sendspin, update and wakeclip.  The same for lengths counted with time(): main.c's 30 s
+      for a request, the light sensor's 5 min (proto_esphome), mass.c's session length, davs.c's login code.
+      And in two tools: slplay's 2 s for the player, the length of hciscan's scan.
+      Left by the time of day: Amazon's token on the flash (davs), the day of detailed logging (settings.c, which
+      minds both clocks), the plugin index's serials, the wake clips' age, the timers' end told to Home Assistant.
+- [x] Seen on the PC, before and after (tests/clockstep.c, `fake_clock_step.py`).  Back by 20 min: the live ring's
+      animation and the Show's band stand still, Music Assistant is not tried again.  Back by a year: no look for updates
+      in 75 s, now after its 60 s (by hand, not in the test).  Forward by an hour: "pipeline timeout" 1 s into a request.
+      Existing tests with the clock put back by 20 min every 4 s: ring-live and screen-words fail before, pass now; put
+      forward as often: end-of-request.
+- [x] By reading only: audio_android (forward: "player does not consume", a sound cut off), btout (a route that failed
+      tried again late), a2dp and sendspin (the output closed late), davs (a login code run out at once), plugin's waits.
+- [ ] On an Echo: none of it tried.
+
+## Plugins switched off and on again quickly are no crash (2026-12-28)
+
+- [x] Found while reviewing PR #471.  `launcher_message` judged a stop when the process was gone: wanted and with a
+      reason = a crash.  Plugins (or community plugins, or the plugin's own switch) off and on again before that made it
+      wanted with "switched off" as the reason: a crash counted, the start 1 s late, and five times in ten minutes
+      switched a healthy plugin off.  Its own switch reset the count at each turn and so never got to five.  Now `stop`
+      decides it (`fault`).  In `make unit-plugin_broker`, each way six times, and what the plugin did itself still counts.
+- [ ] On an Echo: not tried.
+
+## The press that ends a ring lets no browser in (PR #469, 2026-12-27)
+
+- [x] `on_action` offered every press to `web_approve` first: a login armed beside a ringing timer or a call was approved
+      by the press on the ring, and the ring went on.  Now such a press serves no wait (`press_ends`), and the login ends
+      as "busy"; an approved browser's wait stays armed.
+- [x] A ring or a call that ends without a press.  Looked at only in the instant of the press, a login asked for during
+      the ring was approved by a press 0.3 s after the timer was cancelled (PC build).  Now the end of the ring or the
+      call ends that login (`web_rang`), and a press up to 2 s after it (`RANG_MS`) still approves no login: with
+      `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
+      too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
+- [ ] On an Echo: not tried.
+
+## A timer that ends during an answer (PR #485, 2026-12-28)
+
+- [x] The ring time ran from the timer's end while its sound waited for the answer: with a ring time shorter than the rest
+      of the answer nobody heard it.  It now begins with the first sound (`ring_heard`).
+- [x] Home Assistant's media is SPEAKING too, so a ring waited for the end of a radio stream, and with the above it would
+      have come then, however late.  The ring now waits only for a request, a reply or an announcement (`run_open`, what
+      `duck.c` goes by) and sounds over media.  In `tests/fake_ha_esphome_timers.py`.
+- [ ] On an Echo: not tried, the ring over `play_media` (the mixer's Earcon stream beside the TTS stream) neither.
+
+## Setup on Windows with Python before 3.13 (2026-12-28, #474)
+
+- [x] The Dot 2's release bundle had passed the signature check when unpacking stopped at the first file.
+      Windows has `os.fchmod` only from Python 3.13 on.  Where it is missing, `scripts/otatool.py` sets the mode by
+      name.  `tests/otatool_test.sh` installs the C tool's bundle with and without `os.fchmod`.
+
+## Setup without unzip (2026-12-28, #474)
+
+- [x] With the release build the Dot 2, Dot 3, Echo 2 and Echo Input needed `unzip` for one file only, magiskpolicy out of
+      Magisk's APK (`magiskpolicy_get`).  `scripts/zipmember.py` reads it now, from a file as from a server: out of the real
+      APK byte for byte the pinned one, and the Shows' adbd over HTTP as before.  `make unit-setup_space` has an `unzip`
+      that only fails.
+- [ ] On Windows: not tried.
+
+## Announcements and media in FLAC (PR #281, 2026-12-29)
+
+- [x] `play_flac` (`proto_esphome.c`): dr_flac on the socket, forward only, one or two channels, seek tables passed over.
+      dr_flac asks again after a short read: past the read limit a reply whose rest came late played whole and then
+      whole again at `TTS_END`, so the first end or failed read ends the stream (`ended`; `fake_ha_esphome.py`, the
+      rest late and never).
+- [x] On an Echo Dot 2 (biscuit, trial build, `play_media` over its API): the build before refused FLAC.  Now 4 s in
+      44.1 kHz stereo, 24 bit, with a cover and a seek table, behind an ID3 tag: 4.2 s each; paced in real time 4.6 s;
+      a stop within 0.1 s; six channels refused; a stall ends after one limit of 15 s and the next file plays.
+- [x] Voice Alarms' own streams (hass_alarm's `stream_builtin` and `stream_ffmpeg`, 15 s each, paced and ramped, sent
+      from the PC) on that Dot, listened to: both fine, the compressed one too.
+- [ ] On an Echo: an announcement through Home Assistant and a streamed reply in FLAC not tried.
+- [x] A FLAC that ends inside its metadata was reported as played, with nothing heard (dr_flac opens it all the same):
+      an end by the time it is open is a failure now (`fake_ha_esphome.py`, cut inside its seek table).  Playback still
+      begins at the header, not at the first samples: a reply stalled between the two was lost, as an MP3's is.
+- [x] A streamed reply whose fetch failed before its audio began (no answer, a 404, an MP3 stalled ahead of its first
+      frame, a FLAC inside its metadata) was not fetched again at `TTS_END`: `tts_expected` stayed set for a job that
+      never began.  `media_thread` clears it (`fake_ha_esphome.py`, `/headstall.mp3` and a 404 with nothing played since).
+      "<wake word>, stop" during such a wait plays nothing: the wake word cancels the fetch (tested; Pryon reports
+      "stop" only behind the wake word, so the PC's bare SIGHUP there is no case of an Echo's).  In the second fetch it
+      did not: the failed one had left the Echo idle, so the wake word opened a run beside it and the old reply played
+      into that.  `EV_TTS_END` puts it back to THINKING (local wake word only; `-w remote` not tried).
+- [ ] The same where `TTS_END` came before the fetch failed: nothing asks again, whatever the format.
+- [ ] A reply refused as busy is lost if the media it waited for is stopped before its audio (`media_stop_early` leaves
+      `tts_expected` set).
+- [ ] A reply fails, a new wake word opens a run, then the old run's `TTS_END` comes: the old reply plays into the new run
+      (on the PC; whether Home Assistant still sends it then is not known).
+
+## The settings' list read while it is made (2026-12-29)
+
+Found in the review of PR #488. `settings.c` kept the list of the settings this Echo has in one array, filled in place
+at the first look and again whenever the Show's adaptive colour came or went (athena only; the other models:
+the first look alone). `align_ahead` (the capture thread), `live_names_check`, `core_plugin_event` and `sync_judge` ask
+it without `core_lock`: a setting that is on could read as off meanwhile, and `state_json`'s walk could meet a row that
+was gone, a NULL it did not expect. Never seen on an Echo. Now every asker gets a copy of a finished list.
+`make unit-settings_index` on a PC, four threads and the colour coming and going 1000 times: the old code missed a
+setting that is there at 4-7 % of the looks, the new one at none.

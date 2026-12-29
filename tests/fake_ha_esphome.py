@@ -3,16 +3,16 @@
 info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pairing), entities and settings, the voice assistant (mic stream, wake words, replies, a second client, barge-in, "stop",
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
-import asyncio, os, signal, subprocess
+import asyncio, os, signal, struct, subprocess, time
 from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, stall_go, fetches
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, tls_files, stall_go, fetches, tone
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
-TLS12_PORT = 16968
+TLS12_PORT, LOCAL_PORT = 16968, 16969
 
 
 async def main(e):
@@ -381,6 +381,55 @@ async def main(e):
                   f"stream cut by the read limit ({server}) fetched again whole at TTS_END: {got} bytes, then {total}, "
                   f"fetches={fetches[path]}, finished={finished}")
 
+    # The same in FLAC (12 of its 24 frames, then nothing): the read limit ends the stream there too, once (dr_flac asks
+    # again after a short read).  late: the rest comes right after the limit, and must not play before the retry.  The
+    # header alone, then nothing: playback has begun with it, or the reply is not fetched again and never heard
+    for path, late in (("/stall.flac", False), ("/stall.flac", True), ("/headstall.flac", False)):
+        def limits(): return e.log().count("media: nothing came for")
+        stall_go.clear(); n = limits()
+        before, _ = await stream(http + path)
+        if late:
+            check(await until(lambda: limits() > n, 10), "stalled FLAC stream ran into the read limit")
+            stall_go.set()
+        check(await until(lambda: finished == [True], 20), "stalled FLAC stream finished before TTS_END")
+        got = os.path.getsize(play) - before; stall_go.set()
+        tts_end(http + path); await sync(cli)
+        await until(lambda: len(finished) == 2, 20)
+        total = os.path.getsize(play) - before
+        check((got == 0 if "head" in path else 0 < got <= 12 * 8192) and fetches[path] == 2 and total == got + 192000 and finished == [True, True] and limits() == n + 1,
+              f"{path}: FLAC stream cut by the read limit (the rest {'late' if late else 'never'}) fetched again whole at TTS_END: {got} bytes, "
+              f"then {total}, fetches={fetches[path]}, limits={limits() - n}, finished={finished}")
+
+    # A fetch that ends before any audio, and nothing else played since: TTS_END fetches the reply again.  It was taken
+    # for one still being fetched, and never heard: an MP3 (begun at its first frame) stalled ahead of it, a 404
+    for path, sizes in (("/headstall.mp3", (44000, 52000)), ("/missing.wav?once&alone", (48000, 48000))):
+        stall_go.clear()
+        before, _ = await stream(http + path)
+        check(await until(lambda: finished == [False], 10), f"{path}: reported as not played")
+        got = os.path.getsize(play) - before; stall_go.set()
+        tts_end(http + path); await until(lambda: len(finished) == 2, 5)
+        total = os.path.getsize(play) - before
+        check(got == 0 and sizes[0] <= total <= sizes[1] and fetches[path] == 2 and finished == [False, True],
+              f"{path}: failed before its audio, fetched again at TTS_END: {got} bytes, then {total}, fetches={fetches[path]}, finished={finished}")
+
+    # "<wake word>, stop" while such a reply's audio is awaited, in the first fetch and in the one at TTS_END (the failed one
+    # had left the Echo idle: the wake word opened a run beside it, and the old reply played into that): cancelled
+    for path, n in (("/headstall.mp3", 1), ("/missing.mp3?once&headstall", 2)):
+        stall_go.clear()
+        before, _ = await stream(http + path)
+        if n == 2:
+            check(await until(lambda: finished == [False], 5), "first fetch failed")
+            tts_end(http + path)
+        check(await until(lambda: fetches[path] == n, 5), f"MP3 reply being fetched ({n})"); await sync(cli)
+        stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+        proc.send_signal(signal.SIGHUP); await until(lambda: len(stopped) == 2, 5)
+        stall_go.set()
+        if n == 1: tts_end(http + path)
+        await sync(cli); await asyncio.sleep(0.5); await settled(play)
+        check(os.path.getsize(play) == before and fetches[path] == n and len(stopped) == 2,
+              f'"<wake word>, stop" while an MP3 reply is awaited (fetch {n}): {os.path.getsize(play) - before} bytes played, stops {stopped}')
+        started.clear(); finished.clear()
+
     # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
     # played() clears tts_expected.  For the empty WAV the reply's own played() does
     for how, path, media in (("busy", "/stream.wav", 288000), ("404", "/missing.wav?once", 48000), ("empty", "/empty.wav?once", 0)):
@@ -411,6 +460,36 @@ async def main(e):
     got = os.path.getsize(play) - before
     check(res.success and 44000 <= got <= 52000, f"MP3 announcement decoded and played: {got} bytes (1 s at 24 kHz = 48000)")
 
+    # FLAC, as Voice Alarms (hass_alarm) streams an alarm: uncompressed frames paced in real time, the length unknown
+    before = os.path.getsize(play); t0 = time.monotonic()
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/alarm.flac", 15, "flac")
+    got = os.path.getsize(play) - before
+    with open(play, "rb") as f: f.seek(before); played = f.read()
+    # the tone as sent, scaled by the volume (the played file is after the Echo's gain): a least-squares fit, past a
+    # possible fade-in, leaves less than 1 % of its energy
+    p = struct.unpack(f"<{len(played) // 2}h", played)[2000:]; t = struct.unpack(f"<{len(played) // 2}h", tone(48000, 2.0)[:len(played)])[2000:]
+    g = sum(a * b for a, b in zip(p, t)) / max(1, sum(b * b for b in t)); rest = sum((a - g * b) ** 2 for a, b in zip(p, t)); energy = sum(a * a for a in p)
+    check(res.success and got == 2 * 96000 and g > 0 and rest < 0.01 * energy and time.monotonic() - t0 >= 1.5,
+          f"FLAC announcement streamed in real time decoded and played as sent: {got} bytes in {time.monotonic() - t0:.1f} s, gain {g:.2f}, rest {rest / max(energy, 1):.4f}")
+    # FLAC with an ID3 tag in front (skipped, not taken for MP3) and a 180 kB SEEKTABLE (passed over as padding: dr_flac
+    # would keep room for every point, and cannot seek on a socket anyway); a STREAMINFO of six channels refused at once
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.flac", 15, "flac")
+    got = os.path.getsize(play) - before
+    check(res.success and got == 2 * 96000, f"FLAC with an ID3 tag and a large seektable played: {got} bytes")
+    check(await until(lambda: "media: FLAC's seek table (180000 bytes) passed over" in e.log(), 2), "its seek table passed over as padding")
+    t0 = time.monotonic()
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/ch6.flac", 15, "flac")
+    check(not res.success and time.monotonic() - t0 < 1.5 and "media: FLAC of 6 channels: not played" in e.log(), f"FLAC of six channels refused at its header ({time.monotonic() - t0:.1f} s)")
+    # a FLAC that ends inside a metadata block: dr_flac opens it all the same, and it counted as played
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/cut.flac", 15, "flac")
+    check(not res.success and os.path.getsize(play) == before and "media: the FLAC ended in its header" in e.log(),
+          f"FLAC cut inside its seek table reported as not played: success={res.success}")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.mp3", 15, "x")
+    got = os.path.getsize(play) - before
+    check(res.success and 44000 <= got <= 52000, f"MP3 with a 40 kB ID3 tag in front played: {got} bytes")
     res = await cli.send_voice_assistant_announcement_await_response("http://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success, "unreachable announcement URL reports failure")
 
@@ -435,6 +514,22 @@ async def main(e):
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{SELF_PORT}/a.wav", 15, "self-signed")
     check(not res.success and os.path.getsize(play) == before, "self-signed certificate refused while checks are on")
+    check('"Check HTTPS certificates" off accepts it; a CA of your own' in e.log(), "... and the log names both ways out")
+    # a CA of the owner's for one address (issue #490, media_ca.c)
+    os.mkdir(os.path.join(state, "own")); own_ca, own_srv, _ = tls_files(os.path.join(state, "own"))
+    local, local_url = https_server(LOCAL_PORT, own_srv), f"https://127.0.0.1:{LOCAL_PORT}/a.wav"
+    async def plays(url):
+        before = os.path.getsize(play); res = await cli.send_voice_assistant_announcement_await_response(url, 15, "own CA")
+        return res.success and os.path.getsize(play) - before == 48000
+    def media_ca(pem): return page.call("POST", "/api/media-ca", f"127.0.0.1\n{LOCAL_PORT}\n".encode() + open(pem, "rb").read())[0] == 200
+    check(not await plays(local_url), "a server the owner's CA signed: refused without that CA")
+    check(media_ca(own_ca) and await plays(local_url) and await plays(f"https://127.0.0.1:{HTTPS_PORT}/a.wav"), "... played with it, and other servers as before")
+    page.set(https_verify="off")
+    check(media_ca(os.path.join(state, "ca.pem")) and not await plays(local_url) and "this address is always checked" in e.log(),
+          "another CA for that address: refused also with checks off, and the log does not say that off would accept it")
+    page.set(https_verify="on")
+    check(page.call("POST", "/api/media-ca", b"remove")[0] == 200, "the CA removed"); local.shutdown()
+    before = os.path.getsize(play)
     page.set(https_verify="off")
     check(conf().get("https_verify") == "off", f"certificate checks off, persisted: {conf().get('https_verify')}")
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{SELF_PORT}/a.wav", 15, "self-signed")

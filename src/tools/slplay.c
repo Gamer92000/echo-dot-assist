@@ -17,16 +17,17 @@
 #include <unistd.h>
 
 #include "board.h"
+#include "monocond.h"
 
 #define NBUF 4
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+MONO_COND(cond)
 static int busy;                                /* buffers with the player */
 
 /* lock held: until busy < limit, 2 s at most (a buffer is 20 ms: the player stopped).  0, or -1 */
 static int wait_busy(int limit)
 {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 2;
+    struct timespec ts = mono_in(2000);
     while (busy >= limit) if (pthread_cond_timedwait(&cond, &lock, &ts) == ETIMEDOUT) { fprintf(stderr, "slplay: the player stopped taking buffers\n"); return -1; }
     return 0;
 }

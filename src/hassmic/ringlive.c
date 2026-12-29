@@ -37,6 +37,7 @@
 #include "json.h"
 #include "statefile.h"
 #include "logread.h"
+#include "monocond.h"
 #include <ctype.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -61,7 +62,7 @@
 #define BACKOFF_MS 5000
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 static atomic_int avail;                /* set once by ringlive_start; read from the protocols' threads */
 static int acs;                         /* binary animations (the Echo Dot 5): frames through ring_live_put; set once */
 static int leds = 12, dirty, enabled, quitting;      /* enabled, quitting: under lock */
@@ -78,6 +79,7 @@ static char marker_path[300];
 static char dark_text[TEXT_MAX];
 static float shown[MAX_LEDS][3], fade_from[MAX_LEDS][3];   /* the last picture as seen, and a fade's start */
 static long long fade_t0; static int fade_ms;
+static int light_moves;                 /* the light flashes or runs an effect: ours in its dark moments too (moves()) */
 static char frame_path[256];
 static float pwm[101];
 static int (*hold_fn)(void), (*level_fn)(void);
@@ -560,6 +562,16 @@ static void base(const struct ring_light *l, int flashing, long long now, int ro
     if (l->effect != RING_E_NONE && *next > 1000 / RINGLIVE_FPS) *next = 1000 / RINGLIVE_FPS;
 }
 
+/* The light flashes or runs an effect that has something to show: it lights again by itself, however dark it is right
+ * now, so the ring stays ours through a blink's dark half (active_locked).  Without that the writer took each one for
+ * the end: the ring handed back, then a second's sleep, a blink's whole period, so it woke in the dark half every time
+ * and Home Assistant's flash and "Blink" stayed dark (2026-12-28).  Black, brightness 0 or a fill of 0 never lights */
+static int moves(const struct ring_light *l, int flashing)
+{
+    if (!(clamp01(l->brightness) * clamp01(l->color_brightness) > 0) || !(l->r > 0 || l->g > 0 || l->b > 0)) return 0;
+    return flashing || (l->on && l->nleds <= 0 && l->effect != RING_E_NONE && l->fill > 0);
+}
+
 /* lock held: what the ring shows now, as seen, per LED of the driver: the light, the LEDs over it, an animation over
  * all, a fade between the last picture and this one; *next: ms until it changes by itself.  1 if the LEDs' states or
  * what plays changed by itself (a timeout, an animation's end) */
@@ -594,6 +606,7 @@ static int picture(long long now, int rot, const struct ring_light *rl, int flas
             drawn = 1;
         }
     }
+    light_moves = !drawn && enabled && moves(rl, flashing);
     if (!drawn) {
         if (enabled) base(rl, flashing, now, rot, m, seen, next);
         for (int j = 0; j < leds; j++) if (led[j].on) {
@@ -614,10 +627,11 @@ static int picture(long long now, int rot, const struct ring_light *rl, int flas
     return ch;
 }
 
-/* lock held: anything of ours to show (the picture just made has light in it, or a fade still goes to dark) */
+/* lock held: anything of ours to show (the picture just made has light in it, a fade still goes to dark, or the light
+ * is between two flashes) */
 static int active_locked(void)
 {
-    if (anim.on || fade_ms > 0) return 1;
+    if (anim.on || fade_ms > 0 || light_moves) return 1;
     for (int h = 0; h < leds; h++) if (shown[h][0] > 0 || shown[h][1] > 0 || shown[h][2] > 0) return 1;
     for (int j = 0; j < leds; j++) if (led[j].on && (led[j].r > 0 || led[j].g > 0 || led[j].b > 0) && led[j].brightness > 0) return 1;
     return 0;
@@ -631,6 +645,7 @@ static void *writer(void *arg)
     char text[TEXT_MAX] = "", seen_back[TEXT_MAX] = "", now_back[TEXT_MAX];
     long long last_write = 0, last_check = 0, resume_at = 0, backoff_until = 0, fight_t0 = 0, whole_at = 0;
     int owned = 0, held = 0, fights = 0, failed = 0, marked = 0;
+    int sure = 0;           /* seen_back is our frame, not one that landed between our write and the look at it */
     for (;;) {
         if (atomic_load(&leftover) == 2) {      /* what the last run of this boot left lit (the marker) */
             atomic_store(&leftover, 0);
@@ -682,10 +697,15 @@ static void *writer(void *arg)
                  * (a fade's last frames truncate to 00 while it still counts as ours: it stayed ours, Dot 2 2026-11-13) */
                 /* acs: the slot hidden meanwhile (a pattern of the Echo's own came and went before we saw it held) or
                  * gone with a ledcontroller started again: shown anew */
-                int need = strcmp(want, text) || !owned || !content || (acs && !ring_live_on());
+                int need = strcmp(want, text) || !owned || !content || (acs && !ring_live_on()), again = 0;
                 if (!need && now - last_check >= CHECK_MS) {        /* ledcontroller wrote over it? */
                     last_check = now;
-                    if (!frame_read(now_back, sizeof now_back) && strcmp(now_back, seen_back)) {
+                    int back = !frame_read(now_back, sizeof now_back);
+                    /* As we left it, but what was read back then may have been ledcontroller's already, taken for ours
+                     * and left there for good (what the driver gives back is not always what it was given, so the two
+                     * cannot be compared): the same frame once more, until it reads the same twice */
+                    if (back && !sure && !strcmp(now_back, seen_back)) { need = again = 1; leds_forget(); }
+                    else if (back && strcmp(now_back, seen_back)) {
                         need = 1; leds_forget();
                         if (now - fight_t0 > FIGHT_MS) { fight_t0 = now; fights = 0; }
                         if (++fights >= FIGHT_N) {
@@ -740,7 +760,9 @@ static void *writer(void *arg)
                         if (failed) fprintf(stderr, "light ring live: %s written again\n", acs ? "the LED manager's slot" : frame_path);
                         failed = 0;
                         snprintf(text, sizeof text, "%s", want);
-                        if (frame_read(seen_back, sizeof seen_back)) seen_back[0] = 0;
+                        if (frame_read(now_back, sizeof now_back)) now_back[0] = 0;
+                        sure = again && !strcmp(now_back, seen_back);
+                        snprintf(seen_back, sizeof seen_back, "%s", now_back);
                         if (content && !owned) LOGT(LOG_LIGHTS, "light ring live: on the ring (level %d)\n", lvl);
                         if (!content) {
                             LOGT(LOG_LIGHTS, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
@@ -766,8 +788,7 @@ static void *writer(void *arg)
         if (!content && !owned) next = 1000;    /* nothing of ours: a change pokes the thread awake anyway */
         pthread_mutex_lock(&lock);
         if (!dirty) {
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += (long)next * 1000000L; ts.tv_sec += ts.tv_nsec / 1000000000L; ts.tv_nsec %= 1000000000L;
+            struct timespec ts = mono_in(next);
             pthread_cond_timedwait(&cv, &lock, &ts);
         }
         dirty = 0;
@@ -970,7 +991,7 @@ void ringlive_shutdown(void)
     if (!avail) return;
     pthread_mutex_lock(&lock);
     quitting = 1; poke();
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+    struct timespec ts = mono_in(1000);
     while (quitting != 2 && !pthread_cond_timedwait(&cv, &lock, &ts)) {}
     pthread_mutex_unlock(&lock);
 }

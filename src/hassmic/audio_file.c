@@ -107,6 +107,7 @@ int play_write(const void *data, size_t len)
 }
 
 void play_close(enum play_end how) { (void)how; if (play) fclose(play); play = NULL; }
+int play_queued_ms(void) { return 0; }        /* play_write returns once it has played */
 
 void play_earcon(const short *pcm, size_t samples, unsigned rate)
 {

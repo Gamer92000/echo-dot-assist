@@ -43,6 +43,32 @@ async def ha_connect():
     return ha, {e.object_id: e for e in ents} | {s.name: s for s in services}, states
 
 
+def media_ca(b):
+    """A CA belongs to one Echo. Preview is read-only, and a bad replacement leaves the previous CA in place."""
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "media test CA")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+          .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(key, hashes.SHA256()))
+    path = "/api/media-ca"
+    data = b"media.example\n8443\n" + ca.public_bytes(serialization.Encoding.PEM)
+    expected = {"host": "media.example", "port": "8443", "sha256": ca.fingerprint(hashes.SHA256()).hex()}
+    def current(): return json.loads(b.call("GET", path)[2])
+    check(req(WEB, "POST", path, data)[0] == 401 and req(WEB, "GET", path)[0] == 401, "media CA needs an approved browser")
+    check(json.loads(b.call("POST", path + "/check", data)[2]) == expected and not current()["host"], "CA preview without saving")
+    check(b.call("POST", path, data)[0] == 200 and current() == expected, "media CA saved, only the address and fingerprint returned")
+    check(b.call("POST", path, data + data)[0] == 400 and current() == expected, "two certificates refused, old CA kept")
+    exported = b.call("GET", "/api/export")[2]
+    check(b"media.example" not in exported and b"BEGIN CERTIFICATE" not in exported, "CA left out of settings export")
+    check(b.call("POST", path, b"remove")[0] == 200 and not current()["host"], "media CA removed")
+
+
 async def main():
     state = tempfile.mkdtemp()
     with open(os.path.join(state, "settings"), "w") as f: f.write("2 -22 1 0 0 1 0 de 2 1 -1 1 0 5 0\n")   # the file before names
@@ -82,15 +108,46 @@ async def main():
         check(b.hello["name"] == "Echo Web" and len(b.hello["pub"]) == 64 and re.fullmatch(r"[0-9a-f]{16}", b.hello.get("start", "")),
               f"hello: {b.hello['name']}, {b.hello['model']}, start {b.hello.get('start')}")
         check(b.hello.get("port") == WEB, f"hello names the page's own port (the other Echos are called on it, not a proxy's): {b.hello.get('port')}")
+        told = lambda o: set(json.loads(rq("GET", "/api/hello", headers={"Origin": o} if o else {})[2]))
+        least = {"name", "node", "pub", "start", "port"}; home = least | {"note", "model", "codename", "members"}
+        got = {o: told(o) for o in ("", f"http://192.168.1.20:{WEB}", f"http://echo-dot.local:{WEB}", f"http://localhost:{WEB}")}
+        check(all(x == home for x in got.values()), f"hello to the login page, a program and another Echo's page: no version: {got}")
+        got = {o: told(o) for o in ("https://example.com", f"http://example.com:{WEB}", f"http://8.8.8.8:{WEB}", "null", "http://192.168.1.20.example.com",
+                                    "http://echo.local.example.com", "http://" + "a" * 82 + ".local.example.com")}
+        check(all(x == least for x in got.values()), f"...and to any other web page: what a login takes, no note, model or members: {got}")
+        got = {p: rq("GET", p, headers={"Origin": "https://example.com"})[:2] for p in ("/", "/app.js")}
+        check(all(st == 200 and not h.get("Access-Control-Allow-Origin") and h.get("Cross-Origin-Resource-Policy") == "same-origin" for st, h in got.values()),
+              f"the page's files, which tell the build, are not another page's to read or run: {got}")
         st, h, _ = rq("OPTIONS", "/api/set", headers={"Origin": "http://192.0.2.1:28931", "Access-Control-Request-Method": "POST",
                                                      "Access-Control-Request-Headers": "x-hm-pub,x-hm-ctr,x-hm-mac"})
         check(st == 204 and h.get("Access-Control-Allow-Origin") == "*" and "X-HM-Mac" in h.get("Access-Control-Allow-Headers", ""),
               "CORS preflight: another Echo's page may call this one (the signature is what counts)")
 
         check(b.call("GET", "/api/state")[0] == 401, "not logged in: no state")
+        # a login asked for by a web site (GHSA-cwx7-fxfw-cr5f): refused before anything waits for the button
+        def ask(key, **hd):
+            st, _, a = rq("POST", "/api/login", f"{key} some page".encode(), {k.replace("_", "-"): v for k, v in hd.items()})
+            return st, json.loads(a)
+        site = "ab" * 32; no = (403, {"login": "refused", "why": "origin"})
+        foreign = [dict(Origin=o) for o in ("https://example.com", f"http://example.com:{WEB}", f"http://8.8.8.8:{WEB}", "null", "http://192.168.1.20.example.com")]
+        foreign += [dict(Origin="https://example.com", Sec_Fetch_Site="cross-site"), dict(Origin="https://a.example.com", Sec_Fetch_Site="same-site"),
+                    dict(Origin="http://example.com", Host="example.com.org"), dict(Origin="http://example.com.org", Host="example.com"),
+                    dict(Origin="http://" + "a" * 120, Host="a" * 120),
+                    dict(Origin="http://example.com", Host=f"example.com:{WEB}"), dict(Origin="http://[2001:db8::1]"), dict(Origin="chrome-extension://abcdefghijklmnopabcdefghijklmnop"), dict(Origin="moz-extension://0a1b2c3d"), dict(Origin="app://name"), dict(Origin="http://lan.example.com"),
+                    dict(Origin="http://echo.lan.example.com"), dict(Sec_Fetch_Site="cross-site"), dict(Sec_Fetch_Site="same-site")]
+        got = [ask(site, **hd) for hd in foreign]
+        check(all(g == no for g in got) and "login waits for the action button" not in open(log).read(), f"a login asked for by a web site: refused, nothing waits: {got}")
         check(b.login() == "waiting" and b.login() == "waiting", "login waits for the button")
+        check(ask(site, Origin="https://example.com") == no and b.login() == "waiting", "...and a web site asking meanwhile does not contest it")
+        own = [dict(Origin=f"http://192.168.1.20:{WEB}"), dict(Origin=f"http://echo-dot.local:{WEB}"), dict(Origin="http://echo.example.com", Host="Echo.example.com:80"),
+               dict(Origin="https://echo.example.com", Host=f"127.0.0.1:{WEB}", Sec_Fetch_Site="same-origin"), dict(Origin="http://[fd00::2]:8080", Host="[fd00::2]"),
+               dict(Origin=f"http://echo.example.com:{WEB}", Host=f"echo.example.com:{WEB}"), dict(Origin=f"http://echo-kitchen:{WEB}"),
+               *(dict(Origin=f"http://echo.{e}:{WEB}") for e in ("lan", "internal", "home.arpa"))]
+        got = [ask(b.pub.hex(), **hd) for hd in own]
+        check(all(g == (200, {"login": "waiting"}) for g in got), f"an Echo's own page asks, also behind a proxy: {got}")
         proc.send_signal(signal.SIGUSR2); await until(lambda: "login approved" in open(log).read())    # the action button
         check(b.login() == "approved" and "login approved" in open(log).read(), "the action button approved it")
+        check(ask(b.pub.hex(), Origin="https://example.com") == (200, {"login": "approved"}), "a key let in before is told so, wherever its page is")
         # the log viewer: signed, the Sendspin pairing token blanked (the page is plain HTTP)
         with open(log + ".1", "w") as f: f.write("== log rotated\nsendspin: pairing token SP:0ABCDEF234567\n")
         st, _, l0 = b.call("GET", "/api/log/0"); st1, _, l1 = b.call("GET", "/api/log/1")
@@ -288,6 +345,8 @@ async def main():
               "adb asked, then that browser's login revoked: the request withdrawn as well")
         proc.send_signal(signal.SIGUSR2); await until(lambda: os.path.exists(adb_req), 1)
         check(not os.path.exists(adb_req), "...and the next press asks root for nothing")
+
+        media_ca(b)
 
         # export / import
         st, h, text = b.call("GET", "/api/export"); text = text.decode()
@@ -719,6 +778,8 @@ async def files():
         proc = run(); wait_port(PORT2, WEB2)
         me = next((c for c in (b.state() or {}).get("clients", []) if c["me"]), None)
         check(me is not None and me["vouched"] is True, f"...so after a restart, in the list again without the button, it counts as let in on a voucher ({me})")
+        st, _, body = b.call("POST", "/api/media-ca", b"nothing.example\n443\nno certificate")
+        check(st == 400 and b"PEM" in body, f"a vouched browser may set the media CA: refused for what it sent alone ({body!r})")
         # A line of web_button that names no browser of the list (a revoke or a push out whose rewrite of the file
         # failed; here the browser taken out of web_clients by hand above, whose line stayed): gone with the start
         # that finds it, so that key back on a voucher is none of the button's after the start after that
