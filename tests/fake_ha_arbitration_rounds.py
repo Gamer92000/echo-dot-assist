@@ -36,7 +36,15 @@ async def main():
     check(json.loads(req(b.web, "POST", "/api/vouch/login", body)[2])["login"] == "refused" and zb.state() is None,
           "a voucher made out for another Echo, or for a nonce handed to another browser: refused")
     n = json.loads(req(b.web, "POST", "/api/vouch/nonce", zb.pub.hex().encode())[2])["nonce"]
-    check(zb.through(z, nonce=n) == "approved" and zb.through(z, nonce=n) == "refused", "a nonce counts once")
+    # anybody may ask for nonces and send vouchers, a web site open at home too: neither may cost the owner's page its own
+    for i in range(40): req(b.web, "POST", "/api/vouch/nonce", (b"%02x" % i) * 32)
+    for i in range(40): req(b.web, "POST", "/api/vouch/login", b"%s %s %s %s x" % (b"ab" * 32, b"cd" * 16, b"ef" * 16, b"made-up words".hex().encode()))
+    lines = [l for l in open(b.log, errors="replace") if "login through" in l]
+    check(len([l for l in lines if "refused" in l]) == 1 and not any("made-up words" in l for l in lines), f"vouchers refused by the dozen: one line, none of their words: {lines}")
+    check(xb.through(x, nonce=n) == "refused", "a nonce is its browser's alone")
+    check(zb.through(z, nonce=n) == "approved" and zb.through(z, nonce=n) == "refused", "a nonce counts once, and 40 others asked for meanwhile take it from nobody")
+    more = [zb.through(z) for _ in range(31)]               # xb's and zb's took two of the 32 places
+    check(more == ["approved"] * 30 + ["refused"] and zb.through(z, nonce=n) == "refused", f"...nor once more after many other logins: a used one keeps its place while it is good: {more}")
 
     # both hear it, the one that heard it better answers, the other stays quiet
     sn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)                 # listens in on the claims

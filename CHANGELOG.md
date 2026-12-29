@@ -9,6 +9,36 @@ What changed for people using the Echo, newest first. Details and measurements a
   The Echo trusts that authority only for media from that host and port. See
   [Home Assistant on HTTPS](docs/wiki/Music-and-volume.md#home-assistant-on-https) for supported certificates (#490).
 
+## 2026-12-28 — Settings page: a web site can no longer simply ask for a login
+
+- **Security: a web site open in a browser on your network could ask an Echo for a login.** The ring showed the usual login,
+  and if somebody then pressed the action button, that site was let into the settings. The Echo now refuses such a request,
+  and the ring stays off. Nobody got in without a press. Reported by dmetelenko (GHSA-cwx7-fxfw-cr5f).
+  One trick is left: a site that makes its own name lead to the Echo's address (DNS rebinding) can still ask. So press
+  only when you asked for a login yourself.
+- **"Log in" on the Echos page tells you to press the other Echo's button only once that Echo waits for it.** Before, a press
+  could have served something else that waited there.
+- **If you ever pressed the button for a login you had not asked for**, open the System page of **every** Echo, not only that
+  one: a browser let in on one Echo can get into the others of its network. Remove every browser but "This browser", then
+  go through all Echos once more, and log your other browsers in again. The names in the list prove nothing: whoever logs
+  in chooses them.
+- **A web site can no longer get in the way of "Log in through" another Echo, or fill the Echo's log.** It could make such a
+  login fail, and write lines of its own words into the log. It got in by neither.
+- **If you open the page through a reverse proxy over plain HTTP**, the proxy must pass the `Host` header on, or a new login
+  is refused. Browsers already logged in stay so. From a page opened under an internet name of your own (also `fritz.box`),
+  you cannot log in to another Echo any more: open that Echo's page at its IP address.
+
+## 2026-12-28 — Echo Dot 4: a guided setup
+
+- **`scripts/setup.sh brownie` now guides you through installing an Echo Dot 4.** It installs gamer-firebreak, shows where
+  to solder, tries the wires without writing anything, runs gamer-firebreak, and takes your settings. You choose whether
+  the newest release goes onto the Dot or a build of your own, and whether you type the Wi-Fi on the PC or give it from
+  your phone. Two people installed theirs with its first version. Installing by hand works as before.
+- **The basic functions have been tried on an Echo Dot 4 and work**, voice included: the wake word, also while it plays
+  music, and the reply.
+- **The setup of the Echo Dot 5 and Dot 4 now tells you to keep a copy of `~/.android/adbkey`**: the Dot takes adb over USB
+  only from the PC that rooted it.
+
 ## 2026-12-28 — The wake word said again keeps the request open
 
 - **With "End of request" heard on the Echo, the wake word said a second time during the pause no longer goes unheard.** Said
@@ -159,6 +189,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   simulation; we have not tried it with a real sensor.
 - **Someone in radio range can no longer make the Echo treat a paired battery device as a mains-powered one.** That
   took a forged request in the device's name, and the device then missed its messages. An independent review found it.
+
+## 2026-12-25 — Echo Dot 5: a guided setup
+
+- **`scripts/setup.sh cannoli` now guides you through installing an Echo Dot 5.** It installs gamer-firebreak, shows
+  where to solder, runs gamer-firebreak, and takes your settings. You choose whether the newest release goes onto the Dot
+  or a build of your own, and whether you type the Wi-Fi on the PC or give it from your phone. It has
+  not run on a real Echo Dot 5 yet: read the model's page first, and tell us how it went. Installing by hand works as
+  before.
 
 ## 2026-12-24 — Echo 4: Zigbee joins that got stuck
 

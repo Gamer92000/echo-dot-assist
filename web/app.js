@@ -783,6 +783,7 @@ function loginRefused(a, kept) {
   const s = kept ? ` This page asks again by itself${t ? ` (about ${t})` : ''}: leave it open.` : t ? ` Try again in ${t}.` : ' Try again.';
   if (a && a.why === 'contested') return 'Not approved: another browser asked to log in at the same time, so the Echo lets neither in and the button does nothing for a login just now. Do not press. If the other one is not yours, somebody else on your network is asking.' + s;
   if (a && a.why === 'busy') return 'Not asked yet: something else waits for the action button of this Echo, or did a moment ago. Do not press for this login.' + s;
+  if (a && a.why === 'origin') return 'Not asked: the Echo takes a login only from its own page or another Echo\'s, and cannot tell that this page is one. Open the Echo\'s page at its IP address, http://<echo-ip>:28931, and log in there.';
   if (a && a.why === 'rate') return 'Not asked: too many requests to log in came to this Echo.' + s;
   return 'Not approved: the button was not pressed within a minute. Try again.';
 }
@@ -2667,7 +2668,7 @@ function drawDevices() {
     else if (r && r.member && r.mode === 'kiosk') meta.push(h('span', { class: 'badge', title: 'It settles wake words the Kiosk Satellite way' }, 'Kiosk Satellite mode'));
     if (r && r.member && r.muted) meta.push(h('span', { class: 'badge', title: 'It answers no wake word, so the other Echos do not wait for it' }, 'Muted'));
     const login = d.echo && d.logged && !d.error ? h('div', { class: 'echo-acts' }, idButton(d.echo, name))
-      : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in') : null;
+      : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking === 'press' ? 'Press its button…' : d.asking ? 'Asking…' : 'Log in') : null;
     devBox.append(h('div', { class: 'echo' }, h('span', { class: 'mini-puck' + (r && r.member ? ' on' : '') }),
       h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, name), noteOf(d) ? h('div', { class: 'echo-note' }, noteOf(d)) : null, h('div', { class: 'echo-addr' }, shortAddr(base))),
         h('div', { class: 'echo-meta' }, meta), login, dropButton(r, r ? peerLabel(r.node) : name, d.echo && d.echo.hello)),
@@ -2711,13 +2712,14 @@ const idButton = (e, name) => h('button', { class: 'small', 'data-k': 'id ' + e.
 
 async function loginOther(d) {
   d.asking = true; renderDevices();
-  toast(act(`Press the action button on ${d.echo.hello.name}`, d.echo.hello));
   try {
     for (let i = 0; i < 70; i++) {
       let s;
       try { s = await d.echo.login(); } catch (e) { break; }
       if (s === 'approved') { d.asking = false; await refreshDevices(); toast(`Logged in to ${d.echo.hello.name}`); return; }
       if (s === 'refused') { toast(`${d.echo.hello.name}: ${loginRefused(d.echo.asked)}`); return; }
+      // 'waiting', the Echo's word that the press is this login's: before it the button may be another wait's
+      if (d.asking !== 'press') { d.asking = 'press'; renderDevices(); toast(act(`Press the action button on ${d.echo.hello.name}`, d.echo.hello)); }
       await new Promise((r) => setTimeout(r, 1000));
     }
     toast(`${d.echo.hello.name}: not approved`);
@@ -2822,12 +2824,12 @@ function drawSync() {
   const diff = names.filter((n) => hmmatrix.distinct(n, cols, mxVal) > 1);
   const grouped = grouping(cols.length);
   const sig = JSON.stringify([cols.map((c) => [c.key, c.name, c.sub, [...c.values]]), mx.only, grouped, mx.q, mx.busy, mx.notes, [...mx.locked], [...mx.plan].map(([n, p]) => [n, p.from, [...p.skip]]),
-    wait.map((d) => [d.echo.base, !!d.asking]), bad.map((d) => [d.ip, d.error]), known.map((d) => !!d.state)]);
+    wait.map((d) => [d.echo.base, d.asking || false]), bad.map((d) => [d.ip, d.error]), known.map((d) => !!d.state)]);
   markCompare(cols.length > 1 ? diff.length : 0);
   if (sig === mx.sig) return;
   mx.sig = sig;
   const missing = [...wait.map((d) => h('div', { class: 'mx-out' }, h('span', { class: 'mini-puck' }), h('span', { class: 'grow' }, h('b', {}, d.echo.hello.name), ' is not logged in here'),
-      h('button', { class: 'small primary', 'data-k': 'log ' + d.echo.base, disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in'))),
+      h('button', { class: 'small primary', 'data-k': 'log ' + d.echo.base, disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking === 'press' ? 'Press its button…' : d.asking ? 'Asking…' : 'Log in'))),
     ...bad.map((d) => h('div', { class: 'mx-out' }, h('span', { class: 'mini-puck' }), h('span', { class: 'grow' }, h('b', {}, d.ip), ': ', d.error, d.hint ? `. ${d.hint}` : '')))];
   const notes = mx.notes.length ? [callout('warn', mx.notes.map((t) => h('p', {}, t)), h('button', { class: 'link', onclick: () => { mx.notes = []; renderSync(); } }, 'Dismiss'))] : [];
   const tools = syncBox.querySelector('.mx-tools');
