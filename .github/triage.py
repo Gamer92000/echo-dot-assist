@@ -38,6 +38,7 @@ MODELS = {                     # codename: name, as devices/<codename>/board.c d
     'biscuit': 'Echo Dot 2', 'radar': 'Echo 2', 'donut': 'Echo Dot 3', 'cupcake': 'Echo Input',
     'checkers': 'Echo Show 5', 'crown': 'Echo Show 8', 'cronos': 'Echo Show 5 2nd gen',
     'athena': 'Echo Show 8 2nd gen', 'laser': 'Echo 4', 'cannoli': 'Echo Dot 5', 'brownie': 'Echo Dot 4',
+    'cheesecake': 'Echo Dot 5 with clock',
 }
 AREAS = {
     'voice': 'The voice pipeline: requests, their end, replies, noise reduction',

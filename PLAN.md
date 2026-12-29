@@ -4540,7 +4540,7 @@ Run in this order. Each step says what it proves.
       first, 2026-12-06 in its own micRaw, flattened above 50 and put even steps' 90 at mixer 50, 20 dB down, issue
       #388).
       Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, cheesecake.
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -8155,7 +8155,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie, laser); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, cheesecake, brownie, laser); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
@@ -8258,6 +8258,56 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [ ] **On a Dot.**  The wake word from across a room and over loud music, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), Bluetooth audio, the recovery's download.
+
+## Cheesecake port — 2026-12-07
+
+See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli's platform, storage and boot chain
+(`INSTALL=cannoli-ubi`, the layer) on Fire OS 8888, with a display of 107 dots on three LED driver chips.
+
+- [x] **On a clock Dot** (2026-12-07): voice, Home Assistant, the settings page, push updates, adb over Wi-Fi, the
+      display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
+- [ ] **The released layer** (`hassmic-cheesecake-overlay.zip`) put on a clock Dot by `firebreak unlock --device cheesecake
+      --overlay`.
+- [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
+      module loaded on the Echo.
+- [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and
+      AW21036 as stock's `led_display_config.json` does, display.c takes the one that is there, main.sh `display_frame`
+      gives its files.  The device trees' `frame-channel-map` of frame_0..2 is the same for all three, so one map does.
+      The level goes by stock's table (133 steps per driver and cover colour: frame value, brightness, global), where
+      display.c wrote 255 into the frame, a linear brightness and no global value before: at the top a Glacier
+      AW21036 now gets 175 of 255 a dot, stock's most.  Auto kept the light it had (15 % in the dark = level 61) until stock's curve, below.
+      Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
+      again, displayd stopped only once hassmic has the files.  `make unit-display`.
+- [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
+      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; stock's look (below); on the AW21036 whether the look every 5 s for another's writing ever finds one while displayd is
+      down ("something else wrote it" in the log once after the start is
+      displayd's own; "still written over" is not).
+- [x] **Another owner's clock Dots on this version** (2026-12-26, PR #322; which LED driver was not said): the time zone
+      found by itself, timers under and over an hour, the ringing, `clock_show` with text and every icon.  A photo of the
+      board: the nine pads as cannoli's, traced as `docs/img/src/cheesecake-pads.typ`.  A wrong time showed
+      after a restart until the Echo was further up: now dashes until `clock_synced()` and a zone
+      is set (30 s at most).  The Dots' init.puffin.rc empties persist.sys.timezone at every boot: `clock_zone_restore` hands
+      root the last one at the start, on every model.  Not tried on an Echo.
+- [x] **Auto brightness was much too bright in the dark** (same report; about 30 % asked for): the curve was the port
+      author's guess.  Now stock's, over a floor of the owner's (`clock_darkest`, 30; the look not tried on an Echo), from `displayd` (BrightnessManager, 0x3cf00 and 0x3d5c8): step =
+      ln(lux / 5) / (0.053 - 0.0002 x slider), cut to 0..132, the slider 50 until set (0.043); lux from the same HAL,
+      through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against the guess: 5 lux and less 0 / 79 (61 at
+      0 lux), 10 lux 12 / 84, 50 lux 40 / 92, 100 lux 52 / 95, 300 lux 72 / 100; all of it from about 1500 lux.  With
+      auto off the slider is the step itself, x 1.32.
+- [x] **That version on the same owner's clock Dot** (AW21036, cover colour 2, 2026-12-26): dashes 45 s after plugging in, the
+      right time at 65 s; 30 % a good darkest level; less bright than before in a bright room, fine to that owner.  The case's screws
+      are T6, not cannoli's T8.
+- [x] **The time and timers as stock draws them** (2026-12-27; the owner above saw the other font; from `displayd` and
+      its files, not tried on an Echo): the font is `/system/etc/LEDSegmentConfig.json`, digits four dots wide (the "1" three); the colon in
+      the middle column, digits outward from it a column apart; the hour's 0 only in the 24-hour clock.  Timers: a countdown is
+      scheduled for the last 3599999 ms (0x254d6), drawn as minutes and seconds with two digits each (0x27554); no hours
+      anywhere, so `1h23` is gone.  The dot of LED 105 (`TimerIndicator`) is lit while a timer is counted, 106 is the alarms'.  Both were
+      the port's PM and AM: gone, stock has none.  Ringing: `00:00` as an animation without an end (0x27984, times at
+      0x117ee8): 416 ms lit, 617 fading out, 83 dark, 333 fading in, the fades linear in steps of 33 ms (`blendLocked`,
+      0x3fa20); on the digits' group alone (DisplayConfig.json), the timer's dot stays lit, a ringing timer counts until
+      its DeleteAlert.  `clock_show` text in the same font where it fits, else the
+      narrow one (`21.5°C`: 24 columns of 21).
+- [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 

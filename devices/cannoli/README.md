@@ -123,6 +123,10 @@ large gold screw holes, its centre pad and the one right of it cross-hatched —
 | D− | straight below GND | white |
 | D+ | corner pad left of D− | green |
 
+**Tape over the pad right of the centre before you solder.** On the Echo Dot 5 with clock, whose pads are laid out the
+same, that pad carries 12 V. Nobody has measured it on this model, so treat it as if it did, and solder with the Dot's
+power cable out.
+
 Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto the Dot's
 metal shield instead.
 
