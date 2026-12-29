@@ -9,7 +9,7 @@
 int https_open(const char *url);
 
 /* Check the server's certificate against the system's CAs and its name (setting "https_verify", on by default); 0
- * accepts any certificate (self-signed, or not naming the address Home Assistant gives out).  -1 reads */
+ * accepts any certificate except on a transfer using a local media CA.  -1 reads */
 int https_verify(int set);
 
 /* Seconds a media fetch waits for data, plain (SO_RCVTIMEO) or HTTPS, before it gives up: TTS may still be rendering.

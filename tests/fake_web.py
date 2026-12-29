@@ -43,6 +43,32 @@ async def ha_connect():
     return ha, {e.object_id: e for e in ents} | {s.name: s for s in services}, states
 
 
+def media_ca(b):
+    """A CA belongs to one Echo. Preview is read-only, and a bad replacement leaves the previous CA in place."""
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "media test CA")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+          .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(key, hashes.SHA256()))
+    path = "/api/media-ca"
+    data = b"media.example\n8443\n" + ca.public_bytes(serialization.Encoding.PEM)
+    expected = {"host": "media.example", "port": "8443", "sha256": ca.fingerprint(hashes.SHA256()).hex()}
+    def current(): return json.loads(b.call("GET", path)[2])
+    check(req(WEB, "POST", path, data)[0] == 401 and req(WEB, "GET", path)[0] == 401, "media CA needs an approved browser")
+    check(json.loads(b.call("POST", path + "/check", data)[2]) == expected and not current()["host"], "CA preview without saving")
+    check(b.call("POST", path, data)[0] == 200 and current() == expected, "media CA saved, only the address and fingerprint returned")
+    check(b.call("POST", path, data + data)[0] == 400 and current() == expected, "two certificates refused, old CA kept")
+    exported = b.call("GET", "/api/export")[2]
+    check(b"media.example" not in exported and b"BEGIN CERTIFICATE" not in exported, "CA left out of settings export")
+    check(b.call("POST", path, b"remove")[0] == 200 and not current()["host"], "media CA removed")
+
+
 async def main():
     state = tempfile.mkdtemp()
     with open(os.path.join(state, "settings"), "w") as f: f.write("2 -22 1 0 0 1 0 de 2 1 -1 1 0 5 0\n")   # the file before names
@@ -319,6 +345,8 @@ async def main():
               "adb asked, then that browser's login revoked: the request withdrawn as well")
         proc.send_signal(signal.SIGUSR2); await until(lambda: os.path.exists(adb_req), 1)
         check(not os.path.exists(adb_req), "...and the next press asks root for nothing")
+
+        media_ca(b)
 
         # export / import
         st, h, text = b.call("GET", "/api/export"); text = text.decode()
@@ -750,6 +778,8 @@ async def files():
         proc = run(); wait_port(PORT2, WEB2)
         me = next((c for c in (b.state() or {}).get("clients", []) if c["me"]), None)
         check(me is not None and me["vouched"] is True, f"...so after a restart, in the list again without the button, it counts as let in on a voucher ({me})")
+        st, _, body = b.call("POST", "/api/media-ca", b"nothing.example\n443\nno certificate")
+        check(st == 400 and b"PEM" in body, f"a vouched browser may set the media CA: refused for what it sent alone ({body!r})")
         # A line of web_button that names no browser of the list (a revoke or a push out whose rewrite of the file
         # failed; here the browser taken out of web_clients by hand above, whose line stayed): gone with the start
         # that finds it, so that key back on a voucher is none of the button's after the start after that

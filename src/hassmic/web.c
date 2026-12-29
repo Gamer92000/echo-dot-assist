@@ -94,6 +94,8 @@
 #include "radio.h"
 #include "ws.h"
 #include "statefile.h"
+#include "media_ca.h"
+#include "tls.h"
 #include "../third_party/monocypher.h"
 #include <ctype.h>
 #include "mass.h"
@@ -4272,6 +4274,18 @@ static void handle(struct conn *c)
     else if (!strcmp(r.method, "GET") && !strcmp(r.path, "/api/state")) {
         if (!signed_ok(&r, 0) || unhex(pub, r.pub, 32)) respond_json(fd, 401, "{\"error\":\"not logged in\"}");
         else state_json(fd, &r, pub);
+    }
+    else if ((!strcmp(r.path, "/api/media-ca") && (!strcmp(r.method, "GET") || !strcmp(r.method, "POST"))) ||
+             (!strcmp(r.path, "/api/media-ca/check") && !strcmp(r.method, "POST"))) {
+        int post = !strcmp(r.method, "POST"), save = post && !strcmp(r.path, "/api/media-ca");
+        if (!signed_ok(&r, save)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); free(r.body); return; }
+        /* Any approved browser, a vouched one too: "https_verify" off, which any of them can set, trusts more */
+        struct media_ca ca; char o[512];
+        const char *why = post ? media_ca_set(&ca, r.body, r.blen, save) : media_ca_load(&ca);
+        if (why) snprintf(o, sizeof o, "{\"error\":\"%s\"}", why);
+        else snprintf(o, sizeof o, "{\"host\":\"%s\",\"port\":\"%s\",\"sha256\":\"%s\"}", ca.host, ca.port, ca.fingerprint);
+        tls_ca_free(ca.crt);
+        respond_sjson(fd, &r, why ? 400 : 200, o);
     }
     else if (!strcmp(r.method, "GET") && !strcmp(r.path, "/api/export")) {
         char t[4096], head[200]; size_t n;

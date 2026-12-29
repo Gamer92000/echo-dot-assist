@@ -286,7 +286,7 @@ const HELP = {
   bluetooth_announcements: { help: 'Says "Connected to …" and "Disconnected from …" when a phone connects or leaves, in your voice assistant\'s voice, after the chime. Only the words: the chimes are sounds of their own ("Bluetooth connected" and "Bluetooth disconnected" under Sounds), so switching this off keeps them, and they can be off with the words on. Home Assistant speaks the words, and only once "Allow the device to perform Home Assistant actions" is ticked in this Echo\'s ESPHome options (Settings → Devices & services → ESPHome → the Echo → Configure); without it there is the chime only.' },
   bluetooth_announcement_language: { help: 'The language of those sentences. Home Assistant does not tell the Echo which language your voice assistant speaks, so pick the one that matches its voice.' },
   sendspin_unpaired: { help: 'Lets any Music Assistant server on the network play here without pairing. Off: only a server given this Echo\'s "Sendspin pairing token" (a diagnostic entity in Home Assistant) may play.' },
-  https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Plain http:// addresses are not affected.' },
+  https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Media from the address set under Home Assistant media is always checked against its own CA. Plain http:// addresses are not affected.' },
   log_words: { help: "Whether the log keeps what was said to the Echo and what it answered, and the other words and names people give (timers, Wi-Fi networks, Bluetooth devices, light ring designs, the addresses of what it plays). Off (the default): such a line says only how long the text was, \"transcript: (23 characters, not logged)\", so you can still see when the Echo was spoken to, but not what was said. The log stays on the Echo for days, across restarts. On: written whole, which helps when a request is understood wrong. Lines with the same words that a part's detail adds (below) follow this switch as well. In the settings file: a choice for the household." },
   log_requests: { help: "Every step of a request: the wake word's level and score, where the request starts, the microphone's gain, whisper detection, the end of the request, sounds played, the states the Echo goes through, stop and barge-in. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
   log_arbitration: { help: "How Echos decide which one answers (every round, claim and score), the network of Echos, Drop In's signalling and call audio (a plugin's call: under Plugins), ducking for other Echos. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
@@ -1636,6 +1636,7 @@ const FINDABLE = [
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
   ['Debug access', 'system', 'debug', 'adb root shell'],
+  ['Home Assistant media CA', 'system', 'media-ca', 'https tls certificate authority ca local root self-signed pem import'],
   ['Where software comes from', 'system', 'sources', 'sources update server forgejo gitea github mirror fork plugin index url signing key signature check'],
   ['Note', 'system', 'note', 'description location room label where which echo'],
   ['Restart', 'system', 'restart', 'reboot'],
@@ -4106,6 +4107,64 @@ function addressDialog() {
   }
 }
 
+function mediaCaRow() {
+  const file = h('input', { type: 'file', accept: '.pem,.crt', class: 'hidden' });
+  const status = h('p', { class: 'help', style: 'overflow-wrap:anywhere' }, 'Reading…');
+  const pick = h('button', { disabled: true, onclick: () => file.click() }, 'Import…');
+  const remove = h('button', { disabled: true, class: 'danger' }, 'Remove…');
+  const path = '/api/media-ca';
+  let origin = '';
+  function show(ca) {
+    const host = ca.host.includes(':') ? `[${ca.host}]` : ca.host;
+    origin = host ? `https://${host}:${ca.port}` : '';
+    status.textContent = origin ? `${origin} · SHA-256: ${ca.sha256}` : 'Using the system authorities.';
+    pick.textContent = origin ? 'Replace…' : 'Import…';
+    remove.disabled = !origin;
+  }
+  async function change(action) {
+    const disabled = remove.disabled;
+    pick.disabled = remove.disabled = true;
+    try {
+      const body = await action();
+      if (body) { show((await echo.call('POST', path, body)).json()); return; }
+    } catch (e) { toast(errText(e)); }
+    finally { pick.disabled = false; file.value = ''; }
+    remove.disabled = disabled;
+  }
+  file.onchange = () => change(async () => {
+    const f = file.files[0]; if (!f) return;
+    if (f.size > 16384) throw new Error('Choose a single PEM file under 16 KiB.');
+    // The page is plain HTTP: a private key never leaves the browser, not even for the preview. Of the rest only the
+    // certificate is sent, without the text that openssl and easy-rsa put before it.
+    const text = await f.text(), begins = text.match(/-----BEGIN [^-]*-----/g) || [];
+    if (begins.some((b) => /PRIVATE KEY/.test(b))) throw new Error('This file has a private key in it. Choose the CA\'s public certificate alone.');
+    if (begins.filter((b) => /CERTIFICATE/.test(b)).length > 1) throw new Error('This file has more than one certificate in it. Choose the CA\'s alone.');
+    const pem = (text.match(/-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END CERTIFICATE-----/) || [])[0];
+    if (!pem) throw new Error('Choose a CA certificate in PEM format (it begins with -----BEGIN CERTIFICATE-----).');
+    const address = await ask({ title: 'Home Assistant media', input: { label: 'HTTPS address including the port', value: origin || 'https://', max: 270 },
+      check: (v) => {
+        try { if (/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d+)?\/?$/i.test(v) && new URL(v).port !== '0') return null; } catch (e) { /* invalid URL */ }
+        return 'Enter the HTTPS address without a path, user or password.';
+      } });
+    if (!address) return;
+    const u = new URL(address);
+    const body = `${u.hostname.replace(/^\[|\]$/g, '')}\n${u.port || '443'}\n${pem}\n`;
+    if (enc.encode(body).length > 16384) throw new Error('The address and certificate together exceed 16 KiB.');
+    const ca = (await echo.call('POST', path + '/check', body)).json();
+    return await ask({ title: `Trust this CA for ${u.origin}?`, ok: 'Trust for media',
+      body: ['Check this SHA-256 fingerprint against the one from your CA. This replaces any previous media CA.',
+        h('code', { style: 'overflow-wrap:anywhere' }, ca.sha256)] }) ? body : null;
+  });
+  remove.onclick = () => change(async () => await ask({ title: 'Remove the local CA?', danger: true, ok: 'Remove',
+    body: 'New media requests will use the usual HTTPS settings again.' }) ? 'remove' : null);
+  echo.call('GET', path).then((r) => show(r.json())).catch((e) => {
+    status.textContent = errText(e); remove.disabled = false;
+  }).finally(() => { pick.disabled = false; });
+  return infoRow('Home Assistant media CA', 'One HTTPS address for replies, announcements and playback',
+    'For a Home Assistant whose certificate your own authority (CA) signed. The Echo always checks this address against the imported authority. Keep Check HTTPS certificates on for other servers. This CA stays on this Echo and is left out of settings exports.',
+    [pick, remove, file], h('div', { class: 'row-x' }, status));
+}
+
 function buildSystem(el, list) {
   timePaints.length = 0;
   const file = h('input', { type: 'file', accept: '.conf,.txt,text/plain', class: 'hidden' });
@@ -4128,6 +4187,7 @@ function buildSystem(el, list) {
       state.wifi !== undefined ? named('address', addressRow()) : null,
       list.filter((s) => s.group === 'System' && (!s.name.startsWith('kiosk_') || state.kiosk_app) && s.name !== 'internet_time').map(settingRow)),
     titled('Time', named('clock', clockRow()), list.filter((s) => s.name === 'internet_time').map(settingRow), named('time-server', timeServerRow())),
+    titled('Home Assistant media', named('media-ca', mediaCaRow())),
     titled('Where software comes from', named('sources', sourcesBox)),
     titled('When something is wrong', named('log', logRow()),
       named('debug', infoRow('Debug access', 'A root shell over Wi-Fi for 30 minutes', act('Opens adb over Wi-Fi for 30 minutes: a root shell on this Echo for anyone on your network while it is open. Only for troubleshooting. Opening needs a press of the action button, even from an approved browser.'), adbBox)),

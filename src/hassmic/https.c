@@ -11,11 +11,13 @@
  *
  * The certificate is checked by default (system CAs, and the name).  With HTTPS on, Home Assistant hands out no URL by
  * IP address (get_url: allow_ip false), so a public certificate passes as long as the Echo reaches that name; a
- * self-signed one does not: setting "https_verify" off accepts any certificate (the page says what that costs).
+ * self-signed one does not. A configured media origin always uses its own CA, even with "https_verify" off.
  */
 #include "logread.h"
 #include "https.h"
 #include "http.h"
+#include "media_ca.h"
+#include "tls.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -89,7 +91,12 @@ static void *run(void *arg)
      * rendering); no limit on the whole: play_media may be a long file */
     struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .redirects = 5, .verify = https_verify(-1),
                       .connect_s = 10, .low_s = media_wait_s(), .low_bytes = 1, .head = on_head, .data = on_data, .arg = x };
-    int rc = http_run(&r, err, sizeof err);
+    struct media_ca ca;
+    const char *why = media_ca_load(&ca);
+    int rc = HTTP_FAILED;
+    if (why) snprintf(err, sizeof err, "%s", why);
+    else { r.media_ca = &ca; rc = http_run(&r, err, sizeof err); }
+    tls_ca_free(ca.crt);
     pthread_mutex_lock(&x->m); int began = x->state == 1; pthread_mutex_unlock(&x->m);
     if (x->code)                                    /* (an address with its token: logread.h) */
         log_private("media: %.900s: HTTP %d", x->url, x->code);     /* (cut: the log's line holds 1900 bytes, the
@@ -106,7 +113,8 @@ static void *run(void *arg)
         }
         h[n] = 0;
         log_private("media: %.900s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
-                http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
+                !http_cert_refused(err) ? "" : r.media_local ? " (this address is always checked: \"Home Assistant media\" on the settings page)"
+                : " (the settings page's \"Check HTTPS certificates\" off accepts it; a CA of your own: \"Home Assistant media\" there)");
     }
     set_state(x, -1);
     if (rc == HTTP_OK) {                 /* take https_open's byte only after the whole body went through */

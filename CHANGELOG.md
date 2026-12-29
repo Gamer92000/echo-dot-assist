@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — A local certificate authority for Home Assistant media
+
+- **Keep HTTPS checks on when you run your own certificate authority.** Under **System › Home Assistant media**,
+  import its public certificate and give the HTTPS address Home Assistant uses for replies and announcements.
+  The Echo trusts that authority only for media from that host and port. See
+  [Home Assistant on HTTPS](docs/wiki/Music-and-volume.md#home-assistant-on-https) for supported certificates (#490).
+
 ## 2026-12-28 — Settings page: a web site can no longer simply ask for a login
 
 - **Security: a web site open in a browser on your network could ask an Echo for a login.** The ring showed the usual login,

@@ -3898,6 +3898,17 @@ Run in this order. Each step says what it proves.
       3 s, 3 MB POSTed to a server that reads late).
       Open: on an Echo, Amazon's login and download (davs.c) with the new client, an online update, a real HA on
       "Modern".
+- [~] Local CA for Home Assistant media (#490). `media_ca.c` keeps one host, port and public CA in `state/media_ca`,
+      outside settings exports. Any approved browser previews the fingerprint and saves or removes it (it can
+      switch the check off altogether too). An import refuses a CA that is expired,
+      too weak or has Name Constraints. `https.c` borrows one snapshot per transfer; `http.c` drops the CA on a
+      change of origin and refuses a downgrade. No change to system trust or to mbedTLS's handling of critical extensions.
+      PC: `unit-http` with separate local and system roots and two TLS versions, `fake_web.py` for the signed API,
+      `fake_ha_esphome.py` for announcements.
+      Open: run the import and playback on an Echo. The fixed local build in #490 predates the settings page change.
+      Open: CAs with Name Constraints (the one in #490) are refused until mbedTLS enforces them:
+      https://github.com/Mbed-TLS/mbedtls/pull/11027, not merged and not for 3.6 (2026-12-29). Then drop the refusal
+      in `tls.c` (`ca_ext`, `tls_ca_parse`) and its words in the wiki.
 - [x] Frozen at the first wake word after 18.6 h (2026-10-13, GitHub issue #31; Echo Dot 3 on 2026.10.12.210015, up
       ~24 h): wake word, wake sound, listening ring, then nothing; buttons dead (action logged, not acted on), no
       pipeline timeout, power cycle needed. HA ran a whole pipeline meanwhile. The log's last hassmic lines: `whisper:
