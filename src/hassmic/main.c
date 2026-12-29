@@ -1904,6 +1904,29 @@ static void quiet_cancel(void)
     quiet_abort = 1;
 }
 
+/* Lock held, -D: whether the last core_tts_begin's reply has its Q_STOP, and whether tts_cut put it there and not the
+ * client's audio-stop */
+static int reply_ended, reply_ended_here;
+/* Lock held, -D: the Q_STOPs the playback thread has yet to take, and how many of them a cut still covers */
+static int stops_queued, cut_stops;
+
+/* Lock held.  A "stop" or the button cuts the reply: the playback thread drops it up to its audio-stop (Q_STOP), which
+ * ends the run.  With -D that may never come: a realtime client keeps one stream open for the whole conversation, for
+ * audio-stop would end it, and nothing told it that the Echo cut the reply.  So it went on sending, and every later
+ * reply was dropped too, up to that audio-stop.  Now the reply ends here: played tells the client, and its own
+ * audio-stop for that reply, if one still comes (crossing the played), ends nothing any more: the button's next run may
+ * have begun.
+ * A client that sends ahead may have ended one reply and begun the next while the first still plays: the cut is for all
+ * of it, up to the last Q_STOP queued (cut_stops).  By the first one alone, the next reply played over the button's run,
+ * and its own Q_STOP ended that run.  None of these is a stop that wake_cut waits for: the last one ends the run */
+static void tts_cut(void)
+{
+    atomic_store(&flush_playback, 1);
+    if (!core_duplex) return;
+    if (!reply_ended) { core_tts_end(); reply_ended_here = 1; }
+    cut_stops = stops_queued; wake_cut = 0;
+}
+
 /* Lock held.  The wake word just heard has had its "stop".  4 s: the engine reports "stop" only in the ~2 s after the
  * wake word, and a round adds at most 1 s */
 static int stop_heard(void) { return heard_ms && stop_ms >= heard_ms && stop_ms - heard_ms < 4000; }
@@ -1982,7 +2005,7 @@ static void trigger(int touch, uint64_t from)
          * cut as stop_word would have cut it, and no run follows */
         LOGT(LOG_REQUESTS, "stop: came during the round, reply cut\n");
         barge_in = 0;
-        atomic_store(&flush_playback, 1);
+        tts_cut();
     } else if (state == SPEAKING && core_duplex && !touch) {
         /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
          * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
@@ -1993,7 +2016,7 @@ static void trigger(int touch, uint64_t from)
         LOGT(LOG_REQUESTS, "barge-in\n");
         wake_cut_ms = mono_ms();
         barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
-        atomic_store(&flush_playback, 1);   /* playback thread drops TTS up to audio-stop, then we restart */
+        tts_cut();                          /* playback thread drops TTS up to audio-stop, then we restart */
     }
     wake_ring_clear();                              /* a trigger may have stopped or cancelled instead of listening */
     pthread_mutex_unlock(&core_lock);
@@ -2083,7 +2106,7 @@ static void stop_word(const unsigned *gen)
         LOGT(LOG_REQUESTS, "stop: reply cut\n");
         barge_in = 0;
         wake_sound_drop();
-        atomic_store(&flush_playback, 1);
+        tts_cut();
     } else if ((state == LISTENING || own) && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         LOGT(LOG_REQUESTS, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */
@@ -3192,6 +3215,12 @@ static void *playback_thread(void *arg)
             if (open) { play_close(PLAY_OUT); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
+            if (core_duplex) stops_queued--;
+            if (cut_stops && --cut_stops) {         /* cut with another reply behind it (tts_cut): that one goes too */
+                if (proto->played) proto->played();
+                pthread_mutex_unlock(&core_lock);
+                break;
+            }
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
             if (proto->played) proto->played();      /* also without a client: modules reset their state here */
             if (wake_cut) wake_cut = 0;              /* cut for Home Assistant's wake word: its run is the request (core_remote_wake) */
@@ -3211,13 +3240,24 @@ void core_tts_begin(unsigned rate, unsigned channels, int media)
      * listening(0) for the reply, as -w remote has it, not tried */
     if (!wake_wait && !core_duplex) { atomic_store(&streaming, 0); mic_stopped(); }
     if (state != SPEAKING) speak_media = media;
+    /* -D: no Q_STOP is on its way that a wake word in the reply before (core_remote_wake) could wait for: its client goes
+     * from one reply to the next by audio-start.  Left set, wake_cut kept this reply's Q_STOP from ending the run */
+    if (core_duplex && !stops_queued) wake_cut = 0;
+    reply_ended = reply_ended_here = 0;
     core_set_state(SPEAKING);
     q_push(Q_START, media, rate, channels, NULL, 0);
     wake_listen();
 }
 
 void core_tts_data(const void *pcm, size_t len) { if (!atomic_load(&flush_playback)) q_push(Q_DATA, 0, 0, 0, pcm, len); }
-void core_tts_end(void) { q_push(Q_STOP, 0, 0, 0, NULL, 0); }
+void core_tts_end(void)
+{
+    if (core_duplex) {
+        if (reply_ended_here) { reply_ended_here = 0; return; }
+        reply_ended = 1; stops_queued++;
+    }
+    q_push(Q_STOP, 0, 0, 0, NULL, 0);
+}
 /* lock held.  cancel() let go of a fetch after its audio began: no Q_STOP of its own follows (one would end the run
  * that cancelled it, or close the next reply), so none is left to swallow for the wake word's cut either */
 void core_tts_abandoned(void) { wake_cut = 0; }

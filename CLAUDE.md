@@ -128,7 +128,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # a reply, a wake word then left to the client, the button still cuts it,
                                              # the talker as loud after a reply as before, a reply's trace
                                              # not turned up, also with the stream behind the ring
-                                             # (HASSMIC_FAKE_TX_LAG=<ms>), -D under ESPHome ignored
+                                             # (HASSMIC_FAKE_TX_LAG=<ms>), the client told of the button and of
+                                             # a "stop", its next reply heard, -D under ESPHome ignored
 .venv/bin/python tests/fake_ma_sendspin.py [--legacy|--v14]  # Sendspin, as Music Assistant 2.10.8 (aiosendspin 10.2.1,
                                              # Sendspin 1.0; --legacy: 9.1.1 of MA <= 2.10.6, build/aiosendspin-9.1.1
                                              # from --setup; --v14: 14.0.0 of MA 2.11, build/aiosendspin-14.0.0, with

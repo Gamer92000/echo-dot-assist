@@ -169,6 +169,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   down, and it stayed down until the conversation was over. Now the gain stands still only while a reply is heard and
   0.3 seconds after it. Without `-D` nothing changes.
 
+## 2026-12-26 — "Stop" no longer silences a realtime agent for good
+
+- **With `-D`, "stop" after the wake word and the action button end the reply for the agent too.** They cut the reply on
+  the Echo, but a realtime agent keeps one audio stream open for the whole conversation and was not told. It went on
+  talking, and the Echo dropped everything it said until the conversation was over; the button did not begin a new
+  request either. Now the agent is told that the reply has ended, as after any other reply, the next one is heard, and
+  the button begins its request at once. Without `-D` nothing changes.
+
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there

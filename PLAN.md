@@ -5471,6 +5471,28 @@ Run in this order. Each step says what it proves.
       90 % volume against its first sentence at 50 %, 16 pairs each: median -6.4 dB without (-9.3..-3.4, quieter in all 16),
       -1.0 dB with it (-5.2..+2.4).  The room's noise goes down with the voice, so this is the level alone: speech to
       text (Whisper) got no better from it at that distance.
+- [x] `-D`: a "stop" or the button ends the reply for the client too (2026-12-26).  Both set `flush_playback`, which drops
+      the reply up to its audio-stop (Q_STOP): without `-D` that comes with the reply's end, but it ends the run, so a
+      client with several replies in one conversation sends none between them, and nothing told it of the cut.  All it
+      sent was dropped up to that audio-stop, and the button's run, which waits for the Q_STOP, never began (a
+      second press found the reply "already being cut").  Now `tts_cut` queues the Q_STOP itself: `played` goes out, the
+      run is over, the button's begins.  The client's own audio-stop for that reply, crossing the played, is dropped
+      once, or it would end the button's run.  `tests/fake_talk_duplex.py` `stopped()`, both ways: on 98bcdb39 no `played`
+      within 1.5 s; with the change it comes, the next reply plays its 1000 ms, the late audio-stop ends nothing.  Under
+      `-w remote` too, where a `wake_cut` left by a wake word in an earlier reply would have swallowed the Q_STOP.
+      On a Dot 3 (2026-12-26, release 2026.12.08.160405 against the same release with this change alone, blocks A B B A,
+      volume 70 %; a client with one open stream, a second reply of 7 s after each cut): the button (4 each, sent over
+      adb) and "Ziggy, stop" said in the room (4 each).  Without: no `played`, no run at another press, the second reply
+      silent, 8 of 8.  With: `played` and, for the button, the new run 0.34-0.38 s after the PC's command, the second
+      reply heard, 8 of 8.  Heard: the reply found in the Echo's own microphone by cross-correlation, 0.12-0.15 s after
+      it was sent in all 8; without the change nothing over chance.
+      Two more of the same kind, found in review (2026-12-29, PC tests only, the same file's `ahead()`, `earlier()`, `restarted()`):
+      with one reply ended and the next already sent, the cut stopped at the first's Q_STOP, the next played over the
+      button's run and its Q_STOP ended that run; the cut now covers every Q_STOP queued (`cut_stops`), with a `played`
+      each.  And under `-w remote` a `wake_cut` from a reply that got no audio-stop kept the next reply's from ending the
+      run, cut or not: `core_tts_begin` clears it when no Q_STOP is queued.  Open, as before: when the first of two replies
+      sent ahead plays out uncut, its Q_STOP ends the run while the second plays, and the button or a "stop" then finds
+      the Echo idle and does not cut it.
 - [x] CI's flaky PC tests (2026-11-29).  A pull request's run (46203898067) had five fail at once (wifi, radio,
       arb-duck, screen-9, improv), more than `tests/run.py` runs again (`RETRY_MAX` 4), so none did; in 40 runs before
       it 18 tests had been flaky at least once (zigbee, sendspin-9 4; sendspin, improv, dropin 3).  The load: all 69 at
