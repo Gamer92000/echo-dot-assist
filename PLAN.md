@@ -8311,4 +8311,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       from the PC) on that Dot, listened to: both fine, the compressed one too.
 - [ ] On an Echo: an announcement through Home Assistant and a streamed reply in FLAC not tried.
 - [x] A FLAC that ends inside its metadata was reported as played, with nothing heard (dr_flac opens it all the same):
-      playback begins with the first samples now, none is a failure (`fake_ha_esphome.py`, cut inside its seek table).
+      an end by the time it is open is a failure now (`fake_ha_esphome.py`, cut inside its seek table).  Playback still
+      begins at the header, not at the first samples: a reply stalled between the two was lost, as an MP3's is.
+- [ ] A streamed reply in MP3 that stalls past the read limit before its first audio is not fetched again at `TTS_END`
+      (`tts_expected` stays set for a job that never began), and "stop" misses it while it waits.  Not new.

@@ -1663,14 +1663,16 @@ static int play_flac(struct media_job *job, int fd, const unsigned char *head, s
     unsigned rate = f->sampleRate, ch = f->channels; int began = 0;
     drflac_int16 pcm[4096 * 2]; drflac_uint64 n;
     if (ch < 1 || ch > 2 || !rate) fprintf(stderr, "media: unsupported FLAC (%u Hz, %u ch)\n", rate, ch);
-    /* begun with its first samples, as an MP3: a stream that ends inside a metadata block opens all the same (dr_flac
-     * takes that block for the last one), and was reported as played */
-    else if (!(n = drflac_read_pcm_frames_s16(f, 4096, pcm))) fprintf(stderr, "media: no FLAC audio found\n");
-    else if (!core_tts_flushing() && tts_begin(job, rate, ch) == 0) {
+    /* a stream that ends inside a metadata block opens all the same (dr_flac takes that block for the last one), and was
+     * reported as played: opening reads no further than the metadata, so an end by now is one inside it */
+    else if (src.ended) fprintf(stderr, "media: the FLAC ended in its header\n");
+    /* begun at the header, as a WAV: a reply whose audio is still rendered is "stop"ped as one that plays, and fetched
+     * again at TTS_END should it stall (media_thread) */
+    else if (tts_begin(job, rate, ch) == 0) {
         LOGT(LOG_REQUESTS, "media: FLAC %u Hz x%u, %u bit\n", rate, ch, f->bitsPerSample);
         began = 1;
-        do feed(job, pcm, (size_t)n * ch * 2);
-        while (!core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0);
+        while (!core_tts_flushing() && !job_gone(job) && (n = drflac_read_pcm_frames_s16(f, 4096, pcm)) > 0)
+            feed(job, pcm, (size_t)n * ch * 2);
     }
     drflac_close(f);
     return began ? 0 : -1;

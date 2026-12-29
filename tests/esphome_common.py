@@ -105,9 +105,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(head); self.wfile.flush()
                 if "cut" in self.path: return           # the head alone, cut inside its seek table (below)
                 if "stall" in self.path:                # a reply whose second half waits, as /stall.wav's rest
-                    self.wfile.write(b"".join(frames[:12])); self.wfile.flush()
+                    first = 0 if "head" in self.path else 12    # (head: its header alone, the TTS still rendering)
+                    self.wfile.write(b"".join(frames[:first])); self.wfile.flush()
                     if not stall_go.is_set(): stall_go.wait(30)
-                    self.wfile.write(b"".join(frames[12:])); return
+                    self.wfile.write(b"".join(frames[first:])); return
                 for f in frames: self.wfile.write(f); self.wfile.flush(); time.sleep(dt)
             except OSError: pass
             return

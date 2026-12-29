@@ -382,22 +382,23 @@ async def main(e):
                   f"fetches={fetches[path]}, finished={finished}")
 
     # The same in FLAC (12 of its 24 frames, then nothing): the read limit ends the stream there too, once (dr_flac asks
-    # again after a short read).  late: the rest comes right after the limit, and must not play before the retry
-    for late in (False, True):
+    # again after a short read).  late: the rest comes right after the limit, and must not play before the retry.  The
+    # header alone, then nothing: playback has begun with it, or the reply is not fetched again and never heard
+    for path, late in (("/stall.flac", False), ("/stall.flac", True), ("/headstall.flac", False)):
         def limits(): return e.log().count("media: nothing came for")
         stall_go.clear(); n = limits()
-        before, _ = await stream(http + "/stall.flac")
+        before, _ = await stream(http + path)
         if late:
             check(await until(lambda: limits() > n, 10), "stalled FLAC stream ran into the read limit")
             stall_go.set()
         check(await until(lambda: finished == [True], 20), "stalled FLAC stream finished before TTS_END")
         got = os.path.getsize(play) - before; stall_go.set()
-        tts_end(http + "/stall.flac"); await sync(cli)
+        tts_end(http + path); await sync(cli)
         await until(lambda: len(finished) == 2, 20)
         total = os.path.getsize(play) - before
-        check(0 < got <= 12 * 8192 and fetches["/stall.flac"] == 2 and total == got + 192000 and finished == [True, True] and limits() == n + 1,
-              f"FLAC stream cut by the read limit (the rest {'late' if late else 'never'}) fetched again whole at TTS_END: {got} bytes, "
-              f"then {total}, fetches={fetches['/stall.flac']}, limits={limits() - n}, finished={finished}")
+        check((got == 0 if "head" in path else 0 < got <= 12 * 8192) and fetches[path] == 2 and total == got + 192000 and finished == [True, True] and limits() == n + 1,
+              f"{path}: FLAC stream cut by the read limit (the rest {'late' if late else 'never'}) fetched again whole at TTS_END: {got} bytes, "
+              f"then {total}, fetches={fetches[path]}, limits={limits() - n}, finished={finished}")
 
     # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
     # played() clears tts_expected.  For the empty WAV the reply's own played() does
@@ -453,7 +454,7 @@ async def main(e):
     # a FLAC that ends inside a metadata block: dr_flac opens it all the same, and it counted as played
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/cut.flac", 15, "flac")
-    check(not res.success and os.path.getsize(play) == before and "media: no FLAC audio found" in e.log(),
+    check(not res.success and os.path.getsize(play) == before and "media: the FLAC ended in its header" in e.log(),
           f"FLAC cut inside its seek table reported as not played: success={res.success}")
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.mp3", 15, "x")
