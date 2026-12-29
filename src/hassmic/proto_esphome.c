@@ -210,8 +210,10 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
-/* With a local wake word playback can finish or be cut before the reply's RUN_END (#493). If we have
- * already asked for another run, that end belongs to the reply until Home Assistant sends RUN_START. */
+/* Playback can finish or be cut before the reply's RUN_END (#493).  Home Assistant ends that run before the one asked for
+ * since says anything (assist_satellite's _cancel_running_pipeline waits for it), so until its RUN_END every event is the
+ * replaced reply's and is dropped; a RUN_START, should that end never come, is the new run's.  A run beside a reply
+ * (-w remote, core_run_over) is asked for only after the reply's RUN_END: nothing outstanding then */
 static enum { REPLY_NONE, REPLY_OPEN, REPLY_REPLACED } reply_run;   /* lock held */
 static int tts_streamed;                /* lock held: INTENT_PROGRESS took the reply.  Its TTS_END can come after
                                          * played() cleared tts_expected, even after start_run() asked for a follow-up.
@@ -2132,10 +2134,16 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
     }
     { size_t tl = strlen(text); if (tl && text[tl - 1] == ' ') text[tl - 1] = 0; }     /* (the last value's space: the log's length is the text's) */
+    if (reply_run == REPLY_REPLACED) {
+        if (type == EV_RUN_END) error_ended = 0;        /* (the replaced run's, had it failed before) */
+        if (type == EV_RUN_END || type == EV_RUN_START) reply_run = REPLY_NONE;
+        if (type != EV_RUN_START) return;
+    }
+    if (type == EV_RUN_START || type == EV_RUN_END) reply_run = REPLY_NONE;     /* (a cancelled run's end too, dropped below) */
     /* Home Assistant may still report the aborted run (what was on the way: intent, TTS, end).  An error after a new
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
-    if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; reply_run = REPLY_NONE; }
+    if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
     if (type == EV_RUN_START) error_ended = tts_streamed = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
@@ -2162,10 +2170,9 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         /* fall through */
     case EV_TTS_END:
         if (!tts_expected && !tts_streamed && tts_url[0]) {
-            tts_expected = 1; core_mic_off();
+            tts_expected = 1; reply_run = REPLY_OPEN; core_mic_off();
             /* Busy: leave it to TTS_END if the other media has finished by then */
             if (media_start("", tts_url, 1, 0, 1, 0) == 0) {
-                if (core_local_wake) reply_run = REPLY_OPEN;
                 tts_streamed = type == EV_INTENT_PROGRESS;
                 /* the second fetch of a reply whose first failed: that one ended the pipeline.  Idle, a wake word or the
                  * button would start a run beside the fetch (main.c trigger) and the reply play into it; thinking, they
@@ -2175,8 +2182,6 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
         break;
     case EV_RUN_END:
-        if (reply_run == REPLY_REPLACED) { reply_run = REPLY_NONE; break; }
-        reply_run = REPLY_NONE;
         if (error_ended) { error_ended = 0; break; }
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */

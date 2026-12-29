@@ -1680,11 +1680,15 @@ Run in this order. Each step says what it proves.
       that a subscribe follows at once (no request lost; needs a deadline the blocking readers do not have, and rests
       on HA keeping the run on the entity).  `fake_ha_esphome_buttons.py`: the abort told, the run's STT_START and its
       RUN_END after the next start dropped, the next run ended by its own events
-- [x] ESPHome, wake word on the Echo (#493, 2026-12-29). Playback can end before Home Assistant sends the reply's
+- [x] ESPHome, a reply interrupted (#493, 2026-12-29). Playback can end before Home Assistant sends the reply's
       `RUN_END`. If the Echo has already asked for another run, that event closed its microphone and aborted the run.
       `proto_esphome.c` remembers the outstanding end until it arrives or the new run starts. PC test
       `fake_ha_esphome.py`: a wake word during a three-second reply, the old end before the new `RUN_START`, then live
       microphone blocks. Also a streamed reply that asks a follow-up question. Before, both got a stop and an abort.
+      The same with `-w remote` (`fake_ha_remote_followup.py`: the reply over, a question back, the button; before, the
+      new run was stopped or a second one asked for). Until that end everything Home Assistant says is the old run's and
+      is dropped, an error and a question back too: its `_cancel_running_pipeline` waits for the old run's end before
+      the new one starts (read in 2026.12.0). Not tried on an Echo yet
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on

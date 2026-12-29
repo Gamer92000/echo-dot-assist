@@ -286,12 +286,53 @@ async def main(e):
     await sync(cli)
     check(stopped == [False, True], f"the new run's own RUN_END stops the microphone: {stopped}")
 
+    # What Home Assistant still says of the reply's run before its RUN_END is not the new run's either: a question back
+    # (it would open the microphone once more after the request), text to speech that failed
+    async def cut_reply():              # a reply cut by the wake word, its RUN_END still to come
+        started.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5); n = os.path.getsize(play)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
+        check(await until(lambda: os.path.getsize(play) > n), "reply playing before the wake word")
+        started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5); started.clear()
+    await cut_reply()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "tts-failed", "message": "the old run's"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    await sync(cli); chunks.clear()
+    await until(lambda: stopped or chunks.count(1600) >= 3)
+    check(not stopped and chunks.count(1600) >= 3, f"still listening after the old run's error: stops {stopped}, live blocks {chunks.count(1600)}")
+    stopped.clear(); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await asyncio.sleep(0.3)
+    check(stopped == [False, True] and not started.is_set(), f"the old run's question opens nothing after the new one: stops {stopped}, started {started.is_set()}")
+
+    # After the old RUN_END an error is the new run's, also without a RUN_START (refused)
+    await cut_reply()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+    check(not stopped, f"the old RUN_END alone ends nothing: stops {stopped}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "refused"}); await sync(cli)
+    check(stopped == [False, True], f"the new run refused: stops {stopped}")
+
+    # A reply cancelled while it is fetched: its RUN_END is dropped with the rest, and is not waited for in the next run
+    started.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": f"http://127.0.0.1:{HTTP_PORT}/slow.wav"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"}); await sync(cli)
+    started.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5); stopped.clear()      # thinking: cancelled, a new run
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+    check(not stopped, f"the cancelled run's RUN_END ends nothing: stops {stopped}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "refused"}); await sync(cli)
+    check(stopped == [False, True], f"the run after a cancelled reply refused: stops {stopped}")
+    started.clear()
+
     # "Stop" (SIGHUP here), the second keyword of the wake word model: ends what makes noise, never starts a pipeline.
     started.clear(); proc.send_signal(signal.SIGHUP); await asyncio.sleep(0.6)
     check(not started.is_set(), '"stop" out of silence starts nothing')
 
     async def reply_3s():               # a 3 s reply that would listen again afterwards
         proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
