@@ -130,7 +130,10 @@ void tls_ca_free(mbedtls_x509_crt *ca)
 }
 
 /* What mbedTLS has no parser for: refused as without this callback where critical; the rest it would pass over without a
- * word, and a CA with Name Constraints then be trusted beyond what it says of itself */
+ * word, and a CA with Name Constraints then be trusted beyond what it says of itself.
+ * No mbedTLS release reads Name Constraints (3.6.8 and 4.3.0 looked at, 2026-12-29).  An open pull request upstream
+ * reads and enforces them: https://github.com/Mbed-TLS/mbedtls/pull/11027 (for its issue 8759), against `development`,
+ * not 3.6.  Once a release we can take has it, the refusal here and in tls_ca_parse goes. */
 struct exts { int limited, critical; };
 static int ca_ext(void *arg, const mbedtls_x509_crt *crt, const mbedtls_x509_buf *oid, int critical, const unsigned char *p, const unsigned char *end)
 {
