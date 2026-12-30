@@ -793,9 +793,10 @@ unit-web_peer_labels:
 # the page's timer sound level (web/loudness.js) against BS.1770, and main.c's ring beep at Alexa's level
 unit-web_loudness:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_loudness_test.py; elif [ -n "$$CI" ]; then echo "web loudness: node missing"; exit 1; else echo "web loudness: node missing, skipped"; fi
-# the guided setup of the Echo Dot 5, the Dot 4 and the Echo 4: every step against stand-ins for adb, gamer-firebreak, GitHub and sudo
+# the guided setup of the Echo Dot 5, the one with clock, the Dot 4 and the Echo 4: every step against stand-ins for adb, gamer-firebreak, GitHub and sudo
 unit-setup_firebreak:
 	bash tests/unit/setup_firebreak_test.sh cannoli
+	bash tests/unit/setup_firebreak_test.sh cheesecake
 	bash tests/unit/setup_firebreak_test.sh brownie
 	bash tests/unit/setup_firebreak_test.sh laser
 unit-setup_wipe:

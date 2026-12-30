@@ -1,6 +1,6 @@
 #!/bin/bash
 # The guided setup of the Echos gamer-firebreak roots (scripts/lib/firebreak.sh, devices/<codename>/setup.sh: cannoli,
-# brownie, laser; setup_firebreak_test.sh <codename>), its real steps with stand-ins for adb, gamer-firebreak,
+# cheesecake, brownie, laser; setup_firebreak_test.sh <codename>), its real steps with stand-ins for adb, gamer-firebreak,
 # GitHub, sudo and the prompts: nothing here needs an Echo or the network, and nothing is installed.  What went wrong
 # in its first version (PR #431): a dry run that failed, any rooted Dot taken for one with the port, a fixed address
 # asked for before the Dot had a network, a layer that broke off kept as the layer.
@@ -93,6 +93,8 @@ id() { echo "me plugdev"; }; run step_firebreak; [ $RC = 0 ] && ! called usermod
 SSH_CONNECTION=; unset -f id
 
 # --- the unlock: root is not the port
+reset; DRY=1; run step_unlock; DRY=; r=0
+for l in "${UNLOCK_NOTES[@]}"; do grep -qF -- "$l" $Q/out || r=1; done; ok_ $r "unlock: what the model has to say before it is said"
 reset; mkdir -p $FW; echo l > $LAYER; touch $Q/port
 run step_unlock; [ $RC = 0 ] && ! called "uv run"; ok_ $? "unlock: the port is on the Dot: passed over"
 reset; mkdir -p $FW; echo l > $LAYER; FB_PORT=1; run step_unlock
@@ -144,13 +146,34 @@ reset; run step_usb; [ $RC = 0 ] && ! said TODO; ok_ $? "usb: the Dot is there: 
 reset; PROD=oriole; run step_usb; [ $RC = 0 ] && said "TODO Open the $SHORT"; ok_ $? "usb: a phone on adb: the wiring is shown"
 reset; STATE_ADB=; run step_usb; said "TODO Open the $SHORT"; ok_ $? "usb: nothing on adb (a stock Dot): the wiring is shown"
 
-# --- the wires tried (a step of the Echo Dot 4's and the Echo 4's setup): nothing written, not asked of a Dot that answers already
-if declare -F step_check > /dev/null; then
+# a pad with 12 V beside the three: the power out, then the pad taped over, then the first wire; and the pads by name,
+# as the model's README has them: a wrong side here puts 12 V on the PC
+reset; STATE_ADB=
+todo() { printf '%s\n' "$@"; }; run step_usb; todo() { echo "TODO $1"; }
+line() { grep -n -m1 -- "$1" $Q/out | cut -d: -f1; }
+u=$(line "Unplug the $SHORT's power cable first") t=$(line "[Tt]ape over the") g=$(line "^black  GND")
+[ $DEVICE != laser ] || t=$((u + 1))      # no such pad among the Echo 4's
+[ -n "$u" ] && [ -n "$t" ] && [ -n "$g" ] && [ $u -lt $t ] && [ $t -lt $g ]; ok_ $? "usb: power out, then the 12 V pad taped over, then the wires"
+case $DEVICE in
+brownie) pads=("tape over the LEFT column: TM91" "^black  GND .* TM92," "^white  D- .* TM49," "^green  D+ .* TM48,");;
+laser) pads=("^green  D+ .* TM1," "^black  GND .* TM6," "^white  D- .* TM2,");;
+*) pads=("ape over the pad RIGHT of the centre" "^black  GND .* centre pad" "^white  D- .* straight below GND" "^green  D+ .* corner pad left of D-");;
+esac
+r=0; for l in "${pads[@]}" "red    VCC .* nothing"; do said "$l" || { r=1; echo "     not said: $l"; }; done; ok_ $r "usb: each wire's pad, and the 12 V one"
+# what the Dot with clock must say and try, whatever else changes
+if [ $DEVICE = cheesecake ]; then
+    [[ "${UNLOCK_NOTES[*]}" == *"one-way upgrade"* ]]; ok_ $? "unlock: the launch firmware's one-way upgrade is named"
+    m=$(line "before anything else: the centre pad"); [ -n "$m" ] && [ $m -lt $t ]; ok_ $? "usb: the pads are measured before the tape"
+    [[ $STEPS == *$'\n'"check|"* ]]; ok_ $? "steps: the wires are tried before the unlock"
+fi
+
+# --- the wires tried (where the model's steps have it): nothing written, not asked of a Dot that answers already
+if [[ $STEPS == *$'\n'"check|"* ]]; then
     reset; STATE_ADB=; run step_check
     [ $RC = 0 ] && called "uv run firebreak unlock --device $DEVICE --check serial=none" && ! called overlay; ok_ $? "check: gamer-firebreak's --check, no layer, no serial of ours"
     reset; run step_check; [ $RC = 0 ] && ! called "uv run"; ok_ $? "check: the Dot is on adb: passed over"
     reset; PROD=oriole; run step_check; called "uv run"; ok_ $? "check: a phone on adb is not the Dot"
-    reset; STATE_ADB=; FB_EXIT=1; run step_check; [ $RC = 1 ] && said "solder joints" && { [ -z "$CHECK_HINT" ] || said "refuses the loader"; }; ok_ $? "check: no answer: fails, says what to look at"
+    reset; STATE_ADB=; FB_EXIT=1; run step_check; [ $RC = 1 ] && said "solder joints" && said "unplug the $SHORT's power cable AND" && { [ -z "$CHECK_HINT" ] || said "refuses the loader"; }; ok_ $? "check: no answer: fails, says what to look at, and the power out before that"
 fi
 for s in $(printf '%s\n' "$STEPS" | sed -n 's/|.*//p'); do declare -F step_$s > /dev/null || { echo "FAIL step $s has no function"; fail=1; }; done
 # what is said is about this model: "Dot" only where it is one

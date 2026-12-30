@@ -10,7 +10,8 @@ SHORT=Echo
 LAYER_MB=14
 BUILD_TOOLS="cmake ninja" BUILD_ZIG=0.17.1       # the radio's programs (scripts/otbr-build.sh, gprcp-build.sh)
 TOOLS_NOTE="gamer-firebreak builds a 1 GB system image on this PC: about 2.5 GB of free memory, and 3.5 GB free in your home folder."
-CHECK_NOTE="It then restarts the Echo by itself and catches it again, about half a minute: leave the power in."
+CHECK_NOTE="It then restarts the Echo by itself and catches it again, about half a minute: leave the power in, then go on to the next step."
+BOARD_NOTE=
 CHECK_HINT="The wires answer, but the Echo refuses the loader? One on its factory build did, with nothing written: $DDIR/README.md \"Read this first\"."
 # build 8349's boot.img, as gamer-firebreak pins it (the OTA's own, 2026-12-29)
 STOCK_BOOT="8349 10469376 771c93d070a19f33928842779f2dabcc42fa50159f5d0dd7fab7ba17b1a32830 /dev/block/platform/11230000.mmc/by-name/boot_a"
@@ -30,7 +31,8 @@ install|Wait for the satellite, Wi-Fi, settings
 step_usb() {
     [ -z "$DRY" ] && { adb_is recovery || adb_is device; } && is_dot && { ok "the Echo is on USB already"; return 0; }
     todo "Open the Echo and wire USB (no soldering iron? Stop here: $DDIR/README.md \"What you need\")" \
-        "Unplug the Echo's power. Peel the rubber foot off the base, undo the four T10 Torx screws under it and lift the" \
+        "${RED}${B}Unplug the Echo's power cable first, and leave it out while you solder.$N" \
+        "Peel the rubber foot off the base, undo the four T10 Torx screws under it and lift the" \
         "base off. Hold the board so that its printing is upright: six large round gold pads in two columns of three," \
         "TM1, TM6, TM5 on the left and TM2, TM3, TM4 on the right ($DDIR/README.md, step 1, has the picture)." \
         "" \

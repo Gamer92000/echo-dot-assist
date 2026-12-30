@@ -2,16 +2,41 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-29 — A guided setup for the Echo 4
+## 2026-12-30 — A guided setup for the Echo 4
 
 - **`scripts/setup.sh laser` goes through the whole install of an Echo 4 with you**, on Linux: gamer-firebreak and its USB
   rules, the newest release's layer, the wiring, a try of the wires that writes nothing, the unlock, then your Wi-Fi and
   settings. Until now it stopped and pointed to [the Echo 4's page](devices/laser/README.md#the-guided-setup).
   It has run on two Echo 4s so far, the second without help; [its page](devices/laser/README.md#the-guided-setup) says what.
-- **When the unlock of an Echo 4, Echo Dot 5 or Echo Dot 4 stops, the setup looks for the reason**: it tests the USB wires
+- **When the unlock of an Echo 4, Echo Dot 5 (with or without clock) or Echo Dot 4 stops, the setup looks for the reason**: it tests the USB wires
   with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
   A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
   devices to sleep during the install.
+
+## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
+
+- **`scripts/setup.sh cheesecake` goes through the install with you**, on Linux: the tools, this project's layer, the
+  wiring, a try of the wires that writes nothing, gamer-firebreak, then the Wi-Fi and your settings. It is new and has not
+  run on a real Echo yet: read [the model's page](devices/cheesecake/README.md) first, and please report how it went.
+- **The Echo Dot 5's guided setup now says to unplug the power and to tape over the pad right of the centre before you
+  solder**, as its page did already. On the Dot with clock that pad carries 12 V; on this one nobody has measured it.
+  The Echo Dot 4's says to unplug the power first too, and again when the wires do not answer and you go back to the joints.
+
+## 2026-12-30 — The ring can show that Home Assistant is away
+
+- **New setting "Show when Home Assistant is disconnected"** (settings page, Lights › Connection, off by default): the
+  ring pulses red once the Echo has had no connection to Home Assistant for a minute, and goes out as soon as it is
+  back. The Echo's other lights come first, and nothing shows while the microphones are off or in Do not disturb.
+- Its animation can be replaced: "No Home Assistant" under Light ring animations takes a design of your own.
+- On an Echo Show the light band pulses and the face says so, without waking a dark screen.
+
+## 2026-12-29 — Interrupting a reply
+
+- **Say the wake word while the Echo answers and it keeps listening for your next request.** With ESPHome the
+  microphone could close again before you had a chance to speak. The same could happen after the action button cut a
+  reply, or when Home Assistant asked you a question back, also with the wake word detected in Home Assistant.
+- **Cancel a request with the button and ask again at once: the second request is no longer cut off.** With ESPHome this
+  happened when the first one was cancelled before Home Assistant had answered it.
 
 ## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
 

@@ -1,17 +1,20 @@
 # The guided setup of the Echos that gamer-firebreak (https://github.com/Gamer92000/gamer-firebreak) roots: the Echo Dot 5
-# (cannoli), the Echo Dot 4 (brownie) and the Echo 4 (laser).  Their devices/<codename>/setup.sh sources this (bash,
-# from the repository root, with device.conf loaded and the helpers of scripts/lib/setup.sh), after setting
+# (cannoli), the one with clock (cheesecake), the Echo Dot 4 (brownie) and the Echo 4 (laser).  Their
+# devices/<codename>/setup.sh sources this (bash, from the repository root, with device.conf loaded and the helpers of
+# scripts/lib/setup.sh), after setting
 #   ECHO          the model in a sentence ("Echo Dot 5")
 #   BUILD_TOOLS   what building it needs on the PC beside make, cc, unzip, bc and xz
 #   BUILD_ZIG     the zig version it needs for that, if any
 #   SHORT         what the steps call it ("Dot" when not set); LAYER_MB: the size of its layer's download (7)
-#   TOOLS_NOTE, CHECK_NOTE     said in the tools step, and before its `unlock --check`, when set
+#   TOOLS_NOTE    said in the tools step, when set
+#   CHECK_NOTE    what its `unlock --check` leaves the Echo in, where that is not Amazon's software
+#   BOARD_NOTE    what to say of the board's voltage before the joints are touched, where it is not the Dots' 12 V
 #   CHECK_HINT    said when gamer-firebreak's check did not get through, when set
 #   STOCK_BOOT    "BUILD SIZE SHA256 PARTITION": the only boot image gamer-firebreak roots on this model, and slot A's
 #                 partition; when set, an unlock that stopped is told apart from one refused for another build
-# and adds what is its own: UNTESTED, STEPS, step_usb, and further NOTES.  Each step_<id> returns non-zero when it did
-# not finish; the runner then offers retry, skip or quit.  A step checks first whether its result is there already, so a
-# rerun (or work done by hand) passes through quietly.
+# and adds what is its own: UNTESTED, STEPS, step_usb, UNLOCK_NOTES (what to know before the unlock), and further NOTES.
+# Each step_<id> returns non-zero when it did not finish; the runner then offers retry, skip or quit.  A step checks
+# first whether its result is there already, so a rerun (or work done by hand) passes through quietly.
 #
 # Unlike on every other model here there is no separate unlock tool, root tool and firmware flash: gamer-firebreak does
 # all three in one run and bakes this port's layer into the image it writes.  So this does not use
@@ -34,6 +37,7 @@ WIFI_WAIT=900                        # seconds for the Wi-Fi from a phone: the a
 # No shortcut for a rooted Dot (scripts/setup.sh would mark the unlock done): rooted says nothing about the port here,
 # plain gamer-firebreak roots without a layer.  Each step asks port_there instead.
 ROOTED_SKIP=
+UNLOCK_NOTES=()
 NOTES=(
     ""                               # the updates: layer_from
     "Keep the USB wires soldered: they are the way back in if the $SHORT ever stops starting ($DDIR/README.md)."
@@ -194,18 +198,21 @@ for a in json.load(sys.stdin)[0]["assets"]:
     mv $LAYER.part $LAYER
 }
 
-# gamer-firebreak's own try: its loader into the Echo's RAM, a few questions to it, nothing written.  A bad joint shows
-# here rather than in the unlock.  A model has it by naming `check` in its STEPS
+# For a model that names it in its STEPS.  gamer-firebreak's own try: its loader into the Echo's RAM, a few questions to
+# it, nothing written.  A bad joint shows here rather than in the unlock
 step_check() {
     [ -z "$DRY" ] && { adb_is recovery || adb_is device; } && is_dot && { ok "the $SHORT is on adb: the wires work"; return 0; }
     info "One power cycle, when gamer-firebreak asks for it: the $SHORT answers for about a second after power-on."
-    [ -z "$CHECK_NOTE" ] || info "$CHECK_NOTE"
+    if [ -n "$CHECK_NOTE" ]; then info "$CHECK_NOTE"
+    else info "The $SHORT starts Amazon's software after it: go straight on to the next step, or unplug its power. Never let it update."; fi
     usb_awake
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL       # a phone's (step_unlock)
     live "Trying the wires (gamer-firebreak; follow its own prompts)" \
         in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --check && return 0
     info "It \"did not answer\"? Try again first; then another USB port, then the solder joints (D+ and D- swapped?)."
     [ -z "$CHECK_HINT" ] || info "$CHECK_HINT"
+    warn "Before you touch the joints: unplug the $SHORT's power cable AND its USB end from this PC.${BOARD_NOTE- The board carries 12 V.}"
+    info "Sure of the joints? Skip this step (s): the unlock asks the $SHORT the same before it writes anything."
     return 1
 }
 
@@ -238,8 +245,9 @@ link_holds() {
     return $r
 }
 link_advice() {
-    info "Short commands get through such wires, the gigabyte images do not. Cut the $SHORT's power, then: another USB port of the PC"
-    info "(no hub), wires of a few cm with D+ and D- twisted, ground soldered, the joints heated again. Then try again."
+    info "Short commands get through such wires, the gigabyte images do not. Another USB port of the PC (no hub) may do."
+    info "Else unplug the $SHORT's power cable AND its USB end from this PC, then: wires of a few"
+    info "cm with D+ and D- twisted, ground soldered, the joints heated again. Then try again."
 }
 
 # gamer-firebreak reads slot A in one go and refuses to start over where a read broke off ("incomplete backup exists"):
@@ -299,6 +307,7 @@ step_unlock() {
         fi
     fi
     info "It asks for the $SHORT's power to be cut and connected again, a few times. Do each when it says so."
+    local l; for l in "${UNLOCK_NOTES[@]}"; do info "$l"; done
     # the serial adb_is found (a phone's, with a stock Dot, which has no adb) is not the Dot's to look for; one given
     # by the person stays
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL

@@ -9,7 +9,8 @@ It is installed the way the [Echo Dot 5](../cannoli/README.md) is: you solder th
 which builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a file of about
 7 MB from this repository's releases. What it installs is **rooted stock Fire OS with TWRP and this port on it**:
 gamer-firebreak makes the rooted system image on your computer from Amazon's stock one and bakes the layer in. Without
-`--overlay` the Dot is plain rooted stock. There is no guided setup for this model.
+`--overlay` the Dot is plain rooted stock. The commands are on this page to run by hand, or the
+[guided setup](#the-guided-setup) runs them with you.
 
 - **Platform**: the Echo Dot 5's: the same chip, kernel (5.4.86), microphones, amplifier, light ring, light sensor and NAND
   storage, and the same boot chain. `scripts/otatool.py`'s remount path does not apply.
@@ -41,6 +42,20 @@ gamer-firebreak makes the rooted system image on your computer from Amazon's sto
 - A Dot that still holds its 2022 launch firmware needs one **one-way step** during the install: gamer-firebreak upgrades the
   firmware of its small processors, which can burn an anti-rollback fuse that never comes back. It asks first
   ([details](#a-dot-on-its-launch-firmware)).
+
+## The guided setup
+
+`scripts/setup.sh cheesecake`, on Linux, goes through this page with you: it installs gamer-firebreak and its USB rules,
+takes the newest release's layer or builds one from your checkout, shows the wiring, tries the wires without writing
+anything (`unlock --check`), runs gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)), then
+puts the Dot on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped and run
+again at any point, and `--dry-run` shows the steps without doing any.
+
+**It has not run on a real Dot with clock yet**, and neither has gamer-firebreak's `--check` on this model. Nobody has
+reported this Dot rooted from Linux either, only from a Mac and from Windows. If the wires
+are right and only that step fails, skip it: the unlock asks the Dot the same before it writes anything. Read this page
+first, and [report](https://github.com/Gamer92000/echo-dot-assist/issues) what the setup did. On a Mac and on Windows,
+gamer-firebreak is run by hand.
 
 ## What you need
 
@@ -124,6 +139,9 @@ pads from the top left:
 
 If you do not find those marks, stop and [ask](../../docs/wiki/Getting-help.md), with a photo of the board: do not guess.
 
+Check with a multimeter, set to continuity, the Dot still without power and the USB end not plugged in: pad 5 is connected
+to the metal shield, pads 6, 7 and 8 are not. If you read anything else, stop: these are not the pads.
+
 **Pad 6, right of the centre, carries 12 V. Tape over it before you solder anything**, and over pad 4 opposite it too,
 which you do not need. Then solder three wires:
 
@@ -136,11 +154,9 @@ which you do not need. Then solder three wires:
 These are the pads the port's author found with a Dot with clock open, in the same places as the Echo Dot 5's; Dots with
 clock were unlocked over them. The diagram is traced from a photo of one's board.
 
-Check with a multimeter, set to continuity, the Dot still without power and the USB end not plugged in:
-
-- **before soldering**: pad 5 is connected to the metal shield, pads 6, 7 and 8 are not;
-- **after soldering**: each wire is connected to its own contact of the USB plug, and none of the three to another or to
-  pad 6.
+Check with the multimeter again, still without power and with the USB end not plugged in: each wire is connected to its
+own contact of the USB plug, and none of the three to another or to pad 6 (lift a corner of its tape for this, and press
+it back down).
 
 Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto the Dot's
 metal shield instead.
@@ -221,8 +237,8 @@ computer it runs on. Take a layer from a release you trust, as you take the bund
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over USB, no updates, and
-`/system/hassmic` holding the port. The guided setup does not cover cheesecake: `scripts/setup.sh` stops with a pointer to
-this README. Set the Dot up from your phone as the other models' pages say.
+`/system/hassmic` holding the port. Put the Dot on your Wi-Fi [from your phone](../../docs/wiki/Setting-up-from-a-phone.md)
+(the guided setup has done that by now), then add it in Home Assistant.
 
 adb over USB takes only the computer the install ran on, by its key (`~/.android/adbkey`): keep a copy of that key if you
 change computers.
@@ -240,11 +256,12 @@ that channel has, signed with the release key. A pushed update has to verify aga
 ([above](#how-the-layer-works)):
 
 ```sh
-DEVICE=cheesecake scripts/ota-push.sh <echo-ip>
+DEVICE=cheesecake STUBS=1 scripts/ota-push.sh <echo-ip>
 ```
 
 The DEVICE matters; the default is another model. On a commit GitHub has built, nothing compiles; on your own
-unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as any build here.
+unpublished commits, or with the NDK in `toolchain/`, it builds locally: `STUBS=1` spares that build the unpacked
+firmware.
 
 ## Going back to stock
 

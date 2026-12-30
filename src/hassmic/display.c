@@ -60,6 +60,7 @@
 #include "core.h"
 #include "json.h"
 #include "logread.h"
+#include "monocond.h"
 #include "ringlive.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -553,7 +554,8 @@ static void paint(unsigned char dots[3][36], int level, int snap)
 /* ---------------------------------------------------------------- the state and the thread */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t tick = PTHREAD_COND_INITIALIZER;
+MONO_COND(tick)                                    /* a wall clock put back (Home Assistant sets it) froze the display for
+                                                    * as long as it was moved, on an ordinary one (2026-12-08) */
 static int on_state = 1, level_state = 100;        /* "clock_display", "clock_brightness": on and full */
 static int mode_state = DISPLAY_CLOCK, timers_state = 1, auto_state = 1;
 static int least_state = 30;                       /* "clock_darkest": auto goes no lower */
@@ -783,7 +785,7 @@ static void *display_thread(void *arg)
         else if (!up) { up = 1; fprintf(stderr, "clock display: the clock or its time zone is not set yet: dashes in place of the time\n"); }
         struct timespec wall, ts;
         clock_gettime(CLOCK_REALTIME, &wall);      /* the wait ends as the wall clock's next second begins, but is the */
-        clock_gettime(CLOCK_MONOTONIC, &ts);       /* monotonic clock's (display_start) */
+        clock_gettime(CLOCK_MONOTONIC, &ts);       /* monotonic clock's (monocond.h) */
         ts.tv_nsec += 1000000000L - wall.tv_nsec;
         if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
         if (next) { ts.tv_sec = (time_t)(next / 1000); ts.tv_nsec = (long)(next % 1000) * 1000000L; }
@@ -797,13 +799,7 @@ static void *display_thread(void *arg)
 void display_start(void)
 {
     pthread_t th;
-    pthread_condattr_t ca;
     if (!display_present() || started) return;
-    pthread_condattr_init(&ca);                        /* the tick waits the monotonic clock: a step of the wall clock */
-    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);   /* (Home Assistant sets it) leaves the next second a second away, */
-    pthread_cond_destroy(&tick);                       /* not the step's own length away -- a backward step froze the */
-    pthread_cond_init(&tick, &ca);                     /* display for as long as the clock was moved back (2026-12-08) */
-    pthread_condattr_destroy(&ca);
     for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++) wf[c][i].fd = -1;
     map_build();
     table_load();

@@ -471,12 +471,51 @@ static void led_run(const char *op, const char *pattern) { ledq_run(op, pattern)
 
 /* The Echo's own patterns go through ring.c: Home Assistant's light steps aside for them, and the listening ring is
  * turned towards the talker there */
-static void led(const char *op, const char *pattern)
+static void led_play(const char *op, const char *pattern)
 {
-    if (!pattern) return;
     if (!strcmp(op, "-s")) { ringlive_yield(); ring_set(pattern); ringlive_yield_end(); } else ring_unset(pattern);
     screen_led(op, pattern);                        /* the face on a screen says the same (screen.h) */
 }
+
+/* No Home Assistant (setting offline_ring, off; discussion #498): stock's looping error, red pulses, which its
+ * uxconfig.json plays with the "cannot connect" prompt; every model has it.  Only while nothing else of the Echo's own
+ * shows: ledcontroller lays its layers over each other, so red would come through the dark LEDs of a volume step, and
+ * the listening ring turns towards the talker only while it is alone.  led() takes it off ahead of any other pattern,
+ * offline_tick puts it back once that is over.  led_mu: led() is called with and without core_lock, and a pattern set
+ * between offline_tick's look and its set would have both on the ring.  Taken after core_lock, before the ring's own */
+#define OFFLINE_LED "anim_start_error_looping"
+#define OFFLINE_MS  60000               /* a restart of Home Assistant or a link made anew is mostly over by then */
+static pthread_mutex_t led_mu = PTHREAD_MUTEX_INITIALIZER;
+static int offline_on;                  /* under led_mu: it is set */
+static int offline_ring;                /* under core_lock: the setting */
+static long long offline_since;         /* under core_lock: mono_ms the voice assistant went, or hassmic started */
+
+static void led(const char *op, const char *pattern)
+{
+    if (!pattern) return;
+    pthread_mutex_lock(&led_mu);
+    if (offline_on && !strcmp(op, "-s")) { offline_on = 0; led_play("-u", OFFLINE_LED); }
+    led_play(op, pattern);
+    pthread_mutex_unlock(&led_mu);
+}
+
+/* core_lock held: every 200 ms, and as the link comes or goes.  Not before the Echo is set up (the setup spinner says
+ * it), not muted or in do not disturb, not while Home Assistant paused the satellite (Wyoming): that link is there */
+static void offline_tick(void)
+{
+    static int ms;                      /* HASSMIC_OFFLINE_MS: the wait, for tests */
+    if (!ms) { const char *e = getenv("HASSMIC_OFFLINE_MS"); ms = e && atoi(e) > 0 ? atoi(e) : OFFLINE_MS; }
+    int want = offline_ring && !satellite_running && !link_paused && !core_oobe() && !dnd && !core_muted()
+               && mono_ms() - offline_since >= ms;
+    pthread_mutex_lock(&led_mu);
+    if (want && !offline_on && !ring_busy()) {
+        LOGT(LOG_LIGHTS, "light ring: no Home Assistant, the ring shows it\n");
+        offline_on = 1; led_play("-s", OFFLINE_LED);
+    } else if (!want && offline_on) { offline_on = 0; led_play("-u", OFFLINE_LED); }
+    pthread_mutex_unlock(&led_mu);
+}
+
+int core_offline_ring(int set) { if (set >= 0) { offline_ring = set; offline_tick(); } return offline_ring; }
 
 /* The optional wake acknowledgement owns active-start while a local arbitration round is pending.
  * core_lock protects changes; the LED worker reads the deadline so it can also clear the ring if capture stalls. */
@@ -1844,10 +1883,12 @@ void core_pipeline_finish(void)
 void core_link(int up, int ready)
 {
     int was = satellite_running;
+    if (was || link_paused) offline_since = mono_ms();      /* (read only while there is none) */
     connected = up; satellite_running = up && ready; link_paused = 0;
     if (satellite_running) adopted();
     if (!satellite_running) { req_ending(PLUGIN_REQEND_LINK_LOST); core_pipeline_finish(); }
     else if (!was && !core_local_wake && state == IDLE && !core_muted()) pipeline_start(0, 0);
+    offline_tick();
 }
 
 /* Wyoming's pause-satellite: what Home Assistant's mute switch sends, and the link stays open.  Linked and not running
@@ -4724,7 +4765,9 @@ static void *volume_led_thread(void *arg)
             if (!core_local_wake && state == IDLE && satellite_running && connected && !core_muted() && !atomic_load(&streaming)) pipeline_start(0, 0);
             pthread_mutex_unlock(&core_lock);
         }
+        if (proto->tick) { pthread_mutex_lock(&core_lock); if (connected) proto->tick(); pthread_mutex_unlock(&core_lock); }
         ring_tick();
+        pthread_mutex_lock(&core_lock); offline_tick(); pthread_mutex_unlock(&core_lock);
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
         if (tick % 5 == 2) live_names_check();
@@ -5223,6 +5266,8 @@ int main(int argc, char **argv)
     led("-u", "factory-reset");         /* a reset asked for before this start is done (main.sh) */
     led("-u", "authenticated_setup_mode");  /* a login or adb request the last run left waiting is gone with it */
     led("-u", "wait");                      /* and a plugin's install */
+    led("-u", OFFLINE_LED);                 /* the last run ended without Home Assistant: this one waits anew */
+    offline_since = mono_ms();
     oobe_load();
     if (atomic_load(&oobe)) { led("-s", "setup-mode"); fprintf(stderr, "setup: not set up yet (no Home Assistant), the ring shows the setup spinner until it is\n"); }
     else led("-u", "setup-mode");

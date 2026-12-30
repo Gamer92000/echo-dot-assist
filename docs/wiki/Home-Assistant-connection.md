@@ -39,7 +39,8 @@ your own name in Home Assistant.
 
 ### The wake word and the button do nothing
 
-Most likely the Echo has no connection to Home Assistant. The ring then shows a short error animation. Look in the
+Most likely the Echo has no connection to Home Assistant. The ring then shows a short error animation. (It can
+also show this by itself: [When Home Assistant is away](Light-ring.md#when-home-assistant-is-away).) Look in the
 log ([Reading the log](Reading-the-log.md)) for these lines. The first two are detail: switch on **Requests and
 wake words in detail** and **Network and links in detail** (System page, **What the log keeps**) and try again.
 

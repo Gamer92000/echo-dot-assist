@@ -71,6 +71,51 @@ async def main(e):
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
     await sync(c)
 
+    # A run cancelled before its RUN_START came, the next asked for at once: the RUN_START that comes then may be the
+    # cancelled run's (aborted by Home Assistant: a start, an end, nothing told), and its RUN_END ended the next run.
+    # late: how many of the cancelled runs had begun at Home Assistant; one aborted before that sends nothing
+    async def cancelled_unseen(n):
+        started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+        for _ in range(n):
+            started.clear(); proc.send_signal(signal.SIGUSR2); await until(lambda: True in stopped); stopped.clear()
+            e.wake(); await asyncio.wait_for(started.wait(), 5)
+        await sync(c); stopped.clear()
+    for n, late in ((1, 1), (1, 0), (2, 2), (2, 1)):
+        await cancelled_unseen(n)
+        for _ in range(late):
+            for t in (Ev.VOICE_ASSISTANT_RUN_START, Ev.VOICE_ASSISTANT_STT_START, Ev.VOICE_ASSISTANT_RUN_END): c.send_voice_assistant_event(t, None)
+        await sync(c)
+        check(not stopped, f"{n} cancelled before RUN_START, {late} of them begun: the next run goes on (stops {stopped})")
+        before = os.path.getsize(play); i0 = e.log().count("speaking -> idle")
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"})
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/reply.wav"})
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        await until(lambda: os.path.getsize(play) - before >= 48000)
+        check(os.path.getsize(play) - before == 48000, f"and its reply plays: {os.path.getsize(play) - before} bytes")
+        await until(lambda: e.log().count("speaking -> idle") > i0)
+    # the next run refused, with and without a RUN_START, and one that ends without a word once nothing is outstanding
+    for begun in (True, False):
+        await cancelled_unseen(1)
+        if begun: c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(c)
+        check(stopped == [False, True], f"the run after a cancelled one refused (RUN_START {begun}): it ends (stops {stopped})")
+    # the cancelled run had not begun, and Home Assistant ends the next one itself, nothing told: taken for the cancelled
+    # one's at first, the run ends all the same, not only at the 30 s limit
+    await cancelled_unseen(1)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: len(stopped) > 1, 6); await sync(c)
+    check(stopped == [False, True], f"the current run ended by Home Assistant with nothing told: it ends (stops {stopped})")
+    started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"}); await sync(c)
+    started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(c)
+    check(stopped == [False, True], f"nothing outstanding: a run's RUN_END ends it as ever (stops {stopped})")
+
     # The buttons in Home Assistant (issue #26): the event entity "Button", beside what each key does on the Echo.  A
     # press is told when let go within 1 s, a hold once at 1 s while still down; both volume keys down are a pair
     # (arbitration), no presses; a press that lets a browser in is not told

@@ -30,7 +30,7 @@ as an ESPHome device, with no YAML and no add-on.
 | ✅ | Echo Show 8 2nd gen (2021)   | A8H3N2 | [`athena`](devices/athena/README.md)     | micro-USB, no soldering (a serial-port unlock); the ring as a band on screen |
 | ✅ | Echo Input (2018)            | C1125P | [`cupcake`](devices/cupcake/README.md)   | micro-USB, no soldering; no speaker (jack or Bluetooth), one LED |
 | 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build; the guided setup (`scripts/setup.sh cannoli`) is new and has not run on a real Dot yet |
-| 🚧 | Echo Dot 5th gen with clock (2022) | C4E8S3 | [`cheesecake`](devices/cheesecake/README.md) | as the Echo Dot 5: the same pads, `firebreak unlock --device cheesecake --overlay`; the port runs on three clock Dots, its LED time display mapped dot by dot and drawn by the daemon (the time, timers, the `clock_show` action — Home Assistant entities and an action); no guided setup |
+| 🚧 | Echo Dot 5th gen with clock (2022) | C4E8S3 | [`cheesecake`](devices/cheesecake/README.md) | as the Echo Dot 5: the same pads, `firebreak unlock --device cheesecake --overlay`; the port runs on three clock Dots, its LED time display mapped dot by dot and drawn by the daemon (the time, timers, the `clock_show` action — Home Assistant entities and an action); the guided setup (`scripts/setup.sh cheesecake`) is new and has not run on a real one yet |
 | ✅ | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | open the case, solder USB to test pads; the guided setup runs `firebreak unlock --device brownie --overlay`, which roots it with this port on it, nothing to build |
 | ✅ | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; as the Echo Dot 5: `firebreak unlock --device laser --overlay`, nothing to build; the port runs on one Echo 4 — put there by the route gamer-firebreak had before, and rooted again by this route with the layer on 2026-12-17, from which the port ran and reached Home Assistant; the guided setup (`scripts/setup.sh laser`) has put it on two more, the second without help, and voice, sound and the buttons work from the layer; Thread and Zigbee radio |
 
@@ -114,8 +114,8 @@ by side to copy settings and wake words between them, the log. A press of the ac
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
   USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
   about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
-  GitHub's build (8 for an Echo Input); an Echo Dot 5 or Dot 4 needs under 1 GB too, for gamer-firebreak's cache
-  ([Dot 5](devices/cannoli/README.md#what-you-need), [Dot 4](devices/brownie/README.md#what-you-need)); an Echo 4 as much, and about 3 GB more for the gigabyte
+  GitHub's build (8 for an Echo Input); an Echo Dot 5 (with or without clock) or Dot 4 needs under 1 GB too, for gamer-firebreak's cache
+  ([Dot 5](devices/cannoli/README.md#what-you-need), [with clock](devices/cheesecake/README.md#what-you-need), [Dot 4](devices/brownie/README.md#what-you-need)); an Echo 4 as much, and about 3 GB more for the gigabyte
   images gamer-firebreak keeps in its cache and for its backup of the Echo's slot A
   ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
   the session's own disk is RAM: keep the repository on a drive.

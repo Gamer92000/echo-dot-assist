@@ -11,7 +11,7 @@
 
 /* the core's patterns (ring.h, main.c led()), as ring_band.c has them: how long each shows, -1 until unset */
 enum { P_RESET, P_LISTEN, P_THINK, P_TALK, P_END, P_CALL_OUT, P_CALL_IN, P_CALL, P_CALL_END, P_ERROR, P_MUTE, P_UNMUTE,
-       P_DND, P_IDENTIFY, P_LOGIN, P_PAIRING, P_TIMER, P_TIMER_SHORT, P_SETUP, P_PLUGIN, P_COUNT };
+       P_DND, P_IDENTIFY, P_LOGIN, P_PAIRING, P_TIMER, P_TIMER_SHORT, P_SETUP, P_PLUGIN, P_OFFLINE, P_COUNT };
 static const struct { const char *name; int ms; } pats[P_COUNT] = {
     [P_RESET] = { "factory-reset", -1 }, [P_LISTEN] = { "active-start", -1 }, [P_THINK] = { "active-thinking", -1 },
     [P_TALK] = { "active-talking", -1 }, [P_END] = { "active-end", 600 }, [P_CALL_OUT] = { "call_outbound_ringing", -1 },
@@ -19,12 +19,12 @@ static const struct { const char *name; int ms; } pats[P_COUNT] = {
     [P_ERROR] = { "anim_start_error_short", 3300 }, [P_MUTE] = { "mics-off_on", -1 }, [P_UNMUTE] = { "mics-off_end", 1100 },
     [P_DND] = { "do_not_disturb", 1760 }, [P_IDENTIFY] = { "zzz_rainbow", -1 }, [P_LOGIN] = { "authenticated_setup_mode", -1 },
     [P_PAIRING] = { "scone-setup", -1 }, [P_TIMER] = { "ready-timer", -1 }, [P_TIMER_SHORT] = { "ready-timer-short", 2233 },
-    [P_SETUP] = { "setup-mode", -1 }, [P_PLUGIN] = { "wait", -1 },
+    [P_SETUP] = { "setup-mode", -1 }, [P_PLUGIN] = { "wait", -1 }, [P_OFFLINE] = { "anim_start_error_looping", -1 },
 };
 
 /* what the face shows, first wins */
 enum { M_IDLE, M_RESET, M_CALL_IN, M_CALL_OUT, M_CALL, M_LISTEN, M_THINK, M_TALK, M_TIMER, M_ERROR, M_MUTE, M_DND,
-       M_IDENTIFY, M_LOGIN, M_PLUGIN, M_PAIRING, M_SETUP };
+       M_IDENTIFY, M_LOGIN, M_PLUGIN, M_PAIRING, M_SETUP, M_OFFLINE };
 
 int pat_find(const char *name)
 {
@@ -43,7 +43,7 @@ static int pat_on(struct scene *s, int p)
  * face back from the music, and closes the drawer that was pulled over our own screen */
 void face_pattern(struct scene *s, int p, int on, long long ago)
 {
-    if (on) { s->pat[p].at = s->now - ago; s->pat[p].on = 1; if (p == P_LISTEN) s->level = 0; if (ago < 1000) scene_active(s, "the pattern %s", pats[p].name); }
+    if (on) { s->pat[p].at = s->now - ago; s->pat[p].on = 1; if (p == P_LISTEN) s->level = 0; if (ago < 1000 && p != P_OFFLINE) scene_active(s, "the pattern %s", pats[p].name); }
     else s->pat[p].on = 0;
     if (on && ago < 1000 && (p == P_LISTEN || p == P_CALL_IN || p == P_TIMER)) {
         if (s->view == V_MUSIC) s->view = V_FACE;
@@ -72,11 +72,12 @@ int face_mode(struct scene *s)
     if (pat_on(s, P_PLUGIN)) return M_PLUGIN;
     if (pat_on(s, P_PAIRING)) return M_PAIRING;
     if (pat_on(s, P_SETUP) || s->oobe) return M_SETUP;
+    if (pat_on(s, P_OFFLINE)) return M_OFFLINE;
     return M_IDLE;
 }
 
 /* the modes where the face says the Echo waits; the rest have something to say or buttons (Stop, Answer) */
-static int waits(int m) { return m == M_IDLE || m == M_MUTE || m == M_DND; }
+static int waits(int m) { return m == M_IDLE || m == M_MUTE || m == M_DND || m == M_OFFLINE; }
 
 /* the face has nothing to tell (no request, call, timer, error, setup): the music page may take its place */
 int face_calm(struct scene *s) { return waits(face_mode(s)); }
@@ -121,7 +122,7 @@ long long face_due(struct scene *s)
     if (s->view == V_FACE && !clock_mode(s, face_mode(s))) {    /* (the clock has no eyes: no frames for blinks) */
         int m = face_mode(s);
         if (m != M_MUTE && m != M_DND) soon(&due, s->face.blink_at, s->now);
-        if (m == M_IDLE || m == M_SETUP) soon(&due, s->face.sacc_at, s->now);
+        if (m == M_IDLE || m == M_SETUP || m == M_OFFLINE) soon(&due, s->face.sacc_at, s->now);
     }
     return due;
 }
@@ -170,9 +171,10 @@ static int eyes(struct scene *s, int m, float dt)
     case M_PLUGIN: col = CYAN; gx = 0.05f * sinf(t * 6.2832f / 1056); moving = 1; break;     /* looking about, as the ring's three LEDs go round */
     case M_PAIRING: col = BLUE; gx = 0.06f * sinf(t * 6.2832f / 2000); moving = 1; break;
     case M_SETUP: col = ORANGE; break;
+    case M_OFFLINE: col = 0xFF4D4D; k = 0.8f; break;
     default: break;
     }
-    if (m == M_IDLE || m == M_SETUP) {                          /* glancing about now and then */
+    if (m == M_IDLE || m == M_SETUP || m == M_OFFLINE) {                          /* glancing about now and then */
         if (s->now >= s->face.sacc_at) {
             int centre = frand(s) < 0.35f;
             s->face.sgx = centre ? 0 : (frand(s) - 0.5f) * 0.14f; s->face.sgy = centre ? 0 : (frand(s) - 0.5f) * 0.1f;
@@ -257,6 +259,10 @@ static void caption(struct scene *s, int m, int *used)
         snprintf(buf, sizeof buf, "Plugins: the settings page says how to use %s", s->act[0] ? s->act : "the action button");
         text(s, ID_FACE + 10, buf, px, 0, 0.92f * w, w / 2, y - U(15), 1, c, 255);
         break;
+    case M_OFFLINE:                     /* music goes on without Home Assistant: its line stays, the eyes say the rest */
+        if (s->music && (s->title[0] || s->mstate)) { *used = 0; break; }
+        text(s, ID_FACE + 10, "No connection to Home Assistant", px, 0, 0.9f * w, w / 2, y - U(15), 1, c, 255);
+        break;
     case M_PAIRING: text(s, ID_FACE + 10, "Bluetooth pairing", px, 0, 0.8f * w, w / 2, y - U(15), 1, c, 255); break;
     case M_RESET: text(s, ID_FACE + 10, "Resetting", px, 0, 0.8f * w, w / 2, y - U(15), 1, c, 255); break;
     case M_IDENTIFY: text(s, ID_FACE + 10, s->name, px, 1, 0.8f * w, w / 2, y - U(15), 1, c, 255); break;
@@ -296,7 +302,7 @@ static void big_clock(struct scene *s, int m)
     /* 0.56 of the height fits the Shows' 960 x 454; a narrower screen takes it smaller.  Measured on "88:88" so the
      * digits keep one size all day (a tabular look without a tabular font).  With the music's bar at the bottom
      * (0.79 of the height down) the clock is a little smaller and higher, or the date touched it */
-    int player = m == M_IDLE && s->music && (s->title[0] || s->mstate);
+    int player = (m == M_IDLE || m == M_OFFLINE) && s->music && (s->title[0] || s->mstate);
     float px = (player ? 0.48f : 0.56f) * h, fit = (float)text_measure(s, "88:88", px, 0);
     if (fit > 0.92f * w) px *= 0.92f * w / fit;
     const struct ui_text *mask = text_mask(s, clk, px, 0, w);

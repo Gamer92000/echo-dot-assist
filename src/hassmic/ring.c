@@ -105,6 +105,7 @@ const struct ring_slot ring_slots[] = {
      * round, in every model's layer config and no other slot's; not the login's blue breathing, so that a person at
      * the Echo sees which of the two a press accepts.  New slots go here, at the end: the ids are kept in designs */
     { "plugin", "wait", RING_PLAIN },
+    { "offline", "anim_start_error_looping", RING_PLAIN },         /* no Home Assistant (main.c offline_tick) */
 };
 const int ring_nslots = (int)(sizeof ring_slots / sizeof ring_slots[0]);
 enum { S_LISTEN, S_END };                 /* ring_slots' first two */

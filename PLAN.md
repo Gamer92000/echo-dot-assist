@@ -1680,6 +1680,26 @@ Run in this order. Each step says what it proves.
       that a subscribe follows at once (no request lost; needs a deadline the blocking readers do not have, and rests
       on HA keeping the run on the entity).  `fake_ha_esphome_buttons.py`: the abort told, the run's STT_START and its
       RUN_END after the next start dropped, the next run ended by its own events
+- [x] ESPHome, a reply interrupted (#493, 2026-12-29). Playback can end before Home Assistant sends the reply's
+      `RUN_END`. If the Echo has already asked for another run, that event closed its microphone and aborted the run.
+      `proto_esphome.c` remembers the outstanding end until it arrives or the new run starts. PC test
+      `fake_ha_esphome.py`: a wake word during a three-second reply, the old end before the new `RUN_START`, then live
+      microphone blocks. Also a streamed reply that asks a follow-up question. Before, both got a stop and an abort.
+      The same with `-w remote` (`fake_ha_remote_followup.py`: the reply over, a question back, the button; before, the
+      new run was stopped or a second one asked for). Until that end everything Home Assistant says is the old run's and
+      is dropped, an error and a question back too: its `_cancel_running_pipeline` waits for the old run's end before
+      the new one starts (read in 2026.12.0). Not tried on an Echo yet
+- [x] ESPHome, a run left before its `RUN_START` (2026-12-29, found in the review of #494). Cancelled, the next asked for
+      at once: the first one's late `RUN_START` ended the wait (`cancelled` 2) as if it were the second's, and its
+      `RUN_END` stopped the second (with `-w remote` its `STT_START` also set the ring listening). No event names its
+      run. Home Assistant 2026.12.0 (`assist_pipeline/run.py`): an aborted run sends `RUN_START`, its stages' starts and
+      `RUN_END`, or nothing if it had not begun. So `runs_left` counts the runs left unseen, and that many that end
+      without a word are dropped. Home Assistant also ends the current run like that, for an announcement
+      (`_cancel_running_pipeline`; with do not disturb nothing plays here): no `RUN_START` within 3 s of a dropped end
+      and it was the current run's (`tick`). The first version had no such limit and left `-w remote` deaf (its review).
+      Known limit: one of them that failed by
+      itself (an `ERROR` in the same moment) still passes for the new run's. PC tests `fake_ha_esphome_buttons.py`,
+      `fake_ha_remote_followup.py`. Not tried on an Echo yet
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
@@ -8296,6 +8316,10 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
 - [ ] **The released layer** (`hassmic-cheesecake-overlay.zip`) put on a clock Dot by `firebreak unlock --device cheesecake
       --overlay`.
+- [ ] **Guided setup** (2026-12-30): `devices/cheesecake/setup.sh` on `scripts/lib/firebreak.sh`, with the 12 V warning
+      ahead of the wiring, `unlock --check` before the unlock (`step_check`, the library's now, brownie's before) and the
+      one-way upgrade of the launch firmware named before gamer-firebreak asks for it (`UNLOCK_NOTES`).  Checked with
+      stand-ins only (`make unit-setup_firebreak`).  Not yet: any run on a Dot; `--check` has run on no cheesecake.
 - [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
       module loaded on the Echo.
 - [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and
@@ -8460,3 +8484,17 @@ it without `core_lock`: a setting that is on could read as off meanwhile, and `s
 was gone, a NULL it did not expect. Never seen on an Echo. Now every asker gets a copy of a finished list.
 `make unit-settings_index` on a PC, four threads and the colour coming and going 1000 times: the old code missed a
 setting that is there at 4-7 % of the looks, the new one at none.
+
+## The ring while Home Assistant is away (2026-12-30, discussion #498)
+
+- [x] Setting `offline_ring` (off, exported, page only): stock's `anim_start_error_looping` after 60 s without a voice
+      assistant link (`main.c` `offline_tick`, every 200 ms; `HASSMIC_OFFLINE_MS` for tests).  In the firmware and the
+      layer config of all eight models with an LED ring or LED unpacked here; stock's `uxconfig.json` (donut) plays it with the
+      "cannot connect" prompt.  Three red pulses in 2.3 s, 0x28 to 0xFF, never dark.
+- [x] Taken off before any other pattern of the Echo's own and put back after it (`led()`, `led_mu`): the layers would
+      mix.  Slot `offline`, last in both `ring_slots`; the band draws it (`P_OFFLINE`), the face has its words, neither
+      wakes the screen or holds off its clock.
+- [ ] Not seen on an Echo yet, neither a ring nor a Show.  On a Show also measure the band's CPU time: it draws at 60
+      frames a second for the whole outage, with the screen dark too (as `setup-mode` does).
+- [ ] `tests/fake_ha_offline_ring.py` does not cover Home Assistant's light coming back, a design in the slot, or
+      Wyoming (tried by hand in review, they work).

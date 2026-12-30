@@ -229,7 +229,7 @@ const LAYOUT = {
   voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute', 'mute', 'do_not_disturb'], ['Wake sound', 'wake_sound', 'wake_sound_removal'],
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
-  lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
+  lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Connection', 'offline_ring'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
@@ -269,6 +269,7 @@ const HELP = {
   volume_button_step: { help: 'How far one press of a volume button turns the volume up or down, for a call, a voice reply or a timer with a volume of its own too. A press goes to the nearest multiple of the step first: at 43 with a step of 5, up goes to 50 and down to 40. Lower it if a press changes too much. The ring has fewer lights than the volume has points, so with a small step it may look the same after a press. Home Assistant and Music Assistant still set any volume. Default 10 %.' },
   led_auto_brightness: { ha: true, help: 'The ring dims and brightens with the room, from the Echo\'s light sensor and Amazon\'s own curve, as on a stock Echo.' },
   led_brightness: { ha: true, help: 'A fixed brightness for the ring. Setting one turns auto brightness off.' },
+  offline_ring: { help: 'Pulses red once Home Assistant has been gone for a minute, and goes out as soon as it is back. The Echo\'s other lights come first, and nothing shows while the microphones are off or in Do not disturb. It pulses for as long as Home Assistant is away, also at night, so it is off by default. For a calmer light, give "No Home Assistant" a design of your own under Light ring animations.' },
   clock_display: { ha: true, help: 'The clock on the front of the Echo. Off leaves it dark: no time, no timers and no text from Home Assistant either.' },
   clock_auto_brightness: { ha: true, help: 'The clock dims and brightens with the room, from the Echo\'s light sensor, as a stock Echo does. It never gets darker than Darkest level. On by default.' },
   clock_darkest: { help: 'How dark the clock may get by itself in a dark room, while auto brightness is on. Lower it if the clock is too bright at night, raise it if you cannot read it. Default 30 %.' },
@@ -531,6 +532,7 @@ const SUB = {
   duck_for_others: 'Music drops here too while another Echo that heard you answers',
   led_auto_brightness: 'Follows the room\'s light, as on a stock Echo',
   led_brightness: 'A fixed level; turns auto brightness off',
+  offline_ring: 'Pulses red after a minute without Home Assistant',
   clock_display: 'The clock on the front; off leaves it dark',
   clock_auto_brightness: 'Follows the room\'s light',
   clock_darkest: 'How far auto brightness dims the clock in the dark',
