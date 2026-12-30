@@ -8297,7 +8297,19 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       version, with the same order of steps, a pinned gamer-firebreak (73b402c) and the layer packed on the PC from the
       release's signed bundle (byte-identical to the published one, 2026.12.25.032604), installed two Echo Dot 4s:
       the author's, from Arch Linux, and one other person's (reported on the PR).  `make unit-setup_firebreak`.  Not
-      yet on a Dot in the shared form: the published layer fetched, a layer built here, the Wi-Fi typed on the PC.
+      yet on a Dot in the shared form: a layer built here, the Wi-Fi typed on the PC.
+- [x] **Guided setup, the shared form, on a Dot** (2026-12-30, Debian 13 live, branch at c8be61b5, layer 2026.12.30.123751):
+      another Dot 4, which came on NS6572/6425 (slot B 6436).  `unlock` stopped with TWRP up: "a Fire OS build
+      firebreak does not know" (its BOOT table: 6562, 8149, 8338, 8344, 8349, 8888); slot A untouched, `link_holds` passed
+      (its first run on an Echo).  uboot_a and tee1/tee2 read over adb: 8349's, byte for byte.  `firebreak stock` by hand,
+      then the setup again: through, the layer fetched, the Wi-Fi from `secrets/wifi.conf`.  Hence brownie's STOCK_BOOT,
+      one line per known build.  Its replies then did not get back to that PC in another subnet, though they left
+      wlan0 (40 of 40 counted) and two Echo 4s in the same subnet answered it: `pc_reaches` on the last screen.  The cause
+      was the router: an old parental-control entry for this Dot's MAC, from before the install, dropped all it sent to
+      another subnet.  Without the entry Home Assistant and the settings page got through at once.  Then, from Home
+      Assistant's records: added by address, "Alexa" heard, two requests in Polish transcribed and answered, announcements played;
+      by ear: the volume and mute buttons' sounds.  Not run on an Echo: STOCK_BOOT's advice, `pc_reaches` in a whole setup.
+      cannoli and cheesecake have no STOCK_BOOT yet, though gamer-firebreak stops there alike.
 - [x] **On that second Dot: voice** (2026-12-26, read from Home Assistant).  "Alexa" from another Echo in the same room:
       heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
       played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the

@@ -1015,11 +1015,24 @@ install_screen_apps() {
     task "Installing Simple Keyboard" keyboard_get || warn "the keyboard was not installed; install any keyboard app by hand"
 }
 
+# Whether this PC gets an answer from the Echo's settings page.  An Echo Dot 4 on a Wi-Fi of its own subnet (2026-12-30)
+# had joined, and answered over USB, while its replies never got back to the PC: the address alone promised too much.
+pc_reaches() {
+    local i
+    for i in 1 2 3; do curl -s --noproxy '*' -m 4 -o /dev/null "http://$1:28931/" && return 0; sleep 1; done
+    return 1
+}
 # done_screen [line]...: the end: what to do in Home Assistant, then the model's own notes
 done_screen() {
     local SAT_NAME="$MODEL_NAME" SAT_IP= SAT_TOKEN= SAT_KIOSK=
     [ -f $OUT/setup.env ] && . $OUT/setup.env
     printf '  %s%s"%s" is running%s%s\n' "$GRN$B" "✓ " "$SAT_NAME" "${SAT_IP:+ at $SAT_IP}" "$N"
+    if [ -z "$DRY" ] && [ -n "$SAT_IP" ] && ! pc_reaches "$SAT_IP"; then
+        warn "This PC gets no answer from $SAT_IP, though the Echo has joined the Wi-Fi."
+        info "Is this PC on another network (a cable, a guest Wi-Fi, a VLAN)? Then the router has to let the two talk, both ways."
+        info "An old block of this Echo in the router (parental controls, blocked devices) does the same."
+        info "Home Assistant needs the same if it is not on the Echo's network. Try the settings page from a phone on that Wi-Fi."
+    fi
     tell "Add it in Home Assistant" \
         "Settings → Devices & services → discovered ESPHome \"$SAT_NAME\" → Add, and give it its name there" \
         "${DIM}(not listed? Add ESPHome by hand: ${SAT_IP:-its IP}, port 26053, no encryption key)$N" \

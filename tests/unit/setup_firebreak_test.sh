@@ -124,7 +124,9 @@ twrp; PROD=oriole FB_EXIT=3; run step_unlock; [ ! -e $Q/reads ]; ok_ $? "unlock:
 if [ -n "$STOCK_BOOT" ]; then
     twrp; FB_EXIT=3 BOOT_A=$NOISE; run step_unlock; [ $RC = 1 ] && said "firebreak stock --device $DEVICE"; ok_ $? "unlock: another build in slot A: said, with the command"
     twrp; FB_EXIT=3 BOOT_A=$(echo $STOCK_BOOT | cut -d' ' -f3); run step_unlock; [ $RC = 1 ] && ! said "firebreak stock"; ok_ $? "unlock: the right build in slot A: not blamed"
+    twrp; FB_EXIT=3 BOOT_A=$(tail -1 <<< "$STOCK_BOOT" | cut -d' ' -f3); run step_unlock; [ $RC = 1 ] && ! said "firebreak stock"; ok_ $? "unlock: the last build of the list in slot A: not blamed either"
     twrp; FB_EXIT=3 BOOT_A=; run step_unlock; [ $RC = 1 ] && ! said "firebreak stock"; ok_ $? "unlock: slot A not read: not blamed"
+    twrp; FB_EXIT=3 BOOT_A=$(sha256sum < /dev/null | cut -c1-64); run step_unlock; [ $RC = 1 ] && called "boot_a" && ! said "firebreak stock"; ok_ $? "unlock: slot A's read brought nothing: not blamed"
 fi
 twrp; mkdir -p $FIREBREAK_BACKUPS/$DEVICE-a $FIREBREAK_BACKUPS/$DEVICE-b $FIREBREAK_BACKUPS/other-c; touch $FIREBREAK_BACKUPS/$DEVICE-b/backup.json
 for x in $DEVICE-a $DEVICE-b other-c; do echo $x > $FIREBREAK_BACKUPS/$x/system_a.bin; done; FB_EXIT=3; run step_unlock; cp $Q/out $Q/out1; run step_unlock
@@ -249,4 +251,9 @@ cd "$top"
 OUT=$Q/none; run done_screen; ! said "secrets/update.key" && ( unset UPDATE_KEY_HERE; done_screen ) | grep -q "secrets/update.key"
 ok_ $? "last screen: no update key to back up here, the other models' as before"
 [ "$BUILD_MODE" = prebuilt ] && [ -z "$ROOTED_SKIP" ]; ok_ $? "no build counted on, no shortcut for a rooted Dot"
+# the address on the last screen: said to be out of this PC's reach where it is
+OUT=$Q; reset; echo SAT_IP=192.168.1.40 > $Q/setup.env
+run done_screen; called "curl .*http://192.168.1.40:28931/" && ! said "gets no answer"; ok_ $? "last screen: the Echo answers this PC: nothing said"
+CURL_EXIT=28; run done_screen; said "gets no answer from 192.168.1.40" && said "Add it in Home Assistant"; ok_ $? "last screen: no answer: said, and the rest all the same"
+DRY=1; run done_screen; ! called curl; ok_ $? "last screen: a dry run asks nothing"; DRY= CURL_EXIT=
 exit $fail

@@ -1,7 +1,7 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on three Echo Dot 4s**, two of them put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on four Echo Dot 4s**, three of them put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
 Assistant. The basic functions have been tried on a Dot 4 and work, voice among them. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
@@ -33,8 +33,8 @@ page: [the boot chain](#reference-the-boot-chain).
 
 ## Read this first
 
-- **This port and gamer-firebreak's whole route have run on three Echo Dot 4s**: on the first by hand, `stock` and then
-  `unlock` with the layer from that stock Dot, in one run; on two by the guided setup
+- **This port and gamer-firebreak's whole route have run on four Echo Dot 4s**: on the first by hand, `stock` and then
+  `unlock` with the layer from that stock Dot, in one run; on three by the guided setup
   ([what has and what has not][firebreak-guide]). Keep the wires on and expect to run a command again; read
   [gamer-firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
   believe gamer-firebreak.
@@ -51,9 +51,9 @@ page: [the boot chain](#reference-the-boot-chain).
 - **Keep the wires soldered.** They are the only way back if both system slots are ever broken
   ([why](#reference-the-boot-chain)). gamer-firebreak also keeps a backup of slot A, slot B and the boot metadata
   on the PC, under `~/.local/share/firebreak-backups/` on Linux.
-- A Dot on a build older than 8349 needs **no one-way step**: every Brownie build ships the same bootloader, U-Boot and
-  TEE, so gamer-firebreak asks for none, and the install brings the Dot to 8349
-  ([details](#a-dot-on-firmware-older-than-8349)).
+- A Dot on a build older than 8349 needs **no one-way step**: every Brownie build read so far ships the same U-Boot and
+  TEE, so gamer-firebreak asks for none, and the install brings the Dot to 8349. **On a build older than 6562 it stops
+  first**, and wants stock 8349 put on the Dot ([details](#a-dot-on-firmware-older-than-8349)).
 
 ## The guided setup
 
@@ -63,9 +63,12 @@ anything (`unlock --check`), runs gamer-firebreak (which asks its own questions,
 then puts the Dot on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped
 and run again at any point, and `--dry-run` shows the steps without doing any.
 
-Two people have installed an Echo Dot 4 with it. Since then its steps have been rebuilt on the ones it shares with the
-[Echo Dot 5](../cannoli/README.md#the-guided-setup): the command that unlocks is the same, but fetching the layer,
-building one of your own and typing the Wi-Fi on the PC have not run on a real Dot 4 in their present form. On
+Three Echo Dot 4s have been installed with it, the third (2026-12-30) in its present form, on the steps it shares with the
+[Echo Dot 5](../cannoli/README.md#the-guided-setup) and the Echo 4: the release's layer fetched, and the Wi-Fi handed over
+from a `secrets/wifi.conf` that was there already. That Dot came on a build gamer-firebreak does not know and needed
+[`stock`](#a-dot-on-firmware-older-than-8349) by hand before the unlock went through. The setup now reads slot A when an
+unlock stops and gives that command itself; this has only been tried with stand-ins. Nor have a layer of your own and
+typing the Wi-Fi run on a real Dot 4 in their present form. On
 Windows, gamer-firebreak is run by hand; the setup can then be run for the settings.
 
 ## What you need
@@ -192,8 +195,8 @@ gamer-firebreak's words differ from these, believe them:
 The Dot then runs this port on rooted stock Fire OS with TWRP in slot B. No button is pressed at any point:
 gamer-firebreak catches the boot loader in the second after power-on. A run that stops is resumed by running the same
 command again; it carries on from wherever the Dot is, and from TWRP it makes the image again and writes slot A
-again. A Dot on another build is brought to 8349 by these writes and asked for nothing more
-([below](#a-dot-on-firmware-older-than-8349)).
+again. A Dot on another build gamer-firebreak knows, 6562 or newer, is brought to 8349 by these writes; an older one
+needs `stock` first ([below](#a-dot-on-firmware-older-than-8349)).
 
 ## How the layer works
 
@@ -266,9 +269,25 @@ nothing to start them. It ran on one Echo Dot 4, which had this port on it, and 
 
 ### A Dot on firmware older than 8349
 
-Nothing is asked of a Dot on an older build. Every Brownie build ships the same bootloader, U-Boot and TEE, so
+**On 6562, 8149, 8338 or 8344** nothing more is asked of it: all of them ship the same bootloader, U-Boot and TEE, so
 the route has no upgrade step, and the install's writes bring the Dot to 8349 as an Amazon update would. The Echo
 Dot 4 that gamer-firebreak's route ran on came on 8149; its TEE volumes, left as they were, were not read.
+
+**On anything older** the unlock stops once TWRP is up: *Slot A holds a Fire OS build firebreak does not know*. Nothing
+was written to slot A. gamer-firebreak knows a build by its boot image, and its list starts at 6562. Leave the Dot in
+TWRP, put stock 8349 on both slots, then run the unlock again:
+
+```sh
+cd ../gamer-firebreak
+uv run firebreak stock --device brownie
+```
+
+The Dot then starts Amazon's software: unplug it if it knows a Wi-Fi, before it can update. `stock` takes TWRP away, so
+the unlock starts from the beginning, power cycles and all.
+
+An Echo Dot 4 on 6425 (NS6572, slot B on 6436) went this way on 2026-12-30. Its U-Boot and TEE, read before `stock`, were
+byte for byte 8349's, so nothing about it was one-way. What a Dot on a still older build carries, nobody has read;
+`stock` compares the U-Boot's anti-rollback version itself before it writes.
 
 ### The layer is refused
 

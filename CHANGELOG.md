@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — The guided setup: an Echo Dot 4 on old firmware, and an address this PC cannot reach
+
+- **An Echo Dot 4 on a Fire OS build older than 6562 needs stock 8349 first**, and `scripts/setup.sh brownie` now says so
+  when the unlock stops there, with the command. Its page said that nothing was needed
+  ([a Dot on older firmware](devices/brownie/README.md#a-dot-on-firmware-older-than-8349)).
+- **The last screen of every guided setup tries the Echo's address** and says when this PC gets no answer from it, as with
+  a PC and an Echo on different networks. Until now it said that the Echo was running there, reachable or not.
+
 ## 2026-12-30 — A guided setup for the Echo 4
 
 - **`scripts/setup.sh laser` goes through the whole install of an Echo 4 with you**, on Linux: gamer-firebreak and its USB
