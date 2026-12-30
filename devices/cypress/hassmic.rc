@@ -1,0 +1,40 @@
+# Home Assistant satellite instead of Alexa, installed on the product partition (INSTALL=product).
+# /data/local/hassmic is the runtime/factory copy; boot.sh there starts main.sh.  Both services do nothing unless
+# /data/local/hassmic/hassmic.conf exists.  seclabel shell: this model's SELinux is permissive (ghost_grant.ko from the
+# product-partition root hook), and the root shell domain is the one the product hook's init services already run in.
+#
+# The policy file is generated at install from the stock /odm/etc/selinux/precompiled_sepolicy + devices/cypress/sepolicy.rules
+# (Magisk v30.7 magiskpolicy; do not commit the generated policy: it is derived from Amazon firmware).  It is loaded early
+# as root in the shell domain because init, servicemanager and property_service cache their libselinux state before
+# ghost_grant.ko runs.  It must be one write of the whole policy (588576 bytes for PS75751.7860N).
+service hassmic_policy /system/bin/dd if=/product/etc/init/sepolicy.hassmic of=/sys/fs/selinux/load bs=588576 count=1
+    class main
+    user root
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+
+service hassmic_fw /system/bin/sh /data/local/hassmic/boot.sh firewall
+    class main
+    user root
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+
+service hassmic /system/bin/sh /data/local/hassmic/boot.sh satellite
+    class main
+    user root
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+
+on early-boot
+    start hassmic_policy
+
+on boot
+    start hassmic_fw
+
+# Alexa on cypress is Android apps, started by the framework: no init trigger to follow.  alexa-off.sh disables them
+# with pm, which needs the package manager up; boot_completed is when it is.
+on property:sys.boot_completed=1
+    start hassmic

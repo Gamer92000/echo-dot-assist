@@ -8506,3 +8506,72 @@ setting that is there at 4-7 % of the looks, the new one at none.
       frames a second for the whole outage, with the screen dark too (as `setup-mode` does).
 - [ ] `tests/fake_ha_offline_ring.py` does not cover Home Assistant's light coming back, a design in the slot, or
       Wyoming (tried by hand in review, they work).
+
+## Cypress port — 2026-12-30
+
+See `devices/cypress/README.md`.  The Echo Show 15 2nd gen (2024, label CP38RE,
+`ro.product.model=AEOCY`, `ro.product.device=cypress`, Fire OS 7.0 / Android 9
+SDK 28, 32-bit ARM userland, Amlogic, kernel 5.4.125-ab15, build
+PS75751.7860N / 0037146768516).  Root is not TWRP or a patched boot image: a
+U-Boot fastboot bug (CLEAR_FEATURE(ENDPOINT_HALT) returns wLength unchecked,
+giving a 4 KiB ep0 buffer's 64 KiB heap over-read/overflow; the leak contains
+`usb_configuration`, patching `descriptors` gives an arbitrary read and
+patching `interface[0]` to a fake `usb_function` calls U-Boot `run_command`)
+writes the raw ext4 `/product` partition.  `/system` and `/vendor` keep
+dm-verity; the root hook and flashing tools are in the companion
+`echo-show-15-cypress-root` repository (root service command file over adb,
+`ghost_grant.ko` clearing `selinux_state.enforcing` and updating the SELinux
+status page).  Verified on one Echo Show 15 2nd gen:
+
+- [x] **Builds.**  `make DEVICE=cypress` against firmware 7860; `STUBS=1`
+      builds the same binaries byte for byte (`devices/cypress/stubs`,
+      `tools/mkstubs.sh cypress`); CI matrix includes cypress.
+- [x] **Device values.**  Android 9 OpenSL ES audio backend (`audio_android.c`,
+      VOICE_RECOGNITION 16 kHz mono capture opens), Pryon en-US ALEXA manifest
+      loads (`alexa` active), 1920x1080 touchscreen with the light band
+      (1920x1054 between 16 px grip and 10 px band), gpio-keys volume/camera
+      shutter, `gpio-privacy` latch and button (1000 ms settle), TCS3400 lux,
+      card 0 tweeter + woofer amplifiers (no combined speaker-gain control),
+      stock sounds from the APKs, `probe.md5` matches the running 7860 device.
+- [x] **SELinux.**  `ghost_grant.ko` (source in the root repo) makes the
+      kernel and status page permissive from `on fs`; because init,
+      servicemanager and property_service cache libselinux state earlier, the
+      stock `/odm/etc/selinux/precompiled_sepolicy` + `sepolicy.rules`
+      (Magisk v30.7 `magiskpolicy`: shell may set every property and find all
+      services; 588576 bytes, md5 `dfb6cba0…`) is loaded at `early-boot` by
+      `hassmic_policy` with one `dd` write.  The generated policy is not in
+      the repository (derived from Amazon firmware).
+- [x] **Runtime.**  `/data/local/hassmic` holds the binaries and scripts
+      (`boot.sh` finds its own folder now), `/product/etc/init/hassmic.rc`
+      starts `hassmic_policy` (early-boot), `hassmic_fw` (boot) and `hassmic`
+      (boot_completed); `hassmic` runs as user `system` in the shell domain
+      through `runas`; `hassmic-home.apk` is HOME.
+- [x] **On one Echo Show 15 2nd gen.**  `hassmic` adopted by Home Assistant
+      (state/adopted, encryption key, clock/time zone), self test passes,
+      Pryon wake word active, screen UI up; Kiosk Satellite configured and
+      resumed on screen showing the HA dashboard; ports 26053/28931/28928/28929
+      open; `alexa-off.sh` disabled 57 Amazon/Alexa/UI packages (setup wizard
+      and Amazon launcher included), Amazon WebView left enabled; OTA packages
+      disabled; USB adb stable after the v15 product image; Wi-Fi via
+      `wifictl.dex` as `system` (the native Amazon Settings app
+      `com.amazon.settings.windfall` disconnected the saved network when its
+      login prompt was cancelled, so it is disabled in `device.conf`).
+- [ ] **On the Echo.**  The spoken wake word → Assist → TTS round-trip;
+      microphone mute button presses in use (the latch reports 1 = muted; not
+      yet unmuted for a live voice test); Music Assistant/Sendspin pairing;
+      phone calls (`call_mic=1` inherited, not tried); push/online updates and
+      factory promotion on the product layout (sysinstall writes `/system`);
+      the uninstall; a second unit or another build.
+- [ ] **Bluetooth.**  `btmtk_sdio_79x1.ko` exposes `hci0` through the kernel
+      BT stack and only `/dev/stpbtfwlog`, no raw HCI character device, so
+      `board.bt_dev` is NULL and `BT_SERVICE=vendor.bluetooth-1-0` is stopped;
+      no BT proxy/pairing yet.
+- [ ] **Speaker gain.**  Card 0 has separate `Tweeter Master Volume` and
+      `Woofer Master Volume` (both 110 at boot), no combined control; left
+      unset rather than unbalance the two amplifiers.
+- [ ] **Tuning.**  `volume_curve` uses `board_vol_dot2`; `cold_lead_ms` 350 ms
+      default; `sl_perf_none`, `music_ts_trusted`, `music_latency_ms` unset;
+      comms/alarm earcons not mapped (APK resource names shrunk in this build).
+- [ ] **Installer.**  `INSTALL=product` is not implemented by
+      `scripts/install-system.sh`; manual install in the device README only,
+      no `setup.sh`/guided setup, no uninstall script.

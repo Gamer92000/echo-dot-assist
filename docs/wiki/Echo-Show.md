@@ -2,7 +2,9 @@
 
 What the Echo Show's screen does as a Home Assistant satellite: the face, the menu you pull down from the top, the
 home app, music, the clock, words and timers, brightness, and Music Assistant on the screen. This page is for the
-**Echo Show 5 and Echo Show 8, both generations**. Showing a Home Assistant dashboard with Kiosk Satellite has
+**Echo Show 5 and Echo Show 8, both generations**; the **Echo Show 15 2nd gen** has an experimental manual-install
+port ([`devices/cypress/`](../../devices/cypress/README.md)) with the screen UI and Kiosk Satellite working on one
+unit (voice round-trip, Bluetooth and speaker gain still open). Showing a Home Assistant dashboard with Kiosk Satellite has
 [a page of its own](Kiosk-Satellite.md); the band of light along the bottom of the screen is on
 [Light ring](Light-ring.md#echo-show-the-light-band).
 
