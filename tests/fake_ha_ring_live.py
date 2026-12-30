@@ -281,11 +281,15 @@ async def main():
         for _ in range(int(2.4 / 0.02)):
             await asyncio.sleep(0.02); vals.append(bright5())
         lo, hi = min(vals), max(vals)
-        # 0x80, not more: the bloom's top as sampled depends on where the frames (every 33 ms) fall against the beat,
-        # 89 to B9, and at 120 bpm (15 frames a beat) that phase hardly moves within a run, so one run sees 8E at every
-        # kick (CI, alone too); the kicks are counted at 0x80 anyway
-        flashes = 1 + sum(1 for a, b in zip(vals, vals[1:]) if b >= 0x80 and a < 0x80)
-        check(hi >= 0x80 and lo <= 0x40 and 4 <= flashes <= 6, f"  the kick plays: it pumps with it (between {lo:02X} and {hi:02X}, {flashes} kicks in 2.4 s at 120 bpm)")
+        # the bloom's top as sampled depends on where the frames (every 33 ms) fall against the beat, and at 120 bpm (15
+        # frames a beat) that phase hardly moves within a run: tops from under 80 to BE (counted at 0x80, two CI runs
+        # of 2026-12-28 and 29 had 3 of 5).  So a kick is a rise over 0x60 after a fall under 0x30: between kicks the
+        # ring falls to ~0A, and nothing but a kick brings it back up
+        flashes, armed = 0, False
+        for v in vals:
+            if v <= 0x30: armed = True
+            elif v >= 0x60 and armed: flashes += 1; armed = False
+        check(hi >= 0x70 and lo <= 0x40 and 3 <= flashes <= 6, f"  the kick plays: it pumps with it (between {lo:02X} and {hi:02X}, {flashes} kicks in 2.4 s at 120 bpm)")
         httpd.shutdown()
         await asyncio.sleep(2.5)
         c.light_command(ring.key, effect="None", rgb=(1.0, 0.5, 0.0), transition_length=0.0)

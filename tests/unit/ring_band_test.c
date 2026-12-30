@@ -243,8 +243,8 @@ int main(int argc, char **argv)
     char err[200]; int id = 0, id24 = 0, end = 0; size_t sn = 0;
     const char *two = "name Two\nleds 12\nloop 0\n"
         "500:000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,FF0000,00FF00\n"
-        "2000:0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF\n";   /* 2 s: the Apply below must land
-                     within it once the ease reached it (~250 ms in); in 500 ms that left ~190 ms, missed under make -j unit (CI) */
+        "20000:0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF\n";   /* 20 s: the Apply below must
+                     land within it however slow the disk: it syncs its files, and in 2 s that was missed on CI (2026-12-29) */
     const char *once = "name Once\nleds 12\nloop once\n300:FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF\n";
     check(!rd_save(0, two, strlen(two), &id, err, sizeof err) && !rd_save(0, once, strlen(once), &end, err, sizeof err),
           "designs saved");

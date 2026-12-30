@@ -332,7 +332,8 @@ async def main():
         check("big1: 0 (0)" in pl and "big2: -1 (5)" in pl, f"3000 bytes kept; 3000 more over its 4 kB: refused (LIMIT): {[l for l in pl if l.startswith('big')]}")
         counts = [l for l in pl if l.startswith("count ")]
         check(any(l.endswith(": 0") for l in counts) and counts and counts[-1].endswith(": 1"), f"writes in a row: the first ones written, the last kept by the client for later: {counts}")
-        check(fp.until(lambda: os.path.exists(os.path.join(plugdir, "storage", "count")) and open(os.path.join(plugdir, "storage", "count")).read() == "11", 15),
+        latest = counts[-1].split()[1].rstrip(":") if counts else "?"      # (how many it takes depends on the disk: writes come back one a second)
+        check(fp.until(lambda: os.path.exists(os.path.join(plugdir, "storage", "count")) and open(os.path.join(plugdir, "storage", "count")).read() == latest, 15),
               "and written once the Echo takes writes again: the latest value")
         check(fp.logged(log, "testnet: writes its data more often than once a minute"), "said once in the log")
         used = sum(os.path.getsize(os.path.join(plugdir, "storage", f)) for f in os.listdir(os.path.join(plugdir, "storage")))
@@ -399,14 +400,14 @@ async def main():
                 if st != 200: return st, json.loads(body or b"{}")
             return fp.post(b, "/api/plugins/testnet/storage/done")
         st, r = carry(tar_of({"big": b"y" * 5000}))
-        check(st == 400 and "kB" in r.get("error", "") and open(os.path.join(plugdir, "storage", "count")).read() == "11", f"a copy over its kB: refused whole, nothing replaced: {r}")
+        check(st == 400 and "kB" in r.get("error", "") and open(os.path.join(plugdir, "storage", "count")).read() == latest, f"a copy over its kB: refused whole, nothing replaced: {r}")
         st, r = carry(tar_of({"../x": b"1"}))
         check(st == 400 and not os.path.exists(os.path.join(plugdir, "x")), f"a key that is none: refused: {r}")
         st, r = carry(tar_of({"cursor": b"from-a-wake-plugin"}), wake=1)
-        check(st == 400 and "wake word plugin's data" in r.get("error", "") and open(os.path.join(plugdir, "storage", "count")).read() == "11",
+        check(st == 400 and "wake word plugin's data" in r.get("error", "") and open(os.path.join(plugdir, "storage", "count")).read() == latest,
               f"a wake word plugin's data into one that is not: refused, nothing replaced (S4): {r}")
         st, r = carry(tar_of({"cursor": b"x"}), head=False)
-        check(st == 400 and open(os.path.join(plugdir, "storage", "count")).read() == "11", f"a copy without the source's first line (not as an Echo sends it): refused: {r}")
+        check(st == 400 and open(os.path.join(plugdir, "storage", "count")).read() == latest, f"a copy without the source's first line (not as an Echo sends it): refused: {r}")
         n0 = len(plog())
         st, r = carry(tar_of({"cursor": b"start-from-copy", "other": b"z"}))
         check(st == 200 and sorted(os.listdir(os.path.join(plugdir, "storage"))) == ["cursor", "other"], f"a copy in its place, whole: {st} {r} {os.listdir(os.path.join(plugdir, 'storage'))}")

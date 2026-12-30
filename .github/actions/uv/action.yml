@@ -1,0 +1,28 @@
+# uv and Python 3.13 for the tests, asked for up to three times: setup-uv reads its list of versions from GitHub, and one
+# 503 there failed a whole run (2026-12-27).  Pinned by its commit as every action (build.yml); raise all three together.
+name: uv
+description: astral-sh/setup-uv, tried again when a download fails
+runs:
+  using: composite
+  steps:
+    - id: first
+      continue-on-error: true
+      uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
+      with:
+        python-version: '3.13'
+    - if: steps.first.outcome == 'failure'
+      shell: bash
+      run: sleep 20
+    - id: second
+      if: steps.first.outcome == 'failure'
+      continue-on-error: true
+      uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+      with:
+        python-version: '3.13'
+    - if: steps.first.outcome == 'failure' && steps.second.outcome == 'failure'
+      shell: bash
+      run: sleep 60
+    - if: steps.first.outcome == 'failure' && steps.second.outcome == 'failure'
+      uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+      with:
+        python-version: '3.13'

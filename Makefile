@@ -540,6 +540,11 @@ UNIT_TESTS += setup_firebreak
 unit: unit-setup_firebreak
 unit-list:                              # CI splits make unit by these
 	@echo $(UNIT_TESTS)
+# Those that look at the clock while a thread of the code under test works: tests/run.py --unit runs them after the
+# others, when nothing compiles beside them
+UNIT_TIMED := ringlive ring_band display buttons buttons_privacy buttons_grab ledq
+unit-timed-list:
+	@echo $(UNIT_TIMED)
 # zigbeed's cryptography (src/zigbee/crypto.c) against Python's AES-CCM and an MMO hash of its own, and the install
 # code example of Zigbee's spec
 unit-zb_crypto: build/zb_crypto_test
@@ -964,4 +969,4 @@ version:
 clean:
 	rm -rf build
 
-.PHONY: all host host-tests unit unit-list $(addprefix unit-,$(UNIT_TESTS)) version clean kmod-missing kernel-tools FORCE
+.PHONY: all host host-tests unit unit-list unit-timed-list $(addprefix unit-,$(UNIT_TESTS)) version clean kmod-missing kernel-tools FORCE

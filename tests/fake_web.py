@@ -526,7 +526,7 @@ async def one_wait():
     async def asking(b, secs, every=0.3):
         """b left asking for SECS: the reasons it was given ("waiting" where it was armed)"""
         end = time.monotonic() + secs; got = []
-        while time.monotonic() < end: a = b.ask(); got.append(a.get("why") or a["login"]); await asyncio.sleep(every)
+        while time.monotonic() < end: a = b.ask(); got.append(a.get("why") or a["login"]); await asyncio.sleep(max(0, min(every, end - time.monotonic())))
         return got
     try:
         wait_port(PORT2, WEB2); await asyncio.sleep(0.3)
@@ -569,7 +569,7 @@ async def one_wait():
         check(a["login"] == "refused" and a.get("why") == "busy" and 1 <= a.get("retry_s", 0) <= 2 and set(got) == {"busy"} and armed() == 2 and went and approved() == 0 and out(x) and out(z),
               f"b: another browser asking as a login runs out, and left asking: not armed in the quiet time after it, the late press lets nobody in ({a})")
         # (web_press.py case 2: the late press at ~4.2 s, the stranger armed at 6.0 s, the second press let it in)
-        got = await asking(x, pressed[0] + 1.7 - time.monotonic()); went = await press()
+        got = await asking(x, pressed[0] + 1.4 - time.monotonic()); went = await press()     # (well within its 2 s: after them it would hold nobody)
         got += await asking(x, 1.5)
         check(set(got) == {"busy"} and armed() == 2 and went and approved() == 0, f"...nor for the quiet time after that press, nor after the next: each press that served nothing keeps strangers back anew ({len(got)} asks)")
         await quiet(t1 + 6.3)

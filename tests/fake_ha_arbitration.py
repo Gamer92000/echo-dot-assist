@@ -92,8 +92,8 @@ async def main():
 
     # the volume keys on both: the member hands its network to the one Echo that asked
     b.pair(); await asyncio.sleep(1.5); a.pair()
-    ok = await until(lambda: b.net() == a.net() and "(key from pairing)" in b.text(), 8)
-    check(ok and "pairing: handing network" in a.text(),
+    ok = await until(lambda: b.net() == a.net() and "(key from pairing)" in b.text() and "pairing: handing network" in a.text(), 8)
+    check(ok,
           "volume keys on both: joined without Home Assistant")
     await until(lambda: a.st("arbitration_peers") == 1 and b.st("arbitration_peers") == 1, 10)
     await asyncio.sleep(2)                          # the member's last two copies of its "give" (they would let b back in)

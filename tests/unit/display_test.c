@@ -278,6 +278,8 @@ static int face_is(int h, int m, int lead)
     return pic();
 }
 static int twelve;
+static int face_now(void);
+static int face_dot(void) { return face_now() && dot(0, 21) == 1 && !dot(4, 21); }
 static int face_now(void)
 {
     time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
@@ -299,7 +301,9 @@ static void clockface(void)
     twelve = 1; display_12h(1); check(until(face_now, 3000) && !dot(0, 21) && !dot(4, 21), "12-hour face: 9, no 0, no dot");
     hour(0); check(until(face_now, 3000), "12-hour face: 12 at midnight");
     pthread_mutex_lock(&core_lock); running = 1; left = 7200000; pthread_mutex_unlock(&core_lock);
-    check(until(face_now, 1000) && (usleep(1500000), face_now()) && dot(0, 21) == 1 && !dot(4, 21), "a timer of two hours: the time, and the dot");
+    /* the dot waited for (the face is there before it), and both there still later.  Waited for that time too: display.c
+     * looks once a second, so a look right after the minute changed finds the last one's face (CI, 2026-12-30) */
+    check(until(face_dot, 3000) && (usleep(1500000), until(face_dot, 1500)), "a timer of two hours: the time, and the dot");
     pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
     /* nobody set the clock: dashes; the time as soon as it is set */
     synced = 0; want("", "          #", "#### ####   #### ####", "          #", "");

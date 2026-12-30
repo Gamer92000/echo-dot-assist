@@ -252,8 +252,14 @@ check(ok(run("-M", "-n", "2", media_url + f"/to/{s13}/https")), "redirect to sys
 check(run("-M", "-k", "-n", "2", media_url + f"/to/{media12}/https")["rc"] == -1, "no local trust after leaving the origin")
 r = run("-M", "-n", "3", media_url + "/away")
 check(r["rc"] == -1 and "does not check out" in r["err"], f"sent away and back again: the CA stays dropped ({r['err']})")
-r = run("-M", "-k", f"https://localhost.:{media13}")
-check(r["rc"] == -1 and "does not check out" in r["err"], f"the name with a dot at its end is that address too: checked with checks off ({r['err']})")
+# (not in /etc/hosts with its dot: the system's resolver answers it, and now and then CI's did not, 2026-12-29.  Asked
+# again then; a machine without one that knows it cannot tell anything here)
+for _ in range(6):
+    r = run("-M", "-k", f"https://localhost.:{media13}")
+    if "cannot resolve" not in r["err"]: break
+    time.sleep(1)
+if "cannot resolve" in r["err"]: print(f"skip the name with a dot at its end: {r['err']}")
+else: check(r["rc"] == -1 and "does not check out" in r["err"], f"the name with a dot at its end is that address too: checked with checks off ({r['err']})")
 try: v6 = serve(local_chain, host="::1")
 except OSError: v6 = None; print("skip an IPv6 address: none on this machine")
 if v6:

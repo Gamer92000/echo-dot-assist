@@ -348,7 +348,10 @@ goes into them must go into that key too (the step "Radio pins"). To build them 
 files under `ci-root/`, kept in the Actions cache per runner image, so apt runs only when GitHub's image is new),
 builds `make host-tests` against them and hands both on as one artifact (`tests-env`: `build/` and `ci-root/`, which
 the other jobs put on `PATH` and `LD_LIBRARY_PATH`); eight `test` jobs then run a shard each
-(`tests/run.py -j 2 --strict --shard K/8`), and two `unit` jobs half of `make unit` each (`--unit K/2`). Two tests at a
+(`tests/run.py -j 2 --strict --shard K/8`), and two `unit` jobs half of `make unit` each (`--unit K/2`; those that
+measure time, `UNIT_TIMED` in the Makefile, after the others, when nothing compiles beside them). `/tmp`, where the
+tests keep their files, is a tmpfs in all of them: hassmic syncs every state file, and the runner's disk is slow at
+that. uv comes through `.github/actions/uv`, which asks again when a download fails. Two tests at a
 time on a runner's four cores, and no reruns: a test that fails failed, there is no "flaky" in CI. Until 2026-12-08 all
 of them ran at once on one runner and a failure ran again alone; across 100 runs every one had some test fail under
 that load, and three races of hassmic's own hid among them as "flaky". The shards are packed by `DURATIONS` in

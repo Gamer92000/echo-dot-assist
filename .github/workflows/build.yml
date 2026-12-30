@@ -387,9 +387,7 @@ jobs:
           fetch-depth: 0
       # uv fetches Python and installs the wheels in parallel.  No cache: setup-uv prunes downloaded wheels from it in
       # CI anyway, since PyPI is as fast as restoring them.
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
-        with:
-          python-version: '3.13'
+      - uses: ./.github/actions/uv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: tests-env
@@ -412,6 +410,11 @@ jobs:
       # 24.04 lets only programs with an AppArmor profile make user namespaces unless this is off
       - name: User namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      # The tests' files are in memory, as on a PC whose /tmp is a tmpfs: hassmic syncs every state file (statefile.c),
+      # and the runner's disk is slow at that: thirteen small files in a row took over two seconds (plugins-net,
+      # 2026-12-30), which checks of times are not made for.  Under act (no mount allowed): the disk, as before
+      - name: /tmp in memory
+        run: sudo mount -t tmpfs -o mode=1777,size=6g tmpfs /tmp || true
       - name: Tests
         run: .venv/bin/python tests/run.py -j 2 --strict --skip unit --shard ${{ matrix.shard }}/$SHARDS
       - name: Test logs
@@ -435,9 +438,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0                # unit-plugmsg holds the scope lock to every release tag
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
-        with:
-          python-version: '3.13'
+      - uses: ./.github/actions/uv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: tests-env
@@ -451,8 +452,10 @@ jobs:
         run: uv sync --locked
       - name: User namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: /tmp in memory
+        run: sudo mount -t tmpfs -o mode=1777,size=6g tmpfs /tmp || true
       - name: Tests
-        run: .venv/bin/python tests/run.py --strict --unit ${{ matrix.half }}/2 unit
+        run: .venv/bin/python tests/run.py -t 600 --strict --unit ${{ matrix.half }}/2 unit
       - name: Test logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
@@ -470,9 +473,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0                # the released build is built from its tag
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
-        with:
-          python-version: '3.13'        # .venv; Home Assistant's own venv asks for 3.14 (--setup)
+      - uses: ./.github/actions/uv        # .venv; Home Assistant's own venv asks for 3.14 (--setup)
       - name: Packages
         timeout-minutes: 8
         run: |
@@ -492,6 +493,8 @@ jobs:
       # AppArmor profile make user namespaces unless this is off
       - name: User namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: /tmp in memory
+        run: sudo mount -t tmpfs -o mode=1777,size=6g tmpfs /tmp || true
       - name: Drop In blueprint in Home Assistant
         env:
           HASSMIC_HA_REQUIRED: '1'      # here a skip is a failure

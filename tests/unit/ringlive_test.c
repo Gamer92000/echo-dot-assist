@@ -448,7 +448,8 @@ int main(void)
      * stayed ours, and the writer put dark back over what came, until the mute's hold and resume) */
     put(frame, dark); level = 1;
     struct live_led dim = { 1, 0.05f, 1, 1, 1 }; ringlive_led_set(0, &dim); msleep(300);
-    ringlive_fade(400); dim.on = 0; ringlive_led_set(0, &dim); msleep(900);
+    ringlive_fade(400); dim.on = 0; ringlive_led_set(0, &dim);
+    msleep(500); WAIT(!ringlive_active() && !strcmp(t, dark)); msleep(400);     /* the fade over, however late the writer runs */
     w0 = ringlive_writes(); put(frame, "00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF00FFFF\n");
     msleep(600); get(t, sizeof t);
     check(ringlive_writes() == w0 && !strncmp(t, "00FFFF", 6), "a fade that reads 00 before its end: handed back all the same");

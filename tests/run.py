@@ -22,7 +22,8 @@ tests whose checks ran ahead of what they checked, and every run had some.  At t
 A test that fails without --strict runs again alone afterwards (up to RETRY_MAX of them, one after the other): passing
 alone, it counts as flaky (a warning with its first log, <name>.first.log), not a failure; failing again, it fails.
 Locally, with -j 8 or more, that is still handy; a flaky test is worth a look all the same.  --unit K/N runs every
-N-th of make's unit tests from the K-th on (`make unit-list`) in place of `make unit`, for CI's two unit jobs."""
+N-th of make's unit tests from the K-th on (`make unit-list`) in place of `make unit`, for CI's two unit jobs; those
+that measure time (`make unit-timed-list`) after the others, two at once: beside four compilers their threads came late."""
 import argparse, json, os, shlex, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -134,7 +135,7 @@ DURATIONS = {
     "arb-window": 80, "zigbee": 78, "zigbee-choice": 32, "zigbee-rejoin": 63, "screen-9": 77, "wifi-roam": 73, "ma-api": 69, "ota-port": 68,
     "plugins-community": 61, "esphome": 58, "sources": 58, "screen-words": 57, "dropin": 56, "remote-retry": 55,
     "wifi-join": 54, "arb-duck": 54, "esphome-features": 51, "arb-ringstop": 49, "plugins-race": 47, "plugins-music": 46,
-    "mww-migrate": 42, "wakealign": 40, "ring-live": 50, "stop-word": 35, "bt-reconnect": 42, "hfp": 34, "bt-chime": 32,
+    "mww-migrate": 42, "wakealign": 40, "ring-live": 50, "stop-word": 35, "bt-reconnect": 56, "hfp": 34, "bt-chime": 32,
     "end-of-request": 49, "esphome-timers": 25, "ota-push": 25, "arbitration": 23, "sounds": 22,
     "plugins-lan": 21, "arb-kiosk": 19, "arb-rounds": 19, "wakesound": 19, "mww": 19, "wake-sound-auto": 19,
     "sendspin": 17, "sendspin-14": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
@@ -245,10 +246,13 @@ def main():
     if a.unit:
         try: k, n = (int(x) for x in a.unit.split("/")); assert 1 <= k <= n
         except (ValueError, AssertionError): sys.exit(f"--unit K/N, 1 <= K <= N: {a.unit}")
-        names = subprocess.run(["make", "-s", "unit-list"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        names, timed = (subprocess.run(["make", "-s", t], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split() for t in ("unit-list", "unit-timed-list"))
+        names = [u for u in names if u not in timed] + timed        # so each half has its share of the timed ones
         part = ["unit-" + u for i, u in enumerate(names) if i % n == k - 1]
+        late = [u for u in part if u[5:] in timed]; early = [u for u in part if u not in late]
+        both = "; ".join(["r=0"] + [f"make -s -j{j} -k {' '.join(us)} || r=1" for j, us in ((4, early), (2, late)) if us] + ["exit $r"])
         print(f"unit {k} of {n}: {' '.join(part)}", flush=True)
-        table = [(name, ["make", "-s", "-j4", "-k", *part] if name == "unit" else argv) for name, argv in TESTS]
+        table = [(name, ["sh", "-c", both] if name == "unit" else argv) for name, argv in TESTS]
     tests = [t for t in table if (not a.names or t[0] in a.names) and t[0] not in a.skip]
     unknown = (set(a.names) | set(a.skip)) - {n for n, _ in TESTS}
     if unknown: sys.exit(f"no such test: {' '.join(sorted(unknown))} (-l lists them)")
