@@ -13,6 +13,13 @@ What changed for people using the Echo, newest first. Details and measurements a
   A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
   devices to sleep until it restarts.
 
+## 2026-12-30 — Kiosk Satellite's microphone on the Echo Show 5 and Echo Show 8
+
+- **An app plugin that talks, such as a doorbell's two-way talk, should now get the microphone on the Echo Show 5 (1st
+  and 2nd gen) and Echo Show 8 (1st gen)** while "Kiosk Satellite microphone" is on (issue #492). Until now Android
+  refused it there as long as the Echo listened for the wake word. Pick "Voice communication" in the plugin. This has not
+  been tried on an Echo yet: please say in the issue how it went. The Echo Show 8 (2nd gen) works as before.
+
 ## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
 
 - **`scripts/setup.sh cheesecake` goes through the install with you**, on Linux: the tools, this project's layer, the

@@ -10,13 +10,12 @@
  *  - recording rights: recordingAllowed() (libserviceutility.so) wants RECORD_AUDIO, then lets uid 0 through and, as
  *    OpenSL ES names no package, looks up one for any other uid to note the app op against: hassmic runs as system
  *    (1000, package "android"; device.conf DAEMON_USER);
- *  - one capture at a time: Android 7 lets a newer AudioRecord take the input from a HOTWORD one, so amazon.speech.sim
- *    (which records 1999 and 2999 itself) must be disabled first;
+ *  - one capture of the ASR pipeline: amazon.speech.sim (which records 1999 and 2999 itself) must be disabled first.
+ *    A second recorder starts only as Fire OS's policy lets it (want_hot, callmic_open below);
  *  - the preset: VOICE_RECOGNITION is the closest OpenSL ES has to stock's HOTWORD source, both pick the ASR pipeline
  *    (getAspPipelineType in the HAL); HOTWORD itself is not reachable from OpenSL ES. */
 #include "resample.h"
 #include "audio.h"
-#include "android_capture.h"
 #include "settings.h"
 #include "core.h"
 #include "afe_parcel.h"
@@ -100,13 +99,18 @@ static long long now_ms(void);
 /* Another app's recording (Kiosk Satellite's microphone) does not take the input from a HOTWORD one here, as AOSP's
  * would: Fire OS's startInput asks startInput_fosExt_supportMultipleInputStreams (1) before it preempts a HOTWORD
  * input, then admits the newcomer beside it (checkers' libaudiopolicymanagerdefault.so, 2026-11-26) */
-/* Keep the assistant on HOTWORD while either hassmic or a Kiosk plugin may need the other recorder. */
+/* HOTWORD only while a second recorder may want to run beside: a call's (callmic_open to _close), or Kiosk Satellite's
+ * for as long as its microphone is allowed (setting kiosk_mic; nobody tells us when the app records).  Android 7.1's
+ * startInput_fosExt_allowMultipleInputStreams refuses the app's VOICE_COMMUNICATION beside VOICE_RECOGNITION (issue
+ * #492, cronos: AudioRecord start() -38).  Else the assistant's records VOICE_RECOGNITION as it always did (the same ASR
+ * pipeline), so nothing changes for an Echo with neither, and a model whose policy treats HOTWORD otherwise risks only
+ * these.  Not for the app on Android 9 (athena): it was measured recording beside VOICE_RECOGNITION there (2026-10-26),
+ * HOTWORD all day was not.  Switched off while the app records, VOICE_RECOGNITION is refused until main.sh has ended the
+ * app (a few seconds): cap_read's reopening gets it then */
 static atomic_int hot_for_call;
-static int want_hot(void)
-{
-    return android_want_hot(atomic_load(&hot_for_call), settings_kiosk_mic(), callmic_present(), atomic_load(&hot_failed))
-        && now_ms() >= atomic_load(&hot_later);
-}
+static int hot_for_app(void) { return !a9 && settings_kiosk_mic(); }
+static int hot_wanted(void) { return atomic_load(&hot_for_call) || hot_for_app(); }
+static int want_hot(void) { return hot_wanted() && !atomic_load(&hot_failed) && now_ms() >= atomic_load(&hot_later) && callmic_present(); }
 #define HOT_TRIES 3                     /* failures of the moment in a row: then for good (each costs audio: a reopen) */
 static atomic_int hot_tries;            /* reset by a HOTWORD read that brought audio */
 static atomic_int cm_beside;            /* the call's recorder runs beside the HOTWORD capture (callmic_*) */
@@ -161,6 +165,10 @@ static struct {
 static void *nrec;
 static size_t nat_have;                 /* what of the block filling came already (kept over a read that gave up) */
 static long long nat_t0, nat_got, nat_lost_said;   /* when it started, the samples read since, the last word of a loss */
+static long long nat_least, nat_look;   /* nat_read: the least it was behind since the last look (ms), nat_got at that look */
+#define NAT_LOOK_S 60
+#define NAT_DRIFT_MS 60                 /* the most a look takes for the clocks' drift: 1000 ppm (a Show 5's output: ~350) */
+static void nat_count(long long now) { nat_t0 = now; nat_got = nat_look = 0; nat_least = INT32_MAX; }
 static short nbuf[CAP_BLOCK];
 
 static int nat_load(void)
@@ -205,7 +213,7 @@ static int nat_open(void)
      * callback, TRANSFER_SYNC (3), no flags, the caller's uid and pid */
     int st = nat.set(o, 1999, CAP_RATE, 1, 0x10, CAP_NBUF * CAP_BLOCK, NULL, NULL, 0, 0, 0, 3, 0, -1, -1, NULL);
     if (st == 0) st = nat.start(o, 0, 0);
-    if (!st) { nat_t0 = now_ms(); nat_got = 0; }
+    if (!st) nat_count(now_ms());
     if (st) {
         /* PERMISSION_DENIED (-1) or BAD_VALUE (-22): the source is not this process's, for good; anything else (NO_INIT,
          * DEAD_OBJECT: audioserver busy or restarting) is tried again later */
@@ -239,7 +247,17 @@ static int nat_read(const void **data)
     long long now = now_ms(), behind = (now - nat_t0) - nat_got * 1000 / CAP_RATE;
     if (behind > CAP_NBUF * CAP_BLOCK * 1000 / CAP_RATE + 200 && now - nat_lost_said >= 1000) {
         fprintf(stderr, "audio: HOTWORD capture held up: about %lld ms of the mic lost\n", behind - CAP_NBUF * CAP_BLOCK * 1000 / CAP_RATE);
-        nat_lost_said = now; nat_t0 = now; nat_got = 0;
+        nat_lost_said = now; nat_count(now);
+    } else {
+        /* HOTWORD runs for days while Kiosk Satellite's microphone is allowed, and the codec's clock is not ours: at
+         * 350 ppm the count was 840 ms behind every 40 min with nothing lost.  So the start follows the least it was
+         * behind in each minute (what is only waiting in the ring is not in that): a slow codec's by NAT_DRIFT_MS at
+         * most, so that a caller losing more than that a minute is still told; ahead is never a loss, all of it */
+        if (behind < nat_least) nat_least = behind;
+        if (nat_got - nat_look >= NAT_LOOK_S * (long long)CAP_RATE) {
+            nat_t0 += nat_least < NAT_DRIFT_MS ? nat_least : NAT_DRIFT_MS;
+            nat_look = nat_got; nat_least = INT32_MAX;
+        }
     }
     *data = nbuf;
     return sizeof nbuf;
@@ -352,7 +370,7 @@ int cap_read(const void **data)
     int w0 = atomic_load(&cap_want);                      /* (beside_giveup may ask for the call's source in cap_open) */
     if (!rec_obj && !nrec && cap_open() < 0) {
         /* a call's source refused: the assistant's again, and the call keeps micAsr (callmic_open is told) */
-        if (w0 == SRC_CALL && atomic_load(&cap_want) == SRC_CALL) { fprintf(stderr, "audio: no VOICE_COMMUNICATION capture, back to VOICE_RECOGNITION\n"); atomic_store(&cap_want, SRC_ASR); atomic_store(&cap_now, -1); return 0; }
+        if (w0 == SRC_CALL && atomic_load(&cap_want) == SRC_CALL) { fprintf(stderr, "audio: no VOICE_COMMUNICATION capture, back to the assistant's\n"); atomic_store(&cap_want, SRC_ASR); atomic_store(&cap_now, -1); return 0; }
         sleep(1); return 0;
     }
     static int stalls;                          /* a HOTWORD capture reopened in a row with nothing read */
@@ -1445,6 +1463,15 @@ int callmic_open(void)
             if (w) { atomic_store(&beside_fails, 0); atomic_store(&cm_beside, 1); fprintf(stderr, "audio: call capture VOICE_COMMUNICATION beside HOTWORD\n"); return 0; }
             crec_close();
         }
+        /* Kiosk Satellite records (a doorbell's talk): the policy refuses any second VOICE_COMMUNICATION, the one
+         * recorder's too if it switched, and without a word (OpenSL ES drops start()'s answer): it would give the call
+         * and the wake word nothing for seconds.  HOTWORD runs on and the call takes the assistant's (call.c) */
+        if (hot_for_app()) {
+            fprintf(stderr, "audio: no VOICE_COMMUNICATION capture beside HOTWORD (Kiosk Satellite recording?)\n");
+            callmic_close();
+            pthread_mutex_lock(&mode_mu); if (voip_moded) mode_back(); pthread_mutex_unlock(&mode_mu);
+            return -1;
+        }
         fprintf(stderr, "audio: no VOICE_COMMUNICATION capture beside HOTWORD: the one capture switches for the call\n");
     }
     atomic_store(&cap_want, SRC_CALL);
@@ -1482,7 +1509,7 @@ void callmic_close(void)
     pthread_mutex_lock(&crec_mu);
     if (atomic_exchange(&cm_beside, 0)) crec_close();
     pthread_mutex_unlock(&crec_mu);
-    atomic_store(&hot_for_call, 0);
+    atomic_store(&hot_for_call, 0);                     /* the assistant's back on VOICE_RECOGNITION (or not: hot_wanted) */
     atomic_store(&cap_want, SRC_ASR);
 }
 
