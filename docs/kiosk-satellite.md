@@ -134,6 +134,9 @@ byte for byte). So hassmic records on HOTWORD there for as long as `kiosk_mic` i
 the same ASR pipeline. Athena stays on `VOICE_RECOGNITION`, as measured above. Not yet tried on an Echo: the app's
 recording and the wake word beside each other on these three. While the app records, a call of hassmic's own gets no
 `VOICE_COMMUNICATION` recorder (the policy refuses a second one) and takes the assistant's microphone (`callmic_open`).
+Where HOTWORD fails for the moment hassmic takes `VOICE_RECOGNITION`, beside which the policy refuses whichever of the
+two came second, and tries HOTWORD again and again for as long as `kiosk_mic` is on (`hot_later_by`: after 10 s, later
+up to 10 min; at once where `VOICE_RECOGNITION` delivers nothing, the app having been first).
 
 ## Internet access
 

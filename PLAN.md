@@ -5096,8 +5096,8 @@ Run in this order. Each step says what it proves.
       (audio_android.c `hot_wanted`), not on athena, where the app records beside VOICE_RECOGNITION (above).  From the
       firmware only: open, on a cronos, the plugin's talk with the wake word beside it, and the wake word on HOTWORD
       over days.  A call of hassmic's own while the app records takes the assistant's microphone (`callmic_open`).
-      Known: should HOTWORD fail three times in a row, VOICE_RECOGNITION takes over for the run and hears nothing while
-      the app records.
+      Where HOTWORD fails for the moment it is never given up while `kiosk_mic` is on: again after 10 s, from the third
+      failure in a row on after 20 s doubling to 10 min, at once where VOICE_RECOGNITION delivers nothing (the app records).
 - [x] Kiosk Satellite review fixes (2026-11-01, PR #76): `app/AmazonWebView` stays on checkers and cronos (the only provider;
       checkers had none); `kiosk_tick` replaces once-per-boot: install, reinstall and an ended app handled within 10 s
       (`mResumedActivity` is hassmic-home), one open a minute; `kiosk_camera` (off); `board.kiosk` instead of the band for the
