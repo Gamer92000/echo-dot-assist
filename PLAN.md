@@ -8540,3 +8540,27 @@ setting that is there at 4-7 % of the looks, the new one at none.
       frames a second for the whole outage, with the screen dark too (as `setup-mode` does).
 - [ ] `tests/fake_ha_offline_ring.py` does not cover Home Assistant's light coming back, a design in the slot, or
       Wyoming (tried by hand in review, they work).
+
+## A phone plugin's answer dropped by the kernel (2026-12-31, issue #508)
+
+- [x] Cause: `nf_conntrack_sip`, assigned by the kernel itself to flows to UDP 5060 (`nf_conntrack_helper` 1, the default
+      of 3.18 and 4.4).  A REGISTER makes an expectation for the Echo's SIP port; a message with SDP makes two, for the audio
+      port rounded down to an even one and the next.  The SIP plugin's ports are 28940 and 28941
+      (where no other plugin took them first): the same port twice, `-EBUSY`, `NF_DROP`, `send` answers EPERM.  On a
+      Dot 2 with plain datagrams (REGISTER, then INVITE with SDP; helper 1):
+
+      | SIP port | Audio port | To port | INVITE |
+      |---|---|---|---|
+      | 45060 | 45061 | 5060 | EPERM |
+      | 45100 | 45101 | 5060 | EPERM |
+      | 45070 | 45072 | 5060 | sent |
+      | 45081 | 45082 | 5060 | sent |
+      | 45090 | 45091 | 5062 | sent |
+
+- [x] `lockdown.sh` `helper_off`: the switch written 0 before the rules are loaded and looked at every 5 s; not in
+      stock-online mode.  By the kernel images: the SIP helper is in the Dot 2, Echo 2, Echo Show 5 (both) and
+      Echo Show 8 (1st gen); the Shows run 4.9, where the switch is 0 by default (not looked at on one).  None in the
+      Dot 3's, Echo Input's, Dot 4's, Echo 4's or Echo Show 8's (2nd gen); the Dot 5s' configurations have it off.
+      The function run on the Dot 2: 1 became 0, the refused pair of ports then sent on a new connection, and stayed
+      refused on the one from before: hence the restart after the update.
+- [ ] A real call on a Dot 2 with this version (the reporter's worked with the switch 0 by hand).

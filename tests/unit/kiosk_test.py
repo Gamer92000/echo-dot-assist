@@ -232,6 +232,30 @@ with tempfile.TemporaryDirectory() as tmp:
         o = firewall(tmp, "wrong || echo NOTICED")
         check(f"{name}: uninstalled with internet off: its ports alone noticed", "NOTICED" in o and "ports admitted" in o, o)
 
+# ------------------------------------------------------------------ the kernel's connection tracking helpers (issue #508)
+with tempfile.TemporaryDirectory() as tmp:
+    h = tmp + "/helper"
+    with open(tmp + "/device.conf", "w") as f: f.write("")
+    def helper(v, steps="helper_off"):
+        if os.path.exists(h): os.unlink(h)
+        if v is not None:
+            with open(h, "w") as f: f.write(v)
+        return firewall(tmp, f"CT_HELPER={h}\n{steps}")
+    o = helper("1\n")
+    check("helpers on: switched off and said", open(h).read() == "0\n" and o == "connection tracking helpers off\n", o)
+    o = helper("0\n")
+    check("helpers off: nothing said", open(h).read() == "0\n" and o == "", o)
+    o = helper(None)
+    check("a kernel without the switch: nothing said, no file made", o == "" and not os.path.exists(h), o)
+    o = helper("1\n", f"helper_off; echo 1 > {h}; helper_off")
+    check("on again: off again at the next look", open(h).read() == "0\n" and o.count("helpers off") == 2, o)
+    o = helper(None, "CT_HELPER=/dev/null; helper_off; helper_off")      # (what is written there is not kept)
+    check("not taken: said once, not every 5 s", o.count("\n") == 1 and "NOT OFF" in o, o)
+    t = open(ROOT + "/scripts/device/lockdown.sh").read(); at = t.index('OTA_ONLY=; [ "$1" = ota-only ]'); own = t.index('[ "$1" = services ] || {')
+    check("the kernel's own path", "\nCT_HELPER=/proc/sys/net/netfilter/nf_conntrack_helper\n" in t)
+    check("at the start and at every look, never in stock-online mode nor by check",
+          "helper_off" not in t[at:own] and "helper_off;" in t[own:].split("\n")[0] and "\n    helper_off\n" in t[own:].split("while sleep 5; do")[1], t[own:])
+
 # ------------------------------------------------------------------ the DLNA renderer (issue #109)
 # /proc/net/{tcp,tcp6,udp,udp6} as the kernel prints them: a header, then sl, local, remote, state, queues, timer,
 # retransmits, uid, ...  A Java server socket is an IPv6 one (":::2326").

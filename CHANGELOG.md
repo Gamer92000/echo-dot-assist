@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — Phone calls by a plugin on the Echo Dot 2 and Echo 2
+
+- **A call answered at an Echo Dot 2 with the Phone (SIP) plugin kept ringing at the caller, and calls out did not go
+  out** (issue #508). A part of Amazon's Linux kernel that looks into phone traffic threw the Echo's answer away. It is now
+  switched off. The Echo 2 has the same part. **Restart the Echo once after this update**: a connection to the phone
+  system that already stands keeps the old behaviour. Found by m411b's tests; a real call with this version has not
+  been tried yet.
+
 ## 2026-12-30 — Bluetooth: a missed answer no longer holds up connecting
 
 - **An Echo that calls a phone or a Bluetooth speaker could miss the answer if it was busy at that very moment.** It then
