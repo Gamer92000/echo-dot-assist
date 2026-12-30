@@ -1,6 +1,6 @@
 #!/bin/bash
-# The guided setup of the Dots gamer-firebreak roots (scripts/lib/firebreak.sh, devices/<codename>/setup.sh: cannoli,
-# brownie; setup_firebreak_test.sh <codename>), its real steps with stand-ins for adb, gamer-firebreak,
+# The guided setup of the Echos gamer-firebreak roots (scripts/lib/firebreak.sh, devices/<codename>/setup.sh: cannoli,
+# cheesecake, brownie, laser; setup_firebreak_test.sh <codename>), its real steps with stand-ins for adb, gamer-firebreak,
 # GitHub, sudo and the prompts: nothing here needs an Echo or the network, and nothing is installed.  What went wrong
 # in its first version (PR #431): a dry run that failed, any rooted Dot taken for one with the port, a fixed address
 # asked for before the Dot had a network, a layer that broke off kept as the layer.
@@ -15,13 +15,18 @@ FIREBREAK=$Q/firebreak UDEV_RULES=$Q/rules WIFI_WAIT=2 HOME=$Q
 sleep() { SECONDS=$((SECONDS + 1)); }; _tick() { :; }
 
 # --- the stand-ins: the Dot is what these say
-UIDN=0 PORT= IP= STATE_ADB=device RUNS=1
+UIDN=0 PORT= IP= STATE_ADB=device RUNS=1 NOISE=$(echo noise | sha256sum | cut -c1-64) FIREBREAK_BACKUPS=$Q/backups
+adb_60() { adb "$@"; }; USB_SLEEP=$Q/none
+link_read() { echo x >> $Q/reads; [ -n "$BREAKS" ] && [ $(wc -l < $Q/reads) -ge $BREAKS ] && { echo short; return; }; echo "$READS"; }
 usb_serial() { [ -n "$STATE_ADB" ] && export ANDROID_SERIAL=dot; }
 adb() {
     echo "adb $*" >> $Q/calls
     case "$*" in
     get-state) echo "$STATE_ADB";;
     "shell id -u") echo "$UIDN";;
+    "devices -l") [ -z "$OFFLINE" ] || printf 'List of devices attached\n%s\n' "$OFFLINE";;
+    *"/dev/urandom"*) [ -z "$NOLINK" ] && echo "$NOISE  /tmp/hassmic-link";;
+    *boot_a*) echo "$BOOT_A  -";;
     *ro.product.device*) echo "$PROD";;
     *"/system/hassmic/VERSION"*) [ -f $Q/port ] && echo 2026.12.25.000000;;
     *cmdline*) [ -n "$RUNS" ] && printf '/system/hassmic/hassmic\0-P\0esphome\0';;
@@ -45,7 +50,7 @@ todo() { echo "TODO $1"; }; need_sudo() { :; }; need_tools() { echo "TOOLS $*"; 
 menu() { printf -v "$1" '%s' "$PICK"; shift; printf 'MENU %s\n' "$@"; }
 prompt() { printf -v "$1" '%s' "$3"; }
 run() { : > $Q/calls; "$@" > $Q/out 2>&1; RC=$?; }
-reset() { PROD=$DEVICE PICK=0 ANSWER= OTHER_ID=; rm -rf $Q/setup.build $Q/pushed $Q/port $Q/unlock.layer $Q/ip $Q/fw $Q/setup.env; STATE_ADB=device UIDN=0 RUNS=1 FB_PORT= FB_EXIT= CURL_EXIT=; }
+reset() { PROD=$DEVICE PICK=0 ANSWER= OTHER_ID=; rm -rf $Q/setup.build $Q/pushed $Q/port $Q/unlock.layer $Q/ip $Q/fw $Q/setup.env; STATE_ADB=device UIDN=0 RUNS=1 FB_PORT= FB_EXIT= CURL_EXIT= OFFLINE= NOLINK= BOOT_A= READS=$NOISE; rm -rf $Q/reads $FIREBREAK_BACKUPS; }
 said() { grep -q -- "$1" $Q/out; }; called() { grep -q -- "$1" $Q/calls; }
 
 # --- a dry run walks every step, with nothing there and nothing asked of anything
@@ -88,12 +93,14 @@ id() { echo "me plugdev"; }; run step_firebreak; [ $RC = 0 ] && ! called usermod
 SSH_CONNECTION=; unset -f id
 
 # --- the unlock: root is not the port
+reset; DRY=1; run step_unlock; DRY=; r=0
+for l in "${UNLOCK_NOTES[@]}"; do grep -qF -- "$l" $Q/out || r=1; done; ok_ $r "unlock: what the model has to say before it is said"
 reset; mkdir -p $FW; echo l > $LAYER; touch $Q/port
 run step_unlock; [ $RC = 0 ] && ! called "uv run"; ok_ $? "unlock: the port is on the Dot: passed over"
 reset; mkdir -p $FW; echo l > $LAYER; FB_PORT=1; run step_unlock
 [ $RC = 0 ] && called "uv run firebreak unlock --device $DEVICE --overlay .*$LAYER_NAME serial=none"; ok_ $? "unlock: rooted without the port: gamer-firebreak runs, with the layer and no serial of ours"
 reset; mkdir -p $FW; echo l > $LAYER; run step_unlock; [ $RC = 1 ] && said "does not answer with this port"; ok_ $? "unlock: no port afterwards: fails"
-reset; mkdir -p $FW; echo l > $LAYER; FB_EXIT=3; run step_unlock; [ $RC != 0 ]; ok_ $? "unlock: gamer-firebreak failed: fails"
+reset; mkdir -p $FW; echo l > $LAYER; FB_EXIT=3; run step_unlock; [ $RC != 0 ] && ! said "firebreak stock"; ok_ $? "unlock: gamer-firebreak failed: fails, and blames no other build unasked"
 reset; FB_PORT=1; run step_unlock; [ $RC = 0 ] && cmp -s $LAYER $Q/served && called "uv run"; ok_ $? "unlock: no layer (the step passed over, or the file gone): fetched first"
 reset; FB_PORT=1; mkdir -p $FW; cp $Q/old $LAYER; run step_unlock; [ $RC = 0 ] && cmp -s $LAYER $Q/served; ok_ $? "unlock: a layer from weeks ago: the newest one goes on"
 reset; mkdir -p $FW; cp $Q/old $LAYER; sum $Q/old > $Q/unlock.layer; FB_EXIT=3; run step_unlock; r=$RC; FB_EXIT=; FB_PORT=1; run step_unlock
@@ -105,6 +112,33 @@ reset; mkdir -p $FW; cp $Q/old $LAYER; echo 0000 > $Q/unlock.layer; FB_PORT=1; r
 reset; mkdir -p $FW; cp $Q/old $LAYER; echo > $Q/unlock.layer; FB_PORT=1; run step_unlock; cmp -s $LAYER $Q/served; ok_ $? "unlock: nothing but a line end written down: the newest one"
 reset; touch $Q/port; echo 0000 > $Q/unlock.layer; run step_unlock; [ $RC = 0 ] && [ ! -e $Q/unlock.layer ]; ok_ $? "unlock: through, seen only at the retry: the stopped run's layer forgotten"
 reset; cp $Q/api $Q/api.ok; echo '{}' > $Q/api; run step_unlock; [ $RC = 1 ] && ! called "uv run"; ok_ $? "unlock: no layer to be had: not started"; mv $Q/api.ok $Q/api
+# a run that stopped, with TWRP up: the link first, then slot A, and only what was found is said
+twrp() { reset; STATE_ADB=recovery; BREAKS=; ask() { return 1; }; }
+twrp; FB_EXIT=3; run step_unlock; [ $RC = 1 ] && called "uv run" && [ $(wc -l < $Q/reads) = $((2 * LINK_ROUNDS)) ] && called "rm -f /tmp/hassmic-link"; ok_ $? "unlock: TWRP up: the link is tried before and after, its file removed"
+twrp; BREAKS=3; run step_unlock; [ $RC = 1 ] && ! called "uv run" && said "D+ and D- twisted"; ok_ $? "unlock: TWRP up over a link that breaks: not started, says what to do"
+twrp; BREAKS=3; ask() { return 0; }; FB_EXIT=3; run step_unlock; called "uv run" && ! said "firebreak stock"; ok_ $? "unlock: gone on over it all the same: the link is blamed, no other build"
+twrp; NOLINK=1; run step_unlock; [ $RC = 1 ] && ! called "uv run" && [ ! -e $Q/reads ] && called "rm -f /tmp/hassmic-link"; ok_ $? "unlock: no noise to be had from the Echo: not taken for a good link, nothing left there"
+twrp; STATE_ADB=device OFFLINE="dot                    offline usb:3-6.1 transport_id:1" FB_EXIT=3; run step_unlock; [ $RC = 1 ] && said "adb lost it" && ! said "firebreak stock"; ok_ $? "unlock: offline afterwards: the wires"
+twrp; OFFLINE="192.168.1.9:5555       offline transport_id:2" FB_EXIT=3; run step_unlock; [ $RC = 1 ] && ! said "adb lost it" && [ $(wc -l < $Q/reads) = $((2 * LINK_ROUNDS)) ]; ok_ $? "unlock: another Echo offline over Wi-Fi: not taken for this one's wires, the link is tested"
+twrp; PROD=oriole FB_EXIT=3; run step_unlock; [ ! -e $Q/reads ]; ok_ $? "unlock: a phone in recovery is not tested"
+if [ -n "$STOCK_BOOT" ]; then
+    twrp; FB_EXIT=3 BOOT_A=$NOISE; run step_unlock; [ $RC = 1 ] && said "firebreak stock --device $DEVICE"; ok_ $? "unlock: another build in slot A: said, with the command"
+    twrp; FB_EXIT=3 BOOT_A=$(echo $STOCK_BOOT | cut -d' ' -f3); run step_unlock; [ $RC = 1 ] && ! said "firebreak stock"; ok_ $? "unlock: the right build in slot A: not blamed"
+    twrp; FB_EXIT=3 BOOT_A=; run step_unlock; [ $RC = 1 ] && ! said "firebreak stock"; ok_ $? "unlock: slot A not read: not blamed"
+fi
+twrp; mkdir -p $FIREBREAK_BACKUPS/$DEVICE-a $FIREBREAK_BACKUPS/$DEVICE-b $FIREBREAK_BACKUPS/other-c; touch $FIREBREAK_BACKUPS/$DEVICE-b/backup.json
+for x in $DEVICE-a $DEVICE-b other-c; do echo $x > $FIREBREAK_BACKUPS/$x/system_a.bin; done; FB_EXIT=3; run step_unlock; cp $Q/out $Q/out1; run step_unlock
+grep -q "moved to" $Q/out1 && ! said "moved to" && [ ! -e $FIREBREAK_BACKUPS/$DEVICE-a ] && [ "$(cat $FIREBREAK_BACKUPS/$DEVICE-a.incomplete-*/system_a.bin)" = $DEVICE-a ] && [ -e $FIREBREAK_BACKUPS/$DEVICE-b/system_a.bin ] && [ -e $FIREBREAK_BACKUPS/other-c/system_a.bin ]
+ok_ $? "unlock: a backup that broke off is moved aside once, whole; finished ones and other models' stay"
+# USB autosuspend: asked where it is on, before gamer-firebreak runs; a no goes on
+awake() { twrp; USB_ASKED= STATE_ADB=; FB_EXIT=3; USB_SLEEP=$Q/sleep; echo $1 > $USB_SLEEP; }
+awake 2; ask() { return 0; }; run step_unlock; [ "$(grep -n "sudo sh -c echo -1 > $USB_SLEEP" $Q/calls | cut -d: -f1)" -lt "$(grep -n "uv run" $Q/calls | cut -d: -f1)" ]; ok_ $? "unlock: USB autosuspend turned off first"
+awake 2; run step_unlock; ! called "sudo sh" && called "uv run"; ok_ $? "unlock: autosuspend left on when not wanted, and gone on"
+awake 2; ask() { echo ASKED; return 1; }; run step_check; cp $Q/out $Q/out1; run step_unlock; grep -q ASKED $Q/out1 && ! said ASKED && called "uv run"; ok_ $? "unlock: autosuspend asked about in the step before: not again"
+awake 2; ask() { echo ASKED; }; need_sudo() { return 1; }; run step_check; run step_unlock; need_sudo() { :; }; said ASKED && said "stays on" && called "uv run"; ok_ $? "unlock: autosuspend wanted, but no sudo: asked again, and gone on"
+awake -1; ask() { echo ASKED; }; run step_unlock; ! said ASKED; ok_ $? "unlock: autosuspend off already: not asked"
+USB_SLEEP=$Q/none
+unset -f ask; BREAKS=
 for w in 1000/device /device; do reset; UIDN=${w%/*}; touch $Q/port; port_there; [ $? != 0 ]; ok_ $? "port_there: no without root (id '$UIDN')"; done
 reset; touch $Q/port; STATE_ADB=recovery; ! port_there; ok_ $? "port_there: no in TWRP"
 
@@ -112,18 +146,44 @@ reset; touch $Q/port; PROD=donut; ! port_there; ok_ $? "port_there: no for anoth
 
 # --- the wiring is shown unless the Dot itself is there
 reset; run step_usb; [ $RC = 0 ] && ! said TODO; ok_ $? "usb: the Dot is there: nothing to wire"
-reset; PROD=oriole; run step_usb; [ $RC = 0 ] && said "TODO Open the Dot"; ok_ $? "usb: a phone on adb: the wiring is shown"
-reset; STATE_ADB=; run step_usb; said "TODO Open the Dot"; ok_ $? "usb: nothing on adb (a stock Dot): the wiring is shown"
+reset; PROD=oriole; run step_usb; [ $RC = 0 ] && said "TODO Open the $SHORT"; ok_ $? "usb: a phone on adb: the wiring is shown"
+reset; STATE_ADB=; run step_usb; said "TODO Open the $SHORT"; ok_ $? "usb: nothing on adb (a stock Dot): the wiring is shown"
 
-# --- the wires tried (the Echo Dot 4's setup): nothing written, not asked of a Dot that answers already
-if declare -F step_check > /dev/null; then
+# a pad with 12 V beside the three: the power out, then the pad taped over, then the first wire; and the pads by name,
+# as the model's README has them: a wrong side here puts 12 V on the PC
+reset; STATE_ADB=
+todo() { printf '%s\n' "$@"; }; run step_usb; todo() { echo "TODO $1"; }
+line() { grep -n -m1 -- "$1" $Q/out | cut -d: -f1; }
+u=$(line "Unplug the $SHORT's power cable first") t=$(line "[Tt]ape over the") g=$(line "^black  GND")
+[ $DEVICE != laser ] || t=$((u + 1))      # no such pad among the Echo 4's
+[ -n "$u" ] && [ -n "$t" ] && [ -n "$g" ] && [ $u -lt $t ] && [ $t -lt $g ]; ok_ $? "usb: power out, then the 12 V pad taped over, then the wires"
+case $DEVICE in
+brownie) pads=("tape over the LEFT column: TM91" "^black  GND .* TM92," "^white  D- .* TM49," "^green  D+ .* TM48,");;
+laser) pads=("^green  D+ .* TM1," "^black  GND .* TM6," "^white  D- .* TM2,");;
+*) pads=("ape over the pad RIGHT of the centre" "^black  GND .* centre pad" "^white  D- .* straight below GND" "^green  D+ .* corner pad left of D-");;
+esac
+r=0; for l in "${pads[@]}" "red    VCC .* nothing"; do said "$l" || { r=1; echo "     not said: $l"; }; done; ok_ $r "usb: each wire's pad, and the 12 V one"
+# what the Dot with clock must say and try, whatever else changes
+if [ $DEVICE = cheesecake ]; then
+    [[ "${UNLOCK_NOTES[*]}" == *"one-way upgrade"* ]]; ok_ $? "unlock: the launch firmware's one-way upgrade is named"
+    m=$(line "before anything else: the centre pad"); [ -n "$m" ] && [ $m -lt $t ]; ok_ $? "usb: the pads are measured before the tape"
+    [[ $STEPS == *$'\n'"check|"* ]]; ok_ $? "steps: the wires are tried before the unlock"
+fi
+
+# --- the wires tried (where the model's steps have it): nothing written, not asked of a Dot that answers already
+if [[ $STEPS == *$'\n'"check|"* ]]; then
     reset; STATE_ADB=; run step_check
     [ $RC = 0 ] && called "uv run firebreak unlock --device $DEVICE --check serial=none" && ! called overlay; ok_ $? "check: gamer-firebreak's --check, no layer, no serial of ours"
     reset; run step_check; [ $RC = 0 ] && ! called "uv run"; ok_ $? "check: the Dot is on adb: passed over"
     reset; PROD=oriole; run step_check; called "uv run"; ok_ $? "check: a phone on adb is not the Dot"
-    reset; STATE_ADB=; FB_EXIT=1; run step_check; [ $RC = 1 ] && said "solder joints"; ok_ $? "check: no answer: fails, says what to look at"
+    reset; STATE_ADB=; FB_EXIT=1; run step_check; [ $RC = 1 ] && said "solder joints" && said "unplug the $SHORT's power cable AND" && { [ -z "$CHECK_HINT" ] || said "refuses the loader"; }; ok_ $? "check: no answer: fails, says what to look at, and the power out before that"
 fi
 for s in $(printf '%s\n' "$STEPS" | sed -n 's/|.*//p'); do declare -F step_$s > /dev/null || { echo "FAIL step $s has no function"; fail=1; }; done
+# what is said is about this model: "Dot" only where it is one
+if [ "$SHORT" != Dot ]; then
+    ! printf '%s\n' "${NOTES[@]}" "$STEPS" | grep -w Dot && ! declare -f $(declare -F | awk '$3 ~ /^(step_|wifi_|layer_)/ { print $3 }') | grep -v SHORT | grep -w Dot
+    ok_ $? "the steps do not call the $ECHO a Dot"
+fi
 printf '%s\n' "${NOTES[@]}" | grep -q "adbkey"; ok_ $? "last screen: the adb key the Dot is locked to is named"
 
 # --- the install: Wi-Fi first, then what needs an address
@@ -159,6 +219,11 @@ wifi; PASS=; ANSWER="ok 00 192.168.1.40 1"; ask() { return 0; }; run step_instal
 
 # --- a layer of one's own
 reset; PICK=1; run step_tools; [ "$(cat $Q/setup.build)" = source ] && [ "$BUILD_MODE" = source ] && [ "${LAYER##*/}" = hassmic-$DEVICE-mine.zip ] && said "TOOLS .* make cc unzip bc xz${BUILD_TOOLS:+ $BUILD_TOOLS}"; ok_ $? "own build: asked, kept for the next run"
+if [ -n "$BUILD_ZIG" ]; then
+    _have() { [ "$1" != zig ]; }; run step_tools; [ $RC = 1 ] && said "missing: zig $BUILD_ZIG"; ok_ $? "own build: no zig: says so before anything is built"
+    _have() { :; }
+    run step_tools; ! said "missing: zig"; ok_ $? "own build: zig there: goes on"
+fi
 run step_tools; ! said MENU && [ "$BUILD_MODE" = source ]; ok_ $? "own build: not asked again"
 ( cd "$top"; WINDOWS=1; . $DDIR/setup.sh; [ "$BUILD_MODE" = prebuilt ] ); ok_ $? "own build: never on Windows, whatever was kept"
 mkdir -p $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin scripts; printf '#!/bin/sh\n' > $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang; chmod +x $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang

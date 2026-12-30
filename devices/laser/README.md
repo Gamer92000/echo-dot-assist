@@ -11,8 +11,8 @@ this port's **layer**, `hassmic-laser-overlay.zip` from this repository's releas
 Fire OS with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from Amazon's
 stock one and bakes the layer in. Without `--overlay` the Echo is plain rooted stock.
 
-**Status (2026-12-17): the port has run on one unit and worked as a voice satellite; from this layer it has run on
-that unit for one boot, up to Home Assistant.** That Echo was rooted and installed on 2026-11-26 by the laser route
+**Status (2026-12-29): the port works as a voice satellite on at least three Echo 4s, on two of them put there by the
+[guided setup](#the-guided-setup).** The first was rooted and installed on 2026-11-26 by the laser route
 gamer-firebreak had then, from a firmware image with this port baked in (laser-os-builder `--port`). On its first boot
 the overlay came up, Alexa was switched off, the egress lockdown applied, the ring's animations installed, and hassmic
 started, advertising for setup from a phone. Then, on that unit: setup from a phone (Improv over Bluetooth), adoption
@@ -22,9 +22,9 @@ the live light ring is tested on the unit, and the volume curve is measured on i
 gamer-firebreak's route as this page describes it, with TWRP in slot B and the rooted image made on the computer, ran
 on that unit on 2026-12-17: first with plain rooted stock in slot A, then with this layer in it, and after the Echo's
 old copies of the port were moved aside and it was restarted, the port ran from the layer's own files, in its own
-domain under enforcing, and reached Home Assistant 63 s after the restart. A voice request has not been made of the
-layer's copy yet. Still to do: phone calls (built from the firmware, not tried) and the rollback. Like the Echo Dot 5,
-it works by hand and has no guided setup yet.
+domain under enforcing, and reached Home Assistant 63 s after the restart. On 2026-12-29 the [guided
+setup](#the-guided-setup) put the layer on two more Echo 4s, the second without help; voice, sound and the buttons work
+from it. Still to do: phone calls (built from the firmware, not tried) and the rollback.
 
 - **Storage**: eMMC with A/B slots: `boot_a`/`boot_b`, `uboot_a`/`uboot_b` (the slot's
   loader, loaded by the LK), `system_a`/`system_b` (ext4 system-as-root, 0x3e800000
@@ -70,8 +70,10 @@ it works by hand and has no guided setup yet.
 
 ## Read this first
 
-- **This port's layer has gone onto one Echo 4, on 2026-12-17, and its port has run there for one boot: the first
-  install anywhere else is a test.** Read [gamer-firebreak's own guide][firebreak-guide] before the first flash, and
+- **This port's layer has gone onto at least three Echo 4s**: one by hand on 2026-12-17, two by the [guided
+  setup](#the-guided-setup) on 2026-12-29, one of them only with help; gamer-firebreak's guide has more, by their
+  owners' accounts. Keep the wires on and expect to run a command
+  again. Read [gamer-firebreak's own guide][firebreak-guide] before the first flash, and
   where it and this page disagree, believe gamer-firebreak. It opens with how a wrong loader image bricks this Echo.
 - **Build 8349 (NS6575) is the only one this port was developed and tested on, and the only one gamer-firebreak
   roots on a Laser.** Where slot A holds another build's boot image it stops, with nothing written to slot A, and
@@ -87,6 +89,38 @@ it works by hand and has no guided setup yet.
 - **Only data and ground go on the USB pads.** The Echo runs on its own adapter.
 - **Do not use TWRP's generic wipe, format or ZIP-install menus** on this Echo's eMMC: only the commands this
   route uses.
+
+## The guided setup
+
+`scripts/setup.sh laser`, on Linux, goes through this page with you: it installs gamer-firebreak and its USB rules,
+takes the newest release's layer or builds one from your checkout, shows the wiring, tries the wires without writing
+anything (`unlock --check`), runs gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)),
+then puts the Echo on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped
+and run again at any point, and `--dry-run` shows the steps without doing any.
+
+**It has run on two Echo 4s, on 2026-12-29: the second went through without help**, on build 8349 already, the unlock step
+in 11 minutes. The first needed help from outside the setup. That Echo came on build 6199 (NS6571)
+and over wires that kept breaking off: gamer-firebreak refused its slot A until `stock` had put 8349 on it, and its backup
+of slot A was made by hand, in pieces, after two tries in one go had broken off. The unlock then went through, the port's
+self test passed and the Echo joined the Wi-Fi, as on the second. What the setup says and tests since then when an unlock
+stops, below, has only been tried with stand-ins: on the second Echo nothing stopped. Nor have the question about USB
+autosuspend, the Wi-Fi typed on the PC and a layer built from a checkout run on a real Echo 4 yet. Read [the section above](#read-this-first) before you start it. Where it stops:
+
+- *The loader is refused* while the wires are tried: nothing was written. See the Echo on its factory build
+  [above](#read-this-first).
+- *Slot A holds another build's boot image*: nothing was written to slot A, and TWRP is in slot B.
+  The setup reads that from the Echo and gives the command: [going back to stock](#going-back-to-stock) puts 8349 on
+  both slots; then try the unlock step again.
+- *The USB link does not hold*: short commands pass over poor wires, `unlock --check` too, and the gigabyte images break
+  off. Once TWRP is up, on a second try or after a stop, the setup reads 256 MB back from the Echo's RAM and compares
+  them. Another USB port of the PC, shorter wires, D+ and D− twisted and a soldered ground are what to change. A link
+  that fails only now and then can pass this and still break off later. The setup also offers to turn off USB autosuspend
+  on the PC until it restarts: say yes.
+- *A backup broke off*: gamer-firebreak does not go on over half a backup. The setup moves it aside, to
+  `~/.local/share/firebreak-backups/laser-<serial>.incomplete-<time>`, and the next try makes a new one. It can take up
+  to 1 GB: delete it when you like.
+
+On Windows, gamer-firebreak is run by hand; the setup can then be run for the settings.
 
 ## What you need
 
@@ -194,8 +228,8 @@ cd gamer-firebreak
 uv run firebreak unlock --device laser --overlay ~/Downloads/hassmic-laser-overlay.zip
 ```
 
-What you do, and what it does, in order. It is the Dot 5's sequence, and it has run on one Echo 4 without a layer and
-then with one; where gamer-firebreak's words differ from these, believe them:
+What you do, and what it does, in order. It is the Dot 5's sequence, and it has run on several Echo 4s, with this
+layer among them; where gamer-firebreak's words differ from these, believe them:
 
 1. **"Type yes to continue"**: gamer-firebreak has checked the layer and Amazon's pinned 8349 update, and asks before
    the first write. Answer `yes`.
@@ -256,9 +290,8 @@ computer it runs on. Take a layer from a release you trust, as you take the bund
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over USB, no updates, and
 `/system/hassmic` holding the port. Its adb takes the key of the computer that rooted it alone, and nothing over the
-network; [gamer-firebreak's guide][firebreak-guide] has the options. The guided setup does not cover this model:
-`scripts/setup.sh laser` stops with a pointer to this README. Set the Echo up from your phone as the other models'
-pages say: one Echo 4 was set up that way, joined Wi-Fi and was taken on by Home Assistant. Its settings page is on
+network; [gamer-firebreak's guide][firebreak-guide] has the options. After an install by hand, set the Echo up from your phone as the other models'
+pages say (the guided setup has done that by now): one Echo 4 was set up that way, joined Wi-Fi and was taken on by Home Assistant. Its settings page is on
 port 28931. An Echo that was set up before keeps its setup through an install with the layer: the unit above came back
 on Wi-Fi and on Home Assistant 63 s after its restart, its settings page answering.
 
@@ -292,7 +325,8 @@ This puts the stock 8349 system, boot image and bootloader back on both slots fr
 and compared, and selects slot A. It works from TWRP; from rooted Fire OS, and from an Echo that shows nothing on
 USB, it goes through the preloader's loader and TWRP first. TWRP goes with it: afterwards the Echo is Amazon's own
 on both slots, and the only way back in is the preloader's USB window over the wires. The Echo's data is not touched,
-so this port's files under `/data` stay with nothing to start them. It has run on no Laser. For an Echo 4 rooted by
+so this port's files under `/data` stay with nothing to start them. It ran on an Echo 4 on build 6199 on 2026-12-29: 8349 on
+both slots in about 4 minutes, and the Echo started from it. For an Echo 4 rooted by
 the route gamer-firebreak had before, which wrote slot B and left slot A stock, `firebreak unlock --device laser
 --select-a` selects stock slot A again and writes nothing else.
 
@@ -319,7 +353,7 @@ is smaller.
 
 ### The Echo is rooted already
 
-`unlock` says the Echo is rooted and writes nothing, with a layer or without. To put this port on an Echo 4 that was
+Without a layer, `unlock` says the Echo is rooted and writes nothing; with one it roots the Echo again. To put this port on an Echo 4 that was
 rooted without it, run the same command from rooted Fire OS: gamer-firebreak starts TWRP through the preloader's
 window, with the two power cycles [above](#3-unlock-and-install), and from TWRP carries on with the image with the
 layer in it and the writes to slot A. That has run on one Echo 4 without a layer, from the older route's rooted

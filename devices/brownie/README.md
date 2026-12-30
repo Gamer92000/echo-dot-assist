@@ -124,6 +124,8 @@ if it is missing or is not a layer.
   <img src="../../docs/img/brownie-pads-light.svg" alt="Wiring diagram, the board as printed: between the two screws, six round gold pads in two columns of three, the amplifier chip AR1 below and to their left, the large pads TM8 and TM33 above it. The labels TM92, TM49, TM48 are printed right of the right column, TM91 and TM80 above the left one, TM13 below it. GND on TM92, the top pad of the right column (the only pad of that column without a dark ring around it); D− on TM49 below it; D+ on TM48, the bottom pad. The three pads are coloured as the USB wires they take; the +5 V wire stays unconnected.">
 </picture>
 
+**Unplug the Dot's power cable first, and leave it out while you solder.**
+
 Peel the rubber foot off the base (a spudger helps start it) and undo the screws under it to reach the board.
 The Dot 4's USB comes out on test pads, as the Dot 5's does: **ground, D− and D+**. Hold the board as the diagram
 draws it, its printing upright: between the two screws, up and right of the amplifier chip (`AR1`, 28 pins), there

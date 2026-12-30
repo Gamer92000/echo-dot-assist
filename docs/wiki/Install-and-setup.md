@@ -17,8 +17,8 @@ page ([supported Echos](../../README.md#supported-echos)).
 - [When something goes wrong](#when-something-goes-wrong)
 
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
-README ([README › Install](../../README.md#install)). The Echo Dot 5 with clock and the Echo 4 are installed by hand from
-their pages ([Echo Dot 5 with clock](../../devices/cheesecake/README.md), [Echo 4](../../devices/laser/README.md)). The [Echo Dot 5](../../devices/cannoli/README.md#the-guided-setup) has a guided setup that is new and has
+README ([README › Install](../../README.md#install)). The [Echo Dot 5](../../devices/cannoli/README.md#the-guided-setup) and the
+[Echo Dot 5 with clock](../../devices/cheesecake/README.md#the-guided-setup) each have a guided setup that is new and has
 not run on a real Echo yet.
 
 ## Before you start
@@ -100,8 +100,13 @@ Some models have troubleshooting of their own, for problems that only happen the
   fails after flashing, logs from the boot loader.
 - [Echo Dot 5 (cannoli)](../../devices/cannoli/README.md#troubleshooting): firmware older than 8349, the light ring
   stays dark, the layer is refused, the image does not fit.
+- [Echo Dot 5 with clock (cheesecake)](../../devices/cheesecake/README.md#troubleshooting): the firmware it came with
+  in 2022, the light ring or the clock stays dark, the layer is refused.
 - [Echo Dot 4 (brownie)](../../devices/brownie/README.md#troubleshooting): the layer is refused, the Dot is rooted
   already, not in TWRP where expected.
+- [Echo 4 (laser)](../../devices/laser/README.md#troubleshooting): the layer is refused, the Echo is rooted already or
+  had this port before, not in TWRP where expected. Where the guided setup stops, and why:
+  [its section](../../devices/laser/README.md#the-guided-setup).
 
 ## When something goes wrong
 

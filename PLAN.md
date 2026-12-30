@@ -7731,8 +7731,36 @@ them), and no Wi-Fi motion.
       the settings page on 28931 answering 200.  The daemon in `u:r:hassmic:s0` (uid 5100), plugrun in `su`, enforcing;
       at boot+130, 198 denials in all, none with hassmic's domain as source: 128 dbus-daemon searching hassmic's
       `/proc` entries, 16 `ifconfig`/`iwpriv` ioctls from su.  No `!!` line in that boot's log.
-- [ ] From the layer: a voice request, setup from a phone on a unit without a setup, the settings page's Amazon
-      downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
+- [ ] From the layer (voice works: the guided setup, below): setup from a phone on a unit without a setup, the
+      settings page's Amazon downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
+- [x] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
+      brownie's setups share, with `unlock --check` before the unlock (on a laser it also rehearses the rescue move: the
+      loader's `reboot`, the watchdog, the preloader's window caught again).  The shared steps call the Echo by the model's
+      `SHORT` and say its `TOOLS_NOTE`, `CHECK_NOTE` and `CHECK_HINT`.  Checked with stand-ins (`make
+      unit-setup_firebreak`) and in a dry run.
+      **First run on an Echo 4** (2026-12-29, a live Debian 13, adb 34.0.5), on NS6571/6199, U-Boot 2019.04-g0a0a16d: check
+      passed, TWRP went to slot B, then "Recovery command failed or its response was truncated", adb offline.  The wires:
+      `Protocol error` in adb's log on an xHCI and an EHCI port, -71 at one enumeration; `echo` 25 of 25, longer reads
+      broken anywhere from 22 KB to 959 MB.  `boot_a` was not 8349's: `firebreak stock --device laser`, 8 of 8 in 4m04s,
+      booted.  The unlock again: the backup, one `cat` of 1 GB, broke off at 959 and at 90 MB, and the next try refused
+      ("incomplete backup exists").  Backup made by hand in 16 MB pieces, each hashed on the Echo and repeated when it
+      broke (one break), in gamer-firebreak's format; it took it, and unlock and install went through: hassmic
+      2026.12.29.135241, self test passed, on the Wi-Fi.  Also by hand: USB autosuspend off, firebreak's cache on a USB
+      stick, adb reconnected, a wifi.conf there from before.
+      From that run (stand-ins only, not on an Echo): `link_holds` (256 MB read back) with TWRP up before the unlock and
+      after a stop, `unlock_why` in place of `UNLOCK_HINT` (it blamed another build for the broken link), `backup_aside`.
+      Added after it: `usb_awake` (offers USB autosuspend off, by hand in that run), and an end to every adb call of the link
+      test.
+      **Second run, on another Echo 4** (2026-12-29, the same PC, setup at 65eb7383): through without help, 7 of 7, on 8349
+      already, so no `stock`.  The unlock step took 10m56s: the backup in one stream 182 s, the image 228 s (firebreak's
+      cache on a slow USB stick), slot A 87 s; no adb protocol errors.  The wires' try failed once, the USB cable not
+      plugged in, and passed when repeated.  hassmic 2026.12.29.170005, self test passed, on the Wi-Fi.  Set beforehand:
+      autosuspend off, a wifi.conf, sleep blocked.  Nothing stopped, so the link test, `unlock_why` and `backup_aside`
+      did not run.
+      Not yet: any of these on an Echo, `usb_awake`'s question, the Wi-Fi typed in, a layer built here.
+      **Voice, sound, volume, buttons, the ring and Home Assistant** tried by the owner of those units afterwards and
+      working (reported 2026-12-29).
+      Better in gamer-firebreak itself: a backup read in pieces, and one that broke off started over.
 
 ## Thread and Zigbee — 2026-11-27
 
@@ -8296,6 +8324,10 @@ See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli
       display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
 - [ ] **The released layer** (`hassmic-cheesecake-overlay.zip`) put on a clock Dot by `firebreak unlock --device cheesecake
       --overlay`.
+- [ ] **Guided setup** (2026-12-30): `devices/cheesecake/setup.sh` on `scripts/lib/firebreak.sh`, with the 12 V warning
+      ahead of the wiring, `unlock --check` before the unlock (`step_check`, the library's now, brownie's before) and the
+      one-way upgrade of the launch firmware named before gamer-firebreak asks for it (`UNLOCK_NOTES`).  Checked with
+      stand-ins only (`make unit-setup_firebreak`).  Not yet: any run on a Dot; `--check` has run on no cheesecake.
 - [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
       module loaded on the Echo.
 - [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and

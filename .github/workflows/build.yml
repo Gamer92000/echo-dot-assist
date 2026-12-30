@@ -603,9 +603,9 @@ jobs:
               echo
               echo "Install from Home Assistant: the Echo's \"Online updates\" select, then its firmware update entity. Bundles are signed with this repository's release key."
               echo "Echo Dot 5th gen rooted with gamer-firebreak: hassmic-cannoli-overlay.zip is the layer that \`firebreak unlock --device cannoli --overlay\` bakes in (devices/cannoli/README.md)."
-              echo "Echo Dot 5th gen with clock rooted with gamer-firebreak (the port runs on three of them, by their owners' reports; this release's layer not yet tried on one): hassmic-cheesecake-overlay.zip, for \`firebreak unlock --device cheesecake --overlay\` (devices/cheesecake/README.md)."
+              echo "Echo Dot 5th gen with clock rooted with gamer-firebreak (the port runs on three of them, by their owners' reports; this release's layer not yet tried on one; scripts/setup.sh cheesecake goes through it with you, new and not yet run on a real one): hassmic-cheesecake-overlay.zip, for \`firebreak unlock --device cheesecake --overlay\` (devices/cheesecake/README.md)."
               echo "Echo Dot 4th gen rooted with gamer-firebreak (scripts/setup.sh brownie does it with you): hassmic-brownie-overlay.zip, for \`firebreak unlock --device brownie --overlay\` (devices/brownie/README.md)."
-              echo "Echo 4th gen rooted with gamer-firebreak (the port runs on one Echo 4: installed from a baked image, and on 2026-12-17 rooted again with this layer, from which the port ran and reached Home Assistant; voice not yet tried from the layer): hassmic-laser-overlay.zip, for \`firebreak unlock --device laser --overlay\` (devices/laser/README.md)."
+              echo "Echo 4th gen rooted with gamer-firebreak (scripts/setup.sh laser does it with you): hassmic-laser-overlay.zip, for \`firebreak unlock --device laser --overlay\` (devices/laser/README.md)."
           } > notes.md
           cat notes.md; ls -l dist
       - name: Publish
