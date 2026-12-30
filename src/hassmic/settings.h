@@ -33,6 +33,7 @@ int  settings_peek(const char *name, char *out, size_t cap);
 int  settings_peek_raw(const char *name, char *out, size_t cap);     /* the same, the value as written: not checked against the setting's choices */
 int  settings_mic_level(void);
 const char *settings_speech_language(void);    /* "de", "en", ...; "" for automatic (main.c speech_locale) */
+const char *settings_date_language(void);      /* the same for the screen's date; "": as the language spoken (core_speech_language) */
 int  settings_on(const char *name);     /* a bool setting's value; 0 if this Echo has no such setting */
 int  settings_bt_proxy(void);           /* "bluetooth_proxy", whether or not the controller was there when the list was made */
 const struct bt_lang *settings_bt_lang(void);

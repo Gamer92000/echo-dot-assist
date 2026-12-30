@@ -85,7 +85,7 @@ static struct { char name[48]; int on, told, came; unsigned gen, sent; long long
 static int npats;
 static atomic_int level_db = -1000;
 static char tz[160]; static unsigned tz_gen, tz_sent;
-static unsigned lang_gen = 1, lang_sent;   /* the language for the date ("lg"): the setting, or the zone's (core_speech_language) */
+static unsigned lang_gen = 1, lang_sent;   /* the language for the date ("lg"): date_language, else the one spoken (core_speech_language) */
 static char title[256], artist[256], album[256]; static unsigned meta_gen, meta_sent;
 static int mstate, mspeed = 1000; static long long mpos, mpos_at, mdur; static unsigned prog_gen, prog_sent;
 static int cvol, cmuted, cshuffle = -1; static char cmds[256], crepeat[8]; static unsigned ctl_gen, ctl_sent;
@@ -889,7 +889,13 @@ static void *writer(void *arg)
         dirty = 0;                                               /* (what changes from here on: looked at again at once) */
         if (home_sent != home_gen || !home_told) { put(&o, "home %s", home_set ? home : "-"); home_sent = home_gen; home_told = 1; }
         if (tz_sent != tz_gen) { if (tz[0]) put(&o, "tz %s", tz); tz_sent = tz_gen; }
-        if (lang_sent != lang_gen) { char l[16]; core_speech_language(l, sizeof l); put(&o, "lg %s", l[0] ? l : "-"); lang_sent = lang_gen; }
+        if (lang_sent != lang_gen) {
+            const char *date = settings_date_language();
+            char l[16];
+            if (!date[0]) { core_speech_language(l, sizeof l); date = l; }
+            put(&o, "lg %s", date[0] ? date : "-");
+            lang_sent = lang_gen;
+        }
         /* with how long ago it came on: a new UI ends the timed ones (an error's flash, which nothing unsets) by
          * themselves; one that came and went since the last write: on, then off.  The age from a clock read under the
          * lock: `now` is from before it, and a pattern set in between came out negative ("p+ setup-mode -3"; CI saw it) */

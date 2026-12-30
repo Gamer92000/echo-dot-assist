@@ -270,8 +270,16 @@ async def main(e):
     # the date's language: "Language you speak", told as "lg"; Automatic: the zone's, else none ("-": English)
     e.page.set(speech_language="ro")
     check(await until(lambda: last("lg ") == "lg ro", 5), f"Romanian: told {last('lg ')}")
+    e.page.set(speech_language="es", date_language="pt")
+    check(await until(lambda: last("lg ") == "lg pt", 5), f"Portuguese date: told {last('lg ')}")
+    speech = next(s for s in e.page.state()["settings"] if s["name"] == "speech_language")
+    check(speech["choices"][speech["value"]] == "es", "Spanish for the wake word")
+    date = next(s for s in e.page.state()["settings"] if s["name"] == "date_language")
+    check(date["choices"] == [c for c in speech["choices"] if c != "ja"], f"the date's languages: all but Japanese (no kanji): {date['choices']}")
+    e.page.set(date_language="auto")
+    check(await until(lambda: last("lg ") == "lg es", 5), f"follow speech again: told {last('lg ')}")
     e.page.set(speech_language="auto")
-    check(await until(lambda: last("lg ") != "lg ro", 5), f"automatic again: told {last('lg ')}")
+    check(await until(lambda: last("lg ") != "lg es", 5), f"automatic again: told {last('lg ')}")
     # the zone by its whole name or folder, never by prefix: America/Bahia is Brazil's, America/Bahia_Banderas (tz.c's
     # pick for Mexico's CST6) Mexico's, never Brazil's; America/Argentina/ a folder, America/Chicago only "America/"'s
     # (state/zone written as clock.c keeps it, the setting set to tell it); a zone guessed among those of a rule says no

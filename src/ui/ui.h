@@ -176,7 +176,7 @@ struct scene {
      * anything else happens (mo_skip, cleared by scene_active: a touch, the drawer, a request...) */
     int moving, mo_keep, mo_skip;
     int slept;                          /* the drawer's Screen off put the screen out, not on since ("slept", scene_screen) */
-    char lang[8];                       /* "lg": the language spoken at home, for the date (lang.c); "" English */
+    char lang[8];                       /* "lg": the date's language (lang.c); "" English */
     char name[64], timers[256], peer[64], home[96], act[64], web[96];
     /* music as Sendspin tells it (scene.h: mt, mp, mc, art) */
     int music, mstate, mspeed, mvol, mmuted, mrepeat, mshuffle; long long mpos, mdur, mpos_at;
