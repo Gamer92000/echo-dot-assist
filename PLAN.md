@@ -8304,9 +8304,12 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       (its first run on an Echo).  uboot_a and tee1/tee2 read over adb: 8349's, byte for byte.  `firebreak stock` by hand,
       then the setup again: through, the layer fetched, the Wi-Fi from `secrets/wifi.conf`.  Hence brownie's STOCK_BOOT,
       one line per known build.  Its replies then did not get back to that PC in another subnet, though they left
-      wlan0 (40 of 40 counted) and two Echo 4s in the same subnet answered it: `pc_reaches` on the last screen; the cause
-      is not known, the router suspected.  Not run on an Echo: STOCK_BOOT's advice.  Not tried on this Dot: voice, sound,
-      buttons, Home Assistant.  cannoli and cheesecake have no STOCK_BOOT yet, though gamer-firebreak stops there alike.
+      wlan0 (40 of 40 counted) and two Echo 4s in the same subnet answered it: `pc_reaches` on the last screen.  The cause
+      was the router: an old parental-control entry for this Dot's MAC, from before the install, dropped all it sent to
+      another subnet.  Without the entry Home Assistant and the settings page got through at once.  Then, from Home
+      Assistant's records: added by address, "Alexa" heard, two requests in Polish transcribed and answered, announcements played;
+      by ear: the volume and mute buttons' sounds.  Not run on an Echo: STOCK_BOOT's advice, `pc_reaches` in a whole setup.
+      cannoli and cheesecake have no STOCK_BOOT yet, though gamer-firebreak stops there alike.
 - [x] **On that second Dot: voice** (2026-12-26, read from Home Assistant).  "Alexa" from another Echo in the same room:
       heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
       played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the

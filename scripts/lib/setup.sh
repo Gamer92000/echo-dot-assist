@@ -1030,6 +1030,7 @@ done_screen() {
     if [ -z "$DRY" ] && [ -n "$SAT_IP" ] && ! pc_reaches "$SAT_IP"; then
         warn "This PC gets no answer from $SAT_IP, though the Echo has joined the Wi-Fi."
         info "Is this PC on another network (a cable, a guest Wi-Fi, a VLAN)? Then the router has to let the two talk, both ways."
+        info "An old block of this Echo in the router (parental controls, blocked devices) does the same."
         info "Home Assistant needs the same if it is not on the Echo's network. Try the settings page from a phone on that Wi-Fi."
     fi
     tell "Add it in Home Assistant" \
