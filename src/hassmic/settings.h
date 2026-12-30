@@ -31,6 +31,7 @@ void settings_preset(void);             /* state/preset (scripts/setup.sh --pres
  * or a preset's not applied yet (settings_preset, after it).  No lock needed.  0, -1: none */
 int  settings_peek(const char *name, char *out, size_t cap);
 int  settings_peek_raw(const char *name, char *out, size_t cap);     /* the same, the value as written: not checked against the setting's choices */
+int  settings_kiosk_mic(void);          /* Kiosk Satellite may record; any thread */
 int  settings_mic_level(void);
 const char *settings_speech_language(void);    /* "de", "en", ...; "" for automatic (main.c speech_locale) */
 const char *settings_date_language(void);      /* the same for the screen's date; "": as the language spoken (core_speech_language) */

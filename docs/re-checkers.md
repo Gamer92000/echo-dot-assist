@@ -182,7 +182,8 @@ Every Android Echo (checkers, cronos, crown, athena: `com.amazon.comms.multimoda
   athena's libaudioclient.so has another) takes any source: what stock's Java recorder does, without Java.
 
 hassmic since (audio_android.c, board `call_mic` on the five; no setting: always), for each call: the assistant's
-recording on HOTWORD (outside calls VOICE_RECOGNITION as before; the switch at a call's start takes ~80 ms) (the native AudioRecord on
+recording on HOTWORD (outside calls VOICE_RECOGNITION as before, but on Android 7 HOTWORD also while Kiosk Satellite's
+microphone is allowed, docs/kiosk-satellite.md; the switch at a call's start takes ~80 ms) (the native AudioRecord on
 SDK 25, OpenSL ES preset 6 on athena; the same ASR pipeline as VOICE_RECOGNITION), and in a call the phone state
 MODE_IN_COMMUNICATION, the call's player on the music stream (the voice stream's volume curve is not music's:
 speaker VOICE_CALL -24..0 dB, MUSIC -58..0, on the Show 5) and a second recorder on VOICE_COMMUNICATION beside it,

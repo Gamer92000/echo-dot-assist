@@ -5095,9 +5095,17 @@ Run in this order. Each step says what it proves.
       The plugin's default "Automatic" tries CAMCORDER first and keeps what opens, so it fails here.  Done: setting
       `kiosk_mic` (settings.c, off by default, page only, not exported); main.sh `kiosk_perm`/`kiosk_perm_sync`
       grant or revoke RECORD_AUDIO from state/config (revoking ends the app).  Not done: the mechanism behind the
-      silent sources; the same on crown and checkers (Android 7.1.2, where audio_android.c's header expects a newer
-      recorder to take the input from an older one); the Voice pipeline's level and noise (a recording from
-      VOICE_COMMUNICATION next to hassmic's).
+      silent sources; the same on crown, cronos and checkers (Android 7.1.2: next entry); the Voice
+      pipeline's level and noise (a recording from VOICE_COMMUNICATION next to hassmic's).
+- [~] Kiosk Satellite's microphone on Android 7.1 (2026-12-30, issue #492, PR #504): on cronos a doorbell plugin's
+      VOICE_COMMUNICATION recorder never started (`AudioRecord: start() status -38`), refused by Fire OS's policy beside
+      hassmic's VOICE_RECOGNITION (startInput_fosExt_allowMultipleInputStreams, read in checkers' library; cronos' is
+      the same file, crown's differs in 16 bytes).  hassmic records on HOTWORD while `kiosk_mic` is on
+      (audio_android.c `hot_wanted`), not on athena, where the app records beside VOICE_RECOGNITION (above).  From the
+      firmware only: open, on a cronos, the plugin's talk with the wake word beside it, and the wake word on HOTWORD
+      over days.  A call of hassmic's own while the app records takes the assistant's microphone (`callmic_open`).
+      Where HOTWORD fails for the moment it is never given up while `kiosk_mic` is on: again after 10 s, from the third
+      failure in a row on after 20 s doubling to 10 min, at once where VOICE_RECOGNITION delivers nothing (the app records).
 - [x] Kiosk Satellite review fixes (2026-11-01, PR #76): `app/AmazonWebView` stays on checkers and cronos (the only provider;
       checkers had none); `kiosk_tick` replaces once-per-boot: install, reinstall and an ended app handled within 10 s
       (`mResumedActivity` is hassmic-home), one open a minute; `kiosk_camera` (off); `board.kiosk` instead of the band for the
