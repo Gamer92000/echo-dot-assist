@@ -32,6 +32,7 @@ void settings_preset(void);             /* state/preset (scripts/setup.sh --pres
 int  settings_peek(const char *name, char *out, size_t cap);
 int  settings_peek_raw(const char *name, char *out, size_t cap);     /* the same, the value as written: not checked against the setting's choices */
 int  settings_mic_level(void);
+const char *settings_date_language(void);      /* "" to follow speech_language */
 const char *settings_speech_language(void);    /* "de", "en", ...; "" for automatic (main.c speech_locale) */
 int  settings_on(const char *name);     /* a bool setting's value; 0 if this Echo has no such setting */
 int  settings_bt_proxy(void);           /* "bluetooth_proxy", whether or not the controller was there when the list was made */

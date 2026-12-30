@@ -270,6 +270,12 @@ async def main(e):
     # the date's language: "Language you speak", told as "lg"; Automatic: the zone's, else none ("-": English)
     e.page.set(speech_language="ro")
     check(await until(lambda: last("lg ") == "lg ro", 5), f"Romanian: told {last('lg ')}")
+    e.page.set(speech_language="es", date_language="pt")
+    check(await until(lambda: last("lg ") == "lg pt", 5), f"Portuguese date: told {last('lg ')}")
+    speech = next(s for s in e.page.state()["settings"] if s["name"] == "speech_language")
+    check(speech["choices"][speech["value"]] == "es", "Spanish for the wake word")
+    e.page.set(date_language="auto")
+    check(await until(lambda: last("lg ") == "lg es", 5), f"follow speech again: told {last('lg ')}")
     e.page.set(speech_language="auto")
     check(await until(lambda: last("lg ") != "lg ro", 5), f"automatic again: told {last('lg ')}")
     # the zone by its whole name or folder, never by prefix: America/Bahia is Brazil's, America/Bahia_Banderas (tz.c's
