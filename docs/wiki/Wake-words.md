@@ -202,8 +202,11 @@ voices; Japanese is made the same way and untried.
 **Listed, but no sounds yet:** Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Polish and Romanian
 (Amazon's Hindi wake words have none either). Picked by hand or by Automatic, they count as "not said" for the wake
 word: the Echo goes by your time zone where it has sounds for that zone's language (in Brazil: English), else by the
-wake word's own language (English for "Alexa"). The Echo Show writes its date on the screen in the language picked,
-whichever it is.
+wake word's own language (English for "Alexa"). The Echo Show writes its date on the screen in the language picked
+(Japanese: in English).
+
+**If another language's sounds find your wake word better**, pick that language here. On an Echo Show, set **Screen ›
+When idle › Date language** to your own, and the date stays in it.
 
 **Automatic** (the default) goes by your time zone in Home Assistant:
 

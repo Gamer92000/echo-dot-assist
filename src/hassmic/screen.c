@@ -85,7 +85,7 @@ static struct { char name[48]; int on, told, came; unsigned gen, sent; long long
 static int npats;
 static atomic_int level_db = -1000;
 static char tz[160]; static unsigned tz_gen, tz_sent;
-static unsigned lang_gen = 1, lang_sent;   /* the language for the date ("lg"): the setting, or the zone's (core_speech_language) */
+static unsigned lang_gen = 1, lang_sent;   /* the language for the date ("lg"): date_language, else the one spoken (core_speech_language) */
 static char title[256], artist[256], album[256]; static unsigned meta_gen, meta_sent;
 static int mstate, mspeed = 1000; static long long mpos, mpos_at, mdur; static unsigned prog_gen, prog_sent;
 static int cvol, cmuted, cshuffle = -1; static char cmds[256], crepeat[8]; static unsigned ctl_gen, ctl_sent;

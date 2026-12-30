@@ -369,8 +369,8 @@ int main(int argc, char **argv)
     f0 = frames; run(10000); assert(frames - f0 > 2);          /* the eyes blink again */
     msg("oobe 1"); run(2000); msg("oobe 0");
 
-    /* the date in the language spoken at home (lang.c, "lg"): each of settings.c's speech_langs but Japanese (no kanji
-     * in the firmware's font) has its own words; none, "-" or one not known: English */
+    /* the date in the language spoken at home (lang.c, "lg"): each of settings.c's date_langs (speech_langs
+     * but Japanese: no kanji in the firmware's font) has its own words; none, "-" or one not known: English */
     {
         struct tm tm; memset(&tm, 0, sizeof tm); tm.tm_wday = 3; tm.tm_mday = 11; tm.tm_mon = 10; char d[64], en[64];
         ui_date(en, sizeof en, &tm, NULL); assert(!strcmp(en, "Wednesday, 11 November"));

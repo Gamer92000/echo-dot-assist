@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — Echo Shows: the date in a language of its own
+
+- **New setting "Date language"** (settings page, Screen › When idle): the language the screen writes the date in, apart
+  from "Language you speak". So the wake word can go by Spanish sounds, say, while the date is in Portuguese. The
+  default, "Same as Language you speak", leaves everything as it was. Suggested by giggio (issue #496), made by
+  sergiobuilds (#501).
+
 ## 2026-12-30 — The ring can show that Home Assistant is away
 
 - **New setting "Show when Home Assistant is disconnected"** (settings page, Lights › Connection, off by default): the

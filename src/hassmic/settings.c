@@ -58,11 +58,16 @@ static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" 
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
  * which it leaves out (the zone's, else the word's own, as before they were listed; issue #176): the screen's date
- * speaks them all (src/ui/lang.c).  Stored by name, so the list may grow */
+ * speaks them all but Japanese (src/ui/lang.c).  Stored by name, so the list may grow */
 static const char *const speech_langs[] = { "auto", "de", "en", "fr", "es", "ja", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "ro" };
 #define SPEECH_LANGS ((int)(sizeof speech_langs / sizeof *speech_langs))
-static _Atomic int date_lang;
 static _Atomic int speech_lang;                         /* read without the lock: the aligner's and the screen's threads */
+/* the screen's date in another language than the one spoken (issue #496: Portuguese has no aligner sounds, Spanish ones
+ * do for it): those src/ui/lang.c writes, so no Japanese (the firmware's Roboto has no kanji: it came out English).
+ * auto: as speech_language.  Stored by name too */
+static const char *const date_langs[] = { "auto", "de", "en", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "ro" };
+#define DATE_LANGS ((int)(sizeof date_langs / sizeof *date_langs))
+static _Atomic int date_lang;                           /* read without the lock: the screen's thread */
 static int wake_adapt = 1;
 
 const struct bt_lang bt_langs[] = {
@@ -243,7 +248,7 @@ static const char *const clock_face_values[] = { "clock", "temperature" };
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, DATE_LANG, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -340,8 +345,9 @@ static const struct setting table[NSET] = {
     /* running timers counted down, a ringing one pulsing, on the same layer */
     [SCREEN_TIMERS] = { "screen_timers", "Timers on screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c, the UI's face.c: a screen saver, the time and date across the screen where it went dark */
-    [DATE_LANG]   = { "date_language", "Date language", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
     [SCR_CLOCK]   = { "screen_clock", "Clock when idle", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* screen.c "lg": the date under that clock and in the drawer, on every Echo with the screen UI */
+    [DATE_LANG]   = { "date_language", "Date language", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the screen's timeout in place of stock's 5 min (mic off and Do not disturb: 1 min at most); 0 never: ring_band.c
      * sets it, or with the clock on over our own screen, the UI counts it */
     [SCR_SLEEP]   = { "screen_sleep_minutes", "Screen sleeps after", "Lights", "min", S_INT, 0, 120, 1, 0 },
@@ -529,7 +535,7 @@ static int present(enum id i)
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
     case SCREEN_TIMERS: return screen_timers_on(-1) >= 0;
-    case DATE_LANG: case SCR_CLOCK: return screen_clock(-1) >= 0;
+    case SCR_CLOCK: case DATE_LANG: return screen_clock(-1) >= 0;
     case SCR_SLEEP: return screen_sleep_min(-1) >= 0;
     case SCR_MOTION_KEEP: return screen_motion_keep(-1) >= 0 && wifimotion_present();
     case SCR_MOTION_WAKE: return screen_motion_wake(-1) >= 0 && wifimotion_present();
@@ -605,7 +611,8 @@ int settings_choices(const struct setting *s, const char *const **names)
     case ZIGBEE_ROLE: *names = radio_zigbee_roles; return ZIGBEE_ROLES;
     case RADIO_PROGRAM: *names = radio_programs; return 2;
     case WAKE_ENGINE: return core_wake_engines(names);        /* the fixed three and the wake plugins (main.c) */
-    case DATE_LANG: case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
+    case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
+    case DATE_LANG: *names = date_langs; return DATE_LANGS;
     case DROPIN_ANSWER: *names = dropin_answers; return 2;
     case MUSIC_PAGE: *names = music_pages; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
@@ -751,8 +758,8 @@ static void put(enum id i, int v)
 {
     switch (i) {
     case WAKE_ENGINE: core_wake_engine(v); break;
-    case DATE_LANG: date_lang = v; screen_language_changed(); break;
     case SPEECH_LANG: speech_lang = v; screen_language_changed(); break;
+    case DATE_LANG: date_lang = v; screen_language_changed(); break;
     case WAKE_ADAPT: wake_adapt = v; break;
     case WAKE_CLIPS: wakeclip_enable(v); break;
     case MIC_LEVEL: mic_level = v; core_mic_level(v); break;
@@ -1129,9 +1136,8 @@ int settings_peek_raw(const char *name, char *out, size_t cap)
 }
 
 int settings_mic_level(void) { return mic_level; }
-static const char *language_name(int l) { return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }
-const char *settings_speech_language(void) { return language_name(speech_lang); }
-const char *settings_date_language(void) { return language_name(date_lang); }
+const char *settings_speech_language(void) { int l = speech_lang; return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }
+const char *settings_date_language(void) { int l = date_lang; return l > 0 && l < DATE_LANGS ? date_langs[l] : ""; }
 int settings_bt_proxy(void) { return bt_proxy; }
 int settings_on(const char *name) { const struct setting *s = settings_find(name); return s && s->type == S_BOOL && settings_get(s); }
 const struct bt_lang *settings_bt_lang(void) { return &bt_langs[bt_lang]; }

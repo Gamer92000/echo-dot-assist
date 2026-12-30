@@ -4881,6 +4881,14 @@ Run in this order. Each step says what it proves.
       the clock 59.3 s later, not at once; the drawer 60 s while out, held again closed; a paused music page dark 60 s
       after the last touch.  `service call power 12` answers `00000000 00000001` / `00000000` there, and a
       userActivity leaves a dark screen asleep.
+- [~] Echo Show: the date's language apart from the one spoken (2026-12-30, issue #496, PR #501).  Setting
+      `date_language` ("Date language", Screen > When idle; auto = as `speech_language`): screen.c's `lg` takes it
+      before `core_speech_language`; the aligner never reads it.  Its choices are lang.c's languages: no Japanese (no
+      kanji in Roboto).  Why: Portuguese has no aligner sounds (build.sh: MFA's model is a 2.0 one), and the reporter's
+      "Alexa" is found with Spanish ones (3 recordings: -90 to +100 ms of Pryon's end, with English ones about
+      -1170 ms), so "Language you speak" stood on Spanish and the date with it.  Checked on the PC:
+      `fake_screen_words.py`.  Open: seen on an Echo; whether Spanish sounds should be Portuguese's default (more
+      voices needed).
 - [~] Echo Show: the idle screen by Wi-Fi motion (2026-11-15, asked for: idle only after X minutes without motion,
       the screen on again when someone moves).  Settings `screen_motion_keep` ("Motion keeps the screen on") and
       `screen_motion_wake` ("Motion wakes the screen"), both off, in screen.c, listed where `wifimotion_present`, the
