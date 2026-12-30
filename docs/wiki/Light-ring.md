@@ -17,6 +17,7 @@ ring, each LED on its own, or (with Light ring live) anything at all. Your own a
 
 - [What the ring shows](#what-the-ring-shows)
 - [Brightness](#brightness)
+- [When Home Assistant is away](#when-home-assistant-is-away)
 - [The light in Home Assistant](#the-light-in-home-assistant)
 - [Light ring live](#light-ring-live)
 - [Echo Show: the light band](#echo-show-the-light-band)
@@ -47,6 +48,23 @@ You can replace any of these with an animation of your own: [Light ring designs]
 - **Lights › Brightness › LED brightness**: a fixed level. Setting one switches auto brightness off.
 
 Both are in Home Assistant too.
+
+## When Home Assistant is away
+
+**Lights › Connection › Show when Home Assistant is disconnected** makes the ring pulse red while the Echo has no
+connection to Home Assistant. It is off by default.
+
+- It starts after a minute, so a short restart of Home Assistant does not show. It goes out as soon as Home Assistant
+  is back.
+- The Echo's other lights come first: the volume, a ringing timer, a call. The red comes back after them.
+- Nothing shows while the microphones are off or in Do not disturb.
+- It pulses for as long as Home Assistant is away, at night too. For a calmer or darker light, draw a design and use
+  it for **No Home Assistant**: [Light ring designs](Light-ring-designs.md). Let it repeat: a design that plays once
+  shows once, and then the ring is dark or shows Home Assistant's last light.
+- On an Echo Show the light band pulses, and the face says "No connection to Home Assistant". This does not wake a
+  dark screen.
+
+Why the connection is gone: [Home Assistant connection](Home-Assistant-connection.md).
 
 ## The light in Home Assistant
 

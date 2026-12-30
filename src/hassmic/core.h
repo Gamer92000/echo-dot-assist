@@ -220,6 +220,7 @@ int  core_eq(int band);                          /* speaker equalizer, 0 bass / 
 void core_set_eq(int band, int db);              /* the mixer keeps it across reboots */
 int  core_led_auto(int set);                     /* LED ring follows the light sensor (stock's own engine, the default); -1 reads */
 int  core_led_brightness(int set);               /* 0..100; set >= 0 fixes the level (auto off); -1 reads what the ring shows */
+int  core_offline_ring(int set);                 /* setting offline_ring: the ring shows that Home Assistant is away; -1 reads.  Lock held */
 float core_lux(void);                            /* light sensor in lux as stock reads it (no lock needed); NAN: none */
 int  core_led_has_auto(void);                    /* a light sensor and an engine that follows it: auto brightness offered */
 /* Sound detection (sound.h): off by default.  The events Home Assistant may get, one per sound the model tells apart. */

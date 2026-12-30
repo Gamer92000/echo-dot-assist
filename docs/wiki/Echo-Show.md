@@ -64,6 +64,7 @@ The face shows on the Echo's own home screen. Its eyes follow the assistant:
 | green, with **Answer** and **Decline** | a [Drop In](Drop-In.md) call rings |
 | green, with **End** | during a Drop In call |
 | orange | the Echo waits to be added to Home Assistant |
+| red eyes, "No connection to Home Assistant" | Home Assistant is away, with [that light](Light-ring.md#when-home-assistant-is-away) switched on |
 
 Tap the eyes and they smile.
 

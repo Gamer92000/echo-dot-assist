@@ -8452,3 +8452,17 @@ it without `core_lock`: a setting that is on could read as off meanwhile, and `s
 was gone, a NULL it did not expect. Never seen on an Echo. Now every asker gets a copy of a finished list.
 `make unit-settings_index` on a PC, four threads and the colour coming and going 1000 times: the old code missed a
 setting that is there at 4-7 % of the looks, the new one at none.
+
+## The ring while Home Assistant is away (2026-12-30, discussion #498)
+
+- [x] Setting `offline_ring` (off, exported, page only): stock's `anim_start_error_looping` after 60 s without a voice
+      assistant link (`main.c` `offline_tick`, every 200 ms; `HASSMIC_OFFLINE_MS` for tests).  In the firmware and the
+      layer config of all eight models with an LED ring or LED unpacked here; stock's `uxconfig.json` (donut) plays it with the
+      "cannot connect" prompt.  Three red pulses in 2.3 s, 0x28 to 0xFF, never dark.
+- [x] Taken off before any other pattern of the Echo's own and put back after it (`led()`, `led_mu`): the layers would
+      mix.  Slot `offline`, last in both `ring_slots`; the band draws it (`P_OFFLINE`), the face has its words, neither
+      wakes the screen or holds off its clock.
+- [ ] Not seen on an Echo yet, neither a ring nor a Show.  On a Show also measure the band's CPU time: it draws at 60
+      frames a second for the whole outage, with the screen dark too (as `setup-mode` does).
+- [ ] `tests/fake_ha_offline_ring.py` does not cover Home Assistant's light coming back, a design in the slot, or
+      Wyoming (tried by hand in review, they work).

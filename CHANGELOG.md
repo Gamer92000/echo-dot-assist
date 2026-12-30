@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — The ring can show that Home Assistant is away
+
+- **New setting "Show when Home Assistant is disconnected"** (settings page, Lights › Connection, off by default): the
+  ring pulses red once the Echo has had no connection to Home Assistant for a minute, and goes out as soon as it is
+  back. The Echo's other lights come first, and nothing shows while the microphones are off or in Do not disturb.
+- Its animation can be replaced: "No Home Assistant" under Light ring animations takes a design of your own.
+- On an Echo Show the light band pulses and the face says so, without waking a dark screen.
+
 ## 2026-12-29 — Interrupting a reply
 
 - **Say the wake word while the Echo answers and it keeps listening for your next request.** With ESPHome the

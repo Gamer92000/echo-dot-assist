@@ -321,6 +321,8 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # (one client at a time: hassmic keeps one connection), drawn again after ledcontroller
 .venv/bin/python tests/fake_ha_ring_live_acs.py # the light ring live there: frames into hassmic_live through the shim,
                                              # set once, unset for the Echo's own and mute, set again after ledcontroller
+.venv/bin/python tests/fake_ha_offline_ring.py # the ring while Home Assistant is away (main.c offline_tick, setting
+                                             # offline_ring; HASSMIC_OFFLINE_MS): the wait, other patterns first
 .venv/bin/python tests/fake_ha_clock.py       # the clock display (the Echo Dot 5 with clock) against build/hassmic-host-clock:
                                              # entities, clock_show, levels, timers, a restart, none without root's files
 .venv/bin/python tests/fake_ha_bt_proxy.py     # the Bluetooth proxy switched off and on (issue #152): device info, scan,
@@ -1852,7 +1854,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   of the library: `has` lines (a design in one pack at most) and `use` lines naming only those (version 2,
   `pack_normal`); shared with their designs inside (version 1: the page's `.ringpack` and copies).  The page: ring.js.  Every pattern of the core goes
   through `led()` -> `ring_set`/`ring_unset`, which knows from each file how long it shows; while one does, HA's light
-  is off.  The Echo Show's band (`ring_band.c`) has the same slots and draws designs itself, flattened and never
+  is off.  Home Assistant away (main.c `offline_tick`, setting `offline_ring`, off; slot `offline`, stock's
+  `anim_start_error_looping`): only while nothing else of the Echo's own shows; `led()` takes it off before any other
+  pattern (`led_mu`, after `core_lock`), the tick puts it back.  The Echo Show's band (`ring_band.c`) has the same slots and draws designs itself, flattened and never
   turned (band position p = LED p + 5: the talker's pair in the middle): Apply needs no root there
   (`ring_designs_live`), and `ring_stock` gives the page the band's own patterns as files.  Every ledctrl call (patterns and brightness) goes through `ledq.c` (issue #40): one at a time, in order,
   each waited for, in its own thread (started together, an unset can overtake its set and leave the pattern on);

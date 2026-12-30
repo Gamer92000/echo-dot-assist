@@ -317,6 +317,11 @@ int main(int argc, char **argv)
     nsent = 0; msg("oobe 1"); run(300); assert(front_last() == 0);
     run(70000); assert(!S->saver_on);                           /* (the setup screen: never the clock either) */
     nsent = 0; msg("oobe 0"); run(300); assert(front_last() == 1);
+    /* no Home Assistant: the face waits all the same, so the clock comes, stays, and says nothing of it */
+    msg("p+ anim_start_error_looping"); run(300); assert(face_calm(S) && !S->saver_on);
+    run(61000); assert(S->saver_on);
+    msg("p- anim_start_error_looping"); run(300); msg("p+ anim_start_error_looping"); run(300); assert(S->saver_on);
+    msg("p- anim_start_error_looping"); tap(W / 2, H / 2); run(300); assert(!S->saver_on);
     /* Wi-Fi motion (mo <moving> <keeps> <wakes>): "keeps" holds the clock back while it moves and counts the timeout
        from its end; motion under the clock ends it only with "wakes"; neither in Do not disturb */
     msg("ck 1 1"); run(500); msg("mo 0 1 0"); run(61000); assert(S->saver_on);
@@ -1261,7 +1266,7 @@ int main(int argc, char **argv)
         scene_words_grab(S, 1);
         tap(W / 2, H / 2); assert(sent_has("words clear") && !S->wd.heard[0]);
         WSTEP(700); assert(k == 0 && !scene_words_wants_grab(S)); scene_words_grab(S, 0);   /* gone: given back */
-        nlaunched = 0; msg("timers Pizza"); WSTEP(300);
+        nlaunched = 0; msg("timers Pizza"); WSTEP(1300);   /* a whole pulse: solid once it was over half, wherever it began */
         assert(nlaunched == 0 && !S->wd.ring_from[0] && scene_words_wants_grab(S));
         scene_words_grab(S, 1);
         { struct rect r = S->wd.stop; assert(!rect_empty(r)); nsent = 0;

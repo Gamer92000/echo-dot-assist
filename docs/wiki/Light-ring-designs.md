@@ -26,7 +26,7 @@ your designs:
 | Voice | Listening (turned towards whoever speaks), Listening ends, Thinking, Speaking, Not understood |
 | Timers | Timer ringing, Timer behind a reply (a short flash when a ringing timer goes behind a conversation) |
 | Volume | Volume, Voice reply volume (the replies' own volume, with separate volumes on) |
-| Status | Microphones off, Microphones on, Do not disturb, Identify, Bluetooth pairing |
+| Status | Microphones off, Microphones on, Do not disturb, Identify, Bluetooth pairing, No Home Assistant |
 | Drop In | Calling, Ringing, In a call, Call over |
 | Setup | Not set up yet, Factory reset, Page login, Plugin install |
 
