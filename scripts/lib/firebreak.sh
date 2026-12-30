@@ -218,13 +218,16 @@ step_check() {
 
 # Linux may put a USB device to sleep after two idle seconds, and the first run on an Echo 4 (2026-12-29) went with that
 # turned off by hand, after it had dropped adb on other Echos of the same PC.  Offered, not needed: off until the PC
-# restarts, for what is plugged in from now on, which the Echo is at each of its power cycles.
-USB_SLEEP=/sys/module/usbcore/parameters/autosuspend
+# restarts, for what is plugged in from now on, which the Echo is at each of its power cycles.  Asked once a run: two
+# steps want it, and each again at a retry.
+USB_SLEEP=/sys/module/usbcore/parameters/autosuspend USB_ASKED=
 usb_awake() {
-    [ -z "$DRY" ] && [ -f "$USB_SLEEP" ] && [ "$(cat "$USB_SLEEP")" != -1 ] || return 0
+    [ -z "$DRY$USB_ASKED" ] && [ -f "$USB_SLEEP" ] && [ "$(cat "$USB_SLEEP")" != -1 ] || return 0
+    USB_ASKED=1
     ask "Keep this PC from putting USB devices to sleep, until it restarts? It can drop the $SHORT in the middle of a write." || return 0
     need_sudo "to turn off USB autosuspend" &&
-        task "Turning off USB autosuspend" sudo sh -c "echo -1 > $USB_SLEEP" || warn "USB autosuspend stays on: going on without."
+        task "Turning off USB autosuspend" sudo sh -c "echo -1 > $USB_SLEEP" ||
+        { USB_ASKED=; warn "USB autosuspend stays on: going on without."; }      # a mistyped password: asked again
     return 0
 }
 
@@ -267,8 +270,9 @@ backup_aside() {
 # hint about another build used to follow every failure, a broken link's too.
 unlock_why() {
     local build size sum part held
-    if adb devices 2> /dev/null | grep -q "[[:space:]]offline"; then
-        warn "The $SHORT is on USB, but adb lost it (\"offline\"): the wires, most likely."
+    # on USB only: another Echo's adb over Wi-Fi may well stay "offline" (adb_is), and says nothing of these wires
+    if adb devices -l 2> /dev/null | grep -qE "[[:space:]]offline[[:space:]].*usb:"; then
+        warn "A device on USB is \"offline\" on adb. The $SHORT? Then adb lost it: the wires, most likely."
         link_advice; return
     fi
     adb_is recovery && is_dot || return

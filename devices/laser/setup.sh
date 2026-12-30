@@ -16,6 +16,8 @@ CHECK_HINT="The wires answer, but the Echo refuses the loader? One on its factor
 # build 8349's boot.img, as gamer-firebreak pins it (the OTA's own, 2026-12-29)
 STOCK_BOOT="8349 10469376 771c93d070a19f33928842779f2dabcc42fa50159f5d0dd7fab7ba17b1a32830 /dev/block/platform/11230000.mmc/by-name/boot_a"
 . scripts/lib/firebreak.sh
+# no build is marked verified for this model, so gamer-firebreak asks on every one
+UNLOCK_NOTES=("It asks whether to root Fire OS 8349 on this Echo, before it writes slot A: the answer is yes.")
 NOTES+=("Never let the Echo update, and do not set it up with the Alexa app: this port is made for the Fire OS build it has now.")
 
 STEPS="

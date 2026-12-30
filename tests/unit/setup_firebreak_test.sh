@@ -24,7 +24,7 @@ adb() {
     case "$*" in
     get-state) echo "$STATE_ADB";;
     "shell id -u") echo "$UIDN";;
-    devices) [ -z "$OFFLINE" ] || printf 'List of devices attached\ndot\toffline\n';;
+    "devices -l") [ -z "$OFFLINE" ] || printf 'List of devices attached\n%s\n' "$OFFLINE";;
     *"/dev/urandom"*) [ -z "$NOLINK" ] && echo "$NOISE  /tmp/hassmic-link";;
     *boot_a*) echo "$BOOT_A  -";;
     *ro.product.device*) echo "$PROD";;
@@ -118,7 +118,8 @@ twrp; FB_EXIT=3; run step_unlock; [ $RC = 1 ] && called "uv run" && [ $(wc -l < 
 twrp; BREAKS=3; run step_unlock; [ $RC = 1 ] && ! called "uv run" && said "D+ and D- twisted"; ok_ $? "unlock: TWRP up over a link that breaks: not started, says what to do"
 twrp; BREAKS=3; ask() { return 0; }; FB_EXIT=3; run step_unlock; called "uv run" && ! said "firebreak stock"; ok_ $? "unlock: gone on over it all the same: the link is blamed, no other build"
 twrp; NOLINK=1; run step_unlock; [ $RC = 1 ] && ! called "uv run" && [ ! -e $Q/reads ] && called "rm -f /tmp/hassmic-link"; ok_ $? "unlock: no noise to be had from the Echo: not taken for a good link, nothing left there"
-twrp; STATE_ADB=device OFFLINE=1 FB_EXIT=3; run step_unlock; [ $RC = 1 ] && said "adb lost it" && ! said "firebreak stock"; ok_ $? "unlock: offline afterwards: the wires"
+twrp; STATE_ADB=device OFFLINE="dot                    offline usb:3-6.1 transport_id:1" FB_EXIT=3; run step_unlock; [ $RC = 1 ] && said "adb lost it" && ! said "firebreak stock"; ok_ $? "unlock: offline afterwards: the wires"
+twrp; OFFLINE="192.168.1.9:5555       offline transport_id:2" FB_EXIT=3; run step_unlock; [ $RC = 1 ] && ! said "adb lost it" && [ $(wc -l < $Q/reads) = $((2 * LINK_ROUNDS)) ]; ok_ $? "unlock: another Echo offline over Wi-Fi: not taken for this one's wires, the link is tested"
 twrp; PROD=oriole FB_EXIT=3; run step_unlock; [ ! -e $Q/reads ]; ok_ $? "unlock: a phone in recovery is not tested"
 if [ -n "$STOCK_BOOT" ]; then
     twrp; FB_EXIT=3 BOOT_A=$NOISE; run step_unlock; [ $RC = 1 ] && said "firebreak stock --device $DEVICE"; ok_ $? "unlock: another build in slot A: said, with the command"
@@ -130,9 +131,11 @@ for x in $DEVICE-a $DEVICE-b other-c; do echo $x > $FIREBREAK_BACKUPS/$x/system_
 grep -q "moved to" $Q/out1 && ! said "moved to" && [ ! -e $FIREBREAK_BACKUPS/$DEVICE-a ] && [ "$(cat $FIREBREAK_BACKUPS/$DEVICE-a.incomplete-*/system_a.bin)" = $DEVICE-a ] && [ -e $FIREBREAK_BACKUPS/$DEVICE-b/system_a.bin ] && [ -e $FIREBREAK_BACKUPS/other-c/system_a.bin ]
 ok_ $? "unlock: a backup that broke off is moved aside once, whole; finished ones and other models' stay"
 # USB autosuspend: asked where it is on, before gamer-firebreak runs; a no goes on
-awake() { twrp; STATE_ADB=; FB_EXIT=3; USB_SLEEP=$Q/sleep; echo $1 > $USB_SLEEP; }
+awake() { twrp; USB_ASKED= STATE_ADB=; FB_EXIT=3; USB_SLEEP=$Q/sleep; echo $1 > $USB_SLEEP; }
 awake 2; ask() { return 0; }; run step_unlock; [ "$(grep -n "sudo sh -c echo -1 > $USB_SLEEP" $Q/calls | cut -d: -f1)" -lt "$(grep -n "uv run" $Q/calls | cut -d: -f1)" ]; ok_ $? "unlock: USB autosuspend turned off first"
 awake 2; run step_unlock; ! called "sudo sh" && called "uv run"; ok_ $? "unlock: autosuspend left on when not wanted, and gone on"
+awake 2; ask() { echo ASKED; return 1; }; run step_check; cp $Q/out $Q/out1; run step_unlock; grep -q ASKED $Q/out1 && ! said ASKED && called "uv run"; ok_ $? "unlock: autosuspend asked about in the step before: not again"
+awake 2; ask() { echo ASKED; }; need_sudo() { return 1; }; run step_check; run step_unlock; need_sudo() { :; }; said ASKED && said "stays on" && called "uv run"; ok_ $? "unlock: autosuspend wanted, but no sudo: asked again, and gone on"
 awake -1; ask() { echo ASKED; }; run step_unlock; ! said ASKED; ok_ $? "unlock: autosuspend off already: not asked"
 USB_SLEEP=$Q/none
 unset -f ask; BREAKS=

@@ -11,8 +11,8 @@ this port's **layer**, `hassmic-laser-overlay.zip` from this repository's releas
 Fire OS with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from Amazon's
 stock one and bakes the layer in. Without `--overlay` the Echo is plain rooted stock.
 
-**Status (2026-12-17): the port has run on one unit and worked as a voice satellite; from this layer it has run on
-that unit for one boot, up to Home Assistant.** That Echo was rooted and installed on 2026-11-26 by the laser route
+**Status (2026-12-29): the port works as a voice satellite on at least three Echo 4s, on two of them put there by the
+[guided setup](#the-guided-setup).** The first was rooted and installed on 2026-11-26 by the laser route
 gamer-firebreak had then, from a firmware image with this port baked in (laser-os-builder `--port`). On its first boot
 the overlay came up, Alexa was switched off, the egress lockdown applied, the ring's animations installed, and hassmic
 started, advertising for setup from a phone. Then, on that unit: setup from a phone (Improv over Bluetooth), adoption
@@ -70,8 +70,10 @@ from it. Still to do: phone calls (built from the firmware, not tried) and the r
 
 ## Read this first
 
-- **This port's layer has gone onto one Echo 4, on 2026-12-17, and its port has run there for one boot: the first
-  install anywhere else is a test.** Read [gamer-firebreak's own guide][firebreak-guide] before the first flash, and
+- **This port's layer has gone onto at least three Echo 4s**: one by hand on 2026-12-17, two by the [guided
+  setup](#the-guided-setup) on 2026-12-29, one of them only with help; gamer-firebreak's guide has more, by their
+  owners' accounts. Keep the wires on and expect to run a command
+  again. Read [gamer-firebreak's own guide][firebreak-guide] before the first flash, and
   where it and this page disagree, believe gamer-firebreak. It opens with how a wrong loader image bricks this Echo.
 - **Build 8349 (NS6575) is the only one this port was developed and tested on, and the only one gamer-firebreak
   roots on a Laser.** Where slot A holds another build's boot image it stops, with nothing written to slot A, and
@@ -101,7 +103,8 @@ in 11 minutes. The first needed help from outside the setup. That Echo came on b
 and over wires that kept breaking off: gamer-firebreak refused its slot A until `stock` had put 8349 on it, and its backup
 of slot A was made by hand, in pieces, after two tries in one go had broken off. The unlock then went through, the port's
 self test passed and the Echo joined the Wi-Fi, as on the second. What the setup says and tests since then when an unlock
-stops, below, has only been tried with stand-ins: on the second Echo nothing stopped. Read [the section above](#read-this-first) before you start it. Where it stops:
+stops, below, has only been tried with stand-ins: on the second Echo nothing stopped. Nor have the question about USB
+autosuspend, the Wi-Fi typed on the PC and a layer built from a checkout run on a real Echo 4 yet. Read [the section above](#read-this-first) before you start it. Where it stops:
 
 - *The loader is refused* while the wires are tried: nothing was written. See the Echo on its factory build
   [above](#read-this-first).
@@ -225,8 +228,8 @@ cd gamer-firebreak
 uv run firebreak unlock --device laser --overlay ~/Downloads/hassmic-laser-overlay.zip
 ```
 
-What you do, and what it does, in order. It is the Dot 5's sequence, and it has run on one Echo 4 without a layer and
-then with one; where gamer-firebreak's words differ from these, believe them:
+What you do, and what it does, in order. It is the Dot 5's sequence, and it has run on several Echo 4s, with this
+layer among them; where gamer-firebreak's words differ from these, believe them:
 
 1. **"Type yes to continue"**: gamer-firebreak has checked the layer and Amazon's pinned 8349 update, and asks before
    the first write. Answer `yes`.
@@ -350,7 +353,7 @@ is smaller.
 
 ### The Echo is rooted already
 
-`unlock` says the Echo is rooted and writes nothing, with a layer or without. To put this port on an Echo 4 that was
+Without a layer, `unlock` says the Echo is rooted and writes nothing; with one it roots the Echo again. To put this port on an Echo 4 that was
 rooted without it, run the same command from rooted Fire OS: gamer-firebreak starts TWRP through the preloader's
 window, with the two power cycles [above](#3-unlock-and-install), and from TWRP carries on with the image with the
 layer in it and the writes to slot A. That has run on one Echo 4 without a layer, from the older route's rooted

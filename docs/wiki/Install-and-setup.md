@@ -104,6 +104,9 @@ Some models have troubleshooting of their own, for problems that only happen the
   in 2022, the light ring or the clock stays dark, the layer is refused.
 - [Echo Dot 4 (brownie)](../../devices/brownie/README.md#troubleshooting): the layer is refused, the Dot is rooted
   already, not in TWRP where expected.
+- [Echo 4 (laser)](../../devices/laser/README.md#troubleshooting): the layer is refused, the Echo is rooted already or
+  had this port before, not in TWRP where expected. Where the guided setup stops, and why:
+  [its section](../../devices/laser/README.md#the-guided-setup).
 
 ## When something goes wrong
 

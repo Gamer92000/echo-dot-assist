@@ -7723,8 +7723,8 @@ them), and no Wi-Fi motion.
       the settings page on 28931 answering 200.  The daemon in `u:r:hassmic:s0` (uid 5100), plugrun in `su`, enforcing;
       at boot+130, 198 denials in all, none with hassmic's domain as source: 128 dbus-daemon searching hassmic's
       `/proc` entries, 16 `ifconfig`/`iwpriv` ioctls from su.  No `!!` line in that boot's log.
-- [ ] From the layer: a voice request, setup from a phone on a unit without a setup, the settings page's Amazon
-      downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
+- [ ] From the layer (voice works: the guided setup, below): setup from a phone on a unit without a setup, the
+      settings page's Amazon downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
 - [x] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
       brownie's setups share, with `unlock --check` before the unlock (on a laser it also rehearses the rescue move: the
       loader's `reboot`, the watchdog, the preloader's window caught again).  The shared steps call the Echo by the model's

@@ -11,7 +11,7 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **When the unlock of an Echo 4, Echo Dot 5 (with or without clock) or Echo Dot 4 stops, the setup looks for the reason**: it tests the USB wires
   with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
   A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
-  devices to sleep during the install.
+  devices to sleep until it restarts.
 
 ## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
 
