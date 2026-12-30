@@ -10,8 +10,9 @@
 #   CHECK_NOTE    what its `unlock --check` leaves the Echo in, where that is not Amazon's software
 #   BOARD_NOTE    what to say of the board's voltage before the joints are touched, where it is not the Dots' 12 V
 #   CHECK_HINT    said when gamer-firebreak's check did not get through, when set
-#   STOCK_BOOT    "BUILD SIZE SHA256 PARTITION": the only boot image gamer-firebreak roots on this model, and slot A's
-#                 partition; when set, an unlock that stopped is told apart from one refused for another build
+#   STOCK_BOOT    a line "BUILD SIZE SHA256 PARTITION" for each boot image gamer-firebreak roots on this model, the build
+#                 its `stock` puts back first; PARTITION is slot A's, as the Echo's shell takes it.  When set, an unlock
+#                 that stopped is told apart from one refused for another build
 # and adds what is its own: UNTESTED, STEPS, step_usb, UNLOCK_NOTES (what to know before the unlock), and further NOTES.
 # Each step_<id> returns non-zero when it did not finish; the runner then offers retry, skip or quit.  A step checks
 # first whether its result is there already, so a rerun (or work done by hand) passes through quietly.
@@ -268,8 +269,9 @@ backup_aside() {
 
 # Why an unlock stopped, asked of the Echo rather than guessed: gamer-firebreak's own words stand above this, and the
 # hint about another build used to follow every failure, a broken link's too.
+NO_BYTES=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855     # the sum of a read that brought nothing
 unlock_why() {
-    local build size sum part held
+    local build size sum part held at= known=
     # on USB only: another Echo's adb over Wi-Fi may well stay "offline" (adb_is), and says nothing of these wires
     if adb devices -l 2> /dev/null | grep -qE "[[:space:]]offline[[:space:]].*usb:"; then
         warn "A device on USB is \"offline\" on adb. The $SHORT? Then adb lost it: the wires, most likely."
@@ -278,10 +280,16 @@ unlock_why() {
     adb_is recovery && is_dot || return
     if ! task "Testing the USB link" link_holds; then link_advice; return; fi
     [ -n "$STOCK_BOOT" ] || return
-    read -r build size sum part <<< "$STOCK_BOOT"
-    held=$(adb_60 shell "head -c $size $part | sha256sum" 2> /dev/null | cut -c1-64)
-    [ ${#held} = 64 ] && [ "$held" != "$sum" ] || return
-    warn "Slot A does not hold Fire OS $build's boot image, the only one gamer-firebreak roots here."
+    while read -r build size sum part; do
+        if [ "$size" != "$at" ]; then
+            held=$(adb_60 shell "head -c $size $part | sha256sum" 2> /dev/null < /dev/null | cut -c1-64) at=$size
+            [ ${#held} = 64 ] && [ "$held" != $NO_BYTES ] || return
+        fi
+        [ "$held" != "$sum" ] || return
+        known=$known${known:+, }$build
+    done <<< "$STOCK_BOOT"
+    build=${known%%,*}
+    warn "Slot A does not hold the boot image of a Fire OS build gamer-firebreak roots here ($known)."
     info "Put stock $build on both slots (TWRP goes, the $SHORT's data stays), and keep the $SHORT off the Wi-Fi:"
     info "    cd $FIREBREAK && uv run firebreak stock --device $DEVICE"
     info "Then try this step again. $DDIR/README.md \"The guided setup\" has more."
