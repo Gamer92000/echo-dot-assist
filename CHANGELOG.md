@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — A guided setup for the Echo 4
+
+- **`scripts/setup.sh laser` goes through the whole install of an Echo 4 with you**, on Linux: gamer-firebreak and its USB
+  rules, the newest release's layer, the wiring, a try of the wires that writes nothing, the unlock, then your Wi-Fi and
+  settings. Until now it stopped and pointed to [the Echo 4's page](devices/laser/README.md#the-guided-setup).
+  It has run on two Echo 4s so far, the second without help; [its page](devices/laser/README.md#the-guided-setup) says what.
+- **When the unlock of an Echo 4, Echo Dot 5 (with or without clock) or Echo Dot 4 stops, the setup looks for the reason**: it tests the USB wires
+  with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
+  A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
+  devices to sleep until it restarts.
+
 ## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
 
 - **`scripts/setup.sh cheesecake` goes through the install with you**, on Linux: the tools, this project's layer, the

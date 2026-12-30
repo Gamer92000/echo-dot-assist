@@ -1,6 +1,6 @@
 # Guided installation for the Echo Dot 4th gen (brownie), run by scripts/setup.sh (bash, from the repository root,
 # with device.conf loaded and the helpers of scripts/lib/setup.sh).  The same steps, written out: README.md next to
-# this file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5s.
+# this file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5s and the Echo 4.
 #
 # A guided setup with this order of steps installed two Echo Dot 4s (PR #456, 2026-12-25 and 28).  Since then the steps
 # are the shared ones: the same gamer-firebreak command, another way to the layer and to the Wi-Fi.

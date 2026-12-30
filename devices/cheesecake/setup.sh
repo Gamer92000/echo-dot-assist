@@ -1,7 +1,7 @@
 # Guided installation for the Echo Dot 5th gen with clock (cheesecake), run by scripts/setup.sh (bash, from the
 # repository root, with device.conf loaded and the helpers of scripts/lib/setup.sh).  The same steps, written out:
-# README.md next to this file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5 and
-# the Echo Dot 4.
+# README.md next to this file.  Everything but the wiring is scripts/lib/firebreak.sh's, shared with the Echo Dot 5,
+# the Echo Dot 4 and the Echo 4.
 #
 # UNTESTED=1: this guided form has not run on a real Dot with clock yet, nor has gamer-firebreak's --check (the route it
 # wraps has, in parts: README.md "Read this first").
