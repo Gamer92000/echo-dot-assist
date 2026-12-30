@@ -532,7 +532,7 @@ export HASSMIC_LOG_TOPICS = all
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack settings_index spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
-	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk backlight avahi hasslink stockreset ledc display alexaoff trial \
+	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk android_capture backlight avahi hasslink stockreset ledc display alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels
 unit: $(addprefix unit-,$(UNIT_TESTS))
@@ -741,6 +741,10 @@ unit-sbc:
 	if command -v sbcenc >/dev/null; then tests/unit/sbc_ref.sh; else echo "sbc: sbcenc/sbcdec (package sbc) missing, skipped"; fi
 unit-web_crypto:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_crypto_test.py; elif [ -n "$$CI" ]; then echo "web crypto: node missing"; exit 1; else echo "web crypto: node missing, skipped"; fi
+unit-android_capture:
+	@mkdir -p build
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/android_capture_test.c -o build/android_capture_test && build/android_capture_test
+
 unit-kiosk:
 	.venv/bin/python tests/unit/kiosk_test.py
 # no name or object id of hassmic's own entities is one a plugin's can have (plugin.c ha_name, ha_object_id)

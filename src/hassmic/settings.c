@@ -95,7 +95,7 @@ static int light_sensor;                                /* off: auto brightness 
 #endif
 static int kiosk_net = 1;                                 /* lockdown.sh reads it from state/config */
 static int wifi_roam = 1;                                 /* root's roam.sh reads it from state/config */
-static int kiosk_mic;                                     /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
+static atomic_int kiosk_mic;                              /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
 static int kiosk_cam;                                     /* off: and CAMERA */
 static int kiosk_dlna;                                    /* off: lockdown.sh admits the app's DLNA renderer only on "=on" */
 static int thread_nat64, thread_pd, thread_csl;            /* off: root's main.sh reads them (radio_watch) */
@@ -684,7 +684,7 @@ int settings_get(const struct setting *s)
     case ARB_OFFSET: return arb_offset(INT_MIN);
     case WIFI_ROAM: return wifi_roam;
     case KIOSK_NET: return kiosk_net;
-    case KIOSK_MIC: return kiosk_mic;
+    case KIOSK_MIC: return settings_kiosk_mic();
     case KIOSK_CAM: return kiosk_cam;
     case KIOSK_DLNA: return kiosk_dlna;
     case RADIO: return radio_mode(-1);
@@ -803,7 +803,7 @@ static void put(enum id i, int v)
     case ARB_OFFSET: arb_offset(v); break;
     case WIFI_ROAM: wifi_roam = v; break;
     case KIOSK_NET: kiosk_net = v; break;
-    case KIOSK_MIC: kiosk_mic = v; break;
+    case KIOSK_MIC: atomic_store(&kiosk_mic, v); break;
     case KIOSK_CAM: kiosk_cam = v; break;
     case KIOSK_DLNA: kiosk_dlna = v; break;
     case RADIO: radio_mode(v); break;
@@ -1124,6 +1124,7 @@ int settings_peek_raw(const char *name, char *out, size_t cap)
     return !peek_in("preset", name, NULL, out, cap) ? 0 : r;
 }
 
+int settings_kiosk_mic(void) { return atomic_load(&kiosk_mic); }
 int settings_mic_level(void) { return mic_level; }
 const char *settings_speech_language(void) { int l = speech_lang; return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }
 int settings_bt_proxy(void) { return bt_proxy; }

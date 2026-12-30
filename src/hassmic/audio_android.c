@@ -16,6 +16,8 @@
  *    (getAspPipelineType in the HAL); HOTWORD itself is not reachable from OpenSL ES. */
 #include "resample.h"
 #include "audio.h"
+#include "android_capture.h"
+#include "settings.h"
 #include "core.h"
 #include "afe_parcel.h"
 #include "board.h"
@@ -98,11 +100,13 @@ static long long now_ms(void);
 /* Another app's recording (Kiosk Satellite's microphone) does not take the input from a HOTWORD one here, as AOSP's
  * would: Fire OS's startInput asks startInput_fosExt_supportMultipleInputStreams (1) before it preempts a HOTWORD
  * input, then admits the newcomer beside it (checkers' libaudiopolicymanagerdefault.so, 2026-11-26) */
-/* HOTWORD only for a call (callmic_open to _close), as the one source a call's recorder may run beside: outside calls the
- * assistant's records VOICE_RECOGNITION as it always did (the same ASR pipeline), so nothing changes for an Echo that
- * makes no calls, and a model whose policy treats HOTWORD otherwise risks only its calls */
+/* Keep the assistant on HOTWORD while either hassmic or a Kiosk plugin may need the other recorder. */
 static atomic_int hot_for_call;
-static int want_hot(void) { return atomic_load(&hot_for_call) && !atomic_load(&hot_failed) && now_ms() >= atomic_load(&hot_later) && callmic_present(); }
+static int want_hot(void)
+{
+    return android_want_hot(atomic_load(&hot_for_call), settings_kiosk_mic(), callmic_present(), atomic_load(&hot_failed))
+        && now_ms() >= atomic_load(&hot_later);
+}
 #define HOT_TRIES 3                     /* failures of the moment in a row: then for good (each costs audio: a reopen) */
 static atomic_int hot_tries;            /* reset by a HOTWORD read that brought audio */
 static atomic_int cm_beside;            /* the call's recorder runs beside the HOTWORD capture (callmic_*) */
@@ -1478,7 +1482,7 @@ void callmic_close(void)
     pthread_mutex_lock(&crec_mu);
     if (atomic_exchange(&cm_beside, 0)) crec_close();
     pthread_mutex_unlock(&crec_mu);
-    atomic_store(&hot_for_call, 0);                     /* the assistant's back on VOICE_RECOGNITION */
+    atomic_store(&hot_for_call, 0);
     atomic_store(&cap_want, SRC_ASR);
 }
 
