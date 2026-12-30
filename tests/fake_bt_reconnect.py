@@ -23,6 +23,8 @@ The times are the Echo's divided by HASSMIC_RECONNECT_SCALE.
     second, each call back later (no tight loop), lost after holding: called back at once;
   - the phone opens AVDTP while the Echo's request waits (the phone's channel wins, the Echo closes its own once
     answered); its gateway refuses the hands-free DLC (DM): said, RFCOMM's channel closed;
+  - a wake word cancels a page (no failure; one that had just ended by itself is); the speaker paged again after a page
+    whose end came with its status, and left the time to secure a link it made itself;
   - the setting off: nothing paged; a device that forgot its key (0x06): forgotten here too."""
 import asyncio, os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
@@ -30,6 +32,7 @@ os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aioesphomeapi import APIClient
 from fake_hfp import Phone, check, wait, fcs
+from webclient import wait_port
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT, WEB = 17095, 17096
@@ -51,8 +54,31 @@ class Chip(Phone):
         super().__init__(addr=bytes(6), handle=0x0fff, name="chip")
         self.pages = []                                                          # (address, time)
         self.page_hold = None                                                    # an Event: a page is out until it is set
+        self.at_once = False                                                     # a page nobody answers ends in one write with its status
+        self.held = False; self.cancel = None                                    # pages stay out until cancelled; what a cancel is
+                                                                                 # answered with: (its status, the page's)
+        self.crossed = None                                                      # a device whose own connection comes up as it is paged
+        self.auths = []                                                          # (handle, time) of the Echo's authentication requests
 
     def command(self, op, par):
+        status = lambda st: bytes([4, 0x0f, 4]) + struct.pack("<BBH", st, 1, op)
+        done = lambda st, a, h=0: bytes([4, 0x03, 11, st]) + struct.pack("<H", h) + a + bytes([1, 0])
+        if op == 0x0411: self.auths.append((struct.unpack("<H", par[:2])[0], time.time()))
+        if op == 0x0405 and self.held:
+            self.pages.append((par[:6], time.time())); self.send(status(0)); return
+        if op == 0x0408 and self.cancel:                                         # the cancel's answer and the page's end at once
+            mine, pages = self.cancel; self.cancel = None
+            end, ans = done(pages, par[:6]), bytes([4, 0x0e, 10]) + struct.pack("<BHB", 1, op, mine) + par[:6]
+            self.send(end + ans if mine else ans + end); return
+        if op == 0x0405 and self.crossed and self.crossed.addr == par[:6]:
+            d, self.crossed = self.crossed, None; self.pages.append((d.addr, time.time())); d.linked = True
+            self.send(bytes([4, 0x04, 10]) + d.addr + d.cod + bytes([1]) + done(0, d.addr, d.handle) + status(0x0b)); return
+        if op == 0x0405 and self.at_once and not any(d.addr == par[:6] and d.present for d in self.devlist):
+            # hassmic reads both at once, as when its thread had no processor for a moment (seen under load: the page's
+            # end was missed, and the next one waited for PAGE_MS)
+            self.pages.append((par[:6], time.time())); self.cmds.put((op, par))
+            self.send(status(0) + done(0x04, par[:6]))
+            return
         if op == 0x0411 or op == 0x0413:                                         # (status first, as Phone does it)
             super().command(op, par)
             h = struct.unpack("<H", par[:2])[0]; d = self.devs.get(h)
@@ -266,7 +292,7 @@ def sources(state):
     return {l.split()[0]: l.split()[1:] for l in open(p)} if os.path.exists(p) else {}
 
 
-def echo(state, config, extra=None):
+def echo(state, config, extra=None, arb=0):
     with open(os.path.join(state, "config"), "w") as f: f.write(config)
     chip = Chip()
     phone = Dev(chip, PHONE, 0x0010, PHONE_COD, "Pixel Test", "quiet", True)
@@ -277,7 +303,7 @@ def echo(state, config, extra=None):
                HASSMIC_ADB_OPEN=os.path.join(state, "adb-open"), HASSMIC_BT_DEV=chip.path, HASSMIC_SCO="hci",
                HASSMIC_RECONNECT_SCALE=str(SCALE), **(extra or {}))
     proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(PORT), "-n", "Echo Back", "-L", "-z", "0", "-o", "0",
-                             "-a", "0", "-W", str(WEB)], env=env, stderr=open(log, "w"))
+                             "-a", str(arb), "-W", str(WEB)], env=env, stderr=open(log, "w"))
     return proc, chip, phone, box, log
 echo.n = 0
 
@@ -293,6 +319,25 @@ def press(oid):
         key = next(e.key for e in (await cli.list_entities_services())[0] if e.object_id == oid)
         cli.button_command(key); await cli.device_info(); await cli.disconnect()
     asyncio.run(go())
+
+
+class Listener:
+    """Home Assistant with its voice assistant subscribed: without one a wake word starts no round, and cancels no page"""
+    def __init__(self):
+        self.loop = asyncio.new_event_loop(); threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.cli = self.run(self.up())
+
+    def run(self, c): return asyncio.run_coroutine_threadsafe(c, self.loop).result(10)
+
+    async def up(self):
+        cli = APIClient("127.0.0.1", PORT, None); await asyncio.wait_for(cli.connect(login=True), 5)
+        async def start(*a): return 0
+        async def stop(*a): pass
+        async def audio(*a, **k): pass
+        cli.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=audio)
+        await cli.device_info(); return cli
+
+    def close(self): self.run(self.cli.disconnect()); self.loop.call_soon_threadsafe(self.loop.stop)
 
 
 def ev_wait(dev, kind, what=None, secs=5):
@@ -317,7 +362,7 @@ def main():
     with open(os.path.join(state, "bt_sources"), "w") as f:                    # the box the most recent, the phone too
         f.write(f"{BOX[::-1].hex()} 240424 1 1 0\n{PHONE[::-1].hex()} 5a020c 1 1 1\n")
     proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n")
-    phone.present = True
+    phone.present = True; chip.at_once = True
     try:
         # at start: the phone first, though the box is the more recent
         check(wait(lambda: pages_of(chip, phone) and pages_of(chip, box), 5), "at start: both paged")
@@ -343,6 +388,7 @@ def main():
         check(wait(lambda: len(pages_of(chip, box)) >= 3, 5), f"the box away: paged again ({len(pages_of(chip, box))})")
         t = pages_of(chip, box)
         check(len(t) >= 3 and t[2] - t[1] > t[1] - t[0] + 0.2, f"each time later ({[round(b - a, 2) for a, b in zip(t, t[1:])]})")
+        chip.at_once = False
         # back in range: called back; Android configures its own stream (the Echo's endpoint in use by the phone's:
         # refused, as before)
         box.present = True
@@ -428,6 +474,41 @@ def main():
         check([v[1] for v in sources(state).values()] == ["0"], f"state/bt_sources: not wanted ({sources(state)})")
     finally:
         stop(proc)
+
+    # a wake word cancels the page (ble_quiet), and what the controller says to it is read in one go: cancelled, which
+    # is no failure; then one that had ended by itself just before, which is
+    with open(os.path.join(state, "bt_sources"), "w") as f: f.write(f"{BOX[::-1].hex()} 240424 1 1 0\n")
+    proc, chip, phone, box, log = echo(state, "bluetooth_calls=on\n", dict(HASSMIC_ARB_ADDR="127.255.255.255"), arb=28930)
+    chip.held = True; chip.cancel = (0, 0x02)
+    try:
+        check(wait(lambda: len(pages_of(chip, box)) == 1, 5), "a page out")
+        wait_port(PORT); ha = Listener()
+        proc.send_signal(signal.SIGUSR1)
+        check(wait(lambda: len(pages_of(chip, box)) == 2, 5), "cancelled for a wake word: paged again after it")
+        check("not reachable" not in text(log), "and not counted as a failure")
+        time.sleep(0.5); chip.cancel = (0x02, 0x04); proc.send_signal(signal.SIGUSR1)
+        check(wait(lambda: "not reachable" in text(log), 5), "one that had ended by itself as the cancel went out: a failure")
+        check(wait(lambda: len(pages_of(chip, box)) == 3, 5), "and paged again")
+        ha.close()
+    finally:
+        stop(proc)
+
+    # the speaker: a page whose end is read with its status is followed by the next (10 s on, not scaled), and one that
+    # connects by itself just as it is paged (the page refused) is left the time to secure the link itself
+    os.remove(os.path.join(state, "bt_sources"))
+    with open(os.path.join(state, "bt_speaker"), "w") as f: f.write(f"{BOX[::-1].hex()} 1 100 Box\n")
+    proc, chip, phone, box, log = echo(state, "bluetooth_speaker=on\n")
+    chip.at_once = True
+    try:
+        check(wait(lambda: len(pages_of(chip, box)) == 1, 5), "the speaker paged")
+        chip.crossed = box
+        check(wait(lambda: len(pages_of(chip, box)) == 2, 13), "away: paged again")
+        check(wait(lambda: any(h == box.handle for h, _ in chip.auths), 4), "it connected by itself meanwhile: secured by the Echo in the end")
+        gap = next((t for h, t in chip.auths if h == box.handle), 0) - pages_of(chip, box)[-1]
+        check(gap > 1.2, f"but not at once ({gap:.1f} s)")
+    finally:
+        stop(proc)
+        os.remove(os.path.join(state, "bt_speaker"))
 
     # the box alone: Android configures its stream itself, the Echo waits for it; a link that comes and goes backs off
     with open(os.path.join(state, "bt_sources"), "w") as f: f.write(f"{BOX[::-1].hex()} 240424 1 1 0\n")

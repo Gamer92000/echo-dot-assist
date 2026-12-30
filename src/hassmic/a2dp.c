@@ -1610,8 +1610,9 @@ static int out_upkeep(void)
         unsigned char p[13];
         for (int i = 0; i < 6; i++) p[i] = out.addr >> 8 * i;
         put16(p + 6, 0xcc18); p[8] = out.psrm <= 2 ? out.psrm : 1; p[9] = 0; put16(p + 10, out.clock); p[12] = 1;   /* DM/DH 1-5; role switch ok */
+        out.paging = 1;                                 /* before the command: its end may be read with its status (src_upkeep) */
         if ((st = hci_cmd(OP_CREATE_CONN, p, 13)) < 0) return -1;
-        if (!st) out.paging = 1; else out.next_page = now + 10000;
+        if (st) { out.paging = 0; out.next_page = now + 10000; }
     }
     struct link *l = out.l;
     int state = !out.addr ? S_NONE : !out.on ? (out.phase >= O_READY ? S_STANDBY : S_OFF) : out.phase == O_STREAMING ? S_PLAYING : out.phase >= O_READY ? S_READY
@@ -1879,8 +1880,9 @@ static int src_upkeep(long long now)
     if (src_paging && !src_cancelled && ble_quiet_left() > 0) {
         unsigned char a[6]; int st;
         for (int i = 0; i < 6; i++) a[i] = src_paging >> 8 * i;
+        src_cancelled = 1;                              /* before the command, as src_paging below */
         if ((st = hci_cmd(OP_CREATE_CONN_CANCEL, a, 6)) < 0) return -1;
-        if (!st) src_cancelled = 1;                     /* (else it had ended already: its Connection Complete says how) */
+        if (st) src_cancelled = 0;                      /* (it had ended already: its Connection Complete says how) */
     }
     if (!atomic_load(&reconnect) || src_paging || out.paging || inquiring || atomic_load(&out_searching) || atomic_load(&pairing_on) || ble_quiet_left() > 0) return 0;
     if (call_claimed() != CALL_NOBODY) return 0;
@@ -1901,10 +1903,14 @@ static int src_upkeep(long long now)
     unsigned char p[13]; int st;
     for (int i = 0; i < 6; i++) p[i] = best->addr >> 8 * i;
     put16(p + 6, 0xcc18); p[8] = 1; p[9] = 0; put16(p + 10, 0); p[12] = 1;      /* DM/DH 1-5; page scan R1; role switch ok */
+    /* Known as out before the command goes: hci_cmd handles what arrives while it waits for the status, and a thread
+     * that had no processor for a moment reads the page's end together with it.  Set after, that end was missed and
+     * nothing was paged for PAGE_MS.  Those events may also move srcs: by its address from here on */
+    uint64_t a = best->addr;
+    src_paging = a; src_cancelled = 0; src_paged_at = now;
     if ((st = hci_cmd(OP_CREATE_CONN, p, 13)) < 0) return -1;
-    src_paged_at = now;
-    if (!st) { src_paging = best->addr; src_cancelled = 0; LOGT(LOG_BLUETOOTH, "a2dp: calling %012llx back\n", (unsigned long long)best->addr); }
-    else src_failed(best, now);
+    if (!st) LOGT(LOG_BLUETOOTH, "a2dp: calling %012llx back\n", (unsigned long long)a);
+    else { src_paging = 0; if ((best = src_of(a)) && !link_of(a)) src_failed(best, now); }    /* (refused as its own connection came up) */
     return 0;
 }
 
@@ -2064,7 +2070,9 @@ int a2dp_event(const unsigned char *e, size_t n)
             src_paging = 0;
             if (q[0]) {                                     /* page timeout (0x04) mostly: away, or off */
                 if (s && !link_of(s->addr)) {
-                    if (src_cancelled) s->next = ms() + SRC_T(1000);   /* cancelled for a round: again after it */
+                    /* cancelled for a round: again after it.  By its status: a page that had ended by itself as the
+                     * cancel went out (src_cancelled is set by then) is a failed one like any other */
+                    if (src_cancelled && q[0] == 0x02) s->next = ms() + SRC_T(1000);
                     else src_failed(s, ms());
                 }
                 return 1;
@@ -2072,7 +2080,7 @@ int a2dp_event(const unsigned char *e, size_t n)
             ours = !req_class && s;                         /* (its own connection at that moment came as a request) */
         }
         if (out.addr && addr_of(q + 3) == out.addr && out.paging) {
-            out.paging = 0; paged = 1;
+            out.paging = 0; paged = !req_class;             /* (its own connection, as ours above: it may secure the link) */
             if (q[0]) {                                     /* page timeout (0x04) mostly: off, or out of reach */
                 if (!out.failures++) fprintf(stderr, "a2dp: speaker %012llx not reachable (0x%02x)\n", (unsigned long long)out.addr, q[0]);
                 out.next_page = ms() + (out.failures < 6 ? 10000 : 60000);

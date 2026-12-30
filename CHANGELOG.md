@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — Bluetooth: a missed answer no longer holds up connecting
+
+- **An Echo that calls a phone or a Bluetooth speaker could miss the answer if it was busy at that very moment.** It then
+  called no phone for 15 seconds, or showed the speaker as "connecting" and did not try again. Found by our tests; nobody
+  has reported it.
+
 ## 2026-12-30 — Echo Shows: the date in a language of its own
 
 - **New setting "Date language"** (settings page, Screen › When idle): the language the screen writes the date in, apart
