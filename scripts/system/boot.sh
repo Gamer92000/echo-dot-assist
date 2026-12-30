@@ -1,12 +1,17 @@
 #!/system/bin/sh
 # Bootstrap, run by init (hassmic.rc) as root in the su domain.  Lives on the read-only system partition and never changes
 # after the one-time install; everything that can change is in main.sh and its neighbours, which exist twice:
-#   /system/hassmic/                 factory copy (what scripts/install-system.sh put there)
+#   /system/hassmic/                 factory copy (what scripts/install-system.sh put there; on a product install,
+#                                    /data/local/hassmic, the folder this script is started from)
 #   /data/local/hassmic/ota/current  installed by a signed push update (scripts/ota-push.sh), root-owned
 # The update is used when it is there, unless it failed to come up three times in a row: then the factory copy runs again.
 # Config: /data/local/hassmic/hassmic.conf.  No config = do nothing = stock behaviour.
 umask 022
-SYS=/system/hassmic
+case $0 in
+/*) SYS=${0%/*};;
+*/*) SYS=$(cd "${0%/*}" && pwd);;
+*) SYS=/system/hassmic;;
+esac
 BASE=/data/local/hassmic
 OTA=$BASE/ota
 if [ ! -f $BASE/hassmic.conf ]; then

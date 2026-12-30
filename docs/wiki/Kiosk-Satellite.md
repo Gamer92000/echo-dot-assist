@@ -1,6 +1,7 @@
 # Kiosk Satellite
 
-On an Echo Show (the Echo Show 5 and Echo Show 8, both generations), the Android app
+On an Echo Show (the Echo Show 5 and Echo Show 8, both generations; experimentally the Echo Show 15 2nd gen, manual
+install), the Android app
 [Kiosk Satellite](https://kiosksatellite.com/) can show a Home Assistant dashboard on the screen while the Echo stays
 the voice satellite. This page covers installing it, what the Echo does for it, its four switches on the settings
 page, and removing it. The Echo's own screen is on [Echo Show](Echo-Show.md).

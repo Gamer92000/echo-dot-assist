@@ -1,0 +1,10 @@
+# Rules added with Magisk v30.7 magiskpolicy (32-bit ARM) to the stock /odm/etc/selinux/precompiled_sepolicy.
+# cypress is rooted through the product-partition hook and ghost_grant.ko makes SELinux globally permissive, but
+# init, servicemanager and property_service have their libselinux state cached from before the module loads.  The
+# patched policy grants the shell domain (the domain of the product hook's root services, main.sh and hassmic) every
+# property and service lookup, so their userspace SELinux checks pass.  Loaded at every boot by hassmic_policy.
+allow shell property_type property_service set
+allow shell service_manager_type service_manager find
+allow shell hwservice_manager_type hwservice_manager find
+allow shell vndservice_manager_type service_manager find
+allow shell fireos_service_type service_manager find

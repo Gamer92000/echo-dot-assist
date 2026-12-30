@@ -1,0 +1,7 @@
+5f213d89d39114c6b5d58fd6489b5598  lib/libpryon.so
+4f923296c304db185e7d4c70816a4690  vendor/lib/libasp.so
+aeb4f3dc3d9ace3157d5c36bf9739836  lib/libaspclient.so
+0a1ea03a4e4d99b5d381037d4ba3da75  lib/libaudioflinger.so
+6ab4f860399d5d0ddeaac53817fc0bbc  vendor/lib/hw/audio.primary.cypress.so
+8c3c5129474fae30815d4eb66278dfa3  vendor/lib/hw/audio.primary.amlogic.so
+75dd2f77dcbb8c066fac7bd5a6112c48  lib/libwakewordserver_jni.so

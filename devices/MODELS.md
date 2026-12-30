@@ -39,7 +39,7 @@ ones with the way into each; [`README.md`](README.md) here says how to add a mod
 | ❌ | Echo Show 8 3rd gen | R85SD6 | `rhodes` | 2023-10-25 | *no known exploit yet* |
 | ❌ | Echo Hub | G6A87E | `galileo` | 2024-02-21 | *no known exploit yet* |
 | ❌ | Echo Spot 2nd gen | BV84J9 | `baklava` | 2024-07-08 | *no known exploit yet* |
-| ❌ | Echo Show 15 2nd gen | CP38RE | `cypress` | 2024-11-20 | *no known exploit yet* |
+| 🚧 | Echo Show 15 2nd gen | CP38RE | [`cypress`](cypress/README.md) | 2024-11-20 | builds (firmware and stub builds byte-identical); experimental manual port (`devices/cypress/`): rooted through a U-Boot fastboot bug and the raw `/product` partition (root hook in the companion `echo-show-15-cypress-root` repository), SELinux permissive by `ghost_grant.ko` + patched stock policy; running `hassmic` (adopted in Home Assistant, self test, OpenSL ES capture, Pryon wake word, screen UI) and Kiosk Satellite on one Echo; no guided setup/installer yet, voice round-trip not yet tried; Bluetooth and speaker gain open |
 | ❌ | Echo Show 21 1st gen | SY7323 | `sycamore` | 2024-11-20 | *no known exploit yet* |
 | ❌ | Echo Dot Max | MA49CA | `macaroon` | 2025-10-29 | *no known exploit yet* |
 | ❌ | Echo Studio 2nd gen | P8Z7MN | `persimmon` | 2025-10-29 | *no known exploit yet* |

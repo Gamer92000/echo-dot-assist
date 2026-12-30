@@ -37,6 +37,19 @@ What changed for people using the Echo, newest first. Details and measurements a
 - Its animation can be replaced: "No Home Assistant" under Light ring animations takes a design of your own.
 - On an Echo Show the light band pulses and the face says so, without waking a dark screen.
 
+## 2026-12-30 — Echo Show 15 2nd gen (2024): a port, manual install
+
+- **The Echo Show 15 2nd gen (2024, `cypress`, label CP38RE, Fire OS PS75751.7860N) has an experimental port**
+  ([`devices/cypress/`](devices/cypress/README.md)). It builds (with CI's stub build byte-identical to the firmware
+  build), and on one Echo Show 15 it runs `hassmic` (adopted by Home Assistant, self test, OpenSL ES capture,
+  Pryon "Alexa" wake word, screen UI) and Kiosk Satellite showing a Home Assistant dashboard. Fire OS stays on
+  `/system` and `/vendor` (dm-verity); root comes from a U-Boot fastboot bug and the raw `/product` partition, with
+  the boot hook in the companion `echo-show-15-cypress-root` repository. **Manual install only** for now: no guided
+  setup, `scripts/install-system.sh` does not implement `INSTALL=product` yet. The spoken wake word → Assist → TTS
+  round-trip, Bluetooth, speaker gain and the tuning values are still open (details in its README).
+- **`scripts/system/boot.sh` starts from the folder it lives in** (instead of always `/system/hassmic`), so a model
+  whose factory copy is on `/data/local/hassmic` (the product install) runs the same bootstrap file.
+
 ## 2026-12-29 — Interrupting a reply
 
 - **Say the wake word while the Echo answers and it keeps listening for your next request.** With ESPHome the

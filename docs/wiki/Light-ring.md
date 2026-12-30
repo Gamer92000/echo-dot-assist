@@ -233,7 +233,7 @@ ring's LEDs (it restarts the ring by itself). Until then the setting is not show
 
 ## Echo Show: the light band
 
-The Echo Show 5 and the Echo Show 8 (both generations of each) have no ring. Their lights run along the bottom edge of the
+The Echo Show 5, the Echo Show 8 (both generations of each) and the Echo Show 15 2nd gen have no ring. Their lights run along the bottom edge of the
 screen instead: the ring laid out in a line.
 
 - **Screen › Light band** (the Screen page, on the Shows only) sets how many pixels at the bottom are kept for it:
