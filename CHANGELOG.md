@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
+
+- **`scripts/setup.sh cheesecake` goes through the install with you**, on Linux: the tools, this project's layer, the
+  wiring, a try of the wires that writes nothing, gamer-firebreak, then the Wi-Fi and your settings. It is new and has not
+  run on a real Echo yet: read [the model's page](devices/cheesecake/README.md) first, and please report how it went.
+- **The Echo Dot 5's guided setup now says to unplug the power and to tape over the pad right of the centre before you
+  solder**, as its page did already. On the Dot with clock that pad carries 12 V; on this one nobody has measured it.
+  The Echo Dot 4's says to unplug the power first too, and again when the wires do not answer and you go back to the joints.
+
 ## 2026-12-30 — The ring can show that Home Assistant is away
 
 - **New setting "Show when Home Assistant is disconnected"** (settings page, Lights › Connection, off by default): the

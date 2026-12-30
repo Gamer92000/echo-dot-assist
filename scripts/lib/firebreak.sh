@@ -1,11 +1,11 @@
 # The guided setup of the Dots that gamer-firebreak (https://github.com/Gamer92000/gamer-firebreak) roots: the Echo Dot 5
-# (cannoli) and the Echo Dot 4 (brownie).  Their devices/<codename>/setup.sh sources this (bash, from the repository
-# root, with device.conf loaded and the helpers of scripts/lib/setup.sh), after setting
+# (cannoli), the one with clock (cheesecake) and the Echo Dot 4 (brownie).  Their devices/<codename>/setup.sh sources
+# this (bash, from the repository root, with device.conf loaded and the helpers of scripts/lib/setup.sh), after setting
 #   ECHO          the model in a sentence ("Echo Dot 5")
 #   BUILD_TOOLS   what building its kernel module needs on the PC beside make, cc, unzip, bc and xz
-# and adds what is its own: UNTESTED, STEPS, step_usb, and further NOTES.  Each step_<id> returns non-zero when it did
-# not finish; the runner then offers retry, skip or quit.  A step checks first whether its result is there already, so a
-# rerun (or work done by hand) passes through quietly.
+# and adds what is its own: UNTESTED, STEPS, step_usb, UNLOCK_NOTES (what to know before the unlock), and further NOTES.
+# Each step_<id> returns non-zero when it did not finish; the runner then offers retry, skip or quit.  A step checks
+# first whether its result is there already, so a rerun (or work done by hand) passes through quietly.
 #
 # Unlike on every other model here there is no separate unlock tool, root tool and firmware flash: gamer-firebreak does
 # all three in one run and bakes this port's layer into the image it writes.  So this does not use
@@ -27,6 +27,7 @@ WIFI_WAIT=900                        # seconds for the Wi-Fi from a phone: the a
 # No shortcut for a rooted Dot (scripts/setup.sh would mark the unlock done): rooted says nothing about the port here,
 # plain gamer-firebreak roots without a layer.  Each step asks port_there instead.
 ROOTED_SKIP=
+UNLOCK_NOTES=()
 NOTES=(
     ""                               # the updates: layer_from
     "Keep the USB wires soldered: they are the way back in if the Dot ever stops starting ($DDIR/README.md)."
@@ -180,6 +181,21 @@ for a in json.load(sys.stdin)[0]["assets"]:
     mv $LAYER.part $LAYER
 }
 
+# For a model that names it in its STEPS.  gamer-firebreak's own try: its loader into the Dot's RAM, a few questions to
+# it, nothing written.  A bad joint shows here rather than in the unlock
+step_check() {
+    [ -z "$DRY" ] && { adb_is recovery || adb_is device; } && is_dot && { ok "the Dot is on adb: the wires work"; return 0; }
+    info "One power cycle, when gamer-firebreak asks for it: the Dot answers for under a second after power-on."
+    info "The Dot starts Amazon's software after it: go straight on to the next step, or unplug its power. Never let it update."
+    [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL       # a phone's (step_unlock)
+    live "Trying the wires (gamer-firebreak; follow its own prompts)" \
+        in_dir $FIREBREAK uv run firebreak unlock --device $DEVICE --check && return 0
+    info "It \"did not answer\"? Try again first; then another USB port, then the solder joints (D+ and D- swapped?)."
+    warn "Before you touch the joints: unplug the Dot's power cable AND its USB end from this PC. The board carries 12 V."
+    info "Sure of the joints? Skip this step (s): the unlock asks the Dot the same before it writes anything."
+    return 1
+}
+
 # gamer-firebreak does the unlock, the backup, the image and every write itself, and asks its own questions (README.md
 # "Unlock and install" says what each is for).  A run that stops is resumed by the same command: it carries on from
 # wherever the Dot is.  A Dot rooted without the layer goes through it too: it is rooted again, with the layer.
@@ -197,6 +213,7 @@ step_unlock() {
         fi
     fi
     info "It asks for the Dot's power to be cut and connected again, a few times. Do each when it says so."
+    local l; for l in "${UNLOCK_NOTES[@]}"; do info "$l"; done
     # the serial adb_is found (a phone's, with a stock Dot, which has no adb) is not the Dot's to look for; one given
     # by the person stays
     [ -z "$USB_ONLY" ] || unset ANDROID_SERIAL
