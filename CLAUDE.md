@@ -100,6 +100,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # a level, so its tail is looked for as on a device)
 .venv/bin/python tests/fake_ha_wake_sound.py  # the wake sound as a select: Off, On, Automatic (wakeauto.c: the sound only
                                              # when nothing is said within 1 s of the word), runs judged by what HA got
+.venv/bin/python tests/fake_ha_pause.py       # "Wake word in the request" and a pause after the word (pausemove.c): the
+                                             # pause shortened in order, one breath as said, neither off nor with
+                                             # WAKE_WORD_AUDIO (HASSMIC_FAKE_WAKE_PHASE: the word's place in the loop)
 .venv/bin/python tests/fake_ha_wakealign.py   # the wake word's end by the aligner (wakealign/): the file per language spoken,
                                              # one too slow (HASSMIC_FAKE_ALIGN_SLOW) or busy goes by the level, the
                                              # speaker adaptation in use and saved (a German "Alexa", timed per loop)
@@ -519,6 +522,22 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `kw_begin`/`kw_end` of the last detection; mww's begin is its end - 1 s); micend counts from the tail's end
   (`talker_from`); `core_transcript` drops a leading wake phrase ("Alexa, stop" = "stop"), and the wake word alone
   ends the run quietly as "nothing said" would have.
+  A pause after the word with it (`pausemove.c`, issue #349; not where Home Assistant takes the word's length, below):
+  HA's VAD takes the word for the command's start and the pause for its end, so the stream as HA gets it (`mic_out`)
+  is shortened in the pause, never reordered: per 10 ms of the ring a confidence that it is voice (main.c
+  `pause_conf`: the level against `pause_lo_db` = 3 dB under the line, 100 at 6 dB over it, or Amazon's VAD bucket
+  (`ring_vad`: 0/50/80/100) where higher; the line the room's floor + 6 dB, the floor the quietest 10 ms of the 1.5 s
+  before the replay (`ring_floor`: digital silence skipped, -75 dBFS at least; not micgain's, the last request's), never
+  within 23 dB of the word's level (`PAUSE_UNDER_WORD`); a frame the ring lost 100; our sounds `PAUSEMOVE_OWN`, voice:
+  kept and ending a pause, so the wake sound On (in the pause) leaves it as it was; Automatic's, for which Home
+  Assistant gets silence (`wake_auto_quiet`), 0: shortened through it, `pausemove_extend` to 5 s past its start), an envelope (the most confident frame from 200 ms before to 250 ms after, eased
+  over 50 ms beyond: a fading end, a soft onset kept whole), frames kept at (envelope / 50)^2, whole 10 ms frames left
+  out, an equal-gain 5 ms crossfade at each join; 300 ms looked ahead; only a quiet run that begins from 0.4 s ahead
+  of `talker_from` (the aligner answers with the pause's middle, `PAUSEMOVE_BACK`) to 0.2 s after it (`PAUSEMOVE_LOOK`:
+  the room after a one-breath command is the request's end; past it nothing), ended by 3 frames of voice, at most 2.5
+  s after the word (Automatic's sound: longer); measured on the corpus, pausemove.h, PLAN.md); `heard_end` flushes, `mic_stopped` drops; samples
+  counted from the replay's start, so earsup's dropped audio, the ring's overrun and a mic setting changed mid-run
+  (`mic_begin` again) flush first (`pause_break`); `HASSMIC_PAUSE_MOVE=0` off, `HASSMIC_FAKE_WAKE_PHASE` (tests: SIGUSR1's word at a place in the looped capture).
   Home Assistant's wake word audio (2026.12): the voice assistant feature `WAKE_WORD_AUDIO` (1 << 7, local wake words
   only, `proto_esphome.c` `va_features`), and while Home Assistant subscribed with that flag (`va_wake_audio`,
   `proto->wake_audio_wanted`) every wake word run is `replay_whole` and starts at once in `pipeline_start` (`told`,
@@ -532,7 +551,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   its own, appended to `core_wake_events`).  The setting
   alone streams as before (aioesphomeapi passes the bytes only to such a subscriber).  Tests: `fake_ha_esphome.py`
   (`wake_word_audio=True`), `fake_ha_esphome_buttons.py` (`rejected`).
-  `wakeauto.c` (setting `wake_sound` off/on/auto, issue #313; a switch until 2026-12-07, HA's entity now a select):
+  `wakeauto.c` (setting `wake_sound` off/on/auto, issue #313; auto the default since 2026-12-31, saved settings keep
+  theirs; a switch until 2026-12-07, HA's entity now a select):
   with auto a wake word's run starts without the sound (main.c `wake_sound_word`, armed in `pipeline_start`, started
   in `mic_begin` from `talker_from`; `-w remote`: in `core_remote_wake`), `send_out` feeds it the level as heard, 80 ms
   within 15 dB of the talker (or over the floor + 6 dB with the DNN VAD's yes) in the first `WAKEAUTO_WAIT_MS` = no

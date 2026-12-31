@@ -34,7 +34,7 @@ def tones(x):
 
 async def run(removal, noise, **extra):
     state = tempfile.mkdtemp()
-    with open(os.path.join(state, "config"), "w") as f: f.write(f"wake_sound_removal={'on' if removal else 'off'}\n")
+    with open(os.path.join(state, "config"), "w") as f: f.write(f"wake_sound=on\nwake_sound_removal={'on' if removal else 'off'}\n")
     # the log appending (O_APPEND), read through another open file: with one for both, the seek(0) below moved the
     # next line of hassmic's log reader (a process of its own, still writing as hassmic ends) over the file's start
     logpath = os.path.join(state, "log"); open(logpath, "w").close(); log = open(logpath, "a")

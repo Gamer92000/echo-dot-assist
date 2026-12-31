@@ -1571,7 +1571,11 @@ Run in this order. Each step says what it proves.
       read as before, an older build refuses "auto" for that line only; `1`/`0`/`true`/`false` still taken.
       On the Dot 4 (2026-12-07, first try): every run with the sound ended "nothing said" 1.6 s after it: its echo
       (the gain holding the talker's +20 dB over it) passed Home Assistant's VAD as speech, then its 0.7 s of quiet
-      ended the run.  "on" never shows it, its sound falls in the lead-in's 800 ms, which that VAD cannot hear.  Now
+      ended the run.  "on" was thought safe (its sound in the lead-in's 800 ms, which that VAD cannot hear): wrong, the
+      lead-in goes out ahead of the sound.  2026-12-31, Home Assistant's classes on issue #82's Dot 2 recording with a
+      pause, cut 1.2-1.5 s in (after the sound), then a synthetic room at -55/-45/-35 dBFS: 8 of 12 ended 1.8-2.1 s
+      after the lead-in, as issue #248's logs (1.5-2.2 s) and probably discussion #411; the sound silenced, none.  So
+      auto is the default since then (saved settings keep theirs).  Now
       Home Assistant gets silence while the sound "auto" played is in the audio (`wake_auto_quiet`, the sound's span
       in `sound_in` to 250 ms past its end); people speak once it has played.
       The word's tail (2026-12-09, a reporter's micAsr, German "Alexa" from 3 m, talker -50, floor -69 dBFS, 12
@@ -1624,6 +1628,98 @@ Run in this order. Each step says what it proves.
       off, 4096: the 128 ms, and the block in hand comes out as one 1600-byte chunk that passes for the first live one),
       `fake_ha_esphome_timers.py` ("Alexa, stop." stops a ring), `micend_test.c` (the word sent too, a 1 s wait, the
       command: ends after it; counted, it would end in the wait).
+      A pause after the word (2026-12-12, issue #349, `pausemove.c`): Home Assistant's VAD (assist_pipeline vad.py,
+      `VoiceCommandSegmenter` on pymicro-vad) takes the word for the command's start (0.3 s of speech over 0.2), and in
+      the command it ends on 0.7 s of silence summed (the count is reset only by 1 s of speech without a gap), the
+      command at least 1 s: "Alexa", ~0.9 s or more of pause, ended; STT got "Alexa", `no_speech`.  Home Assistant
+      skips the word itself only while subscribed with WAKE_WORD_AUDIO (above), i.e. with voice_support's check, which
+      few have.
+      First built as a reorder (the pause's middle sent ahead of the word, 2026-12-11, never committed); the
+      maintainer's question (a speed ramp, by how sure the Echo is that it is voice) replaced it: the pause is
+      shortened in place, nothing moves.  Built: `pausemove_start` at the run's first audio (`mic_begin`, armed by
+      `pipeline_start` where `replay_whole` and not `start_held`; only with the word's level, so not the PC's plain
+      SIGUSR1), the stream as Home Assistant gets it (after the gain, `mic_out`) held 300 ms (the look ahead).  Per 10
+      ms of the ring main.c `pause_conf` says how sure it is that it is voice, 0..100: the level from 3 dB under the line
+      (0) to 3 dB over it (100), the line the room's floor + 6 dB (the quietest 10 ms of the 1.5 s before the replay,
+      `ring_floor`: micgain's is the last request's, maybe in a louder room, and under noise reduction's; digital
+      silence skipped, -75 dBFS at least) and never within 23 dB of the word's level (`PAUSE_UNDER_WORD`: a TV, music's
+      echo or talk before the word put the line where soft onsets lie; the Shows have no VAD bits); Amazon's DNN VAD
+      where higher (`ring_vad`, its 4 buckets as 0/50/80/100); a frame the ring lost 100; our sounds `PAUSEMOVE_OWN`
+      as voice (100): kept, with the margins, and ending a pause (an independent review found the earlier rule, the
+      first frame after the sound, cut a command that ended under it: "Alexa Licht" with "an" under the sound; and a
+      run carried across the sound delayed the end by up to 1.9 s; sweep of the final rule: 0 cuts in 379,176
+      combinations of word end -100..+200 ms, sound place and length, command place).  pausemove.c: an
+      envelope, the most confident frame from 200 ms before to 250 ms after (`BEHIND`, `AHEAD`; the reorder's margins,
+      measured), eased over 50 ms beyond; at envelope >= 50 a frame goes as it was, under it (e / 50)^2 of the frames
+      go (25: 1 in 4, 0: none), whole 10 ms frames left out, an equal-gain 5 ms crossfade at each join (a constant stays
+      constant).  Only a quiet run that begins from 0.4 s ahead of `talker_from` (`BACK`: the aligner's answer is the
+      pause's middle) to 0.2 s after it (`LOOK`: the room after a one-breath command is the request's end, and
+      shortened Home Assistant's end would come as much later), ended by 3 frames of voice (`ONSET`), at most 2.5 s
+      after the word (`SPAN`).  `heard_end` flushes before `proto->end`; `mic_stopped` drops.  Samples are counted from
+      the replay's start: earsup's jump (`earsup_dropped`), the ring's overrun in `tx_pump` and a mic setting changed
+      mid-run (`mic_begin` again: earsup and RNNoise start anew) flush first (`pause_break`).
+      Measured (pausemove.c under a driver, the level alone: no VAD, stricter than a Dot; 2026-12-12):
+      - The chain's own answers (build/corpus-eval/results.json: stock Pryon, the aligner, `talker_from` as the Echo
+        has it; corpus_eval's room, 50 ms reverb, speech -30, room -58), `LOOK` swept:
+        | LOOK | pauses (1427, stretched by 0.8 s) shortened | median removed | inside a word | nearest word / command | one breath (2776) shortened |
+        |---|---|---|---|---|---|
+        | 100, 150 ms | 1220, 1228 | 360 ms | 0 | 120 / 109 ms | 3 |
+        | 200 ms (built) | 1233 | 360 ms | 0 | 120 / 109 ms | 3 |
+        | 250 ms | 1293 | 400 ms | 0 | 120 / 109 ms | 11 |
+        | 300 ms | 1322 | 430 ms | 0 | 120 / 109 ms | 26 |
+        The 3 one-breath ones ("Okay Nabu off.", "Okay Nabu on.", "Hey Mycroft off."): `talker_from` after the
+        command, the room after it shortened, Home Assistant's end up to 2.48 s later; nothing cut.
+      - The 2013 comma requests and 1945 said in one breath, the pause stretched by 0.8 s, speech -26, room -55, the
+        word's end as found = MFA's + an offset (MFA's word boundaries: "word side" from MFA's end):
+        | reverb, end found | pauses shortened | inside a word | nearest word / command | one breath shortened (max) |
+        |---|---|---|---|---|
+        | 50 ms, -0.15 s | 378 | 0 | 50 / 155 ms | 0 |
+        | 50 ms, 0 | 1997 | 0 | 50 / 105 ms | 0 |
+        | 50 ms, +0.2 s | 2013 | 0 | 50 / 105 ms | 73 (1.79 s) |
+        | 50 ms, +0.35 s | 2013 | 0 | 50 / 105 ms | 193 (2.06 s) |
+        | 100 ms, -0.15 s | 18 | 0 | 200 / 165 ms | 0 |
+        | 100 ms, 0 | 673 | 0 | 200 / 135 ms | 0 |
+        | 100 ms, +0.35 s | 1499 | 0 | 200 / 105 ms | 98 (1.81 s) |
+        The 50 ms on the word's side is one request whose MFA end lies before its reverb tail.  +0.2 s and more for
+        a one-breath request is past the chain's p95 (+180 ms; above: 3 of 2776).  With 100 ms of reverb the word's
+        tail stays over the line past `LOOK` and fewer pauses are shortened: those go as before (not cut, not saved).
+      - Home Assistant's own VAD (HA's classes, build/ha-venv 2026.12) on 100 random comma requests, the pause made
+        0.2..1.2 s of silence, room -55, 50 ms reverb, the 800 ms lead-in, the word's end found exactly and 0.3 s late
+        (the same both), cut = ended before the command was over:
+        | pause | as sent before: cut | shortened: cut | timeout | median removed |
+        |---|---|---|---|---|
+        | 0.2 s | 0 | 0 | 0 | 0 |
+        | 0.5 s | 0 | 0 | 0 | 0 |
+        | 0.8 s | 9 | 0 | 0 | 205 ms |
+        | 1.2 s | 62 | 0 | 0 | 605 ms |
+      Not measured: a room whose noise swings over 6 dB (a TV): less is shortened there, not more; a room at -47 (21
+      dB under the talker): nothing (the cap), the request ends as before; reverb over 100 ms; Amazon's VAD (only
+      raises confidence: shortens less).  `HASSMIC_PAUSE_MOVE=0` off.  Log `wake word in the request: the pause after it
+      shortened by N ms` / `no pause after it to shorten`.  Tests: `make unit-pausemove` (25),
+      `tests/fake_ha_pause.py` (`HASSMIC_FAKE_WAKE_PHASE`: SIGUSR1's word waits for its place in the looped capture).
+      LIMIT: the wake sound On (the default until 2026-12-31) starts 0.2-0.3 s after the word, in the pause: such a pause is left as it
+      was (sweep: pauses >= 0.6 s shortened 2100/2100 without the sound, 30681/80724 with it, only where it comes late:
+      an arbitration round, Automatic).  Its echo does not keep Home Assistant's VAD from ending: #349's commenter's
+      log (sound On or Off, not Automatic) ended 0.84 s after the word.  The level cannot tell the sound's echo from a
+      talker under it; next: record on a Dot what Amazon's DNN VAD (afemeta) says under the wake sound alone and with
+      speech over it, and shorten the sound's frames only where it says no voice (the Dots; the rest as now).
+      On main since 2026-12-31, with Automatic's sound: its frames are silence to Home Assistant (`wake_auto_quiet`), so
+      `pause_conf` says 0 there and the pause is shortened through it, `pausemove_extend` to 5 s past the sound's start
+      (`PAUSE_AFTER_SOUND`; else 2.5 s after the word).  Home Assistant's own VAD on 100 comma requests (the level alone,
+      room -55, the word's end exact, 0.9 s of silence from 1.0 s after the word where the pause is over 1 s), cut =
+      ended before the command was over; "branch" = the sound as voice:
+        | pause | as sent before | branch | now | median left out |
+        |---|---|---|---|---|
+        | 0.5 s | 1 | 1 | 1 | 0 |
+        | 0.8 s | 6 | 2 | 2 | 205 ms |
+        | 1.2 s | 79 | 69 | 1 | 1310 ms |
+        | 1.6 s | 79 | 79 | 2 | 1295 ms |
+        | 2.4 s | 79 | 79 | 2 | 1810 ms |
+        | 4.0 s | 79 | 79 | 2 | 3405 ms |
+      At 1.2 and 1.6 s the command begins under the sound, and what is said there is silence to Home Assistant (so before
+      as well): 33 and 3 of 100 found no end of the request, nothing of a short command being left.
+      Open: an end-to-end A/B through real STT, a run on an Echo; the sound On (above).  Whisper detection still gets the
+      ring as it was (it is not Home Assistant's VAD).
 - [~] Home Assistant's wake word audio (2026-12-08; Home Assistant 2026.12, ESPHome API `VoiceAssistantFeature`
       `WAKE_WORD_AUDIO` 1 << 7). Home Assistant subscribes with the flag of that name (`SubscribeVoiceAssistantRequest`
       field 2, 8) only while its `voice_support` (labs "next generation voice" and the Voice support app) can verify every

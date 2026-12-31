@@ -39,6 +39,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | The wake word often needs saying twice | [Wake words](Wake-words.md#the-wake-word-is-not-heard) |
 | The Echo wakes by itself | [Wake words](Wake-words.md#the-echo-wakes-by-itself) |
 | "Ja", "xa" or another piece of the wake word in the transcript; your first word cut | [The start of a request after the wake word](Wake-word-end.md) |
+| With "Wake word in the request", a pause after the wake word ends the request: only "Alexa" reaches speech-to-text | update the Echo and set **Wake sound** to Automatic or Off: the Echo shortens such a pause, but not one the tone of On plays in ([why](Wake-word-end.md#wake-word-in-the-request)) |
 | `stt-no-text-recognized`, "nothing said", short commands lost | [Talking to your Echo](Talking-to-your-Echo.md#nothing-understood-or-short-commands-lost) |
 | Speech-to-text understands less than it should | [Talking to your Echo](Talking-to-your-Echo.md#speech-to-text-understands-less-than-it-should) |
 | The request does not end while others talk | [Talking to your Echo](Talking-to-your-Echo.md#the-request-does-not-end) |

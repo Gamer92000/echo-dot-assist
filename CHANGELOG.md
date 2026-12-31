@@ -8,6 +8,18 @@ What changed for people using the Echo, newest first. Details and measurements a
   beside **Plugins** in the menu to see the plugins on this Echo and go straight to one. The switch on each
   summary still turns the plugin on or off. Each plugin has separate cards for its controls, readings and files.
   With Speaker ID, you can rename, enroll or forget each voice in **Voice profiles**.
+## 2026-12-31 — A pause after the wake word no longer ends the request
+
+- **"Wake word in the request": you can pause after the wake word** (issue #349). Home Assistant took the wake word for the
+  start of your command and the quiet after it for its end: "Alexa", a breath, "wie spät ist es" reached
+  speech-to-text as "Alexa" alone. Now the Echo plays that pause faster, down to about half a second: the surer it is
+  that nobody speaks, the faster. Your words, and what is just before and after them, stay as you said them. This works
+  with **Wake sound** on Automatic or Off, not with On, whose tone plays in the pause. Tested on the PC with Home
+  Assistant's own speech detector, not on an Echo yet.
+- **"Wake sound" is Automatic on a newly set up Echo**: no tone if you go straight on, a tone if you pause. With On, what
+  the microphones pick up of the tone can drown a short command (issue #82), and may make Home Assistant end the request
+  before you speak (issue #248, discussion #411). **An Echo already set up keeps its setting**: if requests end too
+  early, set **Voice › Wake sound** to Automatic.
 
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 

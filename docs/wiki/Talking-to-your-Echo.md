@@ -52,13 +52,16 @@ or with the "Wake sound" select in Home Assistant.
 
 | Choice | What you hear |
 |---|---|
-| **On** (default) | The tone after every wake word. |
-| **Automatic** | No tone if you go straight on. If you pause after the wake word, the tone plays about a second later, and the Echo keeps listening. |
+| **On** | The tone after every wake word. |
+| **Automatic** (default) | No tone if you go straight on. If you pause after the wake word, the tone plays about a second later, and the Echo keeps listening. |
 | **Off** | No tone. Your own sound (see [Sounds](Sounds.md)) is kept for when you switch it on again. |
+
+An Echo set up before 31 December 2026 keeps what it had, which is On unless you changed it.
 
 **Why Automatic?** The tone plays while you may already be talking. Amazon's echo canceller (the part that takes the
 Echo's own sound out of its microphones) removes most of it from what Home Assistant hears, but not all: what is left is about as loud as a quiet voice, enough to drown a short
-command like "lights off". With Automatic there is no tone when you go straight on, so there is nothing to drown it.
+command like "lights off". And if you pause, what is left of the tone can sound like speech to Home Assistant, which
+then takes the quiet after it for the end of your request. With Automatic there is no tone when you go straight on, so there is nothing to drown it.
 
 How Automatic decides:
 
@@ -123,8 +126,15 @@ With this setting on, the Echo sends the whole sentence from just before the wak
 it still ends quietly. It has no effect when Home Assistant listens for the wake word itself (the "Home Assistant"
 wake word engine).
 
+**A pause after the wake word is fine**, with **Wake sound** on Automatic or Off. Home Assistant hears the wake word as
+you starting to speak, and would take a pause after "Alexa" for the end of your request. So the Echo plays that pause
+faster, down to about half a second. It is sure of the quiet before it leaves any out, and your words, and what is just
+before and after them, go as you said them. With Wake sound on On, the tone plays in the pause and the pause stays as
+it was. When you speak in one breath, nothing changes.
+
 With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says `wake: the wake
-word sent too, from 670 ms before its end`.
+word sent too, from 670 ms before its end`, and after a pause `wake word in the request: the pause after it shortened
+by 670 ms`.
 
 ### When Home Assistant checks the wake word itself
 

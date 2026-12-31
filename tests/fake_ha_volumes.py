@@ -62,6 +62,7 @@ class Echo:
             self.tmp = tempfile.mkdtemp(); self.state = os.path.join(self.tmp, "state"); self.mixer = os.path.join(self.tmp, "mixer")
             os.makedirs(self.state); os.makedirs(self.mixer)
             if "even_volume" not in config: config = "even_volume=off\n" + config      # the Echo's own curve: part_even has the steps
+            if "wake_sound=" not in config: config = "wake_sound=on\n" + config       # at once: wake_sound_peak waits for it
             with open(os.path.join(self.state, "config"), "w") as f: f.write(config)
             with open(os.path.join(self.state, "adopted"), "w") as f: f.write("ha\n")
             self.prop("MainVolume", 40); self.prop("TTSVolume", 40)

@@ -26,6 +26,8 @@ int    earsup_enabled(void);
 void   earsup_play(const int16_t *pcm, size_t n, unsigned rate, uint64_t now);
 void   earsup_started(uint64_t now);        /* the mixer took it (audio.h audio_earcon_started) */
 void   earsup_reset(void);                  /* a new pipeline: audio held for the last one is dropped */
+unsigned earsup_dropped(void);              /* times held audio was dropped (the audio jumped): counted, for whoever
+                                             * counts samples after it (main.c's pause after the wake word) */
 /* 16 kHz mono in, at = its position; returns how many samples go on now, at *out (in itself, or held audio released
  * at once).  *held_sound: what goes on had one of our sounds in it (the gain holds for it).  n: at most 4096 */
 size_t earsup_run(const int16_t *in, size_t n, uint64_t at, const int16_t **out, int *held_sound);
