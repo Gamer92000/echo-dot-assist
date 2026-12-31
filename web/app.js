@@ -1499,6 +1499,7 @@ function build() {
     if (pg.sub) continue;
     if (pg.nav && pg.nav !== head) nav.append(h('div', { class: 'nav-h' }, head = pg.nav));
     nav.append(h('a', { href: '#/' + pg.id, 'data-page': pg.id }, icon(pg.icon), h('span', { class: 'nav-t' }, pg.title), h('span', { class: 'nav-n hidden' })));
+    if (pg.id === 'plugins') nav.append(plgNav);
   }
   $('foot').textContent = `hassmic ${state.device.version} · This page is plain HTTP, so it never shows keys or tokens; every change is signed by this browser.`;
   curPage = '';
@@ -1511,6 +1512,18 @@ let lastRound = 0;
 
 const pageBuilt = (id) => [...document.querySelectorAll('.page')].some((el) => el.dataset.page === id);   // pages keeps them all: settings of other models go by it
 
+// The menu can point at a card within the page. A bookmark can reach it before the Echo has sent the cards.
+function markNav() {
+  const links = [...$('nav').querySelectorAll('a')], parent = (pages.find((p) => p.id === curPage) || {}).sub || curPage;
+  const current = links.find((a) => a.hash === location.hash) || links.find((a) => a.dataset.page === parent);
+  for (const a of links) {
+    a.classList.toggle('cur', a === current);
+    if (a === current) a.setAttribute('aria-current', a.dataset.target ? 'location' : 'page');
+    else a.removeAttribute('aria-current');
+  }
+  return current;
+}
+
 // #/voice opens a page, #/voice/mic_level a setting on it (or anything with that id): the browser's back button,
 // bookmarks and the search all work by address.  Pages stay built and hidden: what polls keeps them up to date, and a
 // page half way through a copy or a sign-in goes on behind another one
@@ -1519,15 +1532,10 @@ function route() {
   // #/plugins/browse is a page of its own (a sub page); #/voice/mic_level a setting on a page
   const sub = !!m && !!m[2] && pageBuilt(`${part(m[1])}/${part(m[2])}`) ? `${part(m[1])}/${part(m[2])}` : '';
   const here = !!m && (!!sub || pageBuilt(part(m[1]))), id = sub || (here ? part(m[1]) : 'overview');   // a bookmark or a link from another model may name a page this Echo has not got
-  const changed = id !== curPage, inNav = (pages.find((p) => p.id === id) || {}).sub || id;
+  const changed = id !== curPage;
   curPage = id;
   document.querySelectorAll('.page').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== id));
-  $('nav').querySelectorAll('a').forEach((a) => {
-    const pluginOn = !!m && part(m[1]) === 'plugins' && a.dataset.pluginTarget === `plugin-${part(m[2] || '')}`;
-    const on = a.classList.contains('nav-plugin-item') ? pluginOn : a.dataset.page === inNav;
-    a.classList.toggle('cur', on);
-    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-  });
+  markNav();
   setTitle();
   menu(false); switcher(false);
   reflowPage();
@@ -1551,7 +1559,7 @@ function reveal(key) {
   if (!el) return;
   const shut = el.closest('.hidden');
   if (shut) el = shut.parentElement.closest('.feature, .card') || el;
-  el.scrollIntoView({ block: 'center' });
+  el.scrollIntoView({ block: el.classList.contains('plugin') ? 'start' : 'center' });
   el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit');
   setTimeout(() => el.classList.remove('hit'), 2000);
 }

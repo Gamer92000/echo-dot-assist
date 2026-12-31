@@ -8587,7 +8587,10 @@ setting that is there at 4-7 % of the looks, the new one at none.
 
 ## Shortcuts to installed plugins (2026-12-31)
 
-- [x] The Plugins page's cards can be long. The This Echo menu now lists each installed plugin below Plugins; its link
+- [x] The Plugins page's cards can be long. The menu under **This Echo** lists each installed plugin below **Plugins**. Its link
       opens Plugins and scrolls to that plugin's card. The shortcuts follow installs and removals from the list the Echo
       already supplies. Browsed but uninstalled plugins are not listed.
 - [x] Node unit test: empty and multiple installed lists, order, and URL encoding for plugin IDs.
+- [x] Chrome on the PC with simulated plugins, at desktop and phone widths. A bookmark opened before the list
+      arrived went to the top of a tall card. Back, choosing the same plugin again and removing it all worked.
+- [ ] Not tried on an Echo.

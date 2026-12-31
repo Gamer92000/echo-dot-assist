@@ -5,7 +5,7 @@
 // whether its signatures hold, whether the action button is needed.
 'use strict';
 
-let plg = null, plgBox = null, plgTop = null, plgSig = '', plgBusy = '', plgSwitch = null;
+let plg = null, plgNav = null, plgBox = null, plgTop = null, plgSig = '', plgBusy = '', plgSwitch = null;
 let plgIx = null, plgIxAsked = false;           // what the plugin index lists (/api/plugins/index); a look asked once per page shown
 const hmpluginnav = {
   entries(plugins) {
@@ -66,6 +66,7 @@ function buildPlugins(el, list) {
   plgSwitch = sw ? settingRow(sw) : null;
   plgTop = h('div', { class: 'card', id: 'plugins-top' });
   plgBox = h('div', { id: 'plugins-list' });
+  plgNav = h('div', { class: 'nav-plugin-list hidden', role: 'group', 'aria-label': 'Installed plugins' });
   plgCopyBox = h('div', { class: 'card', id: 'plugins-copy' });
   plgSig = ''; plgIxAsked = false; pcopy.sig = '';
   el.append(plgTop, plgBox, plgCopyBox);
@@ -794,6 +795,23 @@ function renderBrowse(force) {
     h('p', { class: 'help plg-help' }, 'Installing: the Echo downloads the package from the index, checks its signatures, and shows what the plugin may do; you accept that with the Echo\'s action button. An update that asks for nothing new needs no button.')].filter(Boolean));
 }
 
+// A sensor reading can change every poll. Leave the links (and keyboard focus) alone until the list changes.
+// The author chooses the name, so keep it inside the plugin group and use only the id for the address.
+function renderPluginNav() {
+  const entries = hmpluginnav.entries(plg.plugins), sig = JSON.stringify(entries);
+  if (sig === plgNav.dataset.list) return;
+  const had = plgNav.querySelector('[aria-current]');
+  plgNav.dataset.list = sig;
+  plgNav.classList.toggle('hidden', !entries.length);
+  plgNav.replaceChildren(...entries.map((p) => h('a', { class: 'nav-plugin-item', href: p.href, title: p.name, 'data-target': p.target,
+    onclick: (e) => {
+      // No hashchange when choosing the same plugin again after scrolling away.
+      if (location.hash === p.href && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); route(); }
+    } }, h('span', { class: 'nav-plugin-dot', 'aria-hidden': 'true' }), h('bdi', { class: 'nav-t' }, p.name))));
+  const current = markNav();
+  if (!had && current && current.dataset.target) reveal(current.dataset.target);
+}
+
 function renderPlugins(force) {
   renderBrowse(force);
   if (!plgBox || !plg) return;
@@ -823,8 +841,8 @@ function renderPlugins(force) {
       h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index: on ${updates === 1 ? 'its card' : 'their cards'} below.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
   plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgCard)]
     : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')]));
-  renderPluginNav();
   renderCopy();
+  renderPluginNav();
   if (typeof reflowPage === 'function') reflowPage();
 }
 
@@ -837,24 +855,6 @@ function renderPlugins(force) {
 // Secrets never travel: no Echo hands one to a page.  Files go by digest: what the other Echo has is not sent again.
 const pcopy = { plan: new Map(), locked: new Set(), sig: '', busy: null, notes: [], peers: new Map(), mine: null, at: 0 };
 let plgCopyBox = null;
-let plgNavSig = '';
-
-// Installed plugins are shortcuts into their cards on this Echo. The route's existing reveal() behavior scrolls to
-// the card; each link stays under Plugins in the sidebar and identifies the selected plugin there.
-function renderPluginNav() {
-  const nav = document.getElementById('nav'), parent = nav && nav.querySelector('a[data-page="plugins"]');
-  if (!parent) return;
-  const entries = hmpluginnav.entries((plg || {}).plugins);
-  const sig = JSON.stringify(entries);
-  let list = document.getElementById('nav-plugin-list');
-  if (sig === plgNavSig && (entries.length ? !!list : !list)) return;
-  plgNavSig = sig;
-  if (!entries.length) { if (list) list.remove(); return; }
-  if (!list) { list = h('div', { class: 'nav-plugin-list', id: 'nav-plugin-list', role: 'group', 'aria-label': 'Installed plugins' }); parent.after(list); }
-  list.replaceChildren(...entries.map((p) => h('a', { class: 'nav-plugin-item', href: p.href, title: p.name, 'data-page': 'plugins', 'data-plugin-target': p.target },
-    h('span', { class: 'nav-plugin-dot', 'aria-hidden': 'true' }), h('span', { class: 'nav-t' }, p.name))));
-  if (typeof route === 'function') route();
-}
 
 async function plgPeers() {
   pcopy.at = Date.now();
