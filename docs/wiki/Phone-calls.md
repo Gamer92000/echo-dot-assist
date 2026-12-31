@@ -22,8 +22,9 @@ its speaker and microphones. It uses Bluetooth's hands-free profile (HFP).
 | Echo | Status |
 |---|---|
 | Echo Dot 2, Echo Dot 3, Echo Dot 5, Echo Show 5 | works; measured where each model's Bluetooth chip puts a call's audio |
-| Echo 2nd gen, Echo 4, Echo Dot 4, Echo Dot 5 with clock, Echo Show 5 2nd gen, Echo Show 8 (1st and 2nd gen) | set up from their firmware, not tried on them yet |
+| Echo 2nd gen, Echo 4, Echo Dot 4, Echo Dot 5 with clock, Echo Show 5 2nd gen, Echo Show 8 1st gen | set up from their firmware, not tried on them yet |
 | Echo Input | the same, from its firmware; the call plays on its jack or a Bluetooth speaker |
+| Echo Show 8 2nd gen | calls ring and can be rejected; an answered call was only noise. A fix is in since 31 December 2026, not tried yet |
 
 The details for developers: [docs/re-hfp.md](../re-hfp.md); issue
 [#233](https://github.com/Gamer92000/echo-dot-assist/issues/233).

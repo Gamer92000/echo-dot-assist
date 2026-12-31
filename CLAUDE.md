@@ -775,7 +775,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   where `board.sco` says (`sco_play`/`sco_cap`: PCM devices by name, found in /proc/asound/pcm as MediaTek's HAL does,
   `make unit-scoaudio`; `sco_route` controls, `bt_sco_cmd` the chip's PCM setup after every
   reset, MT7668: 0xfc72 03 10 00 4a), raw ALSA ioctls at 8 kHz (`pcm`: cannoli, donut, checkers; from the firmware
-  only, never run: cronos, crown, athena, cupcake: its bootloader, not its device tree, muxes the 2nd I2S), or biscuit's (and radar's, from the firmware)
+  only, never run: cronos, crown, athena (I2S3 out / I2S0 in, not its HAL's VOIP_Call_BT_*: issue #476), cupcake: its bootloader, not its device tree, muxes the 2nd I2S), or biscuit's (and radar's, from the firmware)
   BTCVSD `/dev/ebc` with the air's CVSD coded in `cvsd.c` (`ebc`; device.conf group media; the device closed by the
   last of its two threads: a free under a blocked write was a kernel oops and a reboot), or H4 type 3 on the PC
   (`hci`, `HASSMIC_SCO=hci`; `audio_sco_native()` 0 in audio_file.c).  Probes: `src/tools/scoprobe.c` (a

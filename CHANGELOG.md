@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
+
+- **An answered call played only garbled noise on the Echo Show 8 2nd gen** (issue #476). hassmic used a sound connection
+  that, going by the Echo's firmware, does not lead to its Bluetooth chip; it now uses the one that should. Not tried on
+  an Echo yet. Reported by Gusmao021.
+
 ## 2026-12-31 — Only one hassmic at a time
 
 - **A second hassmic started by hand no longer breaks the one that runs** (issue #507). Two at once took the microphone, the

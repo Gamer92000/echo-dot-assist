@@ -73,19 +73,46 @@ Notes for an implementation:
 
 ## The other models, from their firmware (2026-11-25)
 
-Read from each model's boot image (kernel, device tree) and system image (laser: its system image alone); none of them run here yet.
+Read from each model's boot image (kernel, device tree) and system image (laser: its system image alone); none of them run here
+yet.  A user ran athena's first one (issue #476), wrong and replaced since.
 
 | Model | Path | Why |
 |---|---|---|
 | Echo 2nd gen (radar) | ebc, as biscuit | MT8163 with the integrated Bluetooth behind WMT (`WMT_SOC.cfg`), the same `audio.primary.mt8163_headless.so`, `AudDrv_BTCVSD` in the kernel, `mediatek,audio_bt_cvsd` in the device tree, `/dev/ebc` media:media |
 | Echo Show 5 2nd gen (cronos), Echo Show 8 1st gen (crown) | pcm, as checkers | the same `audio.primary.mt8163.so`; the machine driver's links read out of each kernel (by the pointers to their stream names: the method gives checkers' `/proc/asound/pcm` exactly) are checkers', `VOIP_Call_BT_Playback` / `_Capture` at 10 / 11; MT7668 behind btmtksdio v0.0.1.00: the `0xfc72` setup is ours |
-| Echo Show 8 2nd gen (athena) | pcm, by the legacy front ends' names | MediaTek's MT8183 HAL with its BTSCO path; the kernel has `VOIP_Call_BT_Playback` / `_Capture` (mtk-soc-pcm-bt-dai.c, DAI BT) and the BTCVSD block of an integrated core this board does not have; MT7663 behind btmtksdio v0.0.1.13, which sets the chip's PCM side itself (as cannoli's).  Its link table is in a form the pointer search did not read (a relocatable kernel), so its numbers are not known: the device is found by name |
+| Echo Show 8 2nd gen (athena) | pcm: I2S3 out, I2S0 in, on one clock pair (`I2S3DL3_PLayback` / `I2S0VUL2_Capture`, control `Audio_I2S0_I2S3_4pin`) | the pins its device tree muxes ("The Echo Show 8 2nd gen's pins" below); MT7663 behind btmtksdio v0.0.1.13, which sets the chip's PCM side itself with cannoli's bytes.  Until 2026-12-31 the HAL's `VOIP_Call_BT_Playback` / `_Capture`: garbled noise on a unit (issue #476) |
 | Echo 4th gen (laser) | pcm, as cannoli | cannoli's Fire OS build on an MT8512: the same MT7663 behind btmtksdio v0.0.1.13 (sets the chip's PCM side itself); vendor `mixer_paths.xml`'s `normal-playback bt-sco` / `normal-capture bt-sco` set `O00 I00`, `O01 I01` / `O02 I02`, `O03 I03`, the switches of cannoli's DAPM routes (cannoli's own `mixer_paths.xml` leaves both empty); card 0 has DL6 and UL5.  Its kernel (the FIT's `kernel-1`, a zImage) is packed in a form not read yet, so that its AFE feeds I00/I01 from DL6 and O02/O03 into UL5 is cannoli's MT8519 taken for it (2026-11-27) |
 | Echo Input (cupcake) | pcm, as donut | donut's SoC and chip, donut's `bt-sco` paths, its own kernel's `2ND EXT Codec` link (2ND I2S, `linux_bt_sco_codec`), the same links at 8 / 9.  Its device tree does not mux the 2nd I2S's pins (donut's does), but its bootloader does: LK's `mt_gpio_set_default` tables (decoded from both LKs: the routine's GOT, the mode block 0x10005300..0x10005490, five pins of 3 bits a halfword; donut's gives its device tree's values exactly) set GPIO55-57 to mode 4 and GPIO25 to 6 on both.  It plays the call on its jack or a Bluetooth speaker |
 
 The PCM devices are named on the boards and found in `/proc/asound/pcm` at run time, as MediaTek's HAL does
 (AudioALSADeviceParser): ASoC's id is the stream's name and " (*)" (a front end) or " <codec dai>-<n>".  The names
 of the measured Echos resolve to the numbers the probes used (`make unit-scoaudio`, their listings in testdata/hfp/).
+
+### The Echo Show 8 2nd gen's pins (2026-12-31, issue #476)
+
+On a user's unit the phone connected, calls rang and could be rejected, and an answered call played only garbled noise,
+on the devices MediaTek's HAL names for BTSCO, `VOIP_Call_BT_Playback` / `_Capture`.  Read since from the boot image
+(kernel 4.4.146, symbols from its kallsyms; build 7080), nothing of it run:
+
+- Those two devices drive the SoC's DAI BT / merged interface (`mtk_bt_dai_pcm_trigger` -> `SetDaiBtEnable` ->
+  AFE_DAIBT_CON0, AFE_MRGIF_CON), as for a Bluetooth core inside the SoC.  They take 16 kHz (the mode bit is set for
+  every rate but 8000), so the rate is not what is wrong.
+- The kernel's pin table has the merged interface (MRG_*) on GPIO0-3 or on the eMMC's pins.  No pin state in the device
+  tree selects it, and `audio_default` gives GPIO3, which would be MRG_DI, to I2S3_DO.  Nor does any select PCM0
+  (GPIO0-3 or 13-16) or PCM1 (GPIO29-34), cannoli's way to the same chip.  What the bootloader muxes was not read.
+- `audio_default` muxes I2S3_DO (GPIO3) and I2S0_BCK, _LRCK, _DI (GPIO5, 6, 7), I2S1 (GPIO170-173, the speaker's
+  amplifier) and I2S2 (GPIO98, 101, 174, 12, the microphones' ADC).  I2S0 with I2S3 is a link both ways with nothing else
+  on the board known to use it, so it is taken for the MT7663's PCM pins.  That is an inference: no schematic, no trace.
+- The machine driver's links (the table reads after all, 34 of them) have a device for each half, `I2S3DL3_PLayback`
+  (link 32) and `I2S0VUL2_Capture` (33): 8 and 16 kHz among their rates, 16 bit, one or two channels.  With
+  `Audio_I2S0_I2S3_4pin` "On" the first of the two to start switches both blocks on together at its rate and word length
+  (`Enable4pin_I2S0_I2S3`), so both have to run at the same.  The speaker (`I2S0DL1_PLayback`, despite its name) runs
+  on I2S1 and touches neither.
+- The HAL has both names in its table and no handler that opens them.  Its BTSCO handlers open `VOIP_Call_BT_*`:
+  MediaTek's code as it comes, it seems, for calls that stock, as far as the firmware shows, never took.
+
+Not known: whether the chip's frame format is the one these blocks put out (its driver's command is cannoli's, where the
+other end is PCM1), and why the old path gave noise and not silence.
 
 ## As built (2026-11-25)
 
@@ -173,7 +200,7 @@ Setup/Accept on data path 1 and **transport unit 16**: the MT7668 (donut, checke
 either.  Board `sco_msbc_chip` (donut, cannoli, checkers), scoaudio.c `sco_accept_params` (exactly these parameters),
 the PCM devices at 16 kHz then; `0xfc72` unchanged (`03 10 00 4a` on the MT7668: the chip follows the SoC's clocks).
 Not measured, and on by their measured siblings (the maintainer's call, 2026-11-25): cupcake (donut's chip and
-paths), cronos and crown (checkers' chip and links), athena (an MT7663, cannoli's chip); radar is ebc as biscuit,
+paths), cronos and crown (checkers' chip and links), athena (an MT7663, cannoli's chip, on other pins: above); radar is ebc as biscuit,
 mSBC coded by hassmic.  The Dot 2 with its whole hassmic stack against PipeWire 1.6's gateway (paired as a
 phone pairs, the Hands-Free record found): AT+BRSF, AT+BAC=1,2, the service level connection, `+BCS: 2` answered
 AT+BCS=2 (PipeWire then offers "Headset Head Unit, codec mSBC"), AT+VGS=5 and its `+VGS: 5` back.  PipeWire's gateway

@@ -3416,10 +3416,15 @@ Run in this order. Each step says what it proves.
       donut and checkers
       with hassmic's HFP (their paths measured only Echo to Echo); cannoli's microphone towards the phone unmuted (the
       trial's -67 dBFS: it was muted, zeros as meant); the phone's voice assistant (AT+BVRA: its audio link is refused
-      without a call now, by design); radar (ebc), cronos, crown (pcm, checkers' links) and athena (pcm by name: its
-      link table not read) set from their firmware, never run; cupcake donut's path (its bootloader's GPIO table muxes
+      without a call now, by design); radar (ebc), cronos, crown (pcm, checkers' links) set from their firmware,
+      never run; athena: below; cupcake donut's path (its bootloader's GPIO table muxes
       the 2nd I2S, its device tree does not), never run; rejecting a waiting call from the Echo (AT+CHLD=0: none of
       its controls does it yet).
+      athena (issue #476, 2026-12-31): on a user's unit calls rang and were rejected, an answered one was garbled noise:
+      the HAL's VOIP_Call_BT_* drive the DAI BT / MRG interface, which no pin state of its device tree selects.  Now
+      I2S3DL3_PLayback / I2S0VUL2_Capture with Audio_I2S0_I2S3_4pin, the pins its device tree does mux (docs/re-hfp.md
+      "The Echo Show 8 2nd gen's pins"; from the firmware).  Open: never run; its /proc/asound/pcm to be added to
+      testdata/hfp; the first of the user's two calls ended within a second of the answer, not explained.
       A real phone (2026-11-25/26, a user's Echo Dot 5 with a Redmi 12C, issue #233): SLC with features 0xf67, mSBC,
       downlink clean (e.g. 4831 frames in, 4827 played, 0 lost, 0 late); the uplink (micAsr, the call's gain and gate)
       heard but quiet from across the room, clearly better at 30 cm, WhatsApp worse than a cellular call; noise
