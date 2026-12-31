@@ -8574,5 +8574,8 @@ setting that is there at 4-7 % of the looks, the new one at none.
       that is ending, then ends with 75, which `main.sh` tries again every 10 s and does not count as a fast exit (five of
       those put an update back).  A holder that ended but is stuck in the kernel is passed over: root's `main.sh` finds it (`hm_look`), since `/proc` is
       mounted `hidepid=2` and hides it from hassmic.  hassmic refuses to run as root.  `--version`.
-- [ ] On an Echo: not run there yet.
+- [x] On an Echo Dot 2 (2026-12-31): `-V` as root refused (2), as the daemon's user refused (75, naming the pid); the
+      satellite back after a `kill -9`; a made-up zombie that kept the lock (its files shared with a task that lived on):
+      the first start refused, `hm_look` named it, the next one passed it over and its self test passed, 26 s after the
+      service's start.
 - [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
