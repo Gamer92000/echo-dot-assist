@@ -51,6 +51,7 @@ TESTS = [
     ("zigbee-choice", [PY, "tests/fake_zigbee_choice.py"]),
     ("zigbee-rejoin", [PY, "tests/fake_zigbee_rejoin.py"]),
     ("esphome", [PY, "tests/fake_ha_esphome.py"]),
+    ("instance", [PY, "tests/fake_instance.py"]),
     ("log-detail", [PY, "tests/fake_log_detail.py"]),
     ("esphome-buttons", [PY, "tests/fake_ha_esphome_buttons.py"]),
     ("esphome-timers", [PY, "tests/fake_ha_esphome_timers.py"]),
@@ -142,7 +143,7 @@ DURATIONS = {
     "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 78, "plugins-button": 12, "volumes": 15,
     "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25, "clock": 22, "offline-ring": 17
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "instance": 15, "wake-clips": 24, "web-conns": 25, "clock": 22, "offline-ring": 17
 }
 DEFAULT_SECS = 60
 

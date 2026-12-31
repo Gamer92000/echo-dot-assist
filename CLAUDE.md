@@ -90,6 +90,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # (ZIGBEED=<binary> tries another build)
 .venv/bin/python tests/fake_zigbee_rejoin.py  # sleepy devices that rejoin without the network key (scripted frame by frame): the
                                              # response, then the key, each at its poll; coordinator and router
+.venv/bin/python tests/fake_instance.py       # a second hassmic on one state folder ends with 75, --version, main.sh's loop
 .venv/bin/python tests/fake_log_detail.py     # the log's detail off again by itself (settings.c settings_log_tick):
                                              # this boot's deadline, another boot's by the wall clock, none, no clock
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud
@@ -796,6 +797,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   applies the switches before the first lines (`settings_log_early`).  Tests set
   `HASSMIC_LOG_TOPICS=all` (tests/run.py, esphome_common.py, webclient.py, arbecho.py, the Makefile); a new test file
   that starts hassmic and reads detail lines without those helpers sets it too.
+- **One instance** (`instance.c`, issue #507): a record lock (fcntl) on `state/running`, taken in `main()` before anything is
+  touched (not for `-S`, `-G`, `-T`, `--version`); nothing else may open that file (the first close lets go of the lock).  A second
+  one waits 5 s, then exits `INSTANCE_EXIT` 75: `main.sh` tries again in 10 s, never a fast exit.  A holder stuck in the
+  kernel is passed over: root judges (`hm_look`, /proc is hidepid=2) and names it in `HASSMIC_STUCK` to the next start.  No satellite as
+  uid 0 (but with `HASSMIC_STATE` set: tests).  `make unit-instance`, `tests/fake_instance.py`.  `-V` is "leave the volume alone".
 - **State files** (`statefile.c`, issue #46): every file hassmic keeps or hands to root is written through
   `statefile_open`/`_commit` or `statefile_write` (temp file, fsync, rename, fsync of the folder): `/data` is ext4,
   a rename without them can reach the flash before the data, and a hard reset left empty files (#36). New writers too.

@@ -2,6 +2,8 @@
 # Start the satellite in the foreground.  Extra arguments go to hassmic (e.g. -P wyoming, -w remote, -E, -V).
 D=/data/local/hassmic
 . $D/device.conf || exit 1
+# Only one satellite runs at a time (hassmic would end with 75): asked before anything of the running one's is changed
+[ "$(getprop init.svc.hassmic)" != running ] || { echo "the satellite is running: stop hassmic first (start hassmic afterwards)"; exit 75; }
 sh $D/alexa-off.sh >/dev/null
 mkdir -p $D/state && chown $DAEMON_USER $D/state    # settings changed from Home Assistant (runs as DAEMON_USER)
 [ -n "$UX_SERVICE" ] && stop $UX_SERVICE

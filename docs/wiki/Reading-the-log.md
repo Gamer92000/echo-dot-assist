@@ -81,6 +81,8 @@ Lines marked *(detail)* are written only while that part's detail is on (above).
 | `... does not check out` | an `https://` certificate was refused: [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | `encryption: key change refused (plaintext connection ...)` | Home Assistant is too old to give the key: [the encryption key](Home-Assistant-connection.md#home-assistant-could-not-give-this-echo-its-encryption-key) |
 | `== update ...` | root at work on an update, `== update rejected: ...` one it refused ([Updates](Updates.md)) |
+| `another hassmic is running already (pid ...)`, `another hassmic is running, started by hand? pid ...` | a second hassmic was started, by hand or by a script, while one runs. Only one can have the microphone. The second line names the one that runs: restart the Echo, and remove whatever starts it. `hassmic --version` prints the version; `-V` does not, it starts a satellite |
+| `hassmic ... ended but is stuck in the kernel ...` | an earlier hassmic did not end properly: unplug the Echo for 10 seconds |
 | `hassmic exited rc=..., restart in 3 s` | hassmic stopped and is being started again: worth reporting with the lines before it |
 
 Many lines of root's scripts (updates, the firewall, Wi-Fi) start with `== `.

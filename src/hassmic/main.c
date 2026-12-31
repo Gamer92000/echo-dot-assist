@@ -45,6 +45,7 @@
 #include "a2dp.h"
 #include "arb.h"
 #include "ble.h"
+#include "instance.h"
 #include "improv.h"
 #include "buttons.h"
 #include "ring.h"
@@ -5199,9 +5200,14 @@ static void term_start(void)
 /* Wi-Fi motion changed (wifimotion.c's poller, no locks held): screen.c tells the UI */
 static void motion_screen(void) { (void)screen_motion(); }
 
+/* how long a start waits for the hassmic before it to end: SIGTERM gives the plugins 2 s (on_term) */
+#define INSTANCE_WAIT_MS 5000
+
 int main(int argc, char **argv)
 {
     const char *manifest = NULL, *input = board.keypad; int port = 0, print_mdns = 0, o;
+    /* before anything else: whoever looks for the version must not start a satellite (-V is the volume, issue #507) */
+    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--version")) { printf("hassmic %s (%s)\n", VERSION_NAME, board.codename); return 0; }
     micgain_init(&mic_gain, MICGAIN_LEVEL);            /* until the protocol has its saved settings (Wyoming: always) */
     while ((o = getopt(argc, argv, "P:p:n:w:m:b:z:o:a:i:W:G:LEVSTBD")) != -1) switch (o) {
         case 'G': return ring_generate(optarg);     /* root, at the satellite's start (main.sh leds) */
@@ -5223,7 +5229,7 @@ int main(int argc, char **argv)
         case 'B': use_bt = 0; break;
         case 'D': core_duplex = 1; break;
         case 'T': { char tok[160]; sendspin_init(); sendspin_pairing_token(tok, sizeof tok); puts(tok); return 0; }
-        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D]\n"); return 2;
+        default: fprintf(stderr, "usage: hassmic [-P esphome|wyoming] [-p port] [-n name] [-w local|remote] [-m manifest] [-b input-device] [-z port] [-o port] [-a port] [-i port] [-W port] [-G dir] [-L] [-E] [-V] [-S] [-D] | --version\n"); return 2;
     }
     if (core_duplex && proto != &proto_wyoming) {
         /* ESPHome: Home Assistant's run has finished listening once its reply plays, and the open stream would keep
@@ -5233,6 +5239,24 @@ int main(int argc, char **argv)
     }
     core_port = port ? port : proto->port;
     if (!core_name) name_make();
+    /* As root on an Echo (a copy started by hand; the tests name a state folder) hassmic never hears anything, AIPC refuses
+     * uid 0, and it would keep the satellite out: run.sh starts one as the user it needs */
+    if (!print_mdns && !geteuid() && !getenv("HASSMIC_STATE")) {
+        fprintf(stderr, "hassmic does not run as root: sh /data/local/hassmic/run.sh starts one by hand, --version prints the version\n");
+        return 2;
+    }
+    if (!print_mdns) { char p[300], cmd[160] = ""; pid_t other; FILE *f; size_t n;
+      state_file(p, sizeof p, "running");           /* one satellite on an Echo (instance.c): before anything is touched */
+      if (instance_take(p, INSTANCE_WAIT_MS, &other)) {
+          snprintf(p, sizeof p, "/proc/%d/cmdline", (int)other);
+          if (other && (f = fopen(p, "re"))) {
+              n = fread(cmd, 1, sizeof cmd - 1, f); fclose(f);
+              while (n && !cmd[n - 1]) n--;
+              for (size_t i = 0; i < n; i++) if ((unsigned char)cmd[i] < 32 || cmd[i] == 127) cmd[i] = ' ';
+          }
+          fprintf(stderr, "another hassmic is running already (pid %d%s%s): this one ends (hassmic --version prints the version)\n", (int)other, *cmd ? ": " : "", cmd);
+          return INSTANCE_EXIT;
+      } }
     if (!print_mdns) { char p[300];                 /* names set on the settings page or by NAME before there was one name */
       state_file(p, sizeof p, "name"); if (!unlink(p)) fprintf(stderr, "name: the one set before is gone, this Echo is \"%s\" now\n", core_name);
       state_file(p, sizeof p, "node"); unlink(p); }

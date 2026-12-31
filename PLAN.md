@@ -8564,3 +8564,15 @@ setting that is there at 4-7 % of the looks, the new one at none.
       The function run on the Dot 2: 1 became 0, the refused pair of ports then sent on a new connection, and stayed
       refused on the one from before: hence the restart after the update.
 - [ ] A real call on a Dot 2 with this version (the reporter's worked with the switch 0 by hand).
+
+## One hassmic at a time (2026-12-31, issue #507)
+
+- [x] The report (a Dot 2): four hassmic processes, one started as `hassmic -V` to see the version, one `-P wyoming` beside
+      the configured ESPHome, one a zombie with a thread stuck in the kernel; "micAsr delivers nothing (status 112),
+      reopening" for hours, ports "cannot listen yet".  The mixer feeds micAsr to one client only.
+- [x] `instance.c`: a record lock on `state/running`, taken before anything else is touched; the second waits 5 s for one
+      that is ending, then ends with 75, which `main.sh` tries again every 10 s and does not count as a fast exit (five of
+      those put an update back).  A holder that ended but is stuck in the kernel is passed over: root's `main.sh` finds it (`hm_look`), since `/proc` is
+      mounted `hidepid=2` and hides it from hassmic.  hassmic refuses to run as root.  `--version`.
+- [ ] On an Echo: not run there yet.
+- [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.

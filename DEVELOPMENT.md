@@ -105,6 +105,7 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_web.py                # the settings page: login by the action button, signed requests, export/import;
                                                   # one wait for the button, nobody else's login in the time after each
                                                   # (one_wait: contested, run out, approved; adb; "off"), the count of asks
+.venv/bin/python tests/fake_instance.py           # a second hassmic beside the first, --version, main.sh's loop around it
 .venv/bin/python tests/fake_web_conns.py          # the page's connections: silent and dripping ones, a browser's opened ahead,
                                                   # a slow phone, a slow upload
 .venv/bin/python tests/fake_web_artifacts.py      # models copied from one Echo to another through the page, root's installer
@@ -220,7 +221,8 @@ Trial runs on the device: `scripts/deploy.sh`, then `adb shell sh /data/local/ha
 the satellite then runs `/data/local/hassmic/hassmic` in place of the installed copy, until the next update's install
 removes it, a start finds another update installed than the one it was pushed over (`hassmic.over` beside it), or it
 exits 5 times within 20 s each (moved to `hassmic.failed`; `main.sh` "trial", issue #251); `adb shell rm /data/local/hassmic/hassmic` goes back
-by hand.
+by hand.  Only one satellite runs at a time (`instance.c`, a lock on `state/running`): `stop hassmic` before `run.sh`, or it
+ends with 75 and names the one that runs.  `hassmic --version` prints the version.
 
 **The release build instead** (`scripts/lib/build.sh`): the scripts that need the Echo's binaries (`deploy.sh`,
 `install-system.sh`, `ota-push.sh`, the guided setup) take the bundle CI published of the checked-out commit when

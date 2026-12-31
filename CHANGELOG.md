@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — Only one hassmic at a time
+
+- **A second hassmic started by hand no longer breaks the one that runs** (issue #507). Two at once took the microphone, the
+  network ports and Bluetooth from each other, and the Echo heard nothing. The second one now ends and says which one is
+  running.
+- **`hassmic --version` prints the version.** `-V` looks as if it did, but it starts a satellite that leaves the volume alone.
+
 ## 2026-12-31 — Phone calls by a plugin on the Echo Dot 2 and Echo 2
 
 - **A call answered at an Echo Dot 2 with the Phone (SIP) plugin kept ringing at the caller, and calls out did not go

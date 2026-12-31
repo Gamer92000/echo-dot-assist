@@ -50,6 +50,24 @@ hm_term() {
         sleep 0.5; i=$((i + 1))
     done
 }
+# hassmic refused to start beside another (exit 75): what root sees of the others, which hassmic itself may not (/proc is
+# mounted hidepid=2; src/hassmic/instance.c).  The pids of those that will never run again into $stuck: without memory (a
+# zombie whose thread hangs in a driver, issue #507) or with SIGKILL (bit 8) waiting.  The rest named in the log (cmdline
+# by one dd read, as radio_pid; two tr: biscuit's toybox takes '\0\n' for something else)
+HM_PROC=/proc
+hm_look() {
+    stuck= other=
+    for s in $(grep -l '^Name:.hassmic$' $HM_PROC/[0-9]*/status 2>/dev/null); do
+        p=${s%/status}; p=${p##*/}
+        if ! grep -q '^VmSize:' $s 2>/dev/null || grep -q '^S[a-z]*Pnd:.*[13579bdf]..$' $s 2>/dev/null; then
+            [ -f $s ] && stuck="$stuck $p"
+        else
+            other=1
+            say "another hassmic is running, started by hand? pid $p: $(dd if=$HM_PROC/$p/cmdline bs=160 count=1 2>/dev/null | tr '\0' ' ' | tr -c 'a-zA-Z0-9/._=:, -' '?')"
+        fi
+    done
+    [ -z "$stuck" ] || say "hassmic$stuck ended but is stuck in the kernel: the next start passes it over"
+}
 svc_stop() {
     stop $1
     i=0
@@ -1107,7 +1125,8 @@ ota_watch() {
                     [ "$(getprop ro.build.version.sdk)" -ge 28 ] 2>/dev/null && tx=4 || tx=3
                     service call media.audio_policy $tx i32 0 > /dev/null 2>&1 && say "factory reset: Android's call mode left by a call set back"
                 fi
-                for f in $st/* $st/.[!.]*; do [ -e "$f" ] || [ -L "$f" ] && rm -rf "$f"; done
+                # (state/running stays: a copy started by hand may hold its lock, and a new file would let two run)
+                for f in $st/* $st/.[!.]*; do [ "$f" = $st/running ] && continue; [ -e "$f" ] || [ -L "$f" ] && rm -rf "$f"; done
                 rm -f $PAGE_PUB                     # (the settings page's Sources: gone with state/sources)
                 rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service   # (plugins' announcements: plugin.c)
                 [ -z "$RADIO_RCP" ] || : > $RADIO_FORGET          # radio_watch stops the radio and forgets its network
@@ -1784,7 +1803,7 @@ satellite)
     ) 2>&1 | stamped >> $LOG &
     # The bootstrap counted this start as an attempt; a minute of hassmic running counts as success.
     (sleep 60; pidof hassmic > /dev/null && echo 0 > $OTA/tries) &
-    fast=0
+    fast=0 stuck=
     while :; do
         t0=$(cut -d. -f1 /proc/uptime)
         # AIPC refuses uid 0, so run as the stock Alexa client's user (device.conf).  Real group 3990, which no stock process
@@ -1799,9 +1818,19 @@ satellite)
         # bundle from before plugins, PLUGINS=0) the line as it always was, and hassmic has no plugins
         [ "$BIN" = $TRIAL ] && [ ! -x $TRIAL ] && BIN=$D/hassmic      # an update's install took it away (ota_watch)
         PLUG=; [ "${PLUGINS:-1}" = 0 ] || [ ! -x $D/plugrun ] || PLUG="$D/plugrun -L --"
-        HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID}${DISPLAY_LEDS:+,$LED_GID} \
+        HASSMIC_STUCK=$stuck HASSMIC_PLUGINS=${PLUGINS:-1} $PLUG $D/runas -r 3990 -Z u:r:hassmic:s0 $DAEMON_USER $DAEMON_GROUPS${LED_FRAME:+,$LED_GID}${DISPLAY_LEDS:+,$LED_GID} \
             $BIN -P ${PROTO:-esphome} $ARGS >> $LOG 2>&1
-        say "hassmic exited rc=$?, restart in 3 s" >> $LOG
+        rc=$?
+        # 75 (instance.h INSTANCE_EXIT): another hassmic runs, one started by hand (issue #507).  Nothing is wrong with
+        # this copy: not one of the fast exits below, which would put an update back.  Asked again until that one is gone;
+        # one that ended but is stuck in the kernel never goes: the next start is told to pass it over
+        stuck=
+        if [ $rc = 75 ]; then
+            hm_look >> $LOG
+            [ -n "$stuck" ] && [ -z "$other" ] && sleep 1 || sleep 10
+            continue
+        fi
+        say "hassmic exited rc=$rc, restart in 3 s" >> $LOG
         # An update whose daemon does not stay up is worse than no update: with hassmic down there is no push port either.
         # Five exits within 20 s each -> back to the factory copy right now, without waiting for three reboots.
         if [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -lt 20 ]; then fast=$((fast + 1)); else fast=0; fi
