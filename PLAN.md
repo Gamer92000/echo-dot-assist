@@ -8585,12 +8585,12 @@ setting that is there at 4-7 % of the looks, the new one at none.
       service's start.
 - [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
 
-## Shortcuts to installed plugins (2026-12-31)
+## A page for each installed plugin (2026-12-31)
 
-- [x] The Plugins page's cards can be long. The menu under **This Echo** lists each installed plugin below **Plugins**. Its link
-      opens Plugins and scrolls to that plugin's card. The shortcuts follow installs and removals from the list the Echo
-      already supplies. Browsed but uninstalled plugins are not listed.
-- [x] Node unit test: empty and multiple installed lists, order, and URL encoding for plugin IDs.
-- [x] Chrome on the PC with simulated plugins, at desktop and phone widths. A bookmark opened before the list
-      arrived went to the top of a tall card. Back, choosing the same plugin again and removing it all worked.
+- [x] The arrow beside Plugins opens the list from this Echo's `/api/plugins`. A link there and the summary on
+      Plugins open `#/plugins/installed/<id>`. The one full card uses the same controls as before. A change to a
+      sensor leaves the menu in place. Copy plugins and its checks of other Echos stay on the overview.
+- [x] `make unit-web_plugin_nav` checks links and bookmarks, including a plugin called `browse`. Chrome on the PC
+      with simulated plugins at desktop and phone widths: opening a bookmark before the list arrived, the arrow,
+      the summary and its switch, Back, focus during a refresh and removal of the selected plugin.
 - [ ] Not tried on an Echo.

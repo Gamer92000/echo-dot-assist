@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""web/plugins.js's installed-plugin sidebar links: one link per installed plugin, in the Echo's order, with a
-route target that opens Plugins and reveals the corresponding card. Browsed but uninstalled plugins are not inputs."""
-import json, os, subprocess, sys
+"""Installed plugin links and bookmarks, including names shared with other pages and malformed addresses."""
+import pathlib
+import subprocess
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-JS = """
-const m = require(process.argv[1]).hmpluginnav;
-const out = [
-  m.entries(),
-  m.entries([{ id: 'voice-one', name: 'Voice One' }, { id: 'model/with space', name: 'Model & Voice' }]),
-];
-console.log(JSON.stringify(out));
-"""
-r = subprocess.run(["node", "-e", JS, os.path.join(ROOT, "web/plugins.js")], capture_output=True, text=True)
-if r.returncode:
-    print(r.stderr)
-    sys.exit(1)
-o = json.loads(r.stdout)
-expected = [
-    {"id": "voice-one", "name": "Voice One", "target": "plugin-voice-one", "href": "#/plugins/plugin-voice-one"},
-    {"id": "model/with space", "name": "Model & Voice", "target": "plugin-model/with space", "href": "#/plugins/plugin-model%2Fwith%20space"},
-]
-if o != [[], expected]:
-    print(f"FAIL installed plugins become safe, ordered card links: {o}")
-    sys.exit(1)
-print("web plugin navigation: 2 checks passed")
+root = pathlib.Path(__file__).resolve().parents[2]
+subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const nav = require(process.argv[1]).hmpluginnav;
+assert.deepEqual(nav.entries(), []);
+const plugins = [{ id: 'browse', name: 'One' }, { id: 'voice-one', name: 'One' }];
+const links = nav.entries(plugins);
+assert.deepEqual(links, [{ name: 'One', href: '#/plugins/installed/browse' },
+                         { name: 'One', href: '#/plugins/installed/voice-one' }]);
+assert.deepEqual(links.map((l) => nav.selected(l.href)), ['browse', 'voice-one']);
+assert.equal(nav.href('a/b c'), '#/plugins/installed/a%2Fb%20c');
+assert.equal(nav.selected(nav.href('a/b c')), 'a/b c');
+for (const hash of ['#/plugins', '#/plugins/browse', '#/plugins/plugins_community', '#/voice/mic_level',
+                    '#/plugins/installed/', '#/plugins/installed/a/b', '#/plugins/installed/%zz'])
+  assert.equal(nav.selected(hash), '');
+console.log('web plugin navigation: passed');
+""", str(root / "web/plugins.js")], check=True)

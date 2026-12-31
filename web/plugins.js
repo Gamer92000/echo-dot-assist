@@ -5,15 +5,22 @@
 // whether its signatures hold, whether the action button is needed.
 'use strict';
 
-let plg = null, plgNav = null, plgBox = null, plgTop = null, plgSig = '', plgBusy = '', plgSwitch = null;
+let plg = null, plgBox = null, plgTop = null, plgSig = '', plgBusy = '', plgSwitch = null;
 let plgIx = null, plgIxAsked = false;           // what the plugin index lists (/api/plugins/index); a look asked once per page shown
+let plgNav, plgToggle, plgDetail, plgSelected = '';
+// The address names an installed plugin by id. Do not confuse an id like "browse" with the index or a setting.
 const hmpluginnav = {
+  href(id) { return '#/plugins/installed/' + encodeURIComponent(id); },
+  selected(hash) {
+    const m = /^#\/plugins\/installed\/([^/]+)$/.exec(hash);
+    try { return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; }
+  },
   entries(plugins) {
-    return (plugins || []).map((p) => ({ id: p.id, name: p.name, target: `plugin-${p.id}`, href: `#/plugins/${encodeURIComponent(`plugin-${p.id}`)}` }));
+    return (plugins || []).map((p) => ({ name: p.name, href: this.href(p.id) }));
   },
 };
 const plgFind = { q: '', runs: true, tier: '', box: null, list: null, head: null, sig: '' };     // the browse page (#/plugins/browse)
-const plgShown = () => curPage === 'plugins' || curPage === 'plugins/browse';
+const plgShown = () => curPage === 'plugins' || curPage.startsWith('plugins/');
 const plgOpen = new Set();                      // items whose "Tune" is open
 const PLG_PIECE = 200000;                       // web.c takes 256 kB a request
 
@@ -26,7 +33,7 @@ async function getPlugins() {
   // failed counts like one that found the list: its reason and its age are shown, and "Look again" is there.  With
   // plugins off the Plugins page asks nothing of the index.  The Echo holds the hour itself, whatever a page asks:
   // "look" is this page by itself, "again" the owner's press, which may ask every 30 s.
-  const wants = curPage === 'plugins/browse' || (curPage === 'plugins' && settingValue('plugins'));
+  const wants = curPage === 'plugins/browse' || (plgShown() && settingValue('plugins'));
   if (!plgIxAsked && wants && plgIx.state !== 'none' && (plgIx.state === 'never' || plgIx.age > 3600)) plgLook(false);
   renderPlugins();
 }
@@ -66,7 +73,6 @@ function buildPlugins(el, list) {
   plgSwitch = sw ? settingRow(sw) : null;
   plgTop = h('div', { class: 'card', id: 'plugins-top' });
   plgBox = h('div', { id: 'plugins-list' });
-  plgNav = h('div', { class: 'nav-plugin-list hidden', role: 'group', 'aria-label': 'Installed plugins' });
   plgCopyBox = h('div', { class: 'card', id: 'plugins-copy' });
   plgSig = ''; plgIxAsked = false; pcopy.sig = '';
   el.append(plgTop, plgBox, plgCopyBox);
@@ -564,18 +570,32 @@ function plgNewer(p) {
   return x && x.here && x.here.version > p.version ? x.here : null;
 }
 
-function plgCard(p) {
-  const [tier, tierHelp] = TIER[p.tier] || TIER.sideload, engine = settingValue('wake_engine') === `plugin:${p.id}`, newer = plgNewer(p);
-  const rows = p.settings.filter((s) => s.type !== 'files').map((s) => infoRow(s.label, s.type === 'secret' ? (s.set ? 'Set. Never shown again.' : /^synced\b/.test(p.how || '') ? 'Not set here. Secrets are not copied between Echos: set it on this one.' : 'Not set here.') : (s.unit || ''), s.help || null, plgControl(p, s)));
-  return h('div', { class: 'card plugin', id: `plugin-${p.id}` },
+function plgHeader(p, summary) {
+  const [tier, tierHelp] = TIER[p.tier] || TIER.sideload, newer = plgNewer(p);
+  return [
     h('div', { class: 'plg-head' },
       // the version is the Echo's number; what its author calls it is a label beside that, never in its place
-      h('div', {}, h('div', { class: 'plg-name' }, p.name, ' ', p.version ? h('span', { class: 'help' }, `version ${p.version}${p.version_name ? ` (${p.version_name})` : ''}`) : null),
+      h('div', {}, h('div', { class: 'plg-name' }, summary ? h('a', { href: hmpluginnav.href(p.id) }, p.name) : p.name, ' ', p.version ? h('span', { class: 'help' }, `version ${p.version}${p.version_name ? ` (${p.version_name})` : ''}`) : null),
         h('div', { class: 'help' }, `Plugin by ${p.author}. Its words below are its author's, not this page's. `, h('span', { class: 'badge' + (p.tier === 'official' ? '' : ' warn'), title: tierHelp }, tier),
           newer ? [' ', h('span', { class: 'badge', title: 'The plugin index has a newer version for this hassmic' }, 'Update')] : null)),
       p.here === false ? null : h('label', { class: 'switch', title: p.enabled ? 'Switch it off' : 'Switch it on' },
-        h('input', { type: 'checkbox', role: 'switch', checked: p.enabled, onchange: (e) => plgDo(e.target.checked ? 'Starting…' : 'Stopping…', () => echo.call('POST', `/api/plugins/${p.id}/enable`, e.target.checked ? 'on' : 'off')) }), h('span'))),
+        h('input', { type: 'checkbox', role: 'switch', 'aria-label': p.name, checked: p.enabled, onchange: (e) => plgDo(e.target.checked ? 'Starting…' : 'Stopping…', () => echo.call('POST', `/api/plugins/${p.id}/enable`, e.target.checked ? 'on' : 'off')) }), h('span'))),
     p.description ? h('p', { class: 'help plg-help' }, p.description) : null,
+  ];
+}
+
+function plgSummary(p) {
+  const warning = p.withdrawn ? 'Withdrawn by the plugin index' : p.newer ? 'Needs a newer hassmic'
+    : p.state === 'crashed' ? PLG_STATE.crashed : p.here !== false && !p.accepted ? 'Permissions not accepted' : '';
+  return h('div', { class: 'card plugin plg-summary' }, plgHeader(p, true),
+    warning ? h('p', { class: 'help plg-help plg-why' }, warning) : null);
+}
+
+function plgCard(p) {
+  const engine = settingValue('wake_engine') === `plugin:${p.id}`, newer = plgNewer(p);
+  const rows = p.settings.filter((s) => s.type !== 'files').map((s) => infoRow(s.label, s.type === 'secret' ? (s.set ? 'Set. Never shown again.' : /^synced\b/.test(p.how || '') ? 'Not set here. Secrets are not copied between Echos: set it on this one.' : 'Not set here.') : (s.unit || ''), s.help || null, plgControl(p, s)));
+  return h('div', { class: 'card plugin', id: `plugin-${p.id}` },
+    plgHeader(p, false),
     plgRows(p),
     infoRow(PLG_STATE[p.state] || p.state, p.detail || (p.state === 'running' ? `Up to ${p.memory_mb} MB of memory` : ''), null, null),
     // withdrawn by the plugin index (5.6): stopped and kept; removing it or running it anyway is the owner's
@@ -795,29 +815,55 @@ function renderBrowse(force) {
     h('p', { class: 'help plg-help' }, 'Installing: the Echo downloads the package from the index, checks its signatures, and shows what the plugin may do; you accept that with the Echo\'s action button. An update that asks for nothing new needs no button.')].filter(Boolean));
 }
 
-// A sensor reading can change every poll. Leave the links (and keyboard focus) alone until the list changes.
-// The author chooses the name, so keep it inside the plugin group and use only the id for the address.
+// The link opens the overview. The button next to it opens the list without leaving the current page.
+function buildPluginNav(nav, link) {
+  plgNav = h('div', { id: 'installed-links', class: 'nav-plugin-list hidden', role: 'group', 'aria-label': 'Installed plugins' });
+  plgToggle = h('button', { type: 'button', class: 'icon-btn hidden', 'aria-controls': plgNav.id, 'aria-expanded': 'false',
+    'aria-label': 'Installed plugins', onclick: () => { expandPlugins(plgNav.classList.contains('hidden')); markNav(); } }, icon('chevron'));
+  nav.append(h('div', { class: 'nav-plugins' }, link, plgToggle), plgNav);
+}
+function expandPlugins(open) {
+  plgNav.classList.toggle('hidden', !open);
+  plgToggle.setAttribute('aria-expanded', String(open));
+}
+
+// A sensor reading can change every poll. Leave the links and keyboard focus alone until the list changes.
 function renderPluginNav() {
   const entries = hmpluginnav.entries(plg.plugins), sig = JSON.stringify(entries);
   if (sig === plgNav.dataset.list) return;
-  const had = plgNav.querySelector('[aria-current]');
   plgNav.dataset.list = sig;
-  plgNav.classList.toggle('hidden', !entries.length);
-  plgNav.replaceChildren(...entries.map((p) => h('a', { class: 'nav-plugin-item', href: p.href, title: p.name, 'data-target': p.target,
-    onclick: (e) => {
-      // No hashchange when choosing the same plugin again after scrolling away.
-      if (location.hash === p.href && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); route(); }
-    } }, h('span', { class: 'nav-plugin-dot', 'aria-hidden': 'true' }), h('bdi', { class: 'nav-t' }, p.name))));
-  const current = markNav();
-  if (!had && current && current.dataset.target) reveal(current.dataset.target);
+  plgToggle.classList.toggle('hidden', !entries.length);
+  if (!entries.length) expandPlugins(false);
+  plgNav.replaceChildren(...entries.map((p) => h('a', { class: 'nav-plugin-item', href: p.href, title: p.name,
+    onclick: () => { if (location.hash === p.href) menu(false); } }, h('bdi', { class: 'nav-t' }, p.name))));
+  markNav();
+}
+
+function buildPluginDetail(el) {
+  plgDetail = h('div');
+  el.append(h('p', { class: 'help plg-back' }, h('a', { href: '#/plugins' }, '← Plugins installed on this Echo')), plgDetail);
+  selectPlugin('');
+}
+function selectPlugin(id) {
+  plgSelected = id;
+  if (id) { expandPlugins(true); renderPluginDetail(); }
+  else plgDetail.replaceChildren(h('p', { class: 'help' }, 'Choose a plugin on the Plugins page.'));
+}
+function renderPluginDetail() {
+  if (!plgSelected) return;
+  const p = plg && plg.plugins.find((x) => x.id === plgSelected);
+  plgDetail.replaceChildren(...[
+    plgBusy ? h('p', { class: 'help', role: 'status' }, plgBusy) : null,
+    p ? plgCard(p) : h('p', { class: 'help' }, plg ? 'This plugin is not installed on this Echo.' : 'Loading…'),
+  ].filter(Boolean));
 }
 
 function renderPlugins(force) {
   renderBrowse(force);
-  if (!plgBox || !plg) return;
+  if (!plgBox || !plg || !plgDetail) return;
   const sig = JSON.stringify(plg) + JSON.stringify(((plgIx || {}).plugins || []).map((x) => [x.id, x.here && x.here.version])) + plgBusy + [...plgOpen].join();
   if (!force && sig === plgSig) return;
-  if (!force && plgBox.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;      // not under someone's typing
+  if (!force && (plgBox.contains(document.activeElement) || plgDetail.contains(document.activeElement)) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;      // not under someone's typing
   plgSig = sig;
   const [sb, sbHelp] = SANDBOX[plg.sandbox] || SANDBOX.none, pick = h('input', { type: 'file', class: 'hidden', accept: '.hmp', onchange: () => { plgInstall(pick.files[0]); pick.value = ''; } });
   const more = moreOf('plg-sandbox', h('p', {}, sbHelp)), updates = plg.plugins.filter(plgNewer).length;
@@ -838,11 +884,12 @@ function renderPlugins(force) {
     h('div', { class: 'card-foot' }, pick,
       h('button', { class: 'small primary', onclick: () => { location.hash = '#/plugins/browse'; } }, 'Browse plugins'),
       h('button', { class: 'small', disabled: !!plgBusy, onclick: () => pick.click() }, 'Install from file…'),
-      h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index: on ${updates === 1 ? 'its card' : 'their cards'} below.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
-  plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgCard)]
+      h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index. Choose a plugin below to update it.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
+  plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgSummary)]
     : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')]));
   renderCopy();
   renderPluginNav();
+  renderPluginDetail();
   if (typeof reflowPage === 'function') reflowPage();
 }
 

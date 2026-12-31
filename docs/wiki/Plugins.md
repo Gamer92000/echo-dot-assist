@@ -47,7 +47,7 @@ runs.
 
 Below the switch you find:
 
-- one card for each plugin installed on this Echo, with **Update** on it where the plugin index has a newer version
+- a summary of each plugin installed on this Echo, marked **Update** where the plugin index has a newer version
   this Echo can run;
 - **Browse plugins**, the list of what the [plugin index](#browsing-the-plugin-index) offers;
 - **Install from file…**, for a package (`.hmp`) you downloaded.
@@ -158,10 +158,12 @@ newer listing: [The plugin index, updates and withdrawals](Plugin-index.md).
 
 ## A plugin's card
 
-The menu lists the plugins installed on this Echo under **Plugins**. Choose a name to go straight to its card.
-On a phone, open the menu at the top left. You can bookmark a card to come back to it.
+Choose a plugin on the **Plugins** page to open its card. The switch on the right turns the plugin on or off.
 
-Each installed plugin has a card on the Plugins page:
+You can also press the arrow beside **Plugins** in the menu and choose a name. On a phone, open the menu at the
+top left first. Each plugin has its own page, so you can bookmark the ones you use often.
+
+On the card you find:
 
 - **Its settings and files**: rows like the page's own, but in a frame that says whose words they are. A wake word
   plugin's models are uploaded there (**Add files**), or fetched by your browser from the list the plugin names. The

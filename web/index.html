@@ -102,10 +102,12 @@ h1 { font-size: 16px; line-height: 1.25; margin: 0; font-weight: 650; letter-spa
 .nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; color: var(--muted); font-weight: 550; font-size: 14px; }
 .nav a:hover { text-decoration: none; color: var(--fg); background: var(--surface-2); }
 .nav a.cur { color: var(--accent); background: var(--accent-soft); }
-.nav-plugin-list { display: grid; gap: 1px; margin: 0 0 2px; }
-.nav a.nav-plugin-item { gap: 9px; padding: 5px 10px 5px 36px; font-size: 13px; font-weight: 450; }
+.nav-plugins { display: flex; align-items: center; }
+.nav-plugins a { flex: 1; }
+.nav-plugins button[aria-expanded=true] svg { transform: rotate(90deg); }
+.nav-plugin-list { margin: 0 0 2px 19px; padding-left: 6px; border-left: 1px solid var(--line-2); }
+.nav a.nav-plugin-item { font-size: 13px; font-weight: 500; }
 .nav-plugin-item .nav-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-plugin-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; opacity: .7; }
 .nav-t { flex: 1; min-width: 0; }
 .nav-n { font-size: 11.5px; font-weight: 650; padding: 0 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); line-height: 18px; }
 .side-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 2px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -396,6 +398,11 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 /* a plugin's card (plugins.js): framed, so that its author's words are not taken for this page's own */
 .card.plugin { border-left: 4px solid var(--line); }
 .plg-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 14px 18px 6px; }
+.plg-summary { position: relative; padding-bottom: 6px; }
+.plg-summary a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.plg-summary .switch, .plg-summary .badge { position: relative; z-index: 1; }
+.plg-summary:hover { border-color: var(--accent); }
+.plg-head > div { min-width: 0; overflow-wrap: anywhere; }
 .plg-name { font-size: 16px; font-weight: 660; }
 .plg-help { padding: 0 18px; margin: 4px 0 8px; }
 .plg-caps { margin: 2px 0 10px; padding: 0 18px 0 38px; }
@@ -408,7 +415,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .plg-back a { color: var(--accent); text-decoration: none; }
 .plg-find .row-label { flex-wrap: wrap; }
 .plg-find .plg-desc { color: var(--fg); margin-top: 2px; }
-.plg-find .plg-why { color: var(--warn); }
+.plg-summary .plg-why, .plg-find .plg-why { color: var(--warn); }
 #plugins-find input[type=search] { width: min(320px, 100%); }
 .sub-head.plg-installed { margin: 6px 2px 8px; }
 .card-foot .count { min-width: 90px; }

@@ -2,10 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
-## 2026-12-31 — Shortcuts to installed plugins
+## 2026-12-31 — A page for each installed plugin
 
-- **The Plugins menu lists each installed plugin.** Choose one to jump to its card on this Echo, instead of scrolling
-  through every plugin to find its settings and actions.
+- **Choose a plugin on the Plugins page to open its settings, files and actions.** You can also use the arrow
+  beside **Plugins** in the menu to see the plugins on this Echo and go straight to one. The switch on each
+  summary still turns the plugin on or off.
 
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 
