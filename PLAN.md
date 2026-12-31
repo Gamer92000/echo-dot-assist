@@ -8584,3 +8584,10 @@ setting that is there at 4-7 % of the looks, the new one at none.
       the first start refused, `hm_look` named it, the next one passed it over and its self test passed, 26 s after the
       service's start.
 - [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
+
+## Shortcuts to installed plugins (2026-12-31)
+
+- [x] The Plugins page's cards can be long. The This Echo menu now lists each installed plugin below Plugins; its link
+      opens Plugins and scrolls to that plugin's card. The shortcuts follow installs and removals from the list the Echo
+      already supplies. Browsed but uninstalled plugins are not listed.
+- [x] Node unit test: empty and multiple installed lists, order, and URL encoding for plugin IDs.

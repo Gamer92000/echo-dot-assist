@@ -102,6 +102,10 @@ h1 { font-size: 16px; line-height: 1.25; margin: 0; font-weight: 650; letter-spa
 .nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; color: var(--muted); font-weight: 550; font-size: 14px; }
 .nav a:hover { text-decoration: none; color: var(--fg); background: var(--surface-2); }
 .nav a.cur { color: var(--accent); background: var(--accent-soft); }
+.nav-plugin-list { display: grid; gap: 1px; margin: 0 0 2px; }
+.nav a.nav-plugin-item { gap: 9px; padding: 5px 10px 5px 36px; font-size: 13px; font-weight: 450; }
+.nav-plugin-item .nav-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-plugin-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; opacity: .7; }
 .nav-t { flex: 1; min-width: 0; }
 .nav-n { font-size: 11.5px; font-weight: 650; padding: 0 7px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); line-height: 18px; }
 .side-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 2px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }

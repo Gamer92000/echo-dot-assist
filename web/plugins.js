@@ -7,6 +7,11 @@
 
 let plg = null, plgBox = null, plgTop = null, plgSig = '', plgBusy = '', plgSwitch = null;
 let plgIx = null, plgIxAsked = false;           // what the plugin index lists (/api/plugins/index); a look asked once per page shown
+const hmpluginnav = {
+  entries(plugins) {
+    return (plugins || []).map((p) => ({ id: p.id, name: p.name, target: `plugin-${p.id}`, href: `#/plugins/${encodeURIComponent(`plugin-${p.id}`)}` }));
+  },
+};
 const plgFind = { q: '', runs: true, tier: '', box: null, list: null, head: null, sig: '' };     // the browse page (#/plugins/browse)
 const plgShown = () => curPage === 'plugins' || curPage === 'plugins/browse';
 const plgOpen = new Set();                      // items whose "Tune" is open
@@ -704,7 +709,7 @@ const hmbrowse = (() => {
     },
   };
 })();
-if (typeof module !== 'undefined') module.exports = Object.assign({ hmrows, hmwall }, hmbrowse);
+if (typeof module !== 'undefined') module.exports = Object.assign({ hmrows, hmwall, hmpluginnav }, hmbrowse);
 // the plugin index's list of withdrawn plugins this Echo has (plugin_index.c): its date (its serial is the time of
 // its last change) and how long ago the Echo last had word that it is the newest.  The network can keep it away,
 // never change it (docs/SECURITY.md): so its age is shown, and a week without word is a warning
@@ -818,6 +823,7 @@ function renderPlugins(force) {
       h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index: on ${updates === 1 ? 'its card' : 'their cards'} below.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
   plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgCard)]
     : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')]));
+  renderPluginNav();
   renderCopy();
   if (typeof reflowPage === 'function') reflowPage();
 }
@@ -831,6 +837,24 @@ function renderPlugins(force) {
 // Secrets never travel: no Echo hands one to a page.  Files go by digest: what the other Echo has is not sent again.
 const pcopy = { plan: new Map(), locked: new Set(), sig: '', busy: null, notes: [], peers: new Map(), mine: null, at: 0 };
 let plgCopyBox = null;
+let plgNavSig = '';
+
+// Installed plugins are shortcuts into their cards on this Echo. The route's existing reveal() behavior scrolls to
+// the card; each link stays under Plugins in the sidebar and identifies the selected plugin there.
+function renderPluginNav() {
+  const nav = document.getElementById('nav'), parent = nav && nav.querySelector('a[data-page="plugins"]');
+  if (!parent) return;
+  const entries = hmpluginnav.entries((plg || {}).plugins);
+  const sig = JSON.stringify(entries);
+  let list = document.getElementById('nav-plugin-list');
+  if (sig === plgNavSig && (entries.length ? !!list : !list)) return;
+  plgNavSig = sig;
+  if (!entries.length) { if (list) list.remove(); return; }
+  if (!list) { list = h('div', { class: 'nav-plugin-list', id: 'nav-plugin-list', role: 'group', 'aria-label': 'Installed plugins' }); parent.after(list); }
+  list.replaceChildren(...entries.map((p) => h('a', { class: 'nav-plugin-item', href: p.href, title: p.name, 'data-page': 'plugins', 'data-plugin-target': p.target },
+    h('span', { class: 'nav-plugin-dot', 'aria-hidden': 'true' }), h('span', { class: 'nav-t' }, p.name))));
+  if (typeof route === 'function') route();
+}
 
 async function plgPeers() {
   pcopy.at = Date.now();

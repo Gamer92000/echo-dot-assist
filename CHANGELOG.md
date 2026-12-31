@@ -2,6 +2,11 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — Shortcuts to installed plugins
+
+- **The Plugins menu lists each installed plugin.** Choose one to jump to its card on this Echo, instead of scrolling
+  through every plugin to find its settings and actions.
+
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 
 - **An answered call played only garbled noise on the Echo Show 8 2nd gen** (issue #476). hassmic used a sound connection

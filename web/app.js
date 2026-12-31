@@ -1522,7 +1522,12 @@ function route() {
   const changed = id !== curPage, inNav = (pages.find((p) => p.id === id) || {}).sub || id;
   curPage = id;
   document.querySelectorAll('.page').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== id));
-  $('nav').querySelectorAll('a').forEach((a) => { const on = a.dataset.page === inNav; a.classList.toggle('cur', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $('nav').querySelectorAll('a').forEach((a) => {
+    const pluginOn = !!m && part(m[1]) === 'plugins' && a.dataset.pluginTarget === `plugin-${part(m[2] || '')}`;
+    const on = a.classList.contains('nav-plugin-item') ? pluginOn : a.dataset.page === inNav;
+    a.classList.toggle('cur', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
   setTitle();
   menu(false); switcher(false);
   reflowPage();

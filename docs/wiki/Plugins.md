@@ -49,6 +49,7 @@ Below the switch you find:
 
 - one card for each plugin installed on this Echo, with **Update** on it where the plugin index has a newer version
   this Echo can run;
+- a shortcut under **Plugins** in the menu for each installed plugin. Pick one to jump to its card;
 - **Browse plugins**, the list of what the [plugin index](#browsing-the-plugin-index) offers;
 - **Install from file…**, for a package (`.hmp`) you downloaded.
 
