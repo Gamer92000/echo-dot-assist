@@ -269,7 +269,7 @@ button.primary:hover:not(:disabled), .btn.primary:hover { background: color-mix(
 button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line-2)); }
 button.small { padding: 4px 10px; font-size: 13px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input[type=text], input[type=search], input[type=password] { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px;
+input[type=text], input[type=search], input[type=password], .plg-page input[type=number] { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px;
                    padding: 7px 12px; min-width: 0; }
 select { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px; padding: 7px 10px; }
 
@@ -396,7 +396,36 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .card-foot .grow { flex: 1; }
 .card-foot .help { margin: 0; max-width: none; }
 /* a plugin's card (plugins.js): framed, so that its author's words are not taken for this page's own */
-.card.plugin { border-left: 4px solid var(--line); }
+.card.plugin, .plg-page .card { border-left: 4px solid var(--line); }
+/* One plugin's controls and readings. Keep the same columns across status polls. */
+.page:has(.plg-page) > .p-head { display: none; }
+.plg-page { max-width: 1280px; container-type: inline-size; overflow-wrap: anywhere; }
+.plg-banner .plg-name { font-size: 22px; }
+.plg-banner .help { max-width: none; }
+.plg-banner .plg-caps { margin: 4px 0 14px; font-size: 14px; }
+.plg-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 18px 14px; color: var(--muted); font-size: 13px; }
+.plg-running::before { content: ''; display: inline-block; background: var(--ok); width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.plg-live .row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.plg-live .sub-head + .row .help { font-size: 18px; color: var(--fg); }
+.plg-page summary::marker { color: var(--muted); }
+.plg-deck { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; }
+.plg-status:only-child { grid-column: 1 / -1; }
+.plg-page .sub-head, .plg-page summary { font-size: 16px; font-weight: 640; }
+.plg-page summary { cursor: pointer; padding: 14px 18px; }
+.plg-actions { padding: 12px 18px; }
+.plg-voice { display: inline-flex; gap: 8px; align-items: center; max-width: 100%; }
+.plg-voice bdi { min-width: 0; }
+.plg-voice button { border: 0; background: none; color: var(--accent); padding-inline: 2px; }
+.plg-page input, .plg-page select, .plg-page button { max-width: 100%; }
+.plg-page button { white-space: normal; overflow-wrap: anywhere; }
+.plg-page input[type=number] { width: 7em; }
+.plg-page .row-t .help { margin-top: 2px; }
+@container (max-width: 880px) {
+  .plg-deck { display: flex; flex-direction: column; gap: 0; }
+  .plg-controls, .plg-status { display: contents; }
+  .plg-deck .plg-buttons { order: -2; }
+  .plg-deck .plg-live { order: -1; }
+}
 .plg-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 14px 18px 6px; }
 .plg-summary { position: relative; padding-bottom: 6px; }
 .plg-summary a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }

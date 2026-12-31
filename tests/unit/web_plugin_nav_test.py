@@ -18,5 +18,32 @@ assert.equal(nav.selected(nav.href('a/b c')), 'a/b c');
 for (const hash of ['#/plugins', '#/plugins/browse', '#/plugins/plugins_community', '#/voice/mic_level',
                     '#/plugins/installed/', '#/plugins/installed/a/b', '#/plugins/installed/%zz'])
   assert.equal(nav.selected(hash), '');
-console.log('web plugin navigation: passed');
+// Group only complete, declared controls. Values are plugin text, including the statistics line.
+const group = require(process.argv[1]).plgGroups;
+const name = { type: 'text', name: 'voice_2_name', value: '<b>Example</b>' };
+const mode = { type: 'select', name: 'mode' }, model = { type: 'files', name: 'model' };
+const enroll = { name: 'enroll_2', page: true }, forget = { name: 'forget_2', page: true };
+const reset = { name: 'reset', page: true }, hidden = { name: 'other', page: false };
+const light = { kind: 'binary_sensor', name: 'voice_2', value: 'off' };
+const stats = { kind: 'text_sensor', name: 'statistics', value: 'Enrolling Voice 2: 1/3' };
+const p = { settings: [mode, name, model], actions: [reset, forget, hidden, enroll], rows: [stats, light] };
+assert.deepEqual(group(p), { voices: [{ setting: name, enroll, forget, light }],
+                             actions: [reset], rows: [stats], settings: [mode], files: [model] });
+assert.deepEqual(group({ settings: [] }), { voices: [], actions: [], rows: [], settings: [], files: [] });
+assert.equal(group({ ...p, rows: [] }).voices[0].light, undefined);
+const text = { ...light, kind: 'text_sensor' };
+assert.deepEqual(group({ ...p, rows: [text] }).rows, [text]);
+for (const actions of [[enroll], [enroll, { ...forget, page: false }], [enroll, { ...forget, name: 'forget_3' }]]) {
+  const ordinary = group({ ...p, actions });
+  assert.deepEqual(ordinary.voices, []);
+  assert.deepEqual(ordinary.settings, [mode, name]);
+  assert.deepEqual(ordinary.actions, actions.filter(a => a.page));
+  assert.deepEqual(ordinary.rows, p.rows);
+}
+const secret = { name: name.name, type: 'secret', set: true };
+assert.deepEqual(group({ ...p, settings: [secret] }).settings, [secret]);
+const many = group({ ...p, settings: [name, { ...name, name: 'voice_1_name' }],
+                     actions: [...p.actions, { ...enroll, name: 'enroll_1' }, { ...forget, name: 'forget_1' }] });
+assert.deepEqual(many.voices.map(v => v.enroll.name), ['enroll_2', 'enroll_1']);
+console.log('web plugin navigation and cards: passed');
 """, str(root / "web/plugins.js")], check=True)

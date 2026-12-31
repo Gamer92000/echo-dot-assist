@@ -1404,9 +1404,9 @@ and sent the log there. What a plugin finds, it proposes: `PROPOSE { setting, va
 "Found 192.168.1.20. Use it?", and only the owner's click writes the setting. One proposal per setting at a time,
 text, a minute apart at least, and only a private address: a public host has to be typed by the owner.
 
-The page: a page "Plugins" in `PAGES`, one card per installed plugin, rows by `settingRow`/`infoRow` as everywhere
-(one list of rows, never side by side), built from the manifest; label and help are the manifest's text, set with
-`textContent`. Every plugin card is marked as not hassmic's ("Plugin by <author>", community ones "not reviewed"),
+The Plugins page shows a summary per installed plugin. Its link and the menu open the same page by id.
+Each card on that page has one list of rows. The labels and help from the manifest are text nodes.
+The whole group belongs to the plugin named at the top ("Plugin by <author>", community ones "not reviewed"),
 in a frame of its own: a plugin's labels are its author's words, and a row "Home Assistant password" must not look
 like the page asking. A `secret` is sealed with K as the Wi-Fi password is (`crypto.js` seal, `web.c` unseal),
 reaches the plugin in `CONFIG`, is never sent back to the page and never exported. Plugin settings are not in
@@ -1415,8 +1415,10 @@ do; an action marked `"page": true` gets a button there (how the phone is called
 
 *As built (2026-11-22): rows of a plugin's own.* An entity of `ha.entities` marked `"page": true` is a row on
 the card as well: its manifest label and its state as Home Assistant has it, read-only, inside the plugin's frame,
-under its description, as one list of rows like every card (`web/plugins.js` `plgRows`, `infoRow`; never side by
-side).  `/api/plugins` carries them per plugin as `rows` (`plugin.c` `plugin_json`: name, kind, label, unit,
+in Activity or beside the controls it goes with. In `web/plugins.js`, `plgGroups` puts a text setting
+`voice_N_name` beside `enroll_N` and `forget_N` when both actions are marked for the page. A binary sensor
+row `voice_N`, when present, stays read-only beside them. Other settings, actions and readings keep their
+own places. No sensor text is interpreted as a command or an enrollment state. `/api/plugins` carries them per plugin as `rows` (`plugin.c` `plugin_json`: name, kind, label, unit,
 decimals, and the value once the plugin said one), only while the plugin runs and Home Assistant lists that entity
 (`ha_entity_out`, as `plugin_entities_each`: the plugin enabled, accepted, runnable, and the entity's key kept): a
 plugin that does not run has no state to show, and an old value is not shown as current; an entity whose key could

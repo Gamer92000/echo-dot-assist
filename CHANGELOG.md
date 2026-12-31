@@ -6,7 +6,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 
 - **Choose a plugin on the Plugins page to open its settings, files and actions.** You can also use the arrow
   beside **Plugins** in the menu to see the plugins on this Echo and go straight to one. The switch on each
-  summary still turns the plugin on or off.
+  summary still turns the plugin on or off. Each plugin has separate cards for its controls, readings and files.
+  With Speaker ID, you can rename, enroll or forget each voice in **Voice profiles**.
 
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 

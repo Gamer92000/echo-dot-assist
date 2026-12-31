@@ -8588,9 +8588,12 @@ setting that is there at 4-7 % of the looks, the new one at none.
 ## A page for each installed plugin (2026-12-31)
 
 - [x] The arrow beside Plugins opens the list from this Echo's `/api/plugins`. A link there and the summary on
-      Plugins open `#/plugins/installed/<id>`. The one full card uses the same controls as before. A change to a
-      sensor leaves the menu in place. Copy plugins and its checks of other Echos stay on the overview.
-- [x] `make unit-web_plugin_nav` checks links and bookmarks, including a plugin called `browse`. Chrome on the PC
+      Plugins open `#/plugins/installed/<id>`. A changing sensor leaves the menu in place.
+      Copy plugins and its checks of other Echos stay on the overview.
+- [x] The page uses separate cards for settings, files, actions, readings and permissions. A voice name with both
+      page actions has them beside it. Incomplete groups keep their ordinary rows. The plugin supplies text and
+      values through the same API. Status messages, including enrollment progress, stay in the plugin's words.
+- [x] `make unit-web_plugin_nav` checks links, bookmarks, grouping and fallback. Chrome on the PC
       with simulated plugins at desktop and phone widths: opening a bookmark before the list arrived, the arrow,
       the summary and its switch, Back, focus during a refresh and removal of the selected plugin.
 - [ ] Not tried on an Echo.
