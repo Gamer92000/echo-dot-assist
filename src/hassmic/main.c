@@ -67,6 +67,7 @@
 #include "afemeta.h"
 #include "micend.h"
 #include "wakeauto.h"
+#include "pausemove.h"
 #include "micgain.h"
 #include "wordtail.h"
 #include "scorebias.h"
@@ -104,7 +105,7 @@
 #define TTS_RATE         22050      /* assumed when audio-start carries no rate */
 
 static const char *const state_names[] = { "idle", "listening", "thinking", "speaking" };
-static int use_led = 1, use_earcon = 1, no_earcons, use_volume = 1, use_bt_announce = 1, use_bt = 1;
+static int use_led = 1, use_earcon = 2, no_earcons, use_volume = 1, use_bt_announce = 1, use_bt = 1;
 static unsigned sounds_off;               /* bit per sound: its own switch on the Sounds card; SND_WAKE's is use_earcon */
 static atomic_int sounds_pending;
 static void sound_queue(enum sound s) { atomic_fetch_or(&sounds_pending, 1 << s); }                          /* played by the earcon thread */
@@ -112,7 +113,9 @@ static void sound_queue(enum sound s) { atomic_fetch_or(&sounds_pending, 1 << s)
  * someone else; nor what only borrows a Bluetooth sound (web_approved, improv_authorized, arb_paired): those call sound_queue */
 static void sound_request(enum sound s) { if (!no_earcons && (s == SND_WAKE ? use_earcon : !(sounds_off >> s & 1))) sound_queue(s); }
 /* Setting wake_sound: off, on, or auto (issue #313): a wake word's run starts without the sound, which plays only when
- * nothing is said within the wait after the word (wakeauto.h).  The button's sound, a follow-up's and a barge-in by
+ * nothing is said within the wait after the word (wakeauto.h).  Auto is what a new Echo has (use_earcon; until
+ * 2026-12-31 "on"): with "on" the sound's echo lands in the request, over the first words of a command said in one breath
+ * (issue #82), and in a pause it can pass for speech and end the request (wake_auto_quiet).  The button's sound, a follow-up's and a barge-in by
  * the button play as with "on": only a wake word has a word to go straight on from */
 enum { WAKE_SOUND_OFF, WAKE_SOUND_ON, WAKE_SOUND_AUTO };
 static struct wakeauto wake_auto;                   /* under lock: this run's wait for a pause after its wake word */
@@ -121,7 +124,9 @@ static int wake_auto_armed;                         /* under lock: this run wait
 /* under lock: the sound "auto" played is in this run's audio from now: Home Assistant gets silence for it (send_out).
  * Its echo is as loud as a quiet talker after the echo canceller, and the gain holds the talker's +20 dB over it: Home
  * Assistant's VAD took it for speech and ended the run on the 0.7 s of quiet after it, "nothing said", every time (Dot 4,
- * 2026-12-07).  "on" never showed it: its sound falls in the run's first 800 ms (lead_in), which that VAD cannot hear.
+ * 2026-12-07).  "on" has the same trouble: lead_in's 800 ms go out ahead of the sound, so that VAD hears it.  Home
+ * Assistant's classes on a Dot 2's recording (issue #82) cut after the sound, then a quiet room: the request over 1.8 to
+ * 2.1 s after the lead-in in 8 of 12 cuts, none with the sound silenced.  Not silenced there: people may be talking over it.
  * Silence costs nothing here: the sound comes in a pause, and people speak once it has played */
 static int wake_auto_quiet;
 static void wake_sound_word(void)                   /* lock held: a wake word's run is about to start */
@@ -344,6 +349,17 @@ static int kw_slot;                                 /* under lock: its slot (wak
 static int replay_whole;                            /* under lock: this pipeline's replay starts at kw_begin */
 static uint64_t talker_from;                        /* under lock: where the command starts (the word's tail end), micend */
 static struct micend mic_end;                       /* under lock: the end of the request heard here (micend.h) */
+/* under lock: the word in the request and Home Assistant not told its length: a pause after it is shortened
+ * (pausemove.h, issue #349).  Armed by pipeline_start, started at the run's first audio (mic_begin), as wake_auto */
+static struct pausemove pause_mv;
+static int pause_armed;
+static float pause_word_db = 1;                     /* lock held: keyword_db of the run's word, at pipeline_start */
+static int pause_said;                              /* under lock: what came of it is in the log */
+static float pause_lo_db;                           /* under lock: confidence 0 at or under it, 100 from 6 dB over */
+#define PAUSE_FLOOR_LOOK (CAP_RATE * 3 / 2)          /* the room's floor: the quietest 10 ms of this before the replay */
+#define PAUSE_AFTER_SOUND (CAP_RATE * 5)             /* "auto"'s wake sound in the pause: shortened this far past its start */
+#define PAUSE_UNDER_WORD 23                         /* dB: confidence 50 never nearer than this under the wake word's level */
+static int pause_off;                               /* HASSMIC_PAUSE_MOVE=0: never (tests, a reporter's comparison) */
 static int end_mode;                                /* under lock: setting end_of_request, MICEND_* */
 static int mic_denoise;                             /* under lock: noise reduction ahead of the gain (micdenoise.h):
                                                       * 0 off, 1 low, 2 medium, 3 high */
@@ -1167,10 +1183,20 @@ static void req_end(void)
  * one heard before the replay starts (the other slot's word, a command that begins with one) moved the replay onto it
  * (a review of #323, 1) */
 static uint64_t run_kw_begin;
-static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
+static void pause_told(void);
+static void mic_put(const void *pcm, size_t len)
 {
     proto->audio(pcm, len);
     if (req_open) plugin_request_audio(pcm, len);
+}
+static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
+{
+    if (pausemove_active(&pause_mv)) {
+        pausemove_put(&pause_mv, pcm, len / 2);
+        pause_told();
+        return;
+    }
+    mic_put(pcm, len);
 }
 
 static void lead_in(void)
@@ -1237,6 +1263,11 @@ static void pipeline_start(uint64_t from, int source)
     int told = replay_whole && wanted && proto->start_wake;
     run_kw_begin = kw_begin;
     talker_from = 0;
+    /* the word in the request, its length not told: Home Assistant's VAD hears it (pausemove.h) */
+    pausemove_stop(&pause_mv);
+    pause_armed = replay_whole && !told && !pause_off;
+    pause_word_db = keyword_db;                     /* this run's word: a detection in the tail's search overwrites it */
+    pause_said = 0;
     /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
      * end ended this one before any audio went out (heard_end in the capture thread) */
     micend_start(&mic_end, MICEND_OFF, 0, 0, NULL);
@@ -1814,6 +1845,13 @@ static void mic_stopped(void)
         mic_end.mode = MICEND_OFF;
     }
     wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = 0; wake_auto_quiet = 0;
+    if (pausemove_active(&pause_mv)) {
+        /* Home Assistant ended the run (its VAD's timeout, nothing said after the word): what is held is for nobody */
+        LOGT(LOG_REQUESTS, "wake word in the request: the run ended in the pause after it (%llu ms of it left out)\n",
+                (unsigned long long)(pause_mv.removed * 1000 / CAP_RATE));
+        pause_said = 1;
+    }
+    pausemove_stop(&pause_mv); pause_armed = 0;
     listening(0);
     req_end();
     afe_done();
@@ -1832,6 +1870,8 @@ static void heard_end(void)
     if (lg && mic_end.vad_frames) fprintf(stderr, "Amazon's VAD heard no speech in %d of %d loud frames)\n", mic_end.vad_vetoed, mic_end.vad_frames);
     else if (lg) fprintf(stderr, "no VAD in the stream)\n");
     req_ending(PLUGIN_REQEND_HEARD_HERE);
+    pausemove_flush(&pause_mv);                     /* what is held for a pause after the word goes first, as it was */
+    pause_told();
     proto->end();
     core_mic_off();
     if (state == LISTENING) core_set_state(THINKING);
@@ -2239,7 +2279,8 @@ static int ring_meta(uint64_t at, struct afemeta *m)
     return afemeta_frame(s, m);
 }
 
-static int ring_speech(uint64_t from, uint64_t to)
+/* Amazon's DNN VAD over [from, to): its highest step (0 .. 3), -1 where the stream has none */
+static int ring_vad(uint64_t from, uint64_t to)
 {
     struct afemeta m;
     for (int tries = 0; tries < 2; tries++) {
@@ -2247,7 +2288,7 @@ static int ring_speech(uint64_t from, uint64_t to)
             int v = -1, lost = 0;
             for (uint64_t a = from - (from + AFEMETA_FRAME - (uint64_t)meta_phase) % AFEMETA_FRAME; a < to && a + AFEMETA_FRAME <= ring_n; a += AFEMETA_FRAME) {
                 if (!ring_meta(a, &m)) { lost = 1; break; }
-                v = m.vad >= 1 ? 1 : v < 0 ? 0 : v;
+                if (m.vad > v) v = m.vad;
             }
             if (!lost) return v;
         }
@@ -2257,6 +2298,12 @@ static int ring_speech(uint64_t from, uint64_t to)
         if (meta_phase < 0) return -1;
     }
     return -1;
+}
+
+static int ring_speech(uint64_t from, uint64_t to)  /* 1 Amazon's VAD says speech (p >= .25), 0 not, -1 none */
+{
+    int v = ring_vad(from, to);
+    return v < 0 ? -1 : v >= 1;
 }
 
 static double ring_power(uint64_t a, uint64_t b)    /* mean square over samples [a, b), as far as the ring still has them */
@@ -2340,6 +2387,24 @@ static void stop_check_feed(void)
         } else LOGT(LOG_REQUESTS, "stop: the voice went on past %d ms: a request, not a stop (talker %.0f dBFS, room %.0f)\n",
                     STOPCHECK_END_MS, stopchk.talker_db, stopchk.floor_db);
     }
+}
+
+/* The quietest 10 ms of [a, b) in dBFS, as far as the ring still has them; 1 when it has under half of them.  Frames
+ * under -90 dBFS are no room (digital silence: muted mics, a gap of the capture), and no floor lies under -75 dBFS
+ * (micgain's FLOOR_MIN_DB): the line stays 6 dB over that, 43 dB under a talker at -26 */
+static double ring_floor(uint64_t a, uint64_t b)
+{
+    uint64_t a0 = a;
+    if (ring_n > RING_SAMPLES && a < ring_n - RING_SAMPLES) a = ring_n - RING_SAMPLES;
+    if (b > ring_n) b = ring_n;
+    if (b <= a || (b - a) * 2 < b - a0) return 1;
+    const double none = 32768.0 * 32768.0 * 1e-9, least = 32768.0 * 32768.0 * pow(10, -7.5);
+    double low = -1;
+    for (uint64_t f = a; f + 160 <= b; f += 160) {
+        double p = ring_power(f, f + 160);
+        if (p >= none && (low < 0 || p < low)) low = p < least ? least : p;
+    }
+    return low < 0 ? 1 : 10 * log10(low / (32768.0 * 32768.0));
 }
 
 /* Signal to noise of the wake word in dB x 100: the keyword against the half second before it (ending 100 ms ahead, so
@@ -2491,6 +2556,8 @@ static void send_out(const int16_t *pcm, size_t n, int sound, uint64_t at)
             LOGT(LOG_REQUESTS, "wake sound: nothing said within %d ms of the wake word, played (silence to Home Assistant while it sounds)\n", WAKEAUTO_WAIT_MS);
             sound_request(SND_WAKE);
             wake_auto_quiet = 1;
+            /* the pause goes on past the sound: it is shortened for as long after it as people take to speak */
+            pausemove_extend(&pause_mv, at + n + PAUSE_AFTER_SOUND);
         }
         break;
     case WAKEAUTO_SPEECH: LOGT(LOG_REQUESTS, "wake sound: speech followed the wake word, none\n"); break;
@@ -2528,10 +2595,55 @@ static int sound_in(uint64_t at, size_t n)
     return 0;
 }
 
+/* lock held: a pause after the wake word (pausemove.h): how sure it is that a 10 ms frame of the capture is voice, 0
+ * to 100.  The higher of two: the level over the room's floor (0 up to the floor + 3 dB, 50 at + 6, 100 from + 9: the
+ * line the first build drew at + 6, under which soft onsets and fading ends did not lie, measured: pausemove.h), and
+ * Amazon's DNN VAD (its probability in four steps: 0, 50, 80, 100; none on the Shows, the PC).  The floor is the
+ * quietest 10 ms of the 1.5 s before the replay: not micgain's, the last request's, maybe hours ago in another room's
+ * noise (one louder then put soft onsets under the line), and after noise reduction where it is on (6-12 dB under
+ * what the ring has).  Never 50 nearer than PAUSE_UNDER_WORD under the word's own level (mic_begin).  Our own sounds:
+ * PAUSEMOVE_OWN (their echo is no talker, but may lie over one: kept as voice), but the wake sound "auto" played in the
+ * pause: silence as Home Assistant gets it (send_out), so nothing is lost by shortening it with the pause around it.  A frame the ring no longer has: 100, unknown.  The
+ * level as heard, before the gain, which moves */
+static int pause_conf(void *arg, uint64_t from, uint64_t to)
+{
+    (void)arg;
+    if (sound_in(from, (size_t)(to - from))) return wake_auto_quiet ? 0 : PAUSEMOVE_OWN;
+    if (to > ring_n || (ring_n > RING_SAMPLES && from < ring_n - RING_SAMPLES)) return 100;
+    double db = 10 * log10(ring_power(from, to) / (32768.0 * 32768.0) + 1e-10);
+    double c = (db - pause_lo_db) / 6 * 100;
+    static const int vad_conf[] = { 0, 50, 80, 100 };
+    int v = ring_vad(from, to);
+    if (v >= 0 && v <= 3 && vad_conf[v] > c) c = vad_conf[v];
+    return c <= 0 ? 0 : c >= 100 ? 100 : (int)c;
+}
+static void pause_out(void *arg, const int16_t *pcm, size_t n) { (void)arg; mic_put(pcm, n * 2); }
+static void pause_told(void)                        /* lock held: once a run, what came of it */
+{
+    if (pause_said || pause_mv.state != PAUSEMOVE_DONE) return;
+    pause_said = 1;
+    if (pause_mv.removed)
+        LOGT(LOG_REQUESTS, "wake word in the request: the pause after it shortened by %llu ms\n",
+                (unsigned long long)(pause_mv.removed * 1000 / CAP_RATE));
+    else LOGT(LOG_REQUESTS, "wake word in the request: no pause after it to shorten\n");
+}
+/* lock held: the audio after this is not the next of what was held (dropped, skipped): what is held goes now, as it
+ * was, and nothing more is shortened, since its samples would be taken for the wrong part of the capture */
+static void pause_break(const char *why)
+{
+    if (!pausemove_active(&pause_mv)) return;
+    LOGT(LOG_REQUESTS, "wake word in the request: %s, the rest of the pause after it left as it is\n", why);
+    pausemove_flush(&pause_mv);
+    pause_told();
+}
+
 /* lock held: a pipeline's (or a changed setting's) first audio is at: the gain, the end and noise reduction start
  * there.  RNNoise first hears the ring's second before it (warm_pos, warm_end: tx_pump), local wake word only */
 static void mic_begin(uint64_t at)
 {
+    /* a changed setting mid-run: earsup_reset below drops what it holds and RNNoise starts again, so the samples
+     * counted no longer match the capture (pause_break) */
+    pause_break("the microphone's settings changed");
     micgain_start(&mic_gain, mono_ms() - last_wake_ms < 3000 ? keyword_db : 1); mic_fresh = 0;
     mic_gain.limit_stays = 1;                       /* people speak on over the wake sound */
     static const int denoise_db[] = { 0, 6, 9, 12 };
@@ -2548,6 +2660,20 @@ static void mic_begin(uint64_t at)
                        WAKEAUTO_WAIT_MS, ring_speech);
         if (lg) fprintf(stderr, ", wake sound after a pause only");
     }
+    if (pause_armed) {                              /* once a run, as wake_auto */
+        pause_armed = 0;
+        /* only with the word's level (the PC's SIGUSR1 has none) and its end found after the replay's start */
+        double floor = ring_floor(at > PAUSE_FLOOR_LOOK ? at - PAUSE_FLOOR_LOOK : 0, at);
+        if (pause_word_db <= 0 && talker_from > at && floor <= 0) {
+            /* and never within PAUSE_UNDER_WORD of the word: a room that loud (a TV, music's echo, someone talking
+             * before the word; the Shows have no VAD bits to say speech) had its line where a command's soft onset
+             * lies.  The corpus measured the room 29 dB under the talker, the line 23 */
+            double half = floor + 6 < pause_word_db - PAUSE_UNDER_WORD ? floor + 6 : pause_word_db - PAUSE_UNDER_WORD;
+            pause_lo_db = (float)(half - 3);
+            pausemove_start(&pause_mv, at, talker_from, pause_conf, pause_out, NULL);
+            if (lg) fprintf(stderr, ", a pause after the word is shortened (room %.0f dBFS, sure of the room under %.0f)", floor, pause_lo_db);
+        }
+    }
     if (lg) fprintf(stderr, "\n");
     warm_pos = warm_end = 0;
     if (mic_denoise) {
@@ -2563,7 +2689,9 @@ static void send_mic(const int16_t *pcm, size_t n, uint64_t at)
     while (n) {
         size_t k = n < 1024 ? n : 1024, m;
         const int16_t *p; int held_sound;
+        unsigned drops = earsup_dropped();
         m = earsup_run(pcm, k, at, &p, &held_sound);
+        if (earsup_dropped() != drops) pause_break("wake sound removal dropped audio");
         /* m > k: held audio let go, up to this block's end; m < k: this block's start, a sound begins in it */
         if (m) send_out(p, m, held_sound || sound_in(at, m), m > k ? at + k - m : at);
         pcm += k; n -= k; at += k;
@@ -2597,6 +2725,7 @@ static void tx_pump(size_t block)
     uint64_t oldest = ring_n > RING_SAMPLES ? ring_n - RING_SAMPLES : 0;
     if (tx_pos < oldest) {                          /* never on a model it was measured on: 4 s behind */
         fprintf(stderr, "mic: %llu ms the ring no longer holds left out\n", (unsigned long long)((oldest - tx_pos) * 1000 / CAP_RATE));
+        pause_break("the ring's audio jumped");
         tx_pos = oldest;
     }
     if (mic_fresh) mic_begin(tx_pos);
@@ -4947,6 +5076,20 @@ int core_own_sound(void)
            || atomic_load(&tts_on);
 }
 
+/* Tests: SIGUSR1's wake word waits for a place in the looped capture, so that it ends where the test put a word
+ * (HASSMIC_FAKE_WAKE_PHASE: a file, "<loop> <at>" in samples, read at every block while one waits; the PC reads 800 a
+ * block, so both multiples of 800, else it is said and the word comes at once).  Missing or unreadable: at once */
+static int wake_phase_ok(void)
+{
+    const char *p = getenv("HASSMIC_FAKE_WAKE_PHASE"); FILE *f; unsigned long long loop = 0, at = 0;
+    if (!p || !(f = fopen(p, "r"))) return 1;
+    int ok = fscanf(f, "%llu %llu", &loop, &at) == 2;
+    fclose(f);
+    if (!ok || !loop) return 1;
+    if (loop % 800 || at % 800) { fprintf(stderr, "HASSMIC_FAKE_WAKE_PHASE: %llu %llu, not whole blocks of 800\n", loop, at); return 1; }
+    return ring_n % loop == at % loop;
+}
+
 #define CAP_HELD_MS 100
 static void *capture_thread(void *arg)
 {
@@ -4977,6 +5120,9 @@ static void *capture_thread(void *arg)
         if (atomic_exchange(&held_pending, 0) && !on_held(mono_ms() - 1000)) button_event(BUTTON_ACTION, 1);    /* SIGURG: the action button held 1 s, as buttons.c tells it: down a second ago */
         { int t = atomic_exchange(&trigger_pending, 0);               /* 1: SIGUSR1 plays a wake word of the last 0.6 s that */
           uint64_t lag = CAP_RATE * 128 / 1000;                       /* ended 128 ms ago, as late as Pryon accepts one */
+          static int phase_wait;                                      /* tests: SIGUSR1's word waits for its place */
+          if (t == 1 && !wake_phase_ok()) { phase_wait = 1; t = 0; }
+          else if (!t && phase_wait && wake_phase_ok()) { phase_wait = 0; t = 1; }
           if (t == 1) { pthread_mutex_lock(&core_lock); wake_phrase[0] = 0; heard_ms = mono_ms(); wake_told("detected"); pthread_mutex_unlock(&core_lock); }   /* the first one's */
           if (t == 3) { wake_clip(WAKECLIP_NEAR_MISS, 0, ring_n > lag ? ring_n - lag : 0); wake_tell("near_miss"); }    /* SIGTTOU: Pryon's near miss */
           if (t == 2) trigger(1, 0);
@@ -5269,6 +5415,7 @@ int main(int argc, char **argv)
     pi_clock(clock_ha);                             /* the plugin index's serials against the clock Home Assistant set (never
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
+    { const char *e = getenv("HASSMIC_PAUSE_MOVE"); pause_off = e && !strcmp(e, "0"); }    /* pausemove.h */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
     if (access("/system/bin/ledctrl", X_OK) && !getenv("HASSMIC_FAKE_LED")) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);

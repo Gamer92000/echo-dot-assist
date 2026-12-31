@@ -63,7 +63,7 @@ async def main(e):
     check(isinstance(ws, SelectInfo) and ws.options == ["Off", "On", "Automatic"] and int(ws.entity_category) == 1,
           f"the wake sound is a select in Home Assistant: {type(ws).__name__} {getattr(ws, 'options', None)}")
     await until(lambda: ha.last(ws.key, SelectState) is not None)
-    check(ha.last(ws.key, SelectState) == "On" and e.pv("wake_sound") == 1, "On by default, as the switch was")
+    check(ha.last(ws.key, SelectState) == "On" and e.pv("wake_sound") == 1, "an Echo whose settings are from before stays On (a new one: Automatic, fake_web_sounds.py)")
     c.select_command(ws.key, "Automatic")
     await until(lambda: ha.last(ws.key, SelectState) == "Automatic")
     check(e.conf().get("wake_sound") == "auto" and e.pv("wake_sound") == 2, f"Automatic from Home Assistant, kept: {e.conf().get('wake_sound')}")
@@ -137,7 +137,7 @@ async def main(e):
     check(lv is not None and lv - room >= 3, f"On: a word over the room ({lv} over {room} dBFS)")
     check(e.log().count("earcon: ") == n_ear + 1 and "wake sound: after" not in e.log()[-2000:], "On: the sound at once, no wait")
     await asyncio.sleep(1.5)
-    check(blips(bytes(va.mic[LEAD_IN:])) > 0, f"On: its echo in Home Assistant's audio as before ({blips(bytes(va.mic[LEAD_IN:]))} frames; Home Assistant's VAD is blind to the run's start)")
+    check(blips(bytes(va.mic[LEAD_IN:])) > 0, f"On: its echo in Home Assistant's audio as before ({blips(bytes(va.mic[LEAD_IN:]))} frames; people may be talking over it)")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 

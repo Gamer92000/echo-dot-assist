@@ -118,6 +118,8 @@ void earsup_started(uint64_t now)
     pthread_mutex_unlock(&mu);
 }
 
+static unsigned drops;                     /* under mu: held audio dropped (earsup_dropped) */
+unsigned earsup_dropped(void) { pthread_mutex_lock(&mu); unsigned d = drops; pthread_mutex_unlock(&mu); return d; }
 void earsup_reset(void) { pthread_mutex_lock(&mu); holding = 0; held_n = 0; pthread_mutex_unlock(&mu); }
 
 int earsup_last(int *delay, float *match, float *reduction_db)
@@ -270,6 +272,7 @@ size_t earsup_run(const int16_t *in, size_t n, uint64_t at, const int16_t **out,
         holding = 1; held_at = at + pre; held_n = 0;
     } else if (at != held_at + held_n || held_n + n > HOLD_MAX) {
         fprintf(stderr, "wake sound removal: the audio jumped, %.2f s held dropped\n", held_n / (double)RATE);
+        drops++;
         holding = 0; reg.on = 0; pthread_mutex_unlock(&mu); return n;
     }
     memcpy(held + held_n, in + pre, (n - pre) * sizeof *in);
