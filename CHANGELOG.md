@@ -8,6 +8,7 @@ What changed for people using the Echo, newest first. Details and measurements a
   beside **Plugins** in the menu to see the plugins on this Echo and go straight to one. The switch on each
   summary still turns the plugin on or off. Each plugin has separate cards for its controls, readings and files.
   With Speaker ID, you can rename, enroll or forget each voice in **Voice profiles**.
+
 ## 2026-12-31 — A pause after the wake word no longer ends the request
 
 - **"Wake word in the request": you can pause after the wake word** (issue #349). Home Assistant took the wake word for the
