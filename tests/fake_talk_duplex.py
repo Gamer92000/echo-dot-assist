@@ -3884,6 +3884,83 @@ async def early_tts_order(port, case):
     print(f"ok   ESPHome: early TTS and final URL ({case})")
 
 
+async def remote_wake_during_tts_retry(port, action):
+    """The passive run can outlive a broken stream while its replacement waits for HTTP."""
+    truncate, closed = threading.Event(), threading.Event()
+    stops, finished = [], []
+
+    class Truncated(Handler):
+        def do_GET(self):
+            wav = wav_bytes(48000, 1)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(wav)))
+            self.end_headers()
+            self.wfile.write(wav[:24044])
+            truncate.wait(5)
+
+    with echo("-w", "remote", "-W", "0", port=port) as (proc, play, _), media_server(Truncated) as early, \
+            gated_reply_headers(closed=closed) as (base, requested, release, _):
+        async with esphome_voice(stops, port=port) as (ha, starts, audio):
+            ha._get_connection().add_message_callback(lambda m: finished.append(m.success), (VoiceAssistantAnnounceFinished,))
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            send = ha.send_voice_assistant_event
+            send(Ev.VOICE_ASSISTANT_RUN_START, {"url": early + "/early.wav"})
+            send(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+            send(Ev.VOICE_ASSISTANT_STT_END, {"text": "first question"})
+            send(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+            send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            send(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/gated.wav"})
+            send(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert await asyncio.wait_for(starts.get(), 3) == 3
+            send(Ev.VOICE_ASSISTANT_RUN_START, None)
+            await sync(ha)
+            truncate.set()
+            assert await until(requested.is_set)
+            before = os.path.getsize(play)
+            if action in ("button", "mute", "muted button"):
+                if action == "button":
+                    proc.send_signal(signal.SIGUSR2)
+                else:
+                    mute = next(e.key for e in (await ha.list_entities_services())[0] if e.object_id == "mute")
+                    ha.switch_command(mute, True)
+                assert await until(lambda: stops == [True])
+            elif action == "listener error":
+                send(Ev.VOICE_ASSISTANT_ERROR, {"code": "wake-word-timeout"})
+            else:
+                send(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)
+                send(Ev.VOICE_ASSISTANT_STT_END, {"text": "second question"})
+                if action == "answer":
+                    send(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/new.wav"})
+                    assert await until(lambda: finished == [False, False, True])
+            send(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await sync(ha)
+            if action == "muted button":
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(closed.is_set)
+                assert await until(lambda: finished == [False, False])
+                assert os.path.getsize(play) == before
+            elif action in ("mute", "listener error"):
+                audio.clear()
+                release.set()
+                assert await until(lambda: finished == [False, True])
+                assert os.path.getsize(play) == before + 96000
+                if action == "mute":
+                    assert not audio
+                else:
+                    assert await asyncio.wait_for(starts.get(), 3) == 3
+                    assert await until(lambda: stops == [True])
+                    send(Ev.VOICE_ASSISTANT_RUN_END, None)
+                    assert await asyncio.wait_for(starts.get(), 3) == 1
+            else:
+                assert await until(closed.is_set), "previous reply's final fetch remained live"
+                assert await asyncio.wait_for(starts.get(), 3) == 3, "previous follow-up reopened ASR"
+                assert finished == [False, False] + ([True] if action == "answer" else [])
+                assert os.path.getsize(play) == before + (48000 if action == "answer" else 0)
+            assert starts.empty()
+    print(f"ok   ESPHome: remote wake listener during a pending final reply ({action})")
+
+
 async def rejected_assist_url(port):
     with echo("-W", "0", port=port) as (proc, play, log):
         async with esphome_voice(port=port) as (ha, starts, audio):
@@ -5968,6 +6045,12 @@ async def main():
                          early_tts_order(PORT + 92, "early success"),
                          early_tts_order(PORT + 93, "stop before intent"),
                          early_tts_order(PORT + 94, "stop after intent"),
+                         remote_wake_during_tts_retry(PORT + 95, "answer"),
+                         remote_wake_during_tts_retry(PORT + 96, "silent"),
+                         remote_wake_during_tts_retry(PORT + 97, "button"),
+                         remote_wake_during_tts_retry(PORT + 98, "mute"),
+                         remote_wake_during_tts_retry(PORT + 99, "muted button"),
+                         remote_wake_during_tts_retry(PORT + 100, "listener error"),
                          retry_during_playback_flush(PORT + 81, "early stop"),
                          retry_during_playback_flush(PORT + 82, "late stop"),
                          retry_during_playback_flush(PORT + 83, "button"),

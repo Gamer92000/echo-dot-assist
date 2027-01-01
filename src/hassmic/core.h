@@ -98,7 +98,7 @@ void wyoming_clear_cut(void);                   /* lock held: forget the cut whe
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
 int esphome_media_busy(void);                  /* lock held: the speaker is reserved through playback completion */
-void esphome_abort_unbegun_media(void);          /* lock held: a new request supersedes a pending download */
+void esphome_abort_unbegun_media(int reply_only); /* lock held: cancel a pending download before it queues audio */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 int esphome_discard_queued(void);                /* lock held: discard an unsent run and its buffered audio */
 void esphome_clear_start_conversation(void);      /* lock held: a pending announcement must not reopen the mic */

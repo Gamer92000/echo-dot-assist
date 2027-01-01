@@ -1704,16 +1704,24 @@ static void media_finish_unplayed(void)
     }
 }
 
-/* A new speech request supersedes independent media that has yet to reach the speaker. */
-void esphome_abort_unbegun_media(void)
+/* Lock held. The cancelled fetch's thread plays nothing and leaves the next job alone. */
+static void retire_download(struct media_job *job)
 {
-    struct media_job *job = media_cur;
-    if (!job || job->began || job->reply_gen) return;
     job->aborted = 1;
     media_job_cancel_io(job);
     media_cur = NULL;
     if (job->announce) finish_announcement(0);
-    cancel_announcement_follow_up();
+    if (job->reply_gen) reply_failed(job->reply_gen);
+    else cancel_announcement_follow_up();
+}
+
+/* A new speech request supersedes any unplayed download. When cancelling a turn,
+ * leave independent announcements alone. Retire the follow-up before advancing turn_gen. */
+void esphome_abort_unbegun_media(int reply_only)
+{
+    struct media_job *job = media_cur;
+    if (!job || job->began || (reply_only && job->reply_gen != turn_gen)) return;
+    retire_download(job);
     media_release();
 }
 
@@ -2826,7 +2834,7 @@ static void prepare_run(int speech)
     start_queued_end = 0;
     tts_expected = TTS_NONE; tts_url[0] = 0; tts_url_refused = 0;
     stt_run = speech;
-    if (speech) { esphome_abort_unbegun_media(); next_turn_gen(); }
+    if (speech) { esphome_abort_unbegun_media(0); next_turn_gen(); }
 }
 
 /* A delayed start carries the wake word's original name, id and audio length through the same queue. */
@@ -2914,11 +2922,12 @@ static void stop(void)
 
 static void abort_reply_fetch(int all_replies)
 {
+    if (!all_replies && !tts_expected) return;   /* cancelling a passive listener leaves the reply alone */
     if (pending_reply.active && (all_replies || pending_reply.gen == turn_gen)) drop_pending_reply();
     struct media_job *job = media_cur;
     unsigned gen = job ? job->reply_gen : media_reply_gen;
     if (!gen) return;
-    if (!all_replies && (!tts_expected || gen != turn_gen)) return;
+    if (!all_replies && gen != turn_gen) return;
     if (!job || job->began) {
         /* The queue still owns the reply after decoding ends. Let its stop marker reach played(). */
         reply_retiring = 1;
@@ -2928,14 +2937,7 @@ static void abort_reply_fetch(int all_replies)
         if (job) media_job_cancel_io(job);
         return;
     }
-    /* A fetch can still be waiting for HTTP headers. Retire it before the next subscriber can start a request. */
-    job->aborted = 1;
-    media_job_cancel_io(job);
-    media_cur = NULL;
-    if (job->announce) finish_announcement(0);
-    reply_failed(gen);
-    media_reply_gen = 0; media_reply_failed = 0; reply_retiring = 0; media_playing = 0; send_mp_state();
-    atomic_store(&media_busy, 0);
+    esphome_abort_unbegun_media(0);
 }
 
 static void cancel(void)
@@ -3080,7 +3082,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!stt_run && !turn_open && run_active) abort_run(0);
             break;
         }
-        esphome_abort_unbegun_media(); next_turn_gen(); turn_open = 1;
+        esphome_abort_unbegun_media(0); next_turn_gen(); turn_open = 1;
         break;
     case EV_STT_START:  if (core_streaming()) core_set_state(LISTENING); break;
     case EV_VAD_END:    core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
@@ -3238,13 +3240,7 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
  * keeps tts_expected so TTS_END cannot fetch an interrupted streaming reply again. */
 static void media_stop_early(void)
 {
-    struct media_job *job = media_cur;
-    job->aborted = 1;
-    media_job_cancel_io(job);
-    media_cur = NULL;
-    if (job->announce) finish_announcement(0);
-    if (job->reply_gen) reply_failed(job->reply_gen);
-    else cancel_announcement_follow_up();
+    retire_download(media_cur);
     media_finish_unplayed();
 }
 

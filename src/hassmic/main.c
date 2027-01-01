@@ -1374,7 +1374,7 @@ static void pipeline_start(const struct wake_detection *wake, int source)
     if (core_muted()) { wake_auto_next = 0; fprintf(stderr, "muted: no run starts\n"); return; }
     int told = wake && voice->start_wake && voice->wake_audio_wanted && voice->wake_audio_wanted();
     if (!prepare_capture(wake, source, told)) return;
-    if (voice != proto) esphome_abort_unbegun_media();
+    if (voice != proto) esphome_abort_unbegun_media(0);
     duplex_paused = 0;
     run_over = 0; wake_wait = 0; run_began = mono_ms();
     atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
@@ -1456,11 +1456,15 @@ int core_remote_wake(void)
      * flight as the mute came starts nothing, no copy for a plugin either (a review of b294fa0, C2) */
     if (voice_local_wake() || !core_streaming() || core_muted()) return 0;
     int quiet = 0;
+    /* A listener started beside playback can hear the next word while a failed
+     * stream's final fetch is still waiting for its first audio. */
+    if (wake_wait || state == SPEAKING) {
+        wake_wait = 0;
+        barge_in = 0; barge_src = 0;
+    }
     if (state == SPEAKING) {
         /* The detected wake word opens the next request. The clips already started belong to the previous reply. */
         if (voice == &proto_wyoming) wyoming_cut_reply();
-        wake_wait = 0;
-        barge_in = 0; barge_src = 0;
         if (voice_duplex() && !atomic_load(&flush_playback)) {
             /* The duplex client has the microphone through playback and can cut its own reply. */
             fprintf(stderr, "Home Assistant's wake word during the reply: left to the client (-D)\n");
@@ -1512,7 +1516,7 @@ static void wake_listen(void)
  * the mic stops going to it, and core_run_over asks for the next.  1: it was that one */
 int core_wake_run_ended(int failed)
 {
-    if (!wake_wait || state != SPEAKING) return 0;
+    if (!wake_wait || (state != SPEAKING && state != THINKING)) return 0;
     atomic_store(&streaming, 0); mic_stopped();
     wake_wait = 0;
     if (failed && ++wake_fails == WAKE_FAILS_MAX) fprintf(stderr, "wake word: %d runs failed during the reply, only the button cuts it\n", WAKE_FAILS_MAX);
@@ -2247,6 +2251,9 @@ static void quiet_cancel(void)
     barge_in = 0;
     atomic_store(&streaming, 0);
     voice->cancel();
+    /* A passive wake run can be listening while the previous reply retries.
+     * Explicit cancellation stops that fetch too. Muting the listener leaves it alone. */
+    if (voice == &proto_esphome && state == THINKING) esphome_abort_unbegun_media(1);
     finish_quietly();
 }
 
@@ -2310,7 +2317,7 @@ static void trigger_held(int touch, const struct wake_detection *wake)    /* cor
     } else if (touch && (core_muted() || link_paused) && (duplex_playing() || playback_owner() != voice)) {
         /* Silence the speaker without starting capture. A pending fetch has no Q_STOP to drain. */
         if (reply_playing()) interrupt_reply();
-        else esphome_abort_unbegun_media();
+        else esphome_abort_unbegun_media(0);
     } else if (!satellite_running || core_muted()) {
         /* Nothing to talk to, or privacy latch on.  Without Home Assistant the Echo used to do nothing at all here: no
          * sound, no ring, no log line, so "it does not listen" during an HA restart or a lost link looked like a deaf
