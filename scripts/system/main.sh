@@ -727,8 +727,10 @@ dhcp_nudge() {
 # network was in reach all the time.  Only pulling the plug ended it.
 # So with an address the link is asked too.  Six looks in a row (60 s, as without an address) off the network start
 # wifisvc, and wpa_state goes into the log: which state it hangs in is not known yet.  True while the link is down: then
-# wifisvc, which netwatch stops once there is an address, is left to work.  Not under wifi.sh's lock, only with wifisvc
-# (Android's framework keeps its own link).
+# wifisvc, which netwatch stops once there is an address, is left to work.  Tried on that Dot 5 (2027-01-01): after a
+# "wpa_cli disconnect" still off after 150 s without this; with it wifisvc started and the Dot was back 5 s later, and 6 s
+# later after an "ifconfig wlan0 down".  Not under wifi.sh's lock, only with wifisvc (Android's framework keeps its own
+# link).
 link_lost() {
     local st
     [ -n "$WIFI_SERVICE" ] && [ ! -d $WIFI/lock ] || { lost=0; return 1; }

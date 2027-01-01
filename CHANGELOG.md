@@ -7,8 +7,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network
   address, took that for a working connection and did nothing. Now the Echo Dots, the Echo 2 and the Echo 4 also look at
   the connection itself: after a minute without one they start Amazon's Wi-Fi service again, as they already did when the
-  address was gone, and the log says so. Tested on the PC only: whether this brings back an Echo that hangs the same way is
-  not known yet.
+  address was gone, and the log says so. Tried on that Echo with its Wi-Fi cut off on purpose, in two ways: back after
+  about a minute. What made it lose the Wi-Fi the first time is not known, so neither is whether this always helps.
 
 ## 2026-12-31 — A pause after the wake word no longer ends the request
 
