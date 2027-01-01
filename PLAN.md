@@ -5591,6 +5591,9 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+      2026-12-31: left to the client only while it has the microphone. Home Assistant sends `transcript` before each reply,
+      which closes it, so the wake word during an answer was left to a client that heard nothing. Such a reply is now cut
+      as without `-D` (`trigger`; `closed()` in the test). PC only, not on an Echo yet.
 - [x] `-D`: the talker's gain held only while the reply is heard (2026-12-26).  `mic_gain.hold` went by `tts_on`, which
       lasts from audio-start to audio-stop, and audio-stop ends the run: a client with several replies in one
       conversation keeps the stream open through all of them, so the hold never ended.  micgain.h's `limit_stays` counts
