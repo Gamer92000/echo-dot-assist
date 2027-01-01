@@ -5598,6 +5598,9 @@ Run in this order. Each step says what it proves.
       the voice owner can drive a pipeline and its playback. With `-D`, the microphone stays on through a Wyoming
       reply and the gain holds while the speaker plays. Pause, link loss or a failed turn discards its reply before
       another turn or owner can use the speaker. The ESPHome link still manages mute while Wyoming owns voice.
+      A local cut ends duplex replies as in standalone Wyoming (#452), including a clip that starts while
+      the cut drains. Each clip gets `played` before the button's single ASR run. Additional ESPHome state
+      subscribers still see the button and microphone mute during playback.
       `tests/fake_talk_duplex.py` checks source-address filtering, deferred handover, concurrent audio, ESPHome management
       and mute, reply failure and recovery, busy port retry, and remote wake across handovers. It runs both Wyoming
       modes with and without `-D` and checks PCM validation.

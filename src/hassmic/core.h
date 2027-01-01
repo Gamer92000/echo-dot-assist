@@ -292,7 +292,6 @@ void   core_tts_end(void);                                  /* lock held: drains
 void   core_tts_discard(int needs_stop);                     /* lock held: discard Wyoming's reply at Q_STOP */
 int    core_tts_flushing(void);                             /* barge-in: drop audio until core_tts_end() */
 void   core_tts_flush(void);
-void   core_tts_cut_queued(void);                           /* lock held: cut queued PCM and keep the reply open */
 size_t core_tts_queued(void);                               /* queued RAM and spooled bytes: for back pressure */
 /* Timers (lock held): Home Assistant's finished and cancelled events, by its timer id; a finished one rings until
  * stopped (button, "<wake word>, stop", media stop, HA's "Stop ringing", any request with core_timer_stop_any; not the

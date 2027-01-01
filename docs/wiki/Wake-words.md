@@ -100,8 +100,10 @@ sound, the ring, and its microphones aimed at you until the command ends.
   again while the reply plays. Saying the wake word cuts the reply, and what follows is the next request. That relies
   on the Echo's echo canceller keeping its own voice out of the microphone, so over a loud reply the wake word may be
   missed. "Alexa, stop" right then ends the reply and nothing goes to the assistant.
-- **During a Wyoming reply**, the action button cuts playback. With a [secondary Wyoming client](Advanced.md#esphome-with-a-wyoming-voice-client)
-  using `-Y` and `-D`, the button leaves a live reply playing. If a mute cycle paused duplex capture, the button resumes it.
+- **During a Wyoming reply**, the action button cuts playback and starts speech recognition directly.
+  With `-D`, the Echo does this even while the client is still sending audio, including with a
+  [secondary Wyoming client](Advanced.md#esphome-with-a-wyoming-voice-client). A wake word during live
+  duplex capture leaves the decision to interrupt playback to the client.
 - **When Home Assistant fails the listening run** (its wake word engine restarting, for instance), the Echo asks
   again after 1 second, then 2, 4 and so on, up to every 30 seconds. The error ring shows once, and not at all in do
   not disturb.

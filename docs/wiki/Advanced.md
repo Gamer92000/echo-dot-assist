@@ -171,16 +171,23 @@ already started.
 
 Sending `transcript` ends microphone capture even with `-D`. If your client needs the microphone through playback,
 it should send `audio-start` and withhold `transcript` until capture should end.
-With standalone `PROTO=wyoming -D`, the action button or “stop” ends the reply and reports `played` even if the
-client has yet to send `audio-stop`. The button also starts the next request.
 
-During a live `-Y` session with `-D`, the action button leaves the open reply playing. If a mute cycle paused capture, the button
-or wake word resumes it. Saying the wake word followed by “stop” cuts queued audio from the live session, and later
-chunks can still play. During an announcement or after capture ends with `transcript`, the button cuts playback and
-starts a new turn once the client sends `audio-stop`. If `audio-stop` has already arrived, the button cuts the remaining
-playback and starts a new turn as soon as the speaker stops.
+**Interrupting duplex playback** works the same with standalone Wyoming and with `-Y -D`.
 
-Home Assistant can still use the Echo's settings, mute, and other ESPHome entities. The Echo declines announcements
+- A wake word during live capture leaves playback under the client's control.
+- The action button cuts the open stream and queued clips immediately, even before `audio-stop`.
+  The Echo sends one `played` per interrupted clip, then one `run-pipeline` from `asr` to `tts`
+  with `restart_on_end: false`. Remote wake needs no second wake word. While muted the button
+  silences playback without opening the microphone.
+- A locally recognized “stop” ends playback without requesting a new command.
+
+Clients should retire the interrupted audio producer on `played` even if they have yet to send
+`audio-stop`. The Echo ignores late chunks and stops until the next `audio-start`. Finish sending
+any old audio before starting a new stream, since Wyoming has no clip ID on these messages.
+
+With `-Y`, ESPHome clients subscribed only to states still receive the **Mute** switch state and **Button**
+events during Wyoming playback. The Echo handles the press itself. Clients should avoid triggering a
+second interruption from the Button event. The Echo declines announcements
 and direct URL playback through the ESPHome media player while Wyoming owns voice. The Wyoming client can send
 `pause-satellite` or close the connection to return the voice and playback path to ESPHome.
 

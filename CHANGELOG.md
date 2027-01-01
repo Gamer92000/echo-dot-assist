@@ -780,7 +780,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **A Wyoming client can use the Echo while Home Assistant manages it over ESPHome.** Keep `PROTO=esphome` and set
   `ARGS="-Y <ip[/mask]>"` in `hassmic.conf`. Specify one client address, a CIDR or netmask range, or `0.0.0.0/0`
   to allow any IPv4 client. Add `-D` for a realtime client that needs the microphone through its replies. The wake word
-  and action button start turns. Home Assistant gets voice back when the client pauses or disconnects.
+  and action button start turns. As in standalone Wyoming, the button cuts even an open duplex stream and
+  starts speech recognition directly. Home Assistant gets voice back when the client pauses or disconnects.
   See [ESPHome with a Wyoming voice client](docs/wiki/Advanced.md#esphome-with-a-wyoming-voice-client).
 
 ## 2026-12-06 — Echo 4, Echo Dot 4 and Echo Dot 5: a motion sensor by ultrasound
