@@ -237,7 +237,8 @@ static struct pb queued_start;
 static unsigned char *queued_audio;
 static size_t queued_audio_len, queued_audio_cap;
 static int turn_open;                   /* lock held: an Assist request, including the time after a streamed reply plays */
-static int tts_expected;                /* lock held: this run already requested its reply audio */
+/* An early fetch can fail while HA renders the reply. Only TTS_END may retry it, once. */
+static enum { TTS_NONE, TTS_STREAM, TTS_RETRY, TTS_FINAL } tts_expected;   /* lock held, per run */
 /* Lock held. A passive wake run can coexist with the previous Assist turn's playback. */
 static unsigned turn_gen = 1, media_reply_gen, tts_failed_gen;
 static int media_reply_failed;          /* lock held: this reply failed even if its decoded audio played */
@@ -246,6 +247,7 @@ static int error_ended;                 /* lock held: an ERROR outside a reply f
                                          * PR #195 it was: the new run was stopped and asked for again, two starts each time */
 static int stt_run;                     /* lock held: the run asked for starts at STT (local wake word, a follow-up): the
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
+static int tts_url_refused;            /* an invalid address is distinct from a turn without speech output */
 static char tts_url[HTTP_URL_MAX];      /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
 static int announce_fd = -1;            /* lock held: connection that requested the announcement */
@@ -1633,6 +1635,19 @@ static void reply_failed(unsigned gen)
     esphome_cancel_turn_follow_up();
 }
 
+/* The failed attempt still reports its own result to HA. Keep the question's follow-up until
+ * the final fetch succeeds or fails, or RUN_END says there won't be a final fetch. */
+static void fetch_failed(unsigned gen)
+{
+    if (gen && gen == turn_gen && turn_open && tts_expected == TTS_STREAM &&
+        tts_failed_gen != gen && !core_tts_flushing()) {
+        LOGT(LOG_REQUESTS, "media: early reply failed, waiting for TTS_END\n");
+        tts_expected = TTS_RETRY;
+        return;
+    }
+    reply_failed(gen);
+}
+
 static void drop_pending_reply(void)
 {
     if (!pending_reply.active) return;
@@ -1673,7 +1688,7 @@ static void media_finish_unplayed(void)
     if (core_state() == LISTENING) return;
     if (voice_busy()) core_set_state(THINKING);
     else {
-        tts_expected = 0; turn_conv = 0; deferred_announce_conv = 0;
+        tts_expected = TTS_NONE; turn_conv = 0; deferred_announce_conv = 0;
         core_pipeline_finish();
     }
 }
@@ -2228,7 +2243,7 @@ static int play_url(struct media_job *job, int fd, long long content_len)
         if (read_full(fd, h + keep, sizeof h - keep) != (ssize_t)(sizeof h - keep)) return -1;
     }
     if (!memcmp(h, "fLaC", 4)) return play_flac(job, fd, h, sizeof h);
-    if (!memcmp(h, "OggS", 4)) { fprintf(stderr, "media: Ogg is not supported, only WAV, FLAC and MP3\\n"); return -1; }
+    if (!memcmp(h, "OggS", 4)) { fprintf(stderr, "media: Ogg is not supported, only WAV, FLAC and MP3\n"); return -1; }
     return play_mp3(job, fd, h, sizeof h, content_len);
 }
 
@@ -2254,9 +2269,11 @@ static void *media_thread(void *arg)
     int began = job->began;
     if (media_cur == job) media_cur = NULL;
     if (core_tts_flushing()) ok = 0;
-    /* A streaming URL can fail before the final TTS_END provides a playable reply. */
-    if (!ok && job->reply_gen && job->reply_gen == turn_gen && turn_open && !core_tts_flushing()) tts_expected = 0;
-    if (!ok) reply_failed(job->reply_gen);
+    if (!ok) {
+        fetch_failed(job->reply_gen);
+        /* The final fetch may arrive before this attempt's Q_STOP. */
+        if (began && job->reply_gen == turn_gen && tts_expected == TTS_RETRY) reply_retiring = 1;
+    }
     if (job->announce) {
         announce_ok = ok;
         if (job->start_conversation && ok && !core_muted() && va_fd >= 0 && job->va_gen && job->va_gen == va_sub_gen) {
@@ -2286,15 +2303,13 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     }
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
     if (!job) {
-        if (reply_gen && reply_gen == turn_gen) tts_expected = 0;
-        reply_failed(reply_gen);
+        fetch_failed(reply_gen);
         if (announce) send_announce_finished(resp_fd, 0);
         return;
     }
     if (!core_voice_is(&proto_esphome) || atomic_exchange(&media_busy, 1)) {
         log_private("media: busy, dropped %s", url1);
-        if (reply_gen && reply_gen == turn_gen) tts_expected = 0;
-        reply_failed(reply_gen);
+        fetch_failed(reply_gen);
         if (announce) send_announce_finished(resp_fd, 0);
         free(job); return;
     }
@@ -2315,7 +2330,7 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     int error = pthread_create(&t, NULL, media_thread, job);
     if (!error) { pthread_detach(t); return; }
     fprintf(stderr, "media: could not start fetch: %s\n", strerror(error));
-    reply_failed(reply_gen);
+    fetch_failed(reply_gen);
     if (announce) finish_announcement(0);
     media_cur = NULL;
     free(job);
@@ -2609,7 +2624,7 @@ static void clear_va_state(void)
     start_queued = 0; start_queued_end = 0;
     clear_queued_audio();
     run_active = 0; run_progress = 0; turn_open = 0;
-    tts_expected = 0; tts_failed_gen = 0; tts_url[0] = 0;
+    tts_expected = TTS_NONE; tts_failed_gen = 0; tts_url[0] = 0; tts_url_refused = 0;
 }
 
 /* The writer's mutex is held. A completed write may still be waiting for the peer in TCP's send buffer. */
@@ -2758,7 +2773,7 @@ static void fail_refused_start(void)
 {
     fprintf(stderr, "pipeline refused\n");
     clear_cancelled(); core_clear_abort();
-    run_active = 0; run_progress = 0; turn_open = 0; tts_expected = 0; error_ended = 0;
+    run_active = 0; run_progress = 0; turn_open = 0; tts_expected = TTS_NONE; error_ended = 0;
     if (core_wake_run_ended(1)) { core_run_over(); return; }
     core_error();
 }
@@ -2784,7 +2799,7 @@ static void prepare_run(int speech)
     if (run_active) abort_run(0);
     clear_queued_audio();
     start_queued_end = 0;
-    tts_expected = 0; tts_url[0] = 0;
+    tts_expected = TTS_NONE; tts_url[0] = 0; tts_url_refused = 0;
     stt_run = speech;
     if (speech) { abort_unbegun_media(); next_turn_gen(); }
 }
@@ -2918,7 +2933,7 @@ void esphome_turn_timeout(void)
     esphome_cancel_turn_follow_up();
     if (run_active) abort_run(1);
     abort_reply_fetch(1);
-    turn_open = 0; tts_expected = 0;
+    turn_open = 0; tts_expected = TTS_NONE;
     deferred_announce_conv = 0;
 }
 
@@ -2939,14 +2954,15 @@ static void played(int ok)
     media_reply_gen = 0; media_reply_failed = 0; reply_retiring = 0;
     int succeeded = ok && !failed && (!announcing || announce_ok) && !core_tts_flushing();
     if (!succeeded) {
-        if (gen) reply_failed(gen);
-        else cancel_announcement_follow_up();
+        if (!gen) cancel_announcement_follow_up();
+        else if (!(gen == turn_gen && tts_expected == TTS_RETRY) &&
+                 !(pending_reply.active && pending_reply.gen == gen)) reply_failed(gen);
     } else if (announce_conv && (turn_open || pending_reply.active)) deferred_announce_conv = 1;
     announce_conv = 0;
     if (announcing) finish_announcement(succeeded);
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
-    if (!turn_open && !pending_reply.active) { tts_expected = 0; turn_conv = 0; deferred_announce_conv = 0; }
+    if (!turn_open && !pending_reply.active) { tts_expected = TTS_NONE; turn_conv = 0; deferred_announce_conv = 0; }
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
@@ -2972,7 +2988,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
 {
     struct pbf f, g; unsigned type = 0;
     char key[48], val[1024], text[512] = "", said[1024] = "", code[48] = "", url[sizeof tts_url];
-    int cont = 0, stream_now = 0, has_url = 0;
+    int cont = 0, stream_now = 0, has_url = 0, bad_url = 0;
     while (pb_next(&p, end, &f)) {
         if (f.field == 1) type = f.v;
         else if (f.field == 2 && f.wire == 2) {
@@ -2984,7 +3000,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!strcmp(key, "continue_conversation") && !strcmp(val, "1")) cont = 1;
             if (!strcmp(key, "tts_start_streaming") && !strcmp(val, "1")) stream_now = 1;
             /* the reply's address whole, from the value itself (val holds 1023 bytes): one that does not fit is no reply */
-            if (!strcmp(key, "url") && vf.data) { has_url = 1; if (pbf_str_whole(&vf, url, sizeof url)) url_refused("reply", &vf); }
+            if (!strcmp(key, "url") && vf.data) {
+                has_url = 1;
+                bad_url = pbf_str_whole(&vf, url, sizeof url);
+                if (bad_url) url_refused("reply", &vf);
+            }
         }
     }
     { size_t tl = strlen(text); if (tl && text[tl - 1] == ' ') text[tl - 1] = 0; }     /* (the last value's space: the log's length is the text's) */
@@ -3007,7 +3027,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         run_progress = 1;
         break;
     }
-    if (has_url) snprintf(tts_url, sizeof tts_url, "%s", url);
+    if (has_url) { tts_url_refused = bad_url; snprintf(tts_url, sizeof tts_url, "%s", url); }
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -3037,21 +3057,28 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (cont && tts_failed_gen != turn_gen && !core_muted()) { turn_conv = 1; core_restart_after(); }
         break;
     case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said); break;
-    case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
-        /* fall through */
+    case EV_INTENT_PROGRESS:
     case EV_TTS_END:
-        if (!tts_expected && tts_url[0]) {
-            tts_expected = 1;
-            core_mic_off();
-            if (core_state() == LISTENING) core_set_state(THINKING);
-            media_start("", tts_url, 1, 0, turn_gen, 0, reply_fd);
+        if (type == EV_INTENT_PROGRESS && !stream_now) break;
+        if (tts_expected == TTS_STREAM || tts_expected == TTS_FINAL) {
+            /* The stream already owns the reply. A later URL cannot invalidate it or play it twice. */
+            if (type == EV_TTS_END) tts_expected = TTS_FINAL;
+            break;
         }
+        if (tts_expected == TTS_RETRY && (type != EV_TTS_END || tts_failed_gen == turn_gen)) break;
+        if (!tts_url[0] && !tts_url_refused) break;
+        tts_expected = type == EV_INTENT_PROGRESS ? TTS_STREAM : TTS_FINAL;
+        if (tts_url_refused) { fetch_failed(turn_gen); break; }
+        core_mic_off();
+        if (core_state() == LISTENING) core_set_state(THINKING);
+        media_start("", tts_url, 1, 0, turn_gen, 0, reply_fd);
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
+        if (tts_expected == TTS_RETRY) reply_failed(turn_gen);
         run_active = 0; run_progress = 0; turn_open = 0;
         if (!atomic_load(&media_busy) && !pending_reply.active && core_state() != SPEAKING) {
-            tts_expected = 0; turn_conv = 0; deferred_announce_conv = 0;
+            tts_expected = TTS_NONE; turn_conv = 0; deferred_announce_conv = 0;
             core_pipeline_finish();
         } else { core_wake_run_ended(1); core_run_over(); }     /* the reply's run, or one beside it that only listened */
         break;
@@ -3062,7 +3089,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         wake_result("rejected");
         if (core_streaming()) end_audio();
         esphome_cancel_turn_follow_up();
-        run_active = 0; run_progress = 0; turn_open = 0; tts_expected = 0;
+        run_active = 0; run_progress = 0; turn_open = 0; tts_expected = TTS_NONE;
         cancel_drain = 1; cancel_drain_ms = now_ms(); error_ended = 1;
         core_mic_off(); core_pipeline_finish();
         break;
@@ -3085,7 +3112,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         int was_run = run_active, was_turn = turn_open, was_tts = tts_expected;
         if (was_tts && was_cancelled == CANCEL_NONE && core_state() != SPEAKING) abort_reply_fetch(0);
         if (was_run && !cancel_drain) { cancel_drain = 1; cancel_drain_ms = now_ms(); }
-        run_active = 0; turn_open = 0; tts_expected = 0;
+        run_active = 0; turn_open = 0; tts_expected = TTS_NONE;
         /* error_ended only where the core ended the run: not for a complaint it took for a cancelled run's (quiet_abort)
          * nor in a reply, whose RUN_END is still to come.  Set beforehand, a cancelled run's mark left over took the next
          * run's first ERROR for it, and dropping that run's RUN_END too left the stream open with no run (a review) */
@@ -3113,7 +3140,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             turn_conv = 0; deferred_announce_conv = 0;
             if (was_tts) {
                 int was_busy = atomic_load(&media_busy);
-                tts_expected = 1; abort_reply_fetch(0); tts_expected = 0;
+                tts_expected = was_tts; abort_reply_fetch(0); tts_expected = TTS_NONE;
                 if (was_busy && !atomic_load(&media_busy) && core_state() == IDLE) core_pipeline_finish();
             }
         }
@@ -3150,7 +3177,7 @@ static void on_announce(const unsigned char *p, const unsigned char *end)
         else if (f.field == 3 && f.data && pbf_str_whole(&f, pre, sizeof pre)) url_refused("announcement's chime, left out", &f);
         else if (f.field == 4) conv = f.v != 0;
     }
-    if (bad) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); return; }
+    if (bad) { send_announce_finished(reply_fd, 0); return; }
     /* Do not disturb drops announcements (reported as not played), but not the one we asked for ourselves: a Bluetooth
      * connection message answers something the user just did, as stock's does. */
     if (core_dnd(-1) && !bt_asked_ms) {

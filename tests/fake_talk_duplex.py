@@ -1229,6 +1229,10 @@ async def stopped(how, remote=False):
                 await reply(3)
             if not remote: await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
             await reply(5)
+            if remote and how == "button after detection":
+                at = os.path.getsize(log)
+                await client.write_event(Detection(name="alexa").event())
+                assert await until(lambda: logged(log, "speaking -> listening", secs=0, after=at))
             proc.send_signal(signal.SIGHUP if how == "stop" else signal.SIGUSR2)
             await reply(3)                                       # sent on until the client knows
             want = ["played"] if how == "stop" else ["played", "run-pipeline"]
@@ -1447,8 +1451,9 @@ def spool_files(proc):
 
 
 async def long_wyoming_reply():
-    with echo("-P", "wyoming") as (proc, play, _):
-        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+    port = PORT + 80
+    with echo("-P", "wyoming", "-W", "0", port=port) as (proc, play, _):
+        async with AsyncTcpClient("127.0.0.1", port) as client:
             await client.write_event(RunSatellite().event())
             await client.write_event(Event("ping"))
             await receive(client, "pong")
@@ -2709,6 +2714,9 @@ async def esphome_announcement_routing():
                 assert active.result().success and os.path.getsize(play) == 3 * 48000 * 2
 
                 before = os.path.getsize(play)
+                for bad in ("x" * 9000, "x\0tail"):
+                    refused = await dashboard.send_voice_assistant_announcement_await_response(base + "/" + bad, 3)
+                    assert not refused.success
                 result = await dashboard.send_voice_assistant_announcement_await_response(base + "/idle.wav", 3)
                 assert result.success and os.path.getsize(play) - before == 48000
                 await sync(ha)
@@ -2716,7 +2724,7 @@ async def esphome_announcement_routing():
             finally:
                 remove_callback()
                 await dashboard.disconnect()
-    print("ok   ESPHome: busy rejections and successful announcements go to their own requesters")
+    print("ok   ESPHome: busy, invalid and successful announcements go to their own requesters")
 
 
 @contextlib.contextmanager
@@ -3556,6 +3564,104 @@ async def esphome_deferred_announcement_follow_up(failure, port):
             assert await until(lambda: len(audio) > before + 25600)
             await finish_button(ha, starts, log)
     print(f"ok   ESPHome: a completed announcement keeps its deferred follow-up after Assist's {failure}")
+
+
+async def successful_final_tts(port, *, intent_first):
+    # The streaming URL returns 404 until the final render. Hold the first response to exercise
+    # continue_conversation on either side of that failure, independently of the HTTP thread.
+    release = threading.Event()
+
+    class Render(Handler):
+        def do_GET(self):
+            if release.wait(timeout=5): super().do_GET()
+
+    with echo("-P", "esphome", "-W", "0", port=port) as (proc, play, _), media_server(Render) as base:
+        async with esphome_voice(port=port) as (ha, starts, _):
+            finished = asyncio.Queue()
+            ha._get_connection().add_message_callback(finished.put_nowait, (VoiceAssistantAnnounceFinished,))
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            url = {"url": base + f"/missing.wav?once&retry={port}"}
+            send = ha.send_voice_assistant_event
+            send(Ev.VOICE_ASSISTANT_RUN_START, url)
+            send(Ev.VOICE_ASSISTANT_STT_END, {"text": "ask me"})
+            send(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            if intent_first:
+                send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                await sync(ha)
+            release.set()
+            assert not (await asyncio.wait_for(finished.get(), 3)).success
+            if not intent_first:
+                send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            assert starts.empty()
+            send(Ev.VOICE_ASSISTANT_TTS_END, url)
+            send(Ev.VOICE_ASSISTANT_RUN_END, None)
+            assert (await asyncio.wait_for(finished.get(), 3)).success
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            assert os.path.getsize(play) == 48000 and starts.empty()
+    print(f"ok   ESPHome: a successful final TTS fetch keeps the follow-up (intent first: {intent_first})")
+
+
+async def rejected_assist_url(port):
+    with echo("-W", "0", port=port) as (proc, play, log):
+        async with esphome_voice(port=port) as (ha, starts, audio):
+            for bad in ("x" * 9000, "x\0tail"):
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                url = {"url": "http://127.0.0.1/" + bad}
+                send = ha.send_voice_assistant_event
+                send(Ev.VOICE_ASSISTANT_RUN_START, url)
+                send(Ev.VOICE_ASSISTANT_STT_END, {"text": "ask me"})
+                send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+                send(Ev.VOICE_ASSISTANT_TTS_END, url)
+                send(Ev.VOICE_ASSISTANT_RUN_END, None)
+                await sync(ha)
+                audio.clear()
+                await asyncio.sleep(.2)
+                assert starts.empty() and not audio and not os.path.exists(play)
+    print("ok   ESPHome: a refused reply address never opens a silent follow-up")
+
+
+async def retry_during_playback_flush(port):
+    release = threading.Event()
+
+    class Truncated(Handler):
+        def do_GET(self):
+            if self.path == "/final.wav": return super().do_GET()
+            wav = wav_bytes(48000, 1)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(wav)))
+            self.end_headers()
+            self.wfile.write(wav[:24044])
+            release.wait(timeout=5)
+
+    with echo("-W", "0", port=port) as (proc, play, log), media_server(Truncated) as base, held_speaker(play) as (fd, full):
+        async with esphome_voice(port=port) as (ha, starts, _):
+            finished = []
+            ha._get_connection().add_message_callback(lambda m: finished.append(m.success), (VoiceAssistantAnnounceFinished,))
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            send = ha.send_voice_assistant_event
+            send(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/stream.wav"})
+            send(Ev.VOICE_ASSISTANT_STT_END, {"text": "ask me"})
+            send(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            assert await until(full)
+            release.set()
+            assert await until(lambda: logged(log, "waiting for TTS_END", secs=0))
+            send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            send(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/final.wav"})
+            send(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await sync(ha)
+            assert not finished and starts.empty()
+            played = bytearray()
+
+            def drained():
+                drain_speaker(fd, played)
+                return finished == [False, True]
+
+            assert await until(drained)
+            assert 48000 < len(played) < 72000 and await asyncio.wait_for(starts.get(), 3) == 1
+    print("ok   ESPHome: a final reply arriving during the failed stream's flush plays and opens its follow-up")
 
 
 async def remote_failed_early_tts(end_before_failure=False):
@@ -5447,14 +5553,6 @@ async def main():
         await esphome_cancels_before_replacement(method)
     await dual_refusal_while_yielded()
     await dual_esphome_button_startup_error()
-    await stopped("stop")
-    await stopped("button")
-    await stopped("button", remote=True)
-    await ahead(ended=False)
-    await ahead(ended=True)
-    await earlier()
-    await restarted(press=False)
-    await restarted(press=True)
     esphome_ignored()
     misconfigured_listener()
     await wyoming_allow_range("127.0.0.0/30", ("127.0.0.1", "127.0.0.2"))
@@ -5462,15 +5560,30 @@ async def main():
     for spec in ("0.0.0.0/0", "0.0.0.0/0.0.0.0"):
         await wyoming_allow_range(spec, ("127.0.0.5",), unrestricted=True)
     await consecutive_replies()
+    async def standalone_cuts():
+        await stopped("stop")
+        await stopped("button")
+        await stopped("button", remote=True)
+        await stopped("button after detection", remote=True)
+        await ahead(ended=False)
+        await ahead(ended=True)
+        await earlier()
+        await restarted(press=False)
+        await restarted(press=True)
+
     async def secondary_wake_cases():    # Only one secondary listener can use the fixed Wyoming port at a time.
         await esphome_thinking_timeout(secondary=True, port=PORT + 4, failed_reply=True)
         await verified_wake_after_handoff(port=PORT + 53)
         await duplex_identify_after_auto_wake(port=PORT + 54)
         await mixed_wake_recovers_from_failed_mww(port=PORT + 64)
 
-    await asyncio.gather(long_wyoming_reply(), secondary_wake_cases(),
+    await asyncio.gather(long_wyoming_reply(), secondary_wake_cases(), standalone_cuts(),
                          esphome_barge_in_drains_playing_turn(button=True, port=PORT + 36),
                          esphome_barge_in_drains_playing_turn(button=False, port=PORT + 37),
+                         rejected_assist_url(PORT + 78),
+                         retry_during_playback_flush(PORT + 79),
+                         successful_final_tts(PORT + 76, intent_first=True),
+                         successful_final_tts(PORT + 77, intent_first=False),
                          esphome_deferred_announcement_follow_up("HTTP 404", port=PORT + 38),
                          esphome_deferred_announcement_follow_up("intent-failed", port=PORT + 39),
                          esphome_deferred_announcement_follow_up("stt-no-text-recognized", port=PORT + 40),
