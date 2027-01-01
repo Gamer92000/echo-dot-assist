@@ -25,6 +25,7 @@
 - [Music and volume](Music-and-volume.md)
 - [Music from a phone](Music-from-a-phone.md)
 - [Bluetooth speaker](Bluetooth-speaker.md)
+- [Echo Wall Clock](Echo-Wall-Clock.md)
 - [Drop In](Drop-In.md)
 - [Phone calls](Phone-calls.md)
 
