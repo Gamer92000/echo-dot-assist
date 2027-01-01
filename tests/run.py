@@ -71,6 +71,7 @@ TESTS = [
     ("wake-clips", [PY, "tests/fake_web_wakeclips.py"]),
     ("improv", [PY, "tests/fake_improv.py"]),
     ("bt-proxy", [PY, "tests/fake_ha_bt_proxy.py"]),
+    ("wall-clock", [PY, "tests/fake_wall_clock.py"]),
     ("dropin", [PY, "tests/fake_ha_dropin.py"]),
     ("hfp", [PY, "tests/fake_hfp.py"]),
     ("bt-reconnect", [PY, "tests/fake_bt_reconnect.py"]),

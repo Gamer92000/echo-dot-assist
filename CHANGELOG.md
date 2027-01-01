@@ -2,6 +2,20 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-01 — The Echo Wall Clock
+
+- **The Echo Wall Clock works with the Echo again.** Amazon's battery clock with 60 lights around its face, paired to
+  an Echo, shows the Echo's time and its timers, as it did with Alexa. Switch on **Music & Bluetooth › Echo Wall
+  Clock** on the settings page, press **Pair a clock** and hold the button on the back of the clock until its light
+  pulses orange: the Echo pairs with it within a minute and keeps it connected. Home Assistant is not needed for that.
+- The hands follow Home Assistant's time zone (set again every half hour and when the zone changes). Each timer lights
+  up minute by minute, the last minute by the second, goes dark while paused, and the ring pulses when it rings. In
+  Home Assistant, "Wall clock" shows what the card shows and "Wall clock search" starts a search.
+- A clock has one Echo: pairing it here takes it from the Echo it had. The Echo talks to it as an Echo Show with Alexa
+  did, down to the low-power link that keeps its batteries going for months. A red blinking light on the clock is a
+  low battery: then it ignores the Echo, so change them first. Tried on an Echo 2 since November. More:
+  [Echo Wall Clock](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Wall-Clock).
+
 ## 2026-12-31 — A pause after the wake word no longer ends the request
 
 - **"Wake word in the request": you can pause after the wake word** (issue #349). Home Assistant took the wake word for the

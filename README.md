@@ -63,6 +63,7 @@ with a clock (36EBT3) is another model, and not supported. Every other Echo, and
 | Bluetooth speaker for your phone        | SBC                            | SBC, AAC, aptX, aptX HD                               |
 | Plays on a Bluetooth speaker            | ✅                             | ✅                                                    |
 | Bluetooth proxy for Home Assistant      | –                              | ✅                                                    |
+| Echo Wall Clock: time and timers        | ✅                             | ✅ [paired with the Echo](https://github.com/Gamer92000/echo-dot-assist/wiki/Echo-Wall-Clock) |
 | Do not disturb, equalizer, ring brightness | Alexa app                   | [entities in Home Assistant](https://github.com/Gamer92000/echo-dot-assist/wiki/In-Home-Assistant) |
 | Buttons and light ring in automations   | –                              | [an event and a light in Home Assistant](https://github.com/Gamer92000/echo-dot-assist/wiki/Buttons) |
 | Light ring animations of your own       | –                              | [drawn on the settings page](https://github.com/Gamer92000/echo-dot-assist/wiki/Light-ring-designs), for each of the Echo's |
