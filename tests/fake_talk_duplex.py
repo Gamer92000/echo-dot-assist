@@ -3813,6 +3813,77 @@ async def successful_final_tts(port, *, intent_first):
     print(f"ok   ESPHome: a successful final TTS fetch keeps the follow-up (intent first: {intent_first})")
 
 
+async def early_tts_order(port, case):
+    """Control the early HTTP result independently of TTS_END, RUN_END and the player's STOP."""
+    requested, release = threading.Event(), threading.Event()
+    calls, finished = [], []
+
+    class Render(Handler):
+        def do_GET(self):
+            calls.append(self.path)
+            if self.path == "/early.wav":
+                requested.set()
+                if not release.wait(5): return
+                if case != "early success":
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            super().do_GET()
+
+    with echo("-W", "0", port=port) as (proc, play, log), media_server(Render) as base:
+        async with esphome_voice(port=port) as (ha, starts, _):
+            ha._get_connection().add_message_callback(lambda m: finished.append(m.success), (VoiceAssistantAnnounceFinished,))
+            stop = case.startswith("stop")
+            if stop:
+                player = next(e for e in (await ha.list_entities_services())[0] if isinstance(e, MediaPlayerInfo))
+            proc.send_signal(signal.SIGUSR2)
+            assert await asyncio.wait_for(starts.get(), 3) == 1
+            send = ha.send_voice_assistant_event
+            send(Ev.VOICE_ASSISTANT_RUN_START, {"url": base + "/early.wav"})
+            send(Ev.VOICE_ASSISTANT_STT_END, {"text": "ask me"})
+            send(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+            assert await until(requested.is_set)
+            if stop:
+                release.set()
+                assert await until(lambda: finished == [False])
+                if case == "stop before intent":
+                    ha.media_player_command(player.key, command=MediaPlayerCommand.STOP)
+                    await sync(ha)
+            send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
+            if case == "stop after intent":
+                ha.media_player_command(player.key, command=MediaPlayerCommand.STOP)
+                await sync(ha)
+            send(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/final.wav"})
+            if case == "404 before run end":
+                await sync(ha)
+                release.set()
+                assert await until(lambda: finished and not finished[0])
+            send(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await sync(ha)
+            release.set()
+            if stop:
+                assert await until(lambda: logged(log, "thinking -> idle", secs=0))
+                await sync(ha)
+                assert finished == [False] and starts.empty() and not os.path.exists(play)
+                assert calls == ["/early.wav"]
+                # STOP belongs to that turn. A new request can still play the same final URL.
+                proc.send_signal(signal.SIGUSR2)
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+                send(Ev.VOICE_ASSISTANT_RUN_START, None)
+                send(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/final.wav"})
+                send(Ev.VOICE_ASSISTANT_RUN_END, None)
+                assert await until(lambda: finished == [False, True])
+            else:
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+            await sync(ha)
+            early = case == "early success"
+            assert calls == (["/early.wav"] if early else ["/early.wav", "/final.wav"]), calls
+            assert finished == ([True] if early else [False, True]), finished
+            assert starts.empty() and os.path.getsize(play) == 48000
+    print(f"ok   ESPHome: early TTS and final URL ({case})")
+
+
 async def rejected_assist_url(port):
     with echo("-W", "0", port=port) as (proc, play, log):
         async with esphome_voice(port=port) as (ha, starts, audio):
@@ -3833,7 +3904,7 @@ async def rejected_assist_url(port):
     print("ok   ESPHome: a refused reply address never opens a silent follow-up")
 
 
-async def retry_during_playback_flush(port, interrupt=None):
+async def retry_during_playback_flush(port, interrupt=None, *, final_first=False):
     release, fetched = threading.Event(), threading.Event()
 
     class Truncated(Handler):
@@ -3859,8 +3930,9 @@ async def retry_during_playback_flush(port, interrupt=None):
             send(Ev.VOICE_ASSISTANT_STT_END, {"text": "ask me"})
             send(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
             assert await until(full)
-            release.set()
-            assert await until(lambda: logged(log, "waiting for TTS_END", secs=0))
+            if not final_first:
+                release.set()
+                assert await until(lambda: logged(log, "waiting for TTS_END", secs=0))
             if interrupt == "early stop":
                 proc.send_signal(signal.SIGHUP)
                 assert await until(lambda: logged(log, "stop: reply cut", secs=0))
@@ -3869,6 +3941,9 @@ async def retry_during_playback_flush(port, interrupt=None):
             send(Ev.VOICE_ASSISTANT_RUN_END, None)
             await sync(ha)
             assert not finished and starts.empty()
+            if final_first:
+                release.set()
+                assert await until(lambda: logged(log, "retrying the final reply", secs=0))
             if interrupt in ("late stop", "button"):
                 proc.send_signal(signal.SIGUSR2 if interrupt == "button" else signal.SIGHUP)
                 assert await until(lambda: finished == [False])  # the queued attempt is cancelled before playback drains
@@ -3889,7 +3964,7 @@ async def retry_during_playback_flush(port, interrupt=None):
                 assert await until(lambda: logged(log, "speaking -> idle", secs=0))
                 await sync(ha)
             assert starts.empty()
-    print(f"ok   ESPHome: retry during a failed stream's flush ({interrupt or 'play and follow up'})")
+    print(f"ok   ESPHome: retry during a failed stream's flush ({interrupt or 'play and follow up'}, final first: {final_first})")
 
 
 async def remote_failed_early_tts(end_before_failure=False):
@@ -5887,6 +5962,12 @@ async def main():
                          esphome_barge_in_drains_playing_turn(button=False, port=PORT + 37),
                          rejected_assist_url(PORT + 78),
                          retry_during_playback_flush(PORT + 79),
+                         retry_during_playback_flush(PORT + 89, final_first=True),
+                         early_tts_order(PORT + 90, "404 before run end"),
+                         early_tts_order(PORT + 91, "404 after run end"),
+                         early_tts_order(PORT + 92, "early success"),
+                         early_tts_order(PORT + 93, "stop before intent"),
+                         early_tts_order(PORT + 94, "stop after intent"),
                          retry_during_playback_flush(PORT + 81, "early stop"),
                          retry_during_playback_flush(PORT + 82, "late stop"),
                          retry_during_playback_flush(PORT + 83, "button"),

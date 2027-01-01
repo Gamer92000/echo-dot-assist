@@ -1548,7 +1548,12 @@ static void on_light(const unsigned char *p, const unsigned char *end)      /* l
 /* ---------------------------------------------------------------- media over http (announcements, play_media) */
 
 struct media_job {
-    char url[2][HTTP_URL_MAX]; int announce, start_conversation, media;     /* media: play_media, at the main volume */
+    char url[HTTP_URL_MAX];
+    union {
+        char chime[HTTP_URL_MAX];       /* independent announcement only */
+        char fallback[HTTP_URL_MAX];    /* Assist only, lock held: TTS_END arrived during the early fetch */
+    };
+    int announce, start_conversation, media;     /* media: play_media, at the main volume */
     unsigned reply_gen;                /* zero for media outside an Assist turn */
     unsigned start_gen;                /* the Assist generation when independent media was requested */
     unsigned va_gen;                   /* subscription that may receive this announcement's follow-up */
@@ -1646,6 +1651,12 @@ static void fetch_failed(unsigned gen)
         return;
     }
     reply_failed(gen);
+}
+
+static void queue_reply(const char *url, unsigned gen, int fd)
+{
+    pending_reply.active = 1; pending_reply.resp_fd = fd; pending_reply.gen = gen;
+    snprintf(pending_reply.url, sizeof pending_reply.url, "%s", url);
 }
 
 static void drop_pending_reply(void)
@@ -2253,11 +2264,12 @@ static int play_url(struct media_job *job, int fd, long long content_len)
 static void *media_thread(void *arg)
 {
     struct media_job *job = arg; int ok = 0;
-    for (int i = 0; i < 2; i++) {
+    for (int i = job->reply_gen ? 1 : 0; i < 2; i++) {
+        const char *url = i ? job->url : job->chime;
         pthread_mutex_lock(&core_lock); int gone = job->aborted; pthread_mutex_unlock(&core_lock);
-        if (!job->url[i][0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
+        if (!url[0] || gone || core_tts_flushing()) continue;      /* gone: not the message after its chime either */
         struct https_stream *stream; long long content_len;
-        int fd = http_get(job, job->url[i], &stream, &content_len);
+        int fd = http_get(job, url, &stream, &content_len);
         if (fd < 0) continue;
         int rc = job_gone(job) ? -1 : play_url(job, fd, content_len);
         if (media_job_close_io(job, fd, stream) < 0) rc = -1;
@@ -2273,9 +2285,14 @@ static void *media_thread(void *arg)
     if (media_cur == job) media_cur = NULL;
     if (core_tts_flushing()) ok = 0;
     if (!ok) {
-        fetch_failed(job->reply_gen);
-        /* The final fetch may arrive before this attempt's Q_STOP. */
-        if (began && job->reply_gen == turn_gen && tts_expected == TTS_RETRY) reply_retiring = 1;
+        /* RUN_END can precede this result. The fallback belongs to the fetch, even
+         * if a passive wake run has already replaced the Assist run's URL. */
+        if (job->reply_gen == turn_gen && job->fallback[0] && tts_failed_gen != turn_gen &&
+            !core_tts_flushing() && !pending_reply.active) {
+            LOGT(LOG_REQUESTS, "media: early reply failed, retrying the final reply\n");
+            queue_reply(job->fallback, job->reply_gen, job->announce_fd);
+        } else fetch_failed(job->reply_gen);
+        if (began && esphome_reply_retrying()) reply_retiring = 1;
     }
     if (job->announce) {
         announce_ok = ok;
@@ -2285,8 +2302,11 @@ static void *media_thread(void *arg)
         }
         if (!began) finish_announcement(0);
     }
-    if (!began) media_finish_unplayed();
-    else {
+    if (!began) {
+        media_finish_unplayed();
+        /* With no audio there is no Q_STOP to launch the queued final fetch. */
+        esphome_played_ready();
+    } else {
         if (!ok) core_tts_flush();
         core_tts_end();                 /* played() below finishes the job once the audio is out */
     }
@@ -2300,8 +2320,7 @@ static void *media_thread(void *arg)
 static void media_start(const char *url0, const char *url1, int announce, int start_conversation, unsigned reply_gen, int media, int resp_fd)
 {
     if (reply_gen && core_voice_is(&proto_esphome) && atomic_load(&media_busy) && reply_retiring && !pending_reply.active) {
-        pending_reply.active = 1; pending_reply.resp_fd = resp_fd; pending_reply.gen = reply_gen;
-        snprintf(pending_reply.url, sizeof pending_reply.url, "%s", url1);
+        queue_reply(url1, reply_gen, resp_fd);
         return;
     }
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
@@ -2320,7 +2339,8 @@ static void media_start(const char *url0, const char *url1, int announce, int st
     }
     job->start_gen = turn_gen;
     if (!reply_gen && core_state() == LISTENING) { esphome_cancel_turn_follow_up(); core_pipeline_finish(); }
-    snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
+    if (!reply_gen) snprintf(job->chime, sizeof job->chime, "%s", url0);
+    snprintf(job->url, sizeof job->url, "%s", url1);
     job->announce = announce; job->media = media; job->fd = -1;
     job->start_conversation = start_conversation && !core_muted() && va_fd >= 0;
     job->va_gen = job->start_conversation ? va_sub_gen : 0;
@@ -3077,9 +3097,17 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_INTENT_PROGRESS:
     case EV_TTS_END:
         if (type == EV_INTENT_PROGRESS && !stream_now) break;
-        if (tts_expected == TTS_STREAM || tts_expected == TTS_FINAL) {
-            /* The stream already owns the reply. A later URL cannot invalidate it or play it twice. */
-            if (type == EV_TTS_END) tts_expected = TTS_FINAL;
+        if (tts_expected == TTS_FINAL) break;
+        if (tts_expected == TTS_STREAM) {
+            if (type != EV_TTS_END) break;
+            tts_expected = TTS_FINAL;
+            if (tts_url_refused || !tts_url[0] || tts_failed_gen == turn_gen) break;
+            /* An early fetch still in progress gets one fallback on failure. If it
+             * hasn't started, use the final URL directly. A completed stream wins. */
+            if (media_cur && media_cur->reply_gen == turn_gen)
+                snprintf(media_cur->fallback, sizeof media_cur->fallback, "%s", tts_url);
+            else if (pending_reply.active && pending_reply.gen == turn_gen)
+                queue_reply(tts_url, turn_gen, reply_fd);
             break;
         }
         if (tts_expected == TTS_RETRY && (type != EV_TTS_END || tts_failed_gen == turn_gen)) break;
@@ -3238,7 +3266,11 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
      * has not begun (the fetch still waits on Home Assistant rendering the TTS) queues none when it then fails or is MP3
      * (play_mp3 does not start under a flush): the flush stayed set and dropped every reply, announcement and media
      * after it until hassmic restarted.  Such a job is let go of instead */
-    if (has_cmd && cmd == MP_CMD_STOP) drop_pending_reply();
+    if (has_cmd && cmd == MP_CMD_STOP) {
+        drop_pending_reply();
+        /* A failed early fetch can be idle while this turn waits for TTS_END. */
+        if (!media_playing && turn_open && tts_expected == TTS_RETRY) reply_failed(turn_gen);
+    }
     if (has_cmd && cmd == MP_CMD_STOP && media_playing) {
         if (media_cur && !media_cur->began) media_stop_early();
         else {
