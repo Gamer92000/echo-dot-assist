@@ -266,8 +266,8 @@ static struct pending_reply {
     char url[HTTP_URL_MAX];
     unsigned gen;
 } pending_reply;                       /* lock held: the next reply may wait for that Q_STOP */
-static int playback_busy(void) { return atomic_load(&media_busy) || pending_reply.active; }
-static int voice_busy(void) { return turn_open || playback_busy(); }
+int esphome_media_busy(void) { return atomic_load(&media_busy) || pending_reply.active; }
+static int voice_busy(void) { return turn_open || esphome_media_busy(); }
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1694,7 +1694,7 @@ static void media_finish_unplayed(void)
 }
 
 /* A new speech request supersedes independent media that has yet to reach the speaker. */
-static void abort_unbegun_media(void)
+void esphome_abort_unbegun_media(void)
 {
     struct media_job *job = media_cur;
     if (!job || job->began || job->reply_gen) return;
@@ -1724,7 +1724,10 @@ static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1
     pthread_mutex_lock(&core_lock);
     int current = job->reply_gen ? job->reply_gen == turn_gen :
                   job->start_gen == turn_gen && core_state() != LISTENING;
-    int ok = !job->aborted && core_voice_is(&proto_esphome) && current && core_tts_begin(rate, ch, job->media) == 0;
+    /* The reservation also covers the message after a chime. A new Wyoming request
+     * cancels an unstarted download under this same lock. */
+    int owner = core_voice_is(&proto_esphome) || (!job->reply_gen && (job->began || core_wyoming_idle()));
+    int ok = !job->aborted && owner && current && core_tts_begin(rate, ch, job->media) == 0;
     if (ok) job->began = 1;
     pthread_mutex_unlock(&core_lock);
     return ok ? 0 : -1;
@@ -2307,7 +2310,9 @@ static void media_start(const char *url0, const char *url1, int announce, int st
         if (announce) send_announce_finished(resp_fd, 0);
         return;
     }
-    if (!core_voice_is(&proto_esphome) || atomic_exchange(&media_busy, 1)) {
+    /* Independent playback can borrow the speaker, never the microphone. */
+    int allowed = core_voice_is(&proto_esphome) || (!reply_gen && !start_conversation && core_wyoming_idle());
+    if (!allowed || atomic_exchange(&media_busy, 1)) {
         log_private("media: busy, dropped %s", url1);
         fetch_failed(reply_gen);
         if (announce) send_announce_finished(resp_fd, 0);
@@ -2782,7 +2787,7 @@ void esphome_tick(void)
 {
     if (va_fd < 0 || !core_voice_is(&proto_esphome)) return;
     /* A speech request waiting on the old run still has its deadline, even before encoding the start. */
-    if (playback_busy() && (!start_queued || !stt_run)) return;
+    if (esphome_media_busy() && (!start_queued || !stt_run)) return;
     if (start_queued) {
         const char *why = overdue_voice_request();
         if (why) reset_va_link(why, stt_run);
@@ -2801,7 +2806,7 @@ static void prepare_run(int speech)
     start_queued_end = 0;
     tts_expected = TTS_NONE; tts_url[0] = 0; tts_url_refused = 0;
     stt_run = speech;
-    if (speech) { abort_unbegun_media(); next_turn_gen(); }
+    if (speech) { esphome_abort_unbegun_media(); next_turn_gen(); }
 }
 
 /* A delayed start carries the wake word's original name, id and audio length through the same queue. */
@@ -2810,7 +2815,7 @@ static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
     if (va_fd < 0) return;
     int speech = id || core_local_wake || core_follow_up();
     const char *why = overdue_voice_request();
-    if (why && (speech || !playback_busy())) {
+    if (why && (speech || !esphome_media_busy())) {
         reset_va_link(why, core_voice_is(&proto_esphome) && speech);
         return;
     }
@@ -3055,7 +3060,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
             if (!stt_run && !turn_open && run_active) abort_run(0);
             break;
         }
-        abort_unbegun_media(); next_turn_gen(); turn_open = 1;
+        esphome_abort_unbegun_media(); next_turn_gen(); turn_open = 1;
         break;
     case EV_STT_START:  if (core_streaming()) core_set_state(LISTENING); break;
     case EV_VAD_END:    core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;

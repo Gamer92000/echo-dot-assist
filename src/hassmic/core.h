@@ -97,6 +97,8 @@ void wyoming_cut_reply(void);                   /* lock held: remote wake cuts t
 void wyoming_clear_cut(void);                   /* lock held: forget the cut when its request ends */
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
 int wyoming_cutting(void);                      /* lock held: cut clips still await their stops */
+int esphome_media_busy(void);                  /* lock held: the speaker is reserved through playback completion */
+void esphome_abort_unbegun_media(void);          /* lock held: a new request supersedes a pending download */
 void esphome_voice_yield(void);                 /* lock held: ESPHome gives voice to the secondary Wyoming listener */
 int esphome_discard_queued(void);                /* lock held: discard an unsent run and its buffered audio */
 void esphome_clear_start_conversation(void);      /* lock held: a pending announcement must not reopen the mic */
@@ -133,6 +135,7 @@ void core_link(int connected, int ready);       /* client connection / server wa
 void core_link_pause(void);                     /* standalone Wyoming's HA mute switch pauses capture and lets playback finish */
 int core_voice_is(const struct proto *owner);
 int core_voice_ready(const struct proto *owner);
+int core_wyoming_idle(void);                    /* lock held: ESPHome may use the speaker between Wyoming turns */
 void core_wyoming_link(int ready);              /* second listener only */
 void core_mic_off(void);                        /* server has heard enough */
 int  core_ha_linked(void);                     /* lock held: a client (Home Assistant) is connected */

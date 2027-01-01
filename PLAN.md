@@ -5594,8 +5594,9 @@ Run in this order. Each step says what it proves.
 - [~] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <ip[/mask]>` keeps ESPHome as the management protocol and
       serves Wyoming on 16700 to a single IPv4 host, a CIDR/netmask range, or any IPv4 client with `0.0.0.0/0`.
       After `run-satellite`, voice moves between turns, with the usual wake word and action button.
-      A pending ESPHome announcement or follow-up still has the speaker. Only
-      the voice owner can drive a pipeline and its playback. With `-D`, the microphone stays on through a Wyoming
+      A pending ESPHome announcement or follow-up still has the speaker. Between Wyoming turns, ESPHome
+      announcements and direct URLs can play without moving the microphone. Remote wake counts as capture.
+      Only the voice owner can start a conversation. With `-D`, the microphone stays on through a Wyoming
       reply and the gain holds while the speaker plays. Pause, link loss or a failed turn discards its reply before
       another turn or owner can use the speaker. The ESPHome link still manages mute while Wyoming owns voice.
       A local cut ends duplex replies as in standalone Wyoming (#452), including a clip that starts while

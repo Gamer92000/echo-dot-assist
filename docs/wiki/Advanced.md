@@ -187,9 +187,16 @@ any old audio before starting a new stream, since Wyoming has no clip ID on thes
 
 With `-Y`, ESPHome clients subscribed only to states still receive the **Mute** switch state and **Button**
 events during Wyoming playback. The Echo handles the press itself. Clients should avoid triggering a
-second interruption from the Button event. The Echo declines announcements
-and direct URL playback through the ESPHome media player while Wyoming owns voice. The Wyoming client can send
-`pause-satellite` or close the connection to return the voice and playback path to ESPHome.
+second interruption from the Button event.
+
+**Home Assistant announcements and media** can play between Wyoming turns. With `-y local`, the Echo
+accepts announcements and direct media URLs over ESPHome while it waits for the wake word. The wake word
+or action button interrupts playback and starts a Wyoming request. If both clients send audio at once,
+the first keeps the speaker and the Echo declines the overlapping playback.
+
+The Echo declines ESPHome playback during Wyoming capture, processing or playback. Remote wake counts
+as active capture. To play an announcement during remote wake or start an Assist conversation after
+an announcement, have the Wyoming client send `pause-satellite` or disconnect first.
 
 Wyoming carries audio in plaintext and has no authentication. Any reachable host with a matching IPv4 source
 address can connect on TCP 16700 and take voice until it pauses or disconnects. A wider range gives more hosts

@@ -2730,7 +2730,7 @@ async def esphome_wake_during_wav_header(secondary, port):
 
 
 async def dual_esphome_media():
-    with echo("-Y", "127.0.0.1") as (proc, play, log), media_server() as base:
+    with echo("-Y", "127.0.0.1", "-D", "-y", "local") as (proc, play, log), media_server() as base:
         async with esphome_voice() as (ha, starts, _):
             entities, _ = await ha.list_entities_services()
             media = next(e for e in entities if isinstance(e, MediaPlayerInfo))
@@ -2763,12 +2763,38 @@ async def dual_esphome_media():
                 await sync(ha)
                 assert logged(log, "voice: wyoming"), "Wyoming did not take voice after the last follow-up"
 
+                announce = ha.send_voice_assistant_announcement_await_response
                 before = os.path.getsize(play)
-                result = await ha.send_voice_assistant_announcement_await_response(base + "/blocked.wav", 5, "blocked")
-                assert not result.success, "ESPHome accepted an announcement while Wyoming owned voice"
+                assert not (await announce(base + "/question.wav", 2, start_conversation=True)).success
+                assert (await announce(base + "/notice.wav", 2)).success
+                assert os.path.getsize(play) == before + 48000
+                states = []
+                ha.subscribe_states(lambda state: states.append(state.state) if isinstance(state, MediaPlayerEntityState) else None)
+                ha.media_player_command(media.key, media_url=base + "/music.wav")
+                assert await until(lambda: MediaPlayerState.PLAYING in states and states[-1] == MediaPlayerState.IDLE)
+                assert os.path.getsize(play) == before + 96000
+                assert starts.empty()
+                await client.write_event(Event("ping"))
+                assert (await asyncio.wait_for(client.read_event(), 2)).type == "pong", "unexpected Wyoming playback or capture"
+
+                proc.send_signal(signal.SIGUSR2)
+                await expect_button_run(client, 0, False)
+                before = os.path.getsize(play)
+                result = await announce(base + "/blocked.wav", 2)
+                assert not result.success, "ESPHome interrupted Wyoming capture"
+                await client.write_event(Event("transcript", {"text": "test"}))
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
+                assert not (await announce(base + "/thinking.wav", 2)).success
+                await reply(client)
+                await client.write_event(Event("ping"))
+                await receive(client, "pong")
                 ha.media_player_command(media.key, media_url=base + "/blocked-player.wav")
                 await sync(ha)
-                assert logged(log, "media: busy, dropped " + base + "/blocked-player.wav")
+                assert await until(lambda: logged(log, "media: busy, dropped " + base + "/blocked-player.wav", secs=0))
+                await client.write_event(AudioStop().event())
+                await receive(client, "played", reject="error")
+                before += 2 * (RATE // 5)
                 assert os.path.getsize(play) == before
 
                 await client.write_event(PauseSatellite().event())
@@ -2776,11 +2802,56 @@ async def dual_esphome_media():
                 await receive(client, "pong")
                 result = await ha.send_voice_assistant_announcement_await_response(base + "/resumed.wav", 5, "resumed")
                 assert result.success and os.path.getsize(play) > before, "announcements did not return after pause"
-    print("ok   -Y: handover waits for RAM-only announcements and follow-ups, then rejects ESPHome speaker requests")
+    print("ok   -Y: handover waits for Assist, then ESPHome can play announcements and media between Wyoming turns")
+
+
+async def idle_wyoming_media_interruptions():
+    with echo("-Y", "127.0.0.1", "-D", "-w", "remote", "-y", "local") as (proc, play, log), gated_reply_headers() as gate:
+        base, requested, release, _ = gate
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            async with esphome_voice() as (ha, starts, audio):
+                announce = ha.send_voice_assistant_announcement_await_response
+                pending = asyncio.create_task(announce(base + "/gated.wav", 4))
+                assert await until(requested.is_set)
+                proc.send_signal(signal.SIGUSR1)
+                assert (await receive(client, "run-pipeline")).data["wake_word_name"] == "Alexa"
+                await receive(client, "audio-chunk")
+                assert not (await pending).success
+                release.set()
+                await reply(client)
+                await client.write_event(AudioStop().event())
+                await receive(client, "played", reject="error")
+                assert os.path.getsize(play) == 2 * (RATE // 5)
+
+                # A cut belongs to ESPHome. A crossing Wyoming clip cannot share its queue or get a stray played.
+                playing = asyncio.create_task(announce(base + "/cut.wav?s=3", 5))
+                assert await until(lambda: os.path.getsize(play) > 2 * (RATE // 5))
+                await reply(client)
+                await receive(client, "error", reject="played")
+                await client.write_event(AudioStop().event())
+                proc.send_signal(signal.SIGUSR2)
+                assert not (await playing).success
+                await expect_button_run(client, 0, False)
+                assert starts.empty() and not audio
+                await reply(client)
+                await client.write_event(AudioStop().event())
+                await receive(client, "played", reject="error")
+
+                before = os.path.getsize(play)
+                playing = asyncio.create_task(announce(base + "/finish.wav", 3, preannounce_media_id=base + "/chime.wav"))
+                assert await until(lambda: os.path.getsize(play) > before)
+                await client.write_event(PauseSatellite().event())
+                assert (await playing).success and os.path.getsize(play) == before + 96000
+                assert await asyncio.wait_for(starts.get(), 2) == 3, "ESPHome remote wake did not resume"
+                assert await until(lambda: len(audio) > 0)
+    print("ok   -Y: local Wyoming interrupts ESPHome downloads and playback, pause restores Assist after playback")
 
 
 async def esphome_announcement_routing():
-    with echo("-Y", "127.0.0.1") as (_, play, log), media_server() as base:
+    with echo("-Y", "127.0.0.1", "-y", "remote") as (_, play, log), media_server() as base:
         async with esphome_voice() as (ha, _, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
             dashboard = APIClient("127.0.0.1", PORT, None)
             await dashboard.connect(login=True)
@@ -2788,11 +2859,10 @@ async def esphome_announcement_routing():
             remove_callback = ha._get_connection().add_message_callback(ha_finishes.append, (VoiceAssistantAnnounceFinished,))
             try:
                 await client.write_event(RunSatellite().event())
-                await client.write_event(Event("ping"))
-                await receive(client, "pong")
-                assert logged(log, "voice: wyoming", secs=0)
+                assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
                 result = await dashboard.send_voice_assistant_announcement_await_response(base + "/blocked.wav", 2)
-                assert not result.success, "Wyoming let the dashboard use the speaker"
+                assert not result.success, "the dashboard interrupted remote wake capture"
                 await sync(ha)
                 assert not ha_finishes, "the Wyoming rejection went to the voice subscriber"
 
@@ -5814,6 +5884,7 @@ async def main():
     await pause_queued_audio(consecutive=True)
     await listener_retry()
     await dual_esphome_media()
+    await idle_wyoming_media_interruptions()
     await esphome_announcement_routing()
     await esphome_unsubscribe_preserves_announcement()
     await esphome_announcement_follow_up_lifetime(disconnect=True)

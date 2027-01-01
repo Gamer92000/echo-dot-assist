@@ -1254,6 +1254,19 @@ static void req_end(void)
 int core_voice_is(const struct proto *owner) { return voice == owner; }
 int core_voice_ready(const struct proto *owner) { return core_voice_is(owner) && satellite_running; }
 static int voice_linked(void) { return voice == proto ? connected : satellite_running; }
+/* ESPHome can reserve the speaker between Wyoming turns without changing the wake
+ * engine or the microphone destination. The reservation lasts through Q_STOP. */
+static const struct proto *playback_owner(void)
+{
+    return proto == &proto_esphome && esphome_media_busy() ? proto : voice;
+}
+
+int core_wyoming_idle(void)
+{
+    return core_voice_ready(&proto_wyoming) && state == IDLE && !core_streaming() &&
+           !local_wake_pending() && !barge_in && !wyoming_reply_active() && !wyoming_discarding();
+}
+
 static int voice_duplex(void) { return voice == &proto_wyoming && duplex; }
 /* A remote wake can put the next request in LISTENING or THINKING while the reply still plays. */
 static int duplex_playing(void) { return voice_duplex() && wyoming_reply_active(); }
@@ -1358,6 +1371,7 @@ static void pipeline_start(const struct wake_detection *wake, int source)
     if (core_muted()) { wake_auto_next = 0; fprintf(stderr, "muted: no run starts\n"); return; }
     int told = wake && voice->start_wake && voice->wake_audio_wanted && voice->wake_audio_wanted();
     if (!prepare_capture(wake, source, told)) return;
+    if (voice != proto) esphome_abort_unbegun_media();
     duplex_paused = 0;
     run_over = 0; wake_wait = 0; run_began = mono_ms();
     atomic_store(&retry_at, 0);                 /* a run asked for by another way (the button, unmute, the link): the wait is over */
@@ -1427,7 +1441,8 @@ void core_wake_clip_outcome(const char *event) { wakeclip_outcome(run_end, event
 static void cut_reply(void)        /* lock held */
 {
     core_tts_flush();
-    if (voice->reply_cut) voice->reply_cut();
+    const struct proto *owner = playback_owner();
+    if (owner->reply_cut) owner->reply_cut();
 }
 
 /* lock held.  Home Assistant heard the wake word in the stream (-w remote, wake word engine "homeassistant"): what the
@@ -1483,8 +1498,9 @@ int core_remote_wake(void)
 #define WAKE_FAILS_MAX 3
 static void wake_listen(void)
 {
-    if (voice_local_wake() || !run_over || state != SPEAKING || atomic_load(&streaming) || atomic_load(&flush_playback) ||
-        wake_fails >= WAKE_FAILS_MAX || !satellite_running || core_muted()) return;
+    if (playback_owner() != voice || voice_local_wake() || !run_over || state != SPEAKING ||
+        atomic_load(&streaming) || atomic_load(&flush_playback) || wake_fails >= WAKE_FAILS_MAX ||
+        !satellite_running || core_muted()) return;
     pipeline_start(NULL, 0);
     wake_wait = 1;
 }
@@ -1902,7 +1918,7 @@ static void mics_off(void)
 static int remote_wake_can_resume(void)
 {
     return !voice_local_wake() && !core_muted() && !atomic_load(&streaming) &&
-           (state == IDLE || (state == SPEAKING && voice_duplex() && !atomic_load(&flush_playback)));
+           (state == IDLE || (state == SPEAKING && voice_duplex() && playback_owner() == voice && !atomic_load(&flush_playback)));
 }
 
 /* Lock held, unmuted: -w remote's stream again, as when the link comes up (core_link) or beside a reply (wake_listen).
@@ -2149,7 +2165,11 @@ void core_wyoming_link(int ready)
     satellite_running = 0;
     barge_in = 0; barge_src = 0;
     req_ending(PLUGIN_REQEND_LINK_LOST);
-    core_pipeline_finish();
+    if (esphome_media_busy()) {
+        /* Return voice immediately. The announcement will finish its own playback. */
+        choose_voice();
+        if (satellite_running && remote_wake_can_resume()) pipeline_start(NULL, 0);
+    } else core_pipeline_finish();
 }
 
 void core_expect_abort(void) { quiet_abort = 1; }
@@ -3842,7 +3862,8 @@ static void *playback_thread(void *arg)
             /* A client can send another audio-start before it sees played. Include that
              * clip in the local cut too, or it can hold the flush open indefinitely. */
             if (voice_duplex() && core_tts_flushing() && wyoming_reply_open()) wyoming_end_reply();
-            if (voice->played) voice->played(clip_ok);      /* also without a client: modules reset their state here */
+            const struct proto *owner = playback_owner();
+            if (owner->played) owner->played(clip_ok);      /* also without a client: modules reset their state here */
             clip_ok = 1;
             if (!wyoming_reply_active()) duplex_paused = 0;
             if (voice == &proto_wyoming && (wyoming_discarding() || wyoming_reply_active())) {
@@ -3854,10 +3875,10 @@ static void *playback_thread(void *arg)
                 break;
             }
             atomic_store(&flush_playback, 0);      /* under the lock: a wake word between would cut the next reply */
-            if (voice == &proto_esphome) esphome_played_ready();
+            if (owner == &proto_esphome) esphome_played_ready();
             if (atomic_exchange(&wyoming_draining, 0)) {
                 core_pipeline_finish();
-            } else if (voice == &proto_wyoming && wyoming_last_stop_cut()) {
+            } else if (owner == &proto_wyoming && wyoming_last_stop_cut()) {
                 /* The remote wake opened a request that is still in progress. */
             } else if (core_streaming() && (state == LISTENING ||
                        (state == IDLE && (!wyoming_ready || primary_voice_busy())))) {
