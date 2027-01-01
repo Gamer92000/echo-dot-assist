@@ -662,7 +662,8 @@ async def main(e):
           f"a chime's address too long: left out, the message played: {os.path.getsize(play) - before} bytes")
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav\0/b.wav", 15, "nul")
-    check(not res.success and os.path.getsize(play) == before and "media: announcement: an address with a NUL byte in it" in e.log(),
+    logged = await until(lambda: "media: announcement: an address with a NUL byte in it" in e.log(), 2)
+    check(not res.success and os.path.getsize(play) == before and logged,
           "an address with a NUL byte in it: not played")
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?longhead", 15, "long header")
