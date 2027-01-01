@@ -2336,8 +2336,8 @@ static void trigger_held(int touch, const struct wake_detection *wake)    /* cor
             fprintf(stderr, "%s during %s reply: left to the client (-D)\n",
                     touch ? "button" : "wake word", touch ? "an open" : "the");
         }
-    } else if (!atomic_load(&flush_playback) && (state == SPEAKING ||
-               (touch && !wyoming_secondary && voice_duplex() && wyoming_reply_active()))) {
+    } else if ((state == SPEAKING || (touch && !wyoming_secondary && voice_duplex() && wyoming_reply_active())) &&
+               (!atomic_load(&flush_playback) || (voice == &proto_esphome && esphome_reply_retrying()))) {
         /* A standalone remote detection can leave the old audio playing in LISTENING. The button
          * replaces that capture too, so its Q_STOP must be free to start the new request. */
         if (state == LISTENING) core_mic_off();

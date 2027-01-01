@@ -3622,12 +3622,14 @@ async def rejected_assist_url(port):
     print("ok   ESPHome: a refused reply address never opens a silent follow-up")
 
 
-async def retry_during_playback_flush(port):
-    release = threading.Event()
+async def retry_during_playback_flush(port, interrupt=None):
+    release, fetched = threading.Event(), threading.Event()
 
     class Truncated(Handler):
         def do_GET(self):
-            if self.path == "/final.wav": return super().do_GET()
+            if self.path == "/final.wav":
+                fetched.set()
+                return super().do_GET()
             wav = wav_bytes(48000, 1)
             self.send_response(200)
             self.send_header("Content-Length", str(len(wav)))
@@ -3648,20 +3650,35 @@ async def retry_during_playback_flush(port):
             assert await until(full)
             release.set()
             assert await until(lambda: logged(log, "waiting for TTS_END", secs=0))
+            if interrupt == "early stop":
+                proc.send_signal(signal.SIGHUP)
+                assert await until(lambda: logged(log, "stop: reply cut", secs=0))
             send(Ev.VOICE_ASSISTANT_INTENT_END, {"continue_conversation": "1"})
             send(Ev.VOICE_ASSISTANT_TTS_END, {"url": base + "/final.wav"})
             send(Ev.VOICE_ASSISTANT_RUN_END, None)
             await sync(ha)
             assert not finished and starts.empty()
+            if interrupt in ("late stop", "button"):
+                proc.send_signal(signal.SIGUSR2 if interrupt == "button" else signal.SIGHUP)
+                assert await until(lambda: finished == [False])  # the queued attempt is cancelled before playback drains
             played = bytearray()
 
             def drained():
                 drain_speaker(fd, played)
-                return finished == [False, True]
+                return finished == ([False] if interrupt == "early stop" else [False, not interrupt])
 
             assert await until(drained)
-            assert 48000 < len(played) < 72000 and await asyncio.wait_for(starts.get(), 3) == 1
-    print("ok   ESPHome: a final reply arriving during the failed stream's flush plays and opens its follow-up")
+            if interrupt:
+                assert not fetched.is_set() and 0 < len(played) <= 24000
+            else:
+                assert fetched.is_set() and 48000 < len(played) < 72000
+            if not interrupt or interrupt == "button":
+                assert await asyncio.wait_for(starts.get(), 3) == 1
+            else:
+                assert await until(lambda: logged(log, "speaking -> idle", secs=0))
+                await sync(ha)
+            assert starts.empty()
+    print(f"ok   ESPHome: retry during a failed stream's flush ({interrupt or 'play and follow up'})")
 
 
 async def remote_failed_early_tts(end_before_failure=False):
@@ -5582,6 +5599,9 @@ async def main():
                          esphome_barge_in_drains_playing_turn(button=False, port=PORT + 37),
                          rejected_assist_url(PORT + 78),
                          retry_during_playback_flush(PORT + 79),
+                         retry_during_playback_flush(PORT + 81, "early stop"),
+                         retry_during_playback_flush(PORT + 82, "late stop"),
+                         retry_during_playback_flush(PORT + 83, "button"),
                          successful_final_tts(PORT + 76, intent_first=True),
                          successful_final_tts(PORT + 77, intent_first=False),
                          esphome_deferred_announcement_follow_up("HTTP 404", port=PORT + 38),

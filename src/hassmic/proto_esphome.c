@@ -2937,10 +2937,22 @@ void esphome_turn_timeout(void)
     deferred_announce_conv = 0;
 }
 
+/* A decoder failure can be flushing the speaker while the same question still has a
+ * second attempt pending. A user interruption must cover both attempts, never a newer turn. */
+int esphome_reply_retrying(void)
+{
+    return media_reply_gen == turn_gen && tts_failed_gen != turn_gen &&
+           (tts_expected == TTS_RETRY || (pending_reply.active && pending_reply.gen == turn_gen));
+}
+
 /* Wake, barge-in or stop cut the reply. Shut down the fetch so it can queue Q_STOP without waiting for the next chunk
  * or the socket's receive timeout. */
 static void reply_cut(void)
 {
+    if (esphome_reply_retrying()) {
+        if (pending_reply.active && pending_reply.gen == turn_gen) drop_pending_reply();
+        else reply_failed(turn_gen);
+    }
     if (media_cur) media_cur->start_conversation = 0;
     cancel_announcement_follow_up();
     if (atomic_load(&media_busy) && (!media_cur || media_cur->began)) reply_retiring = 1;
