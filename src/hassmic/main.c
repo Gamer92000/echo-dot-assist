@@ -1261,9 +1261,12 @@ static const struct proto *playback_owner(void)
     return proto == &proto_esphome && esphome_media_busy() ? proto : voice;
 }
 
+int core_wyoming_requested(void) { return wyoming_ready; }
+
 int core_wyoming_idle(void)
 {
-    return core_voice_ready(&proto_wyoming) && state == IDLE && !core_streaming() &&
+    /* Remote wake needs capture back as soon as mute ends, even during a long media stream. */
+    return core_voice_ready(&proto_wyoming) && voice_local_wake() && state == IDLE && !core_streaming() &&
            !local_wake_pending() && !barge_in && !wyoming_reply_active() && !wyoming_discarding();
 }
 
@@ -1498,9 +1501,8 @@ int core_remote_wake(void)
 #define WAKE_FAILS_MAX 3
 static void wake_listen(void)
 {
-    if (playback_owner() != voice || voice_local_wake() || !run_over || state != SPEAKING ||
-        atomic_load(&streaming) || atomic_load(&flush_playback) || wake_fails >= WAKE_FAILS_MAX ||
-        !satellite_running || core_muted()) return;
+    if (voice_local_wake() || !run_over || state != SPEAKING || atomic_load(&streaming) || atomic_load(&flush_playback) ||
+        wake_fails >= WAKE_FAILS_MAX || !satellite_running || core_muted()) return;
     pipeline_start(NULL, 0);
     wake_wait = 1;
 }
@@ -1918,7 +1920,7 @@ static void mics_off(void)
 static int remote_wake_can_resume(void)
 {
     return !voice_local_wake() && !core_muted() && !atomic_load(&streaming) &&
-           (state == IDLE || (state == SPEAKING && voice_duplex() && playback_owner() == voice && !atomic_load(&flush_playback)));
+           (state == IDLE || (state == SPEAKING && voice_duplex() && !atomic_load(&flush_playback)));
 }
 
 /* Lock held, unmuted: -w remote's stream again, as when the link comes up (core_link) or beside a reply (wake_listen).
@@ -2305,9 +2307,10 @@ static void trigger_held(int touch, const struct wake_detection *wake)    /* cor
             wake_sound_word();
             pipeline_start(wake, PLUGIN_REQ_WAKE_WORD);
         }
-    } else if (touch && (core_muted() || link_paused) && duplex_playing()) {
-        /* The button can silence a reply while muted or paused without starting capture. */
-        interrupt_reply();
+    } else if (touch && (core_muted() || link_paused) && (duplex_playing() || playback_owner() != voice)) {
+        /* Silence the speaker without starting capture. A pending fetch has no Q_STOP to drain. */
+        if (reply_playing()) interrupt_reply();
+        else esphome_abort_unbegun_media();
     } else if (!satellite_running || core_muted()) {
         /* Nothing to talk to, or privacy latch on.  Without Home Assistant the Echo used to do nothing at all here: no
          * sound, no ring, no log line, so "it does not listen" during an HA restart or a lost link looked like a deaf
@@ -4679,7 +4682,8 @@ static void on_action(void)
     button_event(BUTTON_ACTION, 0);
     if (core_call_button()) return;                     /* a call rang (answered) or ran (ended): Drop In's, a plugin's */
     pthread_mutex_lock(&core_lock);
-    int busy = state == LISTENING || state == THINKING || duplex_playing();
+    /* An ESPHome reservation during Wyoming standby also takes priority over background music. */
+    int busy = state == LISTENING || state == THINKING || duplex_playing() || playback_owner() != voice;
     pthread_mutex_unlock(&core_lock);
     if (!busy && !atomic_load(&alarm_on) && music_button()) return;   /* a ring is trigger's to stop */
     atomic_store(&trigger_pending, 2);                  /* 2: touch */

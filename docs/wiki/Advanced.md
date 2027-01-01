@@ -192,11 +192,14 @@ second interruption from the Button event.
 **Home Assistant announcements and media** can play between Wyoming turns. With `-y local`, the Echo
 accepts announcements and direct media URLs over ESPHome while it waits for the wake word. The wake word
 or action button interrupts playback and starts a Wyoming request. If both clients send audio at once,
-the first keeps the speaker and the Echo declines the overlapping playback.
+the first keeps the speaker and the Echo declines the overlapping playback. A Wyoming `audio-start`
+sent while ESPHome has the speaker or handover is pending receives an `audio-queue-full` error.
+The client should only wait for `played` on accepted clips.
 
-The Echo declines ESPHome playback during Wyoming capture, processing or playback. Remote wake counts
-as active capture. To play an announcement during remote wake or start an Assist conversation after
-an announcement, have the Wyoming client send `pause-satellite` or disconnect first.
+The Echo declines ESPHome playback during Wyoming capture, processing or playback. With remote wake,
+it reserves the speaker even during mute so capture can resume immediately. To play an announcement
+during remote wake or start an Assist conversation after an announcement, have the Wyoming client
+send `pause-satellite` or disconnect first.
 
 Wyoming carries audio in plaintext and has no authentication. Any reachable host with a matching IPv4 source
 address can connect on TCP 16700 and take voice until it pauses or disconnects. A wider range gives more hosts

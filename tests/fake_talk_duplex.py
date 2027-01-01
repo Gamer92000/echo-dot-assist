@@ -2745,6 +2745,16 @@ async def dual_esphome_media():
                 await client.write_event(Event("ping"))
                 await receive(client, "pong")
                 assert not logged(log, "voice: wyoming", secs=0), "Wyoming took over a pending announcement"
+                for resume in (False, True):
+                    if resume:
+                        await client.write_event(PauseSatellite().event())
+                        await reply(client)  # paused clients remain inert
+                        await client.write_event(AudioStop().event())
+                        await client.write_event(Event("ping"))
+                        assert (await asyncio.wait_for(client.read_event(), 1)).type == "pong"
+                        await client.write_event(RunSatellite().event())
+                    await reply(client)
+                    assert (await receive(client, "error", reject="played", timeout=1)).data["code"] == "audio-queue-full"
                 spools = set()
                 while not announcement.done():
                     spools.update(spool_files(proc).values())
@@ -2762,6 +2772,15 @@ async def dual_esphome_media():
                 ha.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
                 await sync(ha)
                 assert logged(log, "voice: wyoming"), "Wyoming did not take voice after the last follow-up"
+                # Delayed audio from the rejected clip must not play after handover.
+                await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * 100).event())
+                await client.write_event(AudioStop().event())
+                await client.write_event(Event("ping"))
+                assert (await asyncio.wait_for(client.read_event(), 1)).type == "pong"
+                await reply(client)
+                await client.write_event(AudioStop().event())
+                await receive(client, "played", reject="error")
+                assert os.path.getsize(play) == 3 * 48000 * 2 + 2 * (RATE // 5)
 
                 announce = ha.send_voice_assistant_announcement_await_response
                 before = os.path.getsize(play)
@@ -2805,14 +2824,19 @@ async def dual_esphome_media():
     print("ok   -Y: handover waits for Assist, then ESPHome can play announcements and media between Wyoming turns")
 
 
-async def idle_wyoming_media_interruptions():
-    with echo("-Y", "127.0.0.1", "-D", "-w", "remote", "-y", "local") as (proc, play, log), gated_reply_headers() as gate:
+async def idle_wyoming_media_interruptions(port=PORT):
+    with tempfile.TemporaryDirectory() as tmp, gated_reply_headers() as gate, echo(
+            "-Y", "127.0.0.1", "-D", "-w", "remote", "-y", "local", "-W", "0", port=port,
+            extra_env={"HASSMIC_FAKE_SOURCE": tmp + "/music"}) as (proc, play, log):
         base, requested, release, _ = gate
+        music = Path(tmp) / "music"
+        music.write_text("play\n")
+        assert await until(lambda: logged(log, "fake source: plays", 0))
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
             await client.write_event(RunSatellite().event())
             await client.write_event(Event("ping"))
             await receive(client, "pong")
-            async with esphome_voice() as (ha, starts, audio):
+            async with esphome_voice(port=port) as (ha, starts, audio):
                 announce = ha.send_voice_assistant_announcement_await_response
                 pending = asyncio.create_task(announce(base + "/gated.wav", 4))
                 assert await until(requested.is_set)
@@ -2836,9 +2860,23 @@ async def idle_wyoming_media_interruptions():
                 assert not (await playing).success
                 await expect_button_run(client, 0, False)
                 assert starts.empty() and not audio
+                assert music.read_text().strip() == "play", "background music took the press"
                 await reply(client)
                 await client.write_event(AudioStop().event())
                 await receive(client, "played", reject="error")
+
+                mute = next(e.key for e in (await ha.list_entities_services())[0] if e.object_id == "mute")
+                ha.switch_command(mute, True)
+                await sync(ha)
+                before = os.path.getsize(play)
+                playing = asyncio.create_task(announce(base + "/muted.wav?s=3", 5))
+                assert await until(lambda: os.path.getsize(play) > before)
+                proc.send_signal(signal.SIGUSR2)
+                assert not (await asyncio.wait_for(playing, 1)).success
+                await client.write_event(Event("ping"))
+                assert (await asyncio.wait_for(client.read_event(), 1)).type == "pong", "muted press started capture"
+                ha.switch_command(mute, False)
+                await sync(ha)
 
                 before = os.path.getsize(play)
                 playing = asyncio.create_task(announce(base + "/finish.wav", 3, preannounce_media_id=base + "/chime.wav"))
@@ -2851,7 +2889,7 @@ async def idle_wyoming_media_interruptions():
 
 
 async def esphome_announcement_routing():
-    with echo("-Y", "127.0.0.1", "-y", "remote") as (_, play, log), media_server() as base:
+    with echo("-Y", "127.0.0.1", "-D", "-y", "remote") as (_, play, log), media_server() as base:
         async with esphome_voice() as (ha, _, _), AsyncTcpClient("127.0.0.1", WYOMING_PORT) as client:
             dashboard = APIClient("127.0.0.1", PORT, None)
             await dashboard.connect(login=True)
@@ -2863,7 +2901,15 @@ async def esphome_announcement_routing():
                 await receive(client, "audio-chunk")
                 result = await dashboard.send_voice_assistant_announcement_await_response(base + "/blocked.wav", 2)
                 assert not result.success, "the dashboard interrupted remote wake capture"
+                mute = next(e.key for e in (await ha.list_entities_services())[0] if e.object_id == "mute")
+                ha.switch_command(mute, True)
                 await sync(ha)
+                result = await dashboard.send_voice_assistant_announcement_await_response(base + "/muted.wav", 2)
+                assert not result.success, "a long announcement could block remote wake on unmute"
+                ha.switch_command(mute, False)
+                await sync(ha)
+                assert (await receive(client, "run-pipeline", timeout=1)).data["start_stage"] == "wake"
+                await receive(client, "audio-chunk")
                 assert not ha_finishes, "the Wyoming rejection went to the voice subscriber"
 
                 await client.write_event(PauseSatellite().event())
@@ -5884,9 +5930,9 @@ async def main():
     await pause_queued_audio(consecutive=True)
     await listener_retry()
     await dual_esphome_media()
-    await idle_wyoming_media_interruptions()
     await esphome_announcement_routing()
-    await esphome_unsubscribe_preserves_announcement()
+    await asyncio.gather(idle_wyoming_media_interruptions(port=PORT + 88),
+                         esphome_unsubscribe_preserves_announcement())
     await esphome_announcement_follow_up_lifetime(disconnect=True)
     await esphome_announcement_follow_up_lifetime(disconnect=False)
     await esphome_speech_supersedes_unbegun_announcement()

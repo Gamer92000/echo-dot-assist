@@ -135,6 +135,7 @@ void core_link(int connected, int ready);       /* client connection / server wa
 void core_link_pause(void);                     /* standalone Wyoming's HA mute switch pauses capture and lets playback finish */
 int core_voice_is(const struct proto *owner);
 int core_voice_ready(const struct proto *owner);
+int core_wyoming_requested(void);               /* lock held: run-satellite received, possibly awaiting handover */
 int core_wyoming_idle(void);                    /* lock held: ESPHome may use the speaker between Wyoming turns */
 void core_wyoming_link(int ready);              /* second listener only */
 void core_mic_off(void);                        /* server has heard enough */

@@ -211,12 +211,12 @@ static void handle(const struct wy_event *ev, int dual)
         if (dual) core_wyoming_link(1); else core_link(1, 1);
     } else if (!strcmp(t, "pause-satellite")) {
         if (dual) core_wyoming_link(0); else core_link_pause();
-    } else if (!discard_stops && (!dual || core_voice_ready(&proto_wyoming))) {
-        if (dual && esphome_media_busy()) {
-            /* No Wyoming run is open. Keep the two protocols' audio and completions separate. */
-            if (!strcmp(t, "audio-start"))
-                send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Speaker in use\"}", NULL, 0);
-        } else voice_event(ev);
+    } else if (!discard_stops && (!dual || (core_voice_ready(&proto_wyoming) && !esphome_media_busy()))) {
+        voice_event(ev);
+    } else if (dual && core_wyoming_requested() && !strcmp(t, "audio-start")) {
+        /* A proactive clip can arrive while run-satellite still waits for Assist or
+         * while ESPHome has the speaker. Only accepted clips get a played event. */
+        send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Speaker in use\"}", NULL, 0);
     }
     pthread_mutex_unlock(&core_lock);
 }
